@@ -44,6 +44,7 @@ mod consistency;
 mod counts_check;
 pub mod engine_check;
 pub mod evidence;
+mod framework_claims;
 mod grid_places;
 pub mod held;
 pub mod holds;
@@ -603,6 +604,14 @@ fn audit_zip_with_home(
             text_style::archive_problems(&entries, pdf_text, &pdf_pages)
         },
     );
+    report.record(
+        CheckId::FrameworkClaimWords,
+        if allow_incomplete {
+            Vec::new()
+        } else {
+            framework_claims::archive_problems(&entries, pdf_text, &pdf_pages)
+        },
+    );
     // The rewrite advisory is never in any zip, internal included, so this check holds both.
     report.record(
         CheckId::InternalNotes,
@@ -959,6 +968,20 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
             text_style::json_bytes_problems("PDF data (data.json)", package.data_json.as_bytes())
         },
     );
+    report.record(
+        CheckId::FrameworkClaimWords,
+        if allow_incomplete {
+            Vec::new()
+        } else {
+            framework_claims::pdf_data_problems(
+                &package.data_json,
+                &framework_claims::owned_names_of(&[
+                    package.findings_json.as_slice(),
+                    package.data_json.as_bytes(),
+                ]),
+            )
+        },
+    );
     // The archive pass above held the workbook and the CSV to the JSON rows, and the sheet
     // footers to each other; this pass also holds the PDF's rows, cover summary and
     // confidentiality line to them.
@@ -1077,6 +1100,13 @@ pub fn check_pdf_data(stem: &str, data_json: &str) -> Result<(), GateFailure> {
         text_style::json_bytes_problems("PDF data (data.json)", data_json.as_bytes()),
     );
     report.record(
+        CheckId::FrameworkClaimWords,
+        framework_claims::pdf_data_problems(
+            data_json,
+            &framework_claims::owned_names_of(&[data_json.as_bytes()]),
+        ),
+    );
+    report.record(
         CheckId::InternalNotes,
         operator_only::text_problems("PDF data (data.json)", "data.json", data_json),
     );
@@ -1173,6 +1203,9 @@ mod patterns_tests;
 
 #[cfg(test)]
 mod text_style_tests;
+
+#[cfg(test)]
+mod framework_claims_tests;
 
 #[cfg(test)]
 mod evasion_tests;

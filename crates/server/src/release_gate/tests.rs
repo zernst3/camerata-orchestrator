@@ -121,16 +121,23 @@ pub(super) fn internal_package() -> ProductPackage {
 }
 
 fn package_with(options: &ReportOptions) -> ProductPackage {
-    let sealed = sealed_report();
-    let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
-        None,
-        options,
-    );
+    package_of(scan_report(), None, options)
+}
+
+/// The package of `report`, built by the production assembly around a stand-in PDF, with the
+/// rule `corpus` an export route passes (rule titles and text come from it).
+pub(super) fn package_of(
+    report: ScanReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    options: &ReportOptions,
+) -> ProductPackage {
+    let sealed = report.seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let json = build_report_json(&reviewed, corpus, options);
     let data = render_data_json(&json).expect("data.json renders");
     assemble_package(
-        &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
-        None,
+        &reviewed,
+        corpus,
         options,
         STEM,
         (json, data, STAND_IN_PDF.to_vec()),
@@ -447,6 +454,7 @@ fn release_passes_a_clean_package_and_reports_sixteen_checks() {
             "reviewer decision on split rules",
             "one fix per row",
             "client text style",
+            "framework claim words",
             "internal notes kept out",
             "operator paths kept out"
         ]
@@ -467,7 +475,8 @@ fn the_readme_and_manifest_state_the_release_checks_that_ran() {
              reviewer decision on split-out problems, reviewer correction on flagged findings, \
              reviewer decision on critical and unsure findings, confidentiality marking, manifest, \
              provenance, unsynced reviewer changes, reviewer decision on split rules, one fix per \
-             row, client text style, internal notes kept out, operator paths kept out (all passed)"
+             row, client text style, framework claim words, internal notes kept out, operator \
+             paths kept out (all passed)"
         ),
         "{readme}"
     );
@@ -863,10 +872,11 @@ fn audit_zip_over_a_released_zip_is_clean() {
     );
     // WO9: 8 -> 9, and the client text style check makes 10. The merge check now reads the package's own json/decisions.json, so a standalone
     // audit of a zip runs it too. Item #1 adds the one-fix-per-row check: 11. The rewrite
-    // advisory's internal-notes check makes 12; the operator-paths check makes 13.
+    // advisory's internal-notes check makes 12; the operator-paths check makes 13. The framework
+    // wording check (#487) makes 14.
     assert_eq!(
         report.checks.len(),
-        13,
+        14,
         "row parity needs the in-memory rows"
     );
 }
@@ -1264,7 +1274,7 @@ async fn export_product_success_names_the_release_checks_in_a_header() {
              flagged findings, reviewer decision on critical and unsure findings, \
              confidentiality marking, manifest, provenance, unsynced \
              reviewer changes, reviewer decision on split rules, one fix per row, client text \
-             style, internal notes kept out, operator paths kept out"
+             style, framework claim words, internal notes kept out, operator paths kept out"
         )
     );
 }

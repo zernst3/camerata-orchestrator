@@ -1,5 +1,5 @@
 id = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
-version = 5
+version = 6
 title = "A secret, credential or regulated PII value never reaches a logging sink unredacted"
 domain = "universal"
 layer = "universal"
@@ -41,7 +41,7 @@ distinguishes two severities rather than treating every sensitive log line ident
 secret (an API key, a password, a session token, an Authorization header, a private key) reaching a log
 sink hands a reader of that log line a LIVE, reusable credential. It is a direct path to full account
 or system compromise, independent of any other control, so it is HIGH. Regulated PII (an SSN, a full
-credit-card/PAN number) reaching a log sink is a real exposure and a compliance violation, but it is not
+credit-card/PAN number) reaching a log sink is a real exposure and a breach of privacy law, but it is not
 itself a reusable credential (a reader of the log cannot authenticate AS anyone with it alone), so it
 is calibrated MEDIUM; treating it as HIGH would inflate it past genuinely credential-bearing findings
 and dull the signal those carry. Both severities fall out of the SAME mechanical defect shape (a
@@ -53,7 +53,7 @@ and the sink.
 [[option]]
 id = "redact-sensitive-values-before-logging"
 label = "Redact, mask, hash or omit a secret/credential or regulated-PII value before any log call that could emit it"
-directive = "A secret, credential or regulated PII value never reaches a logging sink unredacted. Before any logging call that could emit it (console.log/warn/error/debug, a logger.*/log.* call, print/pprint, println!/eprintln!/dbg!, System.out/err.*, fmt.Print*, Rails.logger.*), a value whose own identity marks it as a secret or credential (a field or identifier matching token/secret/password/passwd/api_key/apikey/private_key/access_token/authorization/session/cookie, or a value read from a secret-shaped environment variable) or as regulated PII (ssn, social_security, credit_card/card_number, PAN, cvv/cvc) is passed through a redact/mask/scrub/sanitize/hash/truncate helper, reduced to a `[REDACTED]`-style placeholder or dropped from the call's arguments entirely, whether it would flow in directly, through string concatenation/interpolation or through an intermediate variable. A logged credential is the graver case, since it hands any reader of that log a live, reusable credential; logged regulated PII is a serious exposure and compliance breach but is not itself a reusable credential."
+directive = "A secret, credential or regulated PII value never reaches a logging sink unredacted. Before any logging call that could emit it (console.log/warn/error/debug, a logger.*/log.* call, print/pprint, println!/eprintln!/dbg!, System.out/err.*, fmt.Print*, Rails.logger.*), a value whose own identity marks it as a secret or credential (a field or identifier matching token/secret/password/passwd/api_key/apikey/private_key/access_token/authorization/session/cookie, or a value read from a secret-shaped environment variable) or as regulated PII (ssn, social_security, credit_card/card_number, PAN, cvv/cvc) is passed through a redact/mask/scrub/sanitize/hash/truncate helper, reduced to a `[REDACTED]`-style placeholder or dropped from the call's arguments entirely, whether it would flow in directly, through string concatenation/interpolation or through an intermediate variable. A logged credential is the graver case, since it hands any reader of that log a live, reusable credential; logged regulated PII is a serious exposure and a breach of privacy law but is not itself a reusable credential."
 remediation = """
 Redact, mask, hash or drop the sensitive value before it reaches the log call: pass it through the
 project's existing redaction/masking helper (or add one: a thin wrapper that replaces a secret with

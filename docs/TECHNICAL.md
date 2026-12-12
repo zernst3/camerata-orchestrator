@@ -1948,6 +1948,51 @@ identical to one without. The gates run on the bundled corpus only: whatever ren
 (feature C) must run `rules_with_invalid_framework_refs` on the rules it renders first, or
 refuse to render. Field reference: `docs/RULES_REFERENCE.md` 3.24.
 
+**The framework wording contract (#487).** The client package never says a client is compliant
+or certified with a framework, by construction. The contract lives once, in
+`crates/rules/src/frameworks/wording.rs`:
+`FRAMEWORK_CLAIM_WORDS` (refused everywhere: compliant, compliance, noncompliant, certified,
+certification, certify, conformity, conforms, conformant and accredited, whole words with case
+ignored, every form listed beside each), `FRAMEWORK_CLAIM_PHRASES` (meets, satisfies, fulfills,
+passes, approved, audited, adheres and aligned with, every form, refused only in a sentence that
+names a framework of the registry by its id, its name or a reference in one of its forms; a
+sentence ends at `.`, `!` or `?` before white space or at a blank line, never at a single line
+break, so a sentence the PDF wraps is still one) and `FRAMEWORK_CLAIM_ALLOWLIST` (a published
+name that holds a word, as its exact text plus a one line reason; today one source title).
+`framework_claim_hits` returns every hit with its byte range; `framework_claim_hits_about` reads
+every sentence as naming a framework, for text that speaks of one as a whole. The two fixed
+sentences are held here too: `FRAMEWORK_REFERENCES_DISCLAIMER` (wherever references appear) and
+`FRAMEWORK_LIMITS_NOTE` (any view organized by framework). Two gates hold text to it: the corpus
+test `rules_with_framework_claim_words` (`crates/rules/tests/framework_wording.rs`) over every
+text field of every mapping, read as text about the mapping's framework, naming the rule and the
+field (the same test holds every rule text field a package prints, `printed_rule_text`: the
+title, the decision's question and why, each option's label, directive, why and remediation and
+each source's title, through `rule_text_with_framework_claim_words`; a rule's own id is not a
+hit); and the release gate check `framework_claim_words` (check 20 below,
+`crates/server/src/release_gate/framework_claims.rs`) over every client file. The registry the
+gate reads is compiled in (`FrameworkRegistry::bundled`). The check excuses a hit only inside the
+client's quoted code (`snippet`, `Code seen`), in an id field (`is_identifier_field`: `id`,
+`parent`, `group_path`, a key ending `_id` or `_ids`, a header ending "id" or "ids"), inside a
+whole occurrence of a rule id of the bundled corpus (`rule_id_ranges`: matched exactly, neither
+neighbour a letter, digit, `-` or `_`; the ids come from the `CORPUS_LOCK.toml` compiled into the
+rules crate, `bundled_rule_ids`, so `ORCH-CONFORMANCE-1` is excused and `ORCH-CONFORMANCE-12` is
+not; a tickets.csv label that is such an id in lower case is excused too, every other label is
+read), or inside a whole occurrence of one of the client's own names (`OWNED_KEYS` in
+`json/inspection.json`, compared with white space removed so a wrapped path still matches). A
+name that holds a contract word and more (`acme/compliance-service`, "Compliance Partners Ltd")
+is excused wherever it stands. A name that is only a contract word (a repository called
+`compliance`, a client called "Compliance") is excused only in a name field (a JSON string under
+an owned key, a CSV or workbook cell under a `NAME_HEADERS` column, a text that is the name and
+nothing else) and, in prose, only in code form (`` `compliance` ``, `inline_code_ranges` in the
+rules crate, which #1111 reuses). Anywhere else in prose it reads as the claim, so the refusal
+names the word and the name and says how to fix it: for the client's name, give the fuller name
+in the inspection's settings; for another name, write it in code form in a sentence the
+operator wrote, or report the refusal when the package wrote the sentence. To keep every package clear of it, the
+report disclaimer and the PDF footer say "not an assurance" where they said "not a
+certification", the Deep tier's stage is "Deep security review" (the app's tier label, its report viewer and
+its stage name `STAGE_DEEP` say the same), and the review tree labels the
+`arch-conformance` category "Architecture" as the PDF already did (its stored key is unchanged).
+
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 
 `RuleToml` and the public `Rule` (`crates/rules/src/lib.rs`) carry two rule-level
@@ -5187,15 +5232,16 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 17 | reviewer decision on split rules | every rule that is split between options with no convention, in a repo, carries the reviewer's ruling for that repo (an option accepted, or the rule left to the client) before a client package leaves (`release_gate/split_rules.rs`). A split rule is decided for a rule in a repo, never for a row. |
 | 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each (a ticket is one Task and names the Fixes it covers), the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
 | 19 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
-| 20 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
-| 21 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
+| 20 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, refuses the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids, and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form). A registry that does not parse refuses. Skipped for an internal package. |
+| 21 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
+| 22 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
 
 **Which checks an internal package skips.** The gate has one rule: every problem blocks, and there is no
 warn tier (`GateReport::is_clean`). An internal package released with `release_internal`
 (`allow_incomplete` in `gate_report`) skips the checks that wait on a reviewer or on client facing
 text: reviewer decision on unverified evidence (7), on restored findings (9), on split-out problems
 (10), on flagged findings (11), on critical and unsure findings (12), on split rules (17), the junk
-content part of finding content (6), client text style (19), and the incomplete run refusal inside the
+content part of finding content (6), client text style (19), framework claim words (20), and the incomplete run refusal inside the
 manifest check (14). It still applies secrets, dataset set, dataset parity, row parity, counts, the
 tool claim part of finding content, decision records behind merged rows (8), confidentiality marking,
 the rest of the manifest check, provenance (with the rule that an internal README carries the
@@ -13397,7 +13443,7 @@ the start (and the plan) is refused as for any such pattern, and the refusal add
 as "acme-repo/src/**"`. All three restore paths, a resume, a rerun
 (`--rerun-deterministic`) and a recheck (`--recheck-saved`), restore the saved arguments through
 `repo_folders::saved_args` and read those folders as saved, wherever they are run from, so the
-clone folder the run read stays an operator root of the release gate (check 21) and none of them
+clone folder the run read stays an operator root of the release gate (check 22) and none of them
 reads another folder of the same name. Fail closed: each of the three refuses a saved folder that
 is relative (a run saved by an older build), "run <id> saved its repository folder as the relative
 path P, so Camerata cannot tell which folder the run read or keep that folder out of the client

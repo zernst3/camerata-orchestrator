@@ -2228,7 +2228,7 @@ This is the order of a paid run, with every control the scan screen shows.
 | **Scan mode** | A select: **Default (batch on the API backend, else parallel)**, **Parallel (real time)**, **Sequential (real time, slower, gentlest)**, **Background job (walk away, default mode)** or **Batch (50% off, async, API key required)**. The app picks for the scan's size and marks it "✓ auto-selected for this scan's size": Background job for more than one repo or more than 150 files, otherwise Default. The agent finder is not batched (each piece is a live conversation). |
 | **Full scan** | Tick **Re-scan every file (ignore the incremental cache)**. Off by default: a re-scan sends only files changed since the last scan and reuses the rest. The first scan is full regardless. It has no effect when the finder is Agent: an Agent run always reviews every file. |
 | **Spend limit (USD)** | Required for a client inspection; optional when **Client engagement** is off, where blank is "no limit". See step 4. A value that is not a positive amount is refused with "The spend limit "x" is not a positive dollar amount. Enter a number such as 25, or clear the field for no limit." A leading `$` and thousands commas are accepted. The pre-flight (step 3a) suggests a limit. |
-| **Deep compliance & security (opt-in)** | Adds about three extra whole-repo passes (SOC-2 gap analysis, deep security audit, threat model). The most expensive option; advisory only (§11). |
+| **Deep security review (opt-in)** | Adds about three extra whole-repo passes (SOC-2 gap analysis, deep security audit, threat model). The most expensive option; advisory only (§11). |
 
 **Inspect code against selected rules** (the button at the rules table) opens the pre-flight (step
 3a); **Start inspection** in the pre-flight sends the inspection, and the button then shows
@@ -3779,7 +3779,7 @@ Both custom types flow through the Rules view editor and the emission system. A 
 
 ## 11. Deep-report Markdown export
 
-When the operator runs an audit with the **Deep compliance and security (opt-in)** checkbox ticked (the line reads "Run SOC-2 gap analysis, deep security review and threat model"), Camerata runs three advanced analysis lenses over each repo:
+When the operator runs an audit with the **Deep security review (opt-in)** checkbox ticked (the line reads "Run SOC-2 gap analysis, deep security review and threat model"), Camerata runs three advanced analysis lenses over each repo:
 
 1. **SOC-2 gap analysis**: maps detectable practices onto SOC-2 Common-Criteria controls and reports **gaps** (what controls appear to lack implementation). This is a **gap analysis, never a compliance report or certification**; it is advisory and model-inferred. **Note:** the SOC-2 lens is behind the `soc2` feature flag, which ships **OFF** (§12); it runs only if the operator re-enables the flag.
 2. **Deep security audit**: a layer deeper than the deterministic floor: authorization on write paths, sensitive-data handling, secret flows, trust boundaries. Findings flow into the same triage + tech-debt workflow as the standard audit.
@@ -3791,7 +3791,7 @@ The deep tier is the **most expensive audit option**: it adds three whole-repo p
 
 ### The deep-report export
 
-After the audit, the **deep report is rendered as structured Markdown**. The panel **Export deep compliance report (internal)** on the findings screen opens it in a viewer titled "Deep compliance report (internal working notes)" with **Save to file** (a `.md` file marked INTERNAL). The panel says the report is internal working notes, not reviewed and not for the client. The markdown includes:
+After the audit, the **deep report is rendered as structured Markdown**. The panel **Export deep security review report (internal)** on the findings screen opens it in a viewer titled "Deep security review report (internal working notes)" with **Save to file** (a `.md` file marked INTERNAL). The panel says the report is internal working notes, not reviewed and not for the client. The markdown includes:
 
 - **Advisory notices**: prominent labels stating the output is model-inferred, a static-code analysis (not a pen test) and not externally validated.
 - **Scoped-scan table**: deterministic security findings from the changed files (hardcoded secrets, raw SQL, etc.), the same floor that gates are enforced on.
@@ -3902,7 +3902,7 @@ models by stage**, every stage of the run that called a model and the model it r
 (with the checks across repositories on a project of several repos), rule matching (the rule fit
 judge, which decides whether a problem the finder named itself matches a library rule), the group
 review, the duplicate check, the clone check, the fix text, calibration, the problem detail, the
-alternative options and the deep compliance and security review. Every stage of the pipeline has a
+alternative options and the deep security review. Every stage of the pipeline has a
 place on the list: the list of stages is derived from the code's own list, and a new stage does not
 build until it has a place. Each line names the reasoning
 effort the stage's calls were sent at next to its model, for example "Finder: acme-scan-model, high
@@ -5658,6 +5658,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "The rule corpus did not load in full when this inspection started: <file or folder> was missing or could not be parsed. ..." (on an export, the export panel, a group decision or `camerata inspect --export`) | An inspection saved before runs refused to start on a short library (#816) started with a rule file that did not parse, with no corpus folder or with an empty one, so the rules in it never ran. The export (an internal export is refused too) and group decisions are refused; nothing was recorded. | Fix the named file, or point the corpus path at the rule corpus folder, then run the inspection again. Re-running is the only way: deciding rows one at a time does not make the inspection exportable. |
 | "<file> ... holds the wallet private key (or recovery phrase, Solana keypair or keystore ciphertext) the secret search found at <repo>: <path>, line N; no file may ship a key value the search found" (on an export, the PDF, the triage log, the deep report (as an error toast; no report opens) or `camerata inspect --export`) | Text in the export still carries a key value the inspection found in the code, written in a form the redaction did not mask (a model quoted it split over lines, with commas between the words or cut short). Nothing was written. The message names the file and the row, cell or line, never the value. | Open the named row and edit the text that quotes the key (or rule the row out), then export again. |
 | "This inspection was saved by a build that did not record the key values its secret search found, so no export of it can be checked for them yet. It needs the key-value check first..." / "The key values recorded with this inspection cannot be read (...), so no export of it can be checked for them yet. It needs the key-value check first..." | The inspection has no readable record of the key values it found, so the check above cannot run, and the export is refused rather than shipped unchecked. | The key-value check reads the saved inspection again with no model call and costs nothing; it is coming in an update of Camerata. Running the inspection again is not needed. |
+| "... the word \"certified\" (a form of \"certified\") in a client file; the package never implies that a client is compliant or certified with a framework (the framework wording contract)" or "\"meets\" (a form of \"meets\") in a sentence that names EU AI Act ..." (on an export, the PDF or `camerata inspect --export`) | Text in the export says a client is compliant, certified, conformant or accredited, or says in a sentence that names a framework that the code meets, satisfies, fulfills, passes, adheres to or is aligned with it, or that it was approved or audited against it (#487). The client's own names, file paths and quoted code are not held to this. Nothing was written. The message names the file, the row, cell or line and the word. | Edit the named row's text (or rule the row out), then export again. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
 | "Could not save <setting>." toasts | A settings save failed (the server is unreachable or refused it). | Retry; check the server. |
@@ -5737,7 +5738,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Inspection | Per-repo rule table, repo select, "Needs option" filter | 3 |
 | Inspection | **Audit code against selected rules** | 3, 3c |
 | Scan screen | **Client name** | 3c, 11a |
-| Scan screen | **Audit model**, **Calibration model**, **What to scan**, **Scan mode**, **Full scan**, **Spend limit (USD)**, **Deep compliance and security (opt-in)** | 3c |
+| Scan screen | **Audit model**, **Calibration model**, **What to scan**, **Scan mode**, **Full scan**, **Spend limit (USD)**, **Deep security review (opt-in)** | 3c |
 | Scan screen | Estimated cost, **Actual cost** | 3c |
 | Scan screen | **■ Stop scan**, stall warning, progress bar | 3c |
 | Scan screen | **Cost** panel, **Approve and continue**, **Confirm and resume**, **Stop here**, **Back** | 3c |

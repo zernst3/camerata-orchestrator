@@ -347,7 +347,7 @@ impl RuleLedgerEntry {
         if self.judged_not_a_problem {
             return CellState::NotReviewed {
                 reason: "the model judged the rule's wording unmet here but not a problem; not \
-                         shown compliant (see the operator's notes)"
+                         shown clean (see the operator's notes)"
                     .to_string(),
             };
         }
