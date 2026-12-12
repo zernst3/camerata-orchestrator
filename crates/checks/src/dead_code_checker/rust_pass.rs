@@ -176,7 +176,8 @@ fn join(dir: &str, name: &str) -> String {
 /// `path =` entries of `[lib]`, `[[test]]`, `[[example]]`, `[[bench]]` and `package.build`.
 /// A manifest that does not parse names none (the text checks above still apply to it).
 fn cargo_path_roots(manifest: &str, crate_dir: &str, path_set: &HashSet<&str>) -> Vec<String> {
-    let Ok(doc) = manifest.parse::<toml::Table>() else {
+    // Behind the depth check (#990): a manifest too deep to parse safely names none either.
+    let Ok(doc) = camerata_ai_detect::toml_guard::parse_table(manifest) else {
         return Vec::new();
     };
     let mut paths: Vec<String> = Vec::new();

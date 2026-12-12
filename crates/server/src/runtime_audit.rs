@@ -116,6 +116,9 @@ pub struct RuntimeAudit {
     pub notes: Vec<CoverageNote>,
     pub eol: FeedStamp,
     pub nvd: FeedStamp,
+    /// `(repo, path)` of each TOML file the pass refused for its depth (#990), named in the
+    /// report's not-read list when the pass is folded in.
+    pub too_deep: Vec<(String, String)>,
 }
 
 // ─── wording ─────────────────────────────────────────────────────────────────
@@ -547,11 +550,18 @@ pub async fn audit_runtimes(
     // 1. What the repositories declare.
     let mut found: Vec<Found> = Vec::new();
     let mut walk_stopped: Vec<String> = Vec::new();
+    let mut too_deep: Vec<(String, String)> = Vec::new();
     for (repo, dir) in sources {
         let detected = detect::detect_declarations(dir, &scope.for_repo(repo));
         if detected.truncated {
             walk_stopped.push(repo.clone());
         }
+        too_deep.extend(
+            detected
+                .too_deep
+                .into_iter()
+                .map(|path| (repo.clone(), path)),
+        );
         found.extend(detected.declarations.into_iter().map(|decl| Found {
             repo: repo.clone(),
             decl,
@@ -857,6 +867,7 @@ pub async fn audit_runtimes(
         notes,
         eol: eol_stamp,
         nvd: nvd_stamp,
+        too_deep,
     }
 }
 
@@ -891,6 +902,7 @@ pub async fn run_runtime_audit(
             nvd: FeedStamp::NotChecked {
                 reason: REASON_DISABLED.to_string(),
             },
+            too_deep: Vec::new(),
         }
     } else {
         let cache_dir = crate::app_dirs::camerata_dir().map(|d| d.join("vuln-intel"));
@@ -962,6 +974,15 @@ fn fold_runtime_audit(
     // A row for a repo not among the sources cannot be opened; it is kept unchecked.
     report.findings.extend(rows);
     report.coverage_notes.extend(outcome.notes);
+    // A TOML file the pass refused for its depth is named as not read (#990), with its size.
+    for (repo, path) in outcome.too_deep {
+        let bytes = sources
+            .iter()
+            .find(|(name, _)| *name == repo)
+            .and_then(|(_, dir)| std::fs::metadata(dir.join(&path)).ok())
+            .map(|m| m.len());
+        report.ledger.record_too_deep_read(&repo, &path, bytes);
+    }
     let mut stamp = report
         .provenance
         .vulnerability_data

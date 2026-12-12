@@ -6,11 +6,11 @@
 //! command and the version it reported, keeps the output tail of a phase that was stopped (its
 //! timeout, the copy size cap) and any warning from cleaning up (a copy that could not be fully
 //! deleted), and what the run said when a package manifest the weaker folder rule left out
-//! likely broke a phase (#1004). The tail is never quoted in client text. Everything in it has passed the redaction
+//! likely broke a phase (#1004) or a left-out source file did (#1026). The tail is never quoted in client text. Everything in it has passed the redaction
 //! checkpoint.
 
 use super::command::Phase;
-use super::copy::{is_package_manifest, LeftOutFile};
+use super::copy::{is_package_manifest, is_source_file, LeftOutFile};
 
 /// How many left-out files the record's lines name one by one; the rest are counted.
 pub const LEFT_OUT_LINES_SHOWN: usize = 20;
@@ -41,6 +41,10 @@ pub struct ContainerRunRecord {
     /// manifest ([`ContainerRunRecord::manifest_break_note`], #1004): the manifests, every file
     /// that folder rule left out and the opt-in that lets them back in.
     pub manifest_break_note: Option<String>,
+    /// What the run said when a phase failed after the copy left out a file with a source code
+    /// extension ([`ContainerRunRecord::source_break_note`], #1026): every such file and the
+    /// opt-in that lets them back in.
+    pub source_break_note: Option<String>,
 }
 
 impl ContainerRunRecord {
@@ -122,6 +126,51 @@ impl ContainerRunRecord {
             failed.label(),
             named(&manifests, shown),
             named(&by_folder, shown),
+        ))
+    }
+
+    /// When the copy left out a file with a source code extension, by any rule (a name such as
+    /// `session_token.py` or `prod-secrets.js`, or a folder above it), and the `failed` phase
+    /// failed: a plain sentence that the phase likely broke because of it, naming every such
+    /// file and the job's opt-in that lets them back in (the product owner's ruling on #1026:
+    /// each qualifier word adds false refusals, which is acceptable only because the run says
+    /// so and the fix is one step). `None` when no source file was left out. This is the
+    /// record's full form; the diagnostics and the log get
+    /// [`ContainerRunRecord::source_break_summary`].
+    pub fn source_break_note(&self, failed: Phase) -> Option<String> {
+        self.source_break(failed, usize::MAX)
+    }
+
+    /// [`ContainerRunRecord::source_break_note`] with at most [`LEFT_OUT_LINES_SHOWN`] files
+    /// named, then how many more, all named in the run record, so the diagnostics cap never cuts
+    /// the sentence, the opt-in or the phase's own output.
+    pub fn source_break_summary(&self, failed: Phase) -> Option<String> {
+        self.source_break(failed, LEFT_OUT_LINES_SHOWN)
+    }
+
+    /// The source note naming at most `shown` paths.
+    fn source_break(&self, failed: Phase, shown: usize) -> Option<String> {
+        let sources: Vec<&str> = self
+            .left_out
+            .iter()
+            .map(|f| f.path.as_str())
+            .filter(|path| is_source_file(path))
+            .collect();
+        if sources.is_empty() {
+            return None;
+        }
+        let (what, them, their) = if sources.len() == 1 {
+            ("source code", "it", "its path")
+        } else {
+            ("source files", "them", "their paths")
+        };
+        Some(format!(
+            "The {} likely broke because the container's copy left out {what}: {}. A source file \
+             is left out to be safe when its name or a folder above it may name a secret, key or \
+             token. To copy {them} in, add {their} to the job's opt-in files (opt_in_files) and \
+             run again; the run record then lists every file let back in.",
+            failed.label(),
+            named(&sources, shown),
         ))
     }
 

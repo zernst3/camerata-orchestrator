@@ -282,6 +282,7 @@ fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<
         SkipReason::NotText,
         SkipReason::ExcludedByAgreement,
         SkipReason::LongLine,
+        SkipReason::TooDeeplyNested,
         SkipReason::Generated,
         SkipReason::GeneratedUnsearched,
         SkipReason::NotInspectedType,

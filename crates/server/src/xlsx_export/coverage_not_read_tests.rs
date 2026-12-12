@@ -33,6 +33,7 @@ fn report() -> crate::onboard::ScanReport {
     list.record_repo(
         REPO,
         RepoSkips {
+            too_deeply_nested: Vec::new(),
             oversize: Vec::new(),
             beyond_cap: Vec::new(),
             not_text: Vec::new(),
