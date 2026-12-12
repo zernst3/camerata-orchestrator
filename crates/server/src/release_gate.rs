@@ -44,6 +44,9 @@ mod consistency;
 mod counts_check;
 pub mod engine_check;
 pub mod evidence;
+mod framework_claims;
+mod framework_items_check;
+mod framework_refs_check;
 mod grid_places;
 pub mod held;
 pub mod holds;
@@ -341,6 +344,9 @@ pub(crate) fn assemble_package(
     (report_json, data_json, pdf): (AuditReportJson, String, Vec<u8>),
 ) -> anyhow::Result<ProductPackage> {
     let report = reviewed.report();
+    // #488: no package that renders a framework reference the registry does not accept. The
+    // rules are the inspection's own snapshot, the ones every surface below reads.
+    crate::framework_refs::require_valid_mappings(corpus, crate::corpus_freshness::today_utc())?;
     let xlsx = crate::xlsx_export::build_workbook_with_counts(
         reviewed,
         corpus,
@@ -410,6 +416,21 @@ pub(crate) fn assemble_package(
         );
         if let Some(at) = readme.find(&paragraph_end) {
             readme.insert_str(at + paragraph_end.len(), &no_tree_sentence);
+        }
+    }
+
+    // #488: a package that shows framework references says where they are, after the paragraph of
+    // json/inspection.json.
+    if findings_export.framework_references_note.is_some() {
+        let anchor = format!(
+            "\n\n{}\n",
+            camerata_api_types::package_paths::DECISIONS_JSON
+        );
+        if let Some(at) = readme.find(&anchor) {
+            readme.insert_str(
+                at + 2,
+                &crate::framework_refs::readme_paragraph(findings_export.framework_items.is_some()),
+            );
         }
     }
 
@@ -603,6 +624,14 @@ fn audit_zip_with_home(
             text_style::archive_problems(&entries, pdf_text, &pdf_pages)
         },
     );
+    report.record(
+        CheckId::FrameworkClaimWords,
+        if allow_incomplete {
+            Vec::new()
+        } else {
+            framework_claims::archive_problems(&entries, pdf_text, &pdf_pages)
+        },
+    );
     // The rewrite advisory is never in any zip, internal included, so this check holds both.
     report.record(
         CheckId::InternalNotes,
@@ -624,6 +653,15 @@ fn audit_zip_with_home(
     fix_and_place.extend(place_archive_problems(&entries));
     fix_and_place.extend(merged_rule_fix_problems(&entries));
     report.record(CheckId::FixParity, fix_and_place);
+    report.record(
+        CheckId::FrameworkReferenceParity,
+        framework_refs_check::archive_problems(&entries),
+    );
+    // #490: the package by framework item, recomputed from the same files.
+    report.record(
+        CheckId::FrameworkReferenceParity,
+        framework_items_check::archive_problems(&entries, pdf_text, &pdf_pages),
+    );
     report.record(
         CheckId::Content,
         if archive_content {
@@ -959,6 +997,20 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
             text_style::json_bytes_problems("PDF data (data.json)", package.data_json.as_bytes())
         },
     );
+    report.record(
+        CheckId::FrameworkClaimWords,
+        if allow_incomplete {
+            Vec::new()
+        } else {
+            framework_claims::pdf_data_problems(
+                &package.data_json,
+                &framework_claims::owned_names_of(&[
+                    package.findings_json.as_slice(),
+                    package.data_json.as_bytes(),
+                ]),
+            )
+        },
+    );
     // The archive pass above held the workbook and the CSV to the JSON rows, and the sheet
     // footers to each other; this pass also holds the PDF's rows, cover summary and
     // confidentiality line to them.
@@ -982,6 +1034,11 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         report.record(
             CheckId::Secrets,
             key_values::package_problems(&package.key_values, &entries, &package.data_json),
+        );
+        // #490: the PDF's framework items paragraph, before the PDF is compiled.
+        report.record(
+            CheckId::FrameworkReferenceParity,
+            framework_items_check::pdf_data_problems(&entries, &package.data_json),
         );
         report.record(
             CheckId::Counts,
@@ -1075,6 +1132,13 @@ pub fn check_pdf_data(stem: &str, data_json: &str) -> Result<(), GateFailure> {
     report.record(
         CheckId::ClientTextStyle,
         text_style::json_bytes_problems("PDF data (data.json)", data_json.as_bytes()),
+    );
+    report.record(
+        CheckId::FrameworkClaimWords,
+        framework_claims::pdf_data_problems(
+            data_json,
+            &framework_claims::owned_names_of(&[data_json.as_bytes()]),
+        ),
     );
     report.record(
         CheckId::InternalNotes,
@@ -1173,6 +1237,9 @@ mod patterns_tests;
 
 #[cfg(test)]
 mod text_style_tests;
+
+#[cfg(test)]
+mod framework_claims_tests;
 
 #[cfg(test)]
 mod evasion_tests;

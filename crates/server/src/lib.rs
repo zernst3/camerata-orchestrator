@@ -83,6 +83,8 @@ pub(crate) mod fix_verification_fixture;
 pub mod fix_verification_start;
 pub mod fix_work_counts;
 pub mod follow_reviewers;
+pub mod framework_items;
+pub mod framework_refs;
 pub mod github_issues;
 mod governed_push;
 mod governed_rules;
@@ -4130,7 +4132,7 @@ fn deep_report_markdown(mut deep: crate::ai_audit::DeepReport, soc2_enabled: boo
 fn render_deep_report_markdown(deep: &crate::ai_audit::DeepReport, soc2_enabled: bool) -> String {
     let mut md = String::new();
     md.push_str(&format!("**{DEEP_REPORT_OPERATOR_LABEL}**\n\n"));
-    md.push_str("# Camerata Deep Compliance & Security Report\n\n");
+    md.push_str("# Camerata Deep Security Review Report\n\n");
     md.push_str(&format!("> **{}**\n\n", DEEP_REPORT_ADVISORY));
 
     for lens in &deep.lenses {

@@ -464,6 +464,36 @@ mod tests {
         ));
     }
 
+    /// #487 round 1: a row with a violated, a clean and a judged-not-a-problem cell keeps all
+    /// three, and every cell's label (printed on the Patterns across services sheet and in the
+    /// PDF's data) holds no word of the framework wording contract.
+    #[test]
+    fn every_cell_label_of_a_row_holds_no_framework_claim_word() {
+        let mut r = report(&["acme/a", "acme/b", "acme/c"]);
+        ran(&mut r, "acme/a", RULE, 1);
+        ran(&mut r, "acme/b", RULE, 0);
+        r.ledger.note_not_a_problem_rule("acme/c", RULE);
+        ran(&mut r, "acme/c", RULE, 0);
+        r.findings.push(finding("acme/a", RULE, None));
+        let m = build(&r);
+        assert_eq!(m.rows.len(), 1, "{:?}", m.rows);
+        assert!(matches!(
+            state(&m, RULE, "acme/a"),
+            CellState::Violated { .. }
+        ));
+        assert_eq!(state(&m, RULE, "acme/b"), CellState::Clean);
+        assert!(matches!(
+            state(&m, RULE, "acme/c"),
+            CellState::NotReviewed { .. }
+        ));
+        let registry = camerata_rules::FrameworkRegistry::bundled().expect("the registry");
+        for repo in ["acme/a", "acme/b", "acme/c"] {
+            let label = crate::report_export::pattern_cell_label(&state(&m, RULE, repo));
+            let hits = camerata_rules::framework_claim_hits(&label, &registry);
+            assert!(hits.is_empty(), "{repo}: {label:?}: {hits:?}");
+        }
+    }
+
     #[test]
     fn a_service_with_nothing_recorded_is_not_reviewed_never_clean() {
         let mut r = report(&["acme/a", "acme/b", "acme/c"]);

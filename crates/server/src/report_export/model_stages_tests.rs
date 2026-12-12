@@ -179,7 +179,7 @@ const STAGE_LABELS: [&str; 11] = [
     "Calibration",
     "Problem detail",
     "Alternative options",
-    "Deep compliance and security review",
+    "Deep security review",
 ];
 
 #[test]

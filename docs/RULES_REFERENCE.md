@@ -1116,13 +1116,15 @@ confirmed = "2026-12-01"           # when a person last checked it against the p
   `Rule::frameworks`. No corpus rule carries one yet: authoring mappings is feature B. Every
   field parses leniently (a missing key reads as empty text) and the gates below are strict.
 - **Not a source.** `[[sources]]` grounds the rule and is the only thing a citation is built
-  from (section 3.9). A mapping changes no citation and nothing in an export reads it until
-  feature C renders it. `framework_citation_golden_tests` (`crates/server/src/report_export/`)
-  pins every rule's citation text in the PDF data, `json/inspection.json`, the workbook and every
-  `json/` and `csv/` dataset against a snapshot written before #479, checks that an export with
-  a mapping on every rule is byte identical to one without (apart from the rule library digest,
-  which moves with any rule revision) and checks that `citations_fixes.rs` and `RuleSource`
-  never name the field.
+  from (section 3.9). A mapping changes no citation. The one thing in an export that reads it
+  is the framework references of each finding (#488, `docs/TECHNICAL.md`): the package names the
+  items of the rule a finding counts under, from the inspection's rule snapshot.
+  `framework_citation_golden_tests` (`crates/server/src/report_export/`) pins every rule's
+  citation text in the PDF data, `json/inspection.json`, the workbook and every `json/` and
+  `csv/` dataset against a snapshot written before #479, checks that an export with a mapping on
+  every rule is byte identical to one without once those references are taken out (and apart
+  from the rule library digest, which moves with any rule revision) and checks that
+  `citations_fixes.rs` and `RuleSource` never name the field.
 - **`relevance` vs `relation`.** `[[sources]].relevance` is free text about why a source
   supports the rule; `[[frameworks]].relation` is a fixed two word vocabulary
   (`FRAMEWORK_RELATIONS`): `evidence for` (the rule checks what the item requires) or
@@ -1174,6 +1176,21 @@ confirmed = "2026-12-01"           # when a person last checked it against the p
   `CORPUS_FRESHNESS.toml` sets for the rule's top level domain (`warn_after_days`, 90 days
   unless a domain override says otherwise), so a mapping must be confirmed again at least that
   often. Confirmation stays a human step: nothing fetches the publisher's pages.
+- **Wording (#487).** A mapping is client text, and the client package never says a client is
+  compliant or certified with a framework. Every text field of a mapping (`framework`,
+  `reference`, `title`, `url`, `relation`, `confirmed`) is held to the framework wording
+  contract (`crates/rules/src/frameworks/wording.rs`): no word of `FRAMEWORK_CLAIM_WORDS`
+  (compliant, compliance, noncompliant, certified, certification, certify, conformity, conforms,
+  conformant and accredited, in every form) and, because a mapping speaks of its own framework
+  item, no word of `FRAMEWORK_CLAIM_PHRASES` either (meets, satisfies, fulfills, passes,
+  approved, audited, adheres and aligned with, in every form). A published title that holds one
+  (an item's own name, for example) goes on `FRAMEWORK_CLAIM_ALLOWLIST` as its exact text with a
+  one line reason; nothing goes on it to make a test pass. The gate is
+  `rules_with_framework_claim_words`, asserted on the real corpus by
+  `no_mapping_in_the_bundled_corpus_breaks_the_contract` (`crates/rules/tests/framework_wording.rs`),
+  and it names the rule and the field: `"<rule id>: [[frameworks]][<i>].<field> holds the word
+  \"Certified\" (a form of \"certified\")"`. The release gate holds the client package to the
+  same contract (`framework_claim_words`, `docs/TECHNICAL.md`).
 - **Due soon report (#921).** The stale gate trips on a calendar day with no code change, on
   every open branch at once, so `camerata corpus check` lists what is about to trip it, under
   the domain freshness report. `framework_due_report` (`crates/rules/src/frameworks/due.rs`)
@@ -2122,6 +2139,7 @@ gates, never runtime refusals (a scan must never refuse to run over corpus state
 | `corpus_files_with_unknown_fields` (`lib.rs:2208`) + `req_w14_no_corpus_rule_carries_an_unknown_field` | any TOML key outside the declared vocabulary, at eight nesting levels (a `[[frameworks]]` key is reported with the rule id and the block) | `deny_unknown_fields` is off by design; this is the stronger replacement (gotcha 9) |
 | `rules_with_invalid_framework_refs` (`frameworks.rs`) + `the_real_corpus_passes_every_framework_gate` (`crates/rules/tests/framework_registry.rs`) | a `[[frameworks]]` mapping names an unknown or retired framework (the message names the current edition), has a reference outside the framework's forms, a url that is not https on a publisher host, no title, a relation outside the vocabulary, a `confirmed` that is not a real date or is in the future or a reference repeated on the rule | buyers read exact names and numbers; a typo or an outdated edition is a credibility hit, refused before any human review (section 3.24) |
 | `rules_with_stale_framework_refs` (`frameworks.rs`) + the same test | a mapping's `confirmed` is older than the freshness window of the rule's domain | a mapping nobody has checked for a quarter may no longer match the published text (section 3.24) |
+| `rules_with_framework_claim_words` (`frameworks/wording.rs`) + `no_mapping_in_the_bundled_corpus_breaks_the_contract` (`crates/rules/tests/framework_wording.rs`) | a text field of a `[[frameworks]]` mapping holds a word of the framework wording contract (a form of compliant, certified, conforms and the rest anywhere, or of meets, fulfills, passes and the rest, since a mapping speaks of its framework), outside an allowlisted published name; names the rule and the field | the client package never says a client is compliant or certified with a framework (#487); a bad mapping title fails the build, not the export (section 3.24) |
 | `framework_due_report` (`frameworks/due.rs`), printed by `camerata corpus check` + `crates/rules/tests/framework_due_report.rs` | ADVISORY, never build-failing: lists every mapping and `FRAMEWORKS.toml` entry due for reconfirmation within the warning lead (14 days by default) with its id, `confirmed` date and the day it passes its window, plus any already past it or with no usable date; one line when nothing is due | the stale gate above trips on a calendar day on every branch at once; this says which mapping or entry to confirm again before it does (section 3.24) |
 | `corpus_rules_losing_qualifies_text_to_sources` (`lib.rs:2369`) | a rule's authored `qualifies` sits inside `[[sources]]` AND the rule therefore loses its summary | ten `go/` rules shipped with a discarded summary (gotcha 17) |
 | `corpus_rules_with_qualifies_nested_in_sources` + `req_w18_no_corpus_rule_authors_qualifies_inside_a_sources_block` | ANY `[[sources]]` block authors `qualifies`, summary-losing or not | the general shape, which the two narrower gates left a gap in: 19 annotations sat in it as a passing state until W18 gave them `relevance` (gotcha 17) |
@@ -2159,6 +2177,8 @@ Checklist when authoring or editing a rule:
 8. For a framework mapping (section 3.24): use an id from `FRAMEWORKS.toml`, copy the
    reference and title exactly as the publisher writes them, link the publisher's own page and
    set `confirmed` to the day you checked it. A new framework or edition is a registry edit.
+   Keep every field clear of the framework wording contract; a published title that holds one
+   of its words goes on `FRAMEWORK_CLAIM_ALLOWLIST` with its reason.
 9. After any edit to an existing rule: bump its `version` (section 3.20), then run
    `camerata corpus lock` and commit the lock with the rule (section 3.23).
 10. Run the camerata-rules test suite (and the server corpus tests) before considering the

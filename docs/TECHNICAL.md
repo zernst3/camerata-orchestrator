@@ -1961,8 +1961,8 @@ A rule may carry `[[frameworks]]` mappings (`FrameworkRef`, `crates/rules/src/fr
 which published framework item (an EU AI Act article, a NIST AI RMF subcategory, an OWASP Top 10
 entry) a finding under the rule is evidence for, with the item's title, the publisher's url, a
 relation (`evidence for` or `relates to`) and the date a person confirmed it. A mapping is kept
-apart from `[[sources]]`: the citation every export prints is built from the sources alone, and
-nothing in an export reads a mapping until feature C of epic #386 renders one. No corpus rule
+apart from `[[sources]]`: the citation every export prints is built from the sources alone. The
+one place an export reads a mapping is the framework references of #488 (below). No corpus rule
 carries a mapping yet. The field is empty by default, left out of the hash input and of the
 serialized rule when empty, so `CORPUS_LOCK.toml` and every saved run's rule snapshot are
 unchanged for every rule without one.
@@ -1996,9 +1996,105 @@ exactly when the gate fails. The gate is unchanged; no gate reads a registry ent
 `framework_citation_golden_tests` (`crates/server/src/report_export/`) pins every rule's
 citation text in the PDF data, `json/inspection.json`, the workbook and the datasets against a
 snapshot taken before #479 and checks that an export with a mapping on every rule is byte
-identical to one without. The gates run on the bundled corpus only: whatever renders a mapping
+identical to one without, once the framework references of #488 are taken out of it (the test
+first holds that they are there). The gates run on the bundled corpus only: whatever renders a mapping
 (feature C) must run `rules_with_invalid_framework_refs` on the rules it renders first, or
 refuse to render. Field reference: `docs/RULES_REFERENCE.md` 3.24.
+
+**The framework wording contract (#487).** The client package never says a client is compliant
+or certified with a framework, by construction. The contract lives once, in
+`crates/rules/src/frameworks/wording.rs`:
+`FRAMEWORK_CLAIM_WORDS` (refused everywhere: compliant, compliance, noncompliant, certified,
+certification, certify, conformity, conforms, conformant and accredited, whole words with case
+ignored, every form listed beside each), `FRAMEWORK_CLAIM_PHRASES` (meets, satisfies, fulfills,
+passes, approved, audited, adheres and aligned with, every form, refused only in a sentence that
+names a framework of the registry by its id, its name or a reference in one of its forms; a
+sentence ends at `.`, `!` or `?` before white space or at a blank line, never at a single line
+break, so a sentence the PDF wraps is still one) and `FRAMEWORK_CLAIM_ALLOWLIST` (a published
+name that holds a word, as its exact text plus a one line reason; today one source title).
+`framework_claim_hits` returns every hit with its byte range; `framework_claim_hits_about` reads
+every sentence as naming a framework, for text that speaks of one as a whole. The two fixed
+sentences are held here too: `FRAMEWORK_REFERENCES_DISCLAIMER` (wherever references appear) and
+`FRAMEWORK_LIMITS_NOTE` (any view organized by framework). Two gates hold text to it: the corpus
+test `rules_with_framework_claim_words` (`crates/rules/tests/framework_wording.rs`) over every
+text field of every mapping, read as text about the mapping's framework, naming the rule and the
+field (the same test holds every rule text field a package prints, `printed_rule_text`: the
+title, the decision's question and why, each option's label, directive, why and remediation and
+each source's title, through `rule_text_with_framework_claim_words`; a rule's own id is not a
+hit); and the release gate check `framework_claim_words` (check 21 below,
+`crates/server/src/release_gate/framework_claims.rs`) over every client file. The registry the
+gate reads is compiled in (`FrameworkRegistry::bundled`). The check excuses a hit only inside the
+client's quoted code (`snippet`, `Code seen`), in an id field (`is_identifier_field`: `id`,
+`parent`, `group_path`, a key ending `_id` or `_ids`, a header ending "id" or "ids"), inside a
+whole occurrence of a rule id of the bundled corpus (`rule_id_ranges`: matched exactly, neither
+neighbour a letter, digit, `-` or `_`; the ids come from the `CORPUS_LOCK.toml` compiled into the
+rules crate, `bundled_rule_ids`, so `ORCH-CONFORMANCE-1` is excused and `ORCH-CONFORMANCE-12` is
+not; a tickets.csv label that is such an id in lower case is excused too, every other label is
+read), or inside a whole occurrence of one of the client's own names (`OWNED_KEYS` in
+`json/inspection.json`, compared with white space removed so a wrapped path still matches). A
+name that holds a contract word and more (`acme/compliance-service`, "Compliance Partners Ltd")
+is excused wherever it stands. A name that is only a contract word (a repository called
+`compliance`, a client called "Compliance") is excused only in a name field (a JSON string under
+an owned key, a CSV or workbook cell under a `NAME_HEADERS` column, a text that is the name and
+nothing else) and, in prose, only in code form (`` `compliance` ``, `inline_code_ranges` in the
+rules crate, which #1111 reuses). Anywhere else in prose it reads as the claim, so the refusal
+names the word and the name and says how to fix it: for the client's name, give the fuller name
+in the inspection's settings; for another name, write it in code form in a sentence the
+operator wrote, or report the refusal when the package wrote the sentence. To keep every package clear of it, the
+report disclaimer and the PDF footer say "not an assurance" where they said "not a
+certification", the Deep tier's stage is "Deep security review" (the app's tier label, its report viewer and
+its stage name `STAGE_DEEP` say the same), and the review tree labels the
+`arch-conformance` category "Architecture" as the PDF already did (its stored key is unchanged).
+
+**Framework references on each finding (#488).** A finding carries the `[[frameworks]]`
+mappings of the rule it counts under (`counted_rule_id`: the library rule a rule fit moved it to,
+else its own rule), read from the rule snapshot the inspection ran with (the `corpus` every
+export builder is handed, section 14), never from the current corpus. A finding the finder named
+itself has no rule in the snapshot and so no reference. `crates/server/src/framework_refs.rs`
+builds them: `references_of` gives one `FrameworkReference` for each mapping (`framework`,
+`framework_name` from the registry, `reference`, `title`, `url`, `relation` and `label`, the
+fixed form `<framework name>, <reference> (<relation>)`, for example `EU AI Act, Article 50
+(relates to)`), ordered by framework in the order `FRAMEWORKS.toml` writes them
+(`FrameworkRegistry::ids_in_file_order`; `ids` stays alphabetical), then by reference in
+natural order (`compare_references`: Article 9 before Article 10), then by relation. One switch
+holds for the whole package (`framework_references_switch` in `xlsx_export.rs`): when a row it
+lists (one not ruled out) has a reference, every finding row of `json/inspection.json`,
+`json/all-findings.json` and `json/false-positives.json` carries a `framework_references` list
+(empty for an unmapped row), the CSV carries a `framework_references` column (the labels joined
+with "; ", the formula escape applied as to any cell), All problems carries a Framework
+references column after Standard cited (a place's cell lists every reference of the rows at it,
+each once, one per line) and Fix plan one after Rules (every reference of the rows of the Fix),
+and the disclaimer `FRAMEWORK_REFERENCES_DISCLAIMER` is `json/inspection.json`'s
+`framework_references_note` and a row above All problems' header (the links into All problems
+move down with it). The README adds a Framework references paragraph. A package with no
+reference carries none of it, so an export from a snapshot with no mapping is byte for byte what
+it was. Before any surface is built, `assemble_package` runs `require_valid_mappings`: when the
+snapshot holds a mapping, `rules_with_invalid_framework_refs` over it against the bundled
+registry, and a problem (or a registry that does not read) refuses the package, naming the rule.
+The gate check `framework reference parity` (check 19 below,
+`crates/server/src/release_gate/framework_refs_check.rs`) holds the copies together.
+
+**Framework items, the reverse view (#490).** `crates/server/src/framework_items.rs` turns the
+references around: `items_of_places` takes each All problems place (a problem, its Row id) with
+the references of its rows and gives one `FrameworkItem` for each framework item a problem
+relates to (`framework`, `reference`, `title`, `relation` and `finding_ids`, the Row ids of the
+problems that relate to it, in All problems order). A problem counts once for an item however
+many of its rows carry it; when one problem relates to an item and another is evidence for it,
+the item reads `evidence for`. Items are ordered as the references are (framework in file order,
+then reference in natural order). Only open problems count: a ruled-out row is not on All
+problems and adds to no item, and an item no problem relates to is not listed, so the view never
+reads as a clean bill for the rest of a framework. `xlsx_export::framework_items` builds the
+list from the same Layout as the workbook, and it is held three ways when the package switch is
+on: the Framework items sheet (a What we checked tab after Rules checked: Framework, Reference,
+Title, Relation, Problems, Row ids, with the disclaimer and the limits note in rows above the
+header), the `framework_items` list of `json/inspection.json`, and one sentence for each
+framework in the PDF after the Summary (`pdf_sentence`: "Findings in this inspection relate to N
+item(s) of the <framework name>.", with the disclaimer under them; the template reads
+`framework_items` from the data). The Glossary defines Framework references and Framework items
+only in a package that carries them. A package with no reference carries none of it. The gate
+check `framework reference parity` (`release_gate/framework_items_check.rs`) rebuilds the items
+from `json/inspection.json` and the All problems Row ids and holds the sheet, the JSON list, the
+PDF data and the PDF text to them.
 
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 
@@ -5336,16 +5432,18 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 16 | unsynced reviewer changes | the review screen holds no change the decision store has not accepted (an undo whose revoke has not landed would export the decision the reviewer took back) |
 | 17 | reviewer decision on split rules | every rule that is split between options with no convention, in a repo, carries the reviewer's ruling for that repo (an option accepted, or the rule left to the client) before a client package leaves (`release_gate/split_rules.rs`). A split rule is decided for a rule in a repo, never for a row. |
 | 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each (a ticket is one Task and names the Fixes it covers), the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
-| 19 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
-| 20 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
-| 21 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
+| 19 | framework reference parity | the framework references of every finding agree across `json/inspection.json`, `json/all-findings.json`, `json/false-positives.json`, `csv/all-findings.csv` and the workbook's All problems (each place's cell is every reference of its rows) and Fix plan (every reference of the Fix's rows) sheets, in the same order; each JSON label is the fixed form of its own fields; the field, the columns, the disclaimer row above All problems and `framework_references_note` are all present when a finding has a reference and all absent when none has (#488, `release_gate/framework_refs_check.rs`). The framework items of the open problems agree with the Framework items sheet (its two notes above the header, each row and no other), the `framework_items` list of `json/inspection.json`, the PDF data and the PDF text (each sentence once, no other, the disclaimer with them), and all are absent when no problem has a reference (#490, `release_gate/framework_items_check.rs`). Names the file and the Row id or Fix id. Held for every package. |
+| 20 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
+| 21 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, refuses the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids, and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form). A registry that does not parse refuses. Skipped for an internal package. |
+| 22 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
+| 23 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
 
 **Which checks an internal package skips.** The gate has one rule: every problem blocks, and there is no
 warn tier (`GateReport::is_clean`). An internal package released with `release_internal`
 (`allow_incomplete` in `gate_report`) skips the checks that wait on a reviewer or on client facing
 text: reviewer decision on unverified evidence (7), on restored findings (9), on split-out problems
 (10), on flagged findings (11), on critical and unsure findings (12), on split rules (17), the junk
-content part of finding content (6), client text style (19), and the incomplete run refusal inside the
+content part of finding content (6), client text style (20), framework claim words (21), and the incomplete run refusal inside the
 manifest check (14). It still applies secrets, dataset set, dataset parity, row parity, counts, the
 tool claim part of finding content, decision records behind merged rows (8), confidentiality marking,
 the rest of the manifest check, provenance (with the rule that an internal README carries the
@@ -13575,7 +13673,7 @@ the start (and the plan) is refused as for any such pattern, and the refusal add
 as "acme-repo/src/**"`. All three restore paths, a resume, a rerun
 (`--rerun-deterministic`) and a recheck (`--recheck-saved`), restore the saved arguments through
 `repo_folders::saved_args` and read those folders as saved, wherever they are run from, so the
-clone folder the run read stays an operator root of the release gate (check 21) and none of them
+clone folder the run read stays an operator root of the release gate (check 23) and none of them
 reads another folder of the same name. Fail closed: each of the three refuses a saved folder that
 is relative (a run saved by an older build), "run <id> saved its repository folder as the relative
 path P, so Camerata cannot tell which folder the run read or keep that folder out of the client
