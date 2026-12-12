@@ -11616,13 +11616,17 @@ primitive calls it right after `refuse_client_repo` and before the recording hos
 | `ProviderHandle::post_clarifying_questions` | the questions, when the handle is live |
 | `ProviderHandle::push_status` | every string of the status report, when the handle is live |
 | `create_app::scaffold_and_register` | the new repository's name and description, before the scaffold |
+| `arm::arm_repo` | every governance file's path and content (custom rule text, an ignore's reason and ticket in the baseline file) |
+| `workspace::apply_local` (and `apply_local_and_push`), only when it pushes | the commit message and every governance file, before any local work |
 
 The routes that open a pull request after a push (`uow_pr_open`, `uow_intake_ship` per repository,
 `ship_repo` through `ship`) check the title and body before the worktree push, so a refusal sends
-nothing at all. Writes that carry no text the app wrote are not checked: `add_assignee_to_issue`
-(a login), `link_sub_issue` (ids), the issue reads, `arm::arm_repo`, emit and ignore (governance
-files through the contents API) and `create_and_push_repo`. Branch pushes (`push_branch`,
-`apply_local`) carry code and commit messages, not text the app writes to the code host, and are
+nothing at all. `onboard_ignore` checks the reason and ticket (and refuses a client repository)
+before it reads the repository's baseline file, so a refusal asks the code host nothing. The emit
+routes (`emit_project` through `emit_to_repos`, `onboard_apply` and `emit_project_local` through
+`apply_local`) reach the check in the primitive. Writes that carry no text the app wrote are not
+checked: `add_assignee_to_issue` (a login), `link_sub_issue` (ids), the issue reads and
+`create_and_push_repo`. A unit's branch push (`push_branch`) carries code and commit messages and is
 not part of this check. The `camerata worktracker-live` command posts a fixed question.
 
 Which values: the found key values of every inspection on this machine, not only the receiving
@@ -11632,8 +11636,14 @@ record covers that. The records read are every `InspectionStore` entry of every 
 project's last inspection (`last_scan`) and the most recent one (`recent_scan`), skipping a report
 already read by its run id. It fails closed: a record that is `SavedBeforeRecording` or
 `Unreadable` refuses every send, with the location naming the inspection (`(the inspection of
-<project> started <time>)`) and the way out (`KEY_VALUE_CHECK_WAY_OUT`). A run still in progress has
-no record yet and is not read.
+<project> started <time>)`) and the way out (`KEY_VALUE_CHECK_WAY_OUT`). An inspection file the store
+cannot read is a list it cannot see, so it refuses too: `InspectionStore::unread_files`, read at check
+time, names every `*.json.corrupt` in the inspections folder (a file that did not read is moved aside
+to that name when the store opens, now or at an earlier start), a file that could be neither read nor
+moved aside and the folder itself when it exists but cannot be listed. Each refuses with the location
+`(the inspection file <name>)` and `UNREAD_FILE_WHY` (restore the file, or remove it), never the
+file's content; removing or restoring the file clears it without a restart. A run still in progress
+has no record yet and is not read.
 
 A refusal is the typed `KeyValueRefusal` (`"<what> was not written: <line> <why>"`, naming the
 line and the place the value was found, never the value). `AppError` answers it through
@@ -11642,15 +11652,19 @@ line and the place the value was found, never the value). `AppError` answers it 
 "key_values", message, error, problems: [{ file, location, message }] }`. The design publish turns
 it into a warning on the node, the onboarding open-pr and emit-local routes into the repository's
 message, the sign-off into a skipped evidence comment (`evidence_pr_comment_skipped` in the unit's
-history, the sign-off still recorded) and the clarification write-back into a log line, the
-question staying in the local record.
+history, the sign-off still recorded) and the clarification write-back into a
+`clarification_not_posted` entry in the unit's history (the #785 refusal too), the question staying
+in the local record.
 
 Tests (`crates/server/src/key_values_send_tests.rs`): a found key value is planted from
 `camerata_secrets::fixtures` into a saved inspection of a client project, and each route is called
 on an internal project's recorded repository (`recorded-` owner, no network) with the value in its
 text: every route answers the refusal with zero recorded calls and no hex of the value in the
-body, and a clean twin of each reaches the recording host. A saved inspection with no record or an
-unreadable one refuses every send; a machine with only clean or unsearched inspections sends. Every
+body, and a clean twin of each reaches the recording host (the ignore route's baseline read is
+recorded as `fetch_baseline`, so its test shows nothing was asked). A saved inspection with no
+record or an unreadable one refuses every send, and so does an inspection file that did not read
+(moved aside at open, or already set aside); a machine with only clean or unsearched inspections
+sends. Every
 primitive is called directly twice (planted, then clean). Source scans keep the list of text sends
 (`TEXT_SENDS`: the check comes before `intercept(`, the transport and any push) and the list of
 writes that send no text (`NO_TEXT_SENDS`) in step with the files that call the code host. The UI

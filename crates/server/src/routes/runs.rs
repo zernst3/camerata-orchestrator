@@ -1957,8 +1957,10 @@ pub(crate) async fn post_clarification(
         if let Ok(Some(story)) = state.stories.get(&story_id).await {
             if let Some(reference) = story.external_ref.as_ref() {
                 let questions = [req.question.clone()];
-                // #785: a client engagement's repository is never written to; the question
-                // stays in the local record.
+                // #785: a client engagement's repository is never written to; #1006: a question
+                // that holds a found key value is not sent. Either way the question stays in the
+                // local record and the unit's history carries the sentence, so the operator
+                // sees it was not posted (never the value).
                 if let Err(e) = state
                     .provider
                     .current()
@@ -1970,7 +1972,19 @@ pub(crate) async fn post_clarification(
                     )
                     .await
                 {
-                    eprintln!("[camerata-server] clarify write-back to tracker failed: {e}");
+                    let refused = crate::key_values::send_refusal_in(&e)
+                        .map(ToString::to_string)
+                        .or_else(|| crate::client_delivery::refusal_in(&e).map(|r| r.to_string()));
+                    match refused {
+                        Some(sentence) => state.uow.append_history(
+                            &story_id,
+                            "clarification_not_posted",
+                            &sentence,
+                        ),
+                        None => {
+                            eprintln!("[camerata-server] clarify write-back to tracker failed: {e}")
+                        }
+                    }
                 }
             }
         }

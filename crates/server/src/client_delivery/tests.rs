@@ -594,11 +594,31 @@ async fn every_delivery_primitive_refuses_a_client_repo_itself_and_passes_an_int
         .await
     });
     both!("apply_local push", |repo, owner, nm| async {
-        crate::workspace::apply_local(p, dir, repo, None, "work", &files, "m", "tok", true, true)
-            .await
+        crate::workspace::apply_local(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            dir,
+            repo,
+            None,
+            "work",
+            &files,
+            "m",
+            "tok",
+            true,
+            true,
+        )
+        .await
     });
     both!("arm_repo", |repo, owner, nm| async {
-        crate::arm::arm_repo(p, owner, nm, "tok", &files).await
+        crate::arm::arm_repo(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            owner,
+            nm,
+            "tok",
+            &files,
+        )
+        .await
     });
     both!("arm post_pr_comment", |repo, owner, nm| async {
         crate::arm::post_pr_comment(

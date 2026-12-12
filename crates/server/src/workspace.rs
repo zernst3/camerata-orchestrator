@@ -1020,6 +1020,7 @@ pub async fn create_branch(root: &Path, repo: &str, branch: &str) -> anyhow::Res
 #[allow(clippy::too_many_arguments)]
 pub async fn apply_local_and_push(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     dir: &Path,
     repo: &str,
     clone_root: Option<&Path>,
@@ -1030,7 +1031,7 @@ pub async fn apply_local_and_push(
 ) -> anyhow::Result<String> {
     // Back-compat wrapper for callers (onboarding) that always want branch + commit + push.
     apply_local(
-        projects, dir, repo, clone_root, branch, files, commit_msg, token, true, true,
+        projects, keys, dir, repo, clone_root, branch, files, commit_msg, token, true, true,
     )
     .await
 }
@@ -1050,6 +1051,7 @@ pub async fn apply_local_and_push(
 #[allow(clippy::too_many_arguments)]
 pub async fn apply_local(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     dir: &Path,
     repo: &str,
     clone_root: Option<&Path>,
@@ -1070,6 +1072,12 @@ pub async fn apply_local(
     // #785: the push below is delivery; decide by the repository, before any local work.
     if do_push {
         crate::client_delivery::refuse_client_repo(projects, repo)?;
+        // #1006: the governance files carry text the operator typed (custom rule text, ignore
+        // reasons) and the commit message; a push is checked before any local work.
+        keys.refuse_send(
+            "The governance files",
+            &format!("{commit_msg}\n{}", crate::key_values::files_text(files)),
+        )?;
     }
     // The repo must be local. With a workspace root (`clone_root`), clone it into that root if
     // it isn't on disk yet. With a per-repo path override (`clone_root = None`), the folder must

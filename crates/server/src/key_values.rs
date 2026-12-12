@@ -185,6 +185,21 @@ pub fn titled(title: &str, body: &str) -> String {
     format!("{title}\n{body}")
 }
 
+/// Why a send refuses while an inspection file cannot be read (#1006, fail closed).
+pub const UNREAD_FILE_WHY: &str = "could not be read, so the text cannot be checked against the \
+     key values its inspections found. Restore the file, or remove it if those inspections are \
+     not needed, then send again";
+
+/// The text of files about to be written to a code host as the check reads it: each file's path,
+/// then its content, one after another.
+pub fn files_text(files: &[(String, String)]) -> String {
+    files
+        .iter()
+        .map(|(path, content)| format!("{path}\n{content}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Every string of `value` (object keys included), one per line: the text of a structured send
 /// (a tracker status report) as the check reads it, whatever the tracker renders from it.
 pub fn strings_of(value: &serde_json::Value) -> String {
@@ -329,6 +344,21 @@ impl FoundKeyValues {
                             &|| "(the most recent inspection)".to_string(),
                             report.ledger.key_values(),
                         );
+                    }
+                }
+                drop(recent);
+                // A file the store could not read holds inspections whose key values are
+                // unknown: refuse (fail closed), naming the file, never its content.
+                for name in state.inspections.unread_files() {
+                    let at = if name.ends_with(".json")
+                        || name.ends_with(crate::inspections::SET_ASIDE_SUFFIX)
+                    {
+                        format!("(the inspection file {name})")
+                    } else {
+                        format!("({name})")
+                    };
+                    if !problems.iter().any(|(a, _)| *a == at) {
+                        problems.push((at, UNREAD_FILE_WHY.to_string()));
                     }
                 }
             }

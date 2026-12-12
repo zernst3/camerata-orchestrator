@@ -513,6 +513,7 @@ pub(crate) async fn onboard_arm(
 
     let results = emit_to_repos(
         &state.projects,
+        &crate::key_values::FoundKeyValues::of(&state),
         &repos,
         &repo_local,
         &custom,
@@ -638,6 +639,7 @@ pub(crate) async fn onboard_apply(
         let msg = format!("chore(governance): apply Camerata ruleset to {repo}");
         match crate::workspace::apply_local_and_push(
             &state.projects,
+            &crate::key_values::FoundKeyValues::of(&state),
             &dir,
             repo,
             clone_root,
@@ -1083,6 +1085,12 @@ pub(crate) async fn fetch_baseline(
 ) -> crate::suppression::Baseline {
     use base64::Engine as _;
     use camerata_worktracker::{HttpTransport, ReqwestTransport};
+    // A recorded test repository is never asked (the read is recorded, then an empty baseline).
+    #[cfg(test)]
+    if crate::workspace::outbound::intercept("fetch_baseline", &format!("{owner}/{repo}")).is_some()
+    {
+        return crate::suppression::Baseline::default();
+    }
     let Ok(transport) = ReqwestTransport::new(format!("Bearer {token}")) else {
         return crate::suppression::Baseline::default();
     };
@@ -1127,6 +1135,22 @@ pub(crate) async fn onboard_ignore(
         .repo
         .split_once('/')
         .ok_or_else(|| AppError::bad_request(anyhow::anyhow!("repo must be owner/repo")))?;
+    // #785: a client repository is refused before its baseline is even read (`arm_repo`
+    // refuses it too). #1006: the reason and ticket are typed by the operator and go into the
+    // baseline file on the code host, so they are checked before the read as well: a refusal
+    // asks the code host nothing.
+    crate::client_delivery::refuse_client_repo(&state.projects, &req.repo)
+        .map_err(|refusal| AppError(anyhow::Error::new(refusal)))?;
+    crate::key_values::FoundKeyValues::of(&state)
+        .refuse_send(
+            "The ignore",
+            &format!(
+                "{}\n{}",
+                req.reason,
+                req.ticket.as_deref().unwrap_or_default()
+            ),
+        )
+        .map_err(|refusal| AppError(anyhow::Error::new(refusal)))?;
 
     let mut baseline = fetch_baseline(owner, name, &token).await;
     let now = chrono::Utc::now().to_rfc3339();
@@ -1147,6 +1171,7 @@ pub(crate) async fn onboard_ignore(
         .map_err(|e| AppError(anyhow::anyhow!("serialize baseline: {e}")))?;
     let url = crate::arm::arm_repo(
         &state.projects,
+        &crate::key_values::FoundKeyValues::of(&state),
         owner,
         name,
         &token,
@@ -2289,6 +2314,7 @@ pub(crate) fn save_armed_to_project(
 /// rules bound to it plus the domain-matching custom rules.
 pub(crate) async fn emit_to_repos(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     repos: &[String],
     rules: &[crate::arm::ArmRule],
     custom: &[crate::project::CustomRule],
@@ -2318,7 +2344,7 @@ pub(crate) async fn emit_to_repos(
         if let Some(baseline_json) = baselines.get(repo) {
             files.push((".camerata/baseline.json".to_string(), baseline_json.clone()));
         }
-        match crate::arm::arm_repo(projects, owner, name, token, &files).await {
+        match crate::arm::arm_repo(projects, keys, owner, name, token, &files).await {
             Ok(url) => results.push(serde_json::json!({ "repo": repo, "ok": true, "url": url })),
             Err(e) => results
                 .push(serde_json::json!({ "repo": repo, "ok": false, "message": format!("{e}") })),
@@ -2483,6 +2509,7 @@ pub(crate) async fn emit_project(
     let no_baselines = std::collections::HashMap::new();
     let results = emit_to_repos(
         &state.projects,
+        &crate::key_values::FoundKeyValues::of(&state),
         &repos,
         &rules,
         &project.ruleset.custom,
@@ -2612,6 +2639,7 @@ pub(crate) async fn emit_project_local(
         let msg = format!("chore(governance): re-emit Camerata ruleset to {repo}");
         match crate::workspace::apply_local(
             &state.projects,
+            &crate::key_values::FoundKeyValues::of(&state),
             &dir,
             repo,
             clone_root,

@@ -36,8 +36,14 @@ struct Rig {
 /// A state with a GitHub token and a workspace folder, an internal project listing `repos` and a
 /// client engagement.
 fn rig(repos: &[&str]) -> Rig {
+    rig_with(repos, |_| {})
+}
+
+/// [`rig`], with `prepare` run over the data folder before the state opens it.
+fn rig_with(repos: &[&str], prepare: impl FnOnce(&std::path::Path)) -> Rig {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path().canonicalize().unwrap();
+    prepare(&root.join("data"));
     let state = AppState::from_data_dir(&root.join("data"));
     state
         .credential_store
@@ -680,6 +686,24 @@ async fn a_clarifying_question_that_holds_a_found_key_stays_on_this_machine() {
         tracker.writes.lock().unwrap().is_empty(),
         "the tracker was asked"
     );
+    // Review round 1, must-fix 3: the operator is told, in the unit's history, with the
+    // sentence and never the value.
+    let history = rig.state.uow.get_or_create(&story_id).history;
+    let skipped: Vec<&crate::uow::HistoryEntry> = history
+        .iter()
+        .filter(|h| h.kind == "clarification_not_posted")
+        .collect();
+    assert_eq!(skipped.len(), 1, "{history:?}");
+    assert!(
+        skipped[0].text.contains("was not written")
+            && skipped[0].text.contains("(value-aware seal sweep)"),
+        "{}",
+        skipped[0].text
+    );
+    assert!(
+        !skipped[0].text.contains(key.trim_start_matches("0x")),
+        "the history names the value"
+    );
 
     let _ = call(
         &rig.state,
@@ -688,6 +712,65 @@ async fn a_clarifying_question_that_holds_a_found_key_stays_on_this_machine() {
     )
     .await;
     assert_eq!(*tracker.writes.lock().unwrap(), vec!["post 9".to_string()]);
+    let history = rig.state.uow.get_or_create(&story_id).history;
+    assert_eq!(
+        history
+            .iter()
+            .filter(|h| h.kind == "clarification_not_posted")
+            .count(),
+        1,
+        "a question that was written adds no note"
+    );
+}
+
+/// Review round 1, must-fix 1: an ignore writes the baseline file to the code host, and its
+/// reason and ticket are text the operator types. Checked before the baseline is even read.
+#[tokio::test]
+async fn an_ignore_whose_reason_holds_a_found_key_is_refused_and_writes_nothing() {
+    let repo = "recorded-own/kv-ignore";
+    let rig = rig(&[repo]);
+    let key = plant(&rig, 81);
+    let ignore = |reason: String, ticket: Option<String>| {
+        serde_json::json!({
+            "repo": repo,
+            "findings": [{ "rule_id": "R", "path": "a.rs", "snippet": "x" }],
+            "reason": reason,
+            "ticket": ticket,
+        })
+    };
+    let (status, json, raw) = call(
+        &rig.state,
+        "/api/onboard/ignore",
+        ignore(
+            format!("Accepted: the test signer {key} is a fixture."),
+            None,
+        ),
+    )
+    .await;
+    assert_refused("ignore reason", status, &json, &raw, &key);
+    let (status, json, raw) = call(
+        &rig.state,
+        "/api/onboard/ignore",
+        ignore("Accepted.".to_string(), Some(format!("Ticket for {key}"))),
+    )
+    .await;
+    assert_refused("ignore ticket", status, &json, &raw, &key);
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
+
+    // The clean twin reads the baseline and writes it.
+    let _ = call(
+        &rig.state,
+        "/api/onboard/ignore",
+        ignore("Accepted: a test fixture.".to_string(), None),
+    )
+    .await;
+    assert_eq!(
+        outbound::calls_for(repo),
+        vec!["fetch_baseline".to_string(), "arm_repo".to_string()]
+    );
 }
 
 // ── Fail closed: a list that is missing or cannot be read ────────────────────────────────────
@@ -818,6 +901,74 @@ async fn a_found_key_kept_only_in_a_last_or_most_recent_inspection_is_refused() 
     assert!(outbound::calls_for(repo).is_empty());
 }
 
+/// Review round 1, must-fix 2: an inspection file that cannot be read is set aside when the
+/// app opens, and the key values its inspections found are then unknown. Every send refuses,
+/// naming the file (never its content), until the file is restored or removed.
+#[tokio::test]
+async fn a_send_is_refused_while_an_inspection_file_cannot_be_read() {
+    // A file that does not parse: moved aside to `proj-x.json.corrupt` when the app opens.
+    let repo = "recorded-own/kv-unread-1";
+    let rig = rig_with(&[repo], |data| {
+        let dir = data.join("inspections");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("proj-x.json"), "this is not an inspection").unwrap();
+    });
+    let comment = |repo: &str| serde_json::json!({ "work_item_id": format!("github:{repo}#1"), "body": "Hello." });
+    let (status, json, raw) = call(&rig.state, "/api/workitems/comment", comment(repo)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{raw}");
+    assert_eq!(json["refused"], SEND_REFUSED, "{raw}");
+    let message = json["message"].as_str().unwrap();
+    assert!(
+        message.contains("(the inspection file proj-x.json.corrupt)"),
+        "{message}"
+    );
+    assert!(message.contains("could not be read"), "{message}");
+    assert!(
+        !message.contains("this is not an inspection"),
+        "the file's content is shown: {message}"
+    );
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
+
+    // Removing the file clears it: the next send goes through.
+    std::fs::remove_file(
+        rig.state
+            .inspections
+            .dir()
+            .unwrap()
+            .join("proj-x.json.corrupt"),
+    )
+    .unwrap();
+    let _ = call(&rig.state, "/api/workitems/comment", comment(repo)).await;
+    assert_eq!(
+        outbound::calls_for(repo),
+        vec!["comment_on_issue".to_string()]
+    );
+
+    // A file already set aside before the app opened refuses the same way.
+    let repo = "recorded-own/kv-unread-2";
+    let other = rig_with(&[repo], |data| {
+        let dir = data.join("inspections");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("proj-y.json.corrupt"), "{").unwrap();
+    });
+    let (status, json, raw) = call(&other.state, "/api/workitems/comment", comment(repo)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{raw}");
+    assert!(
+        json["message"]
+            .as_str()
+            .unwrap()
+            .contains("(the inspection file proj-y.json.corrupt)"),
+        "{raw}"
+    );
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
+}
+
 // ── The primitives, called directly ──────────────────────────────────────────────────────────
 
 /// A tracker that records what it was asked to write.
@@ -899,6 +1050,8 @@ async fn every_send_primitive_refuses_text_that_holds_a_found_key_and_sends_clea
         "kvp-pr",
         "kvp-branch-pr",
         "kvp-ship",
+        "kvp-arm",
+        "kvp-apply",
     ];
     let repos: Vec<String> = names.iter().map(|n| format!("{owner}/{n}")).collect();
     let listed: Vec<&str> = repos.iter().map(String::as_str).collect();
@@ -982,6 +1135,39 @@ async fn every_send_primitive_refuses_text_that_holds_a_found_key_and_sends_clea
     });
     twice!("ship", &repos[9], "ship", |t| {
         crate::workspace::ship(p, &keys, &repos[9], "work", "Rotate", t, dir.path(), "tok")
+    });
+    // Review round 1, must-fix 1: the governance files (custom rule text, an ignore's reason).
+    twice!("arm_repo", &repos[10], "arm_repo", |t| {
+        crate::arm::arm_repo(
+            p,
+            &keys,
+            owner,
+            names[10],
+            "tok",
+            &[(".camerata/rules.md".to_string(), t.to_string())],
+        )
+    });
+    let clone = TempDir::new().unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(clone.path())
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "git init");
+    twice!("apply_local push", &repos[11], "apply_local push", |t| {
+        crate::workspace::apply_local(
+            p,
+            &keys,
+            clone.path(),
+            &repos[11],
+            None,
+            "camerata/onboard-governance",
+            &[(".camerata/rules.md".to_string(), t.to_string())],
+            "Add governance",
+            "tok",
+            false,
+            true,
+        )
     });
 }
 
@@ -1084,7 +1270,9 @@ const TEXT_SENDS: &[(&str, &str)] = &[
     ("github_issues.rs", "add_labels_to_issue"),
     ("onboard/report.rs", "create_issue"),
     ("arm.rs", "post_pr_comment"),
+    ("arm.rs", "arm_repo"),
     ("workspace.rs", "ship"),
+    ("workspace.rs", "apply_local"),
     ("workspace.rs", "open_pr_with_base"),
     ("provider.rs", "post_clarifying_questions"),
     ("provider.rs", "push_status"),
@@ -1100,11 +1288,6 @@ const NO_TEXT_SENDS: &[(&str, &str, &str)] = &[
     ),
     ("github_issues.rs", "add_assignee_to_issue", "a login"),
     ("github_issues.rs", "link_sub_issue", "two issue ids"),
-    (
-        "arm.rs",
-        "arm_repo",
-        "governance files through the contents API (code, not a ticket)",
-    ),
     (
         "create_app.rs",
         "create_and_push_repo",
