@@ -162,16 +162,19 @@ done
 [ -f "$SC/target/CACHEDIR.TAG" ] && r=present || r=gone;                 ok "real kept scan build target survives (all tiers)" present "$r"
 [ -f "$SC/target/release/camerata-server" ] && r=present || r=gone;      ok "real kept scan build release survives" present "$r"
 [ -f "$SC/target/debug/incremental/x" ] && r=present || r=gone;          ok "real kept scan build incremental survives" present "$r"
-runguard --dry-run | grep -qF "camerata-scan-t1/target (kept scan build, never swept)" && r=logged || r=silent; ok "kept scan build is logged" logged "$r"
+# The guard's whole output is read before the grep. A `| grep -q` closes the pipe at its first
+# match while the guard is still writing; on the GitHub macOS runner the guard then never
+# finished and the test hung (#1022).
+runguard --dry-run > "$T/dry.out"; grep -qF "camerata-scan-t1/target (kept scan build, never swept)" "$T/dry.out" && r=logged || r=silent; ok "kept scan build is logged" logged "$r"
 ok "worktree loop skips a camerata-scan-* worktree" present "$([ -d "$WT/camerata-scan-w" ] && echo present || echo gone)"
-runguard --dry-run | grep -qF "would remove merged worktree $WT/camerata-scan-w" && r=listed || r=skipped; ok "dry run never lists a scan worktree" skipped "$r"
+runguard --dry-run > "$T/dry.out"; grep -qF "would remove merged worktree $WT/camerata-scan-w" "$T/dry.out" && r=listed || r=skipped; ok "dry run never lists a scan worktree" skipped "$r"
 [ -d "$T/my-camerata-scan-x/target" ] && r=present || r=gone; ok "my-camerata-scan-x is NOT protected (component match only)" gone "$r"
 for k in camerata-triage-build marked; do
     [ -f "$T/$k/target/release/camerata-server" ] && r=present || r=gone; ok "real $k release survives (all tiers)" present "$r"
     [ -f "$T/$k/target/debug/incremental/x" ] && r=present || r=gone;   ok "real $k incremental survives" present "$r"
 done
-runguard --dry-run | grep -qF "camerata-triage-build/target (owner triage build, never swept)" && r=logged || r=silent; ok "triage build is logged" logged "$r"
-runguard --dry-run | grep -qF "marked/target (kept by $T/marked/.cargo-guard-keep, never swept)" && r=logged || r=silent; ok "keep marker is logged" logged "$r"
+runguard --dry-run > "$T/dry.out"; grep -qF "camerata-triage-build/target (owner triage build, never swept)" "$T/dry.out" && r=logged || r=silent; ok "triage build is logged" logged "$r"
+runguard --dry-run > "$T/dry.out"; grep -qF "marked/target (kept by $T/marked/.cargo-guard-keep, never swept)" "$T/dry.out" && r=logged || r=silent; ok "keep marker is logged" logged "$r"
 [ -d "$T/old-camerata-triage-build/target" ] && r=present || r=gone; ok "old-camerata-triage-build is NOT protected (component match only)" gone "$r"
 # resolved roots: relative '.' from inside the kept folder, and a symlink with a trailing slash
 (cd "$T/camerata-scan-t2" && CARGO_GUARD_REPOS_ROOT=. CARGO_GUARD_ORCH_REPO="$ORCH" CARGO_GUARD_MERGE_TARGETS=main CARGO_GUARD_ACTIVE_MINUTES=0 CARGO_GUARD_STAMP="$T/stamp" CARGO_GUARD_VOLUME="$T" CARGO_GUARD_TIER1_GIB=100000 CARGO_GUARD_TIER2_GIB=100000 CARGO_GUARD_TIER3_GIB=100000 exec bash "$GUARD" 2>&1) | sed 's/^/  rel: /'
