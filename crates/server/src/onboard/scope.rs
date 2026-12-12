@@ -403,7 +403,8 @@ struct WalkChecks {
 
 /// The pre-start rows of #855 for smart contract files and files of a type nothing reads or lists
 /// (both as given, in pattern form): the smart contract row, then one row per type, most files
-/// first, every image, font or other binary type before the types nobody has listed (#861), each
+/// first, every image, font or other binary type (#861), then every compiled or packaged type
+/// (#996), before the types nobody has listed, each
 /// named under its group (`files::not_read_type_line`). The command line's warning and the app's
 /// pre-start check word them the same.
 pub(crate) fn not_read_rows(
@@ -415,7 +416,7 @@ pub(crate) fn not_read_rows(
             .into_iter()
             .collect();
     let mut types = super::files::type_tally(unrecognized);
-    super::files::binary_types_first(&mut types, |(extension, _)| extension);
+    super::files::types_in_group_order(&mut types, |(extension, _)| extension);
     for (extension, files) in types {
         rows.push(camerata_ui_core::readiness::NotReadRow {
             line: super::files::not_read_type_line(&extension, files),
