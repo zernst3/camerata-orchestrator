@@ -11,8 +11,10 @@
 //! ```
 //!
 //! The key is `#[serde(default)]` on the map, so a map written before the channel existed (schema
-//! version 3 or 4 without it) reads as having no unread file. Adding it needed no schema bump,
-//! by the map's own rule (a new field with a default).
+//! version 3 or 4) reads as having no unread file. Adding it still bumped the schema to version 5
+//! (owner ruling on PR 1044): the default, an empty list, reads as "every file was read", so a
+//! version 4 reader would drop the key and read a map with unread files as complete. It refuses
+//! a version 5 map instead (`MapReadError::NewerSchema`).
 
 use serde::{Deserialize, Serialize};
 

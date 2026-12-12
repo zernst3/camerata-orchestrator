@@ -155,15 +155,18 @@ pub fn model_call_inventory(
 
 /// The map `extractors` build through the registry. When the registry refuses the map, no call
 /// site is returned and every source file the call-site extractor would have read is named
-/// unread with the reason (fail closed: a refused map never reads as a complete one).
+/// unread with the reason (fail closed: a refused map never reads as a complete one). The
+/// reason is client text, so it is a plain sentence; the build error's developer text goes to
+/// the log.
 pub(crate) fn inventory_with(
     repo: &RepoView<'_>,
     extractors: &[Box<dyn AiExtractor>],
 ) -> ModelCallInventory {
     let map = build_map(repo, extractors).unwrap_or_else(|refused| {
-        let reason = resolve::because(format!(
-            "the AI map was refused ({refused}), so this file's model calls are not listed"
-        ));
+        tracing::warn!(repo = repo.spec, error = %refused, "the AI map was refused");
+        let reason = resolve::because(
+            "the AI map could not be built safely, so this file's model calls are not listed",
+        );
         let unread = candidate_files(repo)
             .into_iter()
             .map(|(path, _)| UnreadFile {

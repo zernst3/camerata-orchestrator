@@ -74,13 +74,18 @@ use std::collections::BTreeMap;
 /// a tool, an endpoint or a store is marked, so a new fact there follows the same rule.
 ///
 /// Bump it when a field is renamed or removed, a field's type changes, a field without a
-/// default is added or an enum gains a value: an older reader cannot read those.
+/// default is added or an enum gains a value: an older reader cannot read those. Bump it too
+/// when a new field's default reads as "complete" (an empty list of what was left out, say): an
+/// older reader would drop the field and read the map as complete, so it must refuse the map
+/// instead.
 ///
 /// Version 2 (#786): [`Runtime`] gained `worker`.
 /// Version 3 (#836): [`Operation`] gained `image`, `speech`, `transcription`, `translation` and
 /// `moderation`.
 /// Version 4 (#998): [`Operation`] gained `video` and `ocr`.
-pub const SCHEMA_VERSION: u32 = 4;
+/// Version 5 (#835): the map gained `unread`, and an older reader would read a map with unread
+/// files as complete.
+pub const SCHEMA_VERSION: u32 = 5;
 
 /// The language of the file a call site is in. The extractors cover these three (#458).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -378,32 +383,39 @@ pub enum MapReadError {
 impl TryFrom<AiInventoryWire> for AiInventory {
     type Error = MapReadError;
     fn try_from(wire: AiInventoryWire) -> Result<Self, Self::Error> {
-        if wire.schema_version > SCHEMA_VERSION {
-            return Err(MapReadError::NewerSchema {
-                found: wire.schema_version,
-                known: SCHEMA_VERSION,
-            });
-        }
-        if wire.identity_version > IDENTITY_VERSION {
-            return Err(MapReadError::NewerIdentity {
-                found: wire.identity_version,
-                known: IDENTITY_VERSION,
-            });
-        }
-        let pending = EntryId::pending();
-        let mut ids = (wire.call_sites.iter().map(CallSite::id))
-            .chain(wire.vector_stores.iter().map(VectorStore::id));
-        if ids.any(|id| *id == pending) {
-            return Err(MapReadError::PendingId);
-        }
-        Ok(AiInventory {
-            schema_version: wire.schema_version,
-            identity_version: wire.identity_version,
-            call_sites: wire.call_sites,
-            vector_stores: wire.vector_stores,
-            unread: wire.unread,
-        })
+        read_wire(wire, SCHEMA_VERSION)
     }
+}
+
+/// Read a written map as a reader that knows schema versions up to `known_schema`. This build
+/// reads with [`SCHEMA_VERSION`]; the tests read with an older version to show what an older
+/// build does with a map this build writes.
+fn read_wire(wire: AiInventoryWire, known_schema: u32) -> Result<AiInventory, MapReadError> {
+    if wire.schema_version > known_schema {
+        return Err(MapReadError::NewerSchema {
+            found: wire.schema_version,
+            known: known_schema,
+        });
+    }
+    if wire.identity_version > IDENTITY_VERSION {
+        return Err(MapReadError::NewerIdentity {
+            found: wire.identity_version,
+            known: IDENTITY_VERSION,
+        });
+    }
+    let pending = EntryId::pending();
+    let mut ids = (wire.call_sites.iter().map(CallSite::id))
+        .chain(wire.vector_stores.iter().map(VectorStore::id));
+    if ids.any(|id| *id == pending) {
+        return Err(MapReadError::PendingId);
+    }
+    Ok(AiInventory {
+        schema_version: wire.schema_version,
+        identity_version: wire.identity_version,
+        call_sites: wire.call_sites,
+        vector_stores: wire.vector_stores,
+        unread: wire.unread,
+    })
 }
 
 /// Sort entries by position, then by their whole content, so two entries an extractor reports

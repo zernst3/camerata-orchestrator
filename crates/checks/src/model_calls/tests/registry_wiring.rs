@@ -123,7 +123,9 @@ impl AiExtractor for Replacing {
 /// Fail closed: when the registry refuses the map (an extractor broke the ids), the entry point
 /// does not return a map that looks complete. It has no call site, and every file the extractor
 /// would have read is unread with a reason that says the map was refused. Files it never reads
-/// (a stylesheet, test code) are not named.
+/// (a stylesheet, test code) are not named. The reason is client text (the client package shows
+/// it), so it is the plain sentence, not the developer text of the build error; that goes to
+/// the log.
 #[test]
 fn a_refused_map_names_every_source_file_unread() {
     let files = owned(&[
@@ -147,11 +149,11 @@ fn a_refused_map_names_every_source_file_unread() {
     let unread: Vec<&str> = inv.unread.iter().map(|u| u.file.as_str()).collect();
     assert_eq!(unread, vec!["app/b.py", "src/a.ts"]);
     for u in &inv.unread {
-        assert!(
-            u.reason.as_str().contains("map was refused"),
-            "{}",
-            u.reason.as_str()
+        assert_eq!(
+            u.reason.as_str(),
+            "the AI map could not be built safely, so this file's model calls are not listed"
         );
+        assert!(!u.reason.as_str().contains("extractor"), "{}", u.reason);
     }
     assert_eq!(inv.unread, inv.map.unread().to_vec());
 }
