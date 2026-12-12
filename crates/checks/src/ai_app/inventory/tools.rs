@@ -19,8 +19,8 @@ pub struct ToolRef {
     /// places only, so it leaves this not determined with its reason; the AI rules judge it.
     #[serde(default)]
     pub write_capable: Fact<bool>,
-    /// What kind of tool it is (#460). Added with a default, so a map written before it reads
-    /// it as not extracted and no schema bump is needed.
+    /// What kind of tool it is (#460, schema version 6). A map written before it reads it as
+    /// not extracted.
     #[serde(default)]
     pub kind: Fact<ToolKind>,
 }

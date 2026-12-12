@@ -10,7 +10,8 @@
 //! # Shape
 //!
 //! ```text
-//! AiInventory { schema_version, identity_version, call_sites[], vector_stores[] }
+//! AiInventory { schema_version, identity_version, call_sites[], vector_stores[],
+//!               vector_stores_status }
 //! CallSite    { id, location, language, library, provider, operation, model,
 //!               prompts, tools, vector_stores, inputs, outputs, runs_as, context, limits }
 //! ```
@@ -42,6 +43,8 @@ pub mod outputs;
 pub mod prompts;
 pub mod tools;
 
+#[cfg(test)]
+mod stores_status_tests;
 #[cfg(test)]
 mod tests;
 
@@ -76,7 +79,12 @@ use std::collections::BTreeMap;
 /// Version 3 (#836): [`Operation`] gained `image`, `speech`, `transcription`, `translation` and
 /// `moderation`.
 /// Version 4 (#998): [`Operation`] gained `video` and `ocr`.
-pub const SCHEMA_VERSION: u32 = 4;
+/// Version 5 is #835's (PR 1044); version 6 is #459's (PR 1093).
+/// Version 6 (#460, owner approved 2026-12-12) also: [`ToolRef`] gained `kind` ([`ToolKind`]),
+/// and the map gained `vector_stores_status`, which says whether its store list was extracted
+/// and is whole. A map from before it holds an empty store list that says nothing about the
+/// repository's stores, so it reads as not extracted, never as "no stores".
+pub const SCHEMA_VERSION: u32 = 6;
 
 /// The language of the file a call site is in. The extractors cover these three (#458).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -233,6 +241,9 @@ pub struct AiInventory {
     identity_version: u32,
     call_sites: Vec<CallSite>,
     vector_stores: Vec<VectorStore>,
+    /// Whether [`AiInventory::vector_stores`] is the whole answer (#460). Starts not
+    /// extracted; the stores extractor sets it.
+    vector_stores_status: Completeness,
 }
 
 impl AiInventory {
@@ -263,6 +274,9 @@ impl AiInventory {
             identity_version: IDENTITY_VERSION,
             call_sites,
             vector_stores,
+            vector_stores_status: Completeness::NotDetermined {
+                reason: Reason::not_extracted(),
+            },
         }
     }
 
@@ -298,6 +312,19 @@ impl AiInventory {
     /// The vector stores, ordered by file, then line, then column.
     pub fn vector_stores(&self) -> &[VectorStore] {
         &self.vector_stores
+    }
+
+    /// Whether the store list is the whole answer: complete when the stores extractor read
+    /// every file that may hold a store, not determined with the reason otherwise (not
+    /// extracted, a map from before version 6, a file that could not be read). An empty store
+    /// list means "no stores" only when this is complete.
+    pub fn vector_stores_status(&self) -> &Completeness {
+        &self.vector_stores_status
+    }
+
+    /// Set by the stores extractor once it has scanned the repository.
+    pub fn set_vector_stores_status(&mut self, status: Completeness) {
+        self.vector_stores_status = status;
     }
 
     /// The vector stores, to fill their facts. Same rule as [`AiInventory::call_sites_mut`].
@@ -336,6 +363,15 @@ struct AiInventoryWire {
     identity_version: u32,
     call_sites: Vec<CallSite>,
     vector_stores: Vec<VectorStore>,
+    /// Absent in a map from before version 6: its stores were not extracted.
+    #[serde(default = "stores_not_extracted")]
+    vector_stores_status: Completeness,
+}
+
+fn stores_not_extracted() -> Completeness {
+    Completeness::NotDetermined {
+        reason: Reason::not_extracted(),
+    }
 }
 
 /// Why a written map was refused.
@@ -379,6 +415,7 @@ impl TryFrom<AiInventoryWire> for AiInventory {
             identity_version: wire.identity_version,
             call_sites: wire.call_sites,
             vector_stores: wire.vector_stores,
+            vector_stores_status: wire.vector_stores_status,
         })
     }
 }

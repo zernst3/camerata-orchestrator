@@ -59,7 +59,8 @@ use std::collections::BTreeMap;
 use tree_sitter::Node;
 
 use crate::ai_app::inventory::{
-    AiInventory, CallSite, EntryId, Found, Language, Operation, Reason, RepoPath, ToolRef, Traced,
+    AiInventory, CallSite, Completeness, EntryId, Found, Language, Operation, Reason, RepoPath,
+    ToolRef, Traced,
 };
 use crate::ai_app::registry::AiExtractor;
 use crate::arch_checker::RepoView;
@@ -104,6 +105,12 @@ pub fn scan_stores(repo: &RepoView<'_>) -> StoreScan {
 pub fn fill(repo: &RepoView<'_>, map: &mut AiInventory, scan: &StoreScan) {
     let ids = store_ids(map, scan);
     let reach = StoreReach::of(map, scan);
+    map.set_vector_stores_status(match &reach.unread {
+        None => Completeness::Complete,
+        Some(unread) => Completeness::NotDetermined {
+            reason: because(unread.clone()),
+        },
+    });
     let mut by_file: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (index, site) in map.call_sites().iter().enumerate() {
         by_file

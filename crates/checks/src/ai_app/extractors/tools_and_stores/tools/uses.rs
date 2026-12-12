@@ -57,7 +57,8 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
     fn reached_from_another_file(&self, decl: usize) -> Option<String> {
         let d = self.names.decl(decl);
         let top_level = S::function_around(d.at).is_none();
-        if !d.exported && !(top_level && S::LANG == SdkLang::Python) {
+        let python_module_level = top_level && S::LANG == SdkLang::Python;
+        if !(d.exported || python_module_level) {
             return None;
         }
         if let Some(other) = elsewhere::importer(self.files, self.path, &d.name) {

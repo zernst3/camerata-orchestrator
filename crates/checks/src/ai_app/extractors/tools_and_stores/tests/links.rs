@@ -200,3 +200,40 @@ fn twin_a_readable_file_with_no_store_keeps_retrieval_complete_ts() {
         ("src/store.ts", "export const x = [[1]];\n"),
     ]);
 }
+
+// ── The map's store list says whether it is whole (saved map version 6) ──────────────────────
+
+#[test]
+fn a_scanned_repository_with_no_store_has_a_complete_store_list_py() {
+    let inv = inventory(&[("app/chat.py", CHAT_PY)]);
+    assert!(inv.map.vector_stores().is_empty());
+    assert_eq!(inv.map.vector_stores_status(), &Completeness::Complete);
+}
+
+#[test]
+fn a_scanned_repository_with_a_store_has_a_complete_store_list_ts() {
+    let inv = inventory(&[
+        ("src/chat.ts", CHAT_TS),
+        (
+            "src/store.ts",
+            "import { ChromaClient } from \"chromadb\";\nconst client = new ChromaClient();\nexport const faq = () => client.getCollection({ name: \"acme-faq\" }).then((c) => c.query({}));\n",
+        ),
+    ]);
+    assert_eq!(inv.map.vector_stores().len(), 1);
+    assert_eq!(inv.map.vector_stores_status(), &Completeness::Complete);
+}
+
+#[test]
+fn an_unread_store_file_leaves_the_store_list_not_complete_js() {
+    let store = format!(
+        "import {{ Pinecone }} from \"@pinecone-database/pinecone\";\nexport const x = {};\n",
+        too_deep()
+    );
+    let inv = inventory(&[("src/chat.ts", CHAT_TS), ("src/store.js", &store)]);
+    match inv.map.vector_stores_status() {
+        Completeness::NotDetermined { reason } => {
+            assert!(reason.as_str().contains("src/store.js"), "{reason:?}")
+        }
+        Completeness::Complete => panic!("an unread store file, yet the store list is whole"),
+    }
+}
