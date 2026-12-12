@@ -915,7 +915,7 @@ fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
                 .sum();
             if by_default == 0 {
                 format!(
-                    "The codebase consistently follows \"{}\" for {}. Zero violations were observed this scan.",
+                    "The codebase consistently follows \"{}\" for {}. Zero violations were observed in this inspection.",
                     standard.label, c.rule_id
                 )
             } else {
@@ -1720,6 +1720,18 @@ mod tests {
         clean.options[0].count = Some(0);
         let text = observed_row(&clean, &clean.options[1].clone()).detail;
         assert!(text.contains("consistently follows"), "{text}");
+    }
+
+    /// #1129: the client reads this row, and the report calls the work an inspection.
+    #[test]
+    fn the_observed_row_says_zero_violations_in_this_inspection() {
+        let mut clean = hearth(true);
+        clean.options[0].count = Some(0);
+        let text = observed_row(&clean, &clean.options[1].clone()).detail;
+        assert!(
+            text.ends_with("Zero violations were observed in this inspection."),
+            "{text}"
+        );
     }
 
     fn set_aside(path: &str, line: usize) -> Finding {

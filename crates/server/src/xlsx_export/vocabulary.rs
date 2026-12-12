@@ -557,7 +557,7 @@ pub const GAP_GENERAL_RULES_ONLY: &str = "Read under the general rules only";
 // ── Provenance labels (the PDF cover's words) ───────────────────────────────────────────
 
 pub const P_REPOS_INSPECTED: &str = "Repos inspected";
-pub const P_FILES_SCANNED: &str = "Files scanned";
+pub const P_FILES_SCANNED: &str = "Files inspected";
 pub const P_FILE_TYPES: &str = "File types inspected";
 pub const P_CODE_VOLUME: &str = "Code volume";
 /// The Index row with the inspection date (#780): the day the inspection started, labelled as the

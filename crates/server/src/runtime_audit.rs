@@ -22,8 +22,8 @@
 //!   check but no vulnerability check, because a vulnerability is fixed in a specific patch
 //!   release. Coverage says so.
 //! - A feed that cannot be fetched is a Coverage line ("runtime end-of-life data unavailable in
-//!   this scan", "runtime vulnerability data unavailable in this scan") and a "not checked" stamp.
-//!   The pass never prints a clean claim for what it did not check, and a clean result adds no
+//!   this inspection", "runtime vulnerability data unavailable in this inspection") and a "not
+//!   checked" stamp. The pass never prints a clean claim for what it did not check, and a clean result adds no
 //!   claim at all: no finding is the only output of a clean runtime.
 //!
 //! # Feed rules
@@ -653,7 +653,7 @@ pub async fn audit_runtimes(
         notes.push(note(
             EOL_NOTE_TOOL,
             format!(
-                "Runtime end-of-life data unavailable in this scan: endoflife.date could not be \
+                "Runtime end-of-life data unavailable in this inspection: endoflife.date could not be \
                  reached for {}. This report does not say whether those are still supported.",
                 join_names(&eol_tally.missing)
             ),
@@ -803,7 +803,7 @@ pub async fn audit_runtimes(
         notes.push(note(
             VULN_NOTE_TOOL,
             format!(
-                "Runtime vulnerability data unavailable in this scan: the National Vulnerability \
+                "Runtime vulnerability data unavailable in this inspection: the National Vulnerability \
                  Database could not be reached for {}. This report does not say whether those \
                  have known vulnerabilities.",
                 join_names(&nvd_tally.missing)

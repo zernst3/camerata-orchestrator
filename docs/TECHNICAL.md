@@ -2580,7 +2580,7 @@ sites because it needs the corpus) names the corpus domains of the rules that ra
 through `category_display_label`. A repo where none ran says "Rules applied: none ran on this
 repository."; an export without the rule library says the line is not stated rather than guess.
 It is a statement, not a gap: `CoverageGapsJson::is_empty` ignores it, the PDF prints it as
-plain lines under "Checked against:" above the "Coverage, not reviewed this scan" card (which it
+plain lines under "Checked against:" above the "Coverage, not reviewed in this inspection" card (which it
 never opens), and the workbook writes it as a row of Rules checked (Area "Rules applied", the repo,
 the areas), never on Not checked, so a clean run keeps "Everything in scope was checked.". A run
 with no rule rows says "No rules were recorded as checked for this inspection." above its Rules
@@ -3642,6 +3642,28 @@ for several), `evidence_pr_comment_tests.rs` (every status line, the note, the r
 no "sign off" in any state) and `release_gate/reviewed_wording_package_tests.rs` (a real draft and a
 real reviewed package, released through the gate with a compiled PDF: no member, read as the client
 reads it, holds the old words).
+
+#### "Inspection", never "scan", in client text (#1129)
+
+The report calls the work an inspection, so no fixed sentence a client reads says "scan", "rescan"
+or "scanned". Sentences built at export: the zero-row summary (`counts_prose`, "The inspection found
+no problems to review in this run."), both disclaimers (`marking.rs`, "at the time of the
+inspection"), `NO_PREVIEW_TOOL_LINE` and the static-analysis line in the summary's failed passes,
+the dependency-audit and file-limit lines (`coverage_gaps.rs`), the cover's count label
+(`P_FILES_SCANNED`, now "Files inspected"; the constant and the `files_scanned` JSON key keep their
+names) and the template's fixed text (the dependency card, the dirty-tree note and the "Coverage, not
+reviewed in this inspection" card). Sentences written during the inspection and saved with the run:
+the preview tool's row detail (`scan_tools::parsers::preview_finding`), the observed-convention
+row (`conventions.rs` and `ai_audit/routing.rs`, "Zero violations were observed in this inspection.")
+and the two runtime feed notes (`runtime_audit.rs`). A saved run keeps its old words in those until
+it is inspected again; no code matches them by text. The rule ledger's notes and routing reasons
+(`scan_ledger.rs`, `ai_audit/routing.rs` "this scan's file set") also say "scan", but the integrity
+gate and the ledger match them by text in saved runs, so changing them is an expand-then-contract
+change left to a follow-up. Tests: `report_export/inspection_wording_tests.rs` (every sentence built
+at export, and the printed template refuses the words through `scan_words`), the producer tests
+beside each saved sentence, and `release_gate/reviewed_wording_package_tests.rs`, which refuses the
+words in every member of a released draft and reviewed package (JSON by values, so key names such
+as `files_scanned` are not client text).
 
 ### The report seal
 
@@ -4779,8 +4801,8 @@ fetch seam (`FeedFetcher`), per-item cache and `MAX_CACHE_AGE_DAYS` as KEV and E
 runtimes)` lines. NVD's anonymous rate limit is respected (`NvdPolicy`: requests six seconds apart,
 back-off on 403, 429 and 503 honouring `Retry-After`, one shared 75 s budget) and exhausting it is an
 ordinary failed fetch, never a failed scan. A feed that cannot be fetched produces the Coverage
-lines "Runtime end-of-life data unavailable in this scan" and "Runtime vulnerability data
-unavailable in this scan", and a clean runtime produces no finding and no claim. The two rules are
+lines "Runtime end-of-life data unavailable in this inspection" and "Runtime vulnerability data
+unavailable in this inspection", and a clean runtime produces no finding and no claim. The two rules are
 emit-only (`inspectable = false`): they never enter the AI pass or the scan ledger, so they can
 never be listed as verified clean. The pass runs before `enrich_dependency_findings` at each of the
 two scan call sites (`start_audit_job` and `camerata inspect`). Tests use the recorded fixtures under `crates/server/tests/fixtures/runtime_audit/` and no network.

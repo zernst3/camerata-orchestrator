@@ -1279,7 +1279,7 @@ async fn an_unreachable_end_of_life_feed_is_a_coverage_line_and_never_a_clean_cl
     let text = notes_text(&audit);
     assert!(
         text.to_lowercase()
-            .contains("runtime end-of-life data unavailable in this scan"),
+            .contains("runtime end-of-life data unavailable in this inspection"),
         "{text}"
     );
     assert!(text.contains("Node.js"), "{text}");
@@ -1301,7 +1301,7 @@ async fn an_unreachable_end_of_life_feed_is_a_coverage_line_and_never_a_clean_cl
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("Runtime end-of-life data unavailable in this scan")),
+            .any(|l| l.contains("Runtime end-of-life data unavailable in this inspection")),
         "{lines:?}"
     );
     for line in &lines {
@@ -1517,7 +1517,9 @@ async fn nginx_is_looked_up_under_both_vendors_and_the_answers_are_merged() {
     });
     let audit = run(&dir, &half, None).await;
     assert!(vuln_findings(&audit).is_empty());
-    assert!(notes_text(&audit).contains("Runtime vulnerability data unavailable in this scan"));
+    assert!(
+        notes_text(&audit).contains("Runtime vulnerability data unavailable in this inspection")
+    );
 }
 
 #[tokio::test]
@@ -1677,7 +1679,7 @@ async fn nvd_rate_limiting_that_never_clears_never_fails_the_scan() {
     let text = notes_text(&audit);
     assert!(
         text.to_lowercase()
-            .contains("runtime vulnerability data unavailable in this scan"),
+            .contains("runtime vulnerability data unavailable in this inspection"),
         "{text}"
     );
     assert!(matches!(audit.nvd, FeedStamp::NotChecked { .. }));
@@ -1699,7 +1701,7 @@ async fn an_unreachable_nvd_is_a_coverage_line_and_never_a_clean_claim() {
     let lines = crate::report_export::tool_coverage_disclosures(&audit.notes, 1);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
-        lines[0].contains("Runtime vulnerability data unavailable in this scan"),
+        lines[0].contains("Runtime vulnerability data unavailable in this inspection"),
         "{lines:?}"
     );
     assert!(lines[0].contains("Node.js 18.17.0"), "{lines:?}");

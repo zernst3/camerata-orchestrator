@@ -1,5 +1,5 @@
-//! #1107 across the whole client package: no file a client opens says the preparer "signed off"
-//! the report, or offers a "re-scan" or a "delta rescan". A real package is built and released
+//! #1107 and #1129 across the whole client package: no file a client opens says the preparer
+//! "signed off" the report, and none says "scan" (client text says "inspection"). A real package is built and released
 //! through the gate (the PDF compiled by Typst), once as an unreviewed draft and once reviewed,
 //! and every member is read as the client reads it: the PDF's text, every workbook string, and
 //! the README, the manifest and every CSV and JSON file as text. Synthetic rows only.
@@ -57,6 +57,17 @@ fn collapsed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The text of a JSON member a client reads: every string value, never a key (a key such as
+/// `files_scanned` is an identifier, not a word).
+fn json_values(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(s) => out.push(s.clone()),
+        serde_json::Value::Array(items) => items.iter().for_each(|v| json_values(v, out)),
+        serde_json::Value::Object(map) => map.values().for_each(|v| json_values(v, out)),
+        _ => {}
+    }
+}
+
 fn retired_hits(texts: &BTreeMap<String, String>) -> Vec<String> {
     let mut hits = Vec::new();
     for (name, text) in texts {
@@ -65,6 +76,19 @@ fn retired_hits(texts: &BTreeMap<String, String>) -> Vec<String> {
             if lower.contains(word) {
                 hits.push(format!("{name}: {word:?}"));
             }
+        }
+        // #1129: no "scan" word in what the client reads. A JSON member is read by its values.
+        let read = if name.ends_with(".json") {
+            let value: serde_json::Value =
+                serde_json::from_str(text).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut values = Vec::new();
+            json_values(&value, &mut values);
+            values.join("\n")
+        } else {
+            text.clone()
+        };
+        for context in crate::report_export::inspection_wording_tests::scan_words(&read) {
+            hits.push(format!("{name}: {context:?}"));
         }
     }
     hits

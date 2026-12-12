@@ -379,7 +379,7 @@
   inset: (x: 0pt, y: 6pt),
   column-gutter: 16pt,
   [*Repos inspected*], [#d.cover.repos.join(", ")],
-  [*Files scanned*], [#thousands(d.cover.files_scanned) (#thousands(d.cover.files_excluded) excluded as noise)],
+  [*Files inspected*], [#thousands(d.cover.files_scanned) (#thousands(d.cover.files_excluded) excluded as noise)],
   ..code_volume_rows.flatten(),
   // #720: the report version with the date it was sealed, and the inspection date on its own
   // row. The README and the manifest read both from the same source, and the release gate holds
@@ -423,7 +423,7 @@
           (no git metadata available)
         ] else [
           #if r.sha != none [commit #raw(r.short_sha)] else [no commit recorded], #if r.branch != none [branch #raw(r.branch)] else [unknown branch]
-        ]#if r.dirty [ (working tree had uncommitted changes at scan time)]
+        ]#if r.dirty [ (working tree had uncommitted changes at the time of the inspection)]
     ]
   ]
 ]
@@ -800,7 +800,7 @@
   No rule came back clean this run.
 ] else [
   #if d.whats_healthy.dependency_clean [
-    - No known vulnerable dependencies detected in this scan.
+    - No known vulnerable dependencies detected in this inspection.
   ]
   #for r in d.whats_healthy.rules [
     - #r.title #text(fill: ink_faint, size: 8.5pt)[(#r.rule_id)]#if r.clean_in.len() > 0 [ #text(fill: ink_faint, size: 8.5pt)[Clean in #r.clean_in.join(", ")#if r.not_applicable_in.len() > 0 [; not applicable in #r.not_applicable_in.join(", ")].]]
@@ -809,7 +809,7 @@
     #text(size: 8.5pt, fill: ink_faint)[#str(d.whats_healthy.further_clean_count) further #plural(d.whats_healthy.further_clean_count, "rule", "rules") verified clean this run.]
   ]
   #text(size: 8.5pt, style: "italic", fill: ink_faint)[
-    Verified absent in THIS scan, not a guarantee against future regressions.
+    Verified absent in THIS inspection, not a guarantee against future regressions.
   ]
 ]
 
@@ -822,7 +822,7 @@
 ] else if d.dependency_snapshot.rows.len() == 0 [
   // M11: no rows is not the same as clean. The audit did not run, or left manifests out, so
   // this section cannot say that no dependency is vulnerable.
-  Dependencies were not fully checked in this scan, so this report cannot say that none are vulnerable. The notes below say what was not checked.
+  Dependencies were not fully checked in this inspection, so this report cannot say that none are vulnerable. The notes below say what was not checked.
 ] else [
   #d.dependency_snapshot.summary_line.
   #for row in d.dependency_snapshot.worst [
@@ -939,7 +939,7 @@ Not performed in this engagement:
 #if gaps.failed_ai_passes.len() > 0 or gaps.dependency_gaps.len() > 0 or gaps.skipped_files.len() > 0 or gaps.skipped_beyond_cap_total > 0 or gaps.file_limit_notes.len() > 0 or "skipped_summary" in gaps or "evidence_note" in gaps or "scope_limited_note" in gaps or gaps.at("general_rules_only", default: ()).len() > 0 or gaps.at("unrecognized_types", default: ()).len() > 0 [
   #v(0.2cm)
   #card[
-    #subheading[Coverage, not reviewed this scan]
+    #subheading[Coverage, not reviewed in this inspection]
     #v(0.1cm)
     // #855: each stack read under the general rules only (no rules written for it yet).
     #for note in gaps.at("general_rules_only", default: ()) [

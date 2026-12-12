@@ -60,7 +60,7 @@ pub(crate) fn join_and(parts: &[String]) -> String {
 /// reviewed report says how many source rows a reviewer ruled out.
 pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
     if c.rows.total == 0 {
-        return "The scan surfaced no problems to review in this run.".to_string();
+        return "The inspection found no problems to review in this run.".to_string();
     }
     let p = &c.problems;
     let found = if p.total == 0 {
