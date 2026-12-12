@@ -159,7 +159,16 @@ pub struct Detected {
     pub declarations: Vec<Declaration>,
     /// True when the walk stopped at its entry limit, so some files were not read.
     pub truncated: bool,
+    /// The TOML files this pass refused for their depth (`camerata_ai_detect::toml_guard`, #990):
+    /// a version file it walked to, or a project file it opened beside a framework lockfile.
+    /// Repository-relative, forward slashes, in path order, each once. The scan names each in the
+    /// report's not-read list ([`crate::scan_ledger::ScanLedger::record_too_deep_read`]).
+    pub too_deep: Vec<String>,
 }
+
+/// The version files [`reader_for`] reads as TOML. A text nested past the depth limit is refused
+/// before its reader sees it and named in [`Detected::too_deep`].
+const TOML_VERSION_FILES: &[&str] = &["pyproject.toml", "poetry.lock", "uv.lock"];
 
 /// Directories never walked: dependencies, build output, VCS metadata, tests, examples and docs.
 /// Test fixtures, examples and sample projects hold deliberately old versions that the repository
@@ -568,7 +577,9 @@ pub fn read_runtime_txt(path: &str, text: &str) -> Vec<Declaration> {
 
 /// `pyproject.toml`: `project.requires-python` and Poetry's `python` dependency.
 pub fn read_pyproject(path: &str, text: &str) -> Vec<Declaration> {
-    let Ok(doc) = text.parse::<toml::Table>() else {
+    // Every TOML parse here is behind the depth check (#990): a file too deep to parse safely
+    // declares nothing, and the scan's file walk lists a `.toml` one as not read.
+    let Ok(doc) = camerata_ai_detect::toml_guard::parse_table(text) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -887,7 +898,7 @@ fn python_framework(name: &str) -> Option<Product> {
 
 /// `poetry.lock` and `uv.lock`: Django from the `[[package]]` tables.
 pub fn read_python_lock(path: &str, text: &str) -> Vec<Declaration> {
-    let Ok(doc) = text.parse::<toml::Table>() else {
+    let Ok(doc) = camerata_ai_detect::toml_guard::parse_table(text) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -1055,11 +1066,13 @@ const FRAMEWORK_LOCKFILES: &[&str] = &[
 ];
 
 /// What a read of a sibling manifest needs: the repo root and the project's Excluded by
-/// agreement list, passed explicitly (never ambient) so no reader can skip it.
+/// agreement list, passed explicitly (never ambient) so no reader can skip it, and where a TOML
+/// sibling refused for its depth is named (#990).
 #[derive(Clone, Copy)]
 struct SiblingReader<'a> {
     root: &'a Path,
     scope: &'a RepoScope,
+    too_deep: &'a std::cell::RefCell<Vec<String>>,
 }
 
 impl SiblingReader<'_> {
@@ -1084,10 +1097,42 @@ impl SiblingReader<'_> {
         std::fs::read_to_string(path).ok()
     }
 
+    /// `dir/name` parsed as TOML, behind the depth check (#990). A file nested too deep is not
+    /// parsed: it reads as [`TomlBeside::TooDeep`], never as absent, and is named in
+    /// [`Detected::too_deep`].
+    fn toml_beside(&self, dir: &Path, name: &str) -> TomlBeside {
+        let Some(text) = self.beside(dir, name) else {
+            return TomlBeside::Absent;
+        };
+        match camerata_ai_detect::toml_guard::parse_table(&text) {
+            Ok(doc) => TomlBeside::Parsed(doc),
+            Err(refused) if refused.is_too_deep() => {
+                if let Ok(rel) = dir.join(name).strip_prefix(self.root) {
+                    self.too_deep
+                        .borrow_mut()
+                        .push(rel.to_string_lossy().replace('\\', "/"));
+                }
+                TomlBeside::TooDeep
+            }
+            Err(_) => TomlBeside::Absent,
+        }
+    }
+
     fn json_beside(&self, dir: &Path, name: &str) -> Option<serde_json::Value> {
         self.beside(dir, name)
             .and_then(|t| serde_json::from_str(&t).ok())
     }
+}
+
+/// A TOML sibling as [`SiblingReader::toml_beside`] found it. A file refused for its depth is
+/// kept apart from an absent or unparsable one: nobody read it, so it cannot show that a
+/// framework is not a direct dependency (#990).
+enum TomlBeside {
+    Parsed(toml::Table),
+    /// Present but nested past `MAX_TOML_NESTING`: not read, named as not read.
+    TooDeep,
+    /// Not there, excluded by agreement, behind a link, or not valid TOML.
+    Absent,
 }
 
 /// How a package.json lists a package, strongest first. Only `Direct` is shipped code.
@@ -1245,7 +1290,9 @@ fn npm_project_listing(rd: SiblingReader, dir: &Path, name: &str) -> NpmListing 
 
 /// Why `product`, found in a lockfile in `dir`, is not checked, or `None` when the manifest in the
 /// same folder lists it as a direct, non-dev dependency. Anything only transitive, only a dev
-/// dependency, or with no manifest beside the lockfile to show otherwise is not.
+/// dependency, or with no manifest beside the lockfile to show otherwise is not. A Python
+/// project file beside the lockfile that is too deeply nested to read is not taken as showing
+/// otherwise: Django stays checked (#990, see [`python_project_lists_django`]).
 fn exclusion_reason(rd: SiblingReader, dir: &Path, product: Product) -> Option<&'static str> {
     if let Product::Next | Product::React | Product::Express = product {
         let name = match product {
@@ -1428,12 +1475,18 @@ fn requirement_name(requirement: &str) -> String {
 
 /// Whether the project file beside a Python lockfile lists Django as a direct, non-dev
 /// dependency: `project.dependencies` or `tool.poetry.dependencies` in `pyproject.toml`, or
-/// `[packages]` in a `Pipfile`.
+/// `[packages]` in a `Pipfile`. A `pyproject.toml` or `Pipfile` refused for its TOML depth
+/// counts as listing it (fail closed, #990): the file was not read, so it cannot show that
+/// Django is not direct, and the framework stays checked from the lockfile's version. Both
+/// files are always looked at, so each one refused is named as not read.
 fn python_project_lists_django(rd: SiblingReader, dir: &Path) -> bool {
-    let in_pyproject = rd
-        .beside(dir, "pyproject.toml")
-        .and_then(|t| t.parse::<toml::Table>().ok())
-        .is_some_and(|doc| {
+    let pyproject = rd.toml_beside(dir, "pyproject.toml");
+    let pipfile = rd.toml_beside(dir, "Pipfile");
+    if matches!(pyproject, TomlBeside::TooDeep) || matches!(pipfile, TomlBeside::TooDeep) {
+        return true;
+    }
+    let in_pyproject = match &pyproject {
+        TomlBeside::Parsed(doc) => {
             let pep621 = doc
                 .get("project")
                 .and_then(|p| p.get("dependencies"))
@@ -1450,13 +1503,17 @@ fn python_project_lists_django(rd: SiblingReader, dir: &Path) -> bool {
                 .and_then(|d| d.as_table())
                 .is_some_and(|deps| deps.keys().any(|k| requirement_name(k) == "django"));
             pep621 || poetry
-        });
-    in_pyproject
-        || rd
-            .beside(dir, "Pipfile")
-            .and_then(|t| t.parse::<toml::Table>().ok())
-            .and_then(|doc| doc.get("packages").and_then(|p| p.as_table()).cloned())
-            .is_some_and(|pkgs| pkgs.keys().any(|k| requirement_name(k) == "django"))
+        }
+        TomlBeside::TooDeep | TomlBeside::Absent => false,
+    };
+    let in_pipfile = match &pipfile {
+        TomlBeside::Parsed(doc) => doc
+            .get("packages")
+            .and_then(|p| p.as_table())
+            .is_some_and(|pkgs| pkgs.keys().any(|k| requirement_name(k) == "django")),
+        TomlBeside::TooDeep | TomlBeside::Absent => false,
+    };
+    in_pyproject || in_pipfile
 }
 
 // ─── the walk ────────────────────────────────────────────────────────────────
@@ -1510,6 +1567,8 @@ pub fn detect_declarations(root: &Path, scope: &RepoScope) -> Detected {
     let mut detected = Detected::default();
     let mut visited = 0usize;
     walk(root, root, scope, &mut visited, &mut detected);
+    detected.too_deep.sort();
+    detected.too_deep.dedup();
     detected
 }
 
@@ -1556,16 +1615,28 @@ fn walk(root: &Path, dir: &Path, scope: &RepoScope, visited: &mut usize, out: &m
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
+        // A TOML version file nested too deep to parse safely is not read, and named (#990).
+        if TOML_VERSION_FILES.contains(&name.as_str())
+            && !camerata_ai_detect::toml_guard::within_limit(&text)
+        {
+            out.too_deep.push(rel);
+            continue;
+        }
         let mut found = reader(&rel, &text);
         if FRAMEWORK_LOCKFILES.contains(&name.as_str()) {
             let folder = path.parent().unwrap_or(root);
+            let too_deep = std::cell::RefCell::new(Vec::new());
+            let siblings = SiblingReader {
+                root,
+                scope,
+                too_deep: &too_deep,
+            };
             for d in &mut found {
-                if let Some(why) =
-                    exclusion_reason(SiblingReader { root, scope }, folder, d.product)
-                {
+                if let Some(why) = exclusion_reason(siblings, folder, d.product) {
                     d.version = Version::Excluded(why.to_string());
                 }
             }
+            out.too_deep.extend(too_deep.into_inner());
         }
         out.declarations.extend(found);
         if out.truncated {

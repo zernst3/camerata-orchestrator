@@ -165,6 +165,7 @@ pub fn admitted_paths(ex: &ExtractedRepo) -> Vec<String> {
     all.extend(ex.skipped_beyond_cap.iter().cloned());
     all.extend(ex.skipped_unreadable.iter().cloned());
     all.extend(ex.skipped_long_line.iter().cloned());
+    all.extend(ex.skipped_too_deep.iter().cloned());
     all.extend(ex.generated.iter().cloned());
     all.extend(ex.not_inspected.iter().cloned());
     all.sort();
