@@ -573,6 +573,160 @@ async fn an_added_item_with_no_problem_is_refused() {
     );
 }
 
+/// Tamper: an item whose Row ids, relation or title differ in `framework_items`, its count
+/// unchanged, is refused naming what differs.
+#[tokio::test]
+async fn an_item_with_another_row_id_relation_or_title_in_framework_items_is_refused() {
+    let r = released(true, &[]).await;
+    let doc = fx::inspection(&r.entries);
+    let art_50: Vec<String> = doc["framework_items"][1]["finding_ids"]
+        .as_array()
+        .expect("Article 50's ids")
+        .iter()
+        .map(|id| id.as_str().expect("an id").to_string())
+        .collect();
+    let other = all_problems_ids(&r.entries)
+        .into_iter()
+        .find(|id| !art_50.contains(id))
+        .expect("a problem Article 50 does not relate to");
+    let tampers: [(&str, Value, &str); 3] = [
+        (
+            "finding_ids",
+            Value::from(
+                art_50[..art_50.len() - 1]
+                    .iter()
+                    .cloned()
+                    .chain([other])
+                    .collect::<Vec<_>>(),
+            ),
+            "its Row ids are",
+        ),
+        ("relation", Value::from("relates to"), "its relation is"),
+        ("title", Value::from("Another title"), "its title is"),
+    ];
+    for (field, value, says) in tampers {
+        let mut doc = doc.clone();
+        assert_ne!(doc["framework_items"][1][field], value, "anti-vacuity");
+        doc["framework_items"][1][field] = value;
+        let mut entries = r.entries.clone();
+        entries.insert(
+            INSPECTION_JSON.to_string(),
+            serde_json::to_vec_pretty(&doc).expect("JSON"),
+        );
+        let problems = problems_of(&entries);
+        assert!(
+            problems.iter().any(|p| p.starts_with(INSPECTION_JSON)
+                && p.contains("EU AI Act, Article 50")
+                && p.contains(says)),
+            "{field}: {problems:?}"
+        );
+    }
+}
+
+/// The sheet's row `n` (its `<row>` element), cut out of `xml`.
+fn without_row(xml: &str, n: usize) -> String {
+    let start = xml
+        .find(&format!("<row r=\"{n}\""))
+        .unwrap_or_else(|| panic!("row {n}"));
+    let end = start + xml[start..].find("</row>").expect("its end") + "</row>".len();
+    format!("{}{}", &xml[..start], &xml[end..])
+}
+
+/// `xml` without the cell `reference`.
+fn without_cell(xml: &str, reference: &str) -> String {
+    let start = xml
+        .find(&format!("<c r=\"{reference}\""))
+        .unwrap_or_else(|| panic!("cell {reference}"));
+    let tag_end = start + xml[start..].find('>').expect("its tag");
+    let end = if xml[..tag_end].ends_with('/') {
+        tag_end + 1
+    } else {
+        tag_end + xml[tag_end..].find("</c>").expect("its end") + "</c>".len()
+    };
+    format!("{}{}", &xml[..start], &xml[end..])
+}
+
+/// Tamper: a renamed column refuses the package at the sheet's header.
+#[tokio::test]
+async fn a_renamed_column_on_the_sheet_is_refused() {
+    let mut entries = released(true, &[]).await.entries;
+    // Row 3 is the header (two notes above it); E is Problems.
+    edit_sheet_xml(&mut entries, v::FRAMEWORK_ITEMS, |xml| {
+        let at = xml.find("<c r=\"E3\"").expect("the Problems header");
+        let cut = without_cell(&xml, "E3");
+        format!(
+            "{}<c r=\"E3\" t=\"inlineStr\"><is><t>Count</t></is></c>{}",
+            &cut[..at],
+            &cut[at..]
+        )
+    });
+    let problems = problems_of(&entries);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("Framework items\" | header") && p.contains("\"Count\"")),
+        "{problems:?}"
+    );
+}
+
+/// Tamper: a sheet without its Row ids column is refused at its header (it is read as five
+/// columns, not cut short); one without only the link back to Start here keeps its six columns,
+/// and that link is not this check's.
+#[tokio::test]
+async fn the_header_is_held_to_its_six_columns() {
+    let released = released(true, &[]).await.entries;
+    let mut entries = released.clone();
+    edit_sheet_xml(&mut entries, v::FRAMEWORK_ITEMS, |xml| {
+        ["F3", "G3", "F4", "F5", "F6"]
+            .iter()
+            .fold(xml, |xml, cell| without_cell(&xml, cell))
+    });
+    let problems = problems_of(&entries);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("Framework items\" | header")),
+        "{problems:?}"
+    );
+
+    let mut entries = released;
+    edit_sheet_xml(&mut entries, v::FRAMEWORK_ITEMS, |xml| {
+        without_cell(&xml, "G3")
+    });
+    assert_eq!(problems_of(&entries), Vec::<String>::new());
+}
+
+/// Tamper: the last item's row deleted from the sheet is refused, naming the item as missing.
+#[tokio::test]
+async fn a_row_deleted_from_the_sheet_is_refused_as_a_missing_item() {
+    let mut entries = released(true, &[]).await.entries;
+    // Rows 4 to 6 are the three items; 6 is NIST AI RMF MEASURE 2.7.
+    edit_sheet_xml(&mut entries, v::FRAMEWORK_ITEMS, |xml| without_row(&xml, 6));
+    let problems = problems_of(&entries);
+    assert!(
+        problems.iter().any(|p| p.contains("after the last row")
+            && p.contains("MEASURE 2.7")
+            && p.contains("the item is missing")),
+        "{problems:?}"
+    );
+}
+
+/// A blank row inside the table is not an item: with the last item moved one row down, the
+/// sheet still agrees with the package.
+#[tokio::test]
+async fn a_blank_row_inside_the_table_is_skipped() {
+    let mut entries = released(true, &[]).await.entries;
+    edit_sheet_xml(&mut entries, v::FRAMEWORK_ITEMS, |xml| {
+        assert!(!xml.contains("<row r=\"7\""), "the table ends at row 6");
+        let mut xml = xml.replace("<row r=\"6\"", "<row r=\"7\"");
+        for col in ["A", "B", "C", "D", "E", "F", "G"] {
+            xml = xml.replace(&format!("r=\"{col}6\""), &format!("r=\"{col}7\""));
+        }
+        xml
+    });
+    assert_eq!(problems_of(&entries), Vec::<String>::new());
+}
+
 /// Tamper: the PDF's data or its text saying another count is refused; the right text passes.
 #[tokio::test]
 async fn the_pdf_paragraph_is_held_to_the_items() {
