@@ -11,11 +11,11 @@ click-through drives it) and then the owner's own pass after Dec 20. Its other r
 item names what the screen draws) and the User flow and "Smoke test:"
 line of each story it cites.
 
-**Built from** the commits on `feat/audit-report-export` up to `1014feb2` (2026-12-12), the closed
+**Built from** the commits on `feat/audit-report-export` up to `f68ce2da` (2026-12-12), the closed
 pull requests into it, each story's proof comment ("Smoke test:" line) and each epic's posted User
 flow: the Fix foundation (#252), the AI features (#384) and the agent pack (#387). Anything that had
 not landed by then is under [Cannot be smoked yet](#cannot-be-smoked-yet). Lines marked "gate AD"
-are written for PRs 1030, 1033, 1037 and 1041, which land on 2026-12-12 before the walk starts.
+are for PRs 1030, 1033, 1037 and 1041, which landed on 2026-12-12 (up to `f68ce2da`).
 
 ## How to use it
 
@@ -1032,7 +1032,7 @@ Each line is a feature that shipped (or is in review) with no way to click or ru
 | Create App refuses a client engagement; with no project it makes an internal one | #785 | `client_delivery::tests::run_create_app_on_a_client_engagement_sends_nothing_creates_nothing` and the other `create_app` tests there (camerata-server). It is the `POST /api/apps` route; no screen has a Create App control. |
 | A one-Fix Task takes its ticket's title; the gate refuses a title that differs or reads All | #1024 (PR 1051) | `cargo nextest run -p camerata-server --lib -E 'test(task_title_tests)'` (10 tests) |
 | AI call map: an unlisted function of a listed SDK module fails closed | #1025 (PR 1034) | `cargo test -p camerata-checks --lib model_calls::tests::unlisted_functions` (14 tests); the map is not in the scan yet (#835) |
-| The changed-limits toast after an overwrite import stays until dismissed (gate AD) | #1010 (PR 1037) | `cockpit::import_toast_tests` (camerata-ui); by hand in L-4 |
+| The changed-limits toast after an overwrite import stays until dismissed (gate AD) | #1010 (PR 1037) | `cockpit::import_toast_tests` (camerata-ui) and the click-through `import_overwrite_toast`; by hand in L-4 |
 | The container copy leaves out six more key or token names, env copies and names with joined digits; when the build breaks it names the source file it left out (gate AD) | #1026 (PR 1033) | `cargo nextest run -p camerata-checks -E 'test(/name_gap_tests\|source_break_tests/)'` (23 tests) |
 | Resume and restart run on 2 MiB workers; a TOML file nested more than 32 levels is not read (gate AD) | #991, #990 (PR 1030) | `cockpit_stop_resume_tests`, `app_job_stack_tests` and `crates/server/tests/toml_depth_guard_parity.rs` (camerata-server); by hand a `Cargo.toml` nested 40 levels is listed as "nested more than 32 levels deep, too deep to read safely" |
 | A pass that did not run says why in the Not checked sheet | #999 (PR 1029) | `crates/server/src/tests/pass_not_run_reason.rs`; by hand it needs a tool that cannot install, so no network for the tooling folder |
