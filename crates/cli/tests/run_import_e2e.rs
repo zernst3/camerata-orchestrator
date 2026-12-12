@@ -72,6 +72,9 @@ fn save_run(state: &Path, rules: &camerata_rules::RuleSet, keep_rules: bool) -> 
         frameworks: Vec::new(),
         ai_signals: Vec::new(),
         chain_libraries: Vec::new(),
+        ai_signals_checked: Vec::new(),
+        ai_map: None,
+        ai_files_not_read: Vec::new(),
     };
     let proposed = camerata_server::onboard::propose_rules_from_library(
         rules,

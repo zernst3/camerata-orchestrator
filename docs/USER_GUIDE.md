@@ -540,6 +540,31 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    `.fsproj`), a `Pipfile` and a `build.sbt` are also read for the frameworks they name (below).
    What Coverage says about them is unchanged.
 
+   **AI coverage in the package.** The package's Coverage section states, for each inspected
+   repo, what the inspection saw of its AI use and what it could not see. A repo with no AI signal
+   reads "No AI use found in the files this inspection read. Signals checked: AI libraries named in
+   dependency files, AI libraries named as dev dependencies, model SDK imports in Deno code and
+   calls to known model provider hosts." followed by the four things those signals do not detect.
+   When files of the repo were not read (skipped, past the file limit, of a type nothing reads or
+   a dependency file AI detection could not open), it adds "Files of this repository were not read
+   (listed under Not checked), so AI use in them is not ruled out." and names each dependency file
+   AI detection could not open. An AI app reads "AI use found." with its "Found in:" line. When
+   the map of model call sites was built, the statement counts the call sites, and when the map
+   could not read every file it says the count is "in the files it read" and how many files were
+   not read for model calls. It gives each field of the map (provider, model id, prompt and the rest) as
+   determined or not determined with the reasons, names each AI rule applied with its sources and
+   each AI rule not run with why, lists every file not read for model calls and names the languages
+   and call shapes the map does not follow. No inspection builds the map yet, so an AI app reads
+   "The map of model call sites was not built in this inspection, so no call site is counted and no
+   field is stated as determined." and states no figure. A run saved before the statement existed
+   reads "AI use: not stated, because this inspection did not record which AI signals it
+   checked." Every statement for an AI app also lists what no code inspection covers (a host or
+   wrapper library it does not recognize, a model chosen at runtime, settings made at the provider
+   and anything outside the inspected repos) and ends with "This is a read-only inspection." The
+   PDF prints it under "Checked against:", the workbook puts its positive lines on Rules checked
+   and its gaps on Not checked (both under the area "AI coverage") and `json/inspection.json`
+   holds it as `coverage.ai_coverage`.
+
    **Go and Spring from their manifests.** A `go.mod` shows **Go modules** in the detected stack
    list, with the Go frameworks it requires (Gin, Echo, Chi, Fiber, Gorilla Mux, GORM and the
    rest), and a `pom.xml` naming Spring (a `spring-boot-starter`, for example) shows **Spring**. A

@@ -212,6 +212,9 @@ Apart from the model API, an inspection contacts these services. None of them re
 <!-- crates/server/src/ai_audit/agent_finder/run.rs: checkpoint_line (stage checkpoint finder_<repo>, line carries the report text), finder_setup_for_run (rooms_dir = run dir/finder-rooms); crates/server/src/checkpoint.rs: run_dir_in_scope -->
 <!-- crates/server/src/ai_audit/agent_finder/api_agent.rs: every tool reads the Room, never the disk; cli_agent.rs writes the room folder -->
 
+**AI coverage in the run record.** A repo's detected stack in the report can hold the AI signal kinds the inspection checked and, once an inspection builds it, the map of model call sites (#725): for each call site its file and line, the library, the provider, the operation, the model id when the code names one and the names the code gives its tools, stores and routes. It also holds the files not read for model calls and the dependency files AI detection could not open, each with the reason. It holds no prompt text: a prompt is recorded by where it is written, how it is made and its size class. It is kept in `report.json` like the rest of the stack. The package carries only the statement built from it (counts, field names, reasons and the paths of files not read), never the map itself.
+<!-- crates/server/src/onboard.rs: RepoStack::ai_signals_checked, RepoStack::ai_map, RepoStack::ai_files_not_read; crates/server/src/report_export/ai_coverage.rs: ai_coverage -->
+
 **Tool binaries** (the linters Camerata provisions) live in their own folder and hold no client files.
 <!-- crates/server/src/client_source/storage.rs: ("tooling", Treatment::NoClientCode) -->
 

@@ -803,6 +803,35 @@ pub struct RepoStack {
     /// has no `Blockchain client`; left out of the JSON then, so older stacks read the same.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chain_libraries: Vec<String>,
+    /// The kinds of AI signal stack detection looked for in this repo
+    /// ([`AiSignalKind::CHECKED`]), recorded with the run so the AI coverage statement (#725)
+    /// names the signals that were checked from the run's own record. Empty for a stack saved
+    /// before it was recorded: the statement then says it is not stated, never "No AI use found".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_signals_checked: Vec<AiSignalKind>,
+    /// The map of the repo's model call sites and the files it could not read
+    /// ([`camerata_checks::model_calls::model_call_inventory`]), when the inspection built it.
+    /// The AI coverage statement (#725) takes every figure from it. `None` when it was not built
+    /// (no AI use, or the map is not part of the inspection yet): the statement says so and
+    /// states no figure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_map: Option<camerata_checks::model_calls::ModelCallInventory>,
+    /// The dependency files the walk named for AI detection that stack detection could not open
+    /// ([`files::read_ai_detection_files`]: gone, reached through a link, over the read limit or
+    /// not text), each with why. The AI coverage statement (#725) names each one and does not say
+    /// "No AI use found" for the repo without saying that its files were not all read. Empty when
+    /// every one was read, or for a stack saved before it was recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_files_not_read: Vec<AiFileNotRead>,
+}
+
+/// One dependency file stack detection could not open for AI detection, and why (#725).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AiFileNotRead {
+    /// The repo-relative path.
+    pub file: String,
+    /// Why it was not read, in the client's words ("it is reached through a link").
+    pub reason: String,
 }
 
 /// One piece of evidence that a repo builds on a model API, and its kind (#370, #723). Defined in
@@ -2080,6 +2109,26 @@ fn note_unanswered_checker_rule(
     }
 }
 
+/// The stack of one repo as an inspection records it: stack detection over the files read and the
+/// dependency files opened for AI detection, with every dependency file it could not open named
+/// on the stack (#725). The one place both scans build a repo's stack, so the AI coverage
+/// statement reads the same record whichever scan ran.
+fn stack_of_repo(
+    spec: &str,
+    files: &[(String, String)],
+    ai_files: files::AiDetectionFiles,
+) -> RepoStack {
+    let mut stack = detect_stack_with_ai_manifests(spec, files, &ai_files.read);
+    // The walk also names manifests read for framework detection only (a `.sln`, #996); one the
+    // reader could not open says nothing about AI use, so only AI dependency files are named.
+    stack.ai_files_not_read = ai_files
+        .left_out
+        .into_iter()
+        .filter(|f| propose::is_ai_dependency_file(&f.file))
+        .collect();
+    stack
+}
+
 // ── Orchestration functions ───────────────────────────────────────────────────────
 pub async fn suppression_registry(
     sources: &[(String, std::path::PathBuf)],
@@ -2150,7 +2199,8 @@ pub async fn scan_repos(
         // blocking task, for stack detection and nothing else (#370).
         match tokio::task::spawn_blocking(move || {
             read_local_repo_files(&dir, &repo_scope).map(|extracted| {
-                let ai_manifests = files::read_for_ai_detection(&dir, &extracted.ai_detection_only);
+                let ai_manifests =
+                    files::read_ai_detection_files(&dir, &extracted.ai_detection_only);
                 (extracted, ai_manifests)
             })
         })
@@ -2171,7 +2221,7 @@ pub async fn scan_repos(
                 for (lang, n) in repo_lang_lines {
                     *lang_lines.entry(lang).or_insert(0) += n;
                 }
-                stacks.push(detect_stack_with_ai_manifests(spec, &files, &ai_manifests));
+                stacks.push(stack_of_repo(spec, &files, ai_manifests));
                 repos_ok.push(spec.to_string());
                 if truncated {
                     notes.push(format!(
@@ -2792,7 +2842,8 @@ pub async fn audit_repos_with_llm_controlled(
                 let noise_lines =
                     count::excluded_noise_lines(&dir, &extracted.excluded_noise_paths);
                 // Opened for stack detection only (#370): never read, billed or counted.
-                let ai_manifests = files::read_for_ai_detection(&dir, &extracted.ai_detection_only);
+                let ai_manifests =
+                    files::read_ai_detection_files(&dir, &extracted.ai_detection_only);
                 (extracted, noise_lines, ai_manifests)
             })
         })
@@ -3169,7 +3220,7 @@ pub async fn audit_repos_with_llm_controlled(
                 }
                 // Kept as a local (not just pushed into `stacks`) so the stack-exception filter
                 // below (P7) can read `repo_stack.frameworks` for THIS repo specifically.
-                let repo_stack = detect_stack_with_ai_manifests(spec, &files, &ai_manifests);
+                let repo_stack = stack_of_repo(spec, &files, ai_manifests);
                 stacks.push(repo_stack.clone());
                 // Deterministic security floor (always-on, every repo): ENFORCED findings.
                 // This is the non-deselectable critical floor, so it is NOT repo-scoped —
@@ -5776,6 +5827,9 @@ mod tests {
             frameworks: vec!["sqlx".into()],
             ai_signals: Vec::new(),
             chain_libraries: Vec::new(),
+            ai_signals_checked: Vec::new(),
+            ai_map: None,
+            ai_files_not_read: Vec::new(),
         };
         let d = domains_for_stack(&sqlx);
         assert!(
@@ -5798,6 +5852,9 @@ mod tests {
             frameworks: vec!["SeaORM".into()],
             ai_signals: Vec::new(),
             chain_libraries: Vec::new(),
+            ai_signals_checked: Vec::new(),
+            ai_map: None,
+            ai_files_not_read: Vec::new(),
         };
         assert!(domains_for_stack(&seaorm).contains(&"rust:seaorm".to_string()));
     }
@@ -5811,6 +5868,9 @@ mod tests {
             frameworks: vec!["Next.js".into()],
             ai_signals: Vec::new(),
             chain_libraries: Vec::new(),
+            ai_signals_checked: Vec::new(),
+            ai_map: None,
+            ai_files_not_read: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         assert!(domains.contains(&"javascript:next".to_string()));
@@ -5831,6 +5891,9 @@ mod tests {
             frameworks: vec!["React".into(), "Express".into()],
             ai_signals: Vec::new(),
             chain_libraries: Vec::new(),
+            ai_signals_checked: Vec::new(),
+            ai_map: None,
+            ai_files_not_read: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         for want in [
@@ -5882,6 +5945,9 @@ mod tests {
             frameworks: vec!["FastAPI".into(), "SQLAlchemy".into()],
             ai_signals: Vec::new(),
             chain_libraries: Vec::new(),
+            ai_signals_checked: Vec::new(),
+            ai_map: None,
+            ai_files_not_read: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         for want in ["python", "python:fastapi", "api-layer", "sql"] {

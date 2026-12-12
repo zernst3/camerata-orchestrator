@@ -116,6 +116,14 @@ pub struct CoverageGapsJson {
     /// "Kotlin: read under the general rules only; no rules written for Kotlin yet."
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub general_rules_only: Vec<RepoNoteJson>,
+    /// #725: the AI coverage statement of each repo ([`super::ai_coverage`]). Filled by
+    /// [`super::ai_coverage::ai_coverage`], which needs the rule library to name the AI rules and
+    /// their sources; empty when the caller did not ask. Like [`Self::rules_applied`] the
+    /// statement itself is not a gap: a repo with no AI use states one line and a clean run still
+    /// reads as clean. A file a statement names as not read is a gap, and
+    /// [`CoverageGapsJson::is_empty`] counts it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_coverage: Vec<super::ai_coverage::AiCoverageJson>,
 }
 
 /// One Coverage statement about one repo (#855).
@@ -521,6 +529,7 @@ impl CoverageGapsJson {
             && self.scope_limited_rules.is_empty()
             && self.unrecognized_types.is_empty()
             && self.general_rules_only.is_empty()
+            && self.ai_coverage.iter().all(|s| s.files_not_read.is_empty())
     }
 }
 
@@ -605,6 +614,7 @@ pub fn coverage_gaps(report: &crate::onboard::ScanReport) -> CoverageGapsJson {
             .collect(),
         rules_applied: Vec::new(),
         general_rules_only: general_rules_only(report),
+        ai_coverage: Vec::new(),
     }
 }
 

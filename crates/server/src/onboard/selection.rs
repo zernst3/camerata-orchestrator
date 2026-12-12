@@ -245,6 +245,9 @@ mod tests {
             frameworks: Vec::new(),
             ai_signals: Vec::new(),
             chain_libraries: Vec::new(),
+            ai_signals_checked: Vec::new(),
+            ai_map: None,
+            ai_files_not_read: Vec::new(),
         }
     }
 

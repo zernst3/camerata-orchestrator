@@ -97,6 +97,10 @@ mod coverage_note_repos;
 #[path = "clickthrough/anchor.rs"]
 mod anchor;
 
+/// #725: the exported package states the AI coverage from the run record.
+#[path = "clickthrough/ai_coverage.rs"]
+mod ai_coverage;
+
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;

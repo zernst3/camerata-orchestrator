@@ -1372,6 +1372,7 @@ pub(super) fn rules_checked_table(
     coverage: &[CoverageRow],
     applied: &[RulesAppliedRow],
     areas_applied: &[crate::report_export::coverage_gaps::RepoNoteJson],
+    ai_coverage: &[crate::report_export::ai_coverage::AiCoverageJson],
     lay: &Layout,
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Table {
@@ -1549,8 +1550,81 @@ pub(super) fn rules_checked_table(
             .put(v::H_RESULT, Cell::wrap(areas));
         table.rows.push(c.assemble(&table.cols));
     }
+    // #725: what the inspection looked at in the AI layer of each repo, one row per line of the
+    // statement. What it could not see there is on Not checked ([`ai_coverage_gaps`]).
+    for statement in ai_coverage {
+        for (result, cited, rule_id) in ai_coverage_checked_lines(statement) {
+            let mut c = RowCells::default();
+            c.put(v::H_AREA, Cell::text(v::AI_COVERAGE_AREA))
+                .put(v::H_RULE, Cell::wrap(&statement.repo))
+                .put(v::H_RESULT, Cell::wrap(result))
+                .put(v::H_STANDARD_CITED, Cell::wrap(cited))
+                .put(v::H_RULE_ID, Cell::text(rule_id));
+            table.rows.push(c.assemble(&table.cols));
+        }
+    }
     table.empty_note = Some(no_rules.into());
     table
+}
+
+/// The lines of one repo's AI coverage statement that say what was looked at, in reading order:
+/// (the line, the sources it cites, the rule id). The headline, where the AI use was found, each
+/// field's figure and its reasons, each AI rule applied with its sources and the read-only line.
+fn ai_coverage_checked_lines(
+    s: &crate::report_export::ai_coverage::AiCoverageJson,
+) -> Vec<(String, String, String)> {
+    let plain = |text: &str| (text.to_string(), String::new(), String::new());
+    let mut lines = vec![plain(&s.headline)];
+    if !s.found_in.is_empty() {
+        lines.push(plain(&s.found_in));
+    }
+    for figure in &s.fields {
+        lines.push(plain(&figure.text));
+        for reason in &figure.reasons {
+            lines.push(plain(&format!(
+                "{} not determined: {}",
+                figure.field, reason.text
+            )));
+        }
+    }
+    for rule in &s.rules_applied {
+        let cited = rule
+            .sources
+            .iter()
+            .map(|src| format!("{} ({})", src.title, src.url))
+            .collect::<Vec<_>>()
+            .join("\n");
+        lines.push((
+            format!("AI rule applied: {}", rule.title),
+            cited,
+            rule.rule_id.clone(),
+        ));
+    }
+    if !s.rules_applied_note.is_empty() {
+        lines.push(plain(&s.rules_applied_note));
+    }
+    if !s.read_only.is_empty() {
+        lines.push(plain(&s.read_only));
+    }
+    lines
+}
+
+/// The lines of one repo's AI coverage statement that say what was not seen, for Not checked:
+/// (what, why, rule id). Each file the map or AI detection could not read and each thing the
+/// inspection does not cover in the AI layer. An AI rule that did not run is not repeated here:
+/// its own "not run" row of Not checked says it (one row per fact, the round 1 ruling on #725);
+/// the PDF statement and the JSON still carry it.
+pub(super) fn ai_coverage_gaps(
+    s: &crate::report_export::ai_coverage::AiCoverageJson,
+) -> Vec<(String, String, String)> {
+    let mut lines: Vec<(String, String, String)> = Vec::new();
+    for file in &s.files_not_read {
+        lines.push((file.file.clone(), file.reason.clone(), String::new()));
+    }
+    for line in &s.not_covered {
+        lines.push((line.clone(), String::new(), String::new()));
+    }
+    lines
 }
 
 /// The Patterns across services sheet: one row for each rule the services answer differently,
@@ -1788,6 +1862,25 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
     // #855: each type nothing reads or lists, with how many files; the files are listed above.
     for note in &g.unrecognized_types {
         push(v::GAP_FILE_NOT_READ, &note.text, "", &note.repo, "", "", "");
+    }
+    // #725: what the inspection could not see in the AI layer of each repo.
+    for statement in &g.ai_coverage {
+        for (what, why, rule_id) in ai_coverage_gaps(statement) {
+            let rule = if rule_id.is_empty() {
+                String::new()
+            } else {
+                rule_title(&rule_id, corpus)
+            };
+            push(
+                v::AI_COVERAGE_AREA,
+                &what,
+                &why,
+                &statement.repo,
+                &rule,
+                "",
+                &rule_id,
+            );
+        }
     }
     table.empty_note = Some("Everything in scope was checked.".into());
     table

@@ -1,6 +1,7 @@
 //! The tests of AI detection, all through [`crate::ai_signals`], the entry stack detection calls
 //! for every file. The server keeps a small set through `detect_stack` and the real file reader.
 
+mod checked;
 mod ecosystems;
 mod edge;
 mod tables;

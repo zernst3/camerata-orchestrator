@@ -79,6 +79,7 @@
 //! repository-relative) is never silently dropped: [`ModelCallInventory::unread`] names it with
 //! the reason, for the coverage statement (#725).
 
+mod coverage;
 mod ecma;
 mod ecma_returns;
 mod ecma_values;
@@ -102,6 +103,7 @@ use crate::ai_app::registry::AiExtractor;
 use crate::arch_checker::RepoView;
 use crate::extract::paths::is_test_path;
 
+pub use coverage::NOT_FOLLOWED;
 pub use resolve::MAX_MODEL_ID_CHARS;
 
 /// Whether stack detection armed the `ai-app` domain on the repository (#370). The extractor
@@ -112,8 +114,9 @@ pub enum AiAppDomain {
     NotArmed,
 }
 
-/// What the extractor produced for one repository.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the extractor produced for one repository. Serializable so an inspection can keep it in
+/// its run record, which the AI coverage statement (#725) reads.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModelCallInventory {
     /// The map with its call sites. The sections other stories fill are not extracted yet.
     pub map: AiInventory,
@@ -122,7 +125,7 @@ pub struct ModelCallInventory {
 }
 
 /// A source file the extractor could not read.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct UnreadFile {
     pub file: String,
     pub reason: Reason,
