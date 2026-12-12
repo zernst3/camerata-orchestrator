@@ -17,7 +17,7 @@ use crate::tool_provisioning::{self, ProvisionError};
 pub const SEMGREP_REQUIREMENTS: &str = include_str!("../../assets/semgrep/requirements.txt");
 
 /// `<tooling>/pinned/semgrep-<version>/`.
-fn semgrep_dir(tooling: &Path) -> PathBuf {
+pub(super) fn semgrep_dir(tooling: &Path) -> PathBuf {
     pinned_root(tooling).join(format!("semgrep-{SEMGREP_VERSION}"))
 }
 
@@ -51,6 +51,7 @@ fn marker_text() -> String {
 pub fn semgrep_is_installed(env: &ToolEnv) -> bool {
     env.is_installed(Artifact::Python)
         && semgrep_bin(&env.tooling).is_file()
+        && super::tree::has_tree_manifest(&semgrep_dir(&env.tooling))
         && std::fs::read_to_string(semgrep_dir(&env.tooling).join(INSTALL_MARKER))
             .is_ok_and(|m| m == marker_text())
 }
@@ -89,8 +90,34 @@ fn python_child(env: &ToolEnv, program: &Path) -> tokio::process::Command {
         }
     }
     cmd.env("PIP_CONFIG_FILE", "/dev/null");
+    // Python writes a compiled copy of each module it imports beside the module unless told not
+    // to: into the pinned CPython's standard library, which the whole-tree check (#709) would
+    // then find added (197 files on the first real semgrep scan).
+    cmd.env("PYTHONDONTWRITEBYTECODE", "1");
     camerata_core::apply_semgrep_env(cmd.as_std_mut());
     cmd
+}
+
+/// How a refusal names a file of the semgrep install: under the tooling folder.
+fn semgrep_label() -> String {
+    format!("pinned/semgrep-{SEMGREP_VERSION}")
+}
+
+/// The whole-tree check of the semgrep install and of the CPython it runs on, before semgrep is
+/// started (#709).
+pub(crate) async fn semgrep_trees_unchanged(env: &ToolEnv) -> Result<(), ProvisionError> {
+    env.verify_tree(Artifact::Python).await?;
+    let dir = semgrep_dir(&env.tooling);
+    tokio::task::spawn_blocking(move || super::tree::check_tree(&dir, &semgrep_label()))
+        .await
+        .map_err(|e| ProvisionError::InstallFailed {
+            tool: "semgrep",
+            detail: format!("the install check task failed: {e}"),
+        })?
+        .map_err(|d| ProvisionError::InstallChanged {
+            tool: "semgrep",
+            sentence: d.refusal("semgrep"),
+        })
 }
 
 async fn run_step(mut cmd: tokio::process::Command, what: &str) -> Result<(), ProvisionError> {
@@ -151,6 +178,7 @@ pub async fn ensure_semgrep(env: &ToolEnv) -> Result<PathBuf, ProvisionError> {
     }
     let bin = semgrep_bin(&env.tooling);
     if semgrep_is_installed(env) {
+        semgrep_trees_unchanged(env).await?;
         return Ok(bin);
     }
     let python = env.ensure(Artifact::Python).await?;
@@ -166,6 +194,7 @@ pub async fn ensure_semgrep(env: &ToolEnv) -> Result<PathBuf, ProvisionError> {
     )
     .await?;
     if semgrep_is_installed(env) {
+        semgrep_trees_unchanged(env).await?;
         return Ok(bin);
     }
 
@@ -205,6 +234,14 @@ pub async fn ensure_semgrep(env: &ToolEnv) -> Result<PathBuf, ProvisionError> {
 
     semgrep_answers_version(env, &bin, super::FIRST_START_LIMIT).await?;
 
+    // The whole tree's record (#709), before the marker: an install without it is not installed.
+    let root = dir.clone();
+    tokio::task::spawn_blocking(move || super::tree::write_tree_manifest(&root))
+        .await
+        .map_err(|e| ProvisionError::InstallFailed {
+            tool: "semgrep",
+            detail: format!("the install record task failed: {e}"),
+        })??;
     tokio::fs::write(dir.join(INSTALL_MARKER), marker_text()).await?;
     Ok(bin)
 }

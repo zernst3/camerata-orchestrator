@@ -6,8 +6,9 @@
 //! through the very code the product runs: download, checksum check, unpack, marker, and for
 //! semgrep and eslint the venv and npm steps (the fake Python and the fake Node answer them).
 //!
-//! Every fake program appends the `PATH` it was started with to `<program>.runs`, so a test can
-//! prove which `PATH` a tool saw and that it ran at all.
+//! Every fake program appends the `PATH` it was started with to its `runs` record, so a test can
+//! prove which `PATH` a tool saw and that it ran at all. A fake records outside every install
+//! tree ([`RECORD`]): the whole-tree check (#709) refuses a tool whose install gained a file.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -123,27 +124,57 @@ pub fn tar_xz(files: &[(&str, &[u8])]) -> Vec<u8> {
     xz
 }
 
+/// The text of [`RECORD`] as a literal, so the fakes below can be `concat!`ed constants.
+macro_rules! record_fn {
+    () => {
+        r#"rec() { r=$(printf %s "$0" | sed s#/pinned/#/fake-records/#); mkdir -p "${r%/*}"; printf %s.%s "$r" "$1"; }"#
+    };
+}
+
+/// The shell function every fake records with: `"$(rec runs)"` is the path of the `runs` record
+/// of the program `$0`, which is `$0.runs` with the `pinned` folder of its path read as
+/// `fake-records`, so a record never lands inside an install tree (#709). Written with no quote
+/// character, so a fake can carry it inside a single-quoted string. [`FakeTools::runs_of`] and
+/// [`FakeTools::recorded`] read the same place.
+pub const RECORD: &str = record_fn!();
+
+/// Where a fake at `program` keeps its `what` record: see [`RECORD`].
+pub fn record_path(program: &Path, what: &str) -> PathBuf {
+    let text = program
+        .to_string_lossy()
+        .replacen("/pinned/", "/fake-records/", 1);
+    PathBuf::from(format!("{text}.{what}"))
+}
+
 /// The fake Typst: answers `--version`; `compile IN OUT ...` writes a one-line stand-in for a PDF
 /// at OUT. It cannot render the report: a test that reads the PDF's text needs a real Typst (see
 /// [`seed_fakes_under_the_real_pins`]).
-pub const FAKE_TYPST: &str = r#"#!/bin/sh
-echo "$PATH" >> "$0.runs"
+pub const FAKE_TYPST: &str = concat!(
+    "#!/bin/sh\n",
+    record_fn!(),
+    r#"
+echo "$PATH" >> "$(rec runs)"
 if [ "$1" = "--version" ]; then echo "typst 0.15.0 (fake)"; exit 0; fi
 if [ "$1" = "compile" ]; then printf '%%PDF-1.7\n%% fake typst\n' > "$3"; exit 0; fi
 echo "fake typst: unexpected $*" >&2
 exit 2
-"#;
+"#
+);
 
 /// The fake ruff: answers `--version`; for `check`, reports one finding of the first selected
 /// code in `app.py` of the folder it runs in.
-pub const FAKE_RUFF: &str = r#"#!/bin/sh
-echo "$PATH" >> "$0.runs"
+pub const FAKE_RUFF: &str = concat!(
+    "#!/bin/sh\n",
+    record_fn!(),
+    r#"
+echo "$PATH" >> "$(rec runs)"
 if [ "$1" = "--version" ]; then echo "ruff 0.17.5"; exit 0; fi
 sel=""; prev=""
 for a in "$@"; do if [ "$prev" = "--select" ]; then sel="$a"; fi; prev="$a"; done
 code="${sel%%,*}"
 printf '[{"code":"%s","filename":"%s/app.py","location":{"row":1,"column":1},"message":"fake ruff finding"}]\n' "$code" "$PWD"
-"#;
+"#
+);
 
 /// A fake ruff that reports a fixed, seeded rate of findings (#719): of the `.py` files under the
 /// folder it runs in (`.git` left out), in byte order of their paths, the one at index `seed`
@@ -152,7 +183,8 @@ printf '[{"code":"%s","filename":"%s/app.py","location":{"row":1,"column":1},"me
 pub fn ruff_with_findings(every: usize, seed: usize) -> String {
     assert!(every > 0, "a finding rate of one in zero files");
     r#"#!/bin/sh
-echo "$PATH" >> "$0.runs"
+{RECORD}
+echo "$PATH" >> "$(rec runs)"
 if [ "$1" = "--version" ]; then echo "ruff 0.17.5"; exit 0; fi
 sel=""; prev=""
 for a in "$@"; do if [ "$prev" = "--select" ]; then sel="$a"; fi; prev="$a"; done
@@ -166,37 +198,47 @@ BEGIN { printf "["; n = 0 }
 }
 END { print "]" }'
 "#
+    .replace("{RECORD}", RECORD)
     .replace("@EVERY@", &every.to_string())
     .replace("@SEED@", &seed.to_string())
 }
 
 /// The fake osv-scanner: answers `--version`; a scan reports no vulnerabilities.
-pub const FAKE_OSV: &str = r#"#!/bin/sh
-echo "$PATH" >> "$0.runs"
+pub const FAKE_OSV: &str = concat!(
+    "#!/bin/sh\n",
+    record_fn!(),
+    r#"
+echo "$PATH" >> "$(rec runs)"
 if [ "$1" = "--version" ]; then echo "osv-scanner version: 1.9.2"; exit 0; fi
 echo '{"results":[]}'
-"#;
+"#
+);
 
 /// The fake semgrep a fake `pip install` writes into the venv.
-const FAKE_SEMGREP: &str = r#"#!/bin/sh
-echo "$PATH" >> "$0.runs"
+const FAKE_SEMGREP: &str = concat!(
+    "#!/bin/sh\n",
+    record_fn!(),
+    r#"
+echo "$PATH" >> "$(rec runs)"
 if [ "$1" = "--version" ]; then echo "1.185.0"; exit 0; fi
 echo "{\"version\":\"2.1.0\",\"runs\":[{\"results\":[]}]}"
-"#;
+"#
+);
 
 /// The fake CPython: `-m venv DIR` makes a venv whose python is this script; that python's
 /// `-m pip install` writes the fake semgrep beside it.
 fn fake_python() -> String {
     format!(
         r#"#!/bin/sh
-echo "$PATH" >> "$0.runs"
+{RECORD}
+echo "$PATH" >> "$(rec runs)"
 if [ "$1" = "--version" ]; then echo "Python 3.12.16"; exit 0; fi
 if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
   mkdir -p "$3/bin" && cp "$0" "$3/bin/python" && exit 0
 fi
 if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then
-  env > "$0.pip-env"
-  echo "$*" > "$0.pip-args"
+  env > "$(rec pip-env)"
+  echo "$*" > "$(rec pip-args)"
   d=$(dirname "$0")
   SEMGREP_BODY='{FAKE_SEMGREP}'
   printf '%s' "$SEMGREP_BODY" > "$d/semgrep" && chmod +x "$d/semgrep" && exit 0
@@ -226,19 +268,20 @@ fn fake_node() -> String {
     );
     format!(
         r#"#!/bin/sh
-echo "$PATH" >> "$0.runs"
+{RECORD}
+echo "$PATH" >> "$(rec runs)"
 if [ "$1" = "--version" ]; then echo "v24.22.3"; exit 0; fi
 script="$1"; shift
 case "$script" in
   *npm-cli.js)
     if [ "$1" = "--version" ]; then echo "11.0.0"; exit 0; fi
-    env > "$0.npm-env"
-    echo "$*" > "$0.npm-args"
+    env > "$(rec npm-env)"
+    echo "$*" > "$(rec npm-args)"
 {install}    exit 0
     ;;
   *eslint.js)
     if [ "$1" = "--version" ]; then echo "v9.39.5"; exit 0; fi
-    echo "$PWD" >> "$0.eslint-runs"
+    echo "$PWD" >> "$(rec eslint-runs)"
     printf '[{{"filePath":"%s/app.js","messages":[]}}]\n' "$PWD"
     exit 0
     ;;
@@ -272,16 +315,37 @@ fn fake_pins(
 
 /// The fake archive of `artifact` laid out as `pin`'s files.
 fn fake_archive(artifact: Artifact, pin: &PlatformPin, kind: ArchiveKind) -> Vec<u8> {
+    fake_archive_with(artifact, pin, kind, &[])
+}
+
+/// [`fake_archive`] with `extra` files packed beside the fake's own (an archive cannot hold them
+/// when the release is a bare binary, osv-scanner's).
+fn fake_archive_with(
+    artifact: Artifact,
+    pin: &PlatformPin,
+    kind: ArchiveKind,
+    extra: &[(&str, &[u8])],
+) -> Vec<u8> {
     let entry = pin.files[0];
-    match (artifact, kind) {
-        (Artifact::OsvScanner, _) | (_, ArchiveKind::Binary) => FAKE_OSV.as_bytes().to_vec(),
-        (Artifact::Ruff, _) => tar_gz(&[(entry, FAKE_RUFF.as_bytes())]),
-        (Artifact::Python, _) => tar_gz(&[(entry, fake_python().as_bytes())]),
-        (Artifact::Node, _) => tar_gz(&[
-            (entry, fake_node().as_bytes()),
+    let python = fake_python();
+    let node = fake_node();
+    let mut files: Vec<(&str, &[u8])> = match (artifact, kind) {
+        (Artifact::OsvScanner, _) | (_, ArchiveKind::Binary) => {
+            assert!(extra.is_empty(), "a bare binary holds no other file");
+            return FAKE_OSV.as_bytes().to_vec();
+        }
+        (Artifact::Ruff, _) => vec![(entry, FAKE_RUFF.as_bytes())],
+        (Artifact::Python, _) => vec![(entry, python.as_bytes())],
+        (Artifact::Node, _) => vec![
+            (entry, node.as_bytes()),
             (pin.files[1], b"// fake npm-cli.js\n"),
-        ]),
-        (Artifact::Typst, _) => tar_xz(&[(entry, FAKE_TYPST.as_bytes())]),
+        ],
+        (Artifact::Typst, _) => vec![(entry, FAKE_TYPST.as_bytes())],
+    };
+    files.extend_from_slice(extra);
+    match kind {
+        ArchiveKind::TarXz => tar_xz(&files),
+        _ => tar_gz(&files),
     }
 }
 
@@ -310,7 +374,7 @@ impl FakeTools {
     pub fn quiet() -> Self {
         Self::with_tool_script(
             Artifact::Ruff,
-            "#!/bin/sh\necho \"$PATH\" >> \"$0.runs\"\nif [ \"$1\" = \"--version\" ]; then echo \"ruff 0.17.5\"; exit 0; fi\necho '[]'\n",
+            &format!("#!/bin/sh\n{RECORD}\necho \"$PATH\" >> \"$(rec runs)\"\nif [ \"$1\" = \"--version\" ]; then echo \"ruff 0.17.5\"; exit 0; fi\necho '[]'\n"),
         )
     }
 
@@ -339,6 +403,19 @@ impl FakeTools {
             ArchiveKind::TarXz => tar_xz(&[(entry, script.as_bytes())]),
             ArchiveKind::Binary => script.as_bytes().to_vec(),
         };
+        Self::with_archives(platform, &[(artifact, bytes)])
+    }
+
+    /// Fakes whose `artifact` archive also holds `extra` files under its install folder (a
+    /// standard library module beside the fake CPython, a data file beside the fake ruff), so a
+    /// test can change a file the pin does not list (#709).
+    pub fn with_extra_files(artifact: Artifact, extra: &[(&str, &[u8])]) -> Self {
+        let platform = Platform::current().unwrap_or(Platform::LinuxX64);
+        let real = pins::pins(artifact);
+        let pin = real
+            .for_platform(platform)
+            .expect("the real pins cover every platform");
+        let bytes = fake_archive_with(artifact, pin, real.kind, extra);
         Self::with_archives(platform, &[(artifact, bytes)])
     }
 
@@ -404,16 +481,12 @@ impl FakeTools {
     /// What the fake recorded beside `program` under `suffix` (`npm-env`, `npm-args`,
     /// `pip-env`, `pip-args`), or an empty string.
     pub fn recorded(program: &Path, suffix: &str) -> String {
-        let mut file = program.as_os_str().to_owned();
-        file.push(format!(".{suffix}"));
-        std::fs::read_to_string(PathBuf::from(file)).unwrap_or_default()
+        std::fs::read_to_string(record_path(program, suffix)).unwrap_or_default()
     }
 
     /// Every `PATH` the program at `program` was started with, one per run.
     pub fn runs_of(program: &Path) -> Vec<String> {
-        let mut log = program.as_os_str().to_owned();
-        log.push(".runs");
-        std::fs::read_to_string(PathBuf::from(log))
+        std::fs::read_to_string(record_path(program, "runs"))
             .map(|s| s.lines().map(str::to_string).collect())
             .unwrap_or_default()
     }
@@ -484,11 +557,7 @@ pub async fn seed_fakes_under_the_real_pins(tooling: &Path) {
                     .expect("make the fake executable");
             }
         }
-        std::fs::write(
-            dir.join(super::fetch::INSTALLED_HASHES),
-            super::fetch::installed_hashes_text(&dir, pin).expect("hash the seeded files"),
-        )
-        .expect("the hash record");
+        super::tree::write_tree_manifest(&dir).expect("the tree record");
         std::fs::write(
             dir.join(super::fetch::INSTALL_MARKER),
             super::fetch::marker_text(real, pin),
@@ -542,8 +611,9 @@ pub async fn seed_real_typst_from_archive(tooling: &Path, archive: Vec<u8>) -> P
 }
 
 /// Replace the program `artifact` installs in a seeded `tooling` folder with `body` (a test's own
-/// stand-in), and record its new hash so the install still verifies. Only a test does this on
-/// purpose; in the product a file that no longer hashes to its record is reinstalled.
+/// stand-in), and record its new hash and tree so the install still verifies. Only a test does
+/// this on purpose; in the product a changed entry file is reinstalled and any other changed file
+/// refuses the tool (#709).
 pub fn replace_installed_program(tooling: &Path, artifact: Artifact, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let real = pins::pins(artifact);
@@ -557,11 +627,7 @@ pub fn replace_installed_program(tooling: &Path, artifact: Artifact, body: &str)
     std::fs::write(&entry, body).expect("write the stand-in");
     std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755))
         .expect("make the stand-in executable");
-    std::fs::write(
-        dir.join(super::fetch::INSTALLED_HASHES),
-        super::fetch::installed_hashes_text(&dir, pin).expect("hash the stand-in"),
-    )
-    .expect("the hash record");
+    super::tree::write_tree_manifest(&dir).expect("the tree record");
     entry
 }
 

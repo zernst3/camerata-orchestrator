@@ -2307,6 +2307,8 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::routes::rewrite_advisory_routes())
         // The diagnostic bundle of a saved inspection: `routes/diagnostic_bundle_route.rs`.
         .merge(crate::routes::diagnostic_bundle_routes())
+        // A pinned tool's reinstall (#1115): `routes/tool_reinstall_route.rs`.
+        .merge(crate::routes::tool_reinstall_routes())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::native_units::unknown_native_unit_gate,
@@ -5795,6 +5797,8 @@ mod git_read_notes_tests;
 mod intel_refusal_tests;
 #[cfg(test)]
 mod site_key_paths_tests;
+#[cfg(test)]
+mod tool_reinstall_route_tests;
 
 #[cfg(test)]
 mod draft_tests;

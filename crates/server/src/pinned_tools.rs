@@ -43,8 +43,10 @@
 pub mod fetch;
 pub mod pins;
 pub mod platform;
+pub mod reinstall;
 mod semgrep;
 mod tool_set;
+pub mod tree;
 pub mod typst;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -59,7 +61,11 @@ mod notices_tests;
 #[cfg(unix)]
 mod probe_deadline_tests;
 #[cfg(test)]
+mod reinstall_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tree_tests;
 #[cfg(test)]
 mod typst_tests;
 
@@ -276,12 +282,29 @@ impl ToolEnv {
             first_start,
         )
         .await?;
-        fetch::entry_point(&self.tooling, pins, platform).ok_or(
+        let entry = fetch::entry_point(&self.tooling, pins, platform).ok_or(
             ProvisionError::NoArtifactForPlatform {
                 tool: pins.name,
                 platform: platform.label(),
             },
-        )
+        )?;
+        self.verify_tree(artifact).await?;
+        Ok(entry)
+    }
+
+    /// The whole-tree check of `artifact`'s install before it is used (#709): a file missing,
+    /// added or changed since the install refuses it with one sentence
+    /// ([`ProvisionError::InstallChanged`]). It is never reinstalled over: a changed tree is a
+    /// finding about the machine, and the operator decides.
+    pub(crate) async fn verify_tree(&self, artifact: Artifact) -> Result<(), ProvisionError> {
+        let tooling = self.tooling.clone();
+        let pins = self.pins(artifact);
+        tokio::task::spawn_blocking(move || fetch::verify_install_tree(&tooling, pins))
+            .await
+            .map_err(|e| ProvisionError::InstallFailed {
+                tool: pins.name,
+                detail: format!("the install check task failed: {e}"),
+            })?
     }
 
     /// True when `artifact` is installed from its pin. Reads the disk only.

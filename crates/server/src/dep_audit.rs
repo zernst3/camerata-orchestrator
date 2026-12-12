@@ -887,6 +887,14 @@ async fn pinned_osv_scanner(
                 &e.to_string(),
             ),
         })),
+        // A changed install is not run, and the audit says so in the one sentence (#709). It is
+        // a failed part (PR 1094 round 1): it locks a client export and a resume runs it again.
+        Err(P::InstallChanged { sentence, .. }) => Ok(Err(CoverageNote {
+            tool_failed: true,
+            repo: None,
+            tool: TOOL_NAME.to_string(),
+            message: sentence,
+        })),
         Err(e) => Err(ToolProvisioningStop {
             repo: repo.to_string(),
             tool: TOOL_NAME,
@@ -2202,12 +2210,16 @@ mod tests {
     async fn a_slow_first_start_of_a_new_osv_scanner_is_not_charged_to_the_scan() {
         let _on = camerata_test_env::EnvGuard::remove(DISABLE_ENV_VAR);
         let repo = tempfile::tempdir().unwrap();
-        let tools = crate::pinned_tools::fixtures::FakeTools::with_osv_script(
+        // The first-start mark is kept outside the install tree, which the check before each use
+        // holds to its record (#709).
+        let tools = crate::pinned_tools::fixtures::FakeTools::with_osv_script(&format!(
             "#!/bin/sh\n\
-             if [ ! -e \"$0.started\" ]; then : > \"$0.started\"; sleep 2; fi\n\
+             {}\n\
+             if [ ! -e \"$(rec started)\" ]; then : > \"$(rec started)\"; sleep 2; fi\n\
              if [ \"$1\" = \"--version\" ]; then echo \"osv-scanner version: 1.9.2\"; exit 0; fi\n\
-             echo '{\"results\":[]}'\n",
-        );
+             echo '{{\"results\":[]}}'\n",
+            crate::pinned_tools::fixtures::RECORD
+        ));
         let (_, note, _) = run_dep_audit_bounded(
             "acme/test",
             repo.path(),

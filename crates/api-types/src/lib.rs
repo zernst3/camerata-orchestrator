@@ -96,5 +96,6 @@ pub mod snippet;
 pub mod state_dir;
 pub mod stories;
 pub mod symbol;
+pub mod tool_reinstall;
 pub mod uow;
 pub mod workitems;

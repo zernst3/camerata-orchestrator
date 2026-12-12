@@ -102,6 +102,7 @@ const SPEC_STATES: &[&str] = &[
     "run-figures/not-recorded",
     "detected-stack/ai-app",
     "app/build-mismatch",
+    "scan/tool-changed-refusal",
 ];
 
 /// The states still placeholders, with the work order that owns each. A work order that builds a
@@ -338,8 +339,8 @@ fn no_gallery_page_renders_a_native_control_the_stylesheet_does_not_theme() {
 #[test]
 fn fixtures_cover_every_state() {
     use camerata_ui_core::test_support::review_fixtures::{fixture, FIXTURE_IDS};
-    // The `app/*`, `detected-stack/*`, `inspection-settings/*`, `inspection/*` and
-    // `run-figures/*` states are not review screens and
+    // The `app/*`, `detected-stack/*`, `inspection-settings/*`, `inspection/*`, `run-figures/*`
+    // and `scan/*` states are not review screens and
     // have no review fixture: they render from pure props of their own. Every other state is a
     // review state and has one.
     let registered: Vec<String> = registry()
@@ -351,6 +352,7 @@ fn fixtures_cover_every_state() {
                 && !id.starts_with("inspection-settings/")
                 && !id.starts_with("inspection/")
                 && !id.starts_with("run-figures/")
+                && !id.starts_with("scan/")
         })
         .collect();
     for id in &registered {

@@ -839,10 +839,57 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      fails, the inspection stops. It is never reported as a coverage note. When the app still shows
      what the stopped run found, every rule of a tool that did not run reads as not run, never as
      checked and clean.
-   - **A damaged install is installed again, never run.** Each install records the SHA-256 of the files
-     it runs, and a tool is used only while they still match. A changed or damaged file means the tool
-     is downloaded and checked again (offline, it is a refusal). A download or archive that is cut short
-     is refused with the tool's name, and nothing is installed.
+   - **A damaged install is not run.** A tool is used only while every file of its install still
+     matches what was installed, the files it runs included. A changed or damaged file refuses the
+     tool, as the next bullet says; Camerata does not download it again by itself. A download or
+     archive that is cut short is refused with the tool's name, and nothing is installed.
+   - **A changed install is not run.** Each install also records every other entry in its folder
+     (the CPython standard library, semgrep's environment, the eslint packages, everything): each
+     folder and file with its permission bits, and each file with the SHA-256 of its contents. An
+     install with a file Camerata cannot read gets no record and is not used. The whole folder is
+     checked again when an inspection starts and before each use. A file or folder that is missing,
+     added or changed since the install (contents or permission bits) means the tool is not run, with
+     one sentence naming the tool and the first such file, for example "python was not run because
+     pinned/python-3.12.16+20261110/python/lib/python3.12/os.py was changed after Camerata installed
+     it." The sentence names the file, never what is in it.
+     - **When the inspection starts,** a changed install refuses it, client or internal, with that
+       sentence, before any model call and before any tool is started.
+     - **During a run** (the folder changed after the inspection started), the tool's part is a
+       failed part: its rules read **Not assessed** with the sentence as the reason, the client
+       export stays locked and a resume runs the tool again. The dependency audit and the PDF say
+       the same when it is osv-scanner or typst.
+     - **To clear it,** look at the named file, then click **Reinstall** with the tool's name (for
+       example **Reinstall ruff**). The button sits beside the sentence wherever it shows: on the
+       banner of the inspection that did not start, under the list of failed parts, under the scan
+       coverage notes (the dependency audit's osv-scanner among them) and under a refused PDF
+       export. The second way is the command `camerata tools reinstall <tool>` (for example
+       `camerata tools reinstall ruff`). Both move the tool's folder aside, never deleting it, to
+       `changed/<tool>-<UTC time>` in the tooling folder, then install the pinned version again with
+       the same checks and a new record. They say "ruff was installed again. The changed copy is kept
+       at changed/ruff-20261212T101500Z; you may delete it." A second reinstall keeps both changed
+       copies. Then start the inspection again, or click **Run what remains**, which runs the tools
+       part again.
+     - **Offline** (`CAMERATA_OFFLINE=1`) the button and the command refuse with the offline sentence
+       ("ruff is not installed in ... and Camerata is offline (CAMERATA_OFFLINE=1), so nothing was
+       downloaded.") and change nothing.
+     - **Nothing else reinstalls a tool:** the record is rebuilt only by the button, the command or
+       deleting the tool's folder under `pinned/` (or `eslint/`) by hand, after which the next
+       inspection installs it. Camerata does not install over a changed folder by itself. Reinstall
+       while no inspection is running: a run that is using the tool at that moment has its tools part
+       fail, and **Run what remains** runs it again.
+     - **On a Mac** the usual cause of "was added to its install" is a `.DS_Store` file, which Finder
+       writes into a folder someone opened. Reinstall the tool as above.
+     - **What it catches:** damage and a file written into the folder by another program or by an
+       older Camerata build. It also catches any change by something that does not also rewrite the
+       record.
+       **What it does not catch:** the record sits in the same folder with the same owner, so a
+       program running as your user can change a tool file and rewrite the record to match; and a
+       change made after the check (between the check and the tool's start, or while the tool runs)
+       is seen only at the next use.
+     - An install made by an earlier Camerata, before this check, has no record and is installed once
+       more on its next use (offline, that is a refusal until the machine can download). The check
+       reads every file of the tool, about 600 MB for semgrep with its CPython; within one run each
+       file is read once.
    - **Two runs at once:** a run that needs a tool another Camerata run is installing prints "Waiting for
      another Camerata run to finish installing ruff." (with that tool's name) and waits up to 30 minutes.
    - **Licences:** [`docs/THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) lists every tool, runtime and
@@ -2408,6 +2455,10 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   as `camerata inspect --resume --max-cost-usd` does. The cost panel then names the limit that
   covers what remains ("resume with a spend limit of at least ..."). The export stays locked until
   every part is done.
+- **Reinstall** with a tool's name (button, under the list of parts) shows when a tools part
+  failed because the tool's install changed after Camerata installed it: it installs that tool
+  again, keeping the changed copy under `changed/` in the tooling folder (see "A changed install is
+  not run" in §3). Click **Run what remains** after it to run the tools part again.
 - **Make a diagnostic bundle** (button, under the list of parts) saves the bundle a developer needs
   to fix a failed part: counts, rule ids and hashed paths from the run record and the inspection's
   own ledger and failure report, never client code. It is the bundle `camerata diagnose bundle`

@@ -109,6 +109,7 @@ mod inspection_run;
 mod onboard;
 mod preflight_panel;
 mod queue_table;
+mod reinstall_button;
 mod repo_health;
 pub(crate) mod repo_picker;
 mod rescan;
@@ -126,6 +127,7 @@ pub(crate) use inspection_run::*;
 pub use onboard::*;
 pub(crate) use preflight_panel::*;
 pub use queue_table::*;
+pub(crate) use reinstall_button::*;
 pub use repo_health::*;
 pub use rescan::*;
 pub(crate) use rule_options::*;
@@ -143,6 +145,8 @@ mod export_panel_inspection_tests;
 /// Held rows live in the triage table; the export panel keeps one line (work order E).
 #[cfg(test)]
 mod held_rows_tests;
+#[cfg(test)]
+mod reinstall_button_tests;
 
 /// #1007: the Queue table's bulk decisions say how many rows replaced an earlier decision.
 #[cfg(test)]

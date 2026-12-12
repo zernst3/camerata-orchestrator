@@ -339,8 +339,9 @@ async fn missing_eslint_binary_is_not_provisioned() {
 // verify the probe logic detects "binary present + exits 0 → provisioned".
 
 /// Lay down the NON-binary half of a provisioned eslint workspace: every
-/// required package, and a workspace config byte-identical to the bundled
-/// asset. The stub-binary tests below need this because
+/// required package, a workspace config byte-identical to the bundled
+/// asset, and (last, so it covers the stub binary written before) the whole-tree
+/// record a provisioned workspace has (#709). The stub-binary tests below need this because
 /// [`eslint_is_provisioned`] deliberately no longer accepts a bare binary as
 /// proof of provisioning — see its doc comment for the write-once defect that
 /// change closes.
@@ -361,6 +362,7 @@ fn stub_eslint_packages_and_config(ws: &Path) {
     }
     let asset = ESLINT_CONFIG.as_bytes().to_vec();
     std::fs::write(eslint_config_path(ws), asset).unwrap();
+    crate::pinned_tools::tree::write_tree_manifest(ws).unwrap();
 }
 
 #[cfg(unix)]
@@ -1070,4 +1072,18 @@ fn the_eslint_config_and_lockfile_come_from_the_binary() {
         ESLINT_LOCK,
         std::fs::read_to_string(manifest.join("package-lock.json")).unwrap()
     );
+}
+
+/// PR 1094 round 1: resolving the `eslint` link can fail for a moment on macOS (`EINVAL`) while
+/// another run publishes a new generation. The tree check before use must read such a link as
+/// "not current", so the caller takes the lock and probes again, never as an I/O error that
+/// stops the inspection.
+#[tokio::test]
+async fn an_eslint_workspace_that_cannot_be_resolved_is_not_current_never_an_error() {
+    let tooling = TempDir::new().unwrap();
+    let link = eslint_workspace_dir(tooling.path());
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(tooling.path().join("eslint.gen/gone"), &link).unwrap();
+    let checked = eslint_tree_unchanged(&link).await;
+    assert_eq!(format!("{checked:?}"), "Ok(false)");
 }
