@@ -187,13 +187,16 @@ pub struct ToolSetRefusal {
 }
 
 impl std::fmt::Display for ToolSetRefusal {
+    /// One clause with no closing period, because the app and `camerata inspect` add their own
+    /// sentence after it. A reason that is a whole sentence (a changed install, #709) gives up its
+    /// period here, so the line never reads "installed it.. Nothing was sent".
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
             "{} {} could not be provisioned: {}",
             self.component.name(),
             self.component.version(),
-            self.reason
+            self.reason.trim_end().trim_end_matches('.')
         )
     }
 }

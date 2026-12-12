@@ -888,6 +888,11 @@ async fn a_changed_install_refuses_the_inspection_before_it_starts_with_the_sent
             starts,
             "the changed ruff was never started"
         );
+        // The line the app and `camerata inspect` print around the refusal reads as one
+        // sentence after another, never "installed it.. Nothing".
+        let line =
+            format!("this inspection did not start: {refusal}. Nothing was sent to a model.");
+        assert!(!line.contains(".."), "{line}");
     }
 }
 
