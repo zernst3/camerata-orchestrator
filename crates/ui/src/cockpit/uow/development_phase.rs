@@ -256,6 +256,9 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
     let mut push_notice = use_signal(|| Option::<String>::None);
     let mut open_notice = use_signal(|| Option::<String>::None);
     let mut ship_all_notice = use_signal(|| Option::<String>::None);
+    // The notice under Comment link (#814). Like Open PR, Comment link stays enabled on a client
+    // engagement (no pull request can open there), so it explains itself too.
+    let mut link_notice = use_signal(|| Option::<String>::None);
 
     // Fetch branches for the base-branch picker (reused from UowPrControl).
     let branches_res = {
@@ -823,16 +826,21 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                         }
                                         }
 
-                                        // Comment link on story — gated on PR having been opened
+                                        // Comment link on story: gated on PR having been opened, except
+                                        // on a client engagement, where it stays enabled to explain
+                                        // itself (#814).
+                                        div { class: "delivery-control",
                                         button {
                                             class: "btn-secondary",
-                                            disabled: !ship_pr_opened() || ship_running(),
+                                            "data-control": crate::delivery_notice::CTRL_COMMENT_LINK,
+                                            disabled: !(ship_pr_opened() || client_engagement || link_notice().is_some()) || ship_running(),
                                             onclick: {
                                                 let sid = sid_comment.clone();
                                                 move |_| {
                                                     let sid = sid.clone();
                                                     let toasts = toasts;
                                                     ship_running.set(true);
+                                                    link_notice.set(None);
                                                     spawn(async move {
                                                         // Post a comment on the story's work item linking the PR.
                                                         // TODO(#105): fetch the PR url from the UoW's pr info to
@@ -849,11 +857,8 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                                 );
                                                                 ship_commented.set(true);
                                                             }
-                                                            Delivery::Refused(notice) => crate::toast::push_toast(
-                                                                toasts,
-                                                                crate::toast::ToastKind::Warning,
-                                                                notice,
-                                                            ),
+                                                            // The notice under the button (#814).
+                                                            Delivery::Refused(notice) => link_notice.set(Some(notice)),
                                                             Delivery::Failed => crate::toast::push_toast(
                                                                 toasts,
                                                                 crate::toast::ToastKind::Warning,
@@ -865,6 +870,10 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                 }
                                             },
                                             "Comment link"
+                                        }
+                                        if let Some(notice) = link_notice() {
+                                            crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_COMMENT_LINK.to_string() }
+                                        }
                                         }
                                     }
 
@@ -922,11 +931,9 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                             format!("Ship complete — pushed, PR #{n}, commented."),
                                                         );
                                                     }
-                                                    Delivery::Refused(notice) => crate::toast::push_toast(
-                                                        toasts,
-                                                        crate::toast::ToastKind::Warning,
-                                                        notice,
-                                                    ),
+                                                    // The pull request opened but its comment was
+                                                    // refused: the notice under Ship all (#814).
+                                                    Delivery::Refused(notice) => ship_all_notice.set(Some(notice)),
                                                     Delivery::Failed => crate::toast::push_toast(
                                                         toasts,
                                                         crate::toast::ToastKind::Warning,
