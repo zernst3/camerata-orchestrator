@@ -4272,6 +4272,8 @@ to the stored spend plus what the operator will allow for the rest. The stored s
 agent finder's finished pieces. When a stored reply recorded no cost and its model has no list price,
 the stored spend cannot be worked out, and a resume under a spend limit is refused before any call
 ("cannot be resumed under its spend limit ... Start the inspection again to run it under a limit").
+In the app, **Run what remains** shows the plan with "Cannot resume now:" and that sentence, and
+**Start: run only these parts** is switched off; nothing is sent.
 Everything else is the saved run's.
 
 A resume refuses, in plain words, when its stored answers would no longer fit: the repository is at
@@ -5610,7 +5612,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "No progress for 2m ... scan may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop scan**. |
 | "Paused before going over the approved amount..." | The cost projection passed the spend limit (§3c). | **Approve and continue** then **Confirm and resume**; or **Stop here**. |
 | "Incomplete: N pass(es) or stage(s) did not run" | A part failed or the spend limit stopped it. | Read the list, then **Run what remains**. Do not give a client the result. |
-| "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it). | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. |
+| "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it), or the spend limit cannot count what it already spent (a stored reply recorded no cost and its model has no list price). **Start: run only these parts** stays on screen but is switched off; hovering over it or focusing it gives the same reason, and pressing it sends nothing. | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. When the spend limit cannot count the run, start the inspection again from the Inspection setup to run it under a limit. |
 | "This scan was not saved, so it cannot be resumed. Run it again." | The run was never saved. | Run it again. |
 | "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**. |
 | Exit code 4 / 6 / 130 / 143 / 129 / 3 (command line) | Spend limit / incomplete, resume it (a failed part or the AI service unreachable; the reason is in `run.json`) / stopped by the operator with Ctrl+C / stopped with SIGTERM / stopped by SIGHUP (the terminal was closed) / release gate refused (§11a). | See the table in §11a. |
