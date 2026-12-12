@@ -342,6 +342,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/model_calls/tests/unlisted_functions.rs",
+        "the model call-site extractor's tests (#1025): client-source fixtures that call \
+         functions of model SDK modules the table does not list, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/ai_app/patterns/browser_provider/tests.rs",
         "the browser rule's tests (#371): client-source fixtures that name model API hosts and \
          fetch and axios calls (`.post(` appears only inside fixture strings; the checks crate \
