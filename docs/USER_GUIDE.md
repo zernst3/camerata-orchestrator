@@ -3298,7 +3298,7 @@ code to the client's repository from any control.
   locally** when **Push to GitHub** or **Open a PR** is ticked. Emitting locally with neither
   ticked only writes into your working copy and still works.
 - **Pull request comments:** **Post PR comment** in the PR panel and the Ship panel's **Comment
-  link on story** (it stays enabled even though no pull request can open). Signing off a run still
+  link** (it stays enabled even though no pull request can open). Signing off a run still
   records your sign-off, but the evidence comment it would post on the pull request is skipped, and
   the unit's history carries the notice.
 - **Issue writes on the client's repository:** commenting on an issue (**Post comment** in Intake

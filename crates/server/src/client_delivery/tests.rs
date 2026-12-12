@@ -447,6 +447,45 @@ async fn apply_marks_a_client_repo_result_as_a_delivery_refusal_under_an_interna
     );
 }
 
+/// #814 review round 1: Emit with a push reports each repository on its own too. A client
+/// repository listed on an internal project is refused in its own result (the push is delivery),
+/// and that result carries the refusal mark, so the screen shows the notice under Emit rules
+/// locally. Nothing reaches the code host.
+#[tokio::test]
+async fn emit_with_a_push_marks_a_client_repo_result_as_a_delivery_refusal_under_an_internal_project(
+) {
+    let repo = "recorded-client/shared-emit";
+    let rig = rig_with_client_repo(repo);
+    list_on_internal(&rig, repo);
+    clone_on_disk(&rig, repo);
+    // A repo-local rule on the repository, so the emit has governance files to write there.
+    rig.state
+        .projects
+        .update(&rig.internal, |p| {
+            p.ruleset.selections.push(crate::project::RuleSelection {
+                rule_id: "R-1".into(),
+                repos: vec![repo.to_string()],
+                ..Default::default()
+            })
+        })
+        .unwrap();
+    let (_, json) = call(
+        &rig.state,
+        &format!("/api/projects/{}/emit-local", rig.internal),
+        serde_json::json!({ "branch": true, "push": true }),
+    )
+    .await;
+    let result = &json["results"][0];
+    assert_eq!(result["repo"], repo, "{json}");
+    assert_eq!(result["ok"], false, "{json}");
+    assert_eq!(result["message"], NOTICE, "{json}");
+    assert_eq!(result["refused"], REFUSED, "{json}");
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
+}
+
 /// #814: a per-repository failure that is not a delivery refusal keeps its words and carries no
 /// refusal mark, so the screen still reports it as a failure.
 #[test]

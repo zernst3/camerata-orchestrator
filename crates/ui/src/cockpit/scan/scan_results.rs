@@ -2217,6 +2217,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 process_notice.set(None);
                                 spawn(async move {
                                     let mut ok = 0usize;
+                                    // Real failures only (`Delivery::Failed`, e.g. a missing
+                                    // token). A refusal is not counted here: it is the notice.
                                     let mut failed = 0usize;
                                     // The first delivery refusal (#785): shown as the owner's
                                     // notice, not as a missing token.
@@ -2225,14 +2227,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         let r = if reason.trim().is_empty() { "Accepted during onboarding triage".to_string() } else { reason.clone() };
                                         match ignore_findings(repo, group, &r, None).await {
                                             Delivery::Done(_) => ok += group.len(),
-                                            Delivery::Refused(n) => { refused.get_or_insert(n); failed += group.len() }
+                                            Delivery::Refused(n) => { refused.get_or_insert(n); }
                                             Delivery::Failed => failed += group.len(),
                                         }
                                     }
                                     for (repo, group) in &debt_later {
                                         match create_ticket(repo, group, None).await {
                                             Delivery::Done(_) => ok += group.len(),
-                                            Delivery::Refused(n) => { refused.get_or_insert(n); failed += group.len() }
+                                            Delivery::Refused(n) => { refused.get_or_insert(n); }
                                             Delivery::Failed => failed += group.len(),
                                         }
                                     }
@@ -2242,16 +2244,19 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         let title = format!("Tech debt (resolve now): {} finding(s) for the dev engine", group.len());
                                         match create_ticket(repo, group, Some(&title)).await {
                                             Delivery::Done(_) => ok += group.len(),
-                                            Delivery::Refused(n) => { refused.get_or_insert(n); failed += group.len() }
+                                            Delivery::Refused(n) => { refused.get_or_insert(n); }
                                             Delivery::Failed => failed += group.len(),
                                         }
                                     }
                                     let msg = format!("Processed {ok} finding(s): ignores → baseline; tech-debt → GitHub issues (resolve-now issues are flagged for the dev engine when Pillar 2 lands).");
                                     if let Some(notice) = refused {
                                         // The notice under Process, never a toast (#814). What
-                                        // did go (another repository's) is still reported.
+                                        // went and what failed on another repository are still
+                                        // reported; the refusal must not hide a real failure.
                                         process_notice.set(Some(notice));
-                                        if ok > 0 {
+                                        if failed > 0 {
+                                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, format!("Processed {ok}; {failed} failed (needs GitHub Issues write)."));
+                                        } else if ok > 0 {
                                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, msg);
                                         }
                                     } else if failed == 0 {

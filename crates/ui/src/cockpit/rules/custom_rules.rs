@@ -87,13 +87,13 @@ pub(in crate::cockpit) async fn emit_project_local(
     for r in &results {
         let repo = r.get("repo").and_then(|s| s.as_str()).unwrap_or("?");
         let rok = r.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
-        all_ok &= rok;
         // One repository refused on a client engagement (#814): it goes under the control as
-        // the notice, not into the toast as a failure.
+        // the notice, not into the toast as a failure. It does not count against the others.
         if let Some(n) = crate::delivery_notice::refusal_notice(r) {
             notice.get_or_insert(n);
             continue;
         }
+        all_ok &= rok;
         if !rok {
             let m = r
                 .get("message")

@@ -145,7 +145,7 @@ async fn emit_project_local_reads_one_refused_repo_as_the_notice_and_summarizes_
         Some(crate::delivery_notice::NOTICE)
     );
     let (ok, summary) = answer.summary.expect("the other repository");
-    assert!(!ok, "not everything went");
+    assert!(ok, "the other repository went");
     assert_eq!(summary, "acme/own: committed to branch");
     assert!(!summary.contains("Not sent"), "{summary}");
 }
