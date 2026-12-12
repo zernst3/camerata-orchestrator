@@ -131,4 +131,7 @@ mod tests;
 mod project_home_tests;
 
 #[cfg(test)]
+mod import_toast_tests;
+
+#[cfg(test)]
 mod continue_restore_tests;

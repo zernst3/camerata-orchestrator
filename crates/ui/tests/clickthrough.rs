@@ -70,6 +70,10 @@ mod queue_headers;
 #[path = "clickthrough/project_import_limits.rs"]
 mod project_import_limits;
 
+/// #1010: the changed-limits toast after an overwrite stays until dismissed.
+#[path = "clickthrough/import_overwrite_toast.rs"]
+mod import_overwrite_toast;
+
 /// #791: Rescan changes with Also read files that import a changed file ticked.
 #[path = "clickthrough/read_importers.rs"]
 mod read_importers;
