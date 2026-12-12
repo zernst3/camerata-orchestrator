@@ -58,6 +58,9 @@ pub const NOT_CHECKED: &str = "Not checked";
 pub const ALL_SOURCE_ROWS: &str = "All source rows";
 pub const REVIEWER_DECISIONS: &str = "Reviewer decisions";
 pub const HOW_PROBLEMS_WERE_GROUPED: &str = "How problems were grouped";
+/// Every model call site the inspection found (#464, #465): the PDF section and the workbook sheet
+/// share the name. Present only when the inspection armed the `ai-app` domain.
+pub const AI_INVENTORY: &str = "AI inventory";
 
 /// Where a sheet sits in the reading order, which sets its tab colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,8 +106,9 @@ pub struct SheetInfo {
 }
 
 /// Every sheet a client workbook can hold, in reading order. The Patterns across services
-/// sheet exists only for a project of several repos.
-pub const SHEETS: [SheetInfo; 16] = [
+/// sheet exists only for a project of several repos, and the AI inventory sheet only when the
+/// inspection armed the `ai-app` domain.
+pub const SHEETS: [SheetInfo; 17] = [
     SheetInfo {
         name: START_HERE,
         group: SheetGroup::Start,
@@ -158,6 +162,12 @@ pub const SHEETS: [SheetInfo; 16] = [
         name: RULES_CHECKED,
         group: SheetGroup::WhatWeChecked,
         purpose: "Every rule we ran and what it found.",
+    },
+    SheetInfo {
+        name: AI_INVENTORY,
+        group: SheetGroup::WhatWeChecked,
+        purpose: "Every place the code calls a model, one row each, with the model and the \
+                  provider as the code states them.",
     },
     SheetInfo {
         name: PATTERNS_ACROSS_SERVICES,
@@ -1937,6 +1947,16 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "The What we checked tabs",
     ),
     e(
+        AI_INVENTORY,
+        "Every place the code calls a model, one row each: the model id, the provider, the tools, the vector stores and the data inputs as the code states them, with the reason for each value not determined. It states facts and judges none.",
+        "The What we checked tabs and a section of the PDF, when the inspection found an AI library",
+    ),
+    e(
+        "Call site",
+        "One place where the code calls a model: one row of the AI inventory.",
+        "The AI inventory sheet and its section of the PDF",
+    ),
+    e(
         "Patterns across services",
         "How each service follows each rule, patterns and differences alike: violated in some places, clean, not applicable or not reviewed. It is an observation, so it carries no severity.",
         "The What we checked tabs, for projects of several repos",
@@ -2167,6 +2187,11 @@ pub const CONCEPTS: &[Concept] = &[
         "one file and line, or one whole file",
         "Place",
         &["site", "sites"],
+    ),
+    k(
+        "one place where the code calls a model (#464, #465)",
+        "Call site",
+        &[],
     ),
     k(
         "the places a ticket names, one to a line",

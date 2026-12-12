@@ -456,6 +456,12 @@
   #text(size: 8.5pt, style: "italic", fill: ink_faint)[Summary text supplied by the reviewer.]
 ]
 
+// #464: one line pointing to the AI inventory section, only when the section exists.
+#if d.at("ai_inventory_view", default: none) != none [
+  #v(4pt)
+  #d.ai_inventory_view.front_line
+]
+
 // W6: a failed/timed-out pass must be disclosed, never omitted silently. Rendered here
 // (the summary) AND again in the methodology below — the same strings both times,
 // see `report_export::failed_pass_disclosures`. Gated on non-empty so a clean run renders
@@ -852,6 +858,67 @@
       #linebreak()#text(size: 8.5pt, fill: ink_faint)[#d.dependency_snapshot.checked_more_line]
     ]
   ]
+]
+
+// ── AI inventory (#464) ──────────────────────────────────────────────────────────────────
+// Every place the code calls a model, from the one assembled section (`ai_inventory::section`),
+// every word from `ai_inventory::client_text::view`: the same cells the workbook's AI inventory
+// sheet prints. Facts about the code, never a judgment of a call. Only when the inspection armed
+// the `ai-app` domain: a run with no AI use has no heading and no placeholder. A value the code
+// does not settle reads "not determined", and the row's reasons are printed under it.
+#let ai = d.at("ai_inventory_view", default: none)
+#if ai != none [
+  #v(0.6cm)
+  #section("AI", ai.title)
+
+  #ai.intro
+
+  #if ai.empty_line != "" [
+    #ai.empty_line
+  ] else [
+    #ai.summary_line \
+    #ai.not_determined_line
+  ]
+
+  #if ai.incomplete_intro != "" [
+    #block(above: 6pt, below: 6pt, stroke: 0.75pt + vivid, inset: 10pt, radius: 8pt, width: 100%)[
+      #text(size: 9pt)[#ai.incomplete_intro]
+      #for sentence in ai.incomplete [
+        - #text(size: 9pt)[#sentence]
+      ]
+    ]
+  ]
+
+  #if ai.rows.len() > 0 [
+    #v(4pt)
+    #set text(size: 8pt)
+    #table(
+      columns: (1.35fr, 0.8fr, 1.6fr, 0.9fr, 0.9fr, 1fr),
+      stroke: table_stroke,
+      inset: (x: 4pt, y: 5pt),
+      align: left + top,
+      table.header(..ai.columns.map(c => th(c))),
+      ..ai.rows.map(r => {
+        let cells = (
+          text(font: mono, size: 7.5pt)[#breakable(r.model, n: 14)],
+          r.provider,
+          text(font: mono, size: 7.5pt)[#breakable(r.place, n: 22)],
+          r.tools,
+          r.stores,
+          r.data,
+        )
+        if r.not_determined != "" {
+          cells + (table.cell(colspan: 6)[#text(size: 7.5pt, fill: ink_faint)[#text(weight: 600)[#ai.not_determined_label.] #r.not_determined]],)
+        } else {
+          cells
+        }
+      }).flatten(),
+    )
+  ]
+
+  #text(size: 8.5pt, fill: ink_soft)[#ai.limits_note]
+
+  #text(size: 8.5pt, fill: ink_faint)[#ai.sheet_line]
 ]
 
 // ── 12. Next steps ───────────────────────────────────────────────────────────────────────

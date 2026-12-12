@@ -2687,6 +2687,11 @@ pub fn build_workbook_with_counts(
             corpus,
         ),
     ];
+    // The AI inventory (#465): the one assembled section, as the client package carries it, only
+    // when the inspection armed the `ai-app` domain. In "What we checked", after Rules checked.
+    if let Some(ai) = crate::ai_inventory::section(reviewed, corpus) {
+        tables.push(ai_inventory_sheet::ai_inventory_table(&ai.for_client()));
+    }
     if let Some(patterns) = &patterns_json {
         tables.push(sheets::patterns_table(patterns));
     }
@@ -2899,6 +2904,11 @@ pub struct FindingsExport {
     /// carries no severity and is in no count. The key is absent for a one-repo project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patterns_across_services: Option<crate::report_export::PatternsAcrossServicesJson>,
+    /// The AI inventory (#463), reused verbatim from `report_json.ai_inventory`. Absent for a run
+    /// with no AI use; its presence is what tells the release gate the package carries the
+    /// `ai-inventory` dataset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai_inventory: Option<camerata_api_types::ai_inventory::AiSection>,
     /// The review tree: category, rule and sub-group nodes with their label, cause, summary and
     /// counts from the rows (design 3B). A client package carries only what the client reads; an
     /// internal one adds the architect's triage of each node.
@@ -3107,6 +3117,7 @@ pub fn build_findings_export(
         findings,
         coverage: report_json.coverage_gaps.clone(),
         patterns_across_services: report_json.patterns_across_services.clone(),
+        ai_inventory: report_json.ai_inventory.clone(),
         tree: TreeJson {
             nodes: crate::report_export::tree_view::tree_view(reviewed, report_json.internal),
         },
@@ -3174,7 +3185,7 @@ pub fn build_json_exports(
     let rules_applied_rows = build_rules_applied_rows(report, corpus);
 
     // One (path, bytes) per table; pretty-printed for a diffable, human-skimmable file.
-    Ok(vec![
+    let mut files = vec![
         (
             ALL_FINDINGS_JSON.to_string(),
             serde_json::to_vec_pretty(&live_rows)?,
@@ -3207,7 +3218,16 @@ pub fn build_json_exports(
             json_path(DS_RULES_APPLIED),
             serde_json::to_vec_pretty(&rules_applied_rows)?,
         ),
-    ])
+    ];
+    // The AI inventory (#463): the rows of the one assembled section, only when the run armed
+    // the `ai-app` domain (zero rows when no call to a model was found).
+    if let Some(ai) = crate::ai_inventory::section(reviewed, corpus) {
+        files.push((
+            json_path(camerata_api_types::package_paths::DS_AI_INVENTORY),
+            serde_json::to_vec_pretty(&ai.for_client().call_sites)?,
+        ));
+    }
+    Ok(files)
 }
 
 /// Convert a JSON array-of-objects (one row per object) into RFC 4180 CSV bytes, via the `csv`
@@ -3285,6 +3305,7 @@ pub fn build_csv_exports(
     Ok(csv)
 }
 
+mod ai_inventory_sheet;
 pub mod review_sheets;
 mod sheets;
 mod subgroups;

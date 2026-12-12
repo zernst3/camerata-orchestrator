@@ -576,6 +576,12 @@ pub struct ScanLedger {
         deserialize_with = "crate::key_values::lenient"
     )]
     key_values: crate::key_values::KeyValueRecord,
+    /// The AI surface map of each repo whose stack armed the `ai-app` domain (#463), recorded by
+    /// the inspection ([`crate::ai_inventory::repo_map`]) and assembled into the AI section at
+    /// every read ([`crate::ai_inventory::section`]). Empty for a run with no AI use and for one
+    /// saved before the AI layer: such a run has no AI section anywhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ai_maps: Vec<crate::ai_inventory::RepoAiMap>,
     /// Rule ids queued for [`RuleLedgerEntry::coverage_note`] via
     /// [`Self::note_config_gated_rule`], consumed by every subsequent [`Self::record_rule`]
     /// call for the same id. Transient scan-time plumbing only — a rule's settled
@@ -2160,6 +2166,17 @@ impl ScanLedger {
     /// Record the key values the run's secret search found (#924).
     pub fn record_key_values(&mut self, record: crate::key_values::KeyValueRecord) {
         self.key_values = record;
+    }
+
+    /// The AI maps the inspection recorded, one per repo that armed the `ai-app` domain (#463).
+    pub fn ai_maps(&self) -> &[crate::ai_inventory::RepoAiMap] {
+        &self.ai_maps
+    }
+
+    /// Record the AI map of one repo (#463). A repo recorded again replaces its earlier map.
+    pub fn record_ai_map(&mut self, map: crate::ai_inventory::RepoAiMap) {
+        self.ai_maps.retain(|m| m.repo != map.repo);
+        self.ai_maps.push(map);
     }
 
     pub fn is_empty(&self) -> bool {
