@@ -59,10 +59,14 @@ pub(super) const KEY_OR_TOKEN_WORDS: &[&str] =
     &["key", "keys", "token", "tokens", "apikey", "apikeys"];
 
 /// The words that name a kind of key or token when they come right before `key`, `keys`, `token`
-/// or `tokens`, or are joined to it (`api_key`, `access_token`, `privatekey`; #1004).
+/// or `tokens`, or are joined to it (`api_key`, `access_token`, `privatekey`; #1004). The last
+/// six are the product owner's ruling on #1026 (`secret_key.py`, `ssh_key.py`, `jwt_key.ts`,
+/// `client_token.js`, `session_token.py`, `oauth_token.py`). Each word adds false refusals,
+/// `client` and `session` most of all; the run names every file left out, says a failed phase
+/// likely broke because of a left-out source file and names the opt-in that lets it back in.
 pub const KEY_QUALIFIERS: &[&str] = &[
     "api", "access", "auth", "private", "deploy", "signing", "master", "refresh", "bearer",
-    "service", "account",
+    "service", "account", "secret", "ssh", "jwt", "client", "session", "oauth",
 ];
 
 /// The key and token words a qualifier names a kind of (see [`KEY_QUALIFIERS`]).
@@ -172,6 +176,53 @@ pub(super) fn could_hide_watched_word(folded: &str) -> bool {
     })
 }
 
+/// Whether a placeholder in `folded` can complete one of `words` in a way the rules then meet: a
+/// window of the name the word's length whose characters are each the word's letter or a
+/// placeholder (holding at least one placeholder, and a letter the rules can read when it holds
+/// an [`OTHER_SCRIPT`] placeholder) is read as the word, and `meets_rule` is asked about the
+/// name so read (review round 2 on PR 1015, #1026, #1063). It watches the qualifier and environment
+/// words where they count: `secrets-pr?d.js` may be `secrets-prod.js`, while a short Cyrillic
+/// name whose `?a` could spell `qa` is copied, because no rule meets it as `qa`.
+pub(super) fn completes_a_word(
+    folded: &str,
+    words: &[&str],
+    meets_rule: impl Fn(&str) -> bool,
+) -> bool {
+    let chars: Vec<char> = folded.chars().collect();
+    if !chars.iter().any(|c| *c == UNREAD || *c == OTHER_SCRIPT) {
+        return false;
+    }
+    words.iter().any(|word| {
+        let word: Vec<char> = word.chars().collect();
+        if word.len() > chars.len() {
+            return false;
+        }
+        (0..=chars.len() - word.len()).any(|start| {
+            let window = &chars[start..start + word.len()];
+            let mut placeholder = false;
+            let mut other_script = false;
+            let mut read = false;
+            for (have, want) in window.iter().zip(&word) {
+                match *have {
+                    UNREAD => placeholder = true,
+                    OTHER_SCRIPT => {
+                        placeholder = true;
+                        other_script = true;
+                    }
+                    c if c == *want => read = true,
+                    _ => return false,
+                }
+            }
+            if !placeholder || (other_script && !read) {
+                return false;
+            }
+            let mut completed: Vec<char> = chars.clone();
+            completed[start..start + word.len()].copy_from_slice(&word);
+            meets_rule(&completed.iter().collect::<String>())
+        })
+    })
+}
+
 /// The words of a folded name: its parts between ASCII characters that are not letters or
 /// digits (`.`, `-`, `_`, a space, `~`, `+`, brackets), empty parts dropped. A placeholder is
 /// not ASCII, so it stays inside its word.
@@ -193,6 +244,22 @@ pub(super) fn meaningful_words<'a>(words: &[&'a str]) -> Vec<&'a str> {
         words.pop();
     }
     words
+}
+
+/// `word` without the digits joined to its end, so a numbered word is read as the word
+/// (`key2`, `token2`, `secrets2`, `oauth2`; #1026). A word of digits only is kept as it is.
+pub(super) fn base_word(word: &str) -> &str {
+    let base = word.trim_end_matches(|c: char| c.is_ascii_digit());
+    if base.is_empty() {
+        word
+    } else {
+        base
+    }
+}
+
+/// Whether `word`, read without the digits joined to its end ([`base_word`]), is one of `list`.
+pub(super) fn is_one_of(list: &[&str], word: &str) -> bool {
+    list.contains(&base_word(word))
 }
 
 /// Whether the folded name holds a character the fold could not read.

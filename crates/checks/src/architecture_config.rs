@@ -238,9 +238,12 @@ fn parse_str(
     text: &str,
     path_label: &str,
 ) -> Result<ArchitectureConfig, ArchitectureConfigParseError> {
-    toml::from_str::<ArchitectureConfig>(text).map_err(|e| ArchitectureConfigParseError {
-        path: path_label.to_string(),
-        cause: e.to_string(),
+    // Behind the depth check (#990): a config nested too deep to parse safely is a parse error.
+    camerata_ai_detect::toml_guard::from_str::<ArchitectureConfig>(text).map_err(|e| {
+        ArchitectureConfigParseError {
+            path: path_label.to_string(),
+            cause: e.to_string(),
+        }
     })
 }
 
