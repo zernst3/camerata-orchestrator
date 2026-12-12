@@ -228,6 +228,45 @@ fn a_sentence_wrapped_over_two_lines_is_still_one_sentence() {
 }
 
 #[test]
+fn a_full_stop_ends_a_sentence_on_the_same_line() {
+    // The phrase word and the framework sit in two sentences of one line: no hit.
+    assert_eq!(
+        found("The service meets every deadline. Article 50 is listed."),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        found("Article 50 is listed. The service meets every deadline!"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_text_that_opens_with_a_line_break_is_read() {
+    assert_eq!(found("\nThe service meets Article 50."), ["meets"]);
+    assert_eq!(found("\n\nThe service meets Article 50."), ["meets"]);
+}
+
+#[test]
+fn a_wrapped_line_with_no_space_in_it_does_not_end_the_sentence() {
+    // The middle line is one word: the line breaks around it are single, not a blank line.
+    assert_eq!(
+        found("The service meets\nevery-rule\nof Article 50."),
+        ["meets"]
+    );
+}
+
+#[test]
+fn a_framework_id_inside_another_word_does_not_name_the_framework() {
+    for text in [
+        "The service meets the neu-ai-act plan.",
+        "The service meets the eu-ai-actor plan.",
+    ] {
+        assert_eq!(found(text), Vec::<String>::new(), "{text:?}");
+    }
+    assert_eq!(found("The service meets the eu-ai-act plan."), ["meets"]);
+}
+
+#[test]
 fn a_phrase_word_inside_another_word_is_not_a_hit() {
     for text in [
         "The bypasses of Article 50 are listed.",
