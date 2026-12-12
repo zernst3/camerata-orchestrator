@@ -88,6 +88,10 @@ mod task_headline;
 #[path = "clickthrough/coverage_note_repos.rs"]
 mod coverage_note_repos;
 
+/// #866 and #891: the Inspection estimate prices each stage at its effort, group review included.
+#[path = "clickthrough/estimate_effort.rs"]
+mod estimate_effort;
+
 /// #798 and #799: a fresh decision names the stale one it replaces; nothing that arrives or
 /// leaves after a round trip moves a control under the pointer.
 #[path = "clickthrough/anchor.rs"]

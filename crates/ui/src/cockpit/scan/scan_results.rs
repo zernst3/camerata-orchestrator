@@ -1657,7 +1657,17 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         let estimate: EstimateShown = if !uses_model {
                             EstimateShown::deterministic()
                         } else if finder == camerata_api_types::project::ProjectFinder::Agent {
-                            agent_estimate_block(&repo_sizes.read().clone(), backend, &finder_model_name)
+                            agent_estimate_block(
+                                &report,
+                                models.as_ref(),
+                                active_project.as_ref(),
+                                &repo_sizes.read().clone(),
+                                &repo_selection.read().clone(),
+                                selected_count(),
+                                &audit_mode(),
+                                backend,
+                                &finder_model_name,
+                            )
                         } else {
                             engine_estimate_block(
                                 &report,

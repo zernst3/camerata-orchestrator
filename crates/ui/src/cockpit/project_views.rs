@@ -124,6 +124,33 @@ pub(crate) struct ProjectView {
     /// values.
     #[serde(default)]
     pub(super) review: camerata_api_types::project::ReviewSettings,
+    /// The project's saved limits, raw (#673): the estimate reads each inspection stage's effort
+    /// from them, the same settings the run uses (#866). Absent from an older server -> every
+    /// limit at its default.
+    #[serde(default)]
+    pub(super) limits: camerata_api_types::limits::SavedLimits,
+    /// The dev run spend limit in cents, read only so the limits resolve as the server resolves
+    /// them. Absent -> not set.
+    #[serde(default)]
+    pub(super) dev_run_spend_limit_cents: Option<u64>,
+}
+
+impl ProjectView {
+    /// Each inspection stage's effort as the run reads it (`Project::limits`, the same check):
+    /// the defaults when no project is loaded, and the sentence naming the setting when a saved
+    /// limit cannot be read (the run would refuse to start then, so the estimate does too).
+    pub(crate) fn stage_efforts(
+        project: Option<&Self>,
+    ) -> Result<camerata_api_types::limits::StageEfforts, String> {
+        match project {
+            None => Ok(camerata_api_types::limits::StageEfforts::default()),
+            Some(p) => p
+                .limits
+                .resolve_for_project(p.dev_run_spend_limit_cents, p.max_iterations)
+                .map(|l| l.stage_efforts())
+                .map_err(|why| why.sentence),
+        }
+    }
 }
 
 fn default_client_engagement() -> bool {

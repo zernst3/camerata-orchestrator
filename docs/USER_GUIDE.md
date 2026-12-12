@@ -2070,15 +2070,22 @@ line alone, the figure graded runs judge the index on.
 
 ### The estimate with the agent finder
 
-With the agent finder on, the pre-scan estimate shows, for each repository, a line such as
-`acme/api: finder stage about $4.20 (range $2.52 to $7.56), 3 piece(s)`. It is built from the number
-of pieces and the counted lines in them (the same lines `camerata count` reports: blank lines are
-left out, so a repository has one size everywhere in the app), and it is an estimate with a range,
-not a quote. The app shows its basis under the
-figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The dollar
-figure is the finder stage's; the token and pass counts in the headline stay the engine finder's
-figures; the group review and the fix stage are extra. The estimate is priced for the Finder model
-picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
+With the agent finder on, the pre-scan estimate is the finder stage, the group review and the fix
+stage, added up, and a line under the figure gives each one: "Finder stage about $4.20, group review
+about $0.40, fix stage about $0.60." With several repositories, each has a line of its own with its
+share and its pieces. The finder stage is built from the number of pieces and the counted lines in
+them (the same lines `camerata count` reports: blank lines are left out, so a repository has one size
+everywhere in the app), and it is an estimate, not a quote. The group review and the fix stage are
+priced from the same plan the way the engine finder's figure prices them: the problems a run of that
+size usually finds, at each stage's model and effort. The rule fit judge and the duplicate check are
+not in the figure, and the screen says so: their work is known only once the finder has named its
+findings. A stage the app cannot price (its model has no list price, or a repository's rules are not
+chosen yet) is named as not in the figure, never counted as free. The app shows the basis under the
+figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The
+command line's pre-flight prints the same figure ("finder: agent. Estimated cost: about $5.20. The
+finder stage is about $4.20, most likely between $2.52 and $7.56; the group review about $0.40, the
+fix stage about $0.60"); its range is the finder stage's. The finder stage is priced for the Finder
+model picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
 piece itself, and those tokens are priced at that model's API prices, so the figure changes with the
 model. When few recorded inspections used the model, the figure is fitted on the inspections of every
 model and says why it is less certain ("Less certain for this model: few recorded inspections used it,
@@ -2274,8 +2281,12 @@ output tokens (found issues) dominate; prompt caching across batches keeps the i
 real bill can land below the figure; an **incremental** scan bills only changed files ("Scope:
 INCREMENTAL"), a **full** scan bills everything ("Scope: FULL"); the deterministic floor is free; a
 repeat run on an unchanged tree reuses findings. With the **Deep** tier on, the note says it is
-included and is the most expensive option. With the agent finder, the figure is the finder stage per
-repo (§3b); the group review and the fix stage come on top. After the run, the box is replaced by
+included and is the most expensive option. With the agent finder, the figure is the finder stage, the
+group review and the fix stage (§3b); the rule fit judge and the duplicate check come on top. Each
+stage is priced at the effort set for it under **Inspection stage effort** (Settings, This project,
+Limits): a stage set above its default may think more on every call, so its share rises, and a
+stage set below its default keeps its default share. If a saved limit cannot be read, the box says
+"Estimate not available." with the sentence naming it, as the run would not start. After the run, the box is replaced by
 **Actual cost**: the real billed dollars, tokens, calls and "est. was ~$Y"; if some calls reported
 no cost the dollar figure shows "n/a" rather than understating; the API backend also shows the prompt
 cache written and read.
@@ -2409,8 +2420,11 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   again, and the message says why. Start it from the scan screen with a new limit instead.
 - A run started from the app saves its pre-flight estimate, as a command line run does. On the
   engine finder the estimate shown for **Run what remains** is priced from it. On the agent finder
-  (the default) the saved estimate covers the finder stage only, so **Run what remains** prices the
-  finder's pieces still to run and the other stages from what the run stored instead.
+  (the default) **Run what remains** prices the finder's pieces still to run, and the group review
+  and the fix stage still open from the figures the pre-flight gave them, less what the run already
+  spent on them, so the figure reads "up to" the whole remaining cost. The rule fit judge and the
+  duplicate check are named as not in the figure while the finder has still to run. A run started
+  before this release kept no figures for those stages, and they are named as not priced.
 
 **8. CLI backend or API backend.** The **API** backend calls the Anthropic Messages API directly,
 is metered, and can use the **batch discount** (a Message Batch, roughly half price, results
@@ -5143,7 +5157,10 @@ Below, **Inspection stage effort** lists each inspection stage with the effort i
 passes high, fix writing low; alternatives, detail writing, calibration, group review and rule fit
 medium. An inspection reads them when it starts: each stage's requests ask for its effort, and the
 most a reply may write is sized from it. They never change on their own. The pre-flight estimate
-does not change with them.
+prices each stage at its effort: a stage set above its default may think more on every call, so its
+share of the estimate rises, and the **Pre-flight** panel names it ("stage efforts above their
+default, priced: Calibration at high"). A stage set below its default keeps its default share. The
+command line's `camerata inspect` has no project, so it prices every stage at its default.
 
 **Context per role** and **Review table** are filled by their own stories; for now each says it is
 not set here yet.

@@ -1,0 +1,235 @@
+//! #866: the run estimate prices each stage's effort setting. A stage raised above its default
+//! costs more, and only that stage does; a stage at its default is priced as before.
+
+use camerata_api_types::limits::{InspectionStage, StageEfforts};
+
+use super::stage_effort::{extra_thinking_tokens_per_call, PRICED_STAGES};
+use super::*;
+
+fn priced(id: &str, price_in: f64, price_out: f64) -> PricedModel<'_> {
+    PricedModel {
+        id,
+        price_in,
+        price_out,
+    }
+}
+
+fn models() -> RunModels<'static> {
+    RunModels {
+        scan: priced("claude-sonnet-5-5", 3.0, 15.0),
+        calibration: priced("claude-sonnet-5-5", 3.0, 15.0),
+        group_review: Some(priced("claude-sonnet-5-5", 3.0, 15.0)),
+        fix: Some(priced("claude-haiku-5-5", 1.0, 5.0)),
+        clone_judge: None,
+    }
+}
+
+/// A repo every priced stage has work in: rules with alternatives, files with sites and the detail
+/// step on.
+fn repo() -> RunRepoInput {
+    RunRepoInput {
+        repo: "acme/api".to_string(),
+        code_chars: 400_000,
+        files: 120,
+        selected: 40,
+        multi_option_selected: 12,
+        routing_groups: 3,
+    }
+}
+
+fn flags(efforts: RunEfforts) -> RunFlags {
+    RunFlags {
+        deep: false,
+        backend: ProjectBackend::Api,
+        terse_output: true,
+        efforts,
+    }
+}
+
+/// The dollars of `stage` in a stage split.
+fn dollars_of(d: &RunStageDollars, stage: InspectionStage) -> f64 {
+    match stage {
+        InspectionStage::ScanPass => d.scan,
+        InspectionStage::Alternatives => d.alternatives,
+        InspectionStage::DetailRegeneration => d.detail,
+        InspectionStage::Calibration => d.calibration,
+        InspectionStage::GroupReview => d.group_review,
+        InspectionStage::FixGeneration => d.fix,
+        InspectionStage::RuleFit => unreachable!("not priced"),
+    }
+}
+
+/// `RunEfforts::default()` with `stage` at `effort`.
+fn with(stage: InspectionStage, effort: &'static str) -> RunEfforts {
+    let mut e = RunEfforts::default();
+    match stage {
+        InspectionStage::ScanPass => e.scan = effort,
+        InspectionStage::Alternatives => e.alternatives = effort,
+        InspectionStage::DetailRegeneration => e.detail = effort,
+        InspectionStage::Calibration => e.calibration = effort,
+        InspectionStage::GroupReview => e.group_review = effort,
+        InspectionStage::FixGeneration => e.fix = effort,
+        InspectionStage::RuleFit => unreachable!("not priced"),
+    }
+    e
+}
+
+/// The effort one step above `stage`'s default.
+fn raised(stage: InspectionStage) -> &'static str {
+    match stage.default_effort() {
+        "low" => "medium",
+        "medium" => "high",
+        _ => "xhigh",
+    }
+}
+
+#[test]
+fn the_default_efforts_are_the_stages_own_and_the_settings_defaults() {
+    assert_eq!(
+        RunEfforts::default(),
+        RunEfforts::of(&StageEfforts::default())
+    );
+    for stage in PRICED_STAGES {
+        assert_eq!(RunEfforts::default().get(stage), stage.default_effort());
+        assert_eq!(RunEfforts::default().extra_tokens_per_call(stage), 0.0);
+    }
+    assert!(RunEfforts::default().raised().is_empty());
+}
+
+/// The acceptance test of #866: a higher effort raises the estimate for that stage, and only for
+/// that stage.
+#[test]
+fn a_higher_effort_raises_the_estimate_for_that_stage_only() {
+    let base =
+        estimate_run_stage_dollars(&repo(), "parallel", &models(), flags(RunEfforts::default()));
+    for stage in PRICED_STAGES {
+        let effort = raised(stage);
+        let up =
+            estimate_run_stage_dollars(&repo(), "parallel", &models(), flags(with(stage, effort)));
+        assert!(
+            dollars_of(&up, stage) > dollars_of(&base, stage),
+            "{} at {effort}: {} is not above {}",
+            stage.label(),
+            dollars_of(&up, stage),
+            dollars_of(&base, stage)
+        );
+        for other in PRICED_STAGES.into_iter().filter(|s| *s != stage) {
+            assert_eq!(
+                dollars_of(&up, other),
+                dollars_of(&base, other),
+                "raising {} changed {}",
+                stage.label(),
+                other.label()
+            );
+        }
+        assert_eq!(up.deep, base.deep);
+        assert_eq!(up.clone_judge, base.clone_judge);
+        assert!(up.total() > base.total());
+    }
+}
+
+/// The figure the pre-flight prints and the ceiling beside it both rise, and so do the tokens.
+#[test]
+fn a_higher_effort_raises_the_expected_figure_the_ceiling_and_the_tokens() {
+    let base = estimate_run_cost_bounds(&repo(), "batch", &models(), flags(RunEfforts::default()));
+    let up = estimate_run_cost_bounds(
+        &repo(),
+        "batch",
+        &models(),
+        flags(with(InspectionStage::GroupReview, "high")),
+    );
+    assert!(up.expected.0 > base.expected.0, "tokens");
+    assert!(up.expected.1 > base.expected.1, "expected dollars");
+    assert!(up.ceiling_usd > base.ceiling_usd, "ceiling");
+    assert_eq!(
+        up.expected.2, base.expected.2,
+        "the calls are the same calls"
+    );
+}
+
+/// A stage set below its default keeps its default's figure: the measured output cannot be split
+/// into thinking and text, so the estimate errs high, never low.
+#[test]
+fn a_lower_effort_keeps_the_default_figure() {
+    let base =
+        estimate_run_stage_dollars(&repo(), "parallel", &models(), flags(RunEfforts::default()));
+    let down = estimate_run_stage_dollars(
+        &repo(),
+        "parallel",
+        &models(),
+        flags(with(InspectionStage::ScanPass, "low")),
+    );
+    assert_eq!(down, base);
+}
+
+/// More effort never costs less, for every stage's default, and an effort nobody knows is priced
+/// as high as the highest.
+#[test]
+fn the_extra_thinking_rises_with_the_effort() {
+    let levels = camerata_api_types::limits::EFFORT_LEVELS;
+    for default in ["low", "medium", "high"] {
+        let extras: Vec<f64> = levels
+            .iter()
+            .map(|e| extra_thinking_tokens_per_call(e, default))
+            .collect();
+        assert!(
+            extras.windows(2).all(|w| w[1] >= w[0]),
+            "{default}: {extras:?}"
+        );
+        let above: Vec<&f64> = levels
+            .iter()
+            .zip(&extras)
+            .filter(|(e, _)| {
+                levels.iter().position(|l| l == *e) > levels.iter().position(|l| *l == default)
+            })
+            .map(|(_, x)| x)
+            .collect();
+        assert!(above.iter().all(|x| **x > 0.0), "{default}: {extras:?}");
+        assert!(
+            extra_thinking_tokens_per_call("acme-unknown", default) >= *extras.last().unwrap(),
+            "{default}"
+        );
+    }
+    // Medium to high adds the difference of the two allowances the request caps use.
+    assert_eq!(
+        extra_thinking_tokens_per_call("high", "medium"),
+        f64::from(thinking_allowance_tokens("high") - thinking_allowance_tokens("medium"))
+    );
+}
+
+#[test]
+fn the_raised_stages_are_named_in_the_settings_words() {
+    let mut e = with(InspectionStage::Calibration, "high");
+    e.fix = "medium";
+    assert_eq!(e.raised(), ["Calibration at high", "Fix writing at medium"]);
+}
+
+/// #891 with #866: the Agent finder's later stages are the run estimate's own group review and fix
+/// figures, at API prices and at each stage's effort; a stage with no priced model is `None`.
+#[test]
+fn the_agent_finders_later_stages_are_the_run_estimates_own_at_their_effort() {
+    let (gr, fix) =
+        agent_later_stages(&repo(), "parallel", &models(), flags(RunEfforts::default()));
+    let mut no_detail = flags(RunEfforts::default());
+    no_detail.terse_output = false;
+    let d = estimate_run_stage_dollars(&repo(), "parallel", &models(), no_detail);
+    assert_eq!(gr, Some(d.group_review));
+    assert_eq!(fix, Some(d.fix));
+    assert!(gr.unwrap() > 0.0 && fix.unwrap() > 0.0);
+
+    let (gr_up, fix_same) = agent_later_stages(
+        &repo(),
+        "parallel",
+        &models(),
+        flags(with(InspectionStage::GroupReview, "high")),
+    );
+    assert!(gr_up.unwrap() > gr.unwrap());
+    assert_eq!(fix_same, fix);
+
+    let mut unpriced = models();
+    unpriced.group_review = None;
+    let (none, fix_still) =
+        agent_later_stages(&repo(), "parallel", &unpriced, flags(RunEfforts::default()));
+    assert_eq!(none, None, "never free");
+    assert_eq!(fix_still, fix);
+}
