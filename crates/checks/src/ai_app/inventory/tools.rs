@@ -28,13 +28,16 @@ pub struct ToolRef {
 /// What kind of tool a call gives a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ToolKind {
-    /// A function the product's own code defines and runs when the model asks.
+    /// A tool the product's own code runs when the model asks: a function it defines, or a
+    /// vendor-defined tool whose actions it carries out (a shell, a text editor, a computer, a
+    /// memory store: the vendor gives the schema, the product runs it).
     #[serde(rename = "function")]
     Function,
     /// A Model Context Protocol server: every tool it serves is reachable through it.
     #[serde(rename = "mcp server")]
     McpServer,
-    /// A tool the model provider runs itself (web search, code execution, file search).
+    /// A tool the model provider runs on its own servers (web search, code execution, file
+    /// search), as the vendor's reference states for that tool type.
     #[serde(rename = "provider tool")]
     ProviderTool,
 }

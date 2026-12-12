@@ -48,6 +48,7 @@ mod store_walk;
 mod stores;
 mod syntax;
 mod tool_shapes;
+mod tool_types;
 mod tools;
 
 #[cfg(test)]

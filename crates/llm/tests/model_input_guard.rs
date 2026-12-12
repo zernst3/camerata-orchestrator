@@ -406,6 +406,18 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/tool_types.rs",
+        "the tools and stores extractor's reviewed tool types: vendor tool type names and who \
+         runs each, read in a client's source; it opens no connection or process",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/tests/kinds.rs",
+        "the tools and stores extractor's tests (#460): client-source fixtures that call \
+         model SDKs with vendor tools, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/ai_app/extractors/tools_and_stores/tests/tools_ecma.rs",
         "the tools and stores extractor's tests (#460): client-source fixtures that call \
          model SDKs and vector stores, read as text",

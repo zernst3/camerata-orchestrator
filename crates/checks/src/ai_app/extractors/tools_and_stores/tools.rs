@@ -26,9 +26,10 @@ use super::names::{callee_name, shown, shown_module, Bound, Names, Resolved};
 use super::store_walk::{because, value_name};
 use super::syntax::{line, text, Arg, Member, Syntax};
 use super::tool_shapes::{
-    ListKind, AGENT_FACTORIES, BINDERS, CONFIG_KEYS, FUNCTION_DECLARATIONS, GEMINI_PROVIDER_TOOLS,
-    NEUTRAL_METHODS, NEUTRAL_SINKS, TOOL_KEYS,
+    ListKind, AGENT_FACTORIES, BINDERS, CONFIG_KEYS, FUNCTION_DECLARATIONS, NEUTRAL_METHODS,
+    NEUTRAL_SINKS, TOOL_KEYS,
 };
+use super::tool_types::{self, GEMINI_TOOL_FIELDS};
 use crate::ai_app::inventory::{Fact, LineRef, Operation, RepoPath, ToolKind, ToolRef, Traced};
 use crate::model_calls::table::SdkLang;
 use uses::Held;
@@ -332,15 +333,8 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
                     } else {
                         line(key_node)
                     };
-                    let provider = S::is_call(inner)
-                        && S::callee(inner)
-                            .is_some_and(|c| text(c, self.source).contains("tools."));
-                    let kind = if provider {
-                        ToolKind::ProviderTool
-                    } else {
-                        ToolKind::Function
-                    };
-                    found.items.push(self.tool(key, defined, kind));
+                    let kind = self.keyed_kind(inner, 0);
+                    found.items.push(self.tool_fact(key, defined, kind));
                 }
                 Member::Spread(inner) => match self.object_of(inner, hops + 1) {
                     Ok(Some(o)) if hops < MAX_HOPS => self.keyed(o, found, hops + 1),
@@ -352,6 +346,68 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
                 )),
             }
         }
+    }
+
+    /// The kind of one entry of a Vercel AI SDK tool set, from its value: a tool the file
+    /// defines (`tool({...})`, a function, an object with `execute`) is run by the product; a
+    /// provider factory (`openai.tools.webSearchPreview()`, `anthropic.tools.bash_20250124()`)
+    /// is looked up in the reviewed table; a name is followed to its same-file value. An import,
+    /// a name the file does not settle or any other value leaves the kind not determined.
+    fn keyed_kind(&self, value: Node<'t>, hops: usize) -> Fact<ToolKind> {
+        let value = S::inner(value);
+        if S::is_identifier(value) {
+            let name = text(value, self.source);
+            let unsettled = || {
+                Fact::not_determined(because(format!(
+                    "the tool {} is not settled in this file, so its kind is not determined",
+                    shown(name)
+                )))
+            };
+            if hops >= MAX_HOPS {
+                return unsettled();
+            }
+            return match self.names.resolve(name, value.start_byte()) {
+                Resolved::One(decl) => match &self.names.decl(decl).bound {
+                    Bound::Value(v) => self.keyed_kind(*v, hops + 1),
+                    Bound::Function(_) | Bound::Class(_) => Fact::determined(ToolKind::Function),
+                    Bound::Import { module, .. } => Fact::not_determined(because(format!(
+                        "the tool {} is imported from {}, so its kind is not determined",
+                        shown(name),
+                        shown_module(module)
+                    ))),
+                    Bound::Param | Bound::Other => unsettled(),
+                },
+                Resolved::Several | Resolved::Free => unsettled(),
+            };
+        }
+        if S::is_call(value) {
+            let callee = S::callee(value).map(|c| text(c, self.source)).unwrap_or("");
+            let segments: Vec<&str> = callee.split('.').map(str::trim).collect();
+            if let [.., "tools", method] = segments.as_slice() {
+                return type_kind(method);
+            }
+            if matches!(callee_name(callee), Some("tool" | "dynamicTool")) {
+                return Fact::determined(ToolKind::Function);
+            }
+            return Fact::not_determined(because(
+                "the tool is made by a call the reviewed list does not name, so its kind is not \
+                 determined",
+            ));
+        }
+        let function_like = matches!(
+            value.kind(),
+            "arrow_function" | "function_expression" | "function"
+        );
+        let defines = S::is_object(value)
+            && S::members(value, self.source)
+                .iter()
+                .any(|m| matches!(m, Member::Pair { key: "execute", .. }));
+        if function_like || defines {
+            return Fact::determined(ToolKind::Function);
+        }
+        Fact::not_determined(because(
+            "the tool's value is computed by the code, so its kind is not determined",
+        ))
     }
 
     /// The line a same-file name is defined on.
@@ -373,6 +429,11 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
     }
 
     fn tool(&self, name: &str, defined: u32, kind: ToolKind) -> ToolRef {
+        self.tool_fact(name, defined, Fact::determined(kind))
+    }
+
+    /// A tool entry whose kind may be not determined.
+    fn tool_fact(&self, name: &str, defined: u32, kind: Fact<ToolKind>) -> ToolRef {
         ToolRef {
             name: name.to_string(),
             defined_at: LineRef {
@@ -383,8 +444,17 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
                 "the inventory records each tool's name and place; whether it changes data is \
                  judged by the AI rules",
             )),
-            kind: Fact::determined(kind),
+            kind,
         }
+    }
+}
+
+/// The kind of a vendor-defined tool of `type_name`, from the reviewed table
+/// ([`tool_types`]); a type the table does not list is not determined.
+fn type_kind(type_name: &str) -> Fact<ToolKind> {
+    match tool_types::kind_of(type_name) {
+        Ok(kind) => Fact::determined(kind),
+        Err(reason) => Fact::not_determined(because(reason)),
     }
 }
 

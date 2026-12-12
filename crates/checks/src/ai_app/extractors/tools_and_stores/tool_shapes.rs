@@ -190,24 +190,6 @@ pub(super) const NEUTRAL_SINKS: &[&str] = &[
     "loadQAStuffChain",
 ];
 
-/// Keys of a Gemini tool object that name a tool the provider runs.
-pub(super) const GEMINI_PROVIDER_TOOLS: &[&str] = &[
-    "googleSearch",
-    "google_search",
-    "googleSearchRetrieval",
-    "google_search_retrieval",
-    "codeExecution",
-    "code_execution",
-    "urlContext",
-    "url_context",
-    "googleMaps",
-    "google_maps",
-    "fileSearch",
-    "file_search",
-    "computerUse",
-    "computer_use",
-];
-
 /// Keys of a Gemini tool object that hold function declarations.
 pub(super) const FUNCTION_DECLARATIONS: &[&str] =
     &["functionDeclarations", "function_declarations"];

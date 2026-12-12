@@ -90,7 +90,7 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
         let names_tool = fields.iter().any(|(k, _)| {
             ["name", "type", "function", "server_label"].contains(k)
                 || FUNCTION_DECLARATIONS.contains(k)
-                || GEMINI_PROVIDER_TOOLS.contains(k)
+                || GEMINI_TOOL_FIELDS.contains(k)
         });
         if names_tool {
             self.described(&fields, kind, at, found, call);
@@ -225,21 +225,21 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
                 .find(|(k, _)| *k == key)
                 .map(|(_, v)| *v)
         };
-        let named = |value: Node<'t>, found: &mut Found, tool: ToolKind| match value_name::<S>(
+        let named = |value: Node<'t>, found: &mut Found, tool: Fact<ToolKind>| match value_name::<S>(
             self.names,
             self.source,
             value,
             "the tool name",
             0,
         ) {
-            Fact::Determined { value } => found.items.push(self.tool(&value, at, tool)),
+            Fact::Determined { value } => found.items.push(self.tool_fact(&value, at, tool)),
             Fact::NotDetermined { reason } => {
                 found.not_whole(format!("{} (line {at})", reason.as_str()))
             }
         };
         if kind == ListKind::McpServers {
             match get("name").or_else(|| get("server_label")) {
-                Some(v) => named(v, found, ToolKind::McpServer),
+                Some(v) => named(v, found, Fact::determined(ToolKind::McpServer)),
                 None => found.not_whole(format!("an MCP server states no name (line {at})")),
             }
             return;
@@ -251,10 +251,10 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
                 self.declarations(list, at, found);
             }
         }
-        for key in GEMINI_PROVIDER_TOOLS {
+        for key in GEMINI_TOOL_FIELDS {
             if get(key).is_some() {
                 any = true;
-                found.items.push(self.tool(key, at, ToolKind::ProviderTool));
+                found.items.push(self.tool_fact(key, at, type_kind(key)));
             }
         }
         if any {
@@ -263,31 +263,38 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
         if let Some(t) = get("type") {
             match S::string(t, self.source).as_deref() {
                 Some("mcp") => match get("server_label").or_else(|| get("name")) {
-                    Some(v) => named(v, found, ToolKind::McpServer),
+                    Some(v) => named(v, found, Fact::determined(ToolKind::McpServer)),
                     None => found.not_whole(format!("an MCP server states no label (line {at})")),
                 },
                 Some("function") | Some("custom") => {
                     match get("name")
                         .or_else(|| get("function").and_then(|f| self.field(f, "name")))
                     {
-                        Some(v) => named(v, found, ToolKind::Function),
+                        Some(v) => named(v, found, Fact::determined(ToolKind::Function)),
                         None => {
                             found.not_whole(format!("a function tool states no name (line {at})"))
                         }
                     }
                 }
-                Some(other) => match get("name") {
-                    Some(v) => named(v, found, ToolKind::ProviderTool),
-                    None => {
-                        if let Some(reason) = super::super::names::refusal(other, "the tool type") {
-                            found.not_whole(format!("{reason} (line {at})"));
-                        } else {
-                            found
-                                .items
-                                .push(self.tool(other, at, ToolKind::ProviderTool));
+                Some(other) => {
+                    let tool_kind = if other == tool_types::SHELL {
+                        self.shell_kind(get("environment"))
+                    } else {
+                        type_kind(other)
+                    };
+                    match get("name") {
+                        Some(v) => named(v, found, tool_kind),
+                        None => {
+                            if let Some(reason) =
+                                super::super::names::refusal(other, "the tool type")
+                            {
+                                found.not_whole(format!("{reason} (line {at})"));
+                            } else {
+                                found.items.push(self.tool_fact(other, at, tool_kind));
+                            }
                         }
                     }
-                },
+                }
                 None => found.not_whole(format!(
                     "a tool whose type the code computes (line {at}), whose name is not \
                      determined"
@@ -296,9 +303,9 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
             return;
         }
         if let Some(v) = get("function").and_then(|f| self.field(f, "name")) {
-            named(v, found, ToolKind::Function);
+            named(v, found, Fact::determined(ToolKind::Function));
         } else if let Some(v) = get("name") {
-            named(v, found, ToolKind::Function);
+            named(v, found, Fact::determined(ToolKind::Function));
         } else {
             found.not_whole(format!(
                 "a tool whose name the code does not state (line {})",
@@ -401,6 +408,21 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
             .rev()
             .find(|(k, _)| *k == key)
             .map(|(_, v)| v)
+    }
+
+    /// Who runs an OpenAI `shell` tool: its `environment.type` says ([`tool_types::SHELL`]).
+    fn shell_kind(&self, environment: Option<Node<'t>>) -> Fact<ToolKind> {
+        let settled = environment
+            .and_then(|e| self.field(e, "type"))
+            .and_then(|t| S::string(t, self.source))
+            .and_then(|t| tool_types::shell_environment(&t));
+        match settled {
+            Some(kind) => Fact::determined(kind),
+            None => Fact::not_determined(because(
+                "the `shell` tool runs in the vendor's container or on the product's own machine, \
+                 as its `environment` says, and the code does not settle which",
+            )),
+        }
     }
 
     pub(super) fn push_named(&self, name: &str, at: u32, kind: ToolKind, found: &mut Found) {
