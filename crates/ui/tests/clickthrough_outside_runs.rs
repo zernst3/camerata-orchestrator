@@ -367,6 +367,13 @@ fn plant_an_app_run_two_projects_hold(project: &SeededProject) {
 fn delete_source_on_the_row(stack: &Stack, row_stays: bool) {
     let planted = PLANTED.lock().unwrap().clone().expect("the seed ran");
     let list = planted.join("model-sessions.jsonl");
+    // The planted run is the only one listed, so the row selectors below can only reach it.
+    assert_eq!(
+        stack.js("document.querySelectorAll('.outside-run-row').length"),
+        serde_json::json!(1),
+        "only the planted run is listed: {}",
+        stack.page_text()
+    );
     assert!(session_path(FIRST).exists() && session_path(SECOND).exists());
     assert!(list.exists(), "{}", list.display());
     assert_eq!(
@@ -422,10 +429,18 @@ fn a_run_whose_record_cannot_be_read_is_listed_with_its_note_and_its_source_dele
     let stack = Stack::open_app(Seed::Base.then(plant_a_run_whose_record_cannot_be_read));
 
     stack.wait_text(".outside-run-note", "The run record could not be read.");
-    let line = stack.text(".outside-run-line");
-    assert!(
-        line.trim().starts_with("Run run-") && line.trim().ends_with('.'),
-        "read by its id: {line}"
+    // The planted run's id is the one `RunStore::create` gave it (the time, then six hex digits):
+    // its row reads by that id, as "Run <id>.".
+    let planted = PLANTED.lock().unwrap().clone().expect("the seed ran");
+    let id = planted
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("the run folder is named by its id")
+        .to_string();
+    assert_eq!(
+        stack.text(".outside-run-line").trim(),
+        format!("Run {id}."),
+        "read by the planted run's id"
     );
     delete_source_on_the_row(&stack, false);
 }
