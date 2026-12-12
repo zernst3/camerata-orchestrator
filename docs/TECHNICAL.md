@@ -1399,6 +1399,18 @@ fields alongside the run's normal state:
 cancel_requested: bool }` (the `JobStatusEnvelope` shape). The UI polls both
 endpoints and renders stall state from the response fields.
 
+An inspection job's activity clock (#195) is touched by every deterministic tool that starts or
+ends, every stage that moves on and the run's `UsageMeter`: each meter the job's stages use
+follows the job (`UsageMeter::follow_job`, `usage_meter/app_signals.rs`), and every call it records
+(a reply, a timed-out call, a stored reply replayed) and every agent finder call that starts or
+ends (`Shared::run_shown` and `follow_up_shown` in `agent_finder/run/piece.rs`) counts as
+activity. On the command line finder transport a whole piece is one call, so `CliPieceAgent`
+holds the run's meter and, while the call runs, reads the stream records the call's
+`SessionSink` captures every 15 seconds (`noting_progress` in `agent_finder/cli_agent.rs`): a new
+`assistant` or `user` record (a turn, a tool result) counts as activity. Keepalive records
+(`system`, a rate limit status) do not. A call still waiting on the provider does not count
+either, so a hung or silent call still reads as a stall.
+
 ### Stall policy: alert vs. cancel
 
 `StallPolicy` (defined in `crates/server/src/`) is keyed off `RunKind`:
@@ -2485,9 +2497,17 @@ or one over `MAX_FILE_BYTES`. Stack detection opens them (`files::read_for_ai_de
 blocking task of `scan_repos` and `audit_repos` and in the grounding digest; never through a link)
 and hands them to AI detection alone (`detect_stack_with_ai_manifests`): they can add `AI app`
 and its signals, never a language or another framework. The one exception is a file named in
-`propose::READ_FOR_FRAMEWORK_DETECTION`, today `go.mod` (#862): it goes through the whole
-framework detection (`detect_frameworks_and_ai`), so `Go modules`, Gin, Echo, Chi, Fiber, Gorilla
-Mux, GORM and gRPC-Go fire from it as from an admitted manifest, and still no language. `go.mod` is in
+`propose::READ_FOR_FRAMEWORK_DETECTION`: `go.mod` (#862), then, in the priority order of #996
+item 2, `.csproj`, `.sln`, `.fsproj`, `Pipfile` and `build.sbt` (an entry starting with `.` is an
+extension; `propose::is_read_for_framework_detection`). Each goes through the whole framework
+detection (`detect_frameworks_and_ai`), so `Go modules`, Gin, Echo, Chi, Fiber, Gorilla Mux, GORM
+and gRPC-Go fire from a `go.mod`, `.NET`, `ASP.NET` and Entity Framework Core from the .NET
+project files (ASP.NET detection can only fire through them), `.NET` from a `.sln`, Django, Flask,
+FastAPI, SQLAlchemy and Pydantic from a `Pipfile` and Spring from a `build.sbt`, as from an
+admitted manifest, and still no language. A `.sln` is not a dependency file AI detection parses,
+so the walk names it through `propose::is_read_for_detection` (AI dependency files plus this list)
+in `ExtractedRepo::ai_detection_only`. `tests/detection_manifests_e2e.rs` holds one stack per
+manifest through the real walk and `scan_repos`. `go.mod` is in
 `NOT_INSPECTED_TYPES`; the runtime audit reads its `go` directive, so it is listed with the versions
 only reason, never as a file type not recognized. `pom.xml` (the other manifest #862 names) is an
 admitted file (`.xml` in `CONFIG_TEXT_EXTS` since H8), so its `Spring` comes from the files read;
@@ -3201,10 +3221,18 @@ when AI review is off.
 **Deterministic-scan progress.** Only the AI agents previously showed progress during a scan. The
 async job (`JobState`, `crates/server/src/jobs.rs`) gained a `deterministic: DetProgress` section
 separate from the AI `done`/`total`: `DetProgress { tools: Vec<DetToolProgress>, done, total }`,
-each `DetToolProgress { tool, status, findings }` with status `starting | running | done`
-(`det_status` constants). `JobStore` drives it: `det_register_tool` (add-if-missing, grows
-`total`, idempotent), `det_tool_running`, `det_tool_done(tool, findings)` (increments `done` once,
-idempotent). The floor is one tool row; each preview linter is another; `unrouted` collects rules
+each `DetToolProgress { tool, status, findings, reason }` with status `starting | running | done |
+not_checked` (`det_status` constants). `JobStore` drives it: `det_register_tool` (add-if-missing,
+grows `total`, idempotent), `det_tool_running`, `det_tool_done(tool, findings)` (increments `done`
+once, idempotent), `det_tool_not_checked(tool, reason)` (#198: the tool ended without checking
+anything; counts once toward `done`, findings 0, `reason` is the coverage note the run records).
+A preview tool that failed or was skipped by client tooling, the `unrouted` row (a count of rules,
+never findings; `routing::unrouted_progress_reason`) and a dependency audit that checked nothing
+(`dep_audit::dep_audit_progress`: a note that does not mean it scanned, or no dependency file read)
+end `not_checked`. The dependency audit's row is marked running before osv-scanner starts, not
+after it ends. The UI shows `starting` as queued and `not_checked` as "not checked" with the reason
+and no findings count (`det_tool_row`), and the count line adds ", N not checked"
+(`det_progress_count`). The floor is one tool row; each preview linter is another; `unrouted` collects rules
 with no driveable tool. The floor reports progress from `audit_repos`; `run_scan_tools` takes a
 `progress: Option<(&JobStore, &str)>` arg that pre-registers every tool (accurate denominator)
 then streams each running → done with its findings count; `merge_scan_preview` threads the job
@@ -4794,6 +4822,20 @@ their repository ("found no lockfiles in", "timed out after N s for" and the
 #591 "did not run on") get no second name. Pinned by
 `release_gate/other_osv_note_repo_tests.rs`.
 
+The code tools' private-copy note (`scan_mirror::MIRROR_NOTE_TOOL`, the files
+that could not be copied into the private copy semgrep, eslint, ruff and clippy
+run on) names its repository the same way in a package of several repositories
+(#992). `report_export::tool_coverage_disclosures` takes the package's
+repository count; with more than one, `marking::private_copy_lines` writes one
+line per repository, in the order the notes first name it, each starting with
+"In acme/api: " (`dep_audit::in_repo`, the prefix the osv-scanner notes use),
+with that repository's notes deduplicated after it. Notes of different
+repositories are never merged, even with the same words. A note stored without
+its repository reads "In one of the repos in this inspection: ". A one-repo
+package keeps today's words (`every_note_text`). The lines reach the PDF's
+"Not run this inspection" list and the workbook. Pinned by
+`release_gate/private_copy_note_repo_tests.rs`.
+
 The operator's scan results panel (`ScanResults`, "Scan coverage") names the
 repository on each note too (#894): `CoverageNoteView` carries the note's `repo`
 from the wire, and each row shows it between the tool and the message
@@ -5747,7 +5789,40 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   The app's engine path (`start_audit_job`, the one app path since #829) ends with one function,
   `ScanReport::settle_for_the_app` (the tool causes, the dependency scopes and upgrade groups,
   then the restate); a test reads `lib.rs` for exactly one call and no step of it called on its
-  own. A resume builds its report afresh from the run's stored replies,
+  own.
+  **Why a pass did not run (#999).** The preview pass's reconciliation saves, on each tool rule's
+  ledger row it marks not run, the pass and the engine's own reason
+  (`RuleLedgerEntry::pass_not_run`, a `scan_ledger::PassNotRun` of `pass` and `why`, set by
+  `ScanLedger::note_pass_not_run`). `why` is `camerata_api_types::not_checked::PassNotRunWhy`, a
+  closed list chosen by the engine, never the note's words (they can carry a path or a value, and
+  the text reaches the client package): `turned_off_by_setting` (the note is a client tooling skip,
+  `scan_tools::is_client_tooling_skip`), `tool_failed` (the note says the tool was started and
+  failed), `tool_could_not_run` (any other note: not available for this machine, given no rule
+  it could run, stopped by the repository), `not_started` (no note and the tool was never invoked)
+  and `inspection_stopped` (a provisioning stop or an outage ended the attempt first). With no
+  finding left the row then reads "Not reviewed: <pass> did not run because <reason>."
+  (`not_reviewed_row_for_final_rows_because`, `PassNotRunWhy::phrase`: "a setting turned it
+  off", "its tool failed", "its tool could not run", "its tool was not started", "the inspection
+  stopped before it ran"), read back by `pass_of_not_reviewed_row` only for one of those phrases.
+  No phrase names a repository: the merged row and a line of no single repository cover several
+  (PR 1029 round 1). A merged row names a reason only when every repository it joins saved the
+  same one, decided by each entry's saved `pass_not_run` and never by the form of its row's text
+  (`scan_ledger::shared_why`), so a row that kept "<pass> did not run: <reason>" because it had
+  no finding at the preview pass still counts. The merged entry's own `pass_not_run` and the
+  reason a disclosure joined over several repositories reads (`ScanLedger::pass_not_run`) follow
+  the same rule (`shared_pass_not_run`); each repository's own line keeps its own reason. The
+  field is additive
+  (`serde(default)`, left out of the JSON when absent): a ledger saved before #999 loads and its
+  row keeps "Not reviewed: <pass> did not run.". The mirror case: a rule with no finding at the
+  preview pass keeps its "<pass> did not run: <reason>" row, and when a finding is later filed
+  under it (a rule fit row) the restate moves the row and its disclosure to the #911 text, adding
+  the disclosure line for a tool that failed (which had only its failed part). Held by
+  `tests/pass_not_run_reason.rs` (every reason on the Not checked list, the PDF, `rules_not_run`
+  and the workbook with no tool words, both triggers of `inspection_stopped`, a save and a load
+  with the reason kept, an older ledger, the mirror case at the seal and in the report the app
+  saves) and `tests/pass_not_run_reason_repos.rs` (two repositories: one row with the reason and
+  no "this repository", a row of no single repository, the same reason, two reasons, the mixed
+  case, the merged entry and a joined disclosure). A resume builds its report afresh from the run's stored replies,
   so no saved disclosure is carried into a run that writes it again; were one carried with an
   earlier count, the restate makes it the same as the new line, and it drops the copy so the
   banner and the PDF list it once. The stderr stop line (`inspect_cmd::outage_stop_line`)
@@ -7269,8 +7344,9 @@ earlier decision was retired silently. The server now writes the link on every d
 on a row with a stale decision waiting:
 
 - `decide` in `crates/server/src/decisions/routes.rs` works out the pending stale decisions of the
-  latest run (`pending_stale`: `apply_to` over the tree with the moved links, key to the stale
-  record's id) before it records. A site decision stores `replaces: <stale id>`
+  latest run (`pending_stale` in `crates/server/src/decisions/stale.rs`: `apply_to` over the
+  reviewed report's tree and records with the moved links, key to the stale record's id) before
+  it records. A site decision stores `replaces: <stale id>`
   (`DecisionStore::record_site` refuses an id that names no live record). A group or Fix decision
   stores it on each per-site record it writes (`record_node_replacing`). The reply's `replaced`
   counts the records that replace one (0 or 1 for a site, up to `inherited_count` for a group).
@@ -7290,6 +7366,17 @@ on a row with a stale decision waiting:
 - The merge route (`post_merge` in `crates/server/src/edits/routes.rs`) writes a Merged-into
   decision with the same link from `pending_stale`, so no route that writes a site decision
   retires a stale one silently.
+- One stale list (#1012). The review screens (the row's `stale_decision` and the shell's counts),
+  the standings of `GET /decisions` and `pending_stale` all read it from
+  `crates/server/src/decisions/stale.rs`: the links from `moved_sites` (the runs of the live
+  decisions and the live edits; `with_composer_using` in `review_routes.rs` passes the same links
+  to the composer), the tree and records from the reviewed report (`review_of`), and `apply_to`
+  over them (`standings`). The routes used to build their links from the decisions' runs alone, so
+  a run history where the two differed (a decision with no run of its own and an edit on a run
+  that links the move) showed a stale decision on the screen that the route did not know: every
+  press sent it as `replaces` and was refused as `replaces_changed`, and the row could never be
+  decided. Test: `a_stale_decision_the_screen_shows_is_the_one_a_press_on_the_row_replaces` in
+  `replaces_tests.rs`.
 - The earlier record stays in the file with its reason; the stale chip goes as before.
 - `GET /review/sites` fills `DecisionView.replaces` (`ReplacedDecisionView`: id, state, reason,
   `decided_at`) from the live record the decision names (`decision_of` in
@@ -7300,6 +7387,14 @@ on a row with a stale decision waiting:
   decision buttons ("Replaces the earlier Confirmed of 11-05: <reason>." or "no reason given.").
   The stacked view's checked cards are posted one by one (`post_rulings` in `site_detail.rs`,
   through the bridge's `decide_rows`) and say the count once at the end.
+- The Queue table (#1007) writes its decisions through the write-through bridge one site at a
+  time: `DecisionTransport::post` returns `Stored { id, replaced }` from the reply's `replaced`,
+  `sync_decisions` lists each stored key with it in `SyncOutcome.posted`, and the results screen
+  keeps the keys whose record replaced one (`ReplacedKeys` in `crates/ui/src/cockpit/scan/wire.rs`).
+  The table's undo bar (`with_replaced_note` in `findings_table.rs`) counts the rows its entry
+  decided that are among them and adds `undo_bar_note`: the group sentence ("Confirmed 3 findings.
+  2 of them replace an earlier decision.") or, for one row, "It replaces an earlier decision." (the
+  table holds no stale decision's state and date). The note shows once the store has answered.
 - **Reapply** posts through the same route, so its record carries the link too. **Discard** revokes
   the stale record as before and writes nothing new.
 
@@ -7307,8 +7402,11 @@ on a row with a stale decision waiting:
 migration. The wire format is unchanged. Tests: `crates/server/src/decisions/replaces_tests.rs`
 (store, the decisions route and the merge route), `crates/ui/src/cockpit/tree/replaces_tests.rs`
 (the real tree lane: press Confirmed, the request names the stale id, the bar and the detail say
-what was replaced; a `replaces_changed` refusal reads the lane again and another refusal does not;
-Confirm all on a sub-group says how many rows replaced one),
+what was replaced; a `replaces_changed` refusal reads the lane again and another refusal does not,
+for the Confirmed button and for the detail's Reapply of a stale decision; Confirm all on a
+sub-group says how many rows replaced one),
+`crates/ui/src/cockpit/scan/replaced_note_tests.rs` (the real results screen over a stub store:
+Confirm all 3 on a rule header, two rows replace one, the undo bar says so),
 `a_place_ruling_that_replaces_a_stale_decision_says_so_in_the_bar` in
 `crates/ui/src/cockpit/queue/ruling_tests.rs` (the Escalations lane's place ruling) and the
 click-through `a_fresh_decision_on_a_moved_row_names_the_one_it_replaces_and_moves_nothing`.
@@ -7402,7 +7500,7 @@ Stated limits: a quote shorter than one window (under 32 hex digits, 8 phrase wo
 
 **Secret search over files the inspection prunes (#619, `onboard/secret_only.rs`).** Files `is_noise_path` prunes (build output, dependencies, lockfiles, minified bundles, source maps, codegen) are still opened by the secret-shaped floor rules (`audit::SECRET_SHAPED_RULES`: `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`, `SEC-NO-SECRET-FILE-1`), with no model call. `WalkSink::classify` names each one after the exclusion check (an agreed exclusion wins, so none is named) and before the noise return: `secret_only::class_of` gives its class (`SecretOnlyClass`: `Lockfile` by `NOISE_FILES`, `Vendored` by `VENDORED_DIRS` such as `node_modules`, `vendor`, `Pods`, `.venv`, else `Generated` by name or folder) or `None` for version control's data (`.git`, `.svn`, `.hg`), the engine's own output, a folder named in `CAMERATA_SCAN_EXCLUDE_DIRS` and a binary extension (`BINARY_EXTS`). The list is `ExtractedRepo::secret_only` (path, class, size; never content) and is not part of `files`, the counted lines, the billed count or `excluded_noise_paths`. Limits: a file over `MAX_SECRET_SCAN_BYTES` (20 MB) is counted and never opened (not searched, and its name is not checked either: it never reaches `audit_unread_paths`); one run opens at most `MAX_SECRET_ONLY_TOTAL_BYTES` (256 MB, a budget of its own so a vendored tree cannot use up the over-limit files' 200 MB) in path order, every read is charged, whether or not the file decodes (a file that does not fit is not searched); a repository names at most `MAX_SECRET_ONLY_FILES` (100,000), the rest are counted in `ExtractedRepo::secret_only_unnamed` (tests set a small limit with `files::with_secret_only_limit`). Untracked files that are not ignored are walked and searched as well as tracked ones; ignored and never committed ones are not walked. Binary extensions, `.git`/`.svn`/`.hg`, the engine's own output and folders in `CAMERATA_SCAN_EXCLUDE_DIRS` are in no count. A search task that panics keeps the run's byte budget, is not recorded as having run, and records a failed pass (`secret_only::settle_join`, `FAILED_PASS_NAME`). `enrich_secret_context` builds the `.gitignore` matcher once per call and `attach_secret_history_capture` asks git once per distinct path. **Measured (not a gate):** on a synthetic vendored tree built in a temp dir (20,000 package folders of about 10 KB each, 195 MB, ignored harness `secret_only_perf_on_a_large_synthetic_vendored_tree`), a debug build on a loaded laptop took 1.8 s to walk and name the files and 37.9 s to search them, which is the worst case the 256 MB budget allows; a release build is faster. `secret_only::search` opens one file at a time (blocking IO, one `spawn_blocking` per repo) and returns the rows (the same `secret_findings_in` and `enrich_secret_context` steps as the over-limit files) and the counts per class. The counts are `SkippedTotals::secret_only` (`SecretOnlyTotals`: `files` met and `searched` per class), outside `SkippedTotals::total` because these files are in the excluded-noise figure, not in the files-not-read list; `coverage_gaps::skipped_summary_sentence` states them with `secret_only::coverage_sentence`, which names the limits and, when a file the architectural check may be given as reference text was met (`SecretOnlyTotals::reference_files`, counted in the walk from `is_generated_only_noise`; not for `dist/`, minified bundles or source maps), that generated code in a `generated/` folder or with a `.gen` or `.generated` suffix may still reach the architectural check as reference text (`ReferenceFiles`, unchanged). The method text (`inspected_types_sentence(pruned_searched)`) claims the search only when `skipped_totals.secret_only.ran` is true and says "were not searched for secrets in this run" otherwise, and "the secret search met none of them in this run" when it ran and met none (`inspected_types_sentence(Option<bool>)`). A link or a path that is no longer a regular file is never opened and is not charged to the budget. The list-limit test hook (`with_secret_only_limit`) is `cfg(test)` and resets itself when the test panics. The non-git walk (`read_local_repo_files_noise_denylist`) still does not descend into noise folders (it cannot tell committed from installed), so there only lockfiles and files named as generated are searched; the git walk sees exactly the tracked files (`git ls-files` union) plus untracked, non-ignored ones. The label of a file that declares itself generated is `GENERATED_FILES_LABEL` ("generated: searched for secrets and by the linters, not billed"): the linters run over the folder as they do over any file, so "secrets only" was wrong.
 
-Hand-written files of a type the inspection does not read yet are the one list `NOT_INSPECTED_TYPES` in `onboard/files.rs`: `WalkSink::classify` names them (never opening them) only after the exclusion list, the noise filter and every admission list have declined them, so a type moves out of the list by moving into an admission list. They are not read, billed or searched for secrets, and every surface states them from `ExtractedRepo::not_inspected`: `camerata count` (a `not_read` group, one text line with a per type tally and the paths capped at 10), the start warning and preflight (`not_inspected_paths`), the app's over limit notice and Coverage (`SkipReason::NotInspectedType`, "not billed" in the summary). A listed name that the runtime audit (`runtime_audit::reads_declared_runtime`) or the dependency audit (`dep_audit::reads_package_manifest`) still opens for declared versions is split off by `files::is_versions_only_type`, derived from those readers so it cannot drift, and carries the second reason (`SkipReason::NotInspectedVersionsOnly`, preflight `not_inspected_versions_only_paths`). A listed dependency file that AI detection parses (`Pipfile`, `Gemfile`, `Directory.Packages.props` and the .NET project files) is also opened by stack detection for AI detection alone (`ExtractedRepo::ai_detection_only`, see the AI detection section); it is still not inspected, billed or counted. It keeps its listing. A listed type excluded by agreement is named as excluded by agreement, and a tracked file missing from disk is not listed. `ExtractedRepo::unclassified_types` counts the files nothing claims by type and is serialized only in `camerata count --json` (`unclassified_types`), for the operator. Smart contract code (`SMART_CONTRACT_TYPES`: `.sol`, `.vy`, `.move`, `.cairo`) is in `NOT_INSPECTED_TYPES` and is split off by `files::is_smart_contract_type` into its own reason (`SkipReason::SmartContract`, "Smart contract code (outside this inspection)", preflight `smart_contract_paths`). Every other file nothing claims is no longer only tallied: the walk lists its path in `ExtractedRepo::unrecognized` (never opened), and it reaches every surface as `SkipReason::UnrecognizedType` ("File type not recognized"), with one line per type, "File type not recognized (.zzz, 2 files)" (`files::not_read_type_line`), from `ScanInputFacts::unrecognized_types` in Coverage and the Not checked sheet, from `scope::not_read_rows` in the start warning, and from `RepoSizeWire::unrecognized_types` in the pre-start check, where each group is a row that expands to its paths (`source_ui::NotReadRowView`, ids `not-read-row-N`, 100 paths shown then "and N more"). The pre-start rows are information only and never hold Start. Images, fonts and other binary files (#861) are their own group so "File type not recognized" is left for types nobody has listed: `files::BINARY_TYPES` lists the extensions (images, fonts, audio and video, archives, office documents and binary data; `.svg` is text that can carry script and is deliberately not there, and compiled code and packaged builds such as `.dll`, `.class`, `.jar` and `.wasm` are code, so they stay under File type not recognized until their own group, #996, held by `compiled_and_packaged_code_stays_under_file_type_not_recognized`), consulted only for a file nothing else claims (`no_binary_type_is_admitted_listed_or_noise` holds the list clear of every admission list, `NOT_INSPECTED_TYPES` and the noise filter, so a binary key store stays admitted for the secret search). The walk keeps them in `ExtractedRepo::unrecognized`, and every surface splits them off with `files::split_unrecognized`, as `split_not_inspected` splits smart contract code: `SkipReason::BinaryFile` ("Images, fonts and other binary files (not code)", `SkippedTotals::binary_file`, "of images, fonts and other binary files (not code)" in the Coverage summary, ledger reason `binary_file`) in `camerata count`, the ledger and Coverage. Each type line names its group (`not_read_type_line`: "Images, fonts and other binary files (not code) (.png, 2 files)"), and the binary types come first in each repo's lines (`files::binary_types_first`, in `scope::not_read_rows` and `SkippedFileList::record_repo`), so the pre-start rows, the start warning, the Coverage lines and the Not checked sheet need no field of their own; `ScanInputFacts::unrecognized_types` and `RepoSizeWire::unrecognized_types` carry both groups' type lines. `SkippedFileList::finish` puts the binary rows last, after every other repo's rows and after the types not recognized, so images never push a type nobody has listed out of the PDF's capped list. The operator tally `unclassified_types` is unchanged (it still counts binary types). The method text (`files::inspected_types_sentence`) says a file of such a type is listed under Coverage as not read.
+Hand-written files of a type the inspection does not read yet are the one list `NOT_INSPECTED_TYPES` in `onboard/files.rs`: `WalkSink::classify` names them (never opening them) only after the exclusion list, the noise filter and every admission list have declined them, so a type moves out of the list by moving into an admission list. They are not read, billed or searched for secrets, and every surface states them from `ExtractedRepo::not_inspected`: `camerata count` (a `not_read` group, one text line with a per type tally and the paths capped at 10), the start warning and preflight (`not_inspected_paths`), the app's over limit notice and Coverage (`SkipReason::NotInspectedType`, "not billed" in the summary). A listed name that the runtime audit (`runtime_audit::reads_declared_runtime`) or the dependency audit (`dep_audit::reads_package_manifest`) still opens for declared versions is split off by `files::is_versions_only_type`, derived from those readers so it cannot drift, and carries the second reason (`SkipReason::NotInspectedVersionsOnly`, preflight `not_inspected_versions_only_paths`). A listed dependency file that AI detection parses (`Pipfile`, `Gemfile`, `Directory.Packages.props` and the .NET project files) is also opened by stack detection for AI detection alone (`ExtractedRepo::ai_detection_only`, see the AI detection section); it is still not inspected, billed or counted. It keeps its listing. A listed type excluded by agreement is named as excluded by agreement, and a tracked file missing from disk is not listed. `ExtractedRepo::unclassified_types` counts the files nothing claims by type and is serialized only in `camerata count --json` (`unclassified_types`), for the operator. Smart contract code (`SMART_CONTRACT_TYPES`: `.sol`, `.vy`, `.move`, `.cairo`) is in `NOT_INSPECTED_TYPES` and is split off by `files::is_smart_contract_type` into its own reason (`SkipReason::SmartContract`, "Smart contract code (outside this inspection)", preflight `smart_contract_paths`). Every other file nothing claims is no longer only tallied: the walk lists its path in `ExtractedRepo::unrecognized` (never opened), and it reaches every surface as `SkipReason::UnrecognizedType` ("File type not recognized"), with one line per type, "File type not recognized (.zzz, 2 files)" (`files::not_read_type_line`), from `ScanInputFacts::unrecognized_types` in Coverage and the Not checked sheet, from `scope::not_read_rows` in the start warning, and from `RepoSizeWire::unrecognized_types` in the pre-start check, where each group is a row that expands to its paths (`source_ui::NotReadRowView`, ids `not-read-row-N`, 100 paths shown then "and N more"). The pre-start rows are information only and never hold Start. Images, fonts and other binary files (#861) are their own group so "File type not recognized" is left for types nobody has listed: `files::BINARY_TYPES` lists the extensions (images, fonts, audio and video, archives, office documents and binary data; `.svg` is text that can carry script and is deliberately not there, and compiled code and packaged builds are code, so they are never there: they are their own group, below, held by `compiled_and_packaged_code_is_never_in_the_binary_group`), consulted only for a file nothing else claims (`no_binary_type_is_admitted_listed_or_noise` holds the list clear of every admission list, `NOT_INSPECTED_TYPES` and the noise filter, so a binary key store stays admitted for the secret search). The walk keeps them in `ExtractedRepo::unrecognized`, and every surface splits them off with `files::split_unrecognized`, as `split_not_inspected` splits smart contract code: `SkipReason::BinaryFile` ("Images, fonts and other binary files (not code)", `SkippedTotals::binary_file`, "of images, fonts and other binary files (not code)" in the Coverage summary, ledger reason `binary_file`) in `camerata count`, the ledger and Coverage. Each type line names its group (`not_read_type_line`: "Images, fonts and other binary files (not code) (.png, 2 files)"), and the binary types come first in each repo's lines (`files::binary_types_first`, in `scope::not_read_rows` and `SkippedFileList::record_repo`), so the pre-start rows, the start warning, the Coverage lines and the Not checked sheet need no field of their own; `ScanInputFacts::unrecognized_types` and `RepoSizeWire::unrecognized_types` carry both groups' type lines. `SkippedFileList::finish` puts the binary rows last, after every other repo's rows and after the types not recognized, so images never push a type nobody has listed out of the PDF's capped list. The operator tally `unclassified_types` is unchanged (it still counts binary types). The method text (`files::inspected_types_sentence`) says a file of such a type is listed under Coverage as not read. Compiled code and packaged builds (#996 item 1, `files::COMPILED_TYPES`: `.exe`, `.dll`, `.so`, `.dylib`, `.class`, `.pyc`, `.wasm`, `.bin`, `.jar`, `.war`, `.ear`) are code, so they are never in the "(not code)" group: they are a third group the same way, `SkipReason::CompiledBuild` ("Compiled code and packaged builds (not source code)", `SkippedTotals::compiled_build`, "of compiled code and packaged builds (not source code)" in the Coverage summary, ledger reason `compiled_build`, `UnrecognizedTypeCount::compiled` recorded when the run is saved, as `binary` is, so a ledger saved before #996 names its types as its rows do). `files::split_unrecognized` returns the three groups (`UnrecognizedSplit`), `files::NotReadTypeGroup` names each (`of_type_key`, `label`), `not_read_type_line` and `type_line_in_group` word each type line under its group, and `files::types_in_group_order` (which replaced `binary_types_first`) lists binary types, then compiled types, then the types nobody has listed. `SkippedFileList::finish` lists the types not recognized first among the last rows (they may be hand-written code), then the compiled rows, then the binary rows. Held by `onboard/compiled_types_tests.rs` and `tests/compiled_not_read_e2e.rs` (count text and JSON, the start warning, the preflight wire and Coverage). Well-known text files with no extension count as docs (#996 item 3, owner ruling): `files::DOCS_BASENAMES` (LICENSE, LICENCE, COPYING, NOTICE, AUTHORS, CONTRIBUTORS, CHANGELOG, README), matched on the file name with case ignored in `text_kind`, so they are admitted, read, billed, counted under "docs" in `camerata count` and routed to the docs rules like a `README.md`, and the method text names them (`files::inspected_types`). Any other extensionless name keeps its treatment. Held by `onboard/well_known_docs_tests.rs` and `tests/well_known_text_files_e2e.rs`.
 
 * `CAMERATA_DISABLE_DEP_AUDIT` (turns the dependency audit off; a test seam, never for production), `dep_audit.rs`;
 * `CAMERATA_NO_KEYCHAIN` (do not read the OS keychain; a test seam that adds no credential source), `crates/llm/src/credentials.rs`;
@@ -8969,7 +9067,7 @@ only concerns ids that were never asked about. There is no screen for the list i
 1. **Dependency upgrades: one Task for each repository**, named "Upgrade dependencies in <repo>". Every upgrade Fix of the repository (section 6m) is under it, and so every package and advisory. The Task has the worst severity among them.
 2. **Tool-fixable lint: one Task for each repository and tool**, named "Apply the eslint configuration with auto-fix in <repo>". A tool-fixable rule found in two repositories is two Tasks.
 3. **The same rule in several Fixes: one Task.** Two or more of the Fixes rules 1 and 2 left whose main rule (`FixFacts::rule_id`, the rule of the Fix's first rule group) is the same rule are one Task, named for the rule, whether the Fixes are in one repository or in several, with no limit on how many. Each repository's Fix is listed under it and the Task names every repository it touches. This is how a change found in several repositories reads as one thing to do while it stays one Fix, and one pull request, for each repository. A Fix with no rule id is never gathered. The Task's What to do is rule-level wording (`vocabulary::same_rule_task_what_to_do`: the rule, how many Fixes, which repos, and where each Fix's own text is), never one Fix's instruction, because those Fixes have different causes.
-4. **Anything else: one Task for each Fix.** The Task has the Fix's name and the Fix's id.
+4. **Anything else: one Task for each Fix.** The Task has the Fix's id and the title of the Fix's own ticket (`tasks::one_fix_title`): the rule, then the cause the group reviewer gave, or the sub-group's label when it gave none (#1024). It is never the label alone: a group reviewer can label a sub-group that holds every place "All", which names nothing.
 
 **What "tool-fixable" means.** A Fix is tool-fixable when both hold, read from what the Fix already carries:
 
@@ -8993,6 +9091,8 @@ The list is a fixed table because a stored row does not say whether the tool off
 The detail stays whole in the workbook: the **Tasks** sheet has one row for each Task with its Fix list and a link to its first Fix, the **Fix plan** has a Task column and a Task id for each Fix, All problems lists every problem under its Fix, and Dependencies lists every advisory. `json/inspection.json` carries a `tasks` list (`id`, `title`, `kind`, `fix_ids`, `severity`, `places`, `repos`, and `rule_id` or `tool` where the rule has one). The `kind` is `dependency_upgrades`, `same_rule`, `tool_fixable_lint` or `one_fix`.
 
 **The gate.** `release_gate/counts_check.rs` recounts `counts.tasks` from the `tasks` list, with each Task's severity taken from the gate's own tally of its Fixes' rows and never from the list. `release_gate/tasks_check.rs` then holds the surfaces to one another without calling `tasks_of`: the tickets are the `tasks` list, every Fix to do is on exactly one ticket and no ticket names a Fix with nothing left to do, the Tasks sheet has the tickets' rows, each Fix plan row names the ticket that lists it, each Task is as severe as its worst Fix on the Tasks sheet, in the ticket's Priority and on its PDF line, each Task is what its kind says (a Task of dependency upgrades holds every upgrade Fix of one repository and nothing else, a Task of one rule holds several Fixes that each have a row of that rule, where a row fitted to a library rule has that rule (`fitted_rule_id`, section 6p) and not the id the finder made up, a Task of tool-fixable lint holds only rows one tool found in one repository, a Task of one Fix has that Fix's id) and the PDF's Tasks section lists the critical and high Tasks (the cap cuts by severity first, and the gate checks `more_line` and the "other" in the roll-up's sentence) and counts every medium and low one. It also checks the lead lines of every ticket (#742): a ticket opens with one `Needs a decision before work starts: ` line (`vocabulary::NEEDS_A_DECISION_LEAD`) for each of its Fixes that waits for a decision, by the gate's own reading of the Fix's places (`expected_fix_ranks`, rank 3), and with none for a Fix that does not; on a ticket of several Fixes each such line names its Fix by id, once, and a lead line below the top is refused. A workbook whose Tasks sheet has no Severity column is refused, never passed. Every surface draws its Tasks from `subgroups::plan_facts` (the counts and the PDF no longer read the list that keeps accepted Fixes, whose main rule can differ).
+
+**Task titles (#1024).** A Task has one title on every surface, the one its ticket carries. `tasks_check.rs` reads the Title and Task id columns of `csv/tickets.csv` and holds to them the `title` of each entry of the `tasks` list in `json/inspection.json`, the Task column of the Tasks sheet, the Task column of the Fix plan and the `title` of each line of the PDF's Tasks section (the ticket's cell is the title with a formula leader neutralized, `csv_cell`). A title that differs from its ticket's holds the release. A title that reads "All" (any case), or nothing, holds it too, on every surface where it appears and even when every surface agrees, because it names nothing a developer can act on. A sheet whose Task column cannot be read is refused, never passed.
 
 **Schema versions.** The manifest states `inspection/1.1` for `json/inspection.json` (the `tasks` list and `counts.tasks` were added) and `tickets/2.0` for `csv/tickets.csv` (one row for each Task, and Task id and Fix ids where it had Fix id). `manifest_file_facts` in `lib.rs` holds them. Every other file stays at 1.0.
 
@@ -10564,17 +10664,78 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   graph is the checks' own (`camerata_checks::extract::resolver::build_import_graph`) plus
   `resolver::module_name_edges`, the edges whose imported name is itself a module file (Rust
   `use crate::billing;`, `use super::{tax, Total};`; Python `from shop import money`), which the
-  graph leaves out and which no checker sees. An importer is a file that did not change, is in the
+  graph leaves out and which no checker sees, plus `resolver::workspace_name_edges` (#1003, below).
+  An importer is a file that did not change, is in the
   current tree and has an edge to a changed path. A removed file is still a target: it is given to
   the resolver with an empty body, so a file that still imports it resolves. One step only: a file
   that imports an importer is not read. Covered: Rust (`crate::`, `self::`, `super::`),
   TypeScript and JavaScript (relative paths, a folder `index`, `tsconfig.json` `paths` aliases;
   named, default, namespace, side-effect and type-only imports, re-exports, `import()` and
   `require()`), Python (relative imports and dotted absolute imports that exactly one file
-  matches). An external package or an ambiguous specifier adds nothing. Not followed, so the
-  search can miss a real importer: an import through another crate's or package's name (a Cargo
-  workspace crate's `[package] name`, a monorepo package name; #1003), a Rust 2018 unprefixed
-  in-scope path, a `tsconfig.json` `extends` and a Python module more than one file could be. A changed file in another
+  matches). An external package or an ambiguous specifier adds nothing.
+- **Through a crate or package name** (#1003, `resolver::workspace_name_edges` in
+  `crates/checks/src/extract/resolver/`, read by the importer search only, so no checker sees a
+  new edge). Each edge is added only when the name leads to exactly one file the inspection reads.
+  - *Rust* (`cargo_crates.rs`). The names a file can use come from its crate's `Cargo.toml`
+    dependency tables (`[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` and their
+    `[target.…]` forms), not from the workspace `members` list: `members` says which crates exist
+    but not which ones the importing crate depends on, and a member that shares a registry crate's
+    name would otherwise be guessed. A dependency is a crate of the repository when its `path`
+    (or, with `workspace = true`, the `path` in the nearest workspace's `[workspace.dependencies]`) leads to a
+    `Cargo.toml` with a `[package]` the inspection reads. Its name in code is its `[lib] name`
+    (default: the package name with `-` written `_`), or the dependency's key when `package`
+    renames it (a `package` that is not the target's name is not followed). A registry or git
+    dependency resolves to nothing and hides a repository crate of the same name; a name two
+    dependencies claim differently is not followed. A file under `tests/`, `benches/`,
+    `examples/`, `src/bin/` or `src/main.rs` also names its own library. `use money::rates::rate`
+    reads `src/rates.rs` (or `src/rates/mod.rs`) beside the library's root file; `use
+    money::rates;` and `use money::{rates, Invoice}` read the module by its name; an item of the
+    crate root (`use money::Invoice`), `use money::*`, `use money;` and `extern crate money;`
+    read the library's root file. A path that leads to no module file adds nothing.
+  - *npm, pnpm and yarn* (`npm_packages.rs`). A workspace is a folder whose `pnpm-workspace.yaml`
+    lists `packages:` (block or flow list; anything else reads as no list) or whose
+    `package.json` lists `workspaces` (an array or yarn's `{ "packages": [...] }`); pnpm's list
+    wins when a folder has both. Its packages are the `package.json` files below it whose folder
+    matches a pattern (`*` within a folder name, `**` across folders) and no `!` pattern, by
+    `name`; two packages with one name are not followed. A file inside the workspace (the nearest
+    one) reaches them by name. `@acme/money` resolves through `exports` when the package has it
+    (every target of the subpath across all conditions, exact paths, `*` patterns; a subpath
+    `exports` does not list is not followed, as Node refuses it), else through `module` and
+    `main` with the usual extensions and `index` (the folder's `index` when neither is set);
+    `@acme/money/rates` without `exports` is a path in the package. It resolves only when those
+    are exactly one file of the repository, so an entry that is a built file (`dist/`) adds
+    nothing and a `module` and `main` that are two files are not guessed between. A specifier the
+    graph already resolves (a relative path, the nearest `tsconfig.json`'s own alias) is not
+    resolved again, so a nearer alias wins over a package of the same name.
+  - *`tsconfig.json` `extends`* (`ts_extends.rs`). The nearest `tsconfig.json`'s `extends` (a
+    string or a list, later over earlier, the config's own options over all) is followed to a
+    file of the repository (`./base` also reads `./base.json`), with `baseUrl` relative to the
+    config that sets it and `paths` relative to `baseUrl`, or to the config that sets `paths`.
+    An `extends` that names a registry package, a missing file or a file that does not parse
+    makes the chain unknown and nothing resolves through it. The checks' own graph still does not
+    follow `extends`.
+  - *Manifests the search cannot read* (round 1 of #1003). `workspace_name_edges` returns
+    `WorkspaceEdges { edges, unread }`; `unread` lists, sorted by path with one reason each
+    (`resolver::UnreadManifest`), every `Cargo.toml` and `package.json` that does not parse,
+    every `pnpm-workspace.yaml` with a `packages` key whose list is not a block list or a one line
+    flow list (a flow list over several lines, a quoted or indented key, a scalar: "packages list
+    not read"; a file without the key or with an empty list is read), every `tsconfig.json` that
+    does not parse and every config an `extends` chain reaches from a parsed `tsconfig.json` that
+    does not parse. A JSON file that would parse without its `//` and `/* */` comments and
+    trailing commas is "comments or trailing commas are not read" (`json_unread_reason`, which
+    only names the reason: JSONC is still not read, because `TsConfigs::load` is shared with the
+    checks' graph and reading it there would change findings; a follow-up); anything else is
+    "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
+    "1 file that defines names imports use could not be read, so imports through its names were
+    not followed: crates/money/Cargo.toml (does not parse)." (or "N files ... those names ...",
+    five paths and then "and N more") before `NOT_FOLLOWED`. A registry or missing `extends` and
+    a manifest outside the project's scope are not listed: they are not files the inspection
+    reads, and `NOT_FOLLOWED` covers them.
+- **Not followed**, so the search can miss a real importer: a crate or package name that leads
+  outside the repository, to a manifest or entry file the inspection does not read (a built
+  file, a workspace root left out of the project's scope) or to more than one file; a name
+  defined in a manifest the search cannot parse (named in the note, above); a Rust 2018 unprefixed in-scope path, a Rust path written in
+  code without `use` and a Python module more than one file could be. A changed file in another
   language that `onboard::propose::lang_for_ext` knows (Go, Java and the rest) is counted as
   `uncovered_changed` and the note says its importers were not looked for.
 - **Read set.** Ticked, each repository whose changes could be listed reads `changed ∪
@@ -10597,8 +10758,14 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   read.", plus the uncovered sentence when it applies, and every ticked note ends with
   `importers::NOT_FOLLOWED`: "The search follows imports inside one crate or package: Rust
   crate::, self:: and super:: paths; TypeScript and JavaScript relative paths and tsconfig.json
-  aliases; Python imports that exactly one file matches. An import through another crate's or
-  package's name is not followed." The zero case says what the search found, never that no such
+  aliases, extends included; Python imports that exactly one file matches. It follows an import
+  through another crate's or package's name when the name leads to one file the inspection
+  reads: a Rust crate that the importing crate's Cargo.toml lists with a path, or an npm, pnpm or
+  yarn workspace package. An import through a name that leads outside the repository, to a built
+  file or to more than one file is not followed, and neither is a Python import more than one
+  file could match. An import through a name defined in a manifest the inspection does not read
+  or cannot parse is not followed either." Before it, when the search could not read a manifest,
+  the note names it (see *Manifests the search cannot read*). The zero case says what the search found, never that no such
   file exists, because the search drops what it cannot resolve. The note gives a count and a line
   total per repository, not paths: the per-file list with its reason is in the response only, and
   the Pre-flight's "Show files" list is #421's. The job's `DeltaRetest` carries the count, and before the run
@@ -10614,6 +10781,16 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
 
 **Tests.** `reinspection/importers_tests.rs` (each import form of each language, the one-step
 rule, a removed file, uncovered languages, the limit, the note and the read set);
+`reinspection/importers_workspace_tests.rs` (#1003: a path dependency, a workspace dependency, a
+rename and a `[lib] name`, the crate root, an integration test naming its own crate, each Rust
+name that is not followed; an npm package by `main`, by `exports` conditions, subpaths and
+patterns, by `module` and by path; pnpm and yarn lists; each package name that is not followed;
+a file outside the workspace; an alias through `extends`; a nearer alias over a package; each
+kind of manifest the search cannot read named in the note, and manifests that parse never named);
+`reinspection/importers_tests.rs` `the_note_names_the_manifests_the_search_could_not_read_a_few_by_path`;
+`extract::resolver::workspace` (a JSONC file told apart from a broken one);
+`extract::resolver::npm_packages` (workspace globs, package name splitting, pnpm lists, a list
+in a form not read told apart from no list);
 `extract::resolver` `module_name_edges_resolve_a_module_imported_by_name_and_nothing_else`;
 `client_source/rescan_importers_tests.rs` (off reads the changed file only; ticked reads the
 importer and not an unrelated file, names it, finds its problem once and states it on the cover;
@@ -12303,6 +12480,19 @@ successful response and run the rate-limit detector on every failure — one
 chokepoint, so the ledger sees all call paths. It accumulates across ALL model
 calls (audit, calibration, chat, story authoring, decomposition, escalation,
 clarification).
+
+Two kinds of paid call never pass through `Llm` (#197): the agent finder's own calls (its API
+transport posts its own requests; its command line transport spawns its own program) and the rows
+of a Message Batch (fetched as a results file). The run's `UsageMeter` hands exactly those to the
+ledger when it follows an app job (`UsageMeter::follow_job`; the ledger reaches it through
+`JobStore::with_usage_ledger`): `record_stage` and `record_unanswered` for `Stage::Finder`, and
+`record_batch_row` for batch rows. A call through `Llm` is left to `Llm`, and a stored reply a
+resume replays (`record_resumed`) is not passed on, so nothing is counted twice. After every
+recorded call the meter also brings the job's cost checkpoint `spent_usd` up to the run's whole
+spend (`JobStore::note_spent`), so the cost panel no longer lags behind calls made after the last
+piece ended, and `JobStore::set_cost_checkpoint` never takes that figure back down when a checkpoint
+built before a later call is published after it. A finder turn the model refuses is billed, and
+`record_failed` passes it on the same way.
 
 **Provider-agnostic cost fallback:**
 1. `cost_usd` present (Anthropic CLI) → add verbatim.

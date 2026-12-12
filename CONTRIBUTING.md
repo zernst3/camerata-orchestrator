@@ -22,7 +22,11 @@ RUSTFLAGS="-D warnings" cargo test --workspace --locked
 CI runs the tests under cargo-nextest, split across parallel jobs, plus `cargo test --doc` for
 the doctests; green CI is the full test gate (see
 [`docs/NEXTEST_GATE.md`](docs/NEXTEST_GATE.md)). Locally, run only the tests of the crates you
-touched.
+touched. A push to a cloud builder branch (`claude/**`, `cloud/**`) runs the light set: the
+path, ignore, format and clippy gates plus the tests of the crates the branch changes and the
+crates that depend on them. The full suite still runs on every gate branch, the integration
+branch, `main` and pull requests into `main`. Put `[full ci]` in a pushed commit's message to get
+the full suite on a cloud branch (#1047).
 
 Push clippy-clean commits. Clippy is its own CI job and does not hold up the test jobs, so a
 branch push reaches the tests even when clippy is red, but a red clippy still fails the
@@ -32,6 +36,12 @@ branch push reaches the tests even when clippy is red, but a red clippy still fa
 CI also runs `scripts/check-personal-paths.sh`, which fails when a tracked file names a personal
 home directory or the private fixture folder. Write example paths as `/Users/auditor/...`. Run
 the script before you push.
+
+CI also runs every `scripts/test-*.sh`, the shell tests of the repository's own scripts, in the
+"Script tests" job on macOS (`.github/workflows/script-tests.yml`). A script's test is
+`scripts/test-<script>.sh`: it builds what it needs in a temp folder, stubs outside tools on
+`PATH`, downloads nothing and exits non-zero on any failure. The job finds it by the glob, so a
+new script test needs no workflow edit. Run them all with `scripts/ci-script-tests.sh`.
 
 ## Ignored tests
 
