@@ -1160,6 +1160,19 @@ async fn apply_marks_a_repository_whose_rules_hold_a_found_key_as_a_key_value_re
         .unwrap()
         .success();
     assert!(ok, "git init");
+    // The clone's own identity, so the commit before the push does not depend on the machine's.
+    for (key, value) in [
+        ("user.name", "Test"),
+        ("user.email", "test@example.invalid"),
+    ] {
+        let ok = std::process::Command::new("git")
+            .args(["config", key, value])
+            .current_dir(&dir)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git config {key}");
+    }
     let apply = |directive: String| {
         serde_json::json!({ "rules": [{
             "id": "R-1", "title": "A rule", "directive": directive,
@@ -1200,7 +1213,8 @@ async fn apply_marks_a_repository_whose_rules_hold_a_found_key_as_a_key_value_re
     assert!(json["results"][0].get("refused").is_none(), "{raw}");
     assert_eq!(
         outbound::calls_for(repo),
-        vec!["apply_local push".to_string()]
+        vec!["apply_local push".to_string()],
+        "{raw}"
     );
 }
 
