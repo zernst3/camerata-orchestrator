@@ -547,10 +547,25 @@ pub async fn audit_runtimes(
     // 1. What the repositories declare.
     let mut found: Vec<Found> = Vec::new();
     let mut walk_stopped: Vec<String> = Vec::new();
+    let mut unsure: Vec<String> = Vec::new();
     for (repo, dir) in sources {
         let detected = detect::detect_declarations(dir, &scope.for_repo(repo));
         if detected.truncated {
             walk_stopped.push(repo.clone());
+        }
+        for u in detected.unsure_direct {
+            let line = format!(
+                "{} ({})",
+                describe(&Found {
+                    repo: repo.clone(),
+                    decl: u.declaration,
+                    show_repo: sources.len() > 1,
+                }),
+                join_names(&u.unread)
+            );
+            if !unsure.contains(&line) {
+                unsure.push(line);
+            }
         }
         found.extend(detected.declarations.into_iter().map(|decl| Found {
             repo: repo.clone(),
@@ -604,6 +619,18 @@ pub async fn audit_runtimes(
         notes.push(note(
             EOL_NOTE_TOOL,
             format!("Not checked, because {why}: {}.", join_capped(list)),
+        ));
+    }
+    // Checked, but a project file beside the lockfile could not be read, so nothing showed whether
+    // the framework is a direct dependency (#1114, fail closed).
+    if !unsure.is_empty() {
+        notes.push(note(
+            EOL_NOTE_TOOL,
+            format!(
+                "Checked, because a project file beside the lockfile could not be read, so it is \
+                 not known whether the framework is a direct dependency: {}.",
+                join_capped(&unsure)
+            ),
         ));
     }
 
