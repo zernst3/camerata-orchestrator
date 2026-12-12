@@ -6607,6 +6607,14 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .run-stall-icon { font-size: 14px; color: #fbbf24; }
 .run-stall-title { font-size: 12.5px; font-weight: 700; color: var(--ink); flex: 1; }
 .btn-stop-stall { flex: none; }
+/* A wait the provider asked for (#948), shown in place of the stall warning: a quiet note, not
+   an amber warning, because nothing is wrong and the scan retries on its own. */
+.scan-provider-wait {
+  display: flex; align-items: center; gap: 10px; margin: 10px 0; padding: 8px 12px;
+  border: 1px solid var(--line); border-radius: 10px;
+}
+.scan-provider-wait-icon { font-size: 14px; }
+.scan-provider-wait-text { font-size: 12.5px; color: var(--ink); }
 
 /* ── Part 2: run terminal states (live_run.rs) ── */
 .run-terminal-failed, .run-terminal-cancelled {

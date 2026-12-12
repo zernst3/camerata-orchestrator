@@ -799,9 +799,15 @@ fn cancel_requested(ctx: &StageCtx<'_>) -> bool {
 
 /// Wait `dur`, looking at the cancel flag at least once per poll interval. Returns `true` as soon
 /// as the job is cancelled, so a long `retry-after` never holds a cancelled job. Every tick also
-/// touches the job ("paused: rate limited"), so a long hold never reads as a stalled job.
+/// touches the job ("paused: rate limited"), so a long hold never reads as a stalled job, and the
+/// job poll serves the wait until it ends (#948), so the live view says the scan is waiting on
+/// the provider's rate limit and when it retries. Both holds that wait here are the provider
+/// slowing the stage down (a 429, or an overload the stage paces like one).
 async fn sleep_or_cancel(ctx: &StageCtx<'_>, dur: Duration) -> bool {
     let end = Instant::now() + dur;
+    let _shown = ctx.job.map(|(jobs, id)| {
+        jobs.provider_wait_started(id, end, crate::jobs::ProviderWaitReason::RateLimit)
+    });
     loop {
         if cancel_requested(ctx) {
             return true;

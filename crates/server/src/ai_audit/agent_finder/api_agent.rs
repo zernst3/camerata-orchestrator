@@ -38,6 +38,7 @@ use crate::api_agent_driver::{
     append_tool_results, build_anthropic_request_body_with_limit, parse_response,
     post_anthropic_body_streamed, AnthropicPostError, ApiShape, ParsedResponse, ToolInvocation,
 };
+use crate::jobs::ProviderWaitReason;
 use crate::llm::{CallUsage, LlmResponse, PriceBasis};
 use crate::prompt_frame::{frame_untrusted, with_untrusted_clause, FrameNonce};
 use crate::stage_telemetry::Stage;
@@ -213,15 +214,15 @@ pub(super) const RUN_STOPPED_PREFIX: &str = "the run stopped because ";
 /// the live view's two minute stall window.
 const PAUSE_TICK: Duration = Duration::from_secs(15);
 
-/// True when the failed attempt behind a wait is the provider asking to wait: a rate limit (429)
-/// or an overload (529, 503, or an error named `overloaded_error`). A network failure or another
-/// server error is not.
-fn provider_asked_to_wait(record: &AttemptRecord) -> bool {
-    matches!(record.http_status, Some(429 | 503 | 529))
-        || matches!(
-            record.error_type.as_deref(),
-            Some("rate_limit_error" | "overloaded_error")
-        )
+/// Why the provider asked to wait, when the failed attempt behind a wait is the provider asking:
+/// a rate limit (429, or an error named `rate_limit_error`) or an overload (529, 503, or an error
+/// named `overloaded_error`). `None` for a network failure or another server error.
+fn provider_asked_to_wait(record: &AttemptRecord) -> Option<ProviderWaitReason> {
+    match (record.http_status, record.error_type.as_deref()) {
+        (Some(429), _) | (_, Some("rate_limit_error")) => Some(ProviderWaitReason::RateLimit),
+        (Some(503 | 529), _) | (_, Some("overloaded_error")) => Some(ProviderWaitReason::Overload),
+        _ => None,
+    }
 }
 
 /// What a call keeps of its last failed attempt, to fail with once the retries end.
@@ -237,24 +238,27 @@ struct LastFailure {
 /// randomness for the policy's jitter.
 struct FinderControl<'a> {
     agent: &'a ApiPieceAgent,
-    /// Whether the wait about to start waits out a rate limit or an overload the provider
-    /// answered with ([`provider_asked_to_wait`]), set from the failed attempt's record.
-    provider_wait: std::sync::atomic::AtomicBool,
+    /// Why the wait about to start waits, when it waits out a rate limit or an overload the
+    /// provider answered with ([`provider_asked_to_wait`]), set from the failed attempt's record.
+    provider_wait: std::sync::Mutex<Option<ProviderWaitReason>>,
 }
 
 impl RetryControl for FinderControl<'_> {
     type Stop = AgentStop;
 
     fn sleep<'a>(&'a self, d: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-        let paused = self.provider_wait.load(std::sync::atomic::Ordering::SeqCst);
-        Box::pin(self.agent.wait(d, paused))
+        let reason = *self
+            .provider_wait
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Box::pin(self.agent.wait(d, reason))
     }
 
     fn on_wait(&self, record: &AttemptRecord, _attempt: u32, _delay: Duration, _waited: Duration) {
-        self.provider_wait.store(
-            provider_asked_to_wait(record),
-            std::sync::atomic::Ordering::SeqCst,
-        );
+        *self
+            .provider_wait
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = provider_asked_to_wait(record);
     }
 
     fn stop(&self, _at: Moment) -> Option<AgentStop> {
@@ -466,25 +470,27 @@ impl ApiPieceAgent {
         }
     }
 
-    /// Wait `d` before the next attempt. A wait the provider asked for (`paused`: a rate limit
-    /// or an overload) counts as activity on the job the meter follows, when it starts, every
-    /// [`PAUSE_TICK`] while it lasts and when it ends, with the liveness label "paused: rate
-    /// limited" (#948), the rule a stage waiting on a batch follows. Any other wait (a network
-    /// that is down, a server error) counts as nothing, so a run that cannot reach the provider
-    /// still reads as a stall.
-    async fn wait(&self, d: Duration, paused: bool) {
+    /// Wait `d` before the next attempt. A wait the provider asked for (`provider_wait`: a rate
+    /// limit or an overload) counts as activity on the job the meter follows, when it starts,
+    /// every [`PAUSE_TICK`] while it lasts and when it ends, with the liveness label "paused:
+    /// rate limited" (#948), the rule a stage waiting on a batch follows; and the job poll serves
+    /// it with its reason and the time left, so the live view says the scan is waiting on the
+    /// provider and when it retries. Any other wait (a network that is down, a server error)
+    /// counts as nothing, so a run that cannot reach the provider still reads as a stall.
+    async fn wait(&self, d: Duration, provider_wait: Option<ProviderWaitReason>) {
         let pause = async {
             match &self.pause {
                 Some(pause) => pause(d).await,
                 None => tokio::time::sleep(d).await,
             }
         };
-        let meter = self.meter.as_ref().filter(|_| paused);
+        let waiting = self.meter.as_ref().zip(provider_wait);
         let pause = async {
-            let Some(meter) = meter else {
+            let Some((meter, reason)) = waiting else {
                 return pause.await;
             };
-            meter.note_paused();
+            // Shown until the wait ends, or until a stop drops this future mid-way.
+            let _shown = meter.provider_wait_started(tokio::time::Instant::now() + d, reason);
             tokio::pin!(pause);
             let mut ticker =
                 tokio::time::interval_at(tokio::time::Instant::now() + PAUSE_TICK, PAUSE_TICK);
@@ -524,7 +530,7 @@ impl ApiPieceAgent {
         let successes_at_start = self.meter.as_ref().map(|m| m.health().successes());
         let control = FinderControl {
             agent: self,
-            provider_wait: std::sync::atomic::AtomicBool::new(false),
+            provider_wait: std::sync::Mutex::new(None),
         };
         let outcome = camerata_llm::retry::run(&RetryPolicy::AGENT_FINDER, &control, |_n| {
             self.attempt(body, use_caching)
@@ -604,6 +610,42 @@ impl ApiPieceAgent {
                     Some(RetryReason::Network),
                     None,
                     true,
+                )
+            }
+            // The provider sent an error event after it started answering: an overload or a
+            // rate limit mid-stream. The call may have been billed, so it counts once at the
+            // request's cost ceiling, as a broken stream does; but it is the provider asking to
+            // wait, so it is retried by its type as the same answer with a status is (an
+            // overload on the overload schedule, a rate limit as a 429) and the job reads it as
+            // a wait, not a stall. The long network wait does not apply.
+            Err(AnthropicPostError::StreamError {
+                error_type,
+                status,
+                body: text,
+            }) => {
+                self.count_timed_out_call(body, attempt_started.elapsed());
+                let (_, emsg) = camerata_llm::failure::provider_error_of(&text);
+                let message = camerata_llm::failure::scrub_message(
+                    emsg.as_deref().unwrap_or(&text),
+                    camerata_llm::failure::MAX_RECORD_MESSAGE_CHARS,
+                );
+                let (class, helps) =
+                    camerata_llm::failure::classify_http(status, Some(&error_type), &message);
+                record.error_type = Some(error_type.clone());
+                let reason = match error_type.as_str() {
+                    _ if !helps => None,
+                    "overloaded_error" => Some(RetryReason::Overloaded),
+                    "rate_limit_error" => Some(RetryReason::HttpStatus(429)),
+                    _ if (500..600).contains(&status) => Some(RetryReason::HttpStatus(status)),
+                    _ => None,
+                };
+                (
+                    class,
+                    format!("Anthropic API stream error ({error_type}): {message}"),
+                    Some((status, text)),
+                    reason,
+                    None,
+                    false,
                 )
             }
             Err(err @ (AnthropicPostError::Network(_) | AnthropicPostError::ReplyTimeout(_))) => {

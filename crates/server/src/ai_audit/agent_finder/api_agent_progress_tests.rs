@@ -7,9 +7,11 @@
 //!
 //! * #984: a turn that streams for four minutes moves the clock with each content event, and a
 //!   turn that only pings does not (a truly silent turn still raises the warning);
-//! * #948: a wait the provider asked for (a 429 or a 529 with a long `retry-after`) is a pause,
-//!   counted as activity with the label "paused: rate limited" as a stage waiting on a batch is;
-//!   a wait for a network that is down is not.
+//! * #948: a wait the provider asked for (a 429 or a 529 with a long `retry-after`, or an
+//!   overload sent mid-stream) is a pause, counted as activity with the label "paused: rate
+//!   limited" as a stage waiting on a batch is, and served by the job poll with its reason and
+//!   the time left until the retry, which the live view shows; a wait for a network that is down
+//!   is neither.
 //!
 //! The wire is scripted; the streamed turn runs through the real fold. No provider is called.
 
@@ -19,11 +21,15 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use camerata_llm::failure::AttemptRecord;
+use camerata_llm::retry::{Attempt, Failure, RetryReason};
+use tokio::time::Instant;
+
 use super::{ApiPieceAgent, FinderWire};
 use crate::ai_audit::agent_finder::{Piece, PieceAgent, PieceLimits, Room};
 use crate::ai_audit::UsageMeter;
 use crate::api_agent_driver::{reply_from_stream, AnthropicPostError, ChunkError, FinderChunks};
-use crate::jobs::JobStore;
+use crate::jobs::{JobStore, ProviderWait, ProviderWaitReason};
 use crate::llm::LlmResponse;
 
 const MODEL: &str = "claude-fable-5-2";
@@ -225,27 +231,77 @@ async fn a_turn_that_only_pings_still_reads_as_a_stall() {
 
 // ─── #948: waits ─────────────────────────────────────────────────────────────────────────────
 
-/// A wire that answers from a script, at once. Each send notes the job's idle time first.
+/// One answer of a scripted wire: a reply as it is, or a body streamed at once through the real
+/// fold.
+enum Answer {
+    Reply(Reply),
+    Stream(Vec<String>),
+}
+
+/// A body streamed with no gap between its chunks.
+struct AtOnce(VecDeque<String>);
+
+#[async_trait::async_trait]
+impl FinderChunks for AtOnce {
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, ChunkError> {
+        Ok(self.0.pop_front().map(String::into_bytes))
+    }
+}
+
+/// A wire that answers from a script, at once. Each send notes the job's idle time and the wait
+/// its poll serves first, and keeps the body it was sent.
 struct Scripted {
-    script: Mutex<VecDeque<Reply>>,
+    script: Mutex<VecDeque<Answer>>,
     jobs: JobStore,
     id: String,
     idle_at_send: Mutex<Vec<u128>>,
+    shown_at_send: Mutex<Vec<Option<ProviderWait>>>,
+    bodies: Mutex<Vec<Value>>,
+}
+
+impl Scripted {
+    fn new(jobs: &JobStore, id: &str, script: Vec<Answer>) -> Arc<Self> {
+        Arc::new(Self {
+            script: Mutex::new(script.into()),
+            jobs: jobs.clone(),
+            id: id.to_string(),
+            idle_at_send: Mutex::new(Vec::new()),
+            shown_at_send: Mutex::new(Vec::new()),
+            bodies: Mutex::new(Vec::new()),
+        })
+    }
 }
 
 #[async_trait::async_trait]
 impl FinderWire for Scripted {
-    async fn send(&self, _body: &Value, _use_caching: bool) -> Reply {
+    async fn send(&self, body: &Value, _use_caching: bool) -> Reply {
+        self.bodies.lock().expect("lock").push(body.clone());
         self.idle_at_send
             .lock()
             .expect("lock")
-            .push(self.jobs.idle_ms(&self.id, now_ms()).expect("known"));
-        let reply = self
+            .push(self.jobs.idle_ms(&self.id, now_ms()).unwrap_or(0));
+        self.shown_at_send
+            .lock()
+            .expect("lock")
+            .push(self.jobs.provider_wait(&self.id, Instant::now(), now_ms()));
+        let answer = self
             .script
             .lock()
             .expect("lock")
             .pop_front()
             .expect("the script ran out of replies");
+        let reply = match answer {
+            Answer::Reply(reply) => reply,
+            Answer::Stream(chunks) => {
+                reply_from_stream(
+                    &mut AtOnce(chunks.into()),
+                    MODEL,
+                    std::time::Instant::now(),
+                    None,
+                )
+                .await
+            }
+        };
         // Nothing happened on the job for a long while before this answer.
         self.jobs.age_activity_for_test(&self.id);
         reply
@@ -284,76 +340,276 @@ fn http(status: u16, error_type: &str, retry_after_secs: Option<u64>) -> Reply {
     })
 }
 
-/// What the job read 100 seconds into a call whose first answer is `first`: its idle time and
-/// its liveness label, and its idle time when each request was sent.
-async fn waiting_on(first: Reply) -> (u128, Option<String>, Vec<u128>) {
+/// A streamed turn the provider started, then ended with an `error` event of `error_type`.
+fn error_after_the_start(error_type: &str) -> Answer {
+    Answer::Stream(vec![
+        message_start(),
+        sse(
+            "error",
+            &json!({"type":"error","error":{"type":error_type,"message":"Overloaded"}}),
+        ),
+    ])
+}
+
+/// What the job showed while a call waited, read `at` into the call.
+struct Waited {
+    /// The job's idle time at `at`.
+    idle: u128,
+    /// The job's liveness label at `at`.
+    label: Option<String>,
+    /// The wait the job poll served at `at`.
+    shown: Option<ProviderWait>,
+    /// The job's idle time when each request went out.
+    idle_at_send: Vec<u128>,
+    /// The wait the job poll served when each request went out.
+    shown_at_send: Vec<Option<ProviderWait>>,
+}
+
+/// What the job showed `at` into a call answered by `script`, the last answer a good reply.
+async fn waiting_on(script: Vec<Answer>, at: Duration) -> Waited {
     let (jobs, id, meter) = job();
-    let wire = Arc::new(Scripted {
-        script: Mutex::new(vec![first, final_reply()].into()),
-        jobs: jobs.clone(),
-        id: id.clone(),
-        idle_at_send: Mutex::new(Vec::new()),
-    });
+    let sends = script.len();
+    let wire = Scripted::new(&jobs, &id, script);
     let agent = ApiPieceAgent::new(MODEL, "sk-test-not-a-real-key")
         .with_wire(wire.clone() as Arc<dyn FinderWire>)
         .with_meter(meter);
     let room = room();
     let limits = limits();
     let sample = async {
-        tokio::time::sleep(Duration::from_secs(100)).await;
+        tokio::time::sleep(at).await;
         (
             jobs.idle_ms(&id, now_ms()).expect("the job is known"),
             jobs.last_progress_label(&id),
+            jobs.provider_wait(&id, Instant::now(), now_ms()),
         )
     };
-    let (run, (idle, label)) = tokio::join!(agent.run(&room, "Review the code.", &limits), sample);
+    let (run, (idle, label, shown)) =
+        tokio::join!(agent.run(&room, "Review the code.", &limits), sample);
     let run = run.expect("the piece ran");
     assert!(
         run.stop.is_finished(),
         "the call got through: {:?}",
         run.stop
     );
-    let at_send = wire.idle_at_send.lock().expect("lock").clone();
-    assert_eq!(at_send.len(), 2, "one retry after the wait");
-    (idle, label, at_send)
+    let idle_at_send = wire.idle_at_send.lock().expect("lock").clone();
+    assert_eq!(idle_at_send.len(), sends, "one send per answer");
+    let shown_at_send = wire.shown_at_send.lock().expect("lock").clone();
+    Waited {
+        idle,
+        label,
+        shown,
+        idle_at_send,
+        shown_at_send,
+    }
 }
 
-/// #948: a rate limit (429) or an overload (529) with a `retry-after` past the stall window is a
-/// pause the provider asked for: 100 seconds into it the job is active and says why.
+/// #948: a rate limit (429) or an overload (529, 503) with a `retry-after` past the stall window
+/// is a pause the provider asked for. 100 seconds into it the job is active and says why, and its
+/// poll serves the wait: why, and the time left until the retry (the `retry-after` less the 100
+/// seconds gone, plus the policy's spread of up to a fifth). The retry goes out on a job no
+/// longer waiting.
 #[tokio::test(start_paused = true)]
 async fn a_long_rate_limit_or_overload_wait_is_a_pause_not_a_stall() {
-    for (status, error_type, retry_after) in [
-        (429, "rate_limit_error", 300),
-        (529, "overloaded_error", 240),
-        (503, "overloaded_error", 200),
+    for (status, error_type, retry_after, reason) in [
+        (429, "rate_limit_error", 300, ProviderWaitReason::RateLimit),
+        (529, "overloaded_error", 240, ProviderWaitReason::Overload),
+        (503, "overloaded_error", 200, ProviderWaitReason::Overload),
     ] {
-        let (idle, label, at_send) = waiting_on(http(status, error_type, Some(retry_after))).await;
+        let first = Answer::Reply(http(status, error_type, Some(retry_after)));
+        let waited = waiting_on(
+            vec![first, Answer::Reply(final_reply())],
+            Duration::from_secs(100),
+        )
+        .await;
         assert!(
-            idle < STALL_WARNING_MS,
+            waited.idle < STALL_WARNING_MS,
             "100 seconds into a {status} wait of {retry_after} s, the job had been idle for \
-             {idle} ms: the live view would warn of a stall over a wait the provider asked for"
+             {} ms: the live view would warn of a stall over a wait the provider asked for",
+            waited.idle
         );
-        assert_eq!(label.as_deref(), Some("paused: rate limited"), "{status}");
+        assert_eq!(
+            waited.label.as_deref(),
+            Some("paused: rate limited"),
+            "{status}"
+        );
+        let shown = waited.shown.unwrap_or_else(|| {
+            panic!(
+                "100 seconds into a {status} wait the job poll served no wait: the live view \
+                 cannot say the scan is waiting on the provider"
+            )
+        });
+        assert_eq!(shown.reason, reason, "{status}");
+        let left_ms = u128::from(retry_after - 100) * 1_000;
+        let most_ms = u128::from(retry_after * 6 / 5 - 100) * 1_000;
         assert!(
-            at_send[1] < STALL_WARNING_MS,
+            (left_ms..=most_ms).contains(&shown.retry_in_ms),
+            "100 seconds into a {status} wait of {retry_after} s the poll says the retry is \
+             {} ms away, not {left_ms} to {most_ms}",
+            shown.retry_in_ms
+        );
+        assert!(
+            shown.until_ms >= now_ms() + left_ms - 1_000,
+            "the retry's time is {} ms ahead: {shown:?}",
+            shown.until_ms.saturating_sub(now_ms())
+        );
+        assert!(
+            waited.idle_at_send[1] < STALL_WARNING_MS,
             "the retry after the {status} wait went out on a job idle for {} ms",
-            at_send[1]
+            waited.idle_at_send[1]
+        );
+        assert_eq!(
+            waited.shown_at_send,
+            vec![None, None],
+            "the wait shows only while it runs: gone once the retry goes out ({status})"
         );
     }
 }
 
 /// A wait for a network that is down is not one the provider asked for: the job ages through it,
-/// so a run that cannot reach the provider still reads as a stall (fail closed).
+/// so a run that cannot reach the provider still reads as a stall (fail closed), and its poll
+/// serves no wait.
 #[tokio::test(start_paused = true)]
 async fn a_wait_for_the_network_is_not_progress() {
-    let (_, label, at_send) = waiting_on(Err(AnthropicPostError::Network(
+    let down = Answer::Reply(Err(AnthropicPostError::Network(
         "connection refused".into(),
-    )))
+    )));
+    let waited = waiting_on(
+        vec![down, Answer::Reply(final_reply())],
+        Duration::from_secs(10),
+    )
     .await;
     assert!(
-        at_send[1] >= STALL_WARNING_MS,
+        waited.idle_at_send[1] >= STALL_WARNING_MS,
         "the wait for the network moved the activity clock: idle {} ms at the retry",
-        at_send[1]
+        waited.idle_at_send[1]
     );
-    assert_ne!(label.as_deref(), Some("paused: rate limited"));
+    assert_ne!(waited.label.as_deref(), Some("paused: rate limited"));
+    assert_eq!(
+        waited.shown, None,
+        "a wait for the network is not the provider's"
+    );
+}
+
+/// An overload the provider sends as an `error` event after it started streaming is still the
+/// provider asking to wait, never a broken network: four in a row through the real fold, and 100
+/// seconds in (inside the overload schedule's third or fourth wait) the job is active and its
+/// poll serves an overload wait. The reason shown is read from the failed attempt's record, which
+/// has no status for a streamed error: it is there only because the record carries
+/// `overloaded_error`.
+#[tokio::test(start_paused = true)]
+async fn an_overload_sent_mid_stream_is_a_pause_not_a_stall() {
+    let mut script: Vec<Answer> = (0..4)
+        .map(|_| error_after_the_start("overloaded_error"))
+        .collect();
+    script.push(Answer::Reply(final_reply()));
+    let waited = waiting_on(script, Duration::from_secs(100)).await;
+    assert!(
+        waited.idle < STALL_WARNING_MS,
+        "100 seconds into the waits after mid-stream overloads, the job had been idle for {} ms",
+        waited.idle
+    );
+    assert_eq!(
+        waited.shown.map(|w| w.reason),
+        Some(ProviderWaitReason::Overload),
+        "the poll serves the overload wait"
+    );
+    assert!(
+        waited
+            .idle_at_send
+            .iter()
+            .all(|idle| *idle < STALL_WARNING_MS),
+        "every retry after a mid-stream overload went out on an active job: {:?}",
+        waited.idle_at_send
+    );
+}
+
+/// One attempt answered by `reply`, as the retry loop reads it.
+async fn one_attempt(reply: Reply) -> (Failure, AttemptRecord) {
+    let (jobs, id, _) = job();
+    let wire = Scripted::new(&jobs, &id, vec![Answer::Reply(reply)]);
+    let agent =
+        ApiPieceAgent::new(MODEL, "sk-test-not-a-real-key").with_wire(wire as Arc<dyn FinderWire>);
+    match agent.attempt(&json!({"model": MODEL}), false).await {
+        Attempt::Retry {
+            failure, record, ..
+        } => (failure, record),
+        Attempt::Done(_) => panic!("the attempt failed"),
+        Attempt::Stop { record, .. } => panic!("the attempt is retried: {record:?}"),
+    }
+}
+
+fn stream_error(error_type: &str, status: u16) -> Reply {
+    Err(AnthropicPostError::StreamError {
+        error_type: error_type.to_string(),
+        status,
+        body: json!({"type":"error","error":{"type":error_type,"message":"Overloaded"}})
+            .to_string(),
+    })
+}
+
+/// A provider error mid-stream keeps its type on the attempt's record and is retried by it: an
+/// overload on the overload schedule, a rate limit as a 429, neither covered by the long network
+/// wait. A body that truly breaks is still the network.
+#[tokio::test]
+async fn a_mid_stream_provider_error_is_retried_by_its_type() {
+    let (failure, record) = one_attempt(stream_error("overloaded_error", 529)).await;
+    assert_eq!(record.error_type.as_deref(), Some("overloaded_error"));
+    assert_eq!(record.http_status, None, "a streamed error came with a 200");
+    assert_eq!(
+        (failure.reason, failure.long_wait, failure.retry_after),
+        (RetryReason::Overloaded, false, None)
+    );
+
+    let (failure, record) = one_attempt(stream_error("rate_limit_error", 429)).await;
+    assert_eq!(record.error_type.as_deref(), Some("rate_limit_error"));
+    assert_eq!(
+        (failure.reason, failure.long_wait),
+        (RetryReason::HttpStatus(429), false)
+    );
+
+    let (failure, record) = one_attempt(Err(AnthropicPostError::StreamBroken(
+        "connection reset".into(),
+    )))
+    .await;
+    assert_eq!(record.error_type, None);
+    assert_eq!(
+        (failure.reason, failure.long_wait),
+        (RetryReason::Network, true)
+    );
+}
+
+/// What the meter holds after a call answered by `script`, and the bodies sent.
+async fn spent_on(script: Vec<Answer>) -> (f64, Vec<Value>) {
+    let (jobs, id, meter) = job();
+    let wire = Scripted::new(&jobs, &id, script);
+    let agent = ApiPieceAgent::new(MODEL, "sk-test-not-a-real-key")
+        .with_wire(wire.clone() as Arc<dyn FinderWire>)
+        .with_meter(meter.clone());
+    let run = agent
+        .run(&room(), "Review the code.", &limits())
+        .await
+        .expect("the piece ran");
+    assert!(run.stop.is_finished(), "{:?}", run.stop);
+    let bodies = wire.bodies.lock().expect("lock").clone();
+    (meter.snapshot().cost_usd, bodies)
+}
+
+/// A mid-stream overload may have been billed: it counts once, at the request's cost ceiling, as
+/// a broken stream does; only how it is retried differs.
+#[tokio::test(start_paused = true)]
+async fn a_mid_stream_overload_is_counted_once_at_the_request_ceiling() {
+    let (baseline, _) = spent_on(vec![Answer::Reply(final_reply())]).await;
+    let (spent, bodies) = spent_on(vec![
+        error_after_the_start("overloaded_error"),
+        Answer::Reply(final_reply()),
+    ])
+    .await;
+    assert_eq!(bodies.len(), 2, "the overload is retried");
+    let ceiling = crate::api_agent_driver::request_ceiling_usd_for_body(MODEL, &bodies[0])
+        .expect("the finder model is priced");
+    assert!(ceiling > 0.0);
+    assert!(
+        (spent - baseline - ceiling).abs() < 1e-6,
+        "the mid-stream overload counts once at its ceiling: {spent} - {baseline} vs {ceiling}"
+    );
 }

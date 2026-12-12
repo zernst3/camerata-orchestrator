@@ -567,9 +567,19 @@ pub(crate) enum AnthropicPostError {
     /// message.
     BadReply(String),
     /// A streamed reply broke after the provider started answering (#984): the body broke or
-    /// ended before the message did, or the provider sent an `error` event mid-stream. Past the
-    /// start the call may have been billed, so it is counted like [`Self::ReplyTimeout`].
+    /// ended before the message did. Past the start the call may have been billed, so it is
+    /// counted like [`Self::ReplyTimeout`].
     StreamBroken(String),
+    /// The provider sent an `error` event after it started answering: an overload or a rate
+    /// limit mid-stream. `status` is the one a plain response of `error_type` comes with and
+    /// `body` the error as a plain response's body, so the finder waits it out by its type as it
+    /// does [`Self::Http`]. Past the start the call may have been billed, so it is counted like
+    /// [`Self::ReplyTimeout`].
+    StreamError {
+        error_type: String,
+        status: u16,
+        body: String,
+    },
 }
 
 impl AnthropicPostError {
@@ -582,6 +592,9 @@ impl AnthropicPostError {
             Self::Network(e) | Self::ReplyTimeout(e) | Self::StreamBroken(e) => {
                 anyhow::anyhow!("Anthropic API request failed: {e}")
             }
+            Self::StreamError {
+                error_type, body, ..
+            } => anyhow::anyhow!("Anthropic API stream error ({error_type}): {body}"),
             Self::Refusal(v) => crate::llm::refusal_error(&v)
                 .unwrap_or_else(|| anyhow::anyhow!("the model refused the request")),
             Self::BadReply(e) => anyhow::anyhow!("parse Anthropic response JSON: {e}"),

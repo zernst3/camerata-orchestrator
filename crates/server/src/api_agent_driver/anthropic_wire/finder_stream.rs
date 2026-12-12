@@ -13,7 +13,11 @@
 //! Fail closed: a delta this fold does not know, a tool input that is not JSON or a block out of
 //! order fails the turn as a bad reply, never a turn with part of its content missing. A stream
 //! that breaks or ends after the provider started answering may have been billed, so it is
-//! [`AnthropicPostError::StreamBroken`], which the finder counts like a reply that timed out.
+//! [`AnthropicPostError::StreamBroken`], which the finder counts like a reply that timed out. A
+//! provider `error` event is the provider's own answer: before the start it reads as the plain
+//! response of its type would ([`AnthropicPostError::Http`]), after it as
+//! [`AnthropicPostError::StreamError`], counted like a reply that timed out and waited out by its
+//! type (an overload or a rate limit), never as a network failure.
 
 use std::collections::HashMap;
 
@@ -384,9 +388,13 @@ impl MessageFold {
                     retry_after: None,
                 });
             }
-            return Err(AnthropicPostError::StreamBroken(format!(
-                "the provider sent an error mid-stream ({kind}): {body}"
-            )));
+            // Past the start: the call may have been billed, and it is still the provider's own
+            // answer, waited out by its type (an overload, a rate limit), never as a network.
+            return Err(AnthropicPostError::StreamError {
+                status: status_for_error(&kind),
+                error_type: kind,
+                body,
+            });
         }
         let Some(mut message) = self.message else {
             return Err(AnthropicPostError::Network(

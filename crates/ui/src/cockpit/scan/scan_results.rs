@@ -113,6 +113,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let scan_blocked = crate::source_ui::use_scan_block()
         .and_then(|b| camerata_ui_core::readiness::scan_block_for(&b, &report.repos));
     let scan_idle_ms = use_signal(|| Option::<u128>::None);
+    // A wait the provider asked for, as the latest poll served it (#948).
+    let scan_provider_wait = use_signal(|| Option::<ProviderWaitView>::None);
     // Captured HERE, in the component's render body, where `LoadingCount` context resolution is
     // guaranteed — never resolved from inside `poll_job`'s own body, which runs detached inside
     // this `use_future`'s async block (see the BOMBE-SILENT-MISS note on `poll_job`).
@@ -173,6 +175,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         cost_checkpoint,
                         active_audit_job,
                         scan_idle_ms,
+                        scan_provider_wait,
                         job_failed_message,
                         job_failed_rule_file,
                         loading_count,
@@ -210,6 +213,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         cost_checkpoint,
                         active_audit_job,
                         scan_idle_ms,
+                        scan_provider_wait,
                         job_failed_message,
                         job_failed_rule_file,
                         loading_count,
@@ -236,6 +240,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 cost_checkpoint,
                 active_audit_job,
                 scan_idle_ms,
+                scan_provider_wait,
                 job_failed_message,
                 job_failed_rule_file,
                 loading_count,
@@ -1612,6 +1617,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         cost_checkpoint,
                                         active_audit_job,
                                         scan_idle_ms,
+                                        scan_provider_wait,
                                         job_failed_message,
                                         job_failed_rule_file,
                                         loading_count,
@@ -1761,21 +1767,31 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         }
                     }
                 }
-                // Scan stall warning: shown when the job has been idle above the threshold.
-                // The server sends idle_ms; we show a warning if it's over 2 minutes (120s).
-                if let Some(idle) = scan_idle_ms() {
-                    if idle > 120_000 && auditing() {
-                        div { class: "run-stall-warning scan-stall-warning",
-                            div { class: "run-stall-warning-head",
-                                span { class: "run-stall-icon", "\u{26a0}" }
-                                span { class: "run-stall-title", "No progress for {format_idle(idle)} — scan may be stalled" }
-                                button {
-                                    class: "btn-stop btn-stop-stall",
-                                    onclick: move |_| {
-                                        let jid = active_audit_job().unwrap_or_default();
-                                        spawn(async move { cancel_audit_job(&jid).await; });
-                                    },
-                                    "\u{25a0} Stop scan"
+                // A wait the provider asked for (#948): the scan is waiting out a rate limit or an
+                // overload, which is not a stall; say so and when it retries, in place of the
+                // stall warning. Otherwise the stall warning: shown when the job has been idle
+                // above the threshold. The server sends idle_ms; we show a warning if it's over 2
+                // minutes (120s).
+                if auditing() {
+                    if let Some(wait) = scan_provider_wait() {
+                        div { class: "scan-provider-wait",
+                            span { class: "scan-provider-wait-icon", "\u{23f3}" }
+                            span { class: "scan-provider-wait-text", "{provider_wait_line(&wait)}" }
+                        }
+                    } else if let Some(idle) = scan_idle_ms() {
+                        if idle > 120_000 {
+                            div { class: "run-stall-warning scan-stall-warning",
+                                div { class: "run-stall-warning-head",
+                                    span { class: "run-stall-icon", "\u{26a0}" }
+                                    span { class: "run-stall-title", "No progress for {format_idle(idle)} — scan may be stalled" }
+                                    button {
+                                        class: "btn-stop btn-stop-stall",
+                                        onclick: move |_| {
+                                            let jid = active_audit_job().unwrap_or_default();
+                                            spawn(async move { cancel_audit_job(&jid).await; });
+                                        },
+                                        "\u{25a0} Stop scan"
+                                    }
                                 }
                             }
                         }

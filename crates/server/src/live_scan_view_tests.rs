@@ -283,3 +283,61 @@ fn the_scan_jobs_model_client_moves_the_jobs_activity_clock_as_a_turn_streams() 
         "another job was touched"
     );
 }
+
+/// GET the job poll for `id` through the app's router: the JSON body.
+async fn poll(state: &AppState, id: &str) -> serde_json::Value {
+    use tower::ServiceExt;
+    let resp = crate::router(state.clone())
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("/api/onboard/audit/job/{id}"))
+                .body(axum::body::Body::empty())
+                .expect("a request"),
+        )
+        .await
+        .expect("the router answers");
+    assert_eq!(resp.status(), axum::http::StatusCode::OK);
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .expect("a body");
+    serde_json::from_slice(&bytes).expect("JSON")
+}
+
+/// #948: the job poll the live view reads serves a wait the provider asked for while it runs:
+/// why, and how long until the retry goes out, counted down on the runtime's clock. Once the wait
+/// ends the poll serves none, so the live view goes back to watching for a stall.
+#[tokio::test(start_paused = true)]
+async fn the_job_poll_serves_a_provider_wait_while_it_runs() {
+    let state = AppState::new(Arc::new(camerata_worktracker::InMemoryStoryStore::new()));
+    let id = state.jobs.create("scan", None);
+    assert!(
+        poll(&state, &id).await.get("provider_wait").is_none(),
+        "no wait before one starts"
+    );
+
+    let wait = state.jobs.provider_wait_started(
+        &id,
+        tokio::time::Instant::now() + std::time::Duration::from_secs(300),
+        crate::jobs::ProviderWaitReason::RateLimit,
+    );
+    tokio::time::advance(std::time::Duration::from_secs(100)).await;
+    let body = poll(&state, &id).await;
+    let shown = &body["provider_wait"];
+    assert_eq!(shown["reason"], "rate_limit", "{body}");
+    assert_eq!(shown["retry_in_ms"], 200_000, "{body}");
+    let until = shown["until_ms"].as_u64().expect("an end time") as u128;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    assert!(
+        (now + 199_000..=now + 201_000).contains(&until),
+        "the retry's time is 200 s ahead of the poll: {body}"
+    );
+
+    drop(wait);
+    assert!(
+        poll(&state, &id).await.get("provider_wait").is_none(),
+        "the wait is gone once it ends"
+    );
+}

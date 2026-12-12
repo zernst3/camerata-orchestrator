@@ -82,6 +82,20 @@ impl UsageMeter {
         }
     }
 
+    /// A finder call starts waiting out a rate limit or an overload until `until` (#948): the job
+    /// counts it as activity ([`Self::note_paused`]) and its poll serves the wait, so the live view
+    /// says the scan is waiting on the provider and when it retries. The wait shows until the
+    /// returned guard is dropped. `None` when the meter follows no job.
+    pub fn provider_wait_started(
+        &self,
+        until: tokio::time::Instant,
+        reason: crate::jobs::ProviderWaitReason,
+    ) -> Option<crate::jobs::ProviderWaitGuard> {
+        let link = self.job_link().clone()?;
+        link.jobs.note_paused(&link.id);
+        Some(link.jobs.provider_wait_started(&link.id, until, reason))
+    }
+
     /// The watcher a model client tells while a turn streams (#984): each content event moves
     /// the activity clock of the job this meter follows ([`Self::note_activity`]).
     pub fn turn_progress(self: &std::sync::Arc<Self>) -> camerata_llm::TurnProgress {

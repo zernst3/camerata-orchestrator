@@ -299,7 +299,7 @@ async fn a_stream_that_breaks_before_the_start_is_a_network_failure() {
 }
 
 #[tokio::test]
-async fn an_overload_before_the_start_is_waited_out_as_a_529_and_one_after_it_is_a_broken_stream() {
+async fn an_overload_before_the_start_is_waited_out_as_a_529_and_one_after_it_keeps_its_type() {
     let overloaded = sse(
         "error",
         &json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}),
@@ -311,11 +311,35 @@ async fn an_overload_before_the_start_is_waited_out_as_a_529_and_one_after_it_is
         matches!(&err, AnthropicPostError::Http { status: 529, body, retry_after: None } if body.contains("overloaded_error")),
         "{err:?}"
     );
+    // Past the start it is still the provider's overload, typed, never a broken network.
     let err = fold(vec![message_start(), overloaded])
         .await
         .expect_err("overloaded mid-stream");
     assert!(
-        matches!(&err, AnthropicPostError::StreamBroken(why) if why.contains("overloaded_error")),
+        matches!(
+            &err,
+            AnthropicPostError::StreamError { error_type, status: 529, body }
+                if error_type == "overloaded_error" && body.contains("Overloaded")
+        ),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_rate_limit_after_the_start_keeps_its_type() {
+    let limited = sse(
+        "error",
+        &json!({"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}),
+    );
+    let err = fold(vec![message_start(), limited])
+        .await
+        .expect_err("rate limited mid-stream");
+    assert!(
+        matches!(
+            &err,
+            AnthropicPostError::StreamError { error_type, status: 429, .. }
+                if error_type == "rate_limit_error"
+        ),
         "{err:?}"
     );
 }
