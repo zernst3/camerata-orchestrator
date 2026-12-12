@@ -393,3 +393,41 @@ async fn a_checkout_purge_retried_after_a_run_folder_was_half_removed_removes_th
         "the retry removed the rest of the run folder"
     );
 }
+
+/// #1011: a saved-run cleanup whose folder removal fails part way leaves a folder the next project
+/// delete finds and removes: what is left keeps its record, marked as a delete marks it, and the
+/// cleanup reports the run failed instead of removed.
+#[tokio::test]
+async fn a_project_delete_after_a_cleanup_half_removed_a_run_folder_removes_the_rest() {
+    let fx = fixture();
+    let run_dir = folder_of(&put_run(&fx, RUN, Some(&fx.project_id)));
+    let runs_root = run_dir.parent().unwrap().to_path_buf();
+    fail_folder_removal_once(&run_dir);
+
+    let cleanup = crate::run_store::prune_runs_report_in(&runs_root, "k", 0, None);
+
+    assert!(
+        cleanup.failed.iter().any(|(id, _)| id == RUN) && cleanup.deleted.is_empty(),
+        "the cleanup reports the run it could not remove: {cleanup:?}"
+    );
+    assert!(
+        run_dir.exists(),
+        "the half-removed run folder is still there"
+    );
+
+    let out = delete_all(&fx.state, &fx.project_id, &delete_all_request())
+        .await
+        .unwrap_or_else(|r| panic!("the project delete ran: {r:?}"));
+    assert!(
+        !run_dir.exists(),
+        "the project delete removed what the cleanup left: {:?}",
+        out.record.items
+    );
+    assert!(!out.partial, "{:?}", out.record.items);
+    let run_path = run_dir.to_string_lossy().into_owned();
+    assert!(
+        out.record.items.iter().any(|i| i.path == run_path),
+        "its record names the run folder: {:?}",
+        out.record.items
+    );
+}

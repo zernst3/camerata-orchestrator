@@ -1879,7 +1879,7 @@ pub fn router(state: AppState) -> Router {
             "/api/inspections/:id/delete-source",
             post(delete_run_source),
         )
-        // Command line runs outside every project (#906): listed, and imported from the app.
+        // Runs outside every project (#906, #997): listed, and imported from the app.
         .route(
             "/api/inspections/outside",
             get(crate::client_source::outside_runs::list_route),
@@ -3277,11 +3277,18 @@ pub(crate) async fn start_audit_job(
                         if let Some(p) = &prior {
                             store.save_prior_manifest(p);
                         }
-                        let _ = rs::prune_runs(
+                        let pruned = rs::prune_runs(
                             &project_key,
                             rs::DEFAULT_KEEP_RUNS,
                             state.storage_roots.claude_projects_dir.as_deref(),
                         );
+                        for (run_id, why) in &pruned.failed {
+                            eprintln!(
+                                "[camerata-server] the saved-run cleanup could not remove run \
+                                 {run_id} ({why}); it is kept and the next cleanup or delete \
+                                 finishes it"
+                            );
+                        }
                         Some(store)
                     }
                     Err(e) => {

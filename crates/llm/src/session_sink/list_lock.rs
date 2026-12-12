@@ -48,6 +48,47 @@ pub enum ListPoint {
     Appending,
     /// A deletion holds the lock, has re-read the list and is about to remove it.
     Removing,
+    /// A deletion found a model call of the list still running and is about to wait for it.
+    CallsRunning,
+    /// A model call whose session is on the list has ended (its process is gone) and is about to
+    /// let go of its place among the calls in flight.
+    CallEnded,
+}
+
+/// The file that marks the model calls of the list at `list` still running: `<list>.calls`,
+/// beside it.
+pub fn calls_lock_path(list: &Path) -> PathBuf {
+    let mut name = list.file_name().unwrap_or_default().to_os_string();
+    name.push(".calls");
+    list.with_file_name(name)
+}
+
+/// One model call of a list, in flight while this value lives (#1000): a shared lock on
+/// [`calls_lock_path`], taken before the call's session is put on the list and let go only once
+/// the call's `claude` process is gone. Its session file is written for as long as the process
+/// runs, after its id is on the list; a deletion waits for every call in flight ([`DeleteLocks`])
+/// before it re-reads and removes the list, so it never removes the list a running call's file
+/// still needs. Calls do not wait for each other: many hold the shared lock at once.
+#[derive(Debug)]
+pub struct CallInFlight {
+    held: Option<(File, PathBuf)>,
+}
+
+impl CallInFlight {
+    /// A call whose sink keeps no list on disk: nothing to mark.
+    pub(super) fn none() -> Self {
+        Self { held: None }
+    }
+}
+
+impl Drop for CallInFlight {
+    fn drop(&mut self) {
+        if let Some((file, list)) = &self.held {
+            hooks::fire(list, ListPoint::CallEnded);
+            // Closing the file releases the lock too; unlocking first says so plainly.
+            let _ = file.unlock();
+        }
+    }
 }
 
 /// The lock on one session list, held while this value lives.
@@ -55,6 +96,7 @@ pub enum ListPoint {
 pub struct ListLock {
     file: File,
     path: PathBuf,
+    list: PathBuf,
 }
 
 impl ListLock {
@@ -91,6 +133,24 @@ impl ListLock {
         }
     }
 
+    /// Mark a model call of this list in flight ([`CallInFlight`]), while this lock is held. Never
+    /// waits: the calls are held exclusively only by a deletion that waited for the calls in
+    /// flight and is about to take this lock ([`DeleteLocks::take`]), and the call is then refused
+    /// (`WouldBlock`) so it never waits on a deletion that waits on it.
+    pub fn start_call(&self) -> std::io::Result<CallInFlight> {
+        let file = open_lock_file(&calls_lock_path(&self.list))?;
+        match file.try_lock_shared() {
+            Ok(()) => Ok(CallInFlight {
+                held: Some((file, self.list.clone())),
+            }),
+            Err(std::fs::TryLockError::WouldBlock) => Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "the list is being deleted right now",
+            )),
+            Err(std::fs::TryLockError::Error(e)) => Err(e),
+        }
+    }
+
     /// Remove the lock file while it is held, once the list itself is gone, so nothing of the list
     /// is left. A taker waiting on it takes the lock again on a new file. A lock file already gone
     /// (its folder was removed with the list) is fine.
@@ -99,6 +159,93 @@ impl ListLock {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
+    }
+}
+
+/// What a deletion of a list holds while it re-reads and removes it (#940, #1000): the list's lock,
+/// and the calls of the list held exclusively, so no model call of the list is in flight.
+#[derive(Debug)]
+pub struct DeleteLocks {
+    list: ListLock,
+    calls: File,
+    calls_path: PathBuf,
+    waited: bool,
+}
+
+impl DeleteLocks {
+    /// Take the list's lock for a deletion and wait for every model call of the list in flight to
+    /// end. `None` when the list's folder does not exist: there is no list to remove and nothing is
+    /// created.
+    ///
+    /// The calls are waited for WITHOUT the list's lock: a writer blocked on the list's lock could
+    /// hold the thread a running call needs to end, and the wait would never end. Once the calls are
+    /// held the list's lock is taken again; a writer holding it meanwhile finds the calls held and
+    /// refuses its call without waiting ([`ListLock::start_call`]), so neither waits on the other.
+    /// A call that starts while this waits is on the list before it starts, so the deletion's
+    /// re-read sees it.
+    pub fn take(list: &Path) -> std::io::Result<Option<Self>> {
+        let calls_path = calls_lock_path(list);
+        let mut waited = false;
+        for _ in 0..MAX_RETAKES {
+            let Some(held) = ListLock::for_delete(list)? else {
+                return Ok(None);
+            };
+            let calls = open_lock_file(&calls_path)?;
+            match calls.try_lock() {
+                Ok(()) => {
+                    return Ok(Some(Self {
+                        list: held,
+                        calls,
+                        calls_path,
+                        waited,
+                    }))
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::Error(e)) => return Err(e),
+            }
+            drop(held);
+            waited = true;
+            hooks::fire(list, ListPoint::CallsRunning);
+            calls.lock()?;
+            let Some(held) = ListLock::for_delete(list)? else {
+                return Ok(None);
+            };
+            if still_at_path(&calls, &calls_path)? {
+                return Ok(Some(Self {
+                    list: held,
+                    calls,
+                    calls_path,
+                    waited,
+                }));
+            }
+            // Another deletion removed the list (and its calls file) while this one waited: look
+            // again.
+        }
+        Err(std::io::Error::other(format!(
+            "the calls of {} kept being removed while they were waited for",
+            list.display()
+        )))
+    }
+
+    /// Whether the deletion had to wait for a model call that was running when it started.
+    pub fn waited_for_calls(&self) -> bool {
+        self.waited
+    }
+
+    /// Remove the calls file and the lock file while both are held, once the list itself is gone,
+    /// so nothing of the list is left. Files already gone (removed with the folder) are fine.
+    pub fn remove_files(&self) -> std::io::Result<()> {
+        match std::fs::remove_file(&self.calls_path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        self.list.remove_file()
+    }
+}
+
+impl Drop for DeleteLocks {
+    fn drop(&mut self) {
+        let _ = self.calls.unlock();
     }
 }
 
@@ -157,7 +304,11 @@ fn take(list: &Path, role: ListRole) -> std::io::Result<ListLock> {
             Err(std::fs::TryLockError::Error(e)) => return Err(e),
         }
         if still_at_path(&file, &path)? {
-            return Ok(ListLock { file, path });
+            return Ok(ListLock {
+                file,
+                path,
+                list: list.to_path_buf(),
+            });
         }
         // The lock file was removed (the list was deleted) while this taker waited: let go of the
         // old file and take the lock on the new one.
