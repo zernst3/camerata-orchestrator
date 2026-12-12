@@ -1433,10 +1433,11 @@ An `error` event before `message_start` is read as the status the provider answe
 `overloaded_error` as a 529), so it is waited out the same way. One after `message_start` is
 `AnthropicPostError::StreamError`, which keeps the error type and the status a plain answer of that
 type comes with: it may have been billed, so the finder counts it once at the request's cost
-ceiling as it does a broken stream, but it is the provider asking to wait, so it is retried by its
-type (an `overloaded_error` on the overload schedule, a `rate_limit_error` as a 429, never under
-the long network wait) and its attempt record carries the type, which makes the wait one the
-provider asked for (below).
+ceiling as it does a broken stream, but it is retried by its type exactly as a plain answer with
+that status is. An `overloaded_error` waits on the overload schedule and a `rate_limit_error` as a
+429, never under the long network wait; the attempt record carries the type, which makes the wait
+one the provider asked for (below). A server error (an `api_error`, read as a 500) is retried as
+its 5xx and keeps the long network wait after the schedule, as a plain 500 does.
 
 A wait the provider asked for counts as activity too, and the live view says so (#948). When the
 finder's API transport waits out a rate limit (a 429, or an error named `rate_limit_error`) or an

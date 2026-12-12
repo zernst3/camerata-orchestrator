@@ -612,12 +612,13 @@ impl ApiPieceAgent {
                     true,
                 )
             }
-            // The provider sent an error event after it started answering: an overload or a
-            // rate limit mid-stream. The call may have been billed, so it counts once at the
-            // request's cost ceiling, as a broken stream does; but it is the provider asking to
-            // wait, so it is retried by its type as the same answer with a status is (an
-            // overload on the overload schedule, a rate limit as a 429) and the job reads it as
-            // a wait, not a stall. The long network wait does not apply.
+            // The provider sent an error event after it started answering (an overload, a
+            // rate limit or a server error mid-stream). The call may have been billed, so it
+            // counts once at the request's cost ceiling, as a broken stream does; but it is
+            // retried by its type exactly as the same answer with a status is: an overload on
+            // the overload schedule and a rate limit as a 429 (the provider asking to wait, so
+            // the job reads it as a wait, not a stall), a server error as its 5xx with the long
+            // network wait after the schedule, as the `Http` arm gives a transport failure.
             Err(AnthropicPostError::StreamError {
                 error_type,
                 status,
@@ -645,7 +646,7 @@ impl ApiPieceAgent {
                     Some((status, text)),
                     reason,
                     None,
-                    false,
+                    class == FailureClass::Transport,
                 )
             }
             Err(err @ (AnthropicPostError::Network(_) | AnthropicPostError::ReplyTimeout(_))) => {

@@ -567,6 +567,16 @@ async fn a_mid_stream_provider_error_is_retried_by_its_type() {
         (RetryReason::HttpStatus(429), false)
     );
 
+    // A server error sent mid-stream keeps the long network wait the same error gets as a
+    // plain response (the `Http` arm): it is the provider's side failing, not a wait it asked for.
+    let (failure, record) = one_attempt(stream_error("api_error", 500)).await;
+    assert_eq!(record.error_type.as_deref(), Some("api_error"));
+    assert_eq!(
+        (failure.reason, failure.long_wait),
+        (RetryReason::HttpStatus(500), true),
+        "a mid-stream api_error is retried as a 500, with the long network wait"
+    );
+
     let (failure, record) = one_attempt(Err(AnthropicPostError::StreamBroken(
         "connection reset".into(),
     )))
