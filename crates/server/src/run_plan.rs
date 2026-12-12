@@ -55,6 +55,9 @@ pub struct PlanInputs {
     /// The warnings the start checks gave (a file over the read limit, for one), each printed as
     /// `warning: <text>`.
     pub start_warnings: Vec<String>,
+    /// The effort each stage asks for (#866), from the settings the run reads: the project's saved
+    /// stage efforts, or every stage's default for `camerata inspect`. The estimate prices them.
+    pub stage_efforts: camerata_api_types::limits::StageEfforts,
 }
 
 /// The files of one repo a run would leave out for one reason.
@@ -176,6 +179,7 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
         incremental,
         client_engagement,
         start_warnings,
+        stage_efforts,
     } = inputs;
     // What a real run prints to stderr at its start is part of the plan's own warnings.
     let mut flags: Vec<String> = start_warnings
@@ -321,6 +325,7 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
         exact: None,
         terse_output: controls.efficiency.terse_output,
         consensus: controls.consensus,
+        efforts: stage_efforts,
     };
     let agent = controls.finder == FinderChoice::Agent;
     let finder_model = crate::ai_audit::agent_finder::finder_model_for(&controls);
@@ -391,7 +396,9 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
             .ok();
             if agent {
                 // The real run's own plan, from the one producer the real run builds it with.
-                if let Some(plan) = crate::preflight::checkpoint_plan_for_run(&controls, &facts)? {
+                if let Some(plan) =
+                    crate::preflight::checkpoint_plan_for_run(&controls, &pf_inputs)?
+                {
                     controls.checkpoint.plan = Some(plan);
                 }
                 let paused: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));

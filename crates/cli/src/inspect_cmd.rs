@@ -1554,6 +1554,8 @@ async fn run_inspect_pipeline_as(
             exact,
             terse_output: controls.efficiency.terse_output,
             consensus: controls.consensus,
+            // `camerata inspect` has no project: every stage at its default effort, as it runs.
+            efforts: camerata_api_types::limits::StageEfforts::default(),
         };
         // The agent finder is priced by its own formula, never by the engine's scan passes, for
         // the model its finder runs.
@@ -1572,8 +1574,9 @@ async fn run_inspect_pipeline_as(
         controls.estimate_hint_usd = pf.estimate_usd;
         // The cost checkpoint's pre-flight plan, from the one producer `--plan-only` and the app's
         // scan job also call (#635). A repo that could not be read was refused above.
-        if let Some(plan) = camerata_server::preflight::checkpoint_plan_for_run(&controls, &facts)
-            .map_err(InspectError::Failed)?
+        if let Some(plan) =
+            camerata_server::preflight::checkpoint_plan_for_run(&controls, &preflight_inputs)
+                .map_err(InspectError::Failed)?
         {
             controls.checkpoint.plan = Some(plan);
         }

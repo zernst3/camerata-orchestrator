@@ -445,7 +445,8 @@ fn EffortPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Element 
             p { class: "limit-name limits-subhead", "Inspection stage effort" }
             p { class: "limit-help",
                 "Each inspection stage asks for this effort, and the most a reply may write is sized \
-                 from it. It is read when an inspection starts and never changes on its own."
+                 from it. It is read when an inspection starts and never changes on its own. \
+                 The estimate prices each stage at it."
             }
             div { class: "limits-rows", "data-control": MARK_STAGE_ROWS,
                 for stage in view.stages.iter().cloned() {

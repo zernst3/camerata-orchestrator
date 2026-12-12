@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `runtime-server-path`, beside it in the same file: the same client lists its models, which calls no model. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-runtime-server-path"
+issue = 835
+file = "web/pages/api/tag-ticket.ts"
+marker = "planted: no-entry-twin-of-runtime-server-path"
+expect = "no entry"
+twin_of = "runtime-server-path"

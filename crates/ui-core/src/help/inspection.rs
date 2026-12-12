@@ -125,6 +125,13 @@ pub fn spend_limit_topic() -> HelpTopic {
     )
 }
 
+/// How the estimate reads each stage's effort (#866), in both finders' forms of the topic.
+const EFFORT_LINE: &str = "Each stage is priced at the effort set for it under Inspection stage \
+     effort (Settings, This project, Limits), the same settings the run uses. A stage set above \
+     its default may think more on every call, so its share of the figure rises; a stage set \
+     below its default keeps its default share. When a saved limit cannot be read, the estimate \
+     is not available, as the run would not start.";
+
 /// "The cost estimate", for the finder in effect (and, for the Engine finder, the backend).
 pub fn estimate_topic(finder: ProjectFinder, backend: ProjectBackend) -> HelpTopic {
     match finder {
@@ -132,8 +139,10 @@ pub fn estimate_topic(finder: ProjectFinder, backend: ProjectBackend) -> HelpTop
             ESTIMATE_TOPIC_ID,
             "The cost estimate",
             &[
-                "The figure is for the finder stage only. Group review, fix and duplicate check \
-                 are extra and are not in it. It is an estimate, not a quote.",
+                "The figure is the finder stage, the group review and the fix stage. The rule \
+                 fit judge and the duplicate check are extra and are not in it: their work is \
+                 known only once the finder has named its findings. It is an estimate, not a \
+                 quote.",
                 "It is built from the size of each repository: its pieces and the counted lines in \
                  them (the lines the inspection reads, blank lines left out). Earlier runs show how much model work a piece of that size \
                  takes. The figure prices that work at the API prices of the Finder model you \
@@ -141,6 +150,11 @@ pub fn estimate_topic(finder: ProjectFinder, backend: ProjectBackend) -> HelpTop
                  figure rests on the runs of every model and the screen says why it is less certain: few earlier inspections used that model. \
                  A repository cut into two or more pieces also \
                  gets one joints call, which looks across the pieces.",
+                "The group review and the fix stage are priced from the same plan, the way the \
+                 Engine finder's figure prices them. A stage whose model has no list price, or a \
+                 repository whose rules are not chosen yet, is named as not in the figure, never \
+                 counted as free.",
+                EFFORT_LINE,
                 "When the sizes cannot be read, the screen says the estimate is not available \
                  instead of showing a figure it cannot stand behind.",
             ],
@@ -172,6 +186,7 @@ pub fn estimate_topic(finder: ProjectFinder, backend: ProjectBackend) -> HelpTop
                      below a whole-repository figure. Tick Full inspection to inspect everything. \
                      The deep tier, when it is on, adds about three extra whole-repository \
                      passes and dominates the figure.",
+                    EFFORT_LINE,
                 ],
             )
         }
@@ -254,10 +269,16 @@ mod tests {
         );
         assert!(run.contains("not batched"), "{run}");
         let est = estimate_topic(ProjectFinder::Agent, ProjectBackend::Cli).body;
+        // The figure is every stage the plan can price (#891); what it cannot is named.
         assert!(
-            est.contains("finder stage only") && est.contains("extra"),
+            est.contains("the finder stage, the group review and the fix stage"),
             "{est}"
         );
+        assert!(
+            est.contains("duplicate check are extra and are not in it"),
+            "{est}"
+        );
+        assert!(!est.contains("finder stage only"), "{est}");
         assert!(!est.contains("tokens") && !est.contains("passes"), "{est}");
         // The estimate prices the picked model, and says when it is less certain (#693, #715).
         assert!(
@@ -266,6 +287,20 @@ mod tests {
         );
         assert!(est.contains("less certain"), "{est}");
         assert!(!est.contains("not priced for"), "{est}");
+    }
+
+    #[test]
+    fn both_estimate_topics_say_each_stage_is_priced_at_its_effort() {
+        for finder in [ProjectFinder::Agent, ProjectFinder::Engine] {
+            let est = estimate_topic(finder, ProjectBackend::Api).body;
+            assert!(
+                est.contains(
+                    "Each stage is priced at the effort set for it under Inspection stage effort"
+                ),
+                "{est}"
+            );
+            assert!(!est.contains("does not change with"), "{est}");
+        }
     }
 
     #[test]
