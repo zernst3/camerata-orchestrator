@@ -6,6 +6,10 @@
 //!   of every re-inspection status and every hard matching case (#426).
 //! - [`deep_nesting`]: a Rust file nested deep enough to show whether a scan path leaves room on
 //!   its stack for the parsers that read client files; both 2 MiB stack tests scan it (#738).
+//! - [`resume_refusal`]: a saved cockpit run that its spend limit stopped and whose resume is
+//!   refused, because a stored reply cannot be priced (#576); the cockpit's resume refusal
+//!   click-through and its component test start from it (#892).
 
 pub mod deep_nesting;
 pub mod reinspection_fixture;
+pub mod resume_refusal;

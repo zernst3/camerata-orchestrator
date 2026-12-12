@@ -29,14 +29,18 @@
 //!
 //! The keyed sample app for this domain is `crates/checks/tests/fixtures/acme-ai-sample/`.
 //!
-//! The map is not wired into the scan yet: the wire-up story (wave 3 of the lane plan on #369)
-//! builds the map from the scan's files, runs the checks and hands their results to the package.
+//! The map is built through the registry behind the `ai-app` domain gate, by
+//! [`crate::model_calls::model_call_inventory`] (#835), with every file an extractor could not
+//! read in its `unread` list. The inspection does not build it yet: no check is registered on
+//! the map, and the run record and the package read it once the coverage statement (#725) and
+//! the package sections land.
 
 pub mod checks;
-pub mod extractors;
+// Crate-private (#835): the map is built through `model_calls::model_call_inventory`.
+pub(crate) mod extractors;
 pub mod inventory;
 pub mod patterns;
 pub mod registry;
 
 #[cfg(test)]
-mod sample_tests;
+pub(crate) mod sample_tests;

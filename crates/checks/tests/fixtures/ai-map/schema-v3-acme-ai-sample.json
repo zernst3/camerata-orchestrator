@@ -1,0 +1,2734 @@
+{
+  "schema_version": 3,
+  "identity_version": 1,
+  "call_sites": [
+    {
+      "id": "call-d9b00c766b838597",
+      "location": {
+        "file": "js-service/src/constant.ts",
+        "line": 10,
+        "column": 10,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "summarize"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "@anthropic-ai/sdk",
+      "provider": {
+        "status": "determined",
+        "value": "anthropic"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "constant",
+        "name": "SUMMARY_MODEL",
+        "value": "acme-summary-medium-1"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "not determined",
+          "reason": "the path, the directives and the imports do not show whether this file runs in the browser"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-7b8ea6ac36b9612d",
+      "location": {
+        "file": "js-service/src/digest-worker.ts",
+        "line": 9,
+        "column": 10,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "Worker(\"acme-digest\")"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-summary-medium-1"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "worker"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-f58f71dd463108aa",
+      "location": {
+        "file": "js-service/src/env-default.js",
+        "line": 7,
+        "column": 26,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "title"
+          ]
+        }
+      },
+      "language": "javascript",
+      "library": "ai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "environment default",
+        "variable": "ACME_TITLE_MODEL",
+        "default": "acme-chat-small-3"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "not determined",
+          "reason": "the path, the directives and the imports do not show whether this file runs in the browser"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-0bf59c41303f5cd8",
+      "location": {
+        "file": "js-service/src/imported-model.ts",
+        "line": 9,
+        "column": 10,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "triage"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "@google/genai",
+      "provider": {
+        "status": "determined",
+        "value": "google"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "not determined",
+        "reason": "the model id `TRIAGE_MODEL` is imported from `./settings`; imports into other files are not followed"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "not determined",
+          "reason": "the path, the directives and the imports do not show whether this file runs in the browser"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-74006f61ea0d2b16",
+      "location": {
+        "file": "js-service/src/literal.js",
+        "line": 8,
+        "column": 10,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "reply"
+          ]
+        }
+      },
+      "language": "javascript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-large-2"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "not determined",
+          "reason": "the path, the directives and the imports do not show whether this file runs in the browser"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-351105fe56be8197",
+      "location": {
+        "file": "js-service/src/thumbnail.ts",
+        "line": 13,
+        "column": 10,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "caption"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-small-3"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "not determined",
+          "reason": "the path, the directives and the imports do not show whether this file runs in the browser"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-964dfd6c4aac946f",
+      "location": {
+        "file": "js-service/src/unresolved.js",
+        "line": 8,
+        "column": 10,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "translate"
+          ]
+        }
+      },
+      "language": "javascript",
+      "library": "@mistralai/mistralai",
+      "provider": {
+        "status": "determined",
+        "value": "mistral"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "not determined",
+        "reason": "the model id is the parameter `model` of `translate`, so the caller decides it"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "not determined",
+          "reason": "the path, the directives and the imports do not show whether this file runs in the browser"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-8443c0878f2fd142",
+      "location": {
+        "file": "next-site/src/components/SiteHelper.tsx",
+        "line": 9,
+        "column": 10,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "helpText"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-small-3"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "not determined",
+          "reason": "this file's package has an app router, so a src/components/ file without \"use client\" is a server component unless a client component imports it, and the imports do not show which"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-e3f95ef2468e345d",
+      "location": {
+        "file": "py-service/app/constant.py",
+        "line": 12,
+        "column": 12,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "explain"
+          ]
+        }
+      },
+      "language": "python",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "constant",
+        "name": "EXPLAIN_MODEL",
+        "value": "acme-chat-medium-4"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "server"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-3763c3a519c94e5e",
+      "location": {
+        "file": "py-service/app/env_default.py",
+        "line": 12,
+        "column": 12,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "classify"
+          ]
+        }
+      },
+      "language": "python",
+      "library": "google.genai",
+      "provider": {
+        "status": "determined",
+        "value": "google"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "environment default",
+        "variable": "ACME_CLASSIFY_MODEL",
+        "default": "acme-flash-lite-1"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "server"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-c7aa4948b08aa399",
+      "location": {
+        "file": "py-service/app/literal.py",
+        "line": 9,
+        "column": 12,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "draft_answer"
+          ]
+        }
+      },
+      "language": "python",
+      "library": "anthropic",
+      "provider": {
+        "status": "determined",
+        "value": "anthropic"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-large-2"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "server"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-0bc33645e9fa3d3b",
+      "location": {
+        "file": "py-service/app/tasks.py",
+        "line": 11,
+        "column": 12,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "nightly_digest"
+          ]
+        }
+      },
+      "language": "python",
+      "library": "anthropic",
+      "provider": {
+        "status": "determined",
+        "value": "anthropic"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-large-2"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "worker"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-2fa6c18efa995a55",
+      "location": {
+        "file": "py-service/app/two_sdks.py",
+        "line": 12,
+        "column": 13,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "second_opinion"
+          ]
+        }
+      },
+      "language": "python",
+      "library": "mistralai",
+      "provider": {
+        "status": "determined",
+        "value": "mistral"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-small-1"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "server"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-f8084f1737d1f348",
+      "location": {
+        "file": "py-service/app/two_sdks.py",
+        "line": 16,
+        "column": 14,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "second_opinion"
+          ]
+        }
+      },
+      "language": "python",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-large-2"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "server"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-8d3eb8e7bd124aab",
+      "location": {
+        "file": "py-service/app/unresolved.py",
+        "line": 8,
+        "column": 7,
+        "scope": {
+          "kind": "module"
+        }
+      },
+      "language": "python",
+      "library": "langchain_openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "not determined",
+        "reason": "the model id `REMINDER_MODEL` is imported from `.settings`; imports into other files are not followed"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "server"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-ff1041ab1a8c28c8",
+      "location": {
+        "file": "py-service/app/webhook.py",
+        "line": 9,
+        "column": 12,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "classify_event"
+          ]
+        }
+      },
+      "language": "python",
+      "library": "anthropic",
+      "provider": {
+        "status": "determined",
+        "value": "anthropic"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-large-2"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "server"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-9fe9f14ec57dd640",
+      "location": {
+        "file": "supabase/functions/draft-reply/index.ts",
+        "line": 9,
+        "column": 23,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "Deno.serve()"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-small-3"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "edge function"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-b0aa2b83ed2bdd29",
+      "location": {
+        "file": "vite-app/src/components/AskBox.tsx",
+        "line": 9,
+        "column": 10,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "ask"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-small-3"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "browser"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-e304a5c6dd92489a",
+      "location": {
+        "file": "vite-app/src/lib/assistant.ts",
+        "line": 9,
+        "column": 10,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "suggest"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-small-3"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "browser"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-019f5b344caa576c",
+      "location": {
+        "file": "vite-ssr/src/render.ts",
+        "line": 8,
+        "column": 10,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "caption"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-small-3"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "not determined",
+          "reason": "the path, the directives and the imports do not show whether this file runs in the browser"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-0889e2cfa72cda03",
+      "location": {
+        "file": "web/app/api/assist/route.ts",
+        "line": 9,
+        "column": 17,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "POST"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "@google/generative-ai",
+      "provider": {
+        "status": "determined",
+        "value": "google"
+      },
+      "operation": {
+        "status": "not determined",
+        "reason": "the call's shape belongs to SDKs whose operations differ"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-flash-1"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "server"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-0732b6330ae14633",
+      "location": {
+        "file": "web/app/api/chat/route.ts",
+        "line": 9,
+        "column": 23,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "POST"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "gpt-4o-mini-2024-07-18"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "server"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-b2f2d1e4f8327575",
+      "location": {
+        "file": "web/pages/api/summary.ts",
+        "line": 7,
+        "column": 23,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "handler"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "@anthropic-ai/sdk",
+      "provider": {
+        "status": "determined",
+        "value": "anthropic"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "claude-haiku-acme-demo"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "server"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-3f63da6ef16e44bb",
+      "location": {
+        "file": "web/pages/api/tag-ticket.ts",
+        "line": 8,
+        "column": 22,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "handler"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-small-3"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "server"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-828bbbd049156cd7",
+      "location": {
+        "file": "web/src/components/ChatBox.tsx",
+        "line": 10,
+        "column": 23,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "askAcme"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "gpt-4o-mini-2024-07-18"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "browser"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-79f1fecb09853733",
+      "location": {
+        "file": "web/src/components/GeminiHelper.tsx",
+        "line": 10,
+        "column": 23,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "askAcmeHelper"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "@google/genai",
+      "provider": {
+        "status": "determined",
+        "value": "google"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-flash-1"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "browser"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-f381222e73e39c1f",
+      "location": {
+        "file": "web/src/components/GeminiProxyHelper.tsx",
+        "line": 9,
+        "column": 23,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "askAcmeHelper"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "@google/genai",
+      "provider": {
+        "status": "determined",
+        "value": "google"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-flash-1"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "browser"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-cdafcdf57ab6d2e3",
+      "location": {
+        "file": "web/src/lib/replyDraft.ts",
+        "line": 8,
+        "column": 10,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "draftReply"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-chat-small-3"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "not determined",
+          "reason": "the file is imported by both browser code and server code, so it may run on both sides"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    },
+    {
+      "id": "call-cac3cbed05a9d400",
+      "location": {
+        "file": "web/src/lib/threadSummary.ts",
+        "line": 8,
+        "column": 10,
+        "scope": {
+          "kind": "function",
+          "path": [
+            "summarizeThread"
+          ]
+        }
+      },
+      "language": "typescript",
+      "library": "openai",
+      "provider": {
+        "status": "determined",
+        "value": "openai"
+      },
+      "operation": {
+        "status": "determined",
+        "value": "generation"
+      },
+      "model": {
+        "status": "literal",
+        "value": "acme-summary-medium-1"
+      },
+      "prompts": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "tools": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "vector_stores": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "inputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "outputs": {
+        "items": [],
+        "completeness": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      },
+      "runs_as": {
+        "status": "not determined",
+        "reason": "not extracted by this inspection"
+      },
+      "context": {
+        "runtime": {
+          "status": "determined",
+          "value": "server"
+        },
+        "entrypoint": {
+          "items": [],
+          "completeness": {
+            "status": "not determined",
+            "reason": "not extracted by this inspection"
+          }
+        }
+      },
+      "limits": {
+        "output_cap": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "timeout": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        },
+        "step_limit": {
+          "status": "not determined",
+          "reason": "not extracted by this inspection"
+        }
+      }
+    }
+  ],
+  "vector_stores": []
+}
