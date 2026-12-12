@@ -1298,15 +1298,37 @@ fn reconcile_tool_ledger_after(
                 Some(note_repo) => repo.is_empty() || note_repo == repo,
                 None => true,
             })
-            .map(|n| (n.message.clone(), n.tool_failed));
+            .map(|n| {
+                (
+                    n.message.clone(),
+                    n.tool_failed,
+                    crate::scan_tools::is_client_tooling_skip(n),
+                )
+            });
 
-        if let Some((reason, invoked_and_failed)) = failure {
+        if let Some((reason, invoked_and_failed, withheld)) = failure {
             report.ledger.correct_rule_after_external_pass(
                 &repo,
                 rule_id.clone(),
                 false,
                 Some(row_reason(&reason)),
                 emitted,
+            );
+            // #999: the engine's own reason, never the note's words.
+            let why = if withheld {
+                camerata_api_types::not_checked::PassNotRunWhy::TurnedOffBySetting
+            } else if invoked_and_failed {
+                camerata_api_types::not_checked::PassNotRunWhy::ToolFailed
+            } else {
+                camerata_api_types::not_checked::PassNotRunWhy::ToolCouldNotRun
+            };
+            report.ledger.note_pass_not_run(
+                &repo,
+                &rule_id,
+                crate::scan_ledger::PassNotRun {
+                    pass: pass_label.clone(),
+                    why,
+                },
             );
             if invoked_and_failed {
                 // The tool was started and then crashed or wrote nothing usable: a failed part.
@@ -1370,6 +1392,14 @@ fn reconcile_tool_ledger_after(
             } else {
                 repo.clone()
             };
+            // #999: the inspection stopped first (a provisioning stop, or an outage that ended the
+            // attempt before the pass), or the tool was never started for the repo.
+            let why =
+                if stopped.is_some_and(|s| s.explains(&repo)) || report.ledger.outage().is_some() {
+                    camerata_api_types::not_checked::PassNotRunWhy::InspectionStopped
+                } else {
+                    camerata_api_types::not_checked::PassNotRunWhy::NotStarted
+                };
             let reason = match stopped.filter(|s| s.explains(&repo)) {
                 // "the inspection stopped: <tool> could not be provisioned while inspecting
                 // <repo>: <why>". The row reads "<pass> did not run: <that>", so the integrity
@@ -1387,6 +1417,14 @@ fn reconcile_tool_ledger_after(
                 false,
                 Some(row_reason(&reason)),
                 emitted,
+            );
+            report.ledger.note_pass_not_run(
+                &repo,
+                &rule_id,
+                crate::scan_ledger::PassNotRun {
+                    pass: pass_label.clone(),
+                    why,
+                },
             );
             let disclosure = crate::ai_audit::FailedPass {
                 repo: repo_for_disclosure(report, &repo),
