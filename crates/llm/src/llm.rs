@@ -1121,6 +1121,9 @@ mod room_output_tests;
 // The streamed API leg against a local mock server: SSE folding, salvage, cut-off at the cap.
 #[cfg(test)]
 mod stream_tests;
+// A billed refusal reaches the usage ledger through complete and complete_streaming.
+#[cfg(test)]
+mod refusal_ledger_tests;
 
 #[cfg(test)]
 mod part_a_tests;
