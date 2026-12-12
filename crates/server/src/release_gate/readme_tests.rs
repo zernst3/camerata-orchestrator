@@ -118,7 +118,7 @@ fn an_internal_readme_carries_the_provenance_lines_and_the_disclaimer() {
         "Release checks: ",
         "Repos inspected: ",
         "Prepared for: Example Client Ltd\n",
-        "is not a certification, warranty or guarantee",
+        "is not an assurance, warranty or guarantee",
     ] {
         assert!(readme.contains(expected), "missing {expected:?}:\n{readme}");
     }

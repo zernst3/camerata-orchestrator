@@ -496,3 +496,18 @@ async fn the_spelling_gate_reports_a_british_rule_id_and_option_id() {
         );
     }
 }
+
+/// #487: the framework disclaimer and limits note are client text with no exemption.
+#[test]
+fn the_framework_fixed_sentences_are_american_english() {
+    for text in [
+        camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER,
+        camerata_rules::FRAMEWORK_LIMITS_NOTE,
+    ] {
+        assert_eq!(british_words(text), Vec::<String>::new(), "{text:?}");
+    }
+    // The disclaimer says "organization"; the British spelling would be caught.
+    let british =
+        camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER.replace("organization", "organisation");
+    assert_eq!(british_words(&british), ["organisation"]);
+}

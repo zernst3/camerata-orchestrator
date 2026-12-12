@@ -53,7 +53,7 @@ pub(crate) struct RunControlsProps {
     pub on_full: EventHandler<bool>,
     pub spend_limit: String,
     pub on_spend_limit: EventHandler<String>,
-    /// The deep compliance tier: shown only when its feature flag is on and the run uses a model.
+    /// The deep security review tier: shown only when its feature flag is on and the run uses a model.
     pub deep_available: bool,
     pub deep: bool,
     pub on_deep: EventHandler<bool>,
@@ -161,10 +161,10 @@ pub(crate) fn InspectionRunControls(props: RunControlsProps) -> Element {
                     HelpButton { topic: help_text::spend_limit_topic() }
                 }
             }
-            // Deep compliance and security: opt-in, advisory and the most expensive tier.
+            // Deep security review: opt-in, advisory and the most expensive tier.
             if props.deep_available {
                 div { class: "audit-model-row",
-                    label { class: "audit-model-label", "Deep compliance and security (opt-in)" }
+                    label { class: "audit-model-label", "Deep security review (opt-in)" }
                     label { class: "audit-thorough-toggle",
                         input {
                             r#type: "checkbox",

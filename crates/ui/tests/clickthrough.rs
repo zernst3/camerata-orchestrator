@@ -57,6 +57,9 @@ mod saved_subfolder;
 #[path = "clickthrough/limits_settings.rs"]
 mod limits_settings;
 
+/// #487: the app names the deep tier "Deep security review", as the client package does.
+#[path = "clickthrough/deep_tier_label.rs"]
+mod deep_tier_label;
 /// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
 #[path = "clickthrough/earlier_inspection.rs"]
 mod earlier_inspection;
@@ -97,6 +100,9 @@ mod coverage_note_repos;
 #[path = "clickthrough/anchor.rs"]
 mod anchor;
 
+/// #488: framework references on each finding, read from the package the Export button saves.
+#[path = "clickthrough/framework_refs.rs"]
+mod framework_refs;
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;

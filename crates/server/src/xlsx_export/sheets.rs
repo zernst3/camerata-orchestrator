@@ -204,6 +204,10 @@ pub(super) struct Layout<'a> {
     pub tasks: Vec<super::tasks::TaskFacts>,
     /// Fix id to the position of its Task in `tasks`.
     pub task_of_fix: std::collections::BTreeMap<String, usize>,
+    /// #488: the package shows framework references (a finding it lists has one), so All
+    /// problems and Fix plan carry the Framework references column and All problems carries the
+    /// disclaimer in a row above its header.
+    pub framework_references: bool,
 }
 
 impl<'a> Layout<'a> {
@@ -292,11 +296,15 @@ impl<'a> Layout<'a> {
                 KindSheet::Findings => {}
             }
         }
+        let framework_references =
+            super::shows_framework_references(&rows.iter().collect::<Vec<_>>());
+        // The rows above All problems' header: its notes (the framework references disclaimer).
+        let problems_top = all_problems_notes(framework_references).len() as u32;
         let mut placement = HashMap::new();
         let mut first_problem_of_fix = HashMap::new();
         let mut first_problem_of_rule = HashMap::new();
         for (i, row) in problems.iter().enumerate() {
-            let at = i as u32 + 1;
+            let at = problems_top + i as u32 + 1;
             for member in &place_members[&row.facts.site_id] {
                 placement
                     .entry(member.facts.site_id.clone())
@@ -329,6 +337,7 @@ impl<'a> Layout<'a> {
             not_checked_rules,
             tasks,
             task_of_fix,
+            framework_references,
         }
     }
 }
@@ -595,6 +604,11 @@ fn problem_cols(lay: &Layout, waiting: bool) -> Vec<Col> {
     cols.extend([
         Col::plain(v::H_SOURCE, 16.0),
         Col::plain(v::H_STANDARD_CITED, 34.0),
+    ]);
+    if lay.framework_references {
+        cols.push(Col::plain(v::H_FRAMEWORK_REFERENCES, 40.0));
+    }
+    cols.extend([
         Col::plain(v::H_CODE_SEEN, 60.0),
         Col::plain(v::H_MORE_DETAIL, 60.0),
         Col::plain(v::H_FIX, 36.0),
@@ -676,6 +690,10 @@ fn problem_cells(row: &FindingRow, lay: &Layout) -> RowCells {
         )
         .put(v::H_SOURCE, Cell::text(source_label(&row.provenance)))
         .put(v::H_STANDARD_CITED, Cell::wrap(&row.citation_label))
+        .put(
+            v::H_FRAMEWORK_REFERENCES,
+            Cell::wrap(references_cell(&[row])),
+        )
         .put(v::H_CODE_SEEN, Cell::Mono(row.snippet.clone()))
         .put(v::H_MORE_DETAIL, Cell::wrap(&row.detail))
         .put(v::H_PLACES, Cell::Num(row.site_count as f64))
@@ -834,6 +852,12 @@ fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
     );
     let ids = distinct(members.iter().flat_map(|r| rule_id_list(r)));
     c.put(v::H_RULE_IDS, Cell::wrap(ids.join(", ")));
+    // #488: every framework item a rule at the place relates to, as the Rules cell lists every
+    // rule there.
+    c.put(
+        v::H_FRAMEWORK_REFERENCES,
+        Cell::wrap(references_cell(members)),
+    );
     c.put(
         v::H_AREA,
         Cell::text(distinct(members.iter().map(|r| r.category.clone())).join(", ")),
@@ -931,6 +955,48 @@ fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
     c
 }
 
+/// The framework references of `rows` for one workbook cell (#488): every reference of every row,
+/// each once, in the order every surface lists them, one label per line. Empty when none has one.
+pub(super) fn references_cell(rows: &[&FindingRow]) -> String {
+    let mut refs: Vec<crate::framework_refs::FrameworkReference> = Vec::new();
+    for r in rows
+        .iter()
+        .flat_map(|row| row.framework_references.iter().flatten())
+    {
+        if !refs.iter().any(|seen| seen.label == r.label) {
+            refs.push(r.clone());
+        }
+    }
+    if let Ok(registry) = crate::framework_refs::registry() {
+        crate::framework_refs::sort(&mut refs, registry);
+    }
+    crate::framework_refs::labels(&refs).join(crate::framework_refs::CELL_SEPARATOR)
+}
+
+/// Every row on All problems (each place's members) that belongs to the Fix `fix_id`, in the
+/// order All problems lists them.
+fn fix_rows<'a>(lay: &Layout<'a>, fix_id: &str) -> Vec<&'a FindingRow> {
+    lay.problems
+        .iter()
+        .flat_map(|rep| {
+            lay.place_members
+                .get(&rep.facts.site_id)
+                .map_or_else(|| vec![*rep], Clone::clone)
+        })
+        .filter(|r| r.facts.fix_id == fix_id)
+        .collect()
+}
+
+/// The fixed sentences above All problems' header: the framework references disclaimer of #487
+/// when the package shows references, else none.
+pub(super) fn all_problems_notes(framework_references: bool) -> Vec<String> {
+    if framework_references {
+        vec![camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER.to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
 fn problems_table(name: &str, rows: &[&FindingRow], lay: &Layout, waiting: bool) -> Table {
     let cols = problem_cols(lay, waiting);
     let mut table = Table::new(name, cols);
@@ -951,7 +1017,9 @@ fn problems_table(name: &str, rows: &[&FindingRow], lay: &Layout, waiting: bool)
 
 /// The All problems sheet.
 pub(super) fn all_problems_table(lay: &Layout) -> Table {
-    problems_table(v::ALL_PROBLEMS, &lay.problems, lay, false)
+    let mut table = problems_table(v::ALL_PROBLEMS, &lay.problems, lay, false);
+    table.notes_above = all_problems_notes(lay.framework_references);
+    table
 }
 
 /// The Needs a decision sheet: the problems a reviewer must rule on, in the order All problems
@@ -1004,6 +1072,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_PLACES, 8.0),
             Col::plain(v::H_AREAS, 18.0),
             Col::plain(v::H_RULES, 44.0),
+            Col::plain(v::H_FRAMEWORK_REFERENCES, 40.0),
             Col::plain(v::H_FOLDERS, 44.0),
             Col::plain(v::H_REVIEWED_BY, 36.0),
             Col::plain(v::H_DECISION_SO_FAR, 36.0),
@@ -1014,6 +1083,9 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::technical(v::H_TASK_ID, 20.0),
         ],
     );
+    if !lay.framework_references {
+        table.cols.retain(|c| c.header != v::H_FRAMEWORK_REFERENCES);
+    }
     table.frozen_cols = 2;
     for (i, g) in lay.plan.iter().enumerate() {
         // The Task of the Fix: a link to its row on the Tasks sheet.
@@ -1074,6 +1146,10 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
                         .collect::<Vec<_>>()
                         .join("\n"),
                 ),
+            )
+            .put(
+                v::H_FRAMEWORK_REFERENCES,
+                Cell::wrap(references_cell(&fix_rows(lay, &g.id))),
             )
             .put(v::H_FOLDERS, Cell::wrap(g.folders.join("\n")))
             .put(v::H_REVIEWED_BY, Cell::wrap(reviewed.join(", ")))

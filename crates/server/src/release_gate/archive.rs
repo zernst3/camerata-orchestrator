@@ -274,8 +274,38 @@ pub fn xlsx_cells(xlsx: &[u8]) -> Result<Vec<XlsxCell>, String> {
     Ok(cells)
 }
 
-/// A worksheet as a dense grid of cell text (`grid[row][col]`, blank cells as `""`).
+/// A worksheet as a dense grid of cell text (`grid[row][col]`, blank cells as `""`), from its
+/// header down: the fixed notes above a table's header ([`is_note_row`]) are left out, so every
+/// check reads the header as the first row whether or not the sheet carries a note. The checks
+/// that read the notes themselves use [`xlsx_sheet_grid_with_notes`].
 pub fn xlsx_sheet_grid(xlsx: &[u8], sheet_name: &str) -> Result<Vec<Vec<String>>, String> {
+    let mut grid = xlsx_sheet_grid_with_notes(xlsx, sheet_name)?;
+    let notes = grid.iter().take_while(|row| is_note_row(row)).count();
+    grid.drain(..notes);
+    Ok(grid)
+}
+
+/// The fixed sentences a table may carry in rows above its header (#488, #490): the framework
+/// references disclaimer and the limits note of #487, exactly as written. Any other text there is
+/// read as the header, so an edited note shows up as a sheet with no header.
+pub const SHEET_NOTES: [&str; 2] = [
+    camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER,
+    camerata_rules::FRAMEWORK_LIMITS_NOTE,
+];
+
+/// Whether `row` is one of [`SHEET_NOTES`] alone in its first cell.
+pub fn is_note_row(row: &[String]) -> bool {
+    row.first()
+        .is_some_and(|first| SHEET_NOTES.contains(&first.as_str()))
+        && row.iter().skip(1).all(String::is_empty)
+}
+
+/// [`xlsx_sheet_grid`] with the rows above the header kept (only the internal incomplete marking
+/// is left out).
+pub fn xlsx_sheet_grid_with_notes(
+    xlsx: &[u8],
+    sheet_name: &str,
+) -> Result<Vec<Vec<String>>, String> {
     let names = sheet_names(&part_text(xlsx, "xl/workbook.xml")?);
     if !names.iter().any(|n| n == sheet_name) {
         return Err(format!("no worksheet {sheet_name:?}; have {names:?}"));
