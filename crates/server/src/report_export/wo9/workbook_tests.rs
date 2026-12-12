@@ -206,6 +206,23 @@ fn start_here_says_what_each_sheet_is_and_how_many_rows_it_holds() {
         if info.name == v::PATTERNS_ACROSS_SERVICES {
             continue;
         }
+        // The AI inventory sheet exists only when the inspection mapped an AI layer (#465);
+        // without one, Start here does not list it either. Its count is proved in
+        // release_gate::ai_inventory_sheet_tests.
+        if info.name == v::AI_INVENTORY
+            && !xlsx_sheet_names(&xlsx)
+                .unwrap()
+                .iter()
+                .any(|n| n == v::AI_INVENTORY)
+        {
+            assert!(
+                !grid
+                    .iter()
+                    .any(|r| r.first().is_some_and(|c| c == v::AI_INVENTORY)),
+                "Start here lists an AI inventory sheet the workbook lacks"
+            );
+            continue;
+        }
         let row = grid
             .iter()
             .find(|r| r.first().is_some_and(|c| c == info.name))
