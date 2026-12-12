@@ -6,6 +6,7 @@ import OpenAI from "openai";
 const client = new OpenAI({ apiKey: "acme-demo-key" });
 
 export async function ask(question: string) {
+  await client.models.list(); // planted: no-entry-twin-of-runtime-browser-sibling-package
   return client.chat.completions.create({ // planted: runtime-browser-sibling-package
     model: "acme-chat-small-3",
     messages: [{ role: "user", content: question }],

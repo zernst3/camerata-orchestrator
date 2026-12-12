@@ -9,10 +9,12 @@ openai_client = OpenAI()
 
 
 def second_opinion(question):
+    mistral.models.list()  # planted: no-entry-twin-of-two-sdks-mistral
     first = mistral.chat.complete(  # planted: two-sdks-mistral
         model="acme-small-1",
         messages=[{"role": "user", "content": question}],
     )
+    openai_client.models.list()  # planted: no-entry-twin-of-two-sdks-openai
     second = openai_client.responses.create(  # planted: two-sdks-openai
         model="acme-chat-large-2",
         input=question,

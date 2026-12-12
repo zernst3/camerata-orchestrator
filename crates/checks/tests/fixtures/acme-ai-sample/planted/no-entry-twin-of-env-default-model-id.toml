@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `env-default-model-id`, beside it in the same file: a function of the same SDK that calls no model. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-env-default-model-id"
+issue = 835
+file = "js-service/src/env-default.js"
+marker = "planted: no-entry-twin-of-env-default-model-id"
+expect = "no entry"
+twin_of = "env-default-model-id"

@@ -329,7 +329,9 @@ fastest way to predict what changing it does.
     lands. When the domain is armed, the model call-site extractor (#458) lists each call to a model
     SDK in JavaScript, TypeScript and Python with its model id, or "not determined" with the
     reason (TECHNICAL.md, "Model call sites and model ids"); a repo the domain is not armed on
-    has no AI inventory at all. Not wired into the inspection yet.
+    has no AI inventory at all. The map is built through the AI map registry behind that gate
+    (#835), and a file the extractor could not read is listed with the reason, never dropped.
+    The inspection does not build it yet: no rule reads the map until its checks register.
   - The `ai-app` spend rules (epic #385) read the capability band of a call's model
     (`strongest`, `balanced` or `fast`) from the reviewed table `crates/rules/MODEL_BANDS.toml`
     (#469; TECHNICAL.md, "Capability bands of client models"). The table, not the rule, says
