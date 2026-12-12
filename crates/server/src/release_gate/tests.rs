@@ -121,7 +121,12 @@ pub(super) fn internal_package() -> ProductPackage {
 }
 
 fn package_with(options: &ReportOptions) -> ProductPackage {
-    let sealed = sealed_report();
+    package_of(scan_report(), options)
+}
+
+/// The package of `report`, built by the production assembly around a stand-in PDF.
+pub(super) fn package_of(report: ScanReport, options: &ReportOptions) -> ProductPackage {
+    let sealed = report.seal();
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
         None,

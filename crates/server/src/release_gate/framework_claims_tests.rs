@@ -10,7 +10,9 @@ use super::framework_claims::{
     csv_problems, owned_names, owned_names_of, pdf_problems_of, text_problems, xlsx_problems,
     ClaimContext, OWNED_KEYS,
 };
-use super::tests::{package, plant, rewrite_xlsx_part, rezip, Surface};
+use super::tests::{
+    client_options, package, package_of, plant, rewrite_xlsx_part, rezip, scan_report, Surface,
+};
 use super::text_style::PdfText;
 use super::*;
 
@@ -602,4 +604,77 @@ fn the_pdf_is_read_page_by_page() {
         ["PDF text"]
     );
     assert!(pdf_problems_of("acme.pdf", &PdfText::NotJudged, &ctx).is_empty());
+}
+
+// ── Engine-written and rule text a real package prints (#487 round 1) ─────────────────────────
+
+/// A three-repo report: `findings` in `acme/a`, each of their rules run in all three repos,
+/// clean in `acme/b` and judged not a problem in `acme/c`, so the Patterns across services row of
+/// each rule keeps a violated, a clean and a not reviewed cell.
+fn three_repo_report(findings: Vec<crate::onboard::Finding>) -> crate::onboard::ScanReport {
+    use crate::scan_ledger::RuleTier;
+    let repos = ["acme/a", "acme/b", "acme/c"];
+    let mut r = scan_report();
+    r.repos = repos.iter().map(ToString::to_string).collect();
+    let template = r.provenance.audited_refs[0].clone();
+    r.provenance.audited_refs = repos
+        .iter()
+        .map(|repo| crate::onboard::AuditedRef {
+            repo: (*repo).to_string(),
+            ..template.clone()
+        })
+        .collect();
+    let rules: Vec<String> = findings.iter().map(|f| f.rule_id.clone()).collect();
+    r.provenance.audited_rule_ids = rules.clone();
+    for rule in &rules {
+        r.ledger
+            .record_rule("acme/a", rule, RuleTier::Semantic, true, None, 5, 1);
+        r.ledger
+            .record_rule("acme/b", rule, RuleTier::Semantic, true, None, 5, 0);
+        r.ledger.note_not_a_problem_rule("acme/c", rule.clone());
+        r.ledger
+            .record_rule("acme/c", rule, RuleTier::Semantic, true, None, 5, 0);
+    }
+    r.findings = findings;
+    r.refresh_patterns_across_services();
+    r
+}
+
+fn finding_in_a(rule: &str) -> crate::onboard::Finding {
+    crate::onboard::Finding {
+        repo: "acme/a".to_string(),
+        path: "src/db.rs".to_string(),
+        line: 12,
+        rule_id: rule.to_string(),
+        severity: "high".to_string(),
+        snippet: "let x = 1;".to_string(),
+        detail: "the rule is broken here".to_string(),
+        ..crate::onboard::Finding::default()
+    }
+}
+
+/// The Patterns across services cell of a rule judged not a problem in one repo says why it is
+/// not reviewed; the package carrying it is released.
+#[test]
+fn a_patterns_row_with_a_judged_not_a_problem_cell_is_released() {
+    let report = three_repo_report(vec![finding_in_a("SEC-NO-RAW-SQL-CONCAT-1")]);
+    assert_eq!(report.patterns_across_services.rows.len(), 1);
+    let released = match release(package_of(report, &client_options())) {
+        Ok(released) => released,
+        Err(ReleaseError::Blocked(failure)) => {
+            panic!(
+                "refused: {:?}",
+                failure.report.problems().collect::<Vec<_>>()
+            )
+        }
+        Err(other) => panic!("{other}"),
+    };
+    let entries = read_zip_entries(&released.bytes).expect("zip");
+    let cells = super::archive::xlsx_cells(&entries[WORKBOOK]).expect("the workbook");
+    assert!(
+        cells.iter().any(|c| c
+            .text
+            .contains("judged the rule's wording unmet here but not a problem")),
+        "anti-vacuity: the cell's reason is on the Patterns across services sheet"
+    );
 }
