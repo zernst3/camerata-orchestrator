@@ -226,6 +226,8 @@ pub(in crate::cockpit) fn UowPrControl(
     // The PR comment composer.
     let mut pr_comment = use_signal(String::new);
     let mut commenting = use_signal(|| false);
+    // The delivery notice under Post PR comment (#814), cleared on the next click.
+    let mut comment_notice = use_signal(|| Option::<String>::None);
     // The model for the gated resolve agent (default = project strongest, editable).
     let resolve_model = use_signal(String::new);
 
@@ -455,6 +457,7 @@ pub(in crate::cockpit) fn UowPrControl(
                     placeholder: "Write a comment to post on the pull request…",
                     oninput: move |e| pr_comment.set(e.value()),
                 }
+                div { class: "delivery-control",
                 button {
                     class: "btn-run",
                     "data-control": crate::delivery_notice::CTRL_POST_PR_COMMENT,
@@ -466,6 +469,7 @@ pub(in crate::cockpit) fn UowPrControl(
                             return;
                         }
                         commenting.set(true);
+                        comment_notice.set(None);
                         spawn(async move {
                             match comment_on_uow_pr(&sid, &body).await {
                                 Delivery::Done(_url) => {
@@ -476,11 +480,9 @@ pub(in crate::cockpit) fn UowPrControl(
                                         "Comment posted to the PR.".to_string(),
                                     );
                                 }
-                                Delivery::Refused(notice) => crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Warning,
-                                    notice,
-                                ),
+                                // Refused on a client engagement: the notice under the button,
+                                // and the typed comment stays (#814).
+                                Delivery::Refused(notice) => comment_notice.set(Some(notice)),
                                 Delivery::Failed => crate::toast::push_toast(
                                     toasts,
                                     crate::toast::ToastKind::Warning,
@@ -491,6 +493,10 @@ pub(in crate::cockpit) fn UowPrControl(
                         });
                     },
                     if commenting() { "Posting…" } else { "Post PR comment" }
+                }
+                if let Some(notice) = comment_notice() {
+                    crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_POST_PR_COMMENT.to_string() }
+                }
                 }
             }
         }
