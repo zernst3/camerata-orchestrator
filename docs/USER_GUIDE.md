@@ -3359,12 +3359,13 @@ code to the client's repository from any control.
   the baseline file) or Tech debt (it files a ticket), the CI story buttons and **Emit rules
   locally** when **Push to GitHub** or **Open a PR** is ticked. Emitting locally with neither
   ticked only writes into your working copy and still works.
-- **Pull request comments:** the Ship panel's **Comment link on story**. Signing off a run still
+- **Pull request comments:** **Post PR comment** in the PR panel and the Ship panel's **Comment
+  link** (it stays enabled even though no pull request can open). Signing off a run still
   records your sign-off, but the evidence comment it would post on the pull request is skipped, and
   the unit's history carries the notice.
-- **Issue writes on the client's repository:** commenting on an issue, assigning it, setting its
-  parent and publishing a unit or a design as issues. A clarifying question you post stays in
-  Camerata and is not written back to the tracker.
+- **Issue writes on the client's repository:** commenting on an issue (**Post comment** in Intake
+  and in Investigation), assigning it, setting its parent and publishing a unit or a design as
+  issues. A clarifying question you post stays in Camerata and is not written back to the tracker.
 - **Create App** when the open project is a client engagement, or when the project list cannot be read. Otherwise Create App makes an internal project named after the new app and never adds the new repository to a project you already have.
 
 **It is decided by the repository.** Camerata sends to a repository only when one of your own
@@ -3372,7 +3373,9 @@ projects lists it and no client engagement lists it. A repository that any clien
 is closed whichever project is open, and so is a repository that no project lists, a name that is
 not written as `owner/repo` and any spelling of a client repository (a URL, a `.git` suffix, other
 capital letters). If a client engagement lists an entry Camerata cannot read, every repository is
-closed until you correct that entry.
+closed until you correct that entry. When applying the ruleset, **Open governance PR** or **Emit
+rules locally** covers several repositories and only some are closed, the notice shows under the
+control for those and the others are reported as usual.
 
 **What you see.** Every one of these controls stays visible and enabled, so it can explain itself.
 Click it and nothing is sent. A notice appears directly under the control: "Not sent. On a client
