@@ -209,6 +209,26 @@ pub(in crate::cockpit) fn undo_banner_of(
     })
 }
 
+/// `banner` with the note that says how many of the rows `entry` decided replaced a stale
+/// decision, by the store's answers in `replaced` (#1007): "Confirmed 3 findings. 2 of them
+/// replace an earlier decision."
+pub(in crate::cockpit) fn with_replaced_note(
+    mut banner: UndoBanner,
+    entry: &Option<UndoEntry>,
+    replaced: Option<ReplacedKeys>,
+) -> UndoBanner {
+    let (Some(entry), Some(replaced)) = (entry.as_ref(), replaced) else {
+        return banner;
+    };
+    let keys = replaced.0.read();
+    let decided = entry.decided_keys().count();
+    let count = entry.decided_keys().filter(|k| keys.contains(*k)).count();
+    if let Some(note) = camerata_ui_core::edits::replaces::undo_bar_note(decided, count) {
+        banner.message = format!("{} {note}", banner.message);
+    }
+    banner
+}
+
 /// The live five-second undo, as the pane renders it.
 #[derive(Clone, PartialEq)]
 pub(in crate::cockpit) struct UndoBanner {
@@ -1181,7 +1201,11 @@ pub(in crate::cockpit) fn FindingsTable(
             visible_keys().len(),
         )
     });
-    let undo_banner = undo_banner_of(&undo_entry.read(), now_ms());
+    // The bar says how many of the rows it decided replaced a stale decision, once the store has
+    // recorded them (#1007), in the group decision bar's words.
+    let replaced_keys = try_use_context::<ReplacedKeys>();
+    let undo_banner = undo_banner_of(&undo_entry.read(), now_ms())
+        .map(|b| with_replaced_note(b, &undo_entry.peek(), replaced_keys));
     // DECISION MEMORY (B.5): what the draft already decided about the focused finding's shape,
     // derived from the disposition map on every render (so a decision shows up at once and an
     // undo removes it with no bookkeeping). The chip shows it; `I` and `F` start their reason
