@@ -1350,8 +1350,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    ..."), counting down to the moment the scan tries again. The line goes as soon as the scan
    tries again. A stage that sends its calls as a batch shows the same line while it waits out a
    rate limit. A call still waiting on the provider for its first word, a wait for a network that
-   is down or a call that prints only keepalive messages is not progress, so the warning still
-   comes up. On the command line backend `claude` waits out a rate limit itself and prints only
+   is down, a wait after the provider failed with a server error (also one it sends after it
+   started answering) or a call that prints only keepalive messages is not progress, so the
+   warning still comes up. On the command line backend `claude` waits out a rate limit itself and prints only
    keepalive messages meanwhile, so a rate limit wait over two minutes there still brings the
    warning up.
 
