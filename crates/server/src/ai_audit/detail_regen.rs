@@ -2042,7 +2042,7 @@ pub(crate) async fn regenerate_full_details_in(
         pending.retain(|i| *i != idx);
     }
     if engine_text > 0 {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] detail regeneration: {engine_text} finding(s) in {repo} had no \
              explanation pass the exploit-precondition check in either attempt; each ships the \
              scan's own statement plus the accepted fix direction as its detail, flagged \

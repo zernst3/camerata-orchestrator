@@ -370,7 +370,7 @@ fn under_test_outside_temp(new: &Path, old: &Path) -> bool {
         TestGuard::Off => false,
         TestGuard::Redirect => true,
         TestGuard::Refuse => {
-            eprintln!("{}", refusal(new, old));
+            crate::print::errln!("{}", refusal(new, old));
             std::process::exit(TEST_SPAWN_REFUSAL_EXIT)
         }
     }

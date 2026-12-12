@@ -70,7 +70,7 @@ pub(crate) fn check_seed(
         ),
         SeedPolicy::WarnAndRecord => {
             if store.add_note(UNSEEDED_CALL_NOTE) {
-                eprintln!("[camerata-server] WARNING: {UNSEEDED_CALL_NOTE}");
+                crate::print::errln!("[camerata-server] WARNING: {UNSEEDED_CALL_NOTE}");
             }
             Ok(())
         }

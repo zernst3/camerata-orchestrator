@@ -378,7 +378,7 @@ impl DraftStore {
         why: &str,
         copied: std::io::Result<()>,
     ) -> String {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] {} could not be read ({why}); set aside at {}",
             path.display(),
             aside.display()

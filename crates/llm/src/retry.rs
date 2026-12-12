@@ -202,7 +202,7 @@ impl RetryControl for EngineControl<'_> {
     }
 
     fn on_wait(&self, record: &AttemptRecord, attempt: u32, delay: Duration, _waited: Duration) {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-llm] {} attempt {} failed ({}), retrying in {delay:?}",
             record.backend,
             attempt + 1,

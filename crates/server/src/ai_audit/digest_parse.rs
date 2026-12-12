@@ -114,10 +114,12 @@ pub(super) fn plan_scan_inputs<'a>(
     let budget = request_budget::digest_budget_tokens(&model, scan_max_tokens(max_rules), fixed);
     let (parts, report) = request_budget::fit_chunks(chunks, digests_override, nonce, budget);
     if report.parts_added > 0 {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] {repo} {label}: {} chunk(s) were over the model's context window \
              and were split into {} more part(s) ({} file(s) split by line ranges)",
-            report.chunks_split, report.parts_added, report.files_split_by_lines
+            report.chunks_split,
+            report.parts_added,
+            report.files_split_by_lines
         );
         if let Some(m) = meter {
             m.record_request_splits(crate::stage_telemetry::RequestSplits {
@@ -853,7 +855,7 @@ pub fn parse_ai_findings(
     if !junk_dropped.is_empty() {
         // Operator side only: the client report never mentions a row the model should not have
         // written.
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] {repo}: threw out {} junk finding(s) at scan parsing (kept, marked): {}",
             junk_dropped.len(),
             junk_dropped.join("; ")

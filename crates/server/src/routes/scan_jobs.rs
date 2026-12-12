@@ -1541,7 +1541,7 @@ pub(crate) fn scan_mode_for_run(
 ) -> crate::ai_audit::ScanMode {
     let choice = crate::ai_audit::resolve_scan_mode(requested, backend, efficiency);
     if let Some(notice) = choice.notice {
-        eprintln!("[camerata-server] {notice}");
+        crate::print::errln!("[camerata-server] {notice}");
         notes.push(notice);
     }
     choice.mode

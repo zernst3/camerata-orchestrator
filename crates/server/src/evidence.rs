@@ -434,7 +434,7 @@ impl UowEvidenceRecord {
                 // sentinel that would pass verify_hash for other failed-serialize records.
                 // Use an explicit "HASH-ERROR" marker so verify_hash returns false and the
                 // caller sees a clear signal.
-                eprintln!(
+                crate::print::errln!(
                     "[camerata-server] canonical_json_for_hashing failed for story {}: {e}; \
                      content_hash set to HASH-ERROR",
                     self.story_id

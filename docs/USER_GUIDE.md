@@ -4371,8 +4371,11 @@ inspect` cleanly, as the app's stop does: no further part is sent, every batch t
 still working on is canceled there so it stops costing money and what finished is already saved.
 Closing the terminal it runs in (SIGHUP) is the same stop as SIGTERM and exits with code 129; the
 failure report lists every batch by id, canceled or not. The run's own messages after that go
-nowhere because the terminal is gone; the stop still finishes. A run started with `nohup` keeps
-SIGHUP ignored: closing the terminal does not stop it.
+nowhere because the terminal is gone; the stop still finishes. A run started with `nohup` (or
+after a shell's `trap '' HUP`) keeps SIGHUP ignored: closing the terminal does not stop it, and a
+SIGINT or SIGTERM sent with `kill` still stops it cleanly. If the run says "hang-up handling is
+off", it could not set up SIGHUP: closing the terminal then ends it with no stop, so keep the
+terminal open or start the run under `nohup`.
 The command prints the run id and exits within 10 seconds, with code 130 after Ctrl+C or 143 after
 SIGTERM (the codes a shell gives a process those signals end); `camerata inspect --resume <ID>` runs
 what remains and gives the same result as an uninterrupted inspection. A batch the service would not

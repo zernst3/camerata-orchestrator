@@ -66,7 +66,7 @@ pub async fn ws_handler(
 
 async fn handle_socket(socket: WebSocket, cwd: Option<String>) {
     if let Err(e) = run_terminal(socket, cwd).await {
-        eprintln!("[terminal] session error: {e}");
+        crate::print::errln!("[terminal] session error: {e}");
     }
 }
 

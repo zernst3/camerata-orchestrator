@@ -298,7 +298,7 @@ impl BatchApi for WaitingBatchApi {
             {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(e)) => {
-                    eprintln!(
+                    crate::print::errln!(
                         "[camerata-server] batch {id} was accepted as the run stopped and could \
                          not be canceled ({e:#}); cancel it in the Anthropic console"
                     );

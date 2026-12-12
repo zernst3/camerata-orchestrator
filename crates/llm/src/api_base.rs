@@ -210,7 +210,7 @@ mod dead {
         );
         // Also on the test's own output: a caller that absorbs the refusal (a stage that carries
         // on without its model) still leaves the attempted call in the failing test's log.
-        eprintln!("{message}");
+        crate::print::errln!("{message}");
         let body = serde_json::json!({
             "type": "error",
             "error": { "type": "permission_error", "message": message },

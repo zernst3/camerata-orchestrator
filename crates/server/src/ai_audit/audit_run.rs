@@ -359,7 +359,7 @@ pub async fn audit_repo(
                     recommendations.extend(recs);
                 }
                 Err(e) => {
-                    eprintln!(
+                    crate::print::errln!(
                         "[camerata-server] alternative-recommendation pass failed for {repo}: {e}"
                     );
                     // W6: never a SILENT omission — the export must say this pass did not run.
@@ -398,7 +398,7 @@ pub async fn audit_repo(
         efficiency_of(meter).applies_to_routing,
     );
     if route_plan.saved_fraction() > 0.0 {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] rule-routing: {:.0}% input reduction for {repo} ({} groups, {} rules routed)",
             route_plan.saved_fraction() * 100.0,
             route_plan.groups.len(),
@@ -740,7 +740,7 @@ pub async fn audit_repo(
     // `--thorough` (three-pass consensus) is removed; the flag is ignored for one release with a
     // notice, and stage 2's recorded disagreement is the second opinion.
     if let Some(notice) = thorough_notice(thorough) {
-        eprintln!("[camerata-server] {notice}");
+        crate::print::errln!("[camerata-server] {notice}");
     }
     // Whether stage 1 ran, so the ledger names its model only when a model was asked.
     let mut calibration_ran = false;

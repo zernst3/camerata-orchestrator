@@ -191,7 +191,7 @@ async fn stream_attempt(
     match end {
         StreamEnd::Finished => StreamAttempt::Done(acc.message(None)),
         failed if acc.has_text() => {
-            eprintln!(
+            crate::print::errln!(
                 "[camerata-llm] the stream ended before the reply was finished ({failed:?}); \
                  keeping the text that arrived as a reply cut off at the limit"
             );
@@ -607,7 +607,7 @@ pub async fn exact_input_token_count(llm: &Llm, req: &LlmRequest, model: &str) -
     match llm.count_tokens(req, model).await {
         Ok(n) => Some(n),
         Err(e) => {
-            eprintln!(
+            crate::print::errln!(
                 "[camerata-llm] exact count_tokens estimate unavailable, falling back to the \
                  heuristic estimate: {e}"
             );

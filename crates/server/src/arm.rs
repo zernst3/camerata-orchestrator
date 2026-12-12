@@ -397,14 +397,16 @@ pub async fn post_pr_comment(
         return Err(e);
     }
     if token.trim().is_empty() {
-        eprintln!("[evidence] no GitHub token — PR comment skipped for {owner}/{repo}#{pr_number}");
+        crate::print::errln!(
+            "[evidence] no GitHub token — PR comment skipped for {owner}/{repo}#{pr_number}"
+        );
         return Ok(None);
     }
 
     let transport = match ReqwestTransport::new(format!("Bearer {token}")) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("[evidence] could not build transport for PR comment: {e}");
+            crate::print::errln!("[evidence] could not build transport for PR comment: {e}");
             return Ok(None);
         }
     };
@@ -418,7 +420,9 @@ pub async fn post_pr_comment(
     let resp = match transport.post(&url, &payload.to_string()).await {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("[evidence] PR comment POST failed for {owner}/{repo}#{pr_number}: {e}");
+            crate::print::errln!(
+                "[evidence] PR comment POST failed for {owner}/{repo}#{pr_number}: {e}"
+            );
             return Ok(None);
         }
     };
@@ -428,12 +432,13 @@ pub async fn post_pr_comment(
             .ok()
             .and_then(|v| v["html_url"].as_str().map(String::from))
             .unwrap_or_else(|| format!("https://github.com/{owner}/{repo}/pull/{pr_number}"));
-        eprintln!("[evidence] PR comment posted: {comment_url}");
+        crate::print::errln!("[evidence] PR comment posted: {comment_url}");
         Ok(Some(comment_url))
     } else {
-        eprintln!(
+        crate::print::errln!(
             "[evidence] PR comment HTTP {} for {owner}/{repo}#{pr_number}: {}",
-            resp.status, resp.body
+            resp.status,
+            resp.body
         );
         // Degrade gracefully — a PR comment failure must never block sign-off.
         Ok(None)

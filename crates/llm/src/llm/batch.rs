@@ -218,7 +218,7 @@ impl Llm {
         })?;
         if items.len() > 100_000 {
             // Log but don't hard-fail: the API may raise a 4xx which we'll surface anyway.
-            eprintln!(
+            crate::print::errln!(
                 "[camerata-llm] batch has {} items, which exceeds the 100k cap — \
                  the API will reject it; split into sub-batches before calling submit_batch",
                 items.len()
@@ -398,14 +398,16 @@ pub fn parse_batch_results_jsonl(
             // Malformed lines are rare (Anthropic's JSONL is well-formed); log at debug
             // level via eprintln only in debug builds to avoid noise in prod.
             #[cfg(debug_assertions)]
-            eprintln!("[camerata-llm] skipping malformed batch result line: {line}");
+            crate::print::errln!("[camerata-llm] skipping malformed batch result line: {line}");
             continue;
         };
         let custom_id = match v["custom_id"].as_str() {
             Some(s) => s.to_string(),
             None => {
                 #[cfg(debug_assertions)]
-                eprintln!("[camerata-llm] batch result line missing custom_id, skipping");
+                crate::print::errln!(
+                    "[camerata-llm] batch result line missing custom_id, skipping"
+                );
                 continue;
             }
         };

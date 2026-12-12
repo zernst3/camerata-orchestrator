@@ -187,7 +187,7 @@ impl PromptWriter {
             // The child closed its input before the whole prompt was written, so it cannot have
             // answered the whole prompt: the same failure as a writer stuck past the grace.
             Ok(Ok(Err(e))) if e.kind() == std::io::ErrorKind::BrokenPipe => {
-                eprintln!(
+                crate::print::errln!(
                     "[camerata] the claude CLI closed its input before the whole prompt was written: {e}"
                 );
                 Err(std::io::Error::new(

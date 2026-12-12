@@ -257,7 +257,7 @@ impl RetryControl for WaitControl<'_> {
     }
 
     fn on_wait(&self, _record: &AttemptRecord, _attempt: u32, delay: Duration, waited: Duration) {
-        eprintln!(
+        crate::print::errln!(
             "[camerata] the model provider could not be reached; waiting {} for the network \
              before sending the request again ({} of about {} minutes waited so far)",
             spoken_wait(delay),
