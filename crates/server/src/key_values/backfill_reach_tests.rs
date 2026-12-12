@@ -1,17 +1,18 @@
-//! How far the key-value check's walk reaches against the saved inspection's (#1005 review round
-//! 3): a saved inspection whose secret search did not run (an AI-only inspection, or one saved
-//! before the search kept counts) has no class counts to compare, so a build output, vendored or
-//! lock file the walk leaves out now refuses the check; and the comparison passes for a saved
-//! inspection with a real run's counts. Every value is made up at runtime by
+//! How far the key-value check's walk reaches against the saved inspection's (#1005 review rounds
+//! 3 and 4): a saved inspection whose secret search did not run (an AI-only inspection, or one
+//! saved before the search kept counts) has no class counts to compare, so a build output,
+//! vendored or lock file the walk leaves out now refuses the check; the comparison passes for a
+//! saved inspection with a real run's counts; and a file in which the inspection found a key
+//! that the check no longer reaches refuses, even when the counts agree (a swapped pattern). Every value is made up at runtime by
 //! `camerata_secrets::fixtures`; a failing assertion never prints text that may hold one.
 
 use axum::http::StatusCode;
 use camerata_secrets::fixtures::wallet_hex_key;
 
 use super::guard_tests::{
-    a_source_map_with_a_key, assert_whole_refusal_and_nothing_written, exclude, resave,
+    a_source_map_with_a_key, assert_whole_refusal_and_nothing_written, exclude, resave, PUT_BACK,
 };
-use super::tests::{a_model_free_run, origins, state_of, Saved};
+use super::tests::{a_model_free_run, a_model_free_run_excluding, origins, state_of, Saved};
 
 /// The refusal for `n` files of these classes left out now, when the inspection kept no count of
 /// them. Its wording goes to the product owner (round 3 review).
@@ -161,4 +162,90 @@ async fn a_saved_run_with_real_counts_refuses_once_dist_is_left_out() {
          folder) than the inspection searched (1 then, 0 now);",
     )
     .await;
+}
+
+// ── Round 4: a file in which the inspection found a key, left out now ─────────────────────────
+
+/// Two source maps in one commit, each holding its own key.
+fn two_source_maps() -> Vec<(&'static str, String)> {
+    let map = |key: String| {
+        format!(
+            "{{\"version\":3,\"sources\":[\"signer.ts\"],\"sourcesContent\":[\"const signer = \\\"{key}\\\";\"]}}\n"
+        )
+    };
+    vec![
+        (
+            "package.json",
+            "{\"name\":\"acme-chain-donations\"}\n".to_string(),
+        ),
+        ("dist/a.js.map", map(wallet_hex_key(81))),
+        ("dist/b.js.map", map(wallet_hex_key(82))),
+    ]
+}
+
+const A_MAP: &str = "chain-donations/dist/a.js.map";
+const B_MAP: &str = "chain-donations/dist/b.js.map";
+
+/// The inspection ran with `dist/a.js.map` on the exclusion list: its search met one generated
+/// file, `dist/b.js.map`, and found its key. The saved inspection keeps that run's input facts
+/// and rows, and the list is as it was.
+async fn saved_with_a_left_out_then() -> Saved {
+    let _clear = camerata_test_env::EnvGuard::remove("CAMERATA_SCAN_EXCLUDE_DIRS");
+    let saved = Saved::new(&two_source_maps());
+    let run = a_model_free_run_excluding(&saved, &[A_MAP]).await;
+    let input = run.ledger.input().clone();
+    assert_eq!(
+        input.skipped_totals.secret_only.generated.files, 1,
+        "the run met one generated file"
+    );
+    let found: Vec<&str> = run
+        .findings
+        .iter()
+        .filter(|f| f.captures.contains_key("secret-kind"))
+        .map(|f| f.path.as_str())
+        .collect();
+    assert_eq!(found, vec!["dist/b.js.map"], "the run found b's key only");
+    let findings = run.findings.clone();
+    resave(&saved, |report| {
+        report.ledger.record_input(input);
+        report.findings = findings;
+    });
+    exclude(&saved, &[A_MAP]);
+    saved
+}
+
+/// The pattern is swapped to the other map: one generated file then and one now, so the counts
+/// agree, but the check no longer reaches the file in which the inspection found a key.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_swapped_exclusion_that_leaves_out_a_file_with_a_found_key_refuses() {
+    let saved = saved_with_a_left_out_then().await;
+    let _clear = camerata_test_env::EnvGuard::remove("CAMERATA_SCAN_EXCLUDE_DIRS");
+    exclude(&saved, &[B_MAP]);
+    assert_whole_refusal_and_nothing_written(
+        &saved,
+        &format!(
+            "The key-value check could not run: it now leaves out 1 file in which the \
+             inspection found a key; {PUT_BACK}"
+        ),
+    )
+    .await;
+}
+
+/// The guard twin: the list is as it was for the inspection, so the check reaches b and records
+/// its value.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_unchanged_list_with_a_found_key_passes_and_records_it() {
+    let saved = saved_with_a_left_out_then().await;
+    let _clear = camerata_test_env::EnvGuard::remove("CAMERATA_SCAN_EXCLUDE_DIRS");
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    assert!(
+        origins(&saved.record())
+            .iter()
+            .any(|o| o.ends_with("dist/b.js.map, line 1")),
+        "b's value was not recorded: {:?}",
+        origins(&saved.record())
+    );
 }

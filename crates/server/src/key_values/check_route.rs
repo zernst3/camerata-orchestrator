@@ -157,6 +157,7 @@ pub(crate) async fn check_key_values(
         .iter()
         .map(|saved| BackfillSource {
             excluded_then: SavedExclusions::of(report.ledger.input(), &saved.repo),
+            key_files_then: backfill::key_files_of(&report, &saved.repo),
             dir: crate::workspace::resolve_repo_dir(
                 state.settings.repo_path(&saved.repo).as_deref(),
                 workspace_root.as_deref(),

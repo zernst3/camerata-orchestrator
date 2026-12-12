@@ -48,13 +48,43 @@ pub struct BackfillCommit {
 }
 
 /// One repository of the saved inspection: what the inspection saved about it, the files it left
-/// out by the project's exclusion list, and the folder it resolves to on this machine (`None`
-/// when none is set).
+/// out by the project's exclusion list, the files in which it found a key, and the folder it
+/// resolves to on this machine (`None` when none is set).
 #[derive(Debug, Clone)]
 pub struct BackfillSource {
     pub saved: AuditedRef,
     pub excluded_then: SavedExclusions,
+    /// [`key_files_of`] the saved report, for this repository.
+    pub key_files_then: BTreeSet<String>,
     pub dir: Option<PathBuf>,
+}
+
+/// The rule the secret search reports key material under: the only rows a key value comes from.
+const KEY_RULE: &str = "SEC-NO-HARDCODED-SECRETS-1";
+
+/// The files of `repo` in which the saved inspection found a key: every saved row (kept or
+/// discarded) of the rule the search reports key material under, or that names a kind of key
+/// material (`secret-kind`), and each site merged into such a row under that rule. Values come
+/// only from these files, so the check must reach each of them: a list that leaves out one of
+/// them (a pattern swapped for another of the same class, which the counts cannot see) would
+/// write a record without its value. Repo-relative paths.
+pub fn key_files_of(report: &crate::onboard::ScanReport, repo: &str) -> BTreeSet<String> {
+    let repo = repo.trim();
+    let mut paths = BTreeSet::new();
+    for row in report.findings.iter().chain(&report.discarded) {
+        if row.rule_id != KEY_RULE && !row.captures.contains_key("secret-kind") {
+            continue;
+        }
+        if row.repo.trim() == repo && !row.path.is_empty() {
+            paths.insert(row.path.clone());
+        }
+        for site in &row.also_locations {
+            if site.rule_id == row.rule_id && site.repo.trim() == repo && !site.path.is_empty() {
+                paths.insert(site.path.clone());
+            }
+        }
+    }
+    paths
 }
 
 /// The files of one repository the saved inspection left out by the project's exclusion list,
@@ -138,7 +168,11 @@ impl SavedExclusions {
 /// inspection, and the files of each class the secret search opens without the inspection reading
 /// them (build output, vendored code, lockfiles). The walk drops a file the exclusion list or
 /// `CAMERATA_SCAN_EXCLUDE_DIRS` leaves out without naming it unless the inspection would have
-/// read it, so a file of these classes left out now is seen only as a count that fell.
+/// read it, so a file of these classes left out now shows as a count that fell, as a count of
+/// files left out (`left_out`, compared when the saved search did not run), or, when the
+/// inspection found a key in it, as a file the check did not reach (`key_files_missed`). A count
+/// alone cannot see one file swapped for another of the same class; the key files can, for every
+/// file in which the inspection found a key.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WalkReach {
     pub files_read: usize,
@@ -148,6 +182,10 @@ pub struct WalkReach {
     /// `CAMERATA_SCAN_EXCLUDE_DIRS` (`ExtractedRepo::secret_only_left_out`). The check's walk
     /// only: compared when the saved inspection kept no class counts.
     pub left_out: usize,
+    /// Files in which the saved inspection found a key ([`key_files_of`]) that the check did
+    /// not open and record, for any reason: the exclusion list, `CAMERATA_SCAN_EXCLUDE_DIRS`,
+    /// a size ceiling or byte budget, a file no longer there. The check's walk only.
+    pub key_files_missed: usize,
 }
 
 /// What to do when the check reaches fewer files than the inspection did.
@@ -163,6 +201,7 @@ impl WalkReach {
             files_read: input.files_scanned,
             secret_only: input.skipped_totals.secret_only,
             left_out: 0,
+            key_files_missed: 0,
         }
     }
 
@@ -182,6 +221,7 @@ impl WalkReach {
             files_read: extracted.files.len(),
             secret_only,
             left_out: extracted.secret_only_left_out,
+            key_files_missed: 0,
         }
     }
 
@@ -189,6 +229,7 @@ impl WalkReach {
         self.files_read += other.files_read;
         self.secret_only.add(other.secret_only);
         self.left_out += other.left_out;
+        self.key_files_missed += other.key_files_missed;
     }
 
     /// The refusal when the check's walk (`self`, every repository) reaches fewer files than the
@@ -202,6 +243,16 @@ impl WalkReach {
     /// classes the walk leaves out now refuses, in the shape of the product owner's cut-list
     /// sentence: the check cannot tell a changed list from an unchanged one.
     fn refusal(&self, then: &WalkReach) -> Option<BackfillRefusal> {
+        if self.key_files_missed > 0 {
+            let files = if self.key_files_missed == 1 {
+                "1 file".to_string()
+            } else {
+                format!("{} files", self.key_files_missed)
+            };
+            return Some(BackfillRefusal::whole(format!(
+                "it now leaves out {files} in which the inspection found a key; {PUT_BACK}"
+            )));
+        }
         if self.files_read < then.files_read {
             return Some(BackfillRefusal::whole(format!(
                 "it now reads fewer files than the inspection read ({} then, {} now); {PUT_BACK}",
@@ -321,11 +372,12 @@ impl std::error::Error for BackfillRefusal {}
 /// Make the key-value record of a saved inspection from `sources`, its repositories in the order
 /// the inspection read them (the byte budgets are spent across repositories in that order, as a
 /// run spends them). `scope` is the project's exclusion list: a file on it is never read, so the
-/// check refuses when it leaves out a file the inspection read (each source's `excluded_then`).
-/// `reached_then` is how far the inspection's walk reached ([`WalkReach::saved`]): the check
-/// refuses when its own walk, over every repository, reaches fewer files, since the walk leaves
-/// out build output, vendored code and lockfiles without naming them. `at` is the time the record
-/// says it was made.
+/// check refuses when it leaves out a file the inspection read (each source's `excluded_then`),
+/// or does not reach a file in which the inspection found a key (each source's
+/// `key_files_then`). `reached_then` is how far the inspection's walk reached
+/// ([`WalkReach::saved`]): the check refuses when its own walk, over every repository, reaches
+/// fewer files, since the walk leaves out build output, vendored code and lockfiles without
+/// naming them. `at` is the time the record says it was made.
 ///
 /// No model is called and no model client is built: this reads files and git data only.
 pub async fn check_saved_inspection(
@@ -340,22 +392,17 @@ pub async fn check_saved_inspection(
         ));
     }
     // Every repository is the code the inspection read, or nothing is read at all.
-    let mut checked: Vec<(String, PathBuf, String, SavedExclusions)> = Vec::new();
+    let mut checked: Vec<(String, PathBuf, String, &BackfillSource)> = Vec::new();
     for source in &sources {
         let (dir, sha) = verify(source).await?;
-        checked.push((
-            source.saved.repo.trim().to_string(),
-            dir,
-            sha,
-            source.excluded_then.clone(),
-        ));
+        checked.push((source.saved.repo.trim().to_string(), dir, sha, source));
     }
     let mut run = RunKeyValues::start();
     // The two byte budgets of the run's secret search, spent across repositories in order.
     let mut used = (0u64, 0u64);
     let mut reached = WalkReach::default();
-    for (repo, dir, sha, excluded_then) in &checked {
-        reached.add(read_repo(&mut run, repo, dir.clone(), scope, excluded_then, &mut used).await?);
+    for (repo, dir, sha, source) in &checked {
+        reached.add(read_repo(&mut run, repo, dir.clone(), scope, source, &mut used).await?);
         // A checkout that moved while it was read: what was read may be neither commit.
         let (now, _) = crate::onboard::capture_audited_ref(repo, dir).await;
         if now.sha.as_deref() != Some(sha.as_str()) || now.dirty {
@@ -476,17 +523,18 @@ fn state_name(record: &KeyValueRecord) -> &'static str {
 /// the same reader, ceilings and budgets as the run's secret search
 /// ([`super::record_unread_files`]). Refuses, reading nothing into the record, when the
 /// exclusion list now leaves out a file the inspection read (`excluded_then`). Returns how far
-/// the walk reached, for the comparison with the inspection's.
+/// the walk reached, for the comparison with the inspection's, with the files in which the
+/// inspection found a key (`key_files_then`) that were not recorded counted.
 async fn read_repo(
     run: &mut RunKeyValues,
     repo: &str,
     dir: PathBuf,
     scope: &ScanScope,
-    excluded_then: &SavedExclusions,
+    source: &BackfillSource,
     used: &mut (u64, u64),
 ) -> Result<WalkReach, BackfillRefusal> {
     let repo_scope = scope.for_repo(repo);
-    let excluded_then = excluded_then.clone();
+    let excluded_then = source.excluded_then.clone();
     let part = run.part();
     let (repo_name, mut spent) = (repo.to_string(), *used);
     let joined = tokio::task::spawn_blocking(move || {
@@ -505,6 +553,7 @@ async fn read_repo(
             return Err(refusal);
         }
         let mut part = part;
+        let mut searched = Vec::new();
         if let Some(p) = part.as_mut() {
             let candidates: Vec<String> = extracted
                 .secret_searchable
@@ -512,7 +561,7 @@ async fn read_repo(
                 .chain(&extracted.generated)
                 .cloned()
                 .collect();
-            super::record_unread_files(
+            searched = super::record_unread_files(
                 p,
                 &dir,
                 &repo_name,
@@ -522,10 +571,10 @@ async fn read_repo(
                 &mut spent,
             );
         }
-        Ok((extracted, part, spent))
+        Ok((extracted, part, spent, searched))
     })
     .await;
-    let (extracted, part, spent) = match joined {
+    let (extracted, part, spent, searched) = match joined {
         Ok(Ok(read)) => read,
         Ok(Err(refusal)) => return Err(refusal),
         Err(_) => {
@@ -540,7 +589,22 @@ async fn read_repo(
     run.record_files(repo, &extracted.long_line_contents);
     run.merge(part);
     *used = spent;
-    Ok(WalkReach::of_walk(&extracted))
+    // Every file whose text was recorded: read, reference, long-line, and searched unread.
+    let reached: BTreeSet<&str> = extracted
+        .files
+        .iter()
+        .chain(&extracted.reference_files)
+        .chain(&extracted.long_line_contents)
+        .map(|(path, _)| path.as_str())
+        .chain(searched.iter().map(String::as_str))
+        .collect();
+    let mut reach = WalkReach::of_walk(&extracted);
+    reach.key_files_missed = source
+        .key_files_then
+        .iter()
+        .filter(|path| !reached.contains(path.as_str()))
+        .count();
+    Ok(reach)
 }
 
 #[cfg(test)]

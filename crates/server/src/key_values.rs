@@ -216,11 +216,13 @@ impl RunKeyValues {
 }
 
 /// Record every key value in the files the inspection does not read, when the deterministic pass
-/// is off (an AI-only run): the over-limit and generated files, then the build output, vendored
+/// is off (an AI-only run) and for the key-value check of a saved inspection (#1005): the
+/// over-limit and generated files, then the build output, vendored
 /// code and lockfiles, by the same reader, ceilings and budgets as the secret search the
 /// deterministic pass runs over them. A model's file tools can open these files, so their values
 /// must be known even when no secret row is made. Nothing else is recorded: no row, no count, no
-/// Coverage line. Blocking IO: call from `spawn_blocking`.
+/// Coverage line. Returns the paths whose text was searched (the key-value check asks which
+/// files it reached; a run ignores them). Blocking IO: call from `spawn_blocking`.
 pub(crate) fn record_unread_files(
     part: &mut KeyValueSet,
     root: &std::path::Path,
@@ -229,7 +231,8 @@ pub(crate) fn record_unread_files(
     sizes: &std::collections::HashMap<String, u64>,
     secret_only: &[crate::onboard::secret_only::SecretOnlyFile],
     used: &mut (u64, u64),
-) {
+) -> Vec<String> {
+    let mut searched = Vec::new();
     let (to_search, _over_budget) = crate::onboard::files::plan_secret_search(
         over_limit,
         sizes,
@@ -241,9 +244,10 @@ pub(crate) fn record_unread_files(
             crate::onboard::files::read_for_secret_search(root, rel)
         {
             part.record_file(rel, &text, &format!("{repo}: {rel}"));
+            searched.push(rel.clone());
         }
     }
-    let _ = crate::onboard::secret_only::search_recording(
+    let found = crate::onboard::secret_only::search_recording(
         root,
         repo,
         secret_only,
@@ -252,6 +256,8 @@ pub(crate) fn record_unread_files(
         crate::onboard::secret_only::MAX_SECRET_ONLY_TOTAL_BYTES,
         Some(part),
     );
+    searched.extend(found.searched);
+    searched
 }
 
 #[cfg(test)]

@@ -268,6 +268,19 @@ async fn the_check_writes_the_record_and_the_export_then_passes() {
 /// A fresh run of the checkout with the deterministic pass on and no model: AI review off, no
 /// key in the credential store.
 pub(super) async fn a_model_free_run(saved: &Saved) -> crate::onboard::ScanReport {
+    a_model_free_run_excluding(saved, &[]).await
+}
+
+/// [`a_model_free_run`] with `patterns` on the run's exclusion list.
+pub(super) async fn a_model_free_run_excluding(
+    saved: &Saved,
+    patterns: &[&str],
+) -> crate::onboard::ScanReport {
+    let patterns: Vec<String> = patterns.iter().map(|p| (*p).to_string()).collect();
+    let controls = crate::cost_cap::RunControls {
+        scope: crate::onboard::scope::ScanScope::from_patterns(&patterns).expect("the list"),
+        ..Default::default()
+    };
     let sources = vec![(REPO.to_string(), saved.checkout.clone())];
     let (run, _) = crate::onboard::audit_repos_controlled(
         &crate::credentials::MemoryCredentialStore::new(),
@@ -289,7 +302,7 @@ pub(super) async fn a_model_free_run(saved: &Saved) -> crate::onboard::ScanRepor
         crate::llm::BackendResolution::Api,
         None,
         &HashMap::new(),
-        crate::cost_cap::RunControls::default(),
+        controls,
     )
     .await;
     run

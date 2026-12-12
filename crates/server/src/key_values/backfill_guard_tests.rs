@@ -439,7 +439,8 @@ pub(super) async fn assert_whole_refusal_and_nothing_written(saved: &Saved, prob
 }
 
 /// What to do when the check reaches fewer files than the inspection did.
-const PUT_BACK: &str = "take the patterns added since the inspection off the project's exclusion \
+pub(super) const PUT_BACK: &str =
+    "take the patterns added since the inspection off the project's exclusion \
                         list, or put CAMERATA_SCAN_EXCLUDE_DIRS back as it was if it changed, and \
                         try again";
 
