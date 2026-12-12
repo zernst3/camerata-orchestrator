@@ -1511,16 +1511,17 @@ fn shipped_template_draft_banner_says_reviewer_not_auditor() {
     assert!(!template.contains("reviewed by the auditor"));
 }
 
-/// A signature block exists (promise 1: "one person reads every finding and signs the
-/// report") and it renders the real, resolved preparer name.
+/// A closing block exists (promise 1: "one person reads every finding and reviews the
+/// report") and it renders the real, resolved preparer name. #1107: "reviewed", not "signed off".
 #[test]
-fn shipped_template_has_a_signature_block_naming_the_preparer() {
+fn shipped_template_has_a_closing_block_naming_the_preparer() {
     let template = include_str!("../../../templates/audit_report.typ");
-    assert!(template.contains("Prepared and signed off by"));
+    assert!(template.contains("Prepared and reviewed by"));
     assert!(template.contains("d.cover.prepared_by"));
 }
 
-/// W5: the sign-off block used to render "Prepared and signed off by: NAME / DATE"
+/// W5: the closing block used to render "Prepared and signed off by: NAME / DATE" (#1107 made it
+/// "Prepared and reviewed by")
 /// unconditionally — including on a raw (nobody-has-looked-at-this-yet) export, directly
 /// contradicting the per-page DRAFT banner above it. It must now be gated on the exact same
 /// `is_draft` signal the draft banner reads (not a second, independently-derived flag), so
@@ -1529,11 +1530,11 @@ fn shipped_template_has_a_signature_block_naming_the_preparer() {
 fn shipped_template_signoff_is_gated_on_the_same_is_draft_signal_as_the_draft_banner() {
     let template = include_str!("../../../templates/audit_report.typ");
     let signoff_pos = template
-        .find("Prepared and signed off by")
-        .expect("signature block must exist");
+        .find("Prepared and reviewed by")
+        .expect("closing block must exist");
 
     // The nearest `is_draft` check ABOVE the sign-off line must be the one that guards it
-    // (`#if is_draft [ ... ] else [ ... Prepared and signed off by ... ]`) — found via
+    // (`#if is_draft [ ... ] else [ ... Prepared and reviewed by ... ]`), found via
     // `rfind` on the (byte-boundary-safe, since `signoff_pos` came from `find`) prefix, so
     // this can't accidentally match the draft banner's own `is_draft` check way up in the
     // page header.
@@ -1556,8 +1557,8 @@ fn shipped_template_signoff_is_gated_on_the_same_is_draft_signal_as_the_draft_ba
         "the draft branch must explicitly say this is an unreviewed draft"
     );
     assert!(
-        between.contains("not signed off"),
-        "the draft branch must not claim a sign-off happened"
+        between.contains("(unreviewed draft)") && !between.contains("reviewed by"),
+        "the draft branch must not claim a review happened"
     );
 
     // The reviewed branch (only) still pairs the preparer name with a date.

@@ -245,7 +245,7 @@
 // A highlighted panel (summary box, handling note): bg-blue, no border.
 #let panel(body) = block(fill: bg_blue, inset: 12pt, radius: 8pt, width: 100%, body)
 
-// A white card with a 1 px line border (finding cards, the disclaimer, the sign-off).
+// A white card with a 1 px line border (finding cards, the disclaimer, the closing block).
 #let card(body, breakable: true) = block(
   fill: card_fill,
   stroke: 0.75pt + line_c,
@@ -389,7 +389,7 @@
   [*Inspection started*], [#d.cover.generated_at],
   // P6: `d.cover.prepared_by` is resolved server-side (`resolve_prepared_by`) with a real
   // default name as the final fallback — it is NEVER blank, so this must NEVER render "N/A"
-  // (promise 1: "one person reads every finding and signs the report").
+  // (promise 1: "one person reads every finding and reviews the report").
   [*Prepared by*], [#d.cover.prepared_by],
 )
 
@@ -990,21 +990,25 @@ Not performed in this engagement:
   #d.disclaimer
 ]
 
-// P6 (2026-09-29), promise 1 ("one person reads every finding and signs the report"): a
-// signature block naming the real preparer. `d.cover.prepared_by` is resolved server-side
+// P6 (2026-09-29), promise 1 ("one person reads every finding and reviews the report"): a
+// closing block naming the real preparer. `d.cover.prepared_by` is resolved server-side
 // (`report_export::resolve_prepared_by`) with a real default name as its final fallback — it
 // is NEVER blank, so this block always names an actual person, never "N/A".
 //
 // W5 (2026-09-30): gated on `is_draft` (the exact same `d.review_state` signal the draft banner
 // reads) so the banner and this block can never disagree: a reviewed run keeps the real
-// name+date sign-off below; a raw/unreviewed draft gets an explicit unreviewed-draft label.
+// name and date below; a raw/unreviewed draft gets an explicit unreviewed-draft label.
+//
+// #1107 (PO, 2026-12-11 and 2026-12-12): the verb is "reviewed". The old verb read, in a security
+// report, as an attestation that the code is secure, which this report does not make. The dated
+// line is unchanged.
 #v(0.5cm)
 #block(stroke: 0.75pt + line_strong, inset: 12pt, radius: 8pt, width: 100%)[
   #text(size: 9pt)[
     #if is_draft [
-      Prepared by: #text(weight: 600, fill: ink)[#d.cover.prepared_by] (unreviewed draft, not signed off)
+      Prepared by: #text(weight: 600, fill: ink)[#d.cover.prepared_by] (unreviewed draft)
     ] else [
-      Prepared and signed off by: #text(weight: 600, fill: ink)[#d.cover.prepared_by]
+      Prepared and reviewed by: #text(weight: 600, fill: ink)[#d.cover.prepared_by]
       #linebreak()
       #text(fill: ink_faint)[#d.cover.version_dated]
     ]

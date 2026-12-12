@@ -118,11 +118,13 @@ The PDF is a summary. Its outline has sixteen sections, in this order:
 15. **How this was done and its limits.** The method and what it cannot show, with every model stage the run used, the model each ran on and its reasoning effort, read from the run's own record. Each stage keeps a fixed reasoning effort, for example "Finder: acme-scan-model, high reasoning effort, batch and live." A stage whose model takes no effort setting reads "default reasoning effort". A run saved before the effort was recorded says "effort not recorded" for each stage, never a guessed level. The rule fit judge reads "Rule matching". A client package never lists a stage that ran through the Claude CLI: client projects run on the API alone, so such a package is refused at release, and only an internal export says "the Claude CLI's default reasoning effort". The Key term "Model stages" points to this list.
 16. **Disclaimer.** The report is an assessment and not a certification, warranty or guarantee.
 
-A report that no human reviewer has signed off carries a draft banner on every page.
+A report that no human reviewer has reviewed yet carries a draft banner on every page.
 
-The signature block prints the date this report version was sealed, the same date as the cover's "dated" line, on every version.
+The PDF closes with a block that names the preparer (#1107). A reviewed report reads "Prepared and reviewed by: <name>", with the date this report version was sealed on the line below. An unreviewed draft reads "Prepared by: <name> (unreviewed draft)" with no date. The block never says "signed off": the report is not an attestation that the code is secure, and the preparer's act is a review.
 
-The last page, after the signature block, carries one sentence naming the build of Camerata that inspected the code: "Inspected with Camerata <version> (reference <12 characters>). The full technical record is in the manifest file included with this report." It names the build that made the inspection, even when a later build exported the package, and nothing else in the PDF identifies a build. An inspection that recorded no build carries no such sentence.
+The closing block prints the date this report version was sealed, the same date as the cover's "dated" line, on every version.
+
+The last page, after the closing block, carries one sentence naming the build of Camerata that inspected the code: "Inspected with Camerata <version> (reference <12 characters>). The full technical record is in the manifest file included with this report." It names the build that made the inspection, even when a later build exported the package, and nothing else in the PDF identifies a build. An inspection that recorded no build carries no such sentence.
 
 ### How code in a Fix prints
 

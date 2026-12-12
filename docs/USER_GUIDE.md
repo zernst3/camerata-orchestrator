@@ -3878,6 +3878,16 @@ they differ (`Scanned with: not recorded` for an inspection saved before builds 
 `(built with uncommitted changes)` after a build that had them. A client `README.txt` carries no build
 line. Exporting on another build changes no finding row and calls no model.
 
+**The closing block names who reviewed it.** The PDF ends with the **Prepared by** name. A reviewed
+report reads "Prepared and reviewed by: <name>", with the date the report version was sealed below
+it. A draft, the
+same state that puts the draft banner on every page, reads "Prepared by: <name> (unreviewed
+draft)". The PDF never says "signed off": the report is not an
+attestation that the code is secure (#1107). The next steps in the PDF offer a retest, in which the
+reviewing engineer re-inspects the repo and writes a short addendum showing which items are closed,
+and a monthly inspection of what changed. The evidence comment Camerata posts on a pull request
+(§6) says **Reviewed**, **Waiting for review** or **Review blocked** in the same way.
+
 **Confidentiality marking.** Every PDF page footer and every workbook sheet footer reads
 "Confidential, prepared for <client> on <date>" and the first page of the PDF carries a short
 handling note (who the report is for, and not to forward it outside that company without consent).
@@ -5561,7 +5571,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 | Answer an Engine Check card | **Yes (Y)** or **No (N)**, then pick what was wrong (§3a). |
 | Release a held row | In the export panel open **Held work by Fix**, open its Area and Fix, then **Go to row** and decide the row, or **Open Fix** and decide its rule groups (§3a). |
 | Apply a group decision to rows I decided myself | After the decision, press **Apply to them too** in the bar or on the node head (§3a). Without it they keep their own decision. |
-| Export the package | Set the **Client name**, resolve held rows, fill **Project title** and **Prepared by** (the name on the package; the app has no signing step), then **Export product (ZIP: PDF + Excel + JSON)** (§11a). |
+| Export the package | Set the **Client name**, resolve held rows, fill **Project title** and **Prepared by** (the name in the PDF's closing block; the app has no signing step), then **Export product (ZIP: PDF + Excel + JSON)** (§11a). |
 | Export a package from a terminal | `camerata inspect --export` (§11a). |
 | Check a package | `camerata release-gate <zip>` (§11a). |
 | Resolve a repo path | Rules view, repo paths (§5). |

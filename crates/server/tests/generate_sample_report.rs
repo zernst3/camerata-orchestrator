@@ -362,7 +362,7 @@ async fn regenerate_sample_report() {
             CoverageNote { tool_failed: false,
  repo: None,
                 tool: "osv-scanner".to_string(),
-                message: "Advisory data reflects the scan timestamp; re-run before remediation sign-off.".to_string(),
+                message: "Advisory data reflects the scan timestamp; re-run before the remediation is reviewed.".to_string(),
             },
         ],
         provenance: ScanProvenance { group_review_model: None,
