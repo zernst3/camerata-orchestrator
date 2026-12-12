@@ -10,7 +10,9 @@ use super::framework_claims::{
     csv_problems, owned_names, owned_names_of, pdf_problems_of, text_problems, xlsx_problems,
     ClaimContext, OWNED_KEYS,
 };
-use super::tests::{package, plant, rewrite_xlsx_part, rezip, Surface};
+use super::tests::{
+    client_options, package, package_of, plant, rewrite_xlsx_part, rezip, scan_report, Surface,
+};
 use super::text_style::PdfText;
 use super::*;
 
@@ -272,7 +274,10 @@ fn the_owned_keys_are_read_at_any_depth_and_nothing_else_is() {
             "acme/a",
             "acme/b",
             "certify-lib",
+            // The folders of the paths are names too.
+            "lib",
             "lib/y.rs",
+            "src",
             "src/x.ts"
         ]
     );
@@ -470,7 +475,12 @@ fn the_names_of_several_documents_are_read_together() {
     ]);
     assert_eq!(
         names,
-        ["Example Client Ltd", "acme/certified-api", "src/a.ts"]
+        [
+            "Example Client Ltd",
+            "acme/certified-api",
+            "src",
+            "src/a.ts"
+        ]
     );
 }
 
@@ -602,4 +612,277 @@ fn the_pdf_is_read_page_by_page() {
         ["PDF text"]
     );
     assert!(pdf_problems_of("acme.pdf", &PdfText::NotJudged, &ctx).is_empty());
+}
+
+// ── Engine-written and rule text a real package prints (#487 round 1) ─────────────────────────
+
+/// A three-repo report: `findings` in `acme/a`, each of their rules run in all three repos,
+/// clean in `acme/b` and judged not a problem in `acme/c`, so the Patterns across services row of
+/// each rule keeps a violated, a clean and a not reviewed cell.
+fn three_repo_report(findings: Vec<crate::onboard::Finding>) -> crate::onboard::ScanReport {
+    use crate::scan_ledger::RuleTier;
+    let repos = ["acme/a", "acme/b", "acme/c"];
+    let mut r = scan_report();
+    r.repos = repos.iter().map(ToString::to_string).collect();
+    let template = r.provenance.audited_refs[0].clone();
+    r.provenance.audited_refs = repos
+        .iter()
+        .map(|repo| crate::onboard::AuditedRef {
+            repo: (*repo).to_string(),
+            ..template.clone()
+        })
+        .collect();
+    let rules: Vec<String> = findings.iter().map(|f| f.rule_id.clone()).collect();
+    r.provenance.audited_rule_ids = rules.clone();
+    for rule in &rules {
+        r.ledger
+            .record_rule("acme/a", rule, RuleTier::Semantic, true, None, 5, 1);
+        r.ledger
+            .record_rule("acme/b", rule, RuleTier::Semantic, true, None, 5, 0);
+        r.ledger.note_not_a_problem_rule("acme/c", rule.clone());
+        r.ledger
+            .record_rule("acme/c", rule, RuleTier::Semantic, true, None, 5, 0);
+    }
+    r.findings = findings;
+    r.refresh_patterns_across_services();
+    r
+}
+
+fn finding_in_a(rule: &str) -> crate::onboard::Finding {
+    crate::onboard::Finding {
+        repo: "acme/a".to_string(),
+        path: "src/db.rs".to_string(),
+        line: 12,
+        rule_id: rule.to_string(),
+        severity: "high".to_string(),
+        snippet: "let x = 1;".to_string(),
+        detail: "the rule is broken here".to_string(),
+        ..crate::onboard::Finding::default()
+    }
+}
+
+/// The Patterns across services cell of a rule judged not a problem in one repo says why it is
+/// not reviewed; the package carrying it is released.
+#[test]
+fn a_patterns_row_with_a_judged_not_a_problem_cell_is_released() {
+    let report = three_repo_report(vec![finding_in_a("SEC-NO-RAW-SQL-CONCAT-1")]);
+    assert_eq!(report.patterns_across_services.rows.len(), 1);
+    let released = match release(package_of(report, None, &client_options())) {
+        Ok(released) => released,
+        Err(ReleaseError::Blocked(failure)) => {
+            panic!(
+                "refused: {:?}",
+                failure.report.problems().collect::<Vec<_>>()
+            )
+        }
+        Err(other) => panic!("{other}"),
+    };
+    let entries = read_zip_entries(&released.bytes).expect("zip");
+    let cells = super::archive::xlsx_cells(&entries[WORKBOOK]).expect("the workbook");
+    assert!(
+        cells.iter().any(|c| c
+            .text
+            .contains("judged the rule's wording unmet here but not a problem")),
+        "anti-vacuity: the cell's reason is on the Patterns across services sheet"
+    );
+}
+
+/// A package with a finding under SEC-NO-SENSITIVE-DATA-IN-LOGS-1 (its reworded text printed)
+/// and one under ORCH-CONFORMANCE-1 (its id printed in rule lists, citations and the coverage
+/// files), exported with the bundled corpus as the export routes do, is released: a contract
+/// word inside a whole rule id of the bundled corpus is an identifier, not a claim.
+#[tokio::test]
+async fn findings_under_the_reworded_rules_and_orch_conformance_are_released() {
+    let corpus =
+        camerata_rules::load_corpus(std::path::Path::new(camerata_rules::DEFAULT_CORPUS_PATH))
+            .await
+            .expect("the bundled corpus loads");
+    let mut report = scan_report();
+    let rules = ["SEC-NO-SENSITIVE-DATA-IN-LOGS-1", "ORCH-CONFORMANCE-1"];
+    report.findings = rules
+        .iter()
+        .map(|rule| crate::onboard::Finding {
+            repo: "acme/portal".to_string(),
+            ..finding_in_a(rule)
+        })
+        .collect();
+    report.provenance.audited_rule_ids = rules.iter().map(ToString::to_string).collect();
+    let released = match release(package_of(report, Some(&corpus), &client_options())) {
+        Ok(released) => released,
+        Err(ReleaseError::Blocked(failure)) => {
+            panic!("refused: {:?}", claim_problems(&failure.report))
+        }
+        Err(other) => panic!("{other}"),
+    };
+    // Anti-vacuity: the id is printed, and so is the rule's own title from the corpus.
+    let entries = read_zip_entries(&released.bytes).expect("zip");
+    let coverage = String::from_utf8_lossy(&entries["json/coverage.json"]).into_owned();
+    assert!(coverage.contains("ORCH-CONFORMANCE-1"), "{coverage}");
+    let cells = super::archive::xlsx_cells(&entries[WORKBOOK]).expect("the workbook");
+    assert!(cells.iter().any(|c| c
+        .text
+        .contains("Codified architectural commitments are enforced gates")));
+}
+
+/// In a ticket's Labels cell only a label that is a bundled rule id (in the lower case the ticket
+/// writer gives it) is excused; any other label, and the same id written elsewhere in other
+/// case, is read.
+#[test]
+fn a_rule_id_label_is_excused_and_every_other_label_is_read() {
+    assert!(crate::xlsx_export::tickets::TICKET_HEADERS
+        .contains(&super::framework_claims::TICKET_LABELS_HEADER));
+    let ctx = ClaimContext::new(&[]);
+    let csv = "Title,Labels\nA ticket,\"camerata,orch-conformance-1,certified\"\n";
+    let problems = csv_problems("csv/tickets.csv", csv.as_bytes(), &ctx);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].message.contains("\"certified\""),
+        "{problems:?}"
+    );
+    let csv = "Title,Labels\nA ticket,\"camerata,orch-conformance-1x\"\n";
+    assert_eq!(
+        csv_problems("csv/tickets.csv", csv.as_bytes(), &ctx).len(),
+        1
+    );
+    let csv = "Title,Notes\nA ticket,orch-conformance-1\n";
+    assert_eq!(
+        csv_problems("csv/tickets.csv", csv.as_bytes(), &ctx).len(),
+        1
+    );
+    let csv = "Title,Notes\nA ticket,ORCH-CONFORMANCE-1\n";
+    assert!(csv_problems("csv/tickets.csv", csv.as_bytes(), &ctx).is_empty());
+}
+
+/// A repository called only a contract word (`compliance`) excuses the word in a name field (a
+/// JSON string under an owned key, a cell under a name column, a text that is the name and
+/// nothing else) and, in prose, only where the name is written in code form. Anywhere else in
+/// prose it reads as the claim, so the refusal names the word, the name and the fix (PO ruling on
+/// #487).
+#[test]
+fn a_name_that_is_only_a_contract_word_is_excused_in_name_fields_only() {
+    use super::framework_claims::json_bytes_problems;
+    let ctx = ClaimContext::new(&["compliance".to_string()]);
+    let doc = json!({
+        "repo": "compliance",
+        "findings": [{ "repo": "compliance", "place": "compliance" }],
+        "summary": "1 place in compliance",
+    });
+    let problems = json_bytes_problems("json/inspection.json", doc.to_string().as_bytes(), &ctx);
+    assert_eq!(
+        locations(&problems),
+        ["$.summary"],
+        "only the sentence is refused: {problems:?}"
+    );
+    let why = &problems[0].message;
+    for part in [
+        "\"compliance\"",
+        "only a contract word",
+        "excused in name fields, not in a sentence",
+        "code form, `compliance`",
+        "If the package wrote it, the app cannot change it",
+    ] {
+        assert!(why.contains(part), "the refusal says {part:?}: {why}");
+    }
+
+    let csv = "repo,Notes\ncompliance,see the compliance repo\n";
+    let problems = csv_problems("csv/all-findings.csv", csv.as_bytes(), &ctx);
+    assert_eq!(
+        locations(&problems),
+        ["row 1, column \"Notes\""],
+        "{problems:?}"
+    );
+
+    for (text, refused) in [
+        ("Fixed in `compliance` first.", false),
+        ("Fixed in compliance first.", true),
+        // Code form excuses the name, not a longer span that holds it.
+        ("Run `compliance checks` first.", true),
+        // The name is the client's spelling: another case is our own word.
+        ("`Compliance`", true),
+    ] {
+        assert_eq!(
+            !text_problems("README.txt", text, &ctx).is_empty(),
+            refused,
+            "{text:?}"
+        );
+    }
+}
+
+/// A name that holds a contract word and more besides is still excused wherever it is, as a whole
+/// occurrence: `compliance-service` and `/api/compliance/` are not bare.
+#[test]
+fn a_name_that_only_contains_a_contract_word_is_excused_in_prose() {
+    let ctx = ClaimContext::new(&[
+        "acme/compliance-service".to_string(),
+        "src/api/compliance/export.ts".to_string(),
+    ]);
+    let text = "See acme/compliance-service and src/api/compliance/export.ts.";
+    assert!(text_problems("README.txt", text, &ctx).is_empty());
+    assert_eq!(
+        text_problems(
+            "README.txt",
+            "See acme/compliance-service for compliance.",
+            &ctx
+        )
+        .len(),
+        1,
+        "the word outside the name is still refused"
+    );
+}
+
+/// A client called only a contract word ("Compliance") is refused where the package names the
+/// client in a sentence, and the refusal says to give the fuller name in the app; that name,
+/// holding more than the word, is released.
+#[test]
+fn a_client_called_only_a_contract_word_is_refused_with_the_fix_in_the_app() {
+    let mut options = client_options();
+    options.client_name = "Compliance".to_string();
+    let failure = failure_of(package_of(scan_report(), None, &options));
+    let problems = claim_problems(&failure.report);
+    assert!(!problems.is_empty());
+    for p in problems
+        .iter()
+        .filter(|p| p.location != "(the rest of the file)")
+    {
+        assert!(
+            p.message.contains("the client's name \"Compliance\"")
+                && p.message
+                    .contains("in the inspection's settings (Client name)")
+                && p.message.contains("\"Compliance Ltd\""),
+            "{p:?}"
+        );
+    }
+    options.client_name = "Compliance Ltd".to_string();
+    if let Err(ReleaseError::Blocked(failure)) = release(package_of(scan_report(), None, &options))
+    {
+        panic!(
+            "refused: {:?}",
+            failure.report.problems().collect::<Vec<_>>()
+        );
+    }
+}
+
+/// Found by the Typst experiment on PR 1055: a finding in `src/compliance/session_handler.rs` is
+/// shown by its folder too ("src/compliance (1)" on the Fix plan sheet and in the PDF's folder
+/// patterns). A folder of one of the client's paths is the client's own name, so the package is
+/// released.
+#[test]
+fn a_finding_in_a_folder_named_with_a_contract_word_is_released() {
+    let mut report = scan_report();
+    report.findings[0].path = "src/compliance/session_handler.rs".to_string();
+    report.findings[0].snippet = "log::info!(\"compliance token {}\", token);".to_string();
+    if let Err(ReleaseError::Blocked(failure)) =
+        release(package_of(report, None, &client_options()))
+    {
+        panic!(
+            "refused: {:?}",
+            failure.report.problems().collect::<Vec<_>>()
+        );
+    }
+    let names = owned_names(&json!({ "path": "src/compliance/session_handler.rs" }));
+    assert_eq!(
+        names,
+        ["src", "src/compliance", "src/compliance/session_handler.rs"],
+        "a path's folders are the client's names too"
+    );
 }

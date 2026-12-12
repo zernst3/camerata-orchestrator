@@ -4132,7 +4132,7 @@ fn deep_report_markdown(mut deep: crate::ai_audit::DeepReport, soc2_enabled: boo
 fn render_deep_report_markdown(deep: &crate::ai_audit::DeepReport, soc2_enabled: bool) -> String {
     let mut md = String::new();
     md.push_str(&format!("**{DEEP_REPORT_OPERATOR_LABEL}**\n\n"));
-    md.push_str("# Camerata Deep Compliance & Security Report\n\n");
+    md.push_str("# Camerata Deep Security Review Report\n\n");
     md.push_str(&format!("> **{}**\n\n", DEEP_REPORT_ADVISORY));
 
     for lens in &deep.lenses {
