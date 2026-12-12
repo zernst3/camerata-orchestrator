@@ -1308,12 +1308,17 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    tool that starts or ends and a stage that moves on. With the agent finder each turn of a piece
    counts: on the API backend each turn is its own call, and on the command line backend a piece is
    one call whose turns are read as they print (checked every 15 seconds). On the API backend a
-   wait the provider asked for counts too: when it answers with a rate limit or an overload, the
-   scan waits as long as it is told (up to five minutes a wait) and is paused, not stalled. A call
-   still waiting on the provider for its first word, a wait for a network that is down or a call
-   that prints only keepalive messages is not progress, so the warning still comes up. On the
-   command line backend `claude` waits out a rate limit itself and prints only keepalive messages
-   meanwhile, so a rate limit wait over two minutes there still brings the warning up.
+   wait the provider asked for is not a stall either: when the provider answers with a rate limit
+   or an overload (also one it sends after it started answering), the scan waits as long as it is
+   told (up to five minutes a wait), and in place of the warning the live view says "Waiting on
+   the provider's rate limit, retrying in 3m" (or "Waiting out a provider overload, retrying in
+   ..."), counting down to the moment the scan tries again. The line goes as soon as the scan
+   tries again. A stage that sends its calls as a batch shows the same line while it waits out a
+   rate limit. A call still waiting on the provider for its first word, a wait for a network that
+   is down or a call that prints only keepalive messages is not progress, so the warning still
+   comes up. On the command line backend `claude` waits out a rate limit itself and prints only
+   keepalive messages meanwhile, so a rate limit wait over two minutes there still brings the
+   warning up.
 
    **Rule alternatives: the audit recommends, the operator can disagree.** For every rule with more than one
    adopted alternative, the same AI pass that finds violations also decides which alternative best
