@@ -168,6 +168,17 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new"],
     ),
     (
+        "crates/llm/src/llm/refusal_ledger_tests.rs",
+        "tests that a refused call reaches the usage ledger, against a local mock Messages endpoint",
+        &["reqwest::", "Command::new", "api.anthropic.com"],
+    ),
+    (
+        "crates/server/src/ai_audit/usage_meter/app_signals_tests.rs",
+        "the meter's signals to the app's job; one test serves a local Messages endpoint that the \
+         request reaches through the shared client",
+        &["reqwest::", "Command::new", ".spawn(", "api.anthropic.com"],
+    ),
+    (
         "crates/llm/src/llm/model_input_tests.rs",
         "the chokepoint's own tests: they read the wire bodies and argv the builders make",
         &["reqwest::", ".spawn(", ".output("],

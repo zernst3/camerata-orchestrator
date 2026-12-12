@@ -439,8 +439,10 @@ pub fn piece_agent_for(
             ))
         }
         crate::llm::Backend::Cli => {
+            // The meter hears each call's progress, so a working piece never reads as a stall.
             let mut agent =
-                cli_agent::CliPieceAgent::new(model, work_dir.to_path_buf(), engagement);
+                cli_agent::CliPieceAgent::new(model, work_dir.to_path_buf(), engagement)
+                    .with_meter(meter);
             // Internal runs only: the traces sit beside the rooms folder in the run folder,
             // never inside a room.
             if engagement == cli_agent::EngagementKind::Internal {
