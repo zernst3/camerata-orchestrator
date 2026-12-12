@@ -1285,9 +1285,14 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    The scan header still shows how many rules were excluded from the AI scan for being mechanical.
 
    **Deterministic-scan progress.** A **"Deterministic scan" progress indicator** renders **above the
-   AI agent-activity drawer**, with an overall done/total bar plus a per-tool row (the floor and each
-   preview linter: starting → running → done, with a findings count). It's the primary progress view
-   in deterministic-only mode, where the AI drawer is empty.
+   AI agent-activity drawer**, with an overall done/total bar plus a per-tool row (the floor, the
+   dependency audit and each preview linter: queued, then running, then done with a findings
+   count). A tool that ended without checking anything reads **not checked**, with the reason the
+   run records beside it (the dependency audit found no lockfile to read or timed out, a preview
+   tool failed or was skipped, selected rules have no tool here to check them), and never shows a
+   findings count, so it cannot read as a clean zero. The count line names them too: `4/4 tools,
+   1 not checked`. It's the primary progress view in deterministic-only mode, where the AI drawer is
+   empty.
 
    **Run figures.** After a run, a **Run figures** panel under the agent activity drawer shows how
    the run went, for the operator only: lines and files read, the stages, the agent roles, the
@@ -1301,6 +1306,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    **Cancelled** state. Separately, if the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
    is informational; the scan continues until the operator clicks Stop or it finishes normally.
+   Progress is any model call that starts or comes back, a tool that starts or ends, and a stage
+   that moves on. With the agent finder each turn of a piece counts: on the API backend each turn
+   is its own call, and on the command line backend a piece is one call whose turns are read as
+   they print (checked every 15 seconds). A call still waiting on the provider is not progress, so
+   a call that hangs, or one that prints only keepalive messages, still brings the warning up.
 
    **Rule alternatives: the audit recommends, the operator can disagree.** For every rule with more than one
    adopted alternative, the same AI pass that finds violations also decides which alternative best
@@ -2266,7 +2276,8 @@ run uses needs a known price, or the run refuses to start and names the model. O
 with **no limit the run goes to completion whatever it costs**.
 
 **5. The live cost panel.** The **Cost** panel needs a spend limit: with no limit there is no panel. With
-the **agent finder** and a limit, it appears once the first piece finishes and updates after each piece.
+the **agent finder** and a limit, it appears once the first piece finishes; its spent figure then
+follows every call of the run (the joints call and the stages after the finder included).
 With the **engine finder** it appears only if the run pauses before a later stage because the
 projection would pass the limit. When shown, it reads
 `Spent $130.00 of $260.00 approved` with a bar, `Projected $200.00 for the finder stage` (or "with the
@@ -2761,10 +2772,22 @@ machine**. Findings, the review screen and every export stay; only the code goes
   by one step: each file that did not change but imports a changed file directly is read too.
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or
   package: Rust `crate::`, `self::` and `super::` paths; TypeScript and JavaScript relative paths
-  and `tsconfig.json` aliases; Python imports that exactly one file matches. An import through
-  another crate's or package's name (a Cargo workspace crate, a monorepo package) is not
-  followed yet (#1003), so a file can import a changed file and still not be read; the report
-  says so. The started rescan's header adds "plus 3 files that import a changed file (120
+  and `tsconfig.json` aliases, including aliases a `tsconfig.json` inherits through `extends`;
+  Python imports that exactly one file matches. It also follows an import through another
+  crate's or package's name when the name leads to one file of the repository: a Rust workspace
+  crate that the importing crate's `Cargo.toml` lists as a dependency with a `path` (directly or
+  through `[workspace.dependencies]`), and an npm, pnpm or yarn workspace package, through its
+  `exports`, `module` or `main`. Not followed: a name that leads outside the repository (a
+  registry crate or package, an `extends` of a registry config), to a built file the inspection
+  does not read (a package whose entry is in `dist/`) or to more than one file (two packages of
+  one name, a `module` and a `main` that are different files); a name defined in a manifest the
+  inspection does not read or cannot parse (a workspace root left out of the project's scope, a
+  `Cargo.toml` with a syntax error, a `tsconfig.json` with comments or trailing commas); a Python
+  import more than one file could match. So a file can import a changed file and still not be
+  read; the report says so. When the search could not read a `Cargo.toml`, `package.json`,
+  `pnpm-workspace.yaml`, `tsconfig.json` or a config one extends, the report's message names it
+  with the reason ("does not parse", "comments or trailing commas are not read" or "packages
+  list not read"), up to five files and then how many more. The started rescan's header adds "plus 3 files that import a changed file (120
   lines)", the report's message says how many were read per repository and how many lines they
   hold, and the PDF cover says how many of the files re-audited were read for that reason.
   Past the **Importer files** limit (Settings, This project, Limits) the rescan does not start and
@@ -4851,8 +4874,11 @@ When the provider is rate-limiting requests, the meter swaps to an amber pulsing
 succeeds.
 
 The meter accumulates spend across ALL model calls: the audit, calibration, research chat, story
-authoring, decomposition, clarification and fleet runs, not just the last audit. It is purely
-observational: it does not change model selection, retry behavior or the gate.
+authoring, decomposition, clarification and fleet runs, not just the last audit. That includes the
+agent finder's own calls and the rows of a Message Batch, so for an inspection that is the only
+spend of the session the meter shows the same dollar figure and calls as the run's actual cost. A
+resumed run does not add again the replies an earlier attempt paid for and the resume reused. It is
+purely observational: it does not change model selection, retry behavior or the gate.
 
 ---
 
