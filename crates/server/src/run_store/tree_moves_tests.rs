@@ -14,12 +14,12 @@ use super::tree_state_tests::{
 };
 use super::{open_for_resume, read_record, tree_state, RunStore, RunStoreError};
 
-fn pin() -> crate::run_store::engine_pin::EnginePin {
+pub(super) fn pin() -> crate::run_store::engine_pin::EnginePin {
     crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default())
 }
 
 /// The refusal of a resume of the run `id` over `dir`, or a panic naming `what` when it resumed.
-fn refusal(id: &str, dir: &Path, what: &str) -> String {
+pub(super) fn refusal(id: &str, dir: &Path, what: &str) -> String {
     let sources = vec![("acme/api".to_string(), dir.to_path_buf())];
     match open_for_resume(id, &sources, &key(), &models(), &pin()) {
         Err(RunStoreError::Refused(message)) => message,
@@ -225,7 +225,7 @@ fn an_untracked_repository_inside_the_tree_counts_by_its_content() {
 
 /// Rewrite the saved run `id`'s one repository as a build before #897 wrote it: no `resolved`
 /// field at all in `run.json`, the start digest `start` and no end digest.
-fn as_the_base_wrote_it(id: &str, start: &str) {
+pub(super) fn as_the_base_wrote_it(id: &str, start: &str) {
     let file = super::runs_dir().join(id).join("run.json");
     let mut record: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();

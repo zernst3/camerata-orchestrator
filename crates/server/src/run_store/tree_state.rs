@@ -10,8 +10,10 @@
 //! - **Version 3** (this reader, `tree-v3:<hex>`, #987): version 2 and, for every untracked path,
 //!   its content: a file's kind with its executable bit when `core.fileMode` is on and a hash of
 //!   its bytes or link target, and for an untracked repository inside the tree (git names it as one
-//!   folder) its commit and its own version 3 digest. A submodule the status names adds its own
-//!   version 3 digest too, so an untracked file inside it counts by its content as well. So an
+//!   folder) its commit and its own version 3 digest. Every submodule in the index adds its own
+//!   version 3 digest, whatever its `ignore` setting (the status follows `ignore` in `.gitmodules`
+//!   and `diff.ignoreSubmodules`, which can hide an edit inside a submodule), so a tracked edit and
+//!   an untracked file inside it count by content as well. So an
 //!   untracked file edited between attempts is a change, which git's status does not show: this
 //!   guard is stricter than git. An ignored file still does not count.
 //! - **Version 2** (`tree-v2:<hex>`, runs saved between #735 and #987): a SHA-256 over every path
@@ -74,6 +76,10 @@ pub struct TreeState {
     /// Whether the status names an untracked path: a version 2 digest cannot vouch for its
     /// content.
     pub(crate) untracked: bool,
+    /// A submodule in the index is not what the index records (another commit, a change inside
+    /// it or something else at its path), whether or not git's status shows it: an `ignore`
+    /// setting can hide it (review round 3 of #987).
+    pub(crate) submodule_changed: bool,
     /// The folder the repo's path leads to, every link followed (#897). `None` when the path
     /// leads nowhere.
     pub resolved: Option<String>,
@@ -98,6 +104,10 @@ pub(crate) enum Compared {
     /// A version 2 digest that matches the tree now by path, while the tree has an untracked
     /// path: version 2 holds no content, so whether that file was edited cannot be told.
     EarlierFormUntracked,
+    /// A version 2 digest that matches the tree now, while a submodule is not what the index
+    /// records: version 2 holds git's view only (a commit and whether it is dirty, or nothing at
+    /// all under an `ignore` setting), so whether a file in it was edited cannot be told.
+    EarlierFormSubmodule,
 }
 
 /// The digest of a folder in no repository, in the version 3 form (`prefix` [`DIGEST_V3`]) or
@@ -127,6 +137,8 @@ pub(crate) fn compare(saved: &str, now: &TreeState) -> Compared {
             Compared::Differs
         } else if now.untracked {
             Compared::EarlierFormUntracked
+        } else if now.submodule_changed {
+            Compared::EarlierFormSubmodule
         } else {
             Compared::Same
         };
@@ -158,6 +170,7 @@ pub fn tree_state(dir: &Path) -> TreeState {
                 digest: no_repository_digest(DIGEST_V3),
                 digest_v2: no_repository_digest(DIGEST_V2),
                 untracked: false,
+                submodule_changed: false,
                 resolved,
                 changed: Vec::new(),
                 unread: None,
@@ -177,6 +190,7 @@ fn unread(why: String, resolved: Option<String>) -> TreeState {
         digest: format!("{DIGEST_V3}unread"),
         digest_v2: format!("{DIGEST_V2}unread"),
         untracked: false,
+        submodule_changed: false,
         resolved,
         changed: Vec::new(),
         unread: Some(why),
@@ -304,7 +318,7 @@ fn read(repo: &gix::Repository) -> Result<TreeState, String> {
         .boolean("core.fileMode")
         .unwrap_or(true);
     // Version 2 (git's own view: an untracked path by its name) and version 3 (that and the
-    // content of every untracked path and of every submodule the status names), in one pass.
+    // content of every untracked path; every submodule in the index follows the loop), in one pass.
     let mut v2 = Sha256::new();
     let mut v3 = Sha256::new();
     let mut changed = Vec::new();
@@ -327,10 +341,6 @@ fn read(repo: &gix::Repository) -> Result<TreeState, String> {
             let version = working_version(workdir, path.as_bstr(), status, file_mode)?;
             both(&version);
             both(&[0u8]);
-            if status.submodule.is_some() || status.index_commit.is_some() {
-                v3.update(submodule_content(workdir, path.as_bstr(), file_mode)?);
-                v3.update([0u8]);
-            }
         }
         if status.untracked {
             untracked = true;
@@ -347,14 +357,37 @@ fn read(repo: &gix::Repository) -> Result<TreeState, String> {
         v3.update([0u8]);
         changed.push(path.to_str_lossy().trim_end_matches('/').to_string());
     }
+    // Every submodule in the index, by its content, whatever the status said (review round 3 of
+    // #987): the status follows `ignore` in `.gitmodules` and `diff.ignoreSubmodules`, which can
+    // hide an edit inside a submodule or the whole submodule, and reads a nested submodule with
+    // its own settings. `repository_content` reads the submodule with this same function, so a
+    // nested one is covered at every level. Version 2 keeps git's view, so it is not touched.
+    let index = repo
+        .index_or_empty()
+        .map_err(|e| format!("the index could not be read: {e}"))?;
+    let mut submodule_changed = false;
+    for entry in index.entries().iter().filter(|e| e.mode.is_submodule()) {
+        let path = entry.path(&index);
+        let submodule = submodule_content(workdir, path, file_mode, &entry.id)?;
+        v3.update(b"gitlink\0");
+        v3.update(path.as_bytes());
+        v3.update([0u8]);
+        v3.update(&submodule.content);
+        v3.update([0u8]);
+        if !submodule.as_the_index_has_it {
+            submodule_changed = true;
+            changed.push(path.to_str_lossy().to_string());
+        }
+    }
     changed.sort();
     changed.dedup();
     Ok(TreeState {
         commit,
-        clean: paths.is_empty(),
+        clean: paths.is_empty() && !submodule_changed,
         digest: format!("{DIGEST_V3}{}", hex(&v3.finalize())),
         digest_v2: format!("{DIGEST_V2}{}", hex(&v2.finalize())),
         untracked,
+        submodule_changed,
         resolved: None,
         changed,
         unread: None,
@@ -393,9 +426,9 @@ fn untracked_content(
 /// What is at a submodule's path now, for version 3, read without following a link (review round
 /// 2 of #987): the submodule's own version 3 digest (what is checked out in it, its edits and its
 /// untracked files by content) when a real folder holding a `.git` is there; a link's target or a
-/// file's bytes when one is there instead; `not checked out` when nothing is there or a folder
-/// without `.git`. A folder on the way that is a link now counts by that link's target, and is
-/// never followed.
+/// file's bytes when one is there instead; a real folder without `.git` by its files (review round
+/// 3 of #987); `not checked out` when nothing is there. A folder on the way that is a link now
+/// counts by that link's target, and is never followed.
 ///
 /// Followed, a link back into the tree (`sub` linked to `.`, or a folder on the way linked to
 /// `..`) opened the OUTER repository, whose status names the submodule again: a read with no end.
@@ -404,37 +437,63 @@ fn submodule_content(
     workdir: Option<&Path>,
     path: &BStr,
     file_mode: bool,
-) -> Result<Vec<u8>, String> {
+    commit: &gix::ObjectId,
+) -> Result<Submodule, String> {
+    let absent = || Submodule {
+        content: b"not checked out".to_vec(),
+        as_the_index_has_it: true,
+    };
+    let changed = |content: Vec<u8>| Submodule {
+        content,
+        as_the_index_has_it: false,
+    };
     let (Some(workdir), Some(full)) = (workdir, on_disk(workdir, path)?) else {
-        return Ok(b"not checked out".to_vec());
+        return Ok(absent());
     };
     match folders_on_the_way(workdir, &full, path)? {
         OnTheWay::Folders => {}
-        OnTheWay::Missing => return Ok(b"not checked out".to_vec()),
+        OnTheWay::Missing => return Ok(absent()),
         OnTheWay::Link(link) => {
             let mut out = b"beyond a link ".to_vec();
             out.extend_from_slice(&content_on_disk(&link, path, file_mode)?);
-            return Ok(out);
+            return Ok(changed(out));
         }
     }
     let unreadable = |e: std::io::Error| format!("{path} could not be read: {e}");
     let meta = match std::fs::symlink_metadata(&full) {
         Ok(meta) => meta,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(b"not checked out".to_vec())
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(absent()),
         Err(e) => return Err(unreadable(e)),
     };
     if !meta.is_dir() {
         // A link or a file in the submodule's place: its target or its bytes.
         let mut out = b"in its place ".to_vec();
         out.extend_from_slice(&content_on_disk(&full, path, file_mode)?);
-        return Ok(out);
+        return Ok(changed(out));
     }
     if full.join(".git").exists() {
-        return repository_content(&full, path);
+        let nested = repository_read(&full, path)?;
+        let commit = commit.to_string();
+        return Ok(Submodule {
+            as_the_index_has_it: nested.clean && nested.commit.as_deref() == Some(&*commit),
+            content: nested.content,
+        });
     }
-    Ok(b"not checked out".to_vec())
+    // A real folder with no `.git`: its files, one by one. An empty one (`folder`) is what a clone
+    // leaves for a submodule it did not fetch.
+    let content = content_on_disk(&full, path, file_mode)?;
+    Ok(Submodule {
+        as_the_index_has_it: content == b"folder",
+        content,
+    })
+}
+
+/// What is at a submodule's path, and whether it is what the index records: the commit it names
+/// checked out with nothing changed, or no checkout at all. Anything else is named in the changed
+/// paths, so a refusal can say where the tree changed.
+struct Submodule {
+    content: Vec<u8>,
+    as_the_index_has_it: bool,
 }
 
 /// What lies between the working folder and a path in it.
@@ -480,6 +539,11 @@ fn folders_on_the_way(workdir: &Path, full: &Path, shown: &BStr) -> Result<OnThe
 /// or record the outer repository's content for `full` (review round 1 of #987). So the repository
 /// opened must have `full` as its own working folder; any other is refused, and the tree is unread.
 fn repository_content(full: &Path, shown: &BStr) -> Result<Vec<u8>, String> {
+    Ok(repository_read(full, shown)?.content)
+}
+
+/// [`repository_content`], with whether the repository is clean and at which commit.
+fn repository_read(full: &Path, shown: &BStr) -> Result<Nested, String> {
     let unreadable = |why: String| format!("the repository at {shown} could not be read: {why}");
     // Never through a link (review round 2 of #987): a link back into the tree leads to the outer
     // repository, and the check below compares resolved folders, so it would pass.
@@ -502,11 +566,25 @@ fn repository_content(full: &Path, shown: &BStr) -> Result<Vec<u8>, String> {
         ));
     }
     let nested = read(&repo).map_err(unreadable)?;
-    let mut out = b"repository ".to_vec();
-    out.extend_from_slice(nested.commit.unwrap_or_default().as_bytes());
-    out.push(b' ');
-    out.extend_from_slice(nested.digest.as_bytes());
-    Ok(out)
+    let mut content = b"repository ".to_vec();
+    content.extend_from_slice(nested.commit.as_deref().unwrap_or_default().as_bytes());
+    content.push(b' ');
+    content.extend_from_slice(nested.digest.as_bytes());
+    Ok(Nested {
+        commit: nested.commit,
+        clean: nested.clean,
+        content,
+    })
+}
+
+/// A repository inside the tree, as [`repository_read`] read it.
+struct Nested {
+    /// The commit checked out in it.
+    commit: Option<String>,
+    /// Nothing in it differs from that commit, its own submodules included.
+    clean: bool,
+    /// Its commit and its own version 3 digest.
+    content: Vec<u8>,
 }
 
 /// What is on disk at `full` (`shown` is its path in the tree): absent, a link's target, a file's

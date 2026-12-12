@@ -2827,6 +2827,15 @@ pub fn check_repo_trees(
                 saved.name, record.run_id
             ));
         }
+        if compared.contains(&tree_state::Compared::EarlierFormSubmodule) {
+            return refuse(format!(
+                "repository {} has a submodule that differs from the commit the index records, \
+                 and run {} was made by an earlier version of Camerata that did not record the \
+                 files in a submodule, so whether one was edited since cannot be told; start a \
+                 new run",
+                saved.name, record.run_id
+            ));
+        }
         if compared.contains(&tree_state::Compared::EarlierFormWithChanges) {
             return refuse(format!(
                 "repository {} had uncommitted changes when run {} was made, and an earlier \
@@ -3376,3 +3385,6 @@ mod tree_moves_tests;
 #[cfg(test)]
 #[path = "run_store/tree_state_tests.rs"]
 mod tree_state_tests;
+#[cfg(test)]
+#[path = "run_store/tree_submodule_tests.rs"]
+mod tree_submodule_tests;

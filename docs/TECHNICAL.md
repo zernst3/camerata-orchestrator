@@ -11098,9 +11098,17 @@ unchanged and a resume went ahead on code the run never read. The reader now wri
 `tree-v3:<hex>` (#987, a stricter guard than git): version 2's input and, for every untracked
 path, its content (kind, executable bit under `core.fileMode`, a hash of the bytes read as a stream
 or of the link target; an untracked folder entry, entry by entry; an untracked repository inside
-the tree, which git names as one folder, its commit and its own version 3 digest). A submodule the
-status names adds its own version 3 digest too, so an untracked file inside it counts by content as
-well. A submodule's path is read without following a link (#987 review round 2): a link or a file
+the tree, which git names as one folder, its commit and its own version 3 digest). Every
+submodule in the index adds its own version 3 digest, whatever its `ignore` setting (#987 review
+round 3): the status follows `ignore` in `.gitmodules` (a file in the client's own tree) and
+`diff.ignoreSubmodules`, which can hide an edit inside a submodule or the whole submodule, and reads
+a nested submodule with its own settings, so the reader goes through the index itself and reads
+each submodule's repository with the same reader, at every level. A tracked edit and an untracked
+file inside a submodule both count by content. A submodule that is not what the index records is
+named in the changed paths. A real folder with no `.git` at a submodule's path counts by its
+files (an empty one, as a clone leaves a submodule it did not fetch, is unchanged). Tested in
+`run_store/tree_submodule_tests.rs` for `ignore = untracked | dirty | all`, `diff.ignoreSubmodules`
+and a nested submodule hidden by its own setting. A submodule's path is read without following a link (#987 review round 2): a link or a file
 in its place counts by its target or its bytes, and a folder on the way to it that is a link now
 counts by that link's target. Followed, a link back into the tree (`sub` linked to `.`) opened the
 outer repository, whose status names the submodule again, and a file in a submodule's place was
@@ -11111,6 +11119,12 @@ tree's version 2 digest now, then read under the content rule: it matches only w
 untracked file now, and with one it is refused ("repository R has untracked files (not yet added to
 git), and run <id> was made by an earlier version of Camerata that recorded untracked files by name
 only, so whether one was edited since cannot be told; start a new run"), never called a change.
+For the same reason a version 2 digest that matches while a submodule is not what the index records
+is refused ("repository R has a submodule that differs from the commit the index records, and run
+<id> was made by an earlier version of Camerata that did not record the files in a submodule, so
+whether one was edited since cannot be told; start a new run"): version 2 holds git's view of a
+submodule only, a commit and whether it is dirty, or nothing under an `ignore` setting. A version 1
+digest of a clean tree matches only when every submodule is what the index records too.
 Version 2 never shipped in a client release, so client runs meet only versions 1 and 3. A run
 holding a version 1 or version 2 digest was saved before #897 and recorded no folder, so it reaches
 these comparisons only through the folder rule for such runs (refusal 3a below: its saved path has
