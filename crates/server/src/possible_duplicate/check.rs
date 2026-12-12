@@ -368,10 +368,7 @@ pub async fn check_possible_duplicates(
     let prior = report.actual_usage.clone().unwrap_or_default();
     let meter = UsageMeter::continuing(controls.clone(), &prior);
     if let Some((jobs, id)) = job {
-        let (jobs, id) = (jobs.clone(), id.to_string());
-        meter.set_job_sink(crate::cost_checkpoint::CheckpointSink::new(move |cp| {
-            jobs.set_cost_checkpoint(&id, cp.clone());
-        }));
+        meter.follow_job(jobs, id);
     }
     if let Some(stop) = report
         .ledger

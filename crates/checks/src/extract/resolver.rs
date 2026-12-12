@@ -194,6 +194,16 @@ pub fn module_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
     out
 }
 
+mod cargo_crates;
+mod npm_packages;
+mod ts_extends;
+mod workspace;
+
+pub use workspace::{
+    workspace_name_edges, UnreadManifest, WorkspaceEdges, COMMENTS_NOT_READ, DOES_NOT_PARSE,
+    PACKAGES_LIST_NOT_READ,
+};
+
 // ─── shared path helpers ────────────────────────────────────────────────────────────────
 
 pub(crate) fn directory_of(path: &str) -> &str {
@@ -324,6 +334,11 @@ fn resolve_rust(importer: &str, specifier: &str, path_set: &HashSet<&str>) -> Op
 struct TsConfigFile {
     #[serde(rename = "compilerOptions", default)]
     compiler_options: TsCompilerOptions,
+    /// The configs this one extends, as written (a string or a list). Read as any JSON value so
+    /// that an `extends` of an unexpected shape never makes the whole file unreadable; only the
+    /// importer search follows it ([`workspace_name_edges`]).
+    #[serde(default)]
+    extends: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -336,8 +351,9 @@ struct TsCompilerOptions {
 
 /// Every parseable `tsconfig.json` in the file set, with the directory it governs. An importer
 /// is governed by the NEAREST ancestor tsconfig, and that tsconfig's `baseUrl` / `paths` are
-/// relative to ITS directory, as `tsc` reads them. (`extends` is not followed: a nested config
-/// that inherits its `paths` resolves nothing, a false negative.) An absent or malformed file
+/// relative to ITS directory, as `tsc` reads them. (`extends` is not followed here: a nested
+/// config that inherits its `paths` resolves nothing in the graph, a false negative. The
+/// importer search alone follows it, in [`workspace_name_edges`].) An absent or malformed file
 /// (including the common JSONC-with-comments case, which `serde_json` rejects) is simply not an
 /// entry: never a panic, never a hard error that would abort the whole resolver.
 #[derive(Debug, Default)]
@@ -450,15 +466,27 @@ fn resolve_ecma(
         ts_dir,
         ts.compiler_options.base_url.as_deref().unwrap_or("."),
     );
-    let (templates, captured) = best_paths_match(&ts.compiler_options.paths, specifier)?;
+    // `None`: an external package (or an unaliased bare specifier), correctly dropped.
+    resolve_paths_alias(&base_url, &ts.compiler_options.paths, specifier, path_set)
+}
+
+/// The file a bare `specifier` names through a `paths` map whose templates are relative to
+/// `base_url`: the best matching pattern's templates are tried in order, first file found wins.
+fn resolve_paths_alias(
+    base_url: &str,
+    paths: &HashMap<String, Vec<String>>,
+    specifier: &str,
+    path_set: &HashSet<&str>,
+) -> Option<String> {
+    let (templates, captured) = best_paths_match(paths, specifier)?;
     for template in templates {
         let templ_resolved = template.replace('*', &captured);
-        let joined = normalize_join(&base_url, &templ_resolved);
+        let joined = normalize_join(base_url, &templ_resolved);
         if let Some(found) = try_ecma_extensions(&joined, path_set) {
             return Some(found);
         }
     }
-    None // external package (or an unaliased bare specifier) — correctly dropped
+    None
 }
 
 /// A TS/TSX/JS specifier resolver built ONCE from the repo's file set, for a checker that
