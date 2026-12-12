@@ -202,8 +202,10 @@ fn start_here_says_what_each_sheet_is_and_how_many_rows_it_holds() {
     let xlsx = client_workbook();
     let grid = xlsx_sheet_grid(&xlsx, v::START_HERE).unwrap();
     for info in v::SHEETS.iter().filter(|s| s.name != v::START_HERE) {
-        // The differences sheet exists only for a project of several repos.
-        if info.name == v::PATTERNS_ACROSS_SERVICES {
+        // The differences sheet exists only for a project of several repos, and the Framework
+        // items sheet only when a problem relates to a framework item (none does here; the
+        // framework items tests hold its Start here row).
+        if info.name == v::PATTERNS_ACROSS_SERVICES || info.name == v::FRAMEWORK_ITEMS {
             continue;
         }
         let row = grid

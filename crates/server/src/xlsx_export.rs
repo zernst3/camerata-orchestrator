@@ -169,6 +169,12 @@ pub struct FindingRow {
     /// Newline-separated citation source URLs (plain text, not hyperlink objects — a cell
     /// can carry several URLs).
     citation_urls: String,
+    /// #488: the framework items the row's rule maps to ([`crate::framework_refs`]), read from
+    /// the inspection's rule snapshot under [`Self::counted_rule_id`]. `None`, and so absent from
+    /// every file, when no row of the package has a reference (the package-wide switch in
+    /// [`partition_rows_for`]); otherwise on every row, empty for an unmapped one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    framework_references: Option<Vec<crate::framework_refs::FrameworkReference>>,
     /// C4-P4 (residual defect 2): human-readable rule TITLES (never raw rule ids) — see
     /// `report_export::also_matches_titles`'s doc comment. This is ALSO the `json/inspection.json`
     /// "also_matches" field (this struct serializes verbatim), so the raw-id leak closed in the
@@ -716,6 +722,16 @@ fn partition_rows_for(
             (bucket, Some(disposition), label, String::new(), why_waiting)
         };
 
+        // #488: the mappings of the rule the row counts under (the library rule a fit moved it
+        // to), from the inspection's own rule snapshot.
+        let framework_references = Some(crate::framework_refs::references_of(
+            if fitted_rule_id.is_empty() {
+                &f.rule_id
+            } else {
+                &fitted_rule_id
+            },
+            corpus,
+        ));
         rows.push(FindingRow {
             severity,
             headline,
@@ -747,6 +763,7 @@ fn partition_rows_for(
             citation_kind,
             citation_label: citation.label,
             citation_urls,
+            framework_references,
             also_matches: crate::report_export::also_matches_titles(&f.also_matches, corpus)
                 .into_iter()
                 .chain(facts_index.carried_rules(f).iter().cloned())
@@ -853,8 +870,32 @@ fn partition_rows_for(
                 b.line,
             ))
     });
+    framework_references_switch(&mut rows);
 
     (rows, dep_rows)
+}
+
+/// #488: the package shows framework references only when a row it lists (one not ruled out)
+/// has one. Otherwise every row's references are taken away, so no file carries the field, the
+/// column or the note, and an export from a snapshot with no mapping is byte for byte what it was.
+fn framework_references_switch(rows: &mut [FindingRow]) {
+    let shown = rows.iter().any(|r| {
+        !r.is_fp
+            && r.framework_references
+                .as_ref()
+                .is_some_and(|refs| !refs.is_empty())
+    });
+    if !shown {
+        for row in rows.iter_mut() {
+            row.framework_references = None;
+        }
+    }
+}
+
+/// Whether the package shows framework references (#488): every row carries the list once one
+/// does, so the first row answers for all.
+pub(crate) fn shows_framework_references(rows: &[&FindingRow]) -> bool {
+    rows.iter().any(|r| r.framework_references.is_some())
 }
 
 /// Cap a snippet defensively against Excel's 32,767-character cell limit — NOT the PDF's
@@ -2663,9 +2704,12 @@ pub fn build_workbook_with_counts(
             .or_insert((v::DEPENDENCIES.to_string(), i as u32 + 1));
     }
 
+    // #490: the package by framework item, from All problems' own places.
+    let framework_items = framework_items_sheet::items_of_layout(&lay);
+
     // Every table, in reading order.
     let mut tables: Vec<tables::Table> = vec![
-        sheets::glossary_table(opts.internal, report_counts),
+        sheets::glossary_table(opts.internal, lay.framework_references, report_counts),
         sheets::tasks_table(&lay, subgroups::no_tree_note(reviewed)),
         sheets::fix_plan_table(&lay, subgroups::no_tree_note(reviewed)),
         sheets::all_problems_table(&lay),
@@ -2687,6 +2731,11 @@ pub fn build_workbook_with_counts(
             corpus,
         ),
     ];
+    if !framework_items.is_empty() {
+        tables.push(framework_items_sheet::framework_items_table(
+            &framework_items,
+        ));
+    }
     if let Some(patterns) = &patterns_json {
         tables.push(sheets::patterns_table(patterns));
     }
@@ -2759,6 +2808,11 @@ pub fn build_workbook_with_counts(
             sheets::key_terms_diagram_rows(report_counts).len()
                 + sheets::key_term_rows().len()
                 + v::GLOSSARY_ENTRIES.len()
+                + if lay.framework_references {
+                    v::FRAMEWORK_GLOSSARY_ENTRIES.len()
+                } else {
+                    0
+                }
                 + if opts.internal {
                     v::INTERNAL_GLOSSARY_ENTRIES.len()
                 } else {
@@ -2890,6 +2944,15 @@ pub struct FindingsExport {
     pub summary: FindingsSummary,
     /// Every count of the package, the object `report_json` carries (worked out once).
     pub counts: crate::report_export::ReportCounts,
+    /// #488: the framework references disclaimer of #487
+    /// ([`camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER`]), present only when a finding carries
+    /// a framework reference.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub framework_references_note: Option<String>,
+    /// #490: one entry per framework item a problem of All problems relates to, the rows of the
+    /// workbook's Framework items sheet. Absent (not empty) when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub framework_items: Option<Vec<crate::framework_items::FrameworkItem>>,
     pub findings: Vec<FindingRow>,
     /// H4: what the scan did not review (failed AI passes, files skipped for size or past the
     /// file cap), by path. Reused verbatim from `report_json.coverage_gaps`, like `provenance`.
@@ -3083,6 +3146,24 @@ pub struct TreeJson {
 /// `pub` (not `pub(crate)`): needed both by `lib.rs`'s product-export route and by the
 /// integration test `tests/generate_sample_report.rs`, which links `camerata-server` as an
 /// external crate.
+/// #490: the package's framework items, from All problems' own places in its own order: the
+/// one list the workbook's Framework items sheet, `json/inspection.json` and the PDF print.
+pub fn framework_items(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    chosen_options: &HashMap<String, String>,
+    internal: bool,
+) -> Vec<crate::framework_items::FrameworkItem> {
+    let (rows, dep_rows) = partition_rows_for(reviewed, corpus, chosen_options, internal);
+    let plan_rows = subgroups::in_plan_order(subgroups::fix_facts(
+        reviewed, &rows, &dep_rows, corpus, false,
+    ));
+    let sorted_deps = sheets::sorted_deps(&dep_rows);
+    let multi_repo = reviewed.report().repos.len() > 1;
+    let lay = sheets::Layout::new(&rows, &plan_rows, &sorted_deps, internal, multi_repo);
+    framework_items_sheet::items_of_layout(&lay)
+}
+
 pub fn build_findings_export(
     reviewed: &ReviewedReport,
     corpus: Option<&camerata_rules::RuleSet>,
@@ -3097,8 +3178,20 @@ pub fn build_findings_export(
         let plan: Vec<&subgroups::FixFacts> = plan.iter().collect();
         tasks::tasks_json(&plan, &tasks::tasks_of(&plan))
     };
+    let framework_items = Some(framework_items(
+        reviewed,
+        corpus,
+        chosen_options,
+        report_json.internal,
+    ))
+    .filter(|items| !items.is_empty());
     let findings: Vec<FindingRow> = rows.into_iter().filter(|r| !r.is_fp).collect();
+    let framework_references_note =
+        shows_framework_references(&findings.iter().collect::<Vec<_>>())
+            .then(|| camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER.to_string());
     FindingsExport {
+        framework_references_note,
+        framework_items,
         tasks,
         open_beside_ruled_out,
         provenance: report_json.cover.clone(),
@@ -3218,7 +3311,7 @@ pub fn build_json_exports(
 /// one cell - CSV is flat, so a nested value is preserved losslessly as JSON rather than
 /// dropped. Deriving CSV from the SAME JSON the `json/` files carry makes the two formats agree
 /// by construction.
-fn json_array_to_csv(value: &serde_json::Value) -> anyhow::Result<Vec<u8>> {
+pub(crate) fn json_array_to_csv(value: &serde_json::Value) -> anyhow::Result<Vec<u8>> {
     let rows = value.as_array().cloned().unwrap_or_default();
 
     // Header: union of keys, first-seen order.
@@ -3245,6 +3338,11 @@ fn json_array_to_csv(value: &serde_json::Value) -> anyhow::Result<Vec<u8>> {
                 Some(serde_json::Value::String(s)) => s.clone(),
                 Some(serde_json::Value::Bool(b)) => b.to_string(),
                 Some(serde_json::Value::Number(n)) => n.to_string(),
+                // #488: a finding's framework references are their labels, joined.
+                Some(other) if key == crate::framework_refs::FIELD => {
+                    crate::framework_refs::csv_cell(other)
+                        .unwrap_or_else(|| serde_json::to_string(other).unwrap_or_default())
+                }
                 // Flat format: a nested value is kept losslessly as compact JSON in its cell.
                 Some(other) => serde_json::to_string(other).unwrap_or_default(),
             })
@@ -3285,6 +3383,7 @@ pub fn build_csv_exports(
     Ok(csv)
 }
 
+mod framework_items_sheet;
 pub mod review_sheets;
 mod sheets;
 mod subgroups;

@@ -50,6 +50,8 @@ pub const YOUR_CONVENTIONS: &str = "Your conventions";
 pub const DEPARTURES: &str = "Departures";
 pub const DEPENDENCIES: &str = "Dependencies";
 pub const RULES_CHECKED: &str = "Rules checked";
+/// #490: the package by framework item, only in a package that shows framework references.
+pub const FRAMEWORK_ITEMS: &str = "Framework items";
 pub const PATTERNS_ACROSS_SERVICES: &str = "Patterns across services";
 pub const RULED_OUT: &str = camerata_api_types::RULED_OUT_SHEET;
 pub const NOT_CHECKED: &str = "Not checked";
@@ -104,7 +106,7 @@ pub struct SheetInfo {
 
 /// Every sheet a client workbook can hold, in reading order. The Patterns across services
 /// sheet exists only for a project of several repos.
-pub const SHEETS: [SheetInfo; 16] = [
+pub const SHEETS: [SheetInfo; 17] = [
     SheetInfo {
         name: START_HERE,
         group: SheetGroup::Start,
@@ -158,6 +160,11 @@ pub const SHEETS: [SheetInfo; 16] = [
         name: RULES_CHECKED,
         group: SheetGroup::WhatWeChecked,
         purpose: "Every rule we ran and what it found.",
+    },
+    SheetInfo {
+        name: FRAMEWORK_ITEMS,
+        group: SheetGroup::WhatWeChecked,
+        purpose: "Each framework item a problem relates to, with the problems that relate to it.",
     },
     SheetInfo {
         name: PATTERNS_ACROSS_SERVICES,
@@ -342,6 +349,17 @@ pub const H_DECISION_SO_FAR: &str = "Decision so far";
 pub const H_WHY_IT_IS_WAITING: &str = "Why it is waiting";
 pub const H_SOURCE: &str = "Source";
 pub const H_STANDARD_CITED: &str = "Standard cited";
+/// #488: the framework items a problem's rule relates to, one label per line. On All problems and
+/// Fix plan, only in a package where a finding has a framework reference.
+pub const H_FRAMEWORK_REFERENCES: &str = "Framework references";
+/// #490: the Framework items sheet's columns. A problem is a row of All problems, named by its Row
+/// id; "finding" is not a word of the workbook (it is retired for "Problem").
+pub const H_FRAMEWORK: &str = "Framework";
+pub const H_REFERENCE: &str = "Reference";
+pub const H_TITLE: &str = "Title";
+pub const H_RELATION: &str = "Relation";
+pub const H_PROBLEMS: &str = "Problems";
+pub const H_ROW_IDS: &str = "Row ids";
 pub const H_CODE_SEEN: &str = "Code seen";
 pub const H_FIX_TYPE: &str = "Fix type";
 pub const H_ALSO_FOUND_AT: &str = "Also found at";
@@ -1377,7 +1395,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     .key(12, "How sure the review is that a problem is real."),
     e(
         MODEL_STAGES,
-        "The stages of the inspection that called a model, listed as Inspection models by stage on the Start here sheet and in How this was done in the report. The stages are Finder (Finder and the checks across repos on a project of several repos), Rule matching (whether a problem the finder named itself matches a rule in the library), Group review, Duplicate check, Clone check, Fix text, Calibration, Problem detail, Alternative options and Deep compliance and security review. A stage that made no model call is left off. Each stage names the model it ran on, its reasoning effort and whether it ran in batch or live. Reasoning effort is how much the model was asked to think before it answered; it is not the Effort of a fix. Batch means the calls went through the model provider's batch service; live means each call was answered as it was made. A stage that says effort not recorded is from an inspection saved before the effort was recorded.",
+        "The stages of the inspection that called a model, listed as Inspection models by stage on the Start here sheet and in How this was done in the report. The stages are Finder (Finder and the checks across repos on a project of several repos), Rule matching (whether a problem the finder named itself matches a rule in the library), Group review, Duplicate check, Clone check, Fix text, Calibration, Problem detail, Alternative options and Deep security review. A stage that made no model call is left off. Each stage names the model it ran on, its reasoning effort and whether it ran in batch or live. Reasoning effort is how much the model was asked to think before it answered; it is not the Effort of a fix. Batch means the calls went through the model provider's batch service; live means each call was answered as it was made. A stage that says effort not recorded is from an inspection saved before the effort was recorded.",
         "Start here (Inspection models by stage); How this was done in the report",
     )
     .key(13, "The stages of the inspection that called a model. Each names the model it ran on and its reasoning effort. The list is in How this was done and on the Start here sheet."),
@@ -2020,6 +2038,21 @@ pub fn glossary_markdown() -> String {
 }
 
 /// Terms only a reviewer's export defines.
+/// The Glossary rows of the framework surfaces (#488, #490), printed only in a package that shows
+/// framework references, so a package without them keeps its Glossary as it was.
+pub const FRAMEWORK_GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
+    e(
+        "Framework references",
+        "The published framework items a problem's rule relates to, from the rule's own mapping: the framework, the item and how the rule relates to it (relates to, or evidence for). They are material for your own review and say nothing about whether your product or organization follows any framework.",
+        "All problems, Fix plan",
+    ),
+    e(
+        "Framework items",
+        "One row for each framework item at least one problem relates to, with the number of problems and their Row ids. An item no problem relates to is not listed.",
+        "The What we checked tabs",
+    ),
+];
+
 pub const INTERNAL_GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         "Escalated",
@@ -2323,6 +2356,7 @@ mod tests {
         GLOSSARY_ENTRIES
             .iter()
             .chain(INTERNAL_GLOSSARY_ENTRIES)
+            .chain(FRAMEWORK_GLOSSARY_ENTRIES)
             .map(|e| e.term.to_lowercase())
             .collect()
     }
