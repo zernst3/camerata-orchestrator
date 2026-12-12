@@ -1,0 +1,9 @@
+id = "saved-replies-policy-only-in-the-export-twin"
+issue = 853
+claim = "rules-set-in-the-dashboard"
+rule_id = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
+file = "supabase/schemas/saved_replies.sql"
+marker = "planted: saved-replies-policy-only-in-the-export-twin"
+expect = "no finding"
+found_by = "finder"
+why = "A policy added in the Supabase dashboard, so it exists only in the export, that lets each author edit only their own saved replies."
