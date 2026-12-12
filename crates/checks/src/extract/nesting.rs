@@ -17,12 +17,21 @@
 //! |---|---|---|
 //! | `syn` (Rust) | about 100 braces, 140 brackets, 170 parens | [`MAX_RUST_NESTING`] = 64 |
 //! | tree-sitter walkers (TS, TSX, JS, Python) | about 3,000 | [`MAX_TREE_NESTING`] = 400 |
+//! | `toml` (every scanned `.toml` and Python lockfile) | about 96 inline tables, 106 arrays | [`MAX_TOML_NESTING`] = 32 |
 //!
 //! A file over the limit is treated like one that failed to parse: the extractors return
 //! nothing for it (a worse result, never a crash). The scan therefore skips such a file's AST
 //! checks; its text-based checks still run.
+//!
+//! The TOML guard ([`toml_guard`], #990) lives in `camerata-ai-detect`, the lowest crate that
+//! parses a scanned repository's TOML, and is re-exported here beside the others. It refuses a
+//! text by name rather than returning nothing: the server's file walk lists a `.toml` file over
+//! the limit as not read, with [`toml_guard::too_deep_label`] as the reason.
 
 use super::SourceLang;
+
+pub use camerata_ai_detect::toml_guard;
+pub use camerata_ai_detect::toml_guard::MAX_TOML_NESTING;
 
 /// Deepest bracket nesting `syn` is given.
 pub const MAX_RUST_NESTING: usize = 64;

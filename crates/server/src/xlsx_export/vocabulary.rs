@@ -2479,6 +2479,7 @@ mod tests {
             crate::scan_ledger::SkipReason::NotInspectedVersionsOnly.label(),
             crate::scan_ledger::SkipReason::Symlink.label(),
             crate::scan_ledger::SkipReason::NameNotText.label(),
+            crate::scan_ledger::SkipReason::TooDeeplyNested.label(),
             crate::scan_ledger::SkipReason::SmartContract.label(),
             crate::scan_ledger::SkipReason::UnrecognizedType.label(),
             crate::scan_ledger::SkipReason::BinaryFile.label(),

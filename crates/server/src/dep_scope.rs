@@ -367,14 +367,28 @@ fn cargo_declared(
 /// The `Cargo.toml` texts of the folder and of the workspace members it lists (a folder path or
 /// `folder/*`), read only inside the repository. A member that cannot be read here is simply not
 /// in the list: the lockfile's local package it belongs to then has no manifest and the whole
-/// lockfile is unknown ([`cargo_index`]).
-fn cargo_manifests(dir: &Path, root_real: &Path) -> Vec<String> {
+/// lockfile is unknown ([`cargo_index`]). A manifest nested too deep to parse safely is named in
+/// `too_deep` by its path under `repo_root` (#990).
+fn cargo_manifests(
+    dir: &Path,
+    repo_root: &Path,
+    root_real: &Path,
+    too_deep: &mut Vec<String>,
+) -> Vec<String> {
     let mut texts: Vec<String> = Vec::new();
-    let Some(root) = read_inside(&dir.join("Cargo.toml"), root_real) else {
+    let mut read = |path: &Path| -> Option<String> {
+        let text = read_inside(path, root_real)?;
+        if !camerata_ai_detect::toml_guard::within_limit(&text) {
+            too_deep.push(relative_to(path, repo_root));
+        }
+        Some(text)
+    };
+    let Some(root) = read(&dir.join("Cargo.toml")) else {
         return texts;
     };
-    let members: Vec<String> = root
-        .parse::<toml::Table>()
+    // Every parse here is behind the depth check (#990): a manifest or lockfile nested too deep
+    // to parse safely is unknown, which makes the whole lockfile unknown (fail closed).
+    let members: Vec<String> = camerata_ai_detect::toml_guard::parse_table(&root)
         .ok()
         .and_then(|d| {
             d.get("workspace")?.get("members")?.as_array().map(|a| {
@@ -417,7 +431,7 @@ fn cargo_manifests(dir: &Path, root_real: &Path) -> Vec<String> {
             vec![dir.join(&base)]
         };
         for folder in folders {
-            if let Some(text) = read_inside(&folder.join("Cargo.toml"), root_real) {
+            if let Some(text) = read(&folder.join("Cargo.toml")) {
                 texts.push(text);
             }
         }
@@ -425,11 +439,19 @@ fn cargo_manifests(dir: &Path, root_real: &Path) -> Vec<String> {
     texts
 }
 
+/// `path` relative to `repo_root`, with forward slashes, as a report names a file.
+fn relative_to(path: &Path, repo_root: &Path) -> String {
+    path.strip_prefix(repo_root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
 /// The graph of `Cargo.lock`, rooted at each local package's own declarations. `None` (the whole
 /// lockfile unknown) when a local package of the lockfile has no manifest read here, or a
 /// dependency of one is not declared in its manifest.
 fn cargo_index(lock: &str, manifests: &[String]) -> Option<Index> {
-    let doc = lock.parse::<toml::Table>().ok()?;
+    let doc = camerata_ai_detect::toml_guard::parse_table(lock).ok()?;
     let packages = doc.get("package")?.as_array()?;
     struct Node {
         name: String,
@@ -460,7 +482,7 @@ fn cargo_index(lock: &str, manifests: &[String]) -> Option<Index> {
     // The workspace's shared dependency table: key -> crate name.
     let parsed: Vec<toml::Table> = manifests
         .iter()
-        .filter_map(|m| m.parse::<toml::Table>().ok())
+        .filter_map(|m| camerata_ai_detect::toml_guard::parse_table(m).ok())
         .collect();
     let mut workspace_deps: BTreeMap<String, String> = BTreeMap::new();
     for doc in &parsed {
@@ -635,8 +657,9 @@ fn pub_index(lock: &str) -> Index {
 
 /// The facts of the lockfile at `repo_root/lock_rel`, read with the manifest beside it. `None`
 /// when nothing can be read: a format not read here, a file that is missing, too large or not
-/// inside the repository.
-fn read_index(repo_root: &Path, lock_rel: &str) -> Option<Index> {
+/// inside the repository. A TOML file read here and nested too deep to parse safely is named in
+/// `too_deep` by its path under `repo_root` (#990); the lockfile is then unknown (fail closed).
+fn read_index(repo_root: &Path, lock_rel: &str, too_deep: &mut Vec<String>) -> Option<Index> {
     let rel = Path::new(lock_rel);
     if rel.is_absolute() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
         return None;
@@ -667,7 +690,10 @@ fn read_index(repo_root: &Path, lock_rel: &str) -> Option<Index> {
         }
         "Cargo.lock" => {
             let lock = lock?;
-            let manifests = cargo_manifests(&dir, &root_real);
+            if !camerata_ai_detect::toml_guard::within_limit(&lock) {
+                too_deep.push(lock_rel.to_string());
+            }
+            let manifests = cargo_manifests(&dir, repo_root, &root_real, too_deep);
             cargo_index(&lock, &manifests).or_else(|| Some(Index::default()))
         }
         "pubspec.lock" => Some(pub_index(&lock?)),
@@ -829,11 +855,15 @@ fn restore_severity(f: &mut Finding) {
 /// is each repo's name and inspected folder; a repo with no folder keeps what its rows already
 /// say (a row never read gets `unknown`). Deterministic and repeatable. Returns whether any
 /// severity changed (the review tree is rebuilt then, so a Fix carries the severity of its rows).
+///
+/// A lockfile or manifest read here and nested too deep to parse safely is named in the report's
+/// not-read list (#990), once however many passes read it.
 pub fn settle_dependency_scopes(
     report: &mut crate::onboard::ScanReport,
     sources: &[(String, PathBuf)],
 ) -> bool {
     let mut indexes: BTreeMap<(String, String), Option<Index>> = BTreeMap::new();
+    let mut too_deep: BTreeSet<(String, String)> = BTreeSet::new();
     let mut changed = false;
     for f in report.findings.iter_mut() {
         if f.rule_id != DEP_AUDIT_RULE_ID || crate::engine_discard::is_discarded(f) {
@@ -848,10 +878,11 @@ pub fn settle_dependency_scopes(
             let index = indexes
                 .entry((f.repo.clone(), f.path.clone()))
                 .or_insert_with(|| {
-                    sources
-                        .iter()
-                        .find(|(repo, _)| *repo == f.repo)
-                        .and_then(|(_, dir)| read_index(dir, &f.path))
+                    let (repo, dir) = sources.iter().find(|(repo, _)| *repo == f.repo)?;
+                    let mut refused = Vec::new();
+                    let index = read_index(dir, &f.path, &mut refused);
+                    too_deep.extend(refused.into_iter().map(|path| (repo.clone(), path)));
+                    index
                 });
             index.as_ref().map(|i| i.lookup(&name, &version))
         });
@@ -910,6 +941,14 @@ pub fn settle_dependency_scopes(
         }
         let lowered = (target != base).then_some((base.as_str(), target.as_str()));
         write_scope_sentences(f, scope, lowered, not_lowered);
+    }
+    for (repo, path) in too_deep {
+        let bytes = sources
+            .iter()
+            .find(|(name, _)| *name == repo)
+            .and_then(|(_, dir)| std::fs::metadata(dir.join(&path)).ok())
+            .map(|m| m.len());
+        report.ledger.record_too_deep_read(&repo, &path, bytes);
     }
     if changed {
         report.attach_tree();

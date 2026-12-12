@@ -36,6 +36,21 @@ pub(crate) const CTRL_INVEST_POST_COMMENT: &str = "invest-post-comment";
 pub(crate) const CTRL_CI_STORY_MECHANICAL: &str = "ci-story-mechanical";
 pub(crate) const CTRL_CI_STORY_ARCHITECTURAL: &str = "ci-story-architectural";
 pub(crate) const CTRL_CI_STORY_VCS_METADATA: &str = "ci-story-vcs-metadata";
+/// "Add rules to repo(s)" on the proposed rules table (#814).
+pub(crate) const CTRL_APPLY_RULES: &str = "apply-rules";
+/// "Emit rules locally" on the Rules screen, refused when Push or Open a PR is ticked (#814).
+pub(crate) const CTRL_EMIT_LOCAL: &str = "emit-local";
+/// The Intake work item comment (#814).
+pub(crate) const CTRL_INTAKE_COMMENT_TEXT: &str = "intake-comment-text";
+pub(crate) const CTRL_INTAKE_POST_COMMENT: &str = "intake-post-comment";
+/// The Ship panel's "Comment link" on the story (#814).
+pub(crate) const CTRL_COMMENT_LINK: &str = "comment-link";
+
+/// Whether one repository's result in a per-repository answer (Apply, Open governance PR, Emit
+/// rules locally) is a delivery refusal: the server marks it with `refused` (#814).
+pub(crate) fn is_refused(refused: Option<&str>) -> bool {
+    refused == Some(REFUSED)
+}
 
 /// The label of the link button.
 pub(crate) const DOCS_LINK_LABEL: &str = "What the approval step will do";
