@@ -1899,6 +1899,7 @@ async fn apply_local_rejects_nul_byte_repo() {
     let tmp = std::env::temp_dir();
     let err = crate::workspace::apply_local(
         &crate::project::ProjectStore::new(),
+        &crate::key_values::FoundKeyValues::none(),
         &tmp,
         "\u{0}__single_repo__",
         None,

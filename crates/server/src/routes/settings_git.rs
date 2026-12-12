@@ -465,6 +465,7 @@ pub(crate) async fn ship_repo(
     let root = std::path::PathBuf::from(root);
     let url = crate::workspace::ship(
         &state.projects,
+        &crate::key_values::FoundKeyValues::of(&state),
         &req.repo,
         &req.branch,
         &req.title,

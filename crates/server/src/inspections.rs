@@ -183,6 +183,19 @@ pub struct InspectionStore {
     /// Rule snapshots kept by an in-memory store (digest -> file bytes). A file-backed store keeps
     /// them on disk instead ([`rule_snapshots`]).
     snapshots: Arc<Mutex<BTreeMap<String, Arc<Vec<u8>>>>>,
+    /// Files that did not read when the store opened and could not be moved aside either (they
+    /// still carry their `.json` name). See [`InspectionStore::unread_files`].
+    not_moved: Arc<Mutex<Vec<String>>>,
+}
+
+/// The suffix a project file that did not read is moved aside to.
+pub const SET_ASIDE_SUFFIX: &str = ".json.corrupt";
+
+fn file_name_of(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 /// Give every finding its stable site key ([`camerata_api_types::site_key`]). Ordinals are
@@ -237,6 +250,7 @@ impl InspectionStore {
     /// reported with `tracing::warn!`.
     pub fn at(dir: PathBuf) -> Self {
         let mut mem: BTreeMap<String, Vec<InspectionEntry>> = BTreeMap::new();
+        let mut not_moved: Vec<String> = Vec::new();
         if let Ok(read) = std::fs::read_dir(&dir) {
             let mut files: Vec<PathBuf> = read
                 .filter_map(Result::ok)
@@ -264,7 +278,9 @@ impl InspectionStore {
                             moved_to = %aside.display(),
                             "inspection file did not parse; moving it aside"
                         );
-                        let _ = std::fs::rename(&path, &aside);
+                        if std::fs::rename(&path, &aside).is_err() {
+                            not_moved.push(file_name_of(&path));
+                        }
                     }
                 }
             }
@@ -273,7 +289,39 @@ impl InspectionStore {
             dir: Some(Arc::new(dir)),
             mem: Arc::new(Mutex::new(mem)),
             snapshots: Arc::default(),
+            not_moved: Arc::new(Mutex::new(not_moved)),
         }
+    }
+
+    /// The inspection files this store cannot read, by name, never their content (#1006). The
+    /// key values the inspections in them found are unknown, so a text sent to a code host
+    /// cannot be checked against them and the send refuses (fail closed). Read now, not at
+    /// open: every `*.json.corrupt` in the folder (a file moved aside at this open or an earlier
+    /// one), a file that could be neither read nor moved aside, and the folder itself when it
+    /// exists but cannot be listed. Removing or restoring a set-aside file clears it.
+    pub fn unread_files(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .not_moved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(dir) = self.dir.as_deref() {
+            match std::fs::read_dir(dir) {
+                Ok(read) => {
+                    let mut aside: Vec<String> = read
+                        .filter_map(Result::ok)
+                        .map(|e| e.file_name().to_string_lossy().into_owned())
+                        .filter(|name| name.ends_with(SET_ASIDE_SUFFIX))
+                        .collect();
+                    aside.sort();
+                    out.extend(aside);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => out.push("the inspections folder".to_string()),
+            }
+        }
+        out.dedup();
+        out
     }
 
     /// The directory the store persists into, if any.
@@ -422,6 +470,14 @@ impl InspectionStore {
             .get(project_id)
             .and_then(|l| l.iter().rev().find(|e| e.sha_for(repo).is_some()))
             .cloned()
+    }
+
+    /// Call `f` with every entry of every project, under the lock and without cloning. How the
+    /// key-value check of a send reads every saved inspection's list (#1006).
+    pub fn for_each_entry(&self, mut f: impl FnMut(&InspectionEntry)) {
+        for entry in self.lock().values().flatten() {
+            f(entry);
+        }
     }
 
     /// Every entry for a project, newest first.

@@ -10,7 +10,9 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::delivery_notice::click_support::{escaped, posts, refusal_body, Mounted, ToastList};
+use crate::delivery_notice::click_support::{
+    escaped, key_value_refusal_body, posts, refusal_body, Mounted, ToastList, KEY_VALUE_SENTENCE,
+};
 use crate::delivery_notice::NOTICE;
 
 const PR_COMMENT_ROUTE: &str = "/api/uow/S-1/pr/comment";
@@ -132,4 +134,51 @@ async fn a_comment_that_fails_for_another_reason_still_says_it_could_not_be_post
         })
         .await;
     assert!(!html.contains(&escaped(NOTICE)), "{html}");
+}
+
+/// #1006: a comment whose text holds a key value the secret search found is refused by the server
+/// with the seal sweep's sentence. The real control posts once and shows that sentence, never a
+/// failure to post; the sentence names where the value was found and never the value.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_pull_request_comment_holding_a_found_key_value_shows_the_seal_sweep_sentence() {
+    let server = stub(
+        PR_COMMENT_ROUTE,
+        ResponseTemplate::new(409).set_body_json(key_value_refusal_body()),
+    )
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(PrCommentPage);
+    page.pump(300).await;
+    page.input("pr-comment-text", "Looks good");
+    page.pump(50).await;
+    page.click("post-pr-comment");
+    let html = page
+        .until("the sentence", |h| h.contains(&escaped(KEY_VALUE_SENTENCE)))
+        .await;
+    assert!(!html.contains("Could not post"), "{html}");
+    assert!(!html.contains(&escaped(NOTICE)), "{html}");
+    assert_eq!(comment_posts(&server, PR_COMMENT_ROUTE).await, 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_work_item_comment_holding_a_found_key_value_shows_the_seal_sweep_sentence() {
+    let server = stub(
+        ITEM_COMMENT_ROUTE,
+        ResponseTemplate::new(409).set_body_json(key_value_refusal_body()),
+    )
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(InvestigationCommentPage);
+    page.until("the comment box", |h| h.contains("Write a comment to post"))
+        .await;
+    page.input("invest-comment-text", "A note for the team");
+    page.pump(50).await;
+    page.click("invest-post-comment");
+    let html = page
+        .until("the sentence", |h| h.contains(&escaped(KEY_VALUE_SENTENCE)))
+        .await;
+    assert!(!html.contains("Could not post"), "{html}");
+    assert_eq!(comment_posts(&server, ITEM_COMMENT_ROUTE).await, 1);
 }

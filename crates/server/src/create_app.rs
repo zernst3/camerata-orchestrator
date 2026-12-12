@@ -247,6 +247,12 @@ async fn scaffold_and_register(
         )
         .into());
     }
+    // #1006: the new repository's name and description are text the code host shows; one that
+    // holds a found key value is refused before anything is scaffolded, created or pushed.
+    crate::key_values::FoundKeyValues::of(state).refuse_send(
+        "The new repository",
+        &format!("{}\n{}", reqs.name, reqs.description),
+    )?;
     let root = state.settings().workspace_root().ok_or_else(|| {
         anyhow::anyhow!(
             "no workspace folder is set. Pick a workspace folder first (Settings → Workspace), then try again."

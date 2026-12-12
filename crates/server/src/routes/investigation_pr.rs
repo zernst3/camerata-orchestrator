@@ -825,6 +825,33 @@ pub(crate) async fn uow_pr_open(
     if let Err(refusal) = crate::client_delivery::refuse_client_repo(&state.projects, &repo) {
         return refusal.into_response();
     }
+    // The PR's title and body, made before anything is pushed. Camerata authors them, so it makes
+    // them COMPLIANT with the project's active process rules (the gate below HARD-BLOCKS them).
+    let vcs_config = crate::vcs_choke::config_for_unit(
+        &process_rule_config_for(&state, &active_project_id(&state)),
+        &uow,
+    );
+    let numeric_id = uow.commit_reference();
+    let summary = uow
+        .work_item
+        .as_deref()
+        .map(|w| format!("{w}: {story_id}"))
+        .unwrap_or_else(|| format!("Camerata: {story_id}"));
+    let (title, body) = crate::vcs_choke::compliant_machine_pr(
+        &vcs_config,
+        &summary,
+        &format!("Opened by Camerata for story `{story_id}`."),
+        &numeric_id,
+    );
+    // #1006: a PR whose text holds a found key value is refused before the push, so nothing is
+    // sent; `open_pr_with_base` checks again before it builds the request.
+    let keys = crate::key_values::FoundKeyValues::of(&state);
+    if let Err(refusal) = keys.refuse_send(
+        "The pull request",
+        &crate::key_values::titled(&title, &body),
+    ) {
+        return refusal.send_response();
+    }
     let override_path = state.settings.repo_path(&repo);
     let workspace_root = state.settings.workspace_root();
     let Some(dir) = crate::workspace::resolve_uow_worktree(
@@ -854,31 +881,15 @@ pub(crate) async fn uow_pr_open(
     }
     // Open (or discover) the PR into the chosen base.
     //
-    // GAP-2 chokepoint. Camerata authors this PR's title + body, so it makes them COMPLIANT
-    // with the project's active process rules and HARD-BLOCK gates them. A non-compliant
-    // machine PR surfaces as an error here rather than opening an ungated PR.
-    let vcs_config = crate::vcs_choke::config_for_unit(
-        &process_rule_config_for(&state, &active_project_id(&state)),
-        &uow,
-    );
-    let numeric_id = uow.commit_reference();
-    let summary = uow
-        .work_item
-        .as_deref()
-        .map(|w| format!("{w}: {story_id}"))
-        .unwrap_or_else(|| format!("Camerata: {story_id}"));
-    let (title, body) = crate::vcs_choke::compliant_machine_pr(
-        &vcs_config,
-        &summary,
-        &format!("Opened by Camerata for story `{story_id}`."),
-        &numeric_id,
-    );
+    // GAP-2 chokepoint: the machine PR made above is HARD-BLOCK gated. A non-compliant machine
+    // PR surfaces as an error here rather than opening an ungated PR.
     if let Err(e) = crate::vcs_choke::gated_pr(&vcs_config, &title, &body) {
         return bad(format!("VCS-action gate blocked the machine PR: {e}"));
     }
     let base = req.base_branch.as_deref();
     match crate::workspace::open_pr_with_base(
         &state.projects,
+        &keys,
         &repo,
         &branch,
         base,
@@ -907,8 +918,8 @@ pub(crate) async fn uow_pr_open(
             }))
             .into_response()
         }
-        Err(e) => match crate::client_delivery::refusal_in(&e) {
-            Some(refusal) => refusal.into_response(),
+        Err(e) => match crate::client_delivery::refused_response(&e) {
+            Some(refused) => refused,
             None => bad(format!("could not open the PR: {e}")),
         },
     }
@@ -983,6 +994,12 @@ pub(crate) async fn uow_pr_comment(
     if req.body.trim().is_empty() {
         return bad("comment body must not be empty".to_string());
     }
+    // #1006: a comment that holds a found key value is refused before the code host is asked
+    // anything; `post_pr_comment` checks again before it builds the request.
+    let keys = crate::key_values::FoundKeyValues::of(&state);
+    if let Err(refusal) = keys.refuse_send("The comment", &req.body) {
+        return refusal.send_response();
+    }
     let uow = state.uow.get_or_create(&story_id);
     let Some(repo) = uow.repo().map(str::to_string) else {
         return bad(NO_UNIT_REPO.to_string());
@@ -992,10 +1009,19 @@ pub(crate) async fn uow_pr_comment(
     else {
         return bad("no PR for this UoW yet — open one first".to_string());
     };
-    match crate::pr::post_pr_comment(&state.projects, &repo, info.number, &req.body, &token).await {
+    match crate::pr::post_pr_comment(
+        &state.projects,
+        &keys,
+        &repo,
+        info.number,
+        &req.body,
+        &token,
+    )
+    .await
+    {
         Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })).into_response(),
-        Err(e) => match crate::client_delivery::refusal_in(&e) {
-            Some(refusal) => refusal.into_response(),
+        Err(e) => match crate::client_delivery::refused_response(&e) {
+            Some(refused) => refused,
             None => bad(format!("could not post the comment: {e}")),
         },
     }

@@ -393,12 +393,13 @@ pub async fn pr_checks(repo: &str, head_sha: &str, token: &str) -> anyhow::Resul
 /// created comment's `html_url`.
 pub async fn post_pr_comment(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     repo: &str,
     number: u64,
     body: &str,
     token: &str,
 ) -> anyhow::Result<String> {
-    crate::github_issues::comment_on_issue(projects, repo, number, body, token).await
+    crate::github_issues::comment_on_issue(projects, keys, repo, number, body, token).await
 }
 
 // ── discovery + store (idempotent) ───────────────────────────────────────────────

@@ -224,3 +224,37 @@ async fn ship_all_on_an_internal_project_ships_with_no_notice() {
     );
     assert!(!page.html().contains("delivery-notice"), "{}", page.html());
 }
+
+/// #1006: on any project, a pull request whose title or body holds a key value the secret search
+/// found is refused before the push. The real Open PR control shows the seal sweep's sentence
+/// under it with the link to the key-value Docs section, and sends nothing more.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn push_and_open_pr_holding_a_found_key_value_shows_the_seal_sweep_sentence() {
+    use crate::delivery_notice::click_support::{
+        escaped, key_value_refusal_body, KEY_VALUE_SENTENCE,
+    };
+    use crate::delivery_notice::{KEY_VALUES_LINK_LABEL, KEY_VALUES_SECTION_HEADING};
+    let server = stub(
+        false,
+        ResponseTemplate::new(409).set_body_json(key_value_refusal_body()),
+    )
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(PrPanelPage);
+    page.pump(300).await;
+    page.click(CTRL_OPEN_PR);
+    let html = page
+        .until("the sentence", |h| h.contains(&escaped(KEY_VALUE_SENTENCE)))
+        .await;
+    assert!(html.contains(KEY_VALUES_LINK_LABEL), "{html}");
+    assert!(
+        html.contains(&format!("delivery-notice:{CTRL_OPEN_PR}")),
+        "the sentence sits under the control: {html}"
+    );
+    assert!(!html.contains("Could not"), "{html}");
+    assert_eq!(delivery_posts(&server).await, vec![OPEN_ROUTE.to_string()]);
+    page.click(&format!("delivery-docs-link:{CTRL_OPEN_PR}"));
+    page.pump(100).await;
+    assert_eq!(page.docs_section(), Some(KEY_VALUES_SECTION_HEADING));
+}

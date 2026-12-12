@@ -555,54 +555,161 @@ async fn every_delivery_primitive_refuses_a_client_repo_itself_and_passes_an_int
         push_primitive(p, dir, repo, "work", "tok").await
     });
     both!("ship", |repo, owner, nm| async {
-        crate::workspace::ship(p, repo, "work", "t", "b", dir, "tok").await
+        crate::workspace::ship(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            repo,
+            "work",
+            "t",
+            "b",
+            dir,
+            "tok",
+        )
+        .await
     });
     both!("open_pr_with_base", |repo, owner, nm| async {
-        crate::workspace::open_pr_with_base(p, repo, "work", None, "t", "b", "tok")
-            .await
-            .map(|_| ())
+        crate::workspace::open_pr_with_base(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            repo,
+            "work",
+            None,
+            "t",
+            "b",
+            "tok",
+        )
+        .await
+        .map(|_| ())
     });
     both!("open_branch_pr", |repo, owner, nm| async {
-        crate::workspace::open_branch_pr(p, repo, "work", "t", "b", "tok").await
+        crate::workspace::open_branch_pr(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            repo,
+            "work",
+            "t",
+            "b",
+            "tok",
+        )
+        .await
     });
     both!("apply_local push", |repo, owner, nm| async {
-        crate::workspace::apply_local(p, dir, repo, None, "work", &files, "m", "tok", true, true)
-            .await
+        crate::workspace::apply_local(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            dir,
+            repo,
+            None,
+            "work",
+            &files,
+            "m",
+            "tok",
+            true,
+            true,
+        )
+        .await
     });
     both!("arm_repo", |repo, owner, nm| async {
-        crate::arm::arm_repo(p, owner, nm, "tok", &files).await
+        crate::arm::arm_repo(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            owner,
+            nm,
+            "tok",
+            &files,
+        )
+        .await
     });
     both!("arm post_pr_comment", |repo, owner, nm| async {
-        crate::arm::post_pr_comment(p, owner, nm, 1, "b", "tok").await
+        crate::arm::post_pr_comment(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            owner,
+            nm,
+            1,
+            "b",
+            "tok",
+        )
+        .await
     });
     both!("pr post_pr_comment", |repo, owner, nm| async {
-        crate::pr::post_pr_comment(p, repo, 1, "b", "tok").await
+        crate::pr::post_pr_comment(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            repo,
+            1,
+            "b",
+            "tok",
+        )
+        .await
     });
     both!("comment_on_issue", |repo, owner, nm| async {
-        crate::github_issues::comment_on_issue(p, repo, 1, "b", "tok").await
+        crate::github_issues::comment_on_issue(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            repo,
+            1,
+            "b",
+            "tok",
+        )
+        .await
     });
     both!("add_assignee_to_issue", |repo, owner, nm| async {
         crate::github_issues::add_assignee_to_issue(p, repo, 1, "someone", "tok").await
     });
     both!("create_issue_returning_id", |repo, owner, nm| async {
-        crate::github_issues::create_issue_returning_id(p, owner, nm, "tok", "t", "b").await
+        crate::github_issues::create_issue_returning_id(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            owner,
+            nm,
+            "tok",
+            "t",
+            "b",
+        )
+        .await
     });
     both!("link_sub_issue", |repo, owner, nm| async {
         crate::github_issues::link_sub_issue(p, owner, nm, 1, 2, "tok").await
     });
     both!("add_labels_to_issue", |repo, owner, nm| async {
-        crate::github_issues::add_labels_to_issue(p, owner, nm, 1, &["type:feature"], "tok").await
+        crate::github_issues::add_labels_to_issue(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            owner,
+            nm,
+            1,
+            &["type:feature"],
+            "tok",
+        )
+        .await
     });
 
     both!("create_issue", |repo, owner, nm| async {
-        crate::onboard::create_issue(p, owner, nm, "tok", "t", "b")
-            .await
-            .map(|_| ())
+        crate::onboard::create_issue(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            owner,
+            nm,
+            "tok",
+            "t",
+            "b",
+        )
+        .await
+        .map(|_| ())
     });
     both!("create_tech_debt_ticket", |repo, owner, nm| async {
-        crate::onboard::create_tech_debt_ticket(p, owner, nm, "tok", "t", &[])
-            .await
-            .map(|_| ())
+        crate::onboard::create_tech_debt_ticket(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            owner,
+            nm,
+            "tok",
+            "t",
+            &[],
+        )
+        .await
+        .map(|_| ())
     });
 
     // The client repository was never reported to the code host; the internal one was, exactly
@@ -1165,6 +1272,7 @@ async fn ship_refuses_every_spelling_of_a_client_repository_with_no_call() {
     for spelling in CLIENT_SPELLINGS.iter().chain(NOT_OWNER_SLASH_REPO) {
         let err = crate::workspace::ship(
             &rig.state.projects,
+            &crate::key_values::FoundKeyValues::none(),
             spelling,
             "work",
             "t",
@@ -1429,11 +1537,14 @@ async fn the_tracker_writes_refuse_a_client_repo_and_pass_an_internal_one() {
     ] {
         let r = item_on(repo, "1");
         let e = handle
-            .post_clarifying_questions(p, &r, &qs)
+            .post_clarifying_questions(p, &crate::key_values::FoundKeyValues::none(), &r, &qs)
             .await
             .unwrap_err();
         assert!(super::refusal_in(&e).is_some(), "{repo:?}: {e}");
-        let e = handle.push_status(p, &r, &report).await.unwrap_err();
+        let e = handle
+            .push_status(p, &crate::key_values::FoundKeyValues::none(), &r, &report)
+            .await
+            .unwrap_err();
         assert!(super::refusal_in(&e).is_some(), "{repo:?}: {e}");
     }
     assert!(
@@ -1442,16 +1553,28 @@ async fn the_tracker_writes_refuse_a_client_repo_and_pass_an_internal_one() {
     );
     // Passed: an internal repo reaches the tracker.
     let r = item_on(Some("acme/own"), "2");
-    handle.post_clarifying_questions(p, &r, &qs).await.unwrap();
-    handle.push_status(p, &r, &report).await.unwrap();
+    handle
+        .post_clarifying_questions(p, &crate::key_values::FoundKeyValues::none(), &r, &qs)
+        .await
+        .unwrap();
+    handle
+        .push_status(p, &crate::key_values::FoundKeyValues::none(), &r, &report)
+        .await
+        .unwrap();
     assert_eq!(
         *tracker.writes.lock().unwrap(),
         vec!["post 2".to_string(), "push_status 2".to_string()]
     );
     // A path-form id on an internal repository is refused by the handle before the tracker.
     let r = item_on(Some("acme/own"), "5/../x");
-    assert!(handle.post_clarifying_questions(p, &r, &qs).await.is_err());
-    assert!(handle.push_status(p, &r, &report).await.is_err());
+    assert!(handle
+        .post_clarifying_questions(p, &crate::key_values::FoundKeyValues::none(), &r, &qs)
+        .await
+        .is_err());
+    assert!(handle
+        .push_status(p, &crate::key_values::FoundKeyValues::none(), &r, &report)
+        .await
+        .is_err());
     assert_eq!(
         tracker.writes.lock().unwrap().len(),
         2,
@@ -1460,7 +1583,9 @@ async fn the_tracker_writes_refuse_a_client_repo_and_pass_an_internal_one() {
     // The in-process native tracker is never refused: it writes nowhere outside the machine.
     let native = crate::provider::ProviderHandle::native();
     let r = item_on(None, "3");
-    let _ = native.post_clarifying_questions(p, &r, &qs).await;
+    let _ = native
+        .post_clarifying_questions(p, &crate::key_values::FoundKeyValues::none(), &r, &qs)
+        .await;
 }
 
 #[test]

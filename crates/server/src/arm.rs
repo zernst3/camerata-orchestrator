@@ -381,6 +381,7 @@ pub fn existing_governance_files(dir: &std::path::Path, will_write: &[String]) -
 /// would help (currently unused — all failures degrade gracefully via `Ok(None)`).
 pub async fn post_pr_comment(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     owner: &str,
     repo: &str,
     pr_number: u64,
@@ -390,6 +391,8 @@ pub async fn post_pr_comment(
     use camerata_worktracker::{HttpTransport, ReqwestTransport};
 
     crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
+    // #1006: no comment leaves with a key value an inspection found in it.
+    keys.refuse_send("The comment", body)?;
     #[cfg(test)]
     if let Some(e) =
         crate::workspace::outbound::intercept("post_pr_comment", &format!("{owner}/{repo}"))
@@ -462,6 +465,7 @@ pub const ARM_BRANCH: &str = "camerata/onboard-governance";
 /// pre-existing branch (updates the files in place).
 pub async fn arm_repo(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     owner: &str,
     repo: &str,
     token: &str,
@@ -471,6 +475,12 @@ pub async fn arm_repo(
     use camerata_worktracker::{HttpTransport, ReqwestTransport};
 
     crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
+    // #1006: the files hold text the operator typed (custom rule text, an ignore's reason and
+    // ticket), so they pass the key-value check before anything is asked.
+    keys.refuse_send(
+        "The governance files",
+        &crate::key_values::files_text(files),
+    )?;
     #[cfg(test)]
     if let Some(e) = crate::workspace::outbound::intercept("arm_repo", &format!("{owner}/{repo}")) {
         return Err(e);

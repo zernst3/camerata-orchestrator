@@ -3371,6 +3371,46 @@ this engagement, never the repository's default branch and never forced. You wil
 repository, branch and commit before it is sent, and each push will be written to the governance
 log. The refusal above is then replaced by that check.
 
+## Key values in what the app sends
+
+When an inspection's secret search finds wallet key material (a private key, a recovery phrase, a
+Solana keypair or a keystore's ciphertext), Camerata refuses to send that value anywhere, not only
+in an export. The value-aware seal sweep that checks an export (#924) also checks every text the
+app sends to GitHub or a work tracker (#1006):
+
+- an issue or ticket it creates: a Tech debt ticket from Inspection triage, a CI story, a unit or a
+  design published as issues (and a design's labels);
+- a comment it posts: a comment on an issue, a pull request comment and the evidence comment a
+  sign-off posts;
+- the title and body of a pull request it opens (Push & open PR, Ship, Open PR, Ship all repos);
+- a clarifying question or status written back to the tracker (a refused question stays in
+  Camerata, and the unit's history says why it was not posted);
+- a reason and ticket you type when you ignore a finding in Inspection triage, and the governance
+  files Camerata writes or pushes to a repository (custom rule text included);
+- the name and description of a new app's repository (Create App).
+
+The text is checked against the key values found by every saved inspection on this machine, not
+only the open project's, because a client's text can be pasted into a note on one of your own
+repositories.
+
+**What you see.** When the text holds one of those values, nothing is sent: a pull request is
+checked before its branch is pushed. The control shows the seal sweep's sentence, for example "The
+comment was not written: (line 2) holds the wallet private key the secret search found at
+<repo>: <path>, line N; no file may ship a key value the search found (value-aware seal sweep)".
+It names the line of your text and the place the value was found, never the value. Under **Push &
+open PR** and **Ship** the link button **Why it was not sent** opens this section. Remove the value
+from the text and send it again.
+
+**It fails closed.** While any saved inspection has no readable record of the key values it found
+(an inspection saved by an older build, or a record that cannot be read), every such send is
+refused with that inspection named, because the text cannot be checked. The key-value check reads
+the saved inspection again with no model call; it is coming in an update of Camerata. The same
+holds while an inspection file cannot be read at all: Camerata sets it aside as `<name>.json.corrupt`
+and every send is refused with that file named. Restore the file, or remove it if those
+inspections are not needed, and send again.
+
+Code and commit messages a unit pushes to its branch are not part of this check.
+
 ## 6a. L3 AI code review (opt-in per project)
 
 The **L3 agentic code reviewer** is an optional AI reviewer that runs **in parallel with Layer-2**
@@ -5658,6 +5698,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "The rule corpus did not load in full when this inspection started: <file or folder> was missing or could not be parsed. ..." (on an export, the export panel, a group decision or `camerata inspect --export`) | An inspection saved before runs refused to start on a short library (#816) started with a rule file that did not parse, with no corpus folder or with an empty one, so the rules in it never ran. The export (an internal export is refused too) and group decisions are refused; nothing was recorded. | Fix the named file, or point the corpus path at the rule corpus folder, then run the inspection again. Re-running is the only way: deciding rows one at a time does not make the inspection exportable. |
 | "<file> ... holds the wallet private key (or recovery phrase, Solana keypair or keystore ciphertext) the secret search found at <repo>: <path>, line N; no file may ship a key value the search found" (on an export, the PDF, the triage log, the deep report (as an error toast; no report opens) or `camerata inspect --export`) | Text in the export still carries a key value the inspection found in the code, written in a form the redaction did not mask (a model quoted it split over lines, with commas between the words or cut short). Nothing was written. The message names the file and the row, cell or line, never the value. | Open the named row and edit the text that quotes the key (or rule the row out), then export again. |
 | "This inspection was saved by a build that did not record the key values its secret search found, so no export of it can be checked for them yet. It needs the key-value check first..." / "The key values recorded with this inspection cannot be read (...), so no export of it can be checked for them yet. It needs the key-value check first..." | The inspection has no readable record of the key values it found, so the check above cannot run, and the export is refused rather than shipped unchecked. | The key-value check reads the saved inspection again with no model call and costs nothing; it is coming in an update of Camerata. Running the inspection again is not needed. |
+| "The comment was not written: ..." / "The issue was not written: ..." / "The pull request was not written: ..." (on a comment, an issue, a ticket, a pull request, a tracker write or Create App) ending "(value-aware seal sweep)" | The text holds a key value the secret search of a saved inspection found, so nothing was sent (#1006). When the sentence instead names an inspection and says it needs the key-value check first, that inspection has no readable record and every send is refused. | Remove the value from the text and send again. See [Key values in what the app sends](#key-values-in-what-the-app-sends). |
+| "... was not written: (the inspection file <name>.json.corrupt) could not be read, so the text cannot be checked against the key values its inspections found..." (on any send of the list above) | An inspection file did not read when Camerata opened and was set aside, so the key values its inspections found are unknown and every send is refused (#1006). | Restore the file in the inspections folder, or remove it if those inspections are not needed, then send again; no restart is needed. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
 | "Could not save <setting>." toasts | A settings save failed (the server is unreachable or refused it). | Retry; check the server. |

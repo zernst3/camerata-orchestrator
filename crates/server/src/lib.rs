@@ -5690,9 +5690,10 @@ impl AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        // A delivery primitive refused a client repository (#785): answer the one refusal shape.
-        if let Some(refusal) = crate::client_delivery::refusal_in(&self.err) {
-            return refusal.into_response();
+        // A delivery primitive refused a client repository (#785) or text that holds a found key
+        // value (#1006): answer that refusal's own shape.
+        if let Some(refused) = crate::client_delivery::refused_response(&self.err) {
+            return refused;
         }
         let body = Json(serde_json::json!({ "error": self.err.to_string() }));
         (self.status, body).into_response()
