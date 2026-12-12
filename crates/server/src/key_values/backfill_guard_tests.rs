@@ -18,7 +18,7 @@ use crate::scan_ledger::{SkipReason, SkippedFile, SKIPPED_FILES_LISTED_PER_REASO
 const KEY_FILE: &str = "src/payout/signer.ts";
 
 /// Put `patterns` on the project's exclusion list, as the operator does in Settings.
-fn exclude(saved: &Saved, patterns: &[&str]) {
+pub(super) fn exclude(saved: &Saved, patterns: &[&str]) {
     let patterns: Vec<String> = patterns.iter().map(|p| (*p).to_string()).collect();
     saved
         .state
@@ -28,7 +28,7 @@ fn exclude(saved: &Saved, patterns: &[&str]) {
 }
 
 /// Change the saved inspection the way `edit` says and save it again in place.
-fn resave(saved: &Saved, edit: impl FnOnce(&mut crate::onboard::ScanReport)) {
+pub(super) fn resave(saved: &Saved, edit: impl FnOnce(&mut crate::onboard::ScanReport)) {
     let mut report = saved
         .state
         .get_last_scan(&saved.project_id)
@@ -61,7 +61,7 @@ fn excluded_then(saved: &Saved, paths: &[&str], total: usize) {
 }
 
 /// The bytes of the project's saved inspection file.
-fn saved_file(saved: &Saved) -> Vec<u8> {
+pub(super) fn saved_file(saved: &Saved) -> Vec<u8> {
     let path = saved
         .state
         .inspections
@@ -407,7 +407,7 @@ fn reached_then(
 /// The check refused for the whole inspection (no repository to blame, as the saved counts are
 /// the inspection's): 422, `problem` said, nothing written in memory or on disk, the export
 /// still refused.
-async fn assert_whole_refusal_and_nothing_written(saved: &Saved, problem: &str) {
+pub(super) async fn assert_whole_refusal_and_nothing_written(saved: &Saved, problem: &str) {
     let before = saved_file(saved);
     let (status, body) = saved.check().await;
     assert_eq!(
@@ -444,7 +444,7 @@ const PUT_BACK: &str = "take the patterns added since the inspection off the pro
                         try again";
 
 /// A source map holding the key, and nothing else under `dist/`.
-fn a_source_map_with_a_key(seed: u64) -> Vec<(&'static str, String)> {
+pub(super) fn a_source_map_with_a_key(seed: u64) -> Vec<(&'static str, String)> {
     let key = wallet_hex_key(seed);
     vec![
         ("package.json", "{\"name\":\"acme-chain-donations\"}\n".to_string()),

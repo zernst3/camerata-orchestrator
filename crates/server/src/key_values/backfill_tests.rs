@@ -199,7 +199,8 @@ pub(super) fn files_with_a_key(key: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
-fn origins(record: &KeyValueRecord) -> Vec<String> {
+/// Where each recorded value was found (`kind at source`), never the value.
+pub(super) fn origins(record: &KeyValueRecord) -> Vec<String> {
     match record {
         KeyValueRecord::Recorded { set, .. } => set
             .origins()
@@ -249,6 +250,24 @@ async fn the_check_writes_the_record_and_the_export_then_passes() {
         "the record is not in the saved file"
     );
     // The same record a fresh run of the same code makes.
+    let run = a_model_free_run(&saved).await;
+    let mut from_run = origins(run.ledger.key_values());
+    let mut from_check = origins(&saved.record());
+    from_run.sort();
+    from_check.sort();
+    assert_eq!(
+        from_check, from_run,
+        "the check found other values than a run"
+    );
+
+    // After: the export passes.
+    let (status, _) = saved.triage_log().await;
+    assert_eq!(status, StatusCode::OK, "the triage log is still refused");
+}
+
+/// A fresh run of the checkout with the deterministic pass on and no model: AI review off, no
+/// key in the credential store.
+pub(super) async fn a_model_free_run(saved: &Saved) -> crate::onboard::ScanReport {
     let sources = vec![(REPO.to_string(), saved.checkout.clone())];
     let (run, _) = crate::onboard::audit_repos_controlled(
         &crate::credentials::MemoryCredentialStore::new(),
@@ -273,18 +292,7 @@ async fn the_check_writes_the_record_and_the_export_then_passes() {
         crate::cost_cap::RunControls::default(),
     )
     .await;
-    let mut from_run = origins(run.ledger.key_values());
-    let mut from_check = origins(&saved.record());
-    from_run.sort();
-    from_check.sort();
-    assert_eq!(
-        from_check, from_run,
-        "the check found other values than a run"
-    );
-
-    // After: the export passes.
-    let (status, _) = saved.triage_log().await;
-    assert_eq!(status, StatusCode::OK, "the triage log is still refused");
+    run
 }
 
 /// A row of the saved report whose invented rule name quotes `phrase`: the triage log lists it.
