@@ -816,6 +816,8 @@ pub(super) fn batch_estimate_usd(
             deep: false,
             backend: crate::llm::ProjectBackend::Api,
             terse_output,
+            // The run's own stage efforts (#866), as the requests it gates ask for them.
+            efforts: crate::ai_audit::run_efforts(),
         },
     );
     Some(bounds.expected.1)
