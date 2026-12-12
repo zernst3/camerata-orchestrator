@@ -159,7 +159,8 @@ impl RunSourceDeleted {
 /// "Delete source" for one saved run no project owns: remove the Claude Code sessions its list
 /// names (the prompts hold the client's source), then the list. Refuses a run that does not
 /// exist, one that belongs to a project or was imported into one (that project's own "Delete
-/// source" reaches its sessions), and one a process is working on. When a session file cannot be
+/// source" reaches its sessions), and one a process is working on. A run whose record cannot be
+/// read is no project's (#997): its sessions are removed by its list alone. When a session file cannot be
 /// removed the list stays, so a second attempt finds the rest.
 pub async fn delete_run_sessions(
     state: &AppState,
@@ -168,13 +169,11 @@ pub async fn delete_run_sessions(
     let dir = find_run_dir(state, run_id)?.ok_or_else(|| {
         Refusal::not_found("unknown_run", format!("No saved run {run_id} was found."))
     })?;
-    let record = crate::run_store::read_record_in(&dir).map_err(|e| {
-        Refusal::conflict(
-            "run_unreadable",
-            format!("Run {run_id} could not be read ({e}), so its sessions were not touched."),
-        )
-    })?;
-    if record.project_id.is_some() {
+    // A run whose record cannot be read (#997) is placed by no project and listed only under the
+    // runs outside every project: its own list is the one way to its sessions, and removing them
+    // needs nothing from the record. Its lock is still taken below, so a live run is refused.
+    let record = crate::run_store::read_record_in(&dir).ok();
+    if record.as_ref().is_some_and(|r| r.project_id.is_some()) {
         return Err(Refusal::conflict(
             "run_belongs_to_a_project",
             format!(

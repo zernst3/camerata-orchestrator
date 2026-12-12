@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use camerata_llm::session_sink::{list_hooks, ListLock, ListPoint};
+use camerata_llm::session_sink::{list_hooks, DeleteLocks, ListPoint};
 
 use super::guard::GuardedTarget;
 use super::records::{DeletionRecord, PurgeOutcome, PurgedItem, PurgedKind};
@@ -679,11 +679,14 @@ pub(super) fn list_still_needed(
 }
 
 /// Remove the saved run folder or session list at `path` unless it must stay ([`list_still_needed`]),
-/// all under the list's lock (#940). Every writer of the list takes the same lock, so no write
-/// lands between the re-read and the removal: a write that was under way when the deletion reached
-/// this step finishes first and the re-read sees its id (the list is kept, the item reads failed),
-/// and a write that starts while the deletion holds the lock waits and then starts a new list. The
-/// lock file goes with the list. A list whose lock cannot be taken is kept. Blocking.
+/// all under the list's lock (#940) and with no model call of the list in flight (#1000). Every
+/// writer of the list takes the same lock, so no write lands between the re-read and the removal:
+/// a write that was under way when the deletion reached this step finishes first and the re-read
+/// sees its id (the list is kept, the item reads failed), and a write that starts while the
+/// deletion holds the lock waits and then starts a new list. A model call running when the
+/// deletion reached this step is waited for, so the session file it wrote is found by the check
+/// (the list is kept, the item reads failed, deleting again removes it). The lock and calls files
+/// go with the list. A list whose lock cannot be taken is kept. Blocking.
 pub(super) fn remove_after_sessions(
     claude_dir: Option<&Path>,
     path: &Path,
@@ -707,7 +710,10 @@ pub(crate) fn remove_after_sessions_with(
     } else {
         path.to_path_buf()
     };
-    let held = match ListLock::for_delete(&list) {
+    // The list's lock, and every model call of the list ended (#1000): a call that was running
+    // when this delete started writes its session file until its process is gone, so the list
+    // that names it is never removed before the file is checked.
+    let held = match DeleteLocks::take(&list) {
         Ok(held) => held,
         Err(e) => {
             return PurgeOutcome::Failed {
@@ -720,16 +726,24 @@ pub(crate) fn remove_after_sessions_with(
         }
     };
     if let Some(why) = list_still_needed(claude_dir, path, ids, unreadable) {
-        return PurgeOutcome::Failed {
-            error: format!("{}: {why}", path.display()),
+        let waited = held.as_ref().is_some_and(DeleteLocks::waited_for_calls);
+        let error = if waited {
+            format!(
+                "{}: a model call on its list was running when this delete started and has ended \
+                 since; {why}",
+                path.display()
+            )
+        } else {
+            format!("{}: {why}", path.display())
         };
+        return PurgeOutcome::Failed { error };
     }
     list_hooks::fire(&list, ListPoint::Removing);
     let outcome = remove(path);
     if outcome.is_clear() {
         if let Some(held) = &held {
             // Nothing of the list is left; a writer waiting on the lock file takes a new one.
-            let _ = held.remove_file();
+            let _ = held.remove_files();
         }
     }
     outcome
@@ -889,7 +903,7 @@ pub(super) async fn remove_saved_run(
 /// nothing can open or list the run even if the rest cannot be removed, while the next delete
 /// still finds the folder by its marked record and removes the rest; then the folder with
 /// `lock.json`. A link is removed as a link: what it points to is not followed.
-fn remove_run_folder(path: &Path) -> PurgeOutcome {
+pub(crate) fn remove_run_folder(path: &Path) -> PurgeOutcome {
     let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
     if !is_link {
         let record = path.join("run.json");
@@ -913,11 +927,11 @@ fn remove_run_folder(path: &Path) -> PurgeOutcome {
 /// Run folders whose removal a test makes fail once, after the record step: a folder that cannot
 /// be removed part way, for every user, root included.
 #[cfg(test)]
-pub(super) static FAIL_FOLDER_REMOVAL: std::sync::Mutex<Vec<PathBuf>> =
+pub(crate) static FAIL_FOLDER_REMOVAL: std::sync::Mutex<Vec<PathBuf>> =
     std::sync::Mutex::new(Vec::new());
 
 /// Whether a test made the removal of the folder at `path` fail (once). Outside tests, never.
-fn folder_removal_fails(path: &Path) -> bool {
+pub(crate) fn folder_removal_fails(path: &Path) -> bool {
     #[cfg(test)]
     {
         let mut fail = FAIL_FOLDER_REMOVAL

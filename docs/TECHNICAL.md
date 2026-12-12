@@ -7736,7 +7736,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | Command | What it does | Exit codes |
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). A `--repo` inside a repository is refused before the key lookup, naming the root, as for `inspect` (#995). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
-| `camerata run outside [--json]` | List the saved command line runs that sit outside every project (#906): no project records or lists them and none was imported. Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
+| `camerata run outside [--json]` | List the saved runs that sit outside every project (#906, #997): no project records or lists them and none was imported (command line runs, app runs no single project holds, runs whose record cannot be read that keep a session list). Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. A folder inside a repository is refused, naming the root ("<folder> is inside the repository at <root>, not its root. Run again with camerata count <root>", #995). | |
@@ -9916,9 +9916,40 @@ that file then finds its path gone or holding a new file (compared by device and
 the lock again, so it cannot hold a lock nobody else sees. A lock that cannot be taken refuses the
 write ("could not be written ... (its lock could not be taken: ...)", no call is made) or keeps the list (the item reads failed). Tests force
 each interleaving through `session_sink::list_hooks` (compiled only under `test`/`test-support`; the
-points are `Waiting`, `Appending` and `Removing`, keyed by list path) and assert what the other party
+points are `Waiting`, `Appending`, `Removing`, `CallsRunning` and `CallEnded`, keyed by list path) and assert what the other party
 was doing, with no sleep: `llm/src/session_sink/list_lock/tests.rs`,
 `client_source/list_lock_race_tests.rs` and `run_store/tests/prune_sessions.rs`.
+
+**Calls in flight (#1000).** The list's lock keeps a write of the list and a delete of it apart, but
+a model call's `claude` process writes its session file for as long as it runs, after its id is on
+the list: a delete that removed the list while the call ran left a session file no list named. So a
+delete now waits for the calls in flight before it re-reads and removes the list. Every call holds
+a shared lock (`File::lock_shared`) on an empty `<list>.calls` beside the list
+(`session_sink::calls_lock_path`) from before its id is appended (`ListLock::start_call`, inside
+`SessionSink::try_record`, which returns the `CallInFlight` guard) until the end of its attempt in
+`cli_run::cli_attempt`, after the child has exited or been killed; calls never wait for each other.
+A remover takes `session_sink::DeleteLocks::take` in place of `ListLock::for_delete`: the list's lock,
+then the calls file exclusively. When a call is running it lets go of the list's lock, waits for the
+calls (`ListPoint::CallsRunning` fires first), then takes the list's lock again, so a writer blocked
+on the list's lock can never hold the thread a running call needs to end. A writer that holds the
+list's lock in that window finds the calls held and is refused at once ("is being deleted right
+now", nothing is listed, no call is made), so neither waits on the other. That refusal is a
+`SessionListError::deleting`, whose `next_step` ends the message with "Run it again once the delete
+has finished." in place of the advice to make the state folder writable that the other causes
+(`SessionListError::unwritable`) carry. A call that starts while
+the delete waits is listed before it starts, so the re-read sees it. The waited-for call's session
+file exists by the time `list_still_needed` checks, so the list is kept and the item reads failed
+("a model call on its list was running when this delete started and has ended since; ..."), and
+deleting again removes the file and then the list. The remover removes the calls file and the lock
+file with the list (`DeleteLocks::remove_files`). The other answer the issue offered (the call
+checks under the list's lock that its list still exists before it writes the session file) cannot
+close the race: the session file is written by the `claude` process for the whole call, after any
+check the call can make, so only waiting for the call cannot lose a file. Tests:
+`client_source/calls_in_flight_tests.rs` (the project's "Delete source" and a run's own "Delete
+source", each with a call started, the delete run and the call finished at `CallsRunning`),
+`llm/src/session_sink/list_lock/tests.rs` (`a_call_is_refused_while_a_deletion_holds_the_calls`,
+`a_deletion_waits_for_the_calls_in_flight`) and `llm/src/llm/part_c_tests.rs`
+(`a_call_stays_in_flight_on_its_list_until_its_process_is_gone`, a stand-in `claude` on `PATH`).
 
 `purge::find_session_paths` walks the Claude Code project folders in name
 order, so a record lists them the same way on every attempt
@@ -9940,10 +9971,26 @@ sessions listed but no file removed "The N Claude Code sessions listed for run X
 on this machine. Nothing was removed." (singular for one; keyed on `files_removed`). The runs no
 project lists are listed by `client_source::outside_runs` (#906): `list_outside_runs` walks the
 `runs/` folder of every state folder deletion searches (`StorageRoots::state_dirs`, the folder in
-use first, so each row is one `delete_run_sessions` finds) and keeps a run started on the command
-line (origin `Cli` or `Repeatability`) that records no project, that no project lists
-(`routes::run_belongs_to_project` false for every project, the inspections list's own test) and
-that `InspectionStore::find_run` does not find. A row carries the date, repositories, recorded
+use first, so each row is one `delete_run_sessions` finds) and keeps a run that records no project,
+that no project lists (`routes::run_belongs_to_project` false for every project, the inspections
+list's own test) and that `InspectionStore::find_run` does not find: a command line run (origin
+`Cli` or `Repeatability`), or (#997 item 2, the product owner's ruling) an app run (`Cockpit`) saved
+before runs recorded their project that no single project can place, because its repositories now
+belong to more than one project or to none that holds them all. An app run carries the note
+`UNPLACED_NOTE` ("No single project holds this run's repositories.") and `can_import` false: Delete
+source only, placing it is #1014 (`client_source/outside_runs_unplaced_tests.rs`). The list's
+heading is "Runs outside every project" (`camerata_ui_core::outside_runs::HEADING`). A run whose `run.json` is there and cannot be read
+(damaged, or another layout version) but that keeps a session list is listed as well (#997 item 1,
+`outside_runs::unreadable_run`): no project can place it (`runs_of_project` and `runs_covering`
+skip a record they cannot read), so this list is the one place its sessions are found. Its row is
+keyed by the folder's name, has no date, repositories, backend, origin or status (`origin` and
+`status` are `None`, left out of the JSON), carries the note `RECORD_UNREADABLE_NOTE` ("The run
+record could not be read.") and offers Delete source only (`can_import` false; `can_delete_source`
+when not live). A folder with no `run.json` (a delete's marked record, or nothing) is not listed:
+the delete that marked it finishes it. `delete_run_sessions` removes such a run's sessions by its
+list alone: a record it cannot read is no project's, so it is not refused as `run_unreadable` any
+more; it still takes the run's lock, so a live run is refused
+(`client_source/outside_runs_unreadable_tests.rs`). A row carries the date, repositories, recorded
 backend (`backend_label`), origin, status and `SessionFiles`: `None` (no list), `Listed { listed,
 left }` (`left` counts the listed ids found in `present_session_ids`, which walks the Claude Code
 folder once per list with `purge::find_session_paths`'s rules: real project folders only, a plain
@@ -9962,8 +10009,10 @@ advice). The body is read as bytes: empty names no project, anything else must p
 a body that names a project is never read as one that names none. `camerata run outside [--json]` prints the same rows
 (`list_outside_runs_here`, `render_text`). The app shows them on the Projects home
 (`crates/ui/src/cockpit/outside_runs.rs`, `OutsideRunsPanel`), each row with the saved runs'
-`RunDeleteSource` (its `on_removed` makes the panel read the list again, and the row keeps its
-result line) and `RunImport` (its project choice is reset when it opens and on Cancel, and the
+`RunDeleteSource` (its `on_removed` carries the server's sentence and makes the panel read the
+list again; a row still listed keeps its result line, and a run that left the list, as a run whose
+record cannot be read does once its list is gone, has its sentence shown above the list,
+`.outside-run-delete-result`, so it outlives the row, #997 round 2) and `RunImport` (its project choice is reset when it opens and on Cancel, and the
 select is bound to it). A run no project holds can only be refused here; the import that goes
 through is on the project's Inspection screen: `InspectionSummary.can_import` (origin `Cli`, not
 live; cleared by `GET /api/inspections` for a run already imported) puts the same `RunImport`, with
@@ -9972,7 +10021,10 @@ the project fixed to the open one (`SavedInspections.project_id`), on the run's 
 `Offer::importable` ("Command line runs to import into this project"). Tests:
 `client_source/outside_runs_tests.rs`,
 `run_import/tests/app_import.rs`, `crates/cli/tests/run_outside_e2e.rs`,
-`crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`. Each `camerata repeatability` pass on the Claude Code backend is such a
+`crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`
+(which also seeds a run whose `run.json` is damaged and an app run two projects hold, reads each
+row's `.outside-run-note`, clicks Delete source on it and checks its session files and list are
+gone). Each `camerata repeatability` pass on the Claude Code backend is such a
 run (#907, origin `Repeatability`).
 `InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
 an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`
@@ -13444,8 +13496,8 @@ holds reads as nothing working on the run, and a file with content that nobody h
 that died (stale, taken over as before). Removing the file in either order would let a second taker lock a new file at
 the same path while the first still held the old one. The file goes only with the deletes of a
 whole run, and every one of them is made under the run's lock with `run.json` taken away first
-(removed by the cleanup, renamed by a project delete or a checkout purge), so nothing can open the
-run between the decision and the delete: the cleanup, and a project delete or
+(renamed to `run.json.deleting` by the cleanup, a project delete and a checkout purge alike,
+`purge::remove_run_folder`), so nothing can open the run between the decision and the delete: the cleanup, and a project delete or
 a checkout purge (#815). A project delete ("Delete project and all its data") and a checkout purge
 ("Delete source", and its retry) take the lock of every run folder they cover
 (`run_store::lock_for_delete`, held in `purge::HeldRuns`) after the plan and before anything is
@@ -13461,7 +13513,14 @@ keeps the list and the run, and the item reads failed until the late session is 
 record; only the two delete planners (`runs_of_project`, `runs_covering`) fall back to it when
 `run.json` is absent, so a folder whose removal stopped part way is still attributed to its project
 or checkout, and the next delete lists it, locks it and removes the rest instead of reporting the
-project removed with the folder still on disk. A folder whose lock cannot
+project removed with the folder still on disk. The saved-run cleanup removes a folder the same way
+(#1011, `run_store::prune_runs_report_in`): it no longer removes `run.json` outright and ignores a
+failed folder removal; a removal that stops part way leaves the marked record, the run is reported
+in `Pruned::failed` (the app and `camerata inspect` print it) instead of `deleted`, and the next
+cleanup of the project finishes it first (`finish_marked_runs`, under `lock_for_delete`, sessions
+first as for any run), as does the next project delete (`run_store/tests/prune_half_removed.rs`,
+`client_source/run_lock_delete_tests.rs`:
+`a_project_delete_after_a_cleanup_half_removed_a_run_folder_removes_the_rest`). A folder whose lock cannot
 be taken for another reason (permissions) is kept and its item reads failed; a run folder is never
 removed without its lock. The cleanup rules a run
 out on the listed record without its lock and locks only a run the listing allows, deciding again on

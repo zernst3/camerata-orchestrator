@@ -174,9 +174,76 @@ fn a_write_whose_lock_cannot_be_taken_is_refused_and_writes_nothing() {
     let err = SessionSink::journaled(&list)
         .try_record(session("a"))
         .expect_err("no lock, no write");
+    let why = err.to_string();
     assert!(
-        err.0.contains("could not be written") && err.0.contains("its lock could not be taken"),
-        "{err}"
+        why.contains("could not be written") && why.contains("its lock could not be taken"),
+        "{why}"
     );
     assert!(!list.exists(), "nothing was written");
+}
+
+/// #1000: a call is refused, and nothing is listed, while a deletion holds the calls of the list
+/// (it waited for the calls in flight and is about to take the list's lock), so the call never
+/// waits on a deletion that waits on it.
+#[test]
+fn a_call_is_refused_while_a_deletion_holds_the_calls() {
+    let dir = scratch("t-calls-held");
+    let list = dir.join("model-sessions.jsonl");
+    SessionSink::journaled(&list)
+        .try_record(session("a"))
+        .unwrap();
+    // The deletion's hold on the calls, as it is between its wait and the list's lock.
+    let calls = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(super::calls_lock_path(&list))
+        .unwrap();
+    calls.lock().unwrap();
+
+    let refused = SessionSink::journaled(&list).try_record(session("b"));
+
+    let why = refused.expect_err("the call is refused").to_string();
+    assert!(why.contains("is being deleted right now"), "{why}");
+    assert_eq!(ids(&list), ["a"], "the refused call is not listed");
+}
+
+/// #1000: a deletion takes the calls at once when no call is running, and waits (outside the
+/// list's lock) for a call that is: the call ends at the point the deletion found it running.
+#[test]
+fn a_deletion_waits_for_the_calls_in_flight() {
+    let dir = scratch("t-calls-wait");
+    let list = dir.join("model-sessions.jsonl");
+    let quiet = SessionSink::journaled(&list)
+        .try_record(session("a"))
+        .unwrap();
+    drop(quiet);
+    let held = super::DeleteLocks::take(&list)
+        .unwrap()
+        .expect("the list's folder exists");
+    assert!(!held.waited_for_calls(), "no call was running");
+    drop(held);
+
+    let running = Mutex::new(Some(
+        SessionSink::journaled(&list)
+            .try_record(session("b"))
+            .unwrap(),
+    ));
+    let ended_while_waited = std::sync::Arc::new(AtomicBool::new(false));
+    let _hook = {
+        let ended = ended_while_waited.clone();
+        hooks::set(&list, move |point| {
+            if point == ListPoint::CallsRunning {
+                drop(running.lock().unwrap().take());
+                ended.store(true, Ordering::SeqCst);
+            }
+        })
+    };
+    let held = super::DeleteLocks::take(&list)
+        .unwrap()
+        .expect("the list's folder exists");
+    assert!(ended_while_waited.load(Ordering::SeqCst));
+    assert!(held.waited_for_calls(), "the deletion waited for the call");
+    held.remove_files().unwrap();
+    assert!(!super::calls_lock_path(&list).exists());
+    assert!(!list_lock_path(&list).exists());
 }

@@ -139,11 +139,14 @@ fn cleanup_keeps_a_run_whose_list_names_a_session_written_while_it_was_removed()
     let writer = {
         let list = list.clone();
         std::thread::spawn(move || {
-            SessionSink::journaled(list).try_record(ModelSession {
-                session_id: S3.to_string(),
-                cwd: "/work".to_string(),
-                created_at: String::new(),
-            })
+            // The call ends with the thread (#1000): a delete waits for a call in flight.
+            SessionSink::journaled(list)
+                .try_record(ModelSession {
+                    session_id: S3.to_string(),
+                    cwd: "/work".to_string(),
+                    created_at: String::new(),
+                })
+                .map(drop)
         })
     };
     heard.recv().unwrap();

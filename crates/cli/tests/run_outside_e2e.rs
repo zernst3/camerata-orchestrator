@@ -181,8 +181,5 @@ fn no_run_outside_a_project_says_so() {
     let f = folders();
     let out = camerata(&f, &["run", "outside"]);
     assert!(out.status.success());
-    assert_eq!(
-        stdout(&out),
-        "No saved command line run sits outside every project.\n"
-    );
+    assert_eq!(stdout(&out), "No saved run sits outside every project.\n");
 }

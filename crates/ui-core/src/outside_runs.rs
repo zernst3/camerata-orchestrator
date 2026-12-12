@@ -1,5 +1,5 @@
-//! The saved command line runs that sit outside every project (#906), as the Projects home lists
-//! them (`GET /api/inspections/outside`).
+//! The saved runs that sit outside every project (#906, #997), as the Projects home lists them
+//! (`GET /api/inspections/outside`).
 //!
 //! A run of `camerata inspect` over folders no project holds, or a pass of `camerata
 //! repeatability`, has no row under any project. The Projects home lists each one with when it
@@ -25,10 +25,16 @@ pub struct OutsideRun {
     /// The backend in plain words ("Claude Code subscription", "API").
     #[serde(default)]
     pub backend_label: String,
-    /// `cli` (`camerata inspect`) or `repeatability`.
+    /// `cli` (`camerata inspect`), `repeatability` or `cockpit` (the app). Empty when the run's
+    /// record could not be read.
     #[serde(default)]
     pub origin: String,
-    pub status: SavedStatus,
+    /// `None` when the run's record could not be read.
+    #[serde(default)]
+    pub status: Option<SavedStatus>,
+    /// Why the run is listed here, in one plain sentence, when there is more to say (#997).
+    #[serde(default)]
+    pub note: Option<String>,
     /// Whether its Claude Code session files remain, in one sentence.
     #[serde(default)]
     pub session_files_line: String,
@@ -48,14 +54,16 @@ pub struct OutsideRuns {
 }
 
 /// The heading over the list.
-pub const HEADING: &str = "Command line runs outside every project";
+pub const HEADING: &str = "Runs outside every project";
 
 /// What the list is, under the heading.
-pub const LEDE: &str = "These runs were made on the command line over folders no project holds, \
-    so no project lists them. Delete source removes the Claude Code session files a run left on \
-    this machine. A finished run is imported into a project whose repositories are exactly the \
-    run's: Import into a project says which repositories that is when no project holds them. \
-    Create that project, open it and import the run from its row on the Inspection screen.";
+pub const LEDE: &str = "No project lists these runs: they were made on the command line over \
+    folders no project holds, or in the app before runs recorded their project and no single \
+    project now holds their repositories. Delete source removes the Claude Code session files a \
+    run left on this machine. A finished command line run is imported into a project whose \
+    repositories are exactly the run's: Import into a project says which repositories that is when \
+    no project holds them. Create that project, open it and import the run from its row on the \
+    Inspection screen.";
 
 /// What "Import into a project" does on a project's Inspection screen, before it is confirmed.
 pub const INTO_THIS_PROJECT: &str = "Camerata will import this run's findings into this project \
@@ -66,8 +74,12 @@ pub const MATCHING_PROJECT: &str = "The project whose repositories are the run's
 
 impl OutsideRun {
     /// "2026-12-01T10:00:00Z on acme/widget: complete. Claude Code subscription, command line."
+    /// A run whose record could not be read: "Run run-1." (its note says why).
     pub fn line(&self) -> String {
-        let state = match self.status {
+        let Some(status) = self.status else {
+            return format!("Run {}.", self.id);
+        };
+        let state = match status {
             SavedStatus::Interrupted => "interrupted",
             SavedStatus::Incomplete => "did not finish",
             SavedStatus::Live => "running now",
@@ -75,6 +87,7 @@ impl OutsideRun {
         };
         let origin = match self.origin.as_str() {
             "repeatability" => "repeatability command",
+            "cockpit" => "app",
             _ => "command line",
         };
         format!(
@@ -136,6 +149,43 @@ mod tests {
              repeatability command."
         );
         assert!(!row.can_delete_source && !row.can_import);
+    }
+
+    #[test]
+    fn a_run_whose_record_cannot_be_read_reads_by_its_id_with_its_note() {
+        let row = run(serde_json::json!({
+            "id": "run-3",
+            "session_files_line": "No Claude Code session file is left of the 1 session listed.",
+            "note": "The run record could not be read.",
+            "can_delete_source": true
+        }));
+        assert_eq!(row.line(), "Run run-3.");
+        assert_eq!(
+            row.note.as_deref(),
+            Some("The run record could not be read.")
+        );
+        assert!(row.can_delete_source && !row.can_import);
+    }
+
+    /// #997 item 2: app runs are listed here too, so the heading names no origin.
+    #[test]
+    fn the_heading_reads_runs_outside_every_project() {
+        assert_eq!(HEADING, "Runs outside every project");
+    }
+
+    #[test]
+    fn an_app_run_reads_as_made_in_the_app_with_its_note() {
+        let row = run(serde_json::json!({
+            "id": "run-4", "started": "2026-12-03T08:00:00Z", "repos": ["acme/app"],
+            "backend_label": "Claude Code subscription", "origin": "cockpit",
+            "status": "complete", "note": "No single project holds this run's repositories.",
+            "can_delete_source": true
+        }));
+        assert_eq!(
+            row.line(),
+            "2026-12-03T08:00:00Z on acme/app: complete. Claude Code subscription, app."
+        );
+        assert!(row.can_delete_source && !row.can_import);
     }
 
     #[test]
