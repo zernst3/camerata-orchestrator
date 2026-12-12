@@ -29,6 +29,7 @@ tokio = { workspace = true, features = ["io-util", "rt", "time"] }
 dirs = "6"
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["io-util", "rt", "macros", "time"] }
+# test-util gives start_paused: the prompt writer's grace is proved on a paused clock (#1021).
+tokio = { workspace = true, features = ["io-util", "rt", "macros", "time", "test-util"] }
 # The state folder migration tests build real old and new folders in a temporary directory.
 tempfile = "3"

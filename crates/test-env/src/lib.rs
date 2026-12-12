@@ -50,6 +50,8 @@
 
 use std::ffi::{OsStr, OsString};
 
+pub mod work_meter;
+
 /// The shared `serial_test` key every env-mutating or env-reading test must carry.
 ///
 /// `#[serial_test::serial(...)]` needs a literal, so tests spell `process_env` out; this

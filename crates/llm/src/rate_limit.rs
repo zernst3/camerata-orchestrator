@@ -162,21 +162,29 @@ impl Default for ProviderRateLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
+    use tokio::time::Instant;
+
+    // These tests run on tokio's paused clock (#1021): time moves only when every task waits on a
+    // timer, and then straight to the next timer. An acquire that never waits for a refill takes
+    // exactly no time, and one that waits for a refill takes exactly the refill interval, however
+    // busy the machine is. A real clock bound ("under 50 ms") measured the machine as well.
 
     // ── unlimited provider ────────────────────────────────────────────────────────
 
-    /// An unlisted provider must return immediately (no blocking, no panic).
-    #[tokio::test]
+    /// An unlisted provider must return immediately (no blocking, no panic): no time passes on
+    /// the paused clock, where any wait for a refill would show as whole seconds.
+    #[tokio::test(start_paused = true)]
     async fn unlimited_provider_returns_immediately() {
         let limiter = ProviderRateLimiter::new();
         let t = Instant::now();
-        limiter.acquire("anthropic").await;
-        limiter.acquire("claude").await;
-        limiter.acquire("unknown-provider").await;
-        // All three should complete in under 50 ms (well below any timeout).
-        assert!(
-            t.elapsed() < Duration::from_millis(50),
+        for _ in 0..3 {
+            limiter.acquire("anthropic").await;
+            limiter.acquire("claude").await;
+            limiter.acquire("unknown-provider").await;
+        }
+        assert_eq!(
+            t.elapsed(),
+            Duration::ZERO,
             "unlimited providers must not block"
         );
     }
@@ -184,66 +192,78 @@ mod tests {
     // ── keying / case-insensitivity ───────────────────────────────────────────────
 
     /// Provider keys are normalised to lowercase, so "OpenRouter" and "openrouter" hit
-    /// the same bucket.
-    #[tokio::test]
+    /// the same bucket: two calls under any spelling drain the 2-token bucket, and a third
+    /// waits exactly one refill interval for its token.
+    #[tokio::test(start_paused = true)]
     async fn provider_keying_is_case_insensitive() {
-        // 2-RPM bucket so 2 calls are instant and the 3rd would block (we never issue it).
         let limiter = ProviderRateLimiter::with_limits(&[("openrouter", 2)]);
         let t = Instant::now();
         limiter.acquire("OpenRouter").await;
         limiter.acquire("OPENROUTER").await;
-        // Both drained the same 2-token bucket; both must complete without waiting.
-        assert!(
-            t.elapsed() < Duration::from_millis(50),
-            "both case variants must hit the same 2-token bucket and both return instantly"
+        assert_eq!(
+            t.elapsed(),
+            Duration::ZERO,
+            "both case variants must hit the 2-token bucket and both return at once"
+        );
+        limiter.acquire("openrouter").await;
+        assert_eq!(
+            t.elapsed(),
+            Duration::from_secs(30),
+            "the third call under a third spelling waited for the same bucket's refill"
         );
     }
 
     // ── cap enforcement + wait behaviour ─────────────────────────────────────────
 
-    /// A rate-limited provider with cap=2 admits the first 2 requests immediately.
-    /// The 3rd must park (bucket exhausted). We verify this by racing the 3rd acquire
-    /// against a 30 ms timeout: if the acquire completes before the timeout the bucket
-    /// wasn't exhausted, which is a failure.
-    #[tokio::test]
+    /// A rate-limited provider with cap=2 admits the first 2 requests immediately. The 3rd
+    /// parks (bucket exhausted) until the refill task puts a token back, one interval
+    /// (`60 s / 2`) later, and not a moment sooner.
+    #[tokio::test(start_paused = true)]
     async fn rate_limited_provider_parks_after_cap_exhausted() {
-        // 2-token bucket (interval = 30 s — way longer than the test timeout).
         let limiter = ProviderRateLimiter::with_limits(&[("testprovider", 2)]);
 
-        // First two must complete immediately.
         let t = Instant::now();
         limiter.acquire("testprovider").await;
         limiter.acquire("testprovider").await;
-        assert!(
-            t.elapsed() < Duration::from_millis(50),
+        assert_eq!(
+            t.elapsed(),
+            Duration::ZERO,
             "first two (within cap) must return immediately"
         );
 
-        // Third acquire should block — race it against a 30 ms deadline.
         let limiter2 = limiter.clone();
-        let handle = tokio::spawn(async move {
+        let third = tokio::spawn(async move {
             limiter2.acquire("testprovider").await;
+            Instant::now()
         });
-        let result = tokio::time::timeout(Duration::from_millis(30), handle).await;
-        // Expect timeout (Err), meaning the acquire correctly parked.
+        // Just short of the refill, the third acquire is still parked.
+        tokio::time::sleep(Duration::from_secs(30) - Duration::from_millis(1)).await;
         assert!(
-            result.is_err(),
-            "3rd acquire must park (bucket exhausted) — it must NOT return within 30 ms"
+            !third.is_finished(),
+            "3rd acquire must park (bucket exhausted) until the refill"
+        );
+        let got_at = third.await.unwrap();
+        assert_eq!(
+            got_at - t,
+            Duration::from_secs(30),
+            "the 3rd acquire got the token the first refill put back"
         );
     }
 
     // ── with_limits: rpm=0 treated as unlimited ───────────────────────────────────
 
-    /// `rpm = 0` in a custom limit map is treated as unlimited (no bucket entry).
-    #[tokio::test]
+    /// `rpm = 0` in a custom limit map is treated as unlimited (no bucket entry): no time passes
+    /// on the paused clock.
+    #[tokio::test(start_paused = true)]
     async fn zero_rpm_is_unlimited() {
         let limiter = ProviderRateLimiter::with_limits(&[("myprovider", 0)]);
         let t = Instant::now();
         for _ in 0..5 {
             limiter.acquire("myprovider").await;
         }
-        assert!(
-            t.elapsed() < Duration::from_millis(50),
+        assert_eq!(
+            t.elapsed(),
+            Duration::ZERO,
             "rpm=0 must be treated as unlimited"
         );
     }

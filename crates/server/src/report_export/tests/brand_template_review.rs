@@ -689,23 +689,32 @@ fn the_site_count_is_the_places_the_report_covers() {
 
 /// A typst that outlives its budget fails the export with a message that names the size and
 /// the budget, and ships no PDF.
+///
+/// Proved by order, not by a wall time (#1021): the stand-in writes a partial PDF and then lives
+/// ten minutes, so an export that fails at all was stopped at its budget (one left to finish would
+/// read the partial PDF only after ten minutes). The compile itself is stopped, not left running:
+/// the stand-in is gone once the export failed. The 60 s watchdogs only stop a hang.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_typst_that_outlives_its_budget_fails_naming_the_size_and_ships_no_pdf() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("tempdir");
     let script = dir.path().join("typst");
-    // Writes a partial PDF, then keeps going past the budget.
+    let pid_file = dir.path().join("typst.pid");
+    // Writes its pid and a partial PDF, then keeps going past the budget.
     std::fs::write(
         &script,
-        "#!/bin/sh\nprintf '%%PDF-partial' > report.pdf\nexec sleep 30\n",
+        format!(
+            "#!/bin/sh\necho $$ > '{}'\nprintf '%%PDF-partial' > report.pdf\nexec sleep 600\n",
+            pid_file.display()
+        ),
     )
     .expect("write the fake typst");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let data = serde_json::json!({ "site_total": 5 }).to_string();
-    let started = std::time::Instant::now();
-    let result = TYPST_PROGRAM
-        .scope(
+    let result = tokio::time::timeout(
+        Duration::from_secs(60),
+        TYPST_PROGRAM.scope(
             script,
             run_typst_within(
                 &crate::release_gate::ReleaseAssembly::for_tests(),
@@ -713,8 +722,10 @@ async fn a_typst_that_outlives_its_budget_fails_naming_the_size_and_ships_no_pdf
                 FontSources::BundledFirst,
                 Duration::from_millis(300),
             ),
-        )
-        .await;
+        ),
+    )
+    .await
+    .expect("the compile must be stopped at the budget, not left to finish");
     let error = result.expect_err("a typst past its budget must fail the export");
     let message = format!("{error:#}");
     assert!(message.contains("timed out"), "{message}");
@@ -726,10 +737,29 @@ async fn a_typst_that_outlives_its_budget_fails_naming_the_size_and_ships_no_pdf
         message.contains("No PDF was produced"),
         "the error must say no partial PDF was kept: {message}"
     );
-    assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "the compile must be stopped at the budget, not left to finish"
-    );
+    // The stand-in may not have started before the budget passed; once it did, it is stopped.
+    if let Ok(pid) = std::fs::read_to_string(&pid_file) {
+        let pid = pid.trim().to_string();
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while running(&pid) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the timed-out typst (pid {pid}) was left running"));
+    }
+}
+
+/// Whether `pid` is a running process (a zombie waiting to be reaped is not running).
+#[cfg(unix)]
+fn running(pid: &str) -> bool {
+    camerata_test_env::offline_command("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .is_ok_and(|out| {
+            let stat = String::from_utf8_lossy(&out.stdout);
+            out.status.success() && !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+        })
 }
 
 #[test]

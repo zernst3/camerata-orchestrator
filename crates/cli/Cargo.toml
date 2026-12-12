@@ -70,7 +70,8 @@ rustix = { version = "1.1.6", features = ["stdio"] }
 
 [dev-dependencies]
 camerata-server = { path = "../server", features = ["test-support"] }
-tokio = { workspace = true }
+# test-util gives start_paused: the stop listener's window is proved on a paused clock (#1021).
+tokio = { workspace = true, features = ["test-util"] }
 # Synthetic secret-shaped fixtures (built at runtime) for the redaction and release-gate tests.
 camerata-secrets = { path = "../secrets" }
 # `tests/inspect_e2e.rs` mutates process env (the dep-audit / semgrep opt-outs): EnvGuard restores
