@@ -1,0 +1,7 @@
+# A Python call to a model API over plain HTTP with httpx, no SDK. The call map must list it with
+# the provider the host names and the model id its JSON body names (through a module constant).
+id = "py-provider-http-call"
+issue = 723
+file = "py-service/app/plain_http.py"
+marker = "planted: py-provider-http-call"
+expect = "entry"

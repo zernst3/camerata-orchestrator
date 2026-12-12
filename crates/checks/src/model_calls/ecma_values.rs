@@ -842,3 +842,24 @@ fn segment(function: Node<'_>, source: &str) -> String {
         _ => ANONYMOUS.to_string(),
     }
 }
+
+/// The model id a request body names under `model` (#723's plain HTTP calls): an object literal
+/// or a same-file constant object, read by the same rules as an SDK call's options. `None` when
+/// the body names no `model` key.
+pub(super) fn model_in_body(body: Node<'_>, names: &Names<'_>, source: &str) -> Option<ModelId> {
+    let ctx = Ctx { names, source };
+    match option(unwrap(body), &["model"], names, source) {
+        Lookup::Absent => None,
+        Lookup::Hidden => Some(resolve::request_built_elsewhere()),
+        Lookup::Written(path) => Some(resolve::reassigned(&path)),
+        Lookup::ComputedKey => Some(resolve::computed_key()),
+        Lookup::MaybeComputedKey => Some(resolve::computed_key_may_be_model()),
+        Lookup::Found { value, via } => {
+            let model = ctx.value(value, 0);
+            Some(match via {
+                Some(name) => resolve::through_constant(&name, model),
+                None => model,
+            })
+        }
+    }
+}

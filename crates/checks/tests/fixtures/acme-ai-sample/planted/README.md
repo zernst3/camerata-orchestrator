@@ -28,3 +28,12 @@ A case with `issue = 786` holds a call site's runtime. It adds one field:
   the map's call site at the line has that runtime.
 - `reason = "app router"` with `expect = "not determined"`: the runtime is not determined and
   its reason contains those words.
+
+## Plain HTTP and Deno import cases (#723)
+
+A case with `issue = 723` is held by the call map (`every_planted_723_case_holds_in_the_sample_app`):
+
+- `expect = "entry"`: one entry at the line, with its provider and its model id determined.
+- `expect = "not determined"` with `reason = "<words>"`: one entry at the line, its kind and its
+  model id not determined, and the kind's reason contains the words (the helper a provider URL is
+  handed to, for example).

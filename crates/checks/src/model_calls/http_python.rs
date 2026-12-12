@@ -1,0 +1,800 @@
+//! Python: plain HTTP calls to a model API with no SDK (#723), read from the syntax tree. The
+//! shared rules are in [`super::http`].
+//!
+//! A literal is followed through what builds a URL from it (an f-string, `+`, `or`, a
+//! conditional, `.format(..)`, `urljoin(..)`, string concatenation and parentheses) and through a
+//! name it is assigned to, to the call it is an argument of or the `url` or `base_url` keyword of
+//! one. The requests read: the `requests`, `httpx` and `urllib.request` functions and the
+//! methods of a `requests.Session`, an `httpx.Client` or `AsyncClient` and an
+//! `aiohttp.ClientSession` the file makes (assigned or bound by `with ... as`). The body is the
+//! `json`, `data` or `content` keyword (through `json.dumps`) or the positional data argument of
+//! `requests` and `urllib`.
+//!
+//! An f-string field, a `.format` or `%` field and an operand of `+` that is not a string are
+//! parts the code fills in when it runs ([`RUNTIME_PART`]), so a cloud deployment host written
+//! with its region filled in is read. A name is followed only where it resolves to the
+//! assignment that holds the literal ([`binds_name`] finds the functions that shadow it), and
+//! never where it is a keyword argument's or an attribute's name.
+
+use std::collections::{BTreeMap, HashMap};
+
+use camerata_ai_detect::{may_name_provider_host, provider_host_of, ProviderHost, RUNTIME_PART};
+use tree_sitter::Node;
+
+use super::http::{self, Reached, Use};
+use super::python::Imports;
+use super::python_values::{self as values, assigned_key, unwrap, Names};
+use super::python_writes::{binds_name, declared_global, record_writes};
+use super::resolve::{self, MAX_CONSTANT_HOPS};
+use super::table::{self, SdkLang};
+use super::{Recognized, PLAIN_HTTP};
+use crate::ai_app::inventory::{ModelId, Reason};
+use crate::extract::ecma_walk::{descendants, named_children, text};
+
+/// The HTTP methods of the request functions and client methods read.
+const VERBS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options"];
+
+/// The functions and methods that take the method first and the URL second.
+const METHOD_FIRST: &[&str] = &["request", "stream"];
+
+/// The classes whose instances make requests, by the library an entry shows.
+const CLIENT_CLASSES: &[(&str, &str)] = &[
+    ("requests.Session", "requests"),
+    ("requests.sessions.Session", "requests"),
+    ("httpx.Client", "httpx"),
+    ("httpx.AsyncClient", "httpx"),
+    ("aiohttp.ClientSession", "aiohttp"),
+];
+
+/// The request functions' modules, by the library an entry shows.
+const MODULES: &[(&str, &str)] = &[("requests", "requests"), ("httpx", "httpx")];
+
+/// Where a request carries its body: the keywords, and the positional data argument when the
+/// function takes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Body {
+    positional: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Request { library: &'static str, body: Body },
+    Instance { library: &'static str },
+    Sdk,
+    Unread,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Position<'k> {
+    Arg(usize),
+    Keyword(&'k str),
+}
+
+/// Every plain HTTP call to a model API in one Python file.
+pub(super) fn calls(source: &str) -> Result<Vec<Recognized>, Reason> {
+    if !may_name_provider_host(&source.to_ascii_lowercase()) {
+        return Ok(Vec::new());
+    }
+    let tree = crate::extract::python::parse(source).ok_or_else(resolve::too_nested)?;
+    let root = tree.root_node();
+    let nodes = descendants(root);
+    let imports = Imports::of_nodes(&nodes, source);
+    let names = Names::read(root, source, &imports);
+    let mut reader = Reader {
+        source,
+        imports: &imports,
+        names: &names,
+        nodes: &nodes,
+        clients: HashMap::new(),
+    };
+    for node in &nodes {
+        if node.kind() != "call" {
+            continue;
+        }
+        let made = node
+            .child_by_field_name("function")
+            .and_then(|f| reader.full_path(f))
+            .and_then(|path| CLIENT_CLASSES.iter().find(|(class, _)| *class == path));
+        if let (Some((_, library)), Some(key)) = (made, assigned_key(*node, source)) {
+            reader.clients.insert(key, library);
+        }
+    }
+    Ok(reader.read())
+}
+
+struct Reader<'r, 't> {
+    source: &'r str,
+    imports: &'r Imports,
+    names: &'r Names<'t>,
+    nodes: &'r [Node<'t>],
+    /// The names (or `self.x` attributes) that hold an HTTP client instance, with its library.
+    clients: HashMap<String, &'static str>,
+}
+
+struct Reaching<'t> {
+    call: Node<'t>,
+    kind: Kind,
+    hosts: Vec<ProviderHost>,
+    /// A name the file writes more than once that a host reached the call through.
+    unsettled: Option<String>,
+}
+
+impl<'t> Reader<'_, 't> {
+    fn read(&self) -> Vec<Recognized> {
+        let mut reached: BTreeMap<(usize, usize), Reaching<'t>> = BTreeMap::new();
+        let mut out = Vec::new();
+        for literal in self.nodes.iter().copied() {
+            let Some(host) = self.host_of(literal) else {
+                continue;
+            };
+            let mut uses = Vec::new();
+            self.uses_of(literal, 0, None, &mut uses);
+            uses.retain(|u| !(u.kind == Kind::Unread && http::is_sink(&self.callee(u.call))));
+            if uses.is_empty() {
+                let hosts = std::slice::from_ref(&host);
+                let (operation, model) = http::not_shown(hosts);
+                out.push(values::recognized(
+                    literal,
+                    self.source,
+                    PLAIN_HTTP,
+                    http::provider(hosts),
+                    operation,
+                    model,
+                ));
+                continue;
+            }
+            for Use {
+                call,
+                kind,
+                unsettled,
+            } in uses
+            {
+                if kind == Kind::Sdk {
+                    continue;
+                }
+                let entry = reached
+                    .entry((call.start_byte(), call.end_byte()))
+                    .or_insert_with(|| Reaching {
+                        call,
+                        kind,
+                        hosts: Vec::new(),
+                        unsettled: None,
+                    });
+                if matches!(kind, Kind::Request { .. }) {
+                    entry.kind = kind;
+                }
+                entry.hosts.push(host.clone());
+                entry.unsettled = entry.unsettled.take().or(unsettled);
+            }
+        }
+        out.extend(reached.into_values().map(|r| self.entry(r)));
+        out
+    }
+
+    /// The provider host a URL expression names: a string (each f-string field, and each field of
+    /// a string `.format` or `%` fills, a part the code fills in when it runs), a concatenation
+    /// of strings or a `+` of them (each operand that is not a string such a part), read as a
+    /// whole at its outermost `+`. A string that is a whole statement (a docstring) names no
+    /// request.
+    fn host_of(&self, node: Node<'_>) -> Option<ProviderHost> {
+        let parent = node.parent().map(|p| p.kind());
+        let is_url_part =
+            matches!(node.kind(), "string" | "concatenated_string") || is_plus(node, self.source);
+        if !is_url_part
+            || matches!(parent, Some("expression_statement" | "concatenated_string"))
+            || plus_parent(node, self.source).is_some()
+        {
+            return None;
+        }
+        let (url, has_text) = url_text(node, self.source);
+        has_text.then(|| provider_host_of(&url)).flatten()
+    }
+
+    /// A call's callee as written, white space dropped, cut at 80 characters.
+    fn callee(&self, call: Node<'_>) -> String {
+        call.child_by_field_name("function")
+            .map(|c| text(c, self.source))
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<String>()
+            .chars()
+            .take(80)
+            .collect()
+    }
+
+    /// Whether `name` at `at` is the name the assignment `bound` writes: `at` is inside the
+    /// function or class that holds the assignment (or it is at module level), and no function
+    /// between them binds the name itself (a parameter, or a write not declared `global`).
+    fn resolves_to(&self, at: Node<'_>, bound: Node<'_>, name: &str) -> bool {
+        let home = enclosing_scope(bound);
+        let mut node = at.parent();
+        while let Some(current) = node {
+            if home.is_some_and(|h| h.id() == current.id()) {
+                return true;
+            }
+            let shadows = matches!(current.kind(), "function_definition" | "lambda")
+                && binds_name(current, name, self.source)
+                && !current.child_by_field_name("body").is_some_and(|body| {
+                    declared_global(body, self.source).iter().any(|g| g == name)
+                });
+            if shadows {
+                return false;
+            }
+            node = current.parent();
+        }
+        home.is_none()
+    }
+
+    /// Whether the scope that holds the assignment `bound` writes `name` more than once.
+    fn rewritten(&self, bound: Node<'_>, name: &str) -> bool {
+        match enclosing_scope(bound) {
+            None => self.names.writes_of(name) > 1,
+            Some(scope) => scope.child_by_field_name("body").is_some_and(|body| {
+                let mut writes = HashMap::new();
+                record_writes(body, self.source, &mut writes);
+                writes.get(name).is_some_and(|w| w.len() > 1)
+            }),
+        }
+    }
+
+    fn uses_of(
+        &self,
+        value: Node<'t>,
+        hops: usize,
+        unsettled: Option<&str>,
+        out: &mut Vec<Use<'t, Kind>>,
+    ) {
+        let top = climb(value, self.source);
+        let Some(parent) = top.parent() else {
+            return;
+        };
+        match parent.kind() {
+            "argument_list" => {
+                if let Some(call) = parent.parent() {
+                    let index = named_children(parent)
+                        .into_iter()
+                        .filter(|a| {
+                            !matches!(
+                                a.kind(),
+                                "keyword_argument" | "list_splat" | "dictionary_splat"
+                            )
+                        })
+                        .position(|a| a.id() == top.id())
+                        .unwrap_or(usize::MAX);
+                    out.push(Use {
+                        call,
+                        kind: self.classify(call, Position::Arg(index)),
+                        unsettled: unsettled.map(str::to_string),
+                    });
+                }
+            }
+            "keyword_argument" => {
+                let is_value = parent
+                    .child_by_field_name("value")
+                    .is_some_and(|v| v.id() == top.id());
+                let name = parent
+                    .child_by_field_name("name")
+                    .map(|n| text(n, self.source))
+                    .unwrap_or_default();
+                let call = parent.parent().and_then(|list| list.parent());
+                if let Some(call) = call.filter(|c| is_value && c.kind() == "call") {
+                    out.push(Use {
+                        call,
+                        kind: self.classify(call, Position::Keyword(name)),
+                        unsettled: unsettled.map(str::to_string),
+                    });
+                }
+            }
+            "assignment" => {
+                let holds = parent
+                    .child_by_field_name("right")
+                    .is_some_and(|r| r.id() == top.id());
+                let Some(name) = parent
+                    .child_by_field_name("left")
+                    .filter(|l| holds && l.kind() == "identifier" && hops < MAX_CONSTANT_HOPS)
+                else {
+                    return;
+                };
+                let wanted = text(name, self.source);
+                let unsettled = unsettled.or(self.rewritten(parent, wanted).then_some(wanted));
+                for reference in self.nodes.iter().copied().filter(|n| {
+                    n.kind() == "identifier"
+                        && n.id() != name.id()
+                        && text(*n, self.source) == wanted
+                        && is_read(*n)
+                        && self.resolves_to(*n, parent, wanted)
+                }) {
+                    self.uses_of(reference, hops + 1, unsettled, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The dotted path a callee stands for after imports (`requests.post`,
+    /// `urllib.request.urlopen`), or `None` when its base is not an imported name.
+    fn full_path(&self, callee: Node<'_>) -> Option<String> {
+        let (base, props) = dotted(callee, self.source)?;
+        let imported = self.imports.get(&base)?;
+        let mut path = imported.to_string();
+        for prop in props {
+            path.push('.');
+            path.push_str(&prop);
+        }
+        Some(path)
+    }
+
+    fn classify(&self, call: Node<'t>, position: Position<'_>) -> Kind {
+        let Some(callee) = call.child_by_field_name("function") else {
+            return Kind::Unread;
+        };
+        if let Some(path) = self.full_path(callee) {
+            if is_sdk_path(&path) {
+                return Kind::Sdk;
+            }
+            return module_shape(&path, position).unwrap_or(Kind::Unread);
+        }
+        // A method on a client instance the file makes.
+        if callee.kind() == "attribute" {
+            let receiver = callee
+                .child_by_field_name("object")
+                .map(|o| text(o, self.source).split_whitespace().collect::<String>());
+            let method = callee
+                .child_by_field_name("attribute")
+                .map(|a| text(a, self.source))
+                .unwrap_or_default();
+            if let Some(library) = receiver.and_then(|r| self.clients.get(&r).copied()) {
+                let url_at = if METHOD_FIRST.contains(&method) { 1 } else { 0 };
+                let is_request = VERBS.contains(&method) || METHOD_FIRST.contains(&method);
+                let positional = (library == "requests"
+                    && matches!(method, "post" | "put" | "patch"))
+                .then_some(1);
+                return match position {
+                    Position::Arg(i) if is_request && i == url_at => Kind::Request {
+                        library,
+                        body: Body { positional },
+                    },
+                    Position::Keyword("url") if is_request => Kind::Request {
+                        library,
+                        body: Body { positional },
+                    },
+                    _ => Kind::Unread,
+                };
+            }
+        }
+        Kind::Unread
+    }
+
+    fn entry(&self, reaching: Reaching<'t>) -> Recognized {
+        let Reaching {
+            call,
+            kind,
+            hosts,
+            unsettled,
+        } = reaching;
+        let provider = match &unsettled {
+            Some(name) => http::provider_rewritten(name),
+            None => http::provider(&hosts),
+        };
+        match kind {
+            Kind::Request { library, body } => values::recognized(
+                call,
+                self.source,
+                library,
+                provider,
+                http::request_operation(&hosts),
+                self.body_model(call, body),
+            ),
+            Kind::Instance { library } => {
+                let (operation, model) = http::unfollowed(Reached::Instance, "", &hosts);
+                values::recognized(call, self.source, library, provider, operation, model)
+            }
+            Kind::Sdk | Kind::Unread => {
+                let callee = self.callee(call);
+                let (operation, model) = http::unfollowed(Reached::Unread, &callee, &hosts);
+                values::recognized(call, self.source, PLAIN_HTTP, provider, operation, model)
+            }
+        }
+    }
+
+    fn body_model(&self, call: Node<'t>, body: Body) -> ModelId {
+        let args = call
+            .child_by_field_name("arguments")
+            .map(named_children)
+            .unwrap_or_default();
+        let keyword = |name: &str| {
+            args.iter().find_map(|a| {
+                (a.kind() == "keyword_argument"
+                    && a.child_by_field_name("name")
+                        .is_some_and(|n| text(n, self.source) == name))
+                .then(|| a.child_by_field_name("value"))
+                .flatten()
+            })
+        };
+        if let Some(json) = keyword("json") {
+            return self.body_value(json);
+        }
+        let positional = body.positional.and_then(|at| {
+            args.iter()
+                .filter(|a| {
+                    !matches!(
+                        a.kind(),
+                        "keyword_argument" | "list_splat" | "dictionary_splat"
+                    )
+                })
+                .nth(at)
+                .copied()
+        });
+        if let Some(data) = keyword("data")
+            .or_else(|| keyword("content"))
+            .or(positional)
+        {
+            return self.body_value(data);
+        }
+        if args
+            .iter()
+            .any(|a| matches!(a.kind(), "dictionary_splat" | "list_splat"))
+        {
+            return resolve::request_built_elsewhere();
+        }
+        http::no_body()
+    }
+
+    /// The model id in a body value: a dict (through `json.dumps(..)` and `.encode()`) or a name
+    /// bound to one, or not determined.
+    fn body_value(&self, value: Node<'t>) -> ModelId {
+        let value = dumped(unwrap(value), self.source);
+        match value.kind() {
+            "dictionary" | "identifier" => values::model_in_body(value, self.names, self.source)
+                .unwrap_or_else(http::no_model_key),
+            "attribute" | "subscript" | "call" => resolve::request_built_elsewhere(),
+            _ => http::body_not_shown(),
+        }
+    }
+}
+
+/// The request shape of a call to the function at `path` with the URL at `position`.
+fn module_shape(path: &str, position: Position<'_>) -> Option<Kind> {
+    if let Some((_, library)) = CLIENT_CLASSES.iter().find(|(class, _)| *class == path) {
+        let base_url = matches!(position, Position::Keyword("base_url"))
+            || (*library == "aiohttp" && matches!(position, Position::Arg(0)));
+        return base_url.then_some(Kind::Instance { library });
+    }
+    if matches!(path, "urllib.request.urlopen" | "urllib.request.Request") {
+        return matches!(position, Position::Arg(0) | Position::Keyword("url")).then_some(
+            Kind::Request {
+                library: "urllib",
+                body: Body {
+                    positional: Some(1),
+                },
+            },
+        );
+    }
+    let (module, function) = path.rsplit_once('.')?;
+    let (_, library) = MODULES.iter().find(|(m, _)| *m == module)?;
+    let url_at = if METHOD_FIRST.contains(&function) {
+        1
+    } else if VERBS.contains(&function) {
+        0
+    } else {
+        return None;
+    };
+    let positional =
+        (*library == "requests" && matches!(function, "post" | "put" | "patch")).then_some(1);
+    match position {
+        Position::Arg(i) if i == url_at => Some(Kind::Request {
+            library,
+            body: Body { positional },
+        }),
+        Position::Keyword("url") => Some(Kind::Request {
+            library,
+            body: Body { positional },
+        }),
+        _ => None,
+    }
+}
+
+/// Whether a dotted path is an SDK's: its module (or a module below it) is one the call table
+/// reads.
+fn is_sdk_path(path: &str) -> bool {
+    table::sdks_for(SdkLang::Python).any(|sdk| {
+        sdk.modules.iter().any(|m| {
+            path == *m
+                || path
+                    .strip_prefix(m)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        })
+    })
+}
+
+/// The argument of `json.dumps(..)` (with a trailing `.encode()`), or the value itself.
+fn dumped<'t>(node: Node<'t>, source: &str) -> Node<'t> {
+    let mut node = node;
+    // `.encode()` on the dumped text.
+    if node.kind() == "call" {
+        if let Some(callee) = node.child_by_field_name("function").filter(|f| {
+            f.kind() == "attribute"
+                && f.child_by_field_name("attribute")
+                    .is_some_and(|a| text(a, source) == "encode")
+        }) {
+            if let Some(object) = callee.child_by_field_name("object") {
+                node = unwrap(object);
+            }
+        }
+    }
+    if node.kind() == "call" {
+        let is_dumps = node
+            .child_by_field_name("function")
+            .is_some_and(|f| text(f, source) == "json.dumps");
+        if is_dumps {
+            if let Some(first) = node
+                .child_by_field_name("arguments")
+                .and_then(|a| named_children(a).into_iter().next())
+            {
+                return unwrap(first);
+            }
+        }
+    }
+    node
+}
+
+/// A URL expression's text as the provider table reads it: a string's content with each part
+/// the code fills in a [`RUNTIME_PART`], the parts of a concatenation or a `+` joined, and any
+/// other value one [`RUNTIME_PART`]. The flag says whether any string text is in it.
+fn url_text(node: Node<'_>, source: &str) -> (String, bool) {
+    match node.kind() {
+        "string" => (string_text(node, source), true),
+        "concatenated_string" => named_children(node)
+            .into_iter()
+            .map(|part| url_text(part, source))
+            .fold((String::new(), false), |(text, any), (part, has)| {
+                (text + &part, any || has)
+            }),
+        "parenthesized_expression" => match named_children(node).as_slice() {
+            [inner] => url_text(*inner, source),
+            _ => (RUNTIME_PART.to_string(), false),
+        },
+        _ if is_plus(node, source) => {
+            let (left, left_text) = node
+                .child_by_field_name("left")
+                .map(|l| url_text(l, source))
+                .unwrap_or_default();
+            let (right, right_text) = node
+                .child_by_field_name("right")
+                .map(|r| url_text(r, source))
+                .unwrap_or_default();
+            (left + &right, left_text || right_text)
+        }
+        _ => (RUNTIME_PART.to_string(), false),
+    }
+}
+
+/// A string's content between its quotes, each f-string field a [`RUNTIME_PART`]. A string that
+/// `.format(..)` or `%` fills has each of its fields (`{}`, `{name}`, `%s`, `%(name)s`) one too.
+fn string_text(node: Node<'_>, source: &str) -> String {
+    let raw = text(node, source);
+    let start = node.start_byte();
+    let children = named_children(node);
+    let open = children
+        .iter()
+        .find(|c| c.kind() == "string_start")
+        .map_or(0, |c| c.end_byte() - start);
+    let close = children
+        .iter()
+        .find(|c| c.kind() == "string_end")
+        .map_or(raw.len(), |c| c.start_byte() - start);
+    let mut out = String::new();
+    let mut from = open;
+    for part in children.iter().filter(|c| c.kind() == "interpolation") {
+        out.push_str(&raw[from..part.start_byte() - start]);
+        out.push(RUNTIME_PART);
+        from = part.end_byte() - start;
+    }
+    out.push_str(&raw[from..close.max(from)]);
+    let parent = node.parent();
+    let formatted = parent.is_some_and(|p| {
+        p.kind() == "attribute"
+            && p.child_by_field_name("attribute")
+                .is_some_and(|a| text(a, source) == "format")
+    });
+    let percent = parent.is_some_and(|p| {
+        p.kind() == "binary_operator"
+            && p.child_by_field_name("operator")
+                .is_some_and(|o| text(o, source) == "%")
+            && p.child_by_field_name("left")
+                .is_some_and(|l| l.id() == node.id())
+    });
+    if formatted {
+        format_fields(&out)
+    } else if percent {
+        percent_fields(&out)
+    } else {
+        out
+    }
+}
+
+/// A `.format` string with each `{..}` field a [`RUNTIME_PART`]; `{{` and `}}` stay braces.
+fn format_fields(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                out.push('{');
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                out.push('}');
+            }
+            '{' => {
+                for inner in chars.by_ref() {
+                    if inner == '}' {
+                        break;
+                    }
+                }
+                out.push(RUNTIME_PART);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// A `%` string with each `%s`, `%d` or `%(name)s` field a [`RUNTIME_PART`]; `%%` stays `%`.
+fn percent_fields(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('%') => {
+                chars.next();
+                out.push('%');
+            }
+            Some(_) => {
+                if chars.peek() == Some(&'(') {
+                    for inner in chars.by_ref() {
+                        if inner == ')' {
+                            break;
+                        }
+                    }
+                }
+                // Flags, width and precision, then the conversion letter.
+                while chars.peek().is_some_and(|n| !n.is_ascii_alphabetic()) {
+                    chars.next();
+                }
+                chars.next();
+                out.push(RUNTIME_PART);
+            }
+            None => out.push('%'),
+        }
+    }
+    out
+}
+
+/// Whether `node` is a `+` expression.
+fn is_plus(node: Node<'_>, source: &str) -> bool {
+    node.kind() == "binary_operator"
+        && node
+            .child_by_field_name("operator")
+            .is_some_and(|o| text(o, source) == "+")
+}
+
+/// The `+` expression `node` is an operand of, through parentheses.
+fn plus_parent<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
+    let mut current = node;
+    loop {
+        let parent = current.parent()?;
+        if parent.kind() == "parenthesized_expression" {
+            current = parent;
+            continue;
+        }
+        return is_plus(parent, source).then_some(parent);
+    }
+}
+
+/// The function, lambda or class whose own scope holds `node`, or `None` at module level.
+fn enclosing_scope(node: Node<'_>) -> Option<Node<'_>> {
+    let mut current = node.parent();
+    while let Some(n) = current {
+        if matches!(
+            n.kind(),
+            "function_definition" | "lambda" | "class_definition"
+        ) {
+            return Some(n);
+        }
+        current = n.parent();
+    }
+    None
+}
+
+/// The outermost expression that builds a URL from `node`.
+fn climb<'t>(mut node: Node<'t>, source: &str) -> Node<'t> {
+    while let Some(parent) = node.parent() {
+        let next = match parent.kind() {
+            "parenthesized_expression"
+            | "concatenated_string"
+            | "await"
+            | "conditional_expression" => Some(parent),
+            "interpolation" => parent.parent().filter(|s| s.kind() == "string"),
+            "binary_operator" => parent
+                .child_by_field_name("operator")
+                .filter(|o| text(*o, source) == "+")
+                .map(|_| parent),
+            "boolean_operator" => Some(parent),
+            // `urljoin(BASE, ...)` and `"{}/messages".format(BASE)`.
+            "argument_list" => parent.parent().filter(|call| {
+                call.child_by_field_name("function").is_some_and(|f| {
+                    let callee = text(f, source);
+                    let format = f.kind() == "attribute"
+                        && f.child_by_field_name("attribute")
+                            .is_some_and(|a| text(a, source) == "format");
+                    format || callee == "urljoin" || callee.ends_with(".urljoin")
+                })
+            }),
+            "attribute" => parent
+                .child_by_field_name("attribute")
+                .filter(|a| text(*a, source) == "format")
+                .and_then(|_| parent.parent())
+                .filter(|call| call.kind() == "call"),
+            _ => None,
+        };
+        match next {
+            Some(next) => node = next,
+            None => break,
+        }
+    }
+    node
+}
+
+/// Whether an identifier reads a variable: not the target of an assignment, a keyword argument's
+/// name, an attribute's name, a parameter, the name a `def` or `class` binds or a name in an
+/// import, `global` or `nonlocal` statement.
+fn is_read(node: Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let is_field = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|f| f.id() == node.id())
+    };
+    match parent.kind() {
+        "assignment" | "augmented_assignment" => !is_field("left"),
+        "keyword_argument"
+        | "default_parameter"
+        | "typed_default_parameter"
+        | "function_definition"
+        | "class_definition" => !is_field("name"),
+        "attribute" => !is_field("attribute"),
+        "parameters"
+        | "lambda_parameters"
+        | "typed_parameter"
+        | "list_splat_pattern"
+        | "dictionary_splat_pattern"
+        | "dotted_name"
+        | "aliased_import"
+        | "import_from_statement"
+        | "global_statement"
+        | "nonlocal_statement" => false,
+        _ => true,
+    }
+}
+
+/// A callee as its base name and the attribute names after it.
+fn dotted(node: Node<'_>, source: &str) -> Option<(String, Vec<String>)> {
+    let node = unwrap(node);
+    match node.kind() {
+        "identifier" => Some((text(node, source).to_string(), Vec::new())),
+        "attribute" => {
+            let (base, mut props) = dotted(node.child_by_field_name("object")?, source)?;
+            props.push(text(node.child_by_field_name("attribute")?, source).to_string());
+            Some((base, props))
+        }
+        _ => None,
+    }
+}

@@ -23,7 +23,7 @@
 //!   [`ModelArg`] position can express yet.
 //! - OpenAI's older `beta.chat.completions.runTools`: the current helpers page names only
 //!   `chat.completions.runTools`, which is in the table.
-//! - Plain HTTP calls to a model API with no SDK (#723 owns them).
+//! - Plain HTTP calls to a model API with no SDK: `model_calls::http` reads them (#723).
 //!
 //! # Changing the table
 //!
