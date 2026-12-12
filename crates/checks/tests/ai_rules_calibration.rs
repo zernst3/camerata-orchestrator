@@ -27,8 +27,8 @@ mod ai_calibration;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use ai_calibration::run::{
-    compare_with_pinned, evaluate, gate_view_rows, map_rows, scan_view_rows, snapshot_entry,
-    views_disagree, Row,
+    cases_outside_the_run, compare_with_pinned, evaluate, gate_view_rows, judge, map_rows,
+    scan_view_rows, views_disagree, Row,
 };
 use ai_calibration::{
     ai_rules, ai_sample_root, corpus_rules, expected_path, no_ai_sample_root, planted_cases,
@@ -69,12 +69,8 @@ fn every_ai_rule_holds_its_calibration_and_the_pinned_result() {
     let (no_ai_rows, no_ai_failures) = rows_of(&no_ai_sample_root(), &ai_ids);
     failures.extend(no_ai_failures);
 
-    let mut now = BTreeMap::new();
-    for (id, rule) in &rules {
-        let result = evaluate(rule, &cases, &rows, &no_ai_rows);
-        failures.extend(result.failures.iter().cloned());
-        now.insert(id.clone(), snapshot_entry(rule, &result));
-    }
+    let (now, judged) = judge(&rules, &cases, &rows, &no_ai_rows);
+    failures.extend(judged);
 
     if std::env::var_os(WRITE_SWITCH).is_some() {
         assert!(
@@ -309,5 +305,99 @@ fn views_that_disagree_fail() {
     assert!(
         failure.starts_with("acme-x: the scan's view and the gates' view disagree"),
         "{failure}"
+    );
+}
+
+/// A planted case is answered by exactly one row of its rule: a second row at a planted line
+/// (the switch and the key reported twice on one line, say) fails, naming the case.
+#[test]
+fn a_second_row_at_a_planted_line_fails() {
+    let id = "AI-APP-EXAMPLE-1";
+    let rule = made_up_rule(id);
+    let cases = vec![
+        case("fires", id, "a.ts", 3, Expect::Finding),
+        case("twin", id, "c.ts", 5, Expect::NoFinding),
+        case("unsure", id, "d.ts", 6, Expect::NotDetermined),
+    ];
+    let rows = vec![
+        row(id, "a.ts", 3, "defect", "high"),
+        row(id, "a.ts", 3, "defect", "critical"),
+        row(id, "d.ts", 6, "not_assessed", "info"),
+        row(id, "d.ts", 6, "not_assessed", "info"),
+    ];
+    let result = evaluate(&rule, &cases, &rows, &[]);
+    let joined = result.failures.join("\n");
+    assert!(
+        joined.contains("AI-APP-EXAMPLE-1: reported 2 rows on its fixture fires at a.ts:3"),
+        "{joined}"
+    );
+    assert!(
+        joined.contains(
+            "AI-APP-EXAMPLE-1: reported 2 rows on its undetermined case unsure at d.ts:6"
+        ),
+        "{joined}"
+    );
+}
+
+/// A key case naming a rule that is not in the run fails, naming the case and the rule.
+#[test]
+fn a_key_case_naming_a_rule_outside_the_run_fails() {
+    let cases = vec![
+        case(
+            "typo-case",
+            "AI-APP-EXAMPLE-TYPO-1",
+            "a.ts",
+            3,
+            Expect::Finding,
+        ),
+        Case {
+            id: "entry-case".to_string(),
+            rule_id: None,
+            file: "b.ts".to_string(),
+            line: 1,
+            expect: Expect::Entry,
+        },
+    ];
+    let failures = cases_outside_the_run(&cases, &BTreeMap::new());
+    assert_eq!(
+        failures,
+        vec![
+            "typo-case: names rule AI-APP-EXAMPLE-TYPO-1, which is not an AI rule in this build"
+                .to_string()
+        ]
+    );
+    let mut rules = BTreeMap::new();
+    rules.insert(
+        "AI-APP-EXAMPLE-TYPO-1".to_string(),
+        made_up_rule("AI-APP-EXAMPLE-TYPO-1"),
+    );
+    assert!(cases_outside_the_run(&cases, &rules).is_empty());
+    // The run itself judges the key: the case fails there too, and so the write switch refuses.
+    let (_, failures) = judge(&BTreeMap::new(), &cases, &[], &[]);
+    assert_eq!(
+        failures,
+        vec![
+            "typo-case: names rule AI-APP-EXAMPLE-TYPO-1, which is not an AI rule in this build"
+                .to_string()
+        ]
+    );
+}
+
+/// The run carries each rule's own failures, and pins an entry for every rule it judges.
+#[test]
+fn the_run_carries_each_rules_failures() {
+    let mut rules = BTreeMap::new();
+    rules.insert(
+        "AI-APP-EXAMPLE-1".to_string(),
+        made_up_rule("AI-APP-EXAMPLE-1"),
+    );
+    let (now, failures) = judge(&rules, &[], &[], &[]);
+    assert!(now.contains_key("AI-APP-EXAMPLE-1"), "{now:?}");
+    assert_eq!(
+        failures,
+        vec![
+            "AI-APP-EXAMPLE-1: has no planted finding in acme-ai-sample".to_string(),
+            "AI-APP-EXAMPLE-1: has no quiet twin in acme-ai-sample".to_string(),
+        ]
     );
 }

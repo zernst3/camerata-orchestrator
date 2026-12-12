@@ -201,10 +201,11 @@ pub struct RuleResult {
     pub failures: Vec<String>,
 }
 
-/// Hold `rule` to its planted cases: every planted finding fires as a defect at its line, every
-/// undetermined case is a not-assessed row and never a defect, every twin is quiet, no row lands
-/// where nothing is planted, every finding's severity is inside the rule's corpus bounds, the
-/// rule is answered by a deterministic check and it reports nothing on the no-AI sample.
+/// Hold `rule` to its planted cases: every planted finding fires as exactly one defect row at
+/// its line, every undetermined case is exactly one not-assessed row and never a defect, every
+/// twin is quiet, no row lands where nothing is planted, every finding's severity is inside the
+/// rule's corpus bounds, the rule is answered by a deterministic check and it reports nothing on
+/// the no-AI sample.
 pub fn evaluate(rule: &AiRule, cases: &[Case], rows: &[Row], no_ai_rows: &[Row]) -> RuleResult {
     let id = rule.id.as_str();
     let mut out = RuleResult::default();
@@ -237,27 +238,55 @@ pub fn evaluate(rule: &AiRule, cases: &[Case], rows: &[Row], no_ai_rows: &[Row])
         let in_file: Vec<&&Row> = rows.iter().filter(|r| r.file == case.file).collect();
         let at_line = || in_file.iter().filter(|r| r.line == case.line);
         match case.expect {
-            Expect::Finding => match at_line().find(|r| r.grade == "defect") {
-                Some(row) => out.fires.push((case.id.clone(), (**row).clone())),
-                None => fail(
-                    &mut out,
-                    format!(
-                        "missed its fixture {} at {}:{} (rows in the file: {:?})",
-                        case.id,
-                        case.file,
-                        case.line,
-                        in_file.iter().map(|r| r.at()).collect::<Vec<_>>()
+            Expect::Finding => {
+                let found: Vec<&&&Row> = at_line().filter(|r| r.is_finding()).collect();
+                match found.as_slice() {
+                    [row] if row.grade == "defect" => {
+                        out.fires.push((case.id.clone(), (***row).clone()))
+                    }
+                    [] | [_] => fail(
+                        &mut out,
+                        format!(
+                            "missed its fixture {} at {}:{} (rows in the file: {:?})",
+                            case.id,
+                            case.file,
+                            case.line,
+                            in_file.iter().map(|r| r.at()).collect::<Vec<_>>()
+                        ),
                     ),
-                ),
-            },
+                    many => fail(
+                        &mut out,
+                        format!(
+                            "reported {} rows on its fixture {} at {}:{}, where exactly one is \
+                             planted",
+                            many.len(),
+                            case.id,
+                            case.file,
+                            case.line
+                        ),
+                    ),
+                }
+            }
             Expect::NotDetermined => {
-                match at_line().find(|r| r.is_undecided()) {
-                    Some(row) => out.not_assessed.push((case.id.clone(), (**row).clone())),
-                    None => fail(
+                let found: Vec<&&&Row> = at_line().filter(|r| r.is_undecided()).collect();
+                match found.as_slice() {
+                    [row] => out.not_assessed.push((case.id.clone(), (***row).clone())),
+                    [] => fail(
                         &mut out,
                         format!(
                             "did not report its undetermined case {} as not assessed at {}:{}",
                             case.id, case.file, case.line
+                        ),
+                    ),
+                    many => fail(
+                        &mut out,
+                        format!(
+                            "reported {} rows on its undetermined case {} at {}:{}, where exactly \
+                             one is planted",
+                            many.len(),
+                            case.id,
+                            case.file,
+                            case.line
                         ),
                     ),
                 }
@@ -340,6 +369,43 @@ pub fn evaluate(rule: &AiRule, cases: &[Case], rows: &[Row], no_ai_rows: &[Row])
         );
     }
     out
+}
+
+/// Every rule case of the key (a case with a `rule_id`) whose rule is not an AI rule in this
+/// build: a misspelled id, or a rule that has not landed. Each fails, naming the case and the
+/// rule, so a planted case nobody checks cannot hide a miss.
+pub fn cases_outside_the_run(cases: &[Case], rules: &BTreeMap<String, AiRule>) -> Vec<String> {
+    cases
+        .iter()
+        .filter_map(|c| {
+            let rule = c.rule_id.as_deref()?;
+            (!rules.contains_key(rule)).then(|| {
+                format!(
+                    "{}: names rule {rule}, which is not an AI rule in this build",
+                    c.id
+                )
+            })
+        })
+        .collect()
+}
+
+/// Judge the whole key: every rule case naming a rule outside the run, then each rule in `rules`
+/// against its cases. Returns each rule's snapshot entry and every failure.
+pub fn judge(
+    rules: &BTreeMap<String, AiRule>,
+    cases: &[Case],
+    rows: &[Row],
+    no_ai_rows: &[Row],
+) -> (BTreeMap<String, Value>, Vec<String>) {
+    // A rule case naming a rule outside the run would never be judged: it fails instead.
+    let mut failures = cases_outside_the_run(cases, rules);
+    let mut now = BTreeMap::new();
+    for (id, rule) in rules {
+        let result = evaluate(rule, cases, rows, no_ai_rows);
+        failures.extend(result.failures.iter().cloned());
+        now.insert(id.clone(), snapshot_entry(rule, &result));
+    }
+    (now, failures)
 }
 
 /// Whether the scan sends `rule_id` to a model: it does unless a deterministic checker answers

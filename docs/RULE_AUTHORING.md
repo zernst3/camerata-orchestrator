@@ -795,6 +795,8 @@ specifically "a human decides."
    naming the rule. Writing refuses while any planted finding is missed, any twin fires or any
    finding's severity is outside the rule's `min_severity` to `max_severity`, so a miss or a false
    alarm can never be pinned: fix the rule or file it.
+   Each planted case takes exactly one row of its rule, and a key file whose `rule_id` is not an
+   AI rule in the build (a typo, or a rule not landed yet) fails the run, naming the case.
 
 8. **Lock:** run `camerata corpus lock` and commit `crates/rules/CORPUS_LOCK.toml` with the
    rule. Without it the lock gate fails (a new rule is not in the lock; an edited one has a
