@@ -1075,7 +1075,7 @@ pub async fn apply_local(
         // #1006: the governance files carry text the operator typed (custom rule text, ignore
         // reasons) and the commit message; a push is checked before any local work.
         keys.refuse_send(
-            "The governance files",
+            "The governance update",
             &format!("{commit_msg}\n{}", crate::key_values::files_text(files)),
         )?;
     }

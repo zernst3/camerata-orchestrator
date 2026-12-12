@@ -11988,25 +11988,34 @@ Which values: the found key values of every inspection on this machine, not only
 project's. A client repository is refused whole by the delivery guard above, so client text
 reaches a code host only by being copied into a note on an internal repository; checking every
 record covers that. The records read are every `InspectionStore` entry of every project, each
-project's last inspection (`last_scan`) and the most recent one (`recent_scan`), skipping a report
-already read by its run id. It fails closed: a record that is `SavedBeforeRecording` or
+project's last inspection (`last_scan`) and the most recent one (`recent_scan`). A report is
+skipped only when a report with the same run id and the same `KeyValueRecord` was already read: a
+run can be kept more than once under one run id (a recheck of an exported inspection is added
+beside it, #646; a resumed run imported again does the same), and a later copy whose list differs
+is read as well. It fails closed: a record that is `SavedBeforeRecording` or
 `Unreadable` refuses every send, with the location naming the inspection (`(the inspection of
 <project> started <time>)`) and the way out (`KEY_VALUE_CHECK_WAY_OUT`). An inspection file the store
 cannot read is a list it cannot see, so it refuses too: `InspectionStore::unread_files`, read at check
 time, names every `*.json.corrupt` in the inspections folder (a file that did not read is moved aside
 to that name when the store opens, now or at an earlier start), a file that could be neither read nor
 moved aside and the folder itself when it exists but cannot be listed. Each refuses with the location
-`(the inspection file <name>)` and `UNREAD_FILE_WHY` (restore the file, or remove it), never the
-file's content; removing or restoring the file clears it without a restart. A run still in progress
-has no record yet and is not read.
+`(the inspection file <name>)` and `UNREAD_FILE_WHY`, never the file's content. Removing the file
+clears it at once. The store reads files only when it opens (`InspectionStore::at`), so a file put
+back, repaired or copied in while the app runs is not in memory: the store keeps the names of the
+project files it read at open or wrote itself since, and `InspectionStore::files_not_read` names
+every other `*.json` in the folder (every file, when the folder could not be listed at open). Each
+refuses with `NOT_READ_FILE_WHY` (restart Camerata to read it, or remove it), and `persist_locked`
+never writes over such a file: a save for that project fails and leaves the file as it is until a
+restart reads it. A run still in progress has no record yet and is not read.
 
 A refusal is the typed `KeyValueRefusal` (`"<what> was not written: <line> <why>"`, naming the
 line and the place the value was found, never the value). `AppError` answers it through
 `client_delivery::refused_response`, and the handlers that answer a refusal themselves call
 `KeyValueRefusal::send_response`: `409` with `{ ok: false, refused: "key_values", gate:
 "key_values", message, error, problems: [{ file, location, message }] }`. The design publish turns
-it into a warning on the node, the onboarding open-pr and emit-local routes into the repository's
-message, the sign-off into a skipped evidence comment (`evidence_pr_comment_skipped` in the unit's
+it into a warning on the node, the onboarding apply, open-pr and emit-local routes into the
+repository's result (`client_delivery::repo_failure`: `refused: "key_values"` and the sentence, so
+the screen shows it as the notice under Apply, Open governance PR or Emit rules locally, #814), the sign-off into a skipped evidence comment (`evidence_pr_comment_skipped` in the unit's
 history, the sign-off still recorded) and the clarification write-back into a
 `clarification_not_posted` entry in the unit's history (the #785 refusal too), the question staying
 in the local record.

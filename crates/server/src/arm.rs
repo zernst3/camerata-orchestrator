@@ -478,7 +478,7 @@ pub async fn arm_repo(
     // #1006: the files hold text the operator typed (custom rule text, an ignore's reason and
     // ticket), so they pass the key-value check before anything is asked.
     keys.refuse_send(
-        "The governance files",
+        "The governance update",
         &crate::key_values::files_text(files),
     )?;
     #[cfg(test)]

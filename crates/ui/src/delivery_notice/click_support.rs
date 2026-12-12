@@ -280,6 +280,45 @@ pub(crate) async fn assert_refused_and_nothing_else_sent(
 /// link button under the same control, and a click on the link asking for the Docs delivery
 /// section and sending nothing. The caller asserts which requests the click itself sent.
 pub(crate) async fn assert_notice_under(page: &mut Mounted, server: &MockServer, control: &str) {
+    assert_sentence_under(
+        page,
+        server,
+        control,
+        NOTICE,
+        (DOCS_LINK_LABEL, DOCS_SECTION_HEADING),
+    )
+    .await;
+}
+
+/// [`assert_notice_under`] for a key-value send refusal (#1006): the check's own `sentence` once
+/// under `control`, and the link button asking for the Docs section on key values.
+pub(crate) async fn assert_key_value_notice_under(
+    page: &mut Mounted,
+    server: &MockServer,
+    control: &str,
+    sentence: &str,
+) {
+    assert_sentence_under(
+        page,
+        server,
+        control,
+        sentence,
+        (
+            super::KEY_VALUES_LINK_LABEL,
+            super::KEY_VALUES_SECTION_HEADING,
+        ),
+    )
+    .await;
+}
+
+/// The notice under `control` shows `sentence` once, with the link button `(label, section)`.
+async fn assert_sentence_under(
+    page: &mut Mounted,
+    server: &MockServer,
+    control: &str,
+    sentence: &str,
+    (label, section): (&str, &str),
+) {
     let html = page
         .until("the notice", |h| {
             h.contains(&format!("delivery-notice:{control}"))
@@ -290,14 +329,14 @@ pub(crate) async fn assert_notice_under(page: &mut Mounted, server: &MockServer,
         "the notice sits directly under {control}: {html}"
     );
     let notice = notice_block(&html, control);
-    assert!(notice.contains(&escaped(NOTICE)), "{notice}");
+    assert!(notice.contains(&escaped(sentence)), "{notice}");
     assert!(
         notice.contains(&format!("delivery-docs-link:{control}")),
         "the link sits under {control}: {notice}"
     );
-    assert!(notice.contains(DOCS_LINK_LABEL), "{notice}");
+    assert!(notice.contains(label), "{notice}");
     assert_eq!(
-        html.matches(&escaped(NOTICE)).count(),
+        html.matches(&escaped(sentence)).count(),
         1,
         "the sentence shows once, under the control, never also in a toast: {html}"
     );
@@ -306,14 +345,31 @@ pub(crate) async fn assert_notice_under(page: &mut Mounted, server: &MockServer,
     page.pump(100).await;
     assert_eq!(
         page.docs_section(),
-        Some(DOCS_SECTION_HEADING),
-        "the link button asks for the Docs delivery section"
+        Some(section),
+        "the link button asks for the Docs section {section}"
     );
     assert_eq!(
         posts(server).await.len(),
         all_before,
         "the link sent nothing"
     );
+}
+
+/// The sentence a key-value refusal of one repository's governance update carries (#1006).
+pub(crate) const GOVERNANCE_KEY_VALUE_SENTENCE: &str = "The governance update was not written: line 16 holds the wallet private key the secret search found at acme/chain-donations: src/signer.ts, line 1; no file may ship a key value the search found (value-aware seal sweep)";
+
+/// A per-repository answer (Apply, Open governance PR, Emit rules locally) whose one repository
+/// the key-value check refused.
+pub(crate) fn key_value_repo_refusal() -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "results": [{
+            "repo": "me/api",
+            "ok": false,
+            "refused": "key_values",
+            "message": GOVERNANCE_KEY_VALUE_SENTENCE,
+        }],
+    })
 }
 
 /// The notice element under `control`, from its opening tag to the end of its link button.

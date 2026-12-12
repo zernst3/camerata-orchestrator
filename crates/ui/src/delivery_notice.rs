@@ -64,9 +64,19 @@ pub(crate) const CTRL_INTAKE_POST_COMMENT: &str = "intake-post-comment";
 pub(crate) const CTRL_COMMENT_LINK: &str = "comment-link";
 
 /// Whether one repository's result in a per-repository answer (Apply, Open governance PR, Emit
-/// rules locally) is a delivery refusal: the server marks it with `refused` (#814).
+/// rules locally) is a send refusal the notice shows: the server marks it with `refused`, the
+/// delivery guard's (#814) or the key-value check's (#1006).
 pub(crate) fn is_refused(refused: Option<&str>) -> bool {
-    refused == Some(REFUSED)
+    matches!(refused, Some(REFUSED | KEY_VALUES_REFUSED))
+}
+
+/// The fallback notice for a refusal of the kind `refused` whose body carries no message.
+pub(crate) fn fallback_notice(refused: Option<&str>) -> &'static str {
+    if refused == Some(KEY_VALUES_REFUSED) {
+        KEY_VALUES_NOTICE
+    } else {
+        NOTICE
+    }
 }
 
 /// The label of the link button.

@@ -15,6 +15,19 @@ impl Seed {
     /// The base project, one of your own, with a made-up GitHub token saved in the app's
     /// in-memory credential store and a workspace folder set.
     pub const OwnProjectReadyToShip: Seed = Seed::variant("base").then(ready_to_ship);
+    /// [`Seed::OwnProjectReadyToShip`] with one repo-local rule on its repository, so Emit rules
+    /// locally has a governance file to write there.
+    pub const OwnProjectWithARule: Seed = Seed::variant("base").then(ready_to_ship_with_a_rule);
+}
+
+fn ready_to_ship_with_a_rule(project: &SeededProject) {
+    ready_to_ship(project);
+    let id = project.project;
+    let saved = project.post(
+        &format!("/api/projects/{id}/ruleset"),
+        &json!({ "selections": [{ "rule_id": "ORCH-BUDGET-MONITOR-1", "repos": ["acme/portal"] }] }),
+    );
+    assert_eq!(saved["ok"], true, "{saved}");
 }
 
 fn ready_to_ship(project: &SeededProject) {
@@ -122,6 +135,71 @@ fn ship_with_an_unchecked_inspection_on_the_machine_refuses_before_the_push() {
     // The link button opens the Docs section on key values.
     stack.click(
         "[data-control='delivery-docs-link:ship']",
+        "Why it was not sent",
+    );
+    stack.wait_for("the Docs view", "!!document.querySelector('.docs-view')");
+    stack.wait_text(".docs-view", "Key values in what the app sends");
+    assert_eq!(stack.text(".cockpit-nav-tab.on").trim(), DOCS.tab);
+    stack.assert_no_model_calls();
+}
+
+/// #1006 review round 2, with #814's per-repository notice: on the Rules screen of one of your own
+/// projects, with the same unchecked inspection on the machine, Emit rules locally with **Save emits
+/// on a new branch** and **Push to GitHub** ticked sends the one request; the real server refuses
+/// that repository's governance update before any local work, and the seal sweep's sentence shows
+/// as the notice under Emit with the link to the key-value Docs section, never as a failure line.
+/// The clone keeps its commit and branch.
+#[test]
+fn emit_with_push_and_an_unchecked_inspection_shows_the_key_value_notice_under_emit() {
+    use super::full_app::RULES;
+    let stack = Stack::open_app_with(Seed::OwnProjectWithARule, saved_before_recording);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_screen(&RULES);
+    let head_before = git(&stack.clone, &["rev-parse", "HEAD"]);
+    let branch_before = git(&stack.clone, &["rev-parse", "--abbrev-ref", "HEAD"]);
+
+    stack.click("[data-control='emit-branch']", "");
+    stack.wait_for(
+        "Push to GitHub to be enabled",
+        "!!document.querySelector(\"[data-control='emit-push']:not([disabled])\")",
+    );
+    stack.click("[data-control='emit-push']", "");
+    stack.wait_for(
+        "Emit to be enabled",
+        "!!document.querySelector(\"[data-control='emit-local']:not([disabled])\")",
+    );
+    let before = stack.mark();
+    stack.click("[data-control='emit-local']", "Emit rules locally");
+    stack.wait_text(
+        "[data-control='delivery-notice:emit-local']",
+        "The governance update was not written:",
+    );
+    stack.wait_text(
+        "[data-control='delivery-notice:emit-local']",
+        "needs the key-value check first",
+    );
+    stack.wait_text(
+        "[data-control='delivery-docs-link:emit-local']",
+        "Why it was not sent",
+    );
+    let sent: Vec<String> = stack
+        .requests_since(before)
+        .into_iter()
+        .filter(|r| r.method == "POST")
+        .map(|r| r.path().to_string())
+        .collect();
+    assert_eq!(sent.len(), 1, "the one emit and nothing else: {sent:?}");
+    assert!(sent[0].ends_with("/emit-local"), "{sent:?}");
+
+    // Nothing was written or pushed: the same commit on the same branch.
+    assert_eq!(git(&stack.clone, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(
+        git(&stack.clone, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        branch_before
+    );
+
+    stack.click(
+        "[data-control='delivery-docs-link:emit-local']",
         "Why it was not sent",
     );
     stack.wait_for("the Docs view", "!!document.querySelector('.docs-view')");

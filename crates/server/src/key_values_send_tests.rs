@@ -1141,6 +1141,90 @@ async fn every_copy_of_a_run_is_read_not_only_the_first_with_its_run_id() {
     assert!(outbound::calls_for(repo).is_empty());
 }
 
+/// Review round 2 (with #814's per-repository notice): Apply reports each repository on its own.
+/// A rule whose text holds a found key value is refused in that repository's result, marked
+/// `refused: "key_values"` with the seal sweep's sentence (never the value), so the screen shows
+/// the notice under Apply. Nothing reaches the code host; the clean twin is pushed.
+#[tokio::test]
+async fn apply_marks_a_repository_whose_rules_hold_a_found_key_as_a_key_value_refusal() {
+    let repo = "recorded-own/kv-apply";
+    let rig = rig(&[repo]);
+    let key = plant(&rig, 76);
+    let root = rig.state.settings.workspace_root().unwrap();
+    let dir = crate::workspace::repo_dir(std::path::Path::new(&root), repo);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ok = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&dir)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "git init");
+    let apply = |directive: String| {
+        serde_json::json!({ "rules": [{
+            "id": "R-1", "title": "A rule", "directive": directive,
+            "enforcement": "prose", "scope": "repo-local", "repos": [repo]
+        }] })
+    };
+    let (_, json, raw) = call(
+        &rig.state,
+        "/api/onboard/apply",
+        apply(format!("Never ship {key}.")),
+    )
+    .await;
+    let result = &json["results"][0];
+    assert_eq!(result["repo"], repo, "{raw}");
+    assert_eq!(result["ok"], false, "{raw}");
+    assert_eq!(result["refused"], SEND_REFUSED, "{raw}");
+    let message = result["message"].as_str().unwrap_or_default();
+    assert!(
+        message.starts_with("The governance update was not written: ")
+            && message.contains("(value-aware seal sweep)"),
+        "{message}"
+    );
+    assert!(
+        !raw.contains(key.trim_start_matches("0x")),
+        "the answer names the value: {raw}"
+    );
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
+
+    let (_, json, raw) = call(
+        &rig.state,
+        "/api/onboard/apply",
+        apply("Do the thing.".to_string()),
+    )
+    .await;
+    assert!(json["results"][0].get("refused").is_none(), "{raw}");
+    assert_eq!(
+        outbound::calls_for(repo),
+        vec!["apply_local push".to_string()]
+    );
+}
+
+/// A per-repository failure carries a key-value refusal as the check's sentence and its mark,
+/// and any other failure keeps its words and no mark.
+#[test]
+fn a_repo_failure_marks_a_key_value_refusal_with_its_sentence() {
+    let (key, record) = found(77);
+    let keys = FoundKeyValues::records(vec![("(planted)".to_string(), record)]);
+    let refusal = keys
+        .refuse_send("The governance update", &format!("Never ship {key}."))
+        .unwrap_err();
+    let sentence = refusal.to_string();
+    let entry = crate::client_delivery::repo_failure(
+        "acme/app",
+        &anyhow::Error::new(refusal).context("push acme/app"),
+    );
+    assert_eq!(entry["refused"], SEND_REFUSED, "{entry}");
+    assert_eq!(entry["message"], sentence.as_str(), "{entry}");
+    assert!(!entry.to_string().contains(key.trim_start_matches("0x")));
+    let failed = crate::client_delivery::repo_failure("acme/app", &anyhow::anyhow!("rejected"));
+    assert!(failed.get("refused").is_none(), "{failed}");
+}
+
 // ── The primitives, called directly ──────────────────────────────────────────────────────────
 
 /// A tracker that records what it was asked to write.

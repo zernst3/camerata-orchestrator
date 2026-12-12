@@ -3423,8 +3423,10 @@ repositories.
 checked before its branch is pushed. The control shows the seal sweep's sentence, for example "The
 comment was not written: (line 2) holds the wallet private key the secret search found at
 <repo>: <path>, line N; no file may ship a key value the search found (value-aware seal sweep)".
-It names the line of your text and the place the value was found, never the value. Under **Push &
-open PR** and **Ship** the link button **Why it was not sent** opens this section. Remove the value
+It names the line of your text and the place the value was found, never the value. The sentence
+shows under the control you clicked (Push & open PR, Ship, a comment, **Add rules to repo(s)**,
+**Open governance PR**, **Emit rules locally**), with the link button **Why it was not sent**, which
+opens this section. Remove the value
 from the text and send it again.
 
 **It fails closed.** While any saved inspection has no readable record of the key values it found
@@ -3432,8 +3434,11 @@ from the text and send it again.
 refused with that inspection named, because the text cannot be checked. The key-value check reads
 the saved inspection again with no model call; it is coming in an update of Camerata. The same
 holds while an inspection file cannot be read at all: Camerata sets it aside as `<name>.json.corrupt`
-and every send is refused with that file named. Restore the file, or remove it if those
-inspections are not needed, and send again.
+and every send is refused with that file named. Removing the file (if those inspections are not
+needed) clears the refusal at once. Camerata reads inspection files only when it starts, so a file
+you repair and put back under its `.json` name, or copy into the inspections folder, while it runs
+is not read yet: sends stay refused with that file named and the words "restart Camerata", and
+Camerata does not write over the file. Restart Camerata and send again.
 
 Code and commit messages a unit pushes to its branch are not part of this check.
 
@@ -5729,7 +5734,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "<file> ... holds the wallet private key (or recovery phrase, Solana keypair or keystore ciphertext) the secret search found at <repo>: <path>, line N; no file may ship a key value the search found" (on an export, the PDF, the triage log, the deep report (as an error toast; no report opens) or `camerata inspect --export`) | Text in the export still carries a key value the inspection found in the code, written in a form the redaction did not mask (a model quoted it split over lines, with commas between the words or cut short). Nothing was written. The message names the file and the row, cell or line, never the value. | Open the named row and edit the text that quotes the key (or rule the row out), then export again. |
 | "This inspection was saved by a build that did not record the key values its secret search found, so no export of it can be checked for them yet. It needs the key-value check first..." / "The key values recorded with this inspection cannot be read (...), so no export of it can be checked for them yet. It needs the key-value check first..." | The inspection has no readable record of the key values it found, so the check above cannot run, and the export is refused rather than shipped unchecked. | The key-value check reads the saved inspection again with no model call and costs nothing; it is coming in an update of Camerata. Running the inspection again is not needed. |
 | "The comment was not written: ..." / "The issue was not written: ..." / "The pull request was not written: ..." (on a comment, an issue, a ticket, a pull request, a tracker write or Create App) ending "(value-aware seal sweep)" | The text holds a key value the secret search of a saved inspection found, so nothing was sent (#1006). When the sentence instead names an inspection and says it needs the key-value check first, that inspection has no readable record and every send is refused. | Remove the value from the text and send again. See [Key values in what the app sends](#key-values-in-what-the-app-sends). |
-| "... was not written: (the inspection file <name>.json.corrupt) could not be read, so the text cannot be checked against the key values its inspections found..." (on any send of the list above) | An inspection file did not read when Camerata opened and was set aside, so the key values its inspections found are unknown and every send is refused (#1006). | Restore the file in the inspections folder, or remove it if those inspections are not needed, then send again; no restart is needed. |
+| "... was not written: (the inspection file <name>.json.corrupt) could not be read, so the text cannot be checked against the key values its inspections found..." (on any send of the list above) | An inspection file did not read when Camerata opened and was set aside, so the key values its inspections found are unknown and every send is refused (#1006). | Remove the file if those inspections are not needed, and send again. Or repair it, put it back under its `.json` name and restart Camerata, then send again. |
+| "... was not written: (the inspection file <name>.json) has not been read since Camerata started..." (on any send of the list above) | An inspection file was put back, repaired or copied into the inspections folder while Camerata runs. Its inspections are read only when Camerata starts, so every send is refused, and Camerata does not write over the file (#1006). | Restart Camerata, then send again. Or remove the file if those inspections are not needed. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
 | "Could not save <setting>." toasts | A settings save failed (the server is unreachable or refused it). | Retry; check the server. |
