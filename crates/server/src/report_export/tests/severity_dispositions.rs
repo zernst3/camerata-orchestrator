@@ -22,7 +22,7 @@ fn client_tooling_notes_reach_the_report_in_their_own_words() {
                 .to_string(),
         },
     ];
-    let lines = tool_coverage_disclosures(&notes);
+    let lines = tool_coverage_disclosures(&notes, 1);
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines.iter().any(|l| l.contains("was not run")), "{lines:?}");
     assert!(

@@ -223,9 +223,21 @@ pub fn client_note_text(note: &CoverageNote, repo_count: usize) -> String {
         return format!("{}{DID_NOT_RUN_ON}{repo}: {reason}", &message[..at]);
     }
     if repo_count > 1 && opens_without_its_repo(&message) {
-        return format!("{IN_REPO_PREFIX}{repo}: {}", message.trim_start());
+        return in_repo(Some(repo), &message);
     }
     message
+}
+
+/// `message` as a note about `repo` in an inspection of several repositories (#893, #992): "In
+/// acme/api: <message>". A note stored without its repository (`None` or blank) names none it
+/// cannot know: "In one of the repos in this inspection: <message>". The one prefix the
+/// osv-scanner notes and the private-copy notes share.
+pub(crate) fn in_repo(repo: Option<&str>, message: &str) -> String {
+    let repo = match repo {
+        Some(repo) if !repo.trim().is_empty() => repo,
+        _ => ONE_OF_SEVERAL_REPOS,
+    };
+    format!("{IN_REPO_PREFIX}{repo}: {}", message.trim_start())
 }
 
 /// True when `message` opens with one of the osv-scanner notes that do not name their repository
