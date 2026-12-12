@@ -205,8 +205,7 @@ fn file_kind(
         Placed::Found { path, read } => (path, read),
         Placed::Outside => {
             return undetermined(
-                "the prompt is read from a file outside the repository, which is not opened"
-                    .into(),
+                "the prompt is read from a file outside the repository, which is not opened".into(),
             )
         }
     };
@@ -235,7 +234,11 @@ fn file_kind(
     } else {
         not_sized("the template file is not among the files the inspection read")
     };
-    (Fact::determined(PromptKind::TemplateFile { path }), joins, size)
+    (
+        Fact::determined(PromptKind::TemplateFile { path }),
+        joins,
+        size,
+    )
 }
 
 /// What the shape of `expr` shows, following local names.
@@ -279,8 +282,8 @@ fn gather(
             let chain = callee.call_chain();
             let plain = callee.chain();
             let first = args.iter().find(|a| a.key.is_none()).map(|a| &a.value);
-            let open = tracer.lang == Lang::Python
-                && matches!(plain.as_deref(), Some([n]) if n == "open");
+            let open =
+                tracer.lang == Lang::Python && matches!(plain.as_deref(), Some([n]) if n == "open");
             let request_root = chain
                 .first()
                 .is_some_and(|root| tracer.names_request_import(root, scope));
@@ -292,8 +295,10 @@ fn gather(
             } else if plain.as_deref() == Some(&["require".to_string()][..]) {
                 shape.imported = true;
             } else if sources::is_file_read(&chain) || sources::is_template_load(&chain) || open {
-                let from_receiver =
-                    matches!(chain.last().map(String::as_str), Some("read_text" | "read_bytes"));
+                let from_receiver = matches!(
+                    chain.last().map(String::as_str),
+                    Some("read_text" | "read_bytes")
+                );
                 let path_expr = match (from_receiver, callee.as_ref()) {
                     (true, Expr::Member { base, .. }) => Some(base.as_ref()),
                     _ => first,
@@ -303,7 +308,10 @@ fn gather(
                         .map(|e| super::paths::static_path(e, tracer, scope))
                         .unwrap_or(StaticPath::Computed),
                 );
-            } else if plain.as_ref().is_some_and(|c| sources::carries_arguments(c)) {
+            } else if plain
+                .as_ref()
+                .is_some_and(|c| sources::carries_arguments(c))
+            {
                 for arg in args {
                     shape.merge(next(&arg.value, visiting));
                 }
@@ -329,7 +337,9 @@ fn gather(
                     // template itself shows nothing.
                     shape.built |= receiver.is_empty();
                     shape.merge(receiver);
-                } else if receiver.imported && receiver.fixed.is_empty() && receiver.files.is_empty()
+                } else if receiver.imported
+                    && receiver.fixed.is_empty()
+                    && receiver.files.is_empty()
                 {
                     shape.built = true;
                 } else {
@@ -407,7 +417,13 @@ fn name_shape(
     if let Some(bindings) = form.module.get(name) {
         visiting.push(name.to_string());
         for b in bindings {
-            shape.merge(gather(&b.value, tracer, &Scope::at(None), hops + 1, visiting));
+            shape.merge(gather(
+                &b.value,
+                tracer,
+                &Scope::at(None),
+                hops + 1,
+                visiting,
+            ));
         }
         visiting.pop();
         return shape;

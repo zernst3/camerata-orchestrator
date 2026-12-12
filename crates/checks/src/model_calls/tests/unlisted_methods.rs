@@ -134,7 +134,7 @@ fn video_and_ocr_have_their_own_names_in_the_map() {
 /// which `ai_app/inventory/schema_v5_tests.rs` pins.
 #[test]
 fn the_map_schema_version_is_bumped_for_the_video_and_ocr_kinds() {
-    assert!(crate::ai_app::inventory::SCHEMA_VERSION >= 4);
+    const { assert!(crate::ai_app::inventory::SCHEMA_VERSION >= 4) };
 }
 
 /// The video methods that name no model (retrieve, list, remix) stay out of the map.

@@ -103,8 +103,8 @@ use crate::ai_app::registry::AiExtractor;
 use crate::arch_checker::RepoView;
 use crate::extract::paths::is_test_path;
 
-pub use resolve::MAX_MODEL_ID_CHARS;
 pub(crate) use resolve::looks_like_secret;
+pub use resolve::MAX_MODEL_ID_CHARS;
 
 /// Whether stack detection armed the `ai-app` domain on the repository (#370). The extractor
 /// does not decide this itself: the caller passes the decision the inspection already made.

@@ -9,8 +9,8 @@ use tree_sitter::Node;
 
 use super::form::{Expr, Member};
 use super::keys::{
-    role_of_key, AI_SDK_MODULE, AI_SDK_TEXT_KEYS, DATA_KEYS, INSTRUCTION_KEYS, INSTRUCTION_ROLES, NESTED_OPTION_KEYS,
-    NON_TEXT_MESSAGE_KEYS,
+    role_of_key, AI_SDK_MODULE, AI_SDK_TEXT_KEYS, DATA_KEYS, INSTRUCTION_KEYS, INSTRUCTION_ROLES,
+    NESTED_OPTION_KEYS, NON_TEXT_MESSAGE_KEYS,
 };
 use super::kind::classify;
 use super::trace::{Lang, Scope, Tracer, Val};
@@ -232,7 +232,7 @@ impl Positions {
         });
     }
 
-    fn from_outside(&mut self) {
+    fn options_from_outside(&mut self) {
         self.gap.get_or_insert_with(|| {
             because(
                 "the call's options come from a value outside this function, so its prompts and \
@@ -246,7 +246,7 @@ impl Positions {
 fn positions(call: &Expr, tracer: &Tracer<'_>, scope: &Scope) -> Positions {
     let mut out = Positions::default();
     let Expr::Call { callee, args, .. } = call else {
-        out.from_outside();
+        out.options_from_outside();
         return out;
     };
     out.ai_sdk = callee
@@ -266,7 +266,7 @@ fn positions(call: &Expr, tracer: &Tracer<'_>, scope: &Scope) -> Positions {
                     None if matches!(value, Expr::Text { .. } | Expr::Template { .. }) => {
                         message(value, &mut out)
                     }
-                    None => out.from_outside(),
+                    None => out.options_from_outside(),
                 }
             }
             (None, value) => message(value, &mut out),
@@ -450,7 +450,10 @@ fn model_call_names(lang: Lang) -> Vec<&'static str> {
 }
 
 /// The readings in the order of `map`'s call sites.
-pub(crate) fn in_map_order(map: &AiInventory, readings: Vec<SiteReading>) -> Vec<Option<SiteReading>> {
+pub(crate) fn in_map_order(
+    map: &AiInventory,
+    readings: Vec<SiteReading>,
+) -> Vec<Option<SiteReading>> {
     let mut by_id: HashMap<EntryId, SiteReading> =
         readings.into_iter().map(|r| (r.id.clone(), r)).collect();
     map.call_sites()

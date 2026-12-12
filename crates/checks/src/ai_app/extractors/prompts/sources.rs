@@ -120,15 +120,20 @@ const DB_WORDS: &[&str] = &[
 /// Whether a call chain reads a database row.
 pub(crate) fn is_db_read(chain: &[String]) -> bool {
     let methods = chain.iter().skip(1);
-    if chain.iter().any(|s| STRONG_DB_METHODS.contains(&s.as_str())) {
+    if chain
+        .iter()
+        .any(|s| STRONG_DB_METHODS.contains(&s.as_str()))
+    {
         return true;
     }
     let weak = methods
         .clone()
         .any(|s| WEAK_DB_METHODS.contains(&s.as_str()));
-    weak && chain
-        .iter()
-        .any(|segment| words(segment).iter().any(|w| DB_WORDS.contains(&w.as_str())))
+    weak && chain.iter().any(|segment| {
+        words(segment)
+            .iter()
+            .any(|w| DB_WORDS.contains(&w.as_str()))
+    })
 }
 
 /// Calls that fetch content over the network, by the chain's first segment or its whole text.

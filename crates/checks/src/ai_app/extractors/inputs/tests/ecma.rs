@@ -47,12 +47,15 @@ fn an_input_is_placed_at_the_line_it_joins_the_call() {
 /// The user's own message is a user message, not just a request field.
 #[test]
 fn the_users_message_from_the_request_is_a_user_message() {
-    let source = route(&format!(
-        "  const {{ messages }} = await req.json();\n  const answer = await client.chat.completions.create({{ model: \"acme-chat-small-1\", messages }});"
-    ));
+    let source = route(
+        "  const { messages } = await req.json();\n  const answer = await client.chat.completions.create({ model: \"acme-chat-small-1\", messages });",
+    );
     let inputs = inputs_of(&[("src/chat.ts", &source)]);
     assert_complete(&inputs);
-    assert_eq!(summary(&inputs), [input(InputSource::UserMessage, "messages")]);
+    assert_eq!(
+        summary(&inputs),
+        [input(InputSource::UserMessage, "messages")]
+    );
 }
 
 /// AC2: a field named `email` flowing in carries the hint; `title` does not.
@@ -125,7 +128,10 @@ fn fixed_text_alone_is_one_literal_constant() {
     );
     let inputs = inputs_of(&[("src/greet.ts", &source)]);
     assert_complete(&inputs);
-    assert_eq!(summary(&inputs), [input(InputSource::Constant, "<literal>")]);
+    assert_eq!(
+        summary(&inputs),
+        [input(InputSource::Constant, "<literal>")]
+    );
 }
 
 /// The other source kinds: a file read, fetched web content, an uploaded file and the
@@ -170,7 +176,10 @@ fn one_level_of_a_same_file_helper_is_followed_and_a_second_is_not() {
         [personal(InputSource::DatabaseRead, "customer.email")]
     );
 
-    let two = source.replace("content: customerLine(customer)", "content: deeper(customer)");
+    let two = source.replace(
+        "content: customerLine(customer)",
+        "content: deeper(customer)",
+    );
     assert_ne!(two, source);
     let inputs = inputs_of(&[("src/helper.ts", &two)]);
     assert_not_traced(&inputs);

@@ -9,9 +9,7 @@ mod sample;
 mod values;
 
 pub(crate) use crate::ai_app::extractors::prompts::tests::{inventory, one_site};
-use crate::ai_app::inventory::{
-    Completeness, DataHint, DataInput, InputSource, Traced,
-};
+use crate::ai_app::inventory::{Completeness, DataHint, DataInput, InputSource, Traced};
 
 /// The exact phrase every partly traced list carries.
 pub(crate) const NOT_TRACED: &str = "inputs not traced beyond this function";
@@ -37,10 +35,7 @@ pub(crate) fn input(source: InputSource, name: &str) -> (InputSource, String, Op
     (source, name.to_string(), None)
 }
 
-pub(crate) fn personal(
-    source: InputSource,
-    name: &str,
-) -> (InputSource, String, Option<DataHint>) {
+pub(crate) fn personal(source: InputSource, name: &str) -> (InputSource, String, Option<DataHint>) {
     (
         source,
         name.to_string(),

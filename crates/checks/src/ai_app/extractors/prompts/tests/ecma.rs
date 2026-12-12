@@ -101,7 +101,10 @@ fn a_prompt_read_from_a_text_file_is_a_template_file_with_its_path() {
     );
     let prompts = complete_prompts(&[
         ("src/summarize.ts", &source),
-        ("prompts/summarize.txt", "Summarize the thread in three lines."),
+        (
+            "prompts/summarize.txt",
+            "Summarize the thread in three lines.",
+        ),
     ]);
     let instruction = in_role(&prompts, PromptRole::Instruction);
     assert_eq!(kind(&instruction), template("prompts/summarize.txt"));

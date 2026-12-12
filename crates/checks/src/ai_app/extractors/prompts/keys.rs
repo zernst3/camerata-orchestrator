@@ -35,7 +35,8 @@ pub(crate) const NESTED_OPTION_KEYS: &[&str] = &["config", "generationConfig", "
 
 /// Positions that carry data but no prompt text (a file to transcribe, a document to read):
 /// read for the inputs (#461), never listed as a prompt.
-pub(crate) const DATA_KEYS: &[&str] = &["file", "document", "documents", "image", "images", "audio"];
+pub(crate) const DATA_KEYS: &[&str] =
+    &["file", "document", "documents", "image", "images", "audio"];
 
 /// Message roles that put a message in the instruction position.
 pub(crate) const INSTRUCTION_ROLES: &[&str] = &["system", "developer"];

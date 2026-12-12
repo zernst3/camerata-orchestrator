@@ -104,3 +104,17 @@ fn an_uploaded_file_in_the_prompt_includes_input() {
     assert_eq!(includes_input(&message), Some(true));
     assert_eq!(message.note, None);
 }
+
+/// An imported prompt is text from another file, which is not read: whether input reaches it is
+/// not determined, never `false`.
+#[test]
+fn an_imported_prompt_leaves_includes_input_not_determined() {
+    let source = "import OpenAI from \"openai\";\nimport { REPLY_PROMPT } from \"./prompts\";\nconst client = new OpenAI();\nexport async function f() {\n  return client.chat.completions.create({\n    model: \"acme-chat-small-1\",\n    messages: [{ role: \"system\", content: REPLY_PROMPT }],\n  });\n}\n";
+    let prompts = complete_prompts(&[("src/f.ts", source)]);
+    let instruction = in_role(&prompts, PromptRole::Instruction);
+    assert_eq!(kind(&instruction), PromptKind::ConstantInOtherFile);
+    assert_eq!(includes_input(&instruction), None, "{instruction:#?}");
+    // The kind already says the text is in another file; the note is for text put together in
+    // another function or from a value the trace did not follow.
+    assert_eq!(instruction.note, None);
+}

@@ -56,7 +56,11 @@ fn open_and_read_text_of_a_template_file_give_its_path() {
             ("prompts/summarize.txt", "Summarize the thread."),
         ]);
         let instruction = in_role(&prompts, PromptRole::Instruction);
-        assert_eq!(kind(&instruction), template("prompts/summarize.txt"), "{read}");
+        assert_eq!(
+            kind(&instruction),
+            template("prompts/summarize.txt"),
+            "{read}"
+        );
     }
 }
 

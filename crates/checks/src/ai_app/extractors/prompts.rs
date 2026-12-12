@@ -104,7 +104,9 @@ pub fn fill(map: &mut AiInventory, readings: &Readings) {
             Some(reading) if reading.id == *site.id() => reading.prompts.clone(),
             _ => Traced::partial(
                 Vec::new(),
-                because("the call was not read by the prompt reader, so its prompts are not traced"),
+                because(
+                    "the call was not read by the prompt reader, so its prompts are not traced",
+                ),
             ),
         };
     }

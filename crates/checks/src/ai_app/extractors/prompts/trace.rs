@@ -28,13 +28,20 @@ const BUDGET: usize = 4_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Origin {
     /// Text written in the code. `constant` when a named module-level constant holds it.
-    Fixed { chars: usize, constant: bool },
+    Fixed {
+        chars: usize,
+        constant: bool,
+    },
     /// The request: the request object itself (`object`), or a value read off it.
-    Request { object: bool },
+    Request {
+        object: bool,
+    },
     Upload,
     Database,
     /// A file read, with the path as far as the code settles it.
-    File { path: StaticPath },
+    File {
+        path: StaticPath,
+    },
     Web,
     Environment,
     /// A name imported from another module.
@@ -169,7 +176,8 @@ impl<'a> Tracer<'a> {
         let mut current = scope.function;
         while let Some(index) = current {
             let function = &self.form.functions[index];
-            if function.bindings.contains_key(name) || function.params.iter().any(|p| p.name == name)
+            if function.bindings.contains_key(name)
+                || function.params.iter().any(|p| p.name == name)
             {
                 return false;
             }
@@ -198,7 +206,12 @@ impl<'a> Tracer<'a> {
         true
     }
 
-    fn eval(&self, expr: &Expr, scope: &Scope, visiting: &mut Vec<(Option<usize>, String)>) -> Vec<Val> {
+    fn eval(
+        &self,
+        expr: &Expr,
+        scope: &Scope,
+        visiting: &mut Vec<(Option<usize>, String)>,
+    ) -> Vec<Val> {
         if !self.spend() {
             return vec![Val::new(Origin::Outside(Outside::Deep), expr.at())];
         }
@@ -415,7 +428,10 @@ impl<'a> Tracer<'a> {
             return vec![Val::new(Origin::Imported, at)];
         }
         if sources::is_file_read(&chain) || sources::is_template_load(&chain) {
-            let from_receiver = matches!(chain.last().map(String::as_str), Some("read_text" | "read_bytes"));
+            let from_receiver = matches!(
+                chain.last().map(String::as_str),
+                Some("read_text" | "read_bytes")
+            );
             let path_expr = match (from_receiver, callee) {
                 (true, Expr::Member { base, .. }) => Some(base.as_ref()),
                 _ => first,
@@ -440,7 +456,10 @@ impl<'a> Tracer<'a> {
         if sources::is_db_read(&chain) && !request_root {
             return vec![Val::new(Origin::Database, at)];
         }
-        if plain.as_ref().is_some_and(|c| sources::carries_arguments(c)) {
+        if plain
+            .as_ref()
+            .is_some_and(|c| sources::carries_arguments(c))
+        {
             return self.combined(args.iter().map(|a| &a.value), scope, visiting);
         }
         match callee {
@@ -473,17 +492,18 @@ impl<'a> Tracer<'a> {
         let mut out: Vec<Val> = Vec::new();
         for v in receiver {
             match v.origin {
-                Origin::Outside(_) | Origin::Imported if sources::builds_text(method) => out.push(v),
+                Origin::Outside(_) | Origin::Imported if sources::builds_text(method) => {
+                    out.push(v)
+                }
                 Origin::Outside(_) | Origin::Imported => {
                     let mut chain = base.call_chain();
                     chain.push(method.to_string());
                     out.push(outside_call(at, &chain));
                 }
+                // A body read as JSON or text holds fields, never a file. A form
+                // (`formData()`) stays the request object, so its `file` field is an upload.
                 Origin::Request { object: true }
-                    if matches!(
-                        method,
-                        "json" | "get_json" | "formData" | "form" | "text" | "body" | "data"
-                    ) =>
+                    if matches!(method, "json" | "get_json" | "text" | "body" | "data") =>
                 {
                     let mut body = v;
                     body.origin = Origin::Request { object: false };
@@ -538,11 +558,15 @@ impl<'a> Tracer<'a> {
         };
         let mut out = Vec::new();
         for returned in &function.returns {
-            out.extend(self.eval(returned, &inner, visiting).into_iter().map(|mut v| {
-                v.via_helper = true;
-                v.sealed = true;
-                v
-            }));
+            out.extend(
+                self.eval(returned, &inner, visiting)
+                    .into_iter()
+                    .map(|mut v| {
+                        v.via_helper = true;
+                        v.sealed = true;
+                        v
+                    }),
+            );
         }
         if out.is_empty() && function.returns.is_empty() {
             out.push(outside_call(at, &[name.to_string()]));

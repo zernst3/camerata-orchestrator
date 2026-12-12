@@ -168,7 +168,9 @@ fn hint(source: InputSource, name: &str, v: &Val) -> Option<DataHint> {
         return None;
     }
     let named = name_suggests_personal_data(name)
-        || v.path.iter().any(|field| name_suggests_personal_data(field));
+        || v.path
+            .iter()
+            .any(|field| name_suggests_personal_data(field));
     named.then_some(DataHint::NameSuggestsPersonalData)
 }
 

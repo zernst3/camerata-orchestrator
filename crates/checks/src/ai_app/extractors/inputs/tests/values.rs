@@ -9,7 +9,12 @@ fn no_traced_value_reaches_the_map() {
     let site = &inv.map.call_sites()[0];
     assert!(!site.inputs.items.is_empty(), "{:#?}", site.inputs);
     let json = inv.map.to_json().unwrap();
-    for value in ["zz-tone-value-417", "zz-greeting-value-905", "zz-order-value-338", "zz-default-value-226"] {
+    for value in [
+        "zz-tone-value-417",
+        "zz-greeting-value-905",
+        "zz-order-value-338",
+        "zz-default-value-226",
+    ] {
         assert!(!json.contains(value), "{value} in {json}");
     }
     let names: Vec<&str> = site.inputs.items.iter().map(|i| i.name.as_str()).collect();

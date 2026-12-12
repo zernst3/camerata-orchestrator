@@ -113,4 +113,3 @@ fn every_planted_459_case_holds_in_the_sample_app() {
         }
     }
 }
-
