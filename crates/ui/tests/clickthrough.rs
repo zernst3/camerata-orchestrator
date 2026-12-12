@@ -57,6 +57,9 @@ mod saved_subfolder;
 #[path = "clickthrough/limits_settings.rs"]
 mod limits_settings;
 
+/// #487: the app names the deep tier "Deep security review", as the client package does.
+#[path = "clickthrough/deep_tier_label.rs"]
+mod deep_tier_label;
 /// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
 #[path = "clickthrough/earlier_inspection.rs"]
 mod earlier_inspection;

@@ -578,6 +578,25 @@ const LOCK_HEADER: &str = "\
 # gate pass.
 ";
 
+/// The bundled lock as this crate was built with it: the ids of the bundled corpus, known with no
+/// file read at run time.
+const BUNDLED_LOCK: &str = include_str!("../CORPUS_LOCK.toml");
+
+/// The rule ids of the bundled corpus, sorted, from the [`CorpusLock`] compiled into this crate.
+/// The rules-crate lock gate holds that lock to the corpus, so it lists exactly the bundled ids.
+/// An error when the compiled-in lock does not parse (a reader that excuses ids then excuses
+/// none, so it fails closed).
+pub fn bundled_rule_ids() -> Result<&'static [String], String> {
+    static IDS: std::sync::OnceLock<Result<Vec<String>, String>> = std::sync::OnceLock::new();
+    IDS.get_or_init(|| {
+        CorpusLock::parse(BUNDLED_LOCK)
+            .map(|lock| lock.rules.into_keys().collect())
+            .map_err(|e| e.to_string())
+    })
+    .as_deref()
+    .map_err(Clone::clone)
+}
+
 impl CorpusLock {
     /// Parse a lock from TOML text. Every entry must have `version >= 1` and a well-formed
     /// `sha256:<64 hex>` hash.
