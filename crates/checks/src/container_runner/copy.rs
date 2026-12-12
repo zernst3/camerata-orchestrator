@@ -9,7 +9,8 @@
 //! (native modules, virtual environments) are for the wrong machine. Files that are secret by
 //! convention stay out as well ([`exclusion_rule`]): the install step has network, and a client's
 //! install script could send them out. The rule is the product owner's (#671, rounds 2 and 3):
-//! the `.env` family (with direnv's `.envrc` and the `env` extension since #1004), key and
+//! the `.env` family (with direnv's `.envrc` and the `env` extension since #1004, and a dotted
+//! `env` part followed only by environment or copy-marker words since #1026), key and
 //! certificate files, private SSH keys, `.git-credentials` (always),
 //! `.netrc` and `.pypirc`; the package registry configs (`.npmrc`, `.yarnrc.yml`); and any file
 //! with "secret" or "credentials" in its name UNLESS it has a known source code extension
@@ -33,7 +34,8 @@
 //! spelled with look-alike letters (read as the letters they imitate, see `copy_names.rs`) or
 //! holding a character the rules cannot read where it could hide one of these names, and any
 //! file with a second name (a hard link). A name is read both as it is and split at its camelCase
-//! word boundaries (`prodSecrets.js` as `prod-secrets.js`; #1004). The rule
+//! word boundaries (`prodSecrets.js` as `prod-secrets.js`; #1004), and a digit joined to a
+//! secret, key or token word does not hide it (`api_key2.txt`, `token2.txt`; #1026). The rule
 //! leaves out what it does not know: a name with one of those words and an extension nobody
 //! listed is out, and the run record shows it. A job can opt any file it names back in ([`CopyOptions::opt_in`]), for a fixture that
 //! really needs it; the record lists every opt-in. Every file left out is named, with the rule that
@@ -51,7 +53,10 @@ use std::path::{Path, PathBuf};
 #[path = "copy_names.rs"]
 mod names;
 
-use names::{ENVIRONMENT_WORDS, KEY_OR_TOKEN_WORDS, QUALIFIED_WORDS, SECRET_WORDS};
+use names::{
+    is_one_of, COPY_MARKER_WORDS, ENVIRONMENT_WORDS, KEY_OR_TOKEN_WORDS, QUALIFIED_WORDS,
+    SECRET_WORDS,
+};
 pub use names::{KEY_QUALIFIERS, WATCHED_WORDS};
 
 /// The file the copy carries so the container can tell it is looking at the copy and not at an
@@ -76,7 +81,9 @@ pub const SKIPPED_DIRS: &[&str] = &[
 pub enum ExclusionRule {
     /// `.env`, or `.env` followed by any character that is not a letter or digit (`.env.local`,
     /// `.env-production`, `.env~`, `.env copy`; EM ruling round 1 on PR 949); direnv's `.envrc`
-    /// the same way, and a file with the `env` extension (`prod.env`, `app.env`; #1004).
+    /// the same way, a file with the `env` extension (`prod.env`, `app.env`; #1004) and a name
+    /// with a dotted `env` part followed only by environment or copy-marker words
+    /// (`prod.env.bak`, `prod.env~`, `app.env.local`; #1026).
     EnvFile,
     /// A key or certificate file (`.pem`, `.key`, `.p12`, `.pfx`).
     KeyOrCertificate,
@@ -129,8 +136,9 @@ pub enum ExclusionRule {
     /// A source file named for a kind of key or token: a qualifier word ([`KEY_QUALIFIERS`]:
     /// `api`, `access`, `auth`, `private` and the rest) right before `key`, `keys`, `token` or
     /// `tokens` in one part of its name, or joined to it (`api_key.py`, `access_token.js`,
-    /// `private-key.ts`, `authtoken.js`; #1004). It may hold that key or token, so it fails
-    /// closed as unsure; `cache_key.rs` and `token.service.ts` are copied.
+    /// `private-key.ts`, `authtoken.js`; #1004; `session_token.py`, `client_token.js` since the
+    /// product owner's ruling on #1026). It may hold that key or token, so it fails closed as
+    /// unsure; `cache_key.rs` and `token.service.ts` are copied.
     QualifiedKeyOrTokenName,
     /// A source file whose first part ends in `secret`, `secrets`, `credential` or `credentials`
     /// after a separator (`prod-secrets.js`, `prod secrets (1).js`; copy markers and numbers at
@@ -440,6 +448,12 @@ pub fn is_package_manifest(path: &str) -> bool {
             .is_some_and(|(_, ext)| PACKAGE_MANIFEST_EXTENSIONS.contains(&ext))
 }
 
+/// Whether the file at `path` (from the worktree root, `/` between parts) has a source code
+/// extension ([`SOURCE_EXTENSIONS`]).
+pub fn is_source_file(path: &str) -> bool {
+    has_source_extension(path.rsplit('/').next().unwrap_or(path))
+}
+
 /// The source code extensions: a file with "secret" in its name and one of these is copied (a
 /// secret manager module, a test of secret rotation). Any other extension, none at all included,
 /// leaves the file out. A file the list does not know is out and named in the run record, which
@@ -502,7 +516,7 @@ fn secret_first_part_with_config_role(base: &str) -> bool {
     let [first, middle @ .., extension] = parts.as_slice() else {
         return false;
     };
-    SECRET_WORDS.contains(first)
+    is_one_of(SECRET_WORDS, first)
         && !middle.is_empty()
         && !middle.iter().all(|part| is_code_role(part, extension))
 }
@@ -528,12 +542,12 @@ fn separated_secret_name(base: &str) -> bool {
     let ends_in_secret_word = first_words.len() >= 2
         && first_words
             .last()
-            .is_some_and(|word| SECRET_WORDS.contains(word))
+            .is_some_and(|word| is_one_of(SECRET_WORDS, word))
         && !first_words
             .iter()
             .any(|word| CODE_ROLE_PARTS.contains(word));
     let words = stem_words(base);
-    let with_environment = words.iter().any(|w| SECRET_WORDS.contains(w))
+    let with_environment = words.iter().any(|w| is_one_of(SECRET_WORDS, w))
         && words.iter().any(|w| ENVIRONMENT_WORDS.contains(w));
     ends_in_secret_word || with_environment
 }
@@ -545,10 +559,10 @@ fn unsure_key_or_token_name(base: &str) -> bool {
     let dotted = dotted_parts(base).any(|part| {
         names::words(part)
             .iter()
-            .any(|w| KEY_OR_TOKEN_WORDS.contains(w))
+            .any(|w| is_one_of(KEY_OR_TOKEN_WORDS, w))
     });
     let words = stem_words(base);
-    let with_environment = words.iter().any(|w| KEY_OR_TOKEN_WORDS.contains(w))
+    let with_environment = words.iter().any(|w| is_one_of(KEY_OR_TOKEN_WORDS, w))
         && words.iter().any(|w| ENVIRONMENT_WORDS.contains(w));
     dotted || with_environment
 }
@@ -565,16 +579,19 @@ fn qualified_key_or_token_name(base: &str) -> bool {
         let words = names::words(part);
         let adjacent = words
             .windows(2)
-            .any(|pair| KEY_QUALIFIERS.contains(&pair[0]) && QUALIFIED_WORDS.contains(&pair[1]));
+            .any(|pair| is_one_of(KEY_QUALIFIERS, pair[0]) && is_one_of(QUALIFIED_WORDS, pair[1]));
         adjacent || words.iter().any(|word| is_joined_qualified_word(word))
     })
 }
 
-/// Whether `word` is a qualifier joined to a key or token word (`privatekey`, `authtoken`).
+/// Whether `word` is a qualifier joined to a key or token word (`privatekey`, `authtoken`), a
+/// digit joined to either read as the word (`apikey2`, `oauth2token`; #1026).
 fn is_joined_qualified_word(word: &str) -> bool {
+    let word = names::base_word(word);
     KEY_QUALIFIERS.iter().any(|qualifier| {
-        word.strip_prefix(qualifier)
-            .is_some_and(|rest| QUALIFIED_WORDS.contains(&rest))
+        word.strip_prefix(qualifier).is_some_and(|rest| {
+            QUALIFIED_WORDS.contains(&rest.trim_start_matches(|c: char| c.is_ascii_digit()))
+        })
     })
 }
 
@@ -606,11 +623,18 @@ pub fn folder_rule(name: &str) -> Option<ExclusionRule> {
         .iter()
         .filter_map(|r| folder_rule_for_folded(r))
         .collect();
-    if let Some(rule) = rules
+    if let Some(rule) = rules.iter().find(|rule| !rule.is_weak_folder_rule()) {
+        return Some(*rule);
+    }
+    // A weaker rule, or none, holds only when no unreadable character could make the folder a
+    // secret folder (`secrets-pr?d` may be `secrets-prod`; review round 2 on PR 1015).
+    if readings
         .iter()
-        .find(|rule| !rule.is_weak_folder_rule())
-        .or(rules.first())
+        .any(|folded| hides_a_strong_folder_rule(folded))
     {
+        return Some(ExclusionRule::UnsureLookAlike);
+    }
+    if let Some(rule) = rules.first() {
         return Some(*rule);
     }
     let hidden = readings
@@ -630,6 +654,36 @@ fn folded_readings(name: &str) -> Vec<String> {
     readings
 }
 
+/// Whether the folded folder name has a character the fold could not read that may make it a
+/// folder with a strong rule (not [`ExclusionRule::is_weak_folder_rule`]): some reading of
+/// [`names::mixed_readings`] meets one as it is, or once a placeholder completes a word the rules
+/// read ([`names::completes_a_word`]). A name with more runs than are read every way fails
+/// closed.
+fn hides_a_strong_folder_rule(folded: &str) -> bool {
+    if !names::has_placeholder(folded) {
+        return false;
+    }
+    let strong =
+        |r: &str| folder_rule_for_folded(r).is_some_and(|rule| !rule.is_weak_folder_rule());
+    match names::mixed_readings(folded) {
+        None => true,
+        Some(readings) => readings
+            .iter()
+            .any(|r| strong(r) || names::completes_a_word(r, &completing_words(), strong)),
+    }
+}
+
+/// The words a placeholder may complete for [`names::completes_a_word`]: the watched words, the
+/// key or token qualifiers and the environment names (review round 2 on PR 1015).
+fn completing_words() -> Vec<&'static str> {
+    WATCHED_WORDS
+        .iter()
+        .chain(KEY_QUALIFIERS)
+        .chain(ENVIRONMENT_WORDS)
+        .copied()
+        .collect()
+}
+
 /// [`folder_rule`] on a name already folded, without the look-alike check.
 fn folder_rule_for_folded(folded: &str) -> Option<ExclusionRule> {
     if matches!(folded, ".ssh" | ".gnupg" | ".aws") {
@@ -637,17 +691,17 @@ fn folder_rule_for_folded(folded: &str) -> Option<ExclusionRule> {
     }
     let dot = folded.starts_with('.');
     let words = names::meaningful_words(&names::words(folded));
-    let named_for_secret = words.iter().any(|w| SECRET_WORDS.contains(w))
+    let named_for_secret = words.iter().any(|w| is_one_of(SECRET_WORDS, w))
         && (dot
             || words.len() == 1
-            || words.last().is_some_and(|w| SECRET_WORDS.contains(w))
+            || words.last().is_some_and(|w| is_one_of(SECRET_WORDS, w))
             || words.iter().any(|w| ENVIRONMENT_WORDS.contains(w)));
-    let dot_key_or_token = dot && words.iter().any(|w| KEY_OR_TOKEN_WORDS.contains(w));
+    let dot_key_or_token = dot && words.iter().any(|w| is_one_of(KEY_OR_TOKEN_WORDS, w));
     if named_for_secret || dot_key_or_token {
         Some(ExclusionRule::SecretFolder)
     } else if folded.contains("secret") || folded.contains("credential") {
         Some(ExclusionRule::FileInSecretNamedFolder)
-    } else if words.last().is_some_and(|w| KEY_FOLDER_WORDS.contains(w)) {
+    } else if words.last().is_some_and(|w| is_one_of(KEY_FOLDER_WORDS, w)) {
         // A plain folder named for keys (the product owner's ruling on #1004).
         Some(ExclusionRule::FileInKeysFolder)
     } else {
@@ -680,6 +734,29 @@ fn is_name_with_suffix(base: &str, prefix: &str) -> bool {
     })
 }
 
+/// Whether a part of `base` after a dot is `env` and is followed only by environment names, copy markers and numbers (#1026): the `env` extension
+/// (`prod.env`, #1004) and its copies (`prod.env.bak`, `prod.env~`, `prod.env copy`,
+/// `app.env.local`, `app.env.production`). Any other word after it marks a file about env
+/// files, not one (`README.env.md`, `app.env.example`, `config.env.ts`).
+fn is_dotted_env_name(base: &str) -> bool {
+    let parts: Vec<&str> = base.split('.').collect();
+    (1..parts.len()).any(|i| {
+        let rest = parts[i..].join(".");
+        let Some(after) = rest.strip_prefix("env") else {
+            return false;
+        };
+        after
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_ascii_alphanumeric())
+            && names::words(after).iter().all(|w| {
+                is_one_of(ENVIRONMENT_WORDS, w)
+                    || is_one_of(COPY_MARKER_WORDS, w)
+                    || w.chars().all(|c| c.is_ascii_digit())
+            })
+    })
+}
+
 /// The rule that keeps the file named `name` out of the copy, or `None` when it is copied. The
 /// name is folded first (letter case ignored, look-alike letters read as the letters they
 /// imitate, invisible characters dropped; see `copy_names.rs`, #935). The install step has
@@ -704,17 +781,22 @@ pub fn exclusion_rule(name: &str) -> Option<ExclusionRule> {
 
 /// Whether the folded name has a character the fold could not read that may hide a name the
 /// rules leave out: in some reading of [`names::mixed_readings`] (each run of such characters
-/// kept, removed, or read as `.` or `-`) the rules meet it (`meets_rule`) or a kept run could
-/// complete a watched word. A name with more runs than are read every way fails closed (#1004).
+/// kept, removed, or read as `.` or `-`) the rules meet it (`meets_rule`), a kept run could
+/// complete a watched word, or a kept run completes a qualifier or environment word and the
+/// rules then meet it (`names::completes_a_word`: `token-pr?d.js`; review round 2 on PR 1015).
+/// A name with more runs than are read every way fails closed (#1004).
 fn hides_a_rule(folded: &str, meets_rule: impl Fn(&str) -> bool) -> bool {
     if !names::has_placeholder(folded) {
         return false;
     }
+    let words = completing_words();
     match names::mixed_readings(folded) {
         None => true,
-        Some(readings) => readings
-            .iter()
-            .any(|r| meets_rule(r) || names::could_hide_watched_word(r)),
+        Some(readings) => readings.iter().any(|r| {
+            meets_rule(r)
+                || names::could_hide_watched_word(r)
+                || names::completes_a_word(r, &words, &meets_rule)
+        }),
     }
 }
 
@@ -763,7 +845,7 @@ fn rule_for_folded(base: &str) -> Option<ExclusionRule> {
     } else if !has_source_extension
         && names::words(base)
             .iter()
-            .any(|w| KEY_OR_TOKEN_WORDS.contains(w) || is_joined_qualified_word(w))
+            .any(|w| is_one_of(KEY_OR_TOKEN_WORDS, w) || is_joined_qualified_word(w))
     {
         Some(ExclusionRule::KeyOrTokenNamedFile)
     } else if unsure_key_or_token_name(base) {
@@ -771,9 +853,10 @@ fn rule_for_folded(base: &str) -> Option<ExclusionRule> {
     } else if has_source_extension && qualified_key_or_token_name(base) {
         // A qualifier before the word names a kind of key or token on a source file (#1004).
         Some(ExclusionRule::QualifiedKeyOrTokenName)
-    } else if extension == Some("env") {
-        // The `env` extension (`prod.env`, `app.env`; #1004), last so a name another rule knows
-        // keeps that rule's reason (`secret.env` is a secret named file).
+    } else if is_dotted_env_name(base) {
+        // The `env` extension (`prod.env`, `app.env`; #1004) and its copies (`prod.env.bak`,
+        // `app.env.local`; #1026), last so a name another rule knows keeps that rule's reason
+        // (`secret.env` is a secret named file).
         Some(ExclusionRule::EnvFile)
     } else {
         None
@@ -990,3 +1073,7 @@ mod bypass_tests;
 #[cfg(test)]
 #[path = "copy_followup_tests.rs"]
 mod followup_tests;
+
+#[cfg(test)]
+#[path = "copy_name_gap_tests.rs"]
+mod name_gap_tests;

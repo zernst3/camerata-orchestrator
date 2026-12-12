@@ -15,7 +15,7 @@ use super::*;
 use crate::ai_audit::agent_finder::run::with_agent_override;
 use crate::ai_audit::agent_finder::PieceAgent;
 use crate::cockpit_resume_tests::{body_json, finished};
-use crate::cockpit_stop_resume_tests::{on_big_stacks, request, rig, Rig};
+use crate::cockpit_stop_resume_tests::{on_runtime_workers, request, rig, Rig};
 
 /// The run folders in the state folder, sorted.
 fn run_folders() -> Vec<String> {
@@ -78,7 +78,7 @@ async fn restart(rig: &Rig, id: &str) -> crate::jobs::JobState {
 #[test]
 #[serial_test::serial(process_env)]
 fn a_restart_under_its_projection_is_refused_before_any_run_is_saved() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for(
             "a_restart_under_its_projection_is_refused_before_any_run_is_saved",
         ) {
@@ -103,7 +103,7 @@ fn a_restart_under_its_projection_is_refused_before_any_run_is_saved() {
 #[test]
 #[serial_test::serial(process_env)]
 fn a_client_restart_with_no_spend_limit_is_refused() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for(
             "a_client_restart_with_no_spend_limit_is_refused",
         ) {
@@ -138,7 +138,7 @@ fn a_client_restart_with_no_spend_limit_is_refused() {
 #[test]
 #[serial_test::serial(process_env)]
 fn a_restart_with_a_limit_above_its_projection_starts_again() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for(
             "a_restart_with_a_limit_above_its_projection_starts_again",
         ) {

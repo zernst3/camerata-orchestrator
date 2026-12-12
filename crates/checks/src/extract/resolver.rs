@@ -201,7 +201,7 @@ mod workspace;
 
 pub use workspace::{
     workspace_name_edges, UnreadManifest, WorkspaceEdges, COMMENTS_NOT_READ, DOES_NOT_PARSE,
-    PACKAGES_LIST_NOT_READ,
+    PACKAGES_LIST_NOT_READ, TOO_DEEP_TO_READ,
 };
 
 // ─── shared path helpers ────────────────────────────────────────────────────────────────

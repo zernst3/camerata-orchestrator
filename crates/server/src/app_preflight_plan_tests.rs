@@ -18,7 +18,7 @@ use crate::ai_audit::agent_finder::run::{with_agent_factory_override, AgentFacto
 use crate::ai_audit::agent_finder::PieceAgent;
 use crate::ai_audit::UsageMeter;
 use crate::cockpit_resume_tests::{body_json, finished};
-use crate::cockpit_stop_resume_tests::{on_big_stacks, request, rig};
+use crate::cockpit_stop_resume_tests::{on_runtime_workers, request, rig};
 use crate::cost_checkpoint::CheckpointPlan;
 
 /// What the run's meter carried when the finder started: the plan, and the two controls the plan
@@ -37,7 +37,7 @@ struct Seen {
 #[test]
 #[serial_test::serial(process_env)]
 fn a_fresh_app_inspection_runs_under_the_preflight_checkpoint_plan() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for(
             "a_fresh_app_inspection_runs_under_the_preflight_checkpoint_plan",
         ) {
@@ -132,7 +132,7 @@ fn a_fresh_app_inspection_runs_under_the_preflight_checkpoint_plan() {
 #[test]
 #[serial_test::serial(process_env)]
 fn a_fresh_app_inspection_under_its_projection_pauses_before_the_first_piece() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for(
             "a_fresh_app_inspection_under_its_projection_pauses_before_the_first_piece",
         ) {
@@ -263,9 +263,10 @@ async fn a_plan_that_cannot_be_built_refuses_the_start() {
     assert!(crate::preflight::checkpoint_plan_for_run(&controls, &facts).is_err());
 }
 
-/// [`crate::cockpit_stop_resume_tests::on_big_stacks`] on a current-thread runtime: a task the
-/// future spawns is not polled until the future itself waits, so a test can change the disk
-/// between a job's spawn and the job's first step.
+/// A current-thread runtime, unlike [`crate::cockpit_stop_resume_tests::on_runtime_workers`]: a
+/// task the future spawns is not polled until the future itself waits, so a test can change the
+/// disk between a job's spawn and the job's first step. The job then runs on the same thread as
+/// the test's own future, a shape production never has, so this one keeps its larger stack.
 fn on_one_thread_with_a_big_stack<F: std::future::Future<Output = ()> + 'static>(
     fut: impl FnOnce() -> F + Send + 'static,
 ) {
@@ -371,7 +372,7 @@ fn the_saved_run() -> crate::run_store::RunRecord {
 #[test]
 #[serial_test::serial(process_env)]
 fn a_fresh_app_inspection_saves_its_preflight_estimate_with_the_run() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for(
             "a_fresh_app_inspection_saves_its_preflight_estimate_with_the_run",
         ) {
@@ -416,7 +417,7 @@ fn a_fresh_app_inspection_saves_its_preflight_estimate_with_the_run() {
 #[test]
 #[serial_test::serial(process_env)]
 fn an_engine_finder_app_inspection_saves_its_preflight_estimate_with_the_run() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for(
             "an_engine_finder_app_inspection_saves_its_preflight_estimate_with_the_run",
         ) {
@@ -446,7 +447,7 @@ fn an_engine_finder_app_inspection_saves_its_preflight_estimate_with_the_run() {
 #[test]
 #[serial_test::serial(process_env)]
 fn an_app_inspection_on_picked_models_saves_the_estimate_for_those_models() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for(
             "an_app_inspection_on_picked_models_saves_the_estimate_for_those_models",
         ) {

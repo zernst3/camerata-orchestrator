@@ -359,6 +359,7 @@ fn report_from_walk_with(
     list.record_repo(
         "owner/repo",
         RepoSkips {
+            too_deeply_nested: Vec::new(),
             oversize: extracted.skipped_oversize,
             beyond_cap: extracted.skipped_beyond_cap,
             not_text: extracted.skipped_unreadable,
@@ -428,6 +429,7 @@ fn a_generated_file_is_named_in_coverage_as_scanned_for_secrets_only_and_not_bil
     list.record_repo(
         "owner/repo",
         RepoSkips {
+            too_deeply_nested: Vec::new(),
             oversize: Vec::new(),
             beyond_cap: Vec::new(),
             not_text: Vec::new(),
@@ -482,6 +484,7 @@ fn a_generated_file_that_was_not_searched_is_worded_as_not_searched() {
     list.record_repo(
         "owner/repo",
         RepoSkips {
+            too_deeply_nested: Vec::new(),
             oversize: Vec::new(),
             beyond_cap: Vec::new(),
             not_text: Vec::new(),
@@ -1008,6 +1011,7 @@ fn a_never_read_pattern_is_counted_once_and_is_not_a_file() {
         list.record_repo(
             repo,
             RepoSkips {
+                too_deeply_nested: Vec::new(),
                 oversize: Vec::new(),
                 beyond_cap: Vec::new(),
                 not_text: Vec::new(),
@@ -1092,6 +1096,7 @@ fn a_type_not_inspected_yet_mixes_with_another_reason_and_is_stated_as_not_bille
     list.record_repo(
         "owner/repo",
         RepoSkips {
+            too_deeply_nested: Vec::new(),
             oversize: vec!["big.json".to_string()],
             beyond_cap: Vec::new(),
             not_text: Vec::new(),
