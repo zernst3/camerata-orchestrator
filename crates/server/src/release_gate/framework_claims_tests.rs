@@ -886,3 +886,48 @@ fn a_finding_in_a_folder_named_with_a_contract_word_is_released() {
         "a path's folders are the client's names too"
     );
 }
+
+/// A cell under a name column (repo, file, path or branch, case ignored) is a name field even
+/// when it holds more than one name: the bare name `compliance` in "compliance, acme/web" under
+/// Repository is excused, and the same cell under another column is refused.
+#[test]
+fn a_cell_under_a_name_column_is_a_name_field() {
+    let ctx = ClaimContext::new(&["compliance".to_string()]);
+    for header in ["Repository", "repo", "File", "Path", "Branch"] {
+        let csv = format!("{header},Notes\n\"compliance, acme/web\",ok\n");
+        assert!(
+            csv_problems("csv/x.csv", csv.as_bytes(), &ctx).is_empty(),
+            "{header}"
+        );
+    }
+    let csv = "Notes,Repository\n\"compliance, acme/web\",acme/web\n";
+    assert_eq!(
+        locations(&csv_problems("csv/x.csv", csv.as_bytes(), &ctx)),
+        ["row 1, column \"Notes\""]
+    );
+}
+
+/// A JSON string under an owned key, or anywhere below one, is a name field even when it holds
+/// more than the bare name; the same text under any other key is prose.
+#[test]
+fn a_string_under_an_owned_key_is_a_name_field_at_any_depth() {
+    use super::framework_claims::json_bytes_problems;
+    let ctx = ClaimContext::new(&["compliance".to_string()]);
+    let doc = json!({
+        "place_subject": "compliance, acme/web",
+        "audited_refs": [{ "note": "compliance at abcdef1" }],
+        "summary": "compliance, acme/web",
+    });
+    let problems = json_bytes_problems("json/inspection.json", doc.to_string().as_bytes(), &ctx);
+    assert_eq!(locations(&problems), ["$.summary"], "{problems:?}");
+}
+
+/// The client's name is read wherever `client_name` sits, inside arrays too.
+#[test]
+fn the_client_name_is_read_inside_arrays() {
+    use super::framework_claims::client_names;
+    let doc = json!({
+        "reports": [{ "client_name": "Compliance" }, { "client_name": "Example Client Ltd" }],
+    });
+    assert_eq!(client_names(&doc), ["Compliance", "Example Client Ltd"]);
+}
