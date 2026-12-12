@@ -14,7 +14,8 @@ line of each story it cites.
 **Built from** the commits on `feat/audit-report-export` up to `1014feb2` (2026-12-12), the closed
 pull requests into it, each story's proof comment ("Smoke test:" line) and each epic's posted User
 flow: the Fix foundation (#252), the AI features (#384) and the agent pack (#387). Anything that had
-not landed by then is under [Cannot be smoked yet](#cannot-be-smoked-yet).
+not landed by then is under [Cannot be smoked yet](#cannot-be-smoked-yet). Lines marked "gate AD"
+are written for PRs 1030, 1033, 1037 and 1041, which land on 2026-12-12 before the walk starts.
 
 ## How to use it
 
@@ -41,6 +42,8 @@ not landed by then is under [Cannot be smoked yet](#cannot-be-smoked-yet).
 - **Tags** on an item:
   - **Zero-token**: no model call. The agent smoke test runs only these by default.
   - **Paid**: needs a model call (API or Claude Code subscription). Needs the owner's yes first.
+    A Paid item on the API backend reads the owner's stored key, so the owner runs it; the agent
+    walk never sets, stores or reads a key.
   - **Mac only**: needs macOS (launchd, the keychain, a `.dmg`). The owner's pass.
   - **Owner only**: needs something the agent walk never does (setting a key or a token). The
     item says why; the agent walk skips it.
@@ -202,8 +205,9 @@ judgments instead; by hand, deterministic only is the zero-token path.
 
 ### PI-5. A zero-token inspection runs and lands on Review (#757, #829)
 - **Fixture:** `$SMOKE/acme-ai-sample` (S-5), in the project of PI-2. A project made on the
-  Projects home is a client engagement on the API backend (the Inspection settings read "Client
-  engagement: On"), so the run needs a spend limit. The tools need network (S-6). **Tags:**
+  Projects home is a client engagement on the API backend (the Inspection settings summary ends
+  "API, client engagement"; opened, the **Client engagement** row reads "On. Client work runs only
+  on the Anthropic API with Claude models; ..."), so the run needs a spend limit. The tools need network (S-6). **Tags:**
   Zero-token.
 - **Steps:** In the project of PI-2, on **Inspection**: (1) type Example Client Ltd in **Client
   name** and leave the field. (2) Keep the proposed rules ticked: with none ticked the button only
@@ -216,7 +220,8 @@ judgments instead; by hand, deterministic only is the zero-token path.
   "ESTIMATED COST $0, no model calls". (4) The **Pre-flight** panel reads "This client inspection
   did not start: it needs a spend limit. Enter a spend limit above zero in US dollars (the
   pre-flight suggests one), then start again. Nothing was read and no model was called."
-  (5) It reads "Spend limit: $1.00"; the run goes as a job on the live run screen and ends. (6) The
+  (5) It reads "Spend limit: $1.00" (it also shows a projected cost and warnings that the limit is
+  under it, though the run calls no model: known: bug #1120); the run goes as a job on the live run screen and ends. (6) The
   results show the kind tabs (**Queue**, **Conventions**, **No convention**, **Not assessed**) and
   **Review** opens the lanes. The usage meter stays at $0.00 and 0 calls. (The old synchronous
   route is gone: item CL-14.) Without network the start stops with "this inspection did not start:
@@ -549,13 +554,15 @@ seed open in the review mount (S-4). The new AI lane (#759) has not landed: see
 - Problem: ______
 
 ### E-4. Wallet key material is found and never shipped (#856 story 3, #868, #924)
-- **Fixture:** made up at test time, never committed (Fixture missing). In a new repository
-  `$SMOKE/acme-chain-donations` put `src/relay.ts` holding `const txSigner = "0x<the output of
-  openssl rand -hex 32>"` and `.env` holding `DEPLOYER_PRIVATE_KEY=0x<another such value>`; commit.
-  **Tags:** Zero-token (deterministic secret search).
-- **Steps:** Inspect it as in PI-5, then **Review**. Edit one row's text to quote the key split over
-  two lines and click **Export product (ZIP: PDF + Excel + JSON)**. Remove the quote and export
-  again.
+- **Not in the walk.** Its fixture is key material: any 32 random bytes is a valid wallet private
+  key, so a tester would make and handle a key. Covered by tests that build the values at test
+  time: `fixtures::wallet_hex_key` with `tests::key_material::a_hex_key_on_a_wallet_named_line_is_found_with_or_without_0x`
+  and `tests::key_values::a_hex_key_split_across_lines_or_pieces_is_found` (camerata-secrets), and
+  `crates/server/src/release_gate/key_values_tests.rs` for the export refusal. **Tags:** Owner only
+  (the hand walk).
+- **Steps (owner):** inspect a repository of their own that holds a wallet key in a source file
+  and in `.env` as in PI-5, then **Review**. Edit one row's text to quote the key split over two
+  lines and click **Export product (ZIP: PDF + Excel + JSON)**. Remove the quote and export again.
 - **You should see:** one `SEC-NO-HARDCODED-SECRETS-1` row per file reading "This value is a wallet
   private key.", with only forms like `0x… (64 hex chars, private signing material)` in the
   snippet; the first export is refused naming the file and row; the second succeeds and no hex key
@@ -585,9 +592,10 @@ seed open in the review mount (S-4). The new AI lane (#759) has not landed: see
 - Problem: ______
 
 ### E-7. Deep report export refuses a found key value (#924)
-- **Seed:** a deep report whose text holds a recorded fixture key (the `key_values` tests seed it;
-  Fixture missing). **Tags:** Zero-token, needs Typst.
-- **Steps:** Click **Export deep report (Markdown)**.
+- **Not in the walk.** It needs a deep report whose text holds a key value, which is key material
+  in a file. Covered by `crates/server/src/release_gate/key_values_tests.rs` and the
+  `tests::key_values` tests of camerata-secrets. **Tags:** Owner only (the hand walk), needs Typst.
+- **Steps (owner):** on a deep report holding a key value, click **Export deep report (Markdown)**.
 - **You should see:** the refusal as an error toast naming the file and the line, with no report
   modal and no key in it.
 - [ ] Pass
@@ -602,13 +610,17 @@ The new **Console** tab (#667: coordinator chat, agents, owner queue) has not la
 screen, **Governed Development**, and the client engagement refusals around it.
 
 ### C-1. A client engagement refuses the investigation run (#913)
-- **Seed:** `pack` (Acme is on a client engagement). **Tags:** Zero-token.
-- **Steps:** **Governed Development**, **New Unit of Work**, open the unit, **Investigation &
-  Refinement**, click **Begin investigation**. Then turn **Client engagement** off in **Settings**,
-  **This project** and click it again.
+- **Not in the walk.** **✨ New Unit of Work** (author a story) in **Governed Development** makes a
+  draft unit with no work item, and a draft opens the story authoring panel: it has no
+  **Investigation & Refinement** phase and no **Begin investigation** button. A unit past Authoring
+  needs a work item from a code host token or a model draft. Covered by
+  `uow::tests::run_hold_click_tests::begin_investigation_on_a_client_engagement_shows_the_notice`
+  (camerata-ui) and `client_run_hold::tests::the_investigation_run_refuses_at_its_start`
+  (camerata-server). **Tags:** Owner only (the hand walk).
+- **Steps (owner):** on the `pack` seed with a unit past Authoring, **Investigation &
+  Refinement**, click **Begin investigation**.
 - **You should see:** "Not run. On a client engagement, the investigation waits for the governed
-  path ..." under the button; the stage stays Intake; no model call and no git write. With the
-  engagement off the click starts the investigation (Paid from there: stop it).
+  path ..." under the button; the stage stays Intake; no model call and no git write.
 - [ ] Pass
 - Problem: ______
 
@@ -622,7 +634,8 @@ screen, **Governed Development**, and the client engagement refusals around it.
 - **You should see:** after each click "Not sent. On a client engagement, delivery to the client's
   repository waits for the approval step, which is not built yet. Nothing left this machine." In
   Repository Workspace it sits under the button clicked with a **What the approval step will do**
-  button; for **Open governance PR** it shows as an error toast. Nothing else changes: the clone
+  button; with gate AD (PR 1041, #814) **Open governance PR** shows it under the button too, not as
+  an error toast. Nothing else changes: the clone
   stays on main, clean.
 - **Not in the walk:** **Push & open PR** (a unit's PR panel in **Governed Development**) and
   **Create mechanical-rules CI story** (a unit's CI rules panel) need a unit past Authoring, which
@@ -728,7 +741,10 @@ has four buttons, **Run limits**, **Effort**, **Context per role** and **Review 
   export that still has effort fields.
 - **You should see:** "Imported. Limits changed (1): Agents at once 3 runs (was 1). Resolve the repo
   paths in the Rules view."; the second import says "No limits changed."; the older export's toast
-  ends "Effort settings were not brought in: this machine's effort settings apply."
+  ends "Effort settings were not brought in: this machine's effort settings apply." With gate AD
+  (PR 1037, #1010): the "Limits changed" toast is still on screen after 15 seconds and closes only
+  when you Tab to its × and press Enter; "No limits changed." and an import under a new name
+  ("Limits brought in: ...") close by themselves after ten seconds.
 - [ ] Pass
 - Problem: ______
 
@@ -851,8 +867,8 @@ shell with `CAMERATA_DATA_DIR` pointed at a seed or an empty folder under `$SMOK
 - **Fixture:** `$SMOKE/acme-ai-sample` (S-5) plus a made-up Vite folder `$SMOKE/vite-ask`
   (Fixture missing). Its `package.json` holds `{"name":"acme-ask","devDependencies":{"vite":"^6.0.0"}}`;
   its `index.html` has a script tag that loads `/src/lib/ask.ts`; the second line of
-  `src/lib/ask.ts` fetches `https://api.openai.com/v1/chat/completions` with an `Authorization`
-  header.
+  `src/lib/ask.ts` fetches `https://api.openai.com/v1/chat/completions` with the header
+  ``Authorization: `Bearer ${import.meta.env.VITE_KEY}` `` (a variable name, never a value).
   **Tags:** Zero-token.
 - **Steps:** `cargo build -p camerata-check`, then
   `target/debug/camerata-check "$SMOKE/acme-ai-sample" --rule-id AI-APP-NO-BROWSER-PROVIDER-CALLS-1`.
@@ -1016,6 +1032,9 @@ Each line is a feature that shipped (or is in review) with no way to click or ru
 | Create App refuses a client engagement; with no project it makes an internal one | #785 | `client_delivery::tests::run_create_app_on_a_client_engagement_sends_nothing_creates_nothing` and the other `create_app` tests there (camerata-server). It is the `POST /api/apps` route; no screen has a Create App control. |
 | A one-Fix Task takes its ticket's title; the gate refuses a title that differs or reads All | #1024 (PR 1051) | `cargo nextest run -p camerata-server --lib -E 'test(task_title_tests)'` (10 tests) |
 | AI call map: an unlisted function of a listed SDK module fails closed | #1025 (PR 1034) | `cargo test -p camerata-checks --lib model_calls::tests::unlisted_functions` (14 tests); the map is not in the scan yet (#835) |
+| The changed-limits toast after an overwrite import stays until dismissed (gate AD) | #1010 (PR 1037) | `cockpit::import_toast_tests` (camerata-ui); by hand in L-4 |
+| The container copy leaves out six more key or token names, env copies and names with joined digits; when the build breaks it names the source file it left out (gate AD) | #1026 (PR 1033) | `cargo nextest run -p camerata-checks -E 'test(/name_gap_tests\|source_break_tests/)'` (23 tests) |
+| Resume and restart run on 2 MiB workers; a TOML file nested more than 32 levels is not read (gate AD) | #991, #990 (PR 1030) | `cockpit_stop_resume_tests`, `app_job_stack_tests` and `crates/server/tests/toml_depth_guard_parity.rs` (camerata-server); by hand a `Cargo.toml` nested 40 levels is listed as "nested more than 32 levels deep, too deep to read safely" |
 | A pass that did not run says why in the Not checked sheet | #999 (PR 1029) | `crates/server/src/tests/pass_not_run_reason.rs`; by hand it needs a tool that cannot install, so no network for the tooling folder |
 
 ### Developer tooling (no product surface)
@@ -1040,12 +1059,12 @@ run in the catch-up week as they are; the paid runs need the owner's yes.
 | For items | Missing | Proposal |
 |---|---|---|
 | PI-3, PI-4, E-3, CL-4 | A coverage sample: binary files, an unknown file type, `go.mod`, `pom.xml`, a Solidity file, Kotlin, an `ethers` dependency | Commit `crates/server/tests/fixtures/coverage_sample` with the files the proof comments list. Zero-token inspection of it in the catch-up week. |
-| E-4 | A chain-app sample with wallet keys | Do not commit key-shaped values: the repository is public and push protection may refuse them. Add a script that writes made-up keys into a temp copy at test time, then a zero-token inspection. |
+| E-4 | A chain-app sample with wallet keys | Test only: the camerata-secrets fixtures build the values at test time (E-4). No hand fixture: a key-shaped value is key material. |
 | E-6 | An npm sample with a via-parent advisory and an override | Commit a small `package.json` and `package-lock.json` pair; zero-token, but the advisory feed needs the network. |
 | R-7 | A run with a model-found convention departure | Paid run on `acme-ai-sample` or `e2e_report_repo`; then add the row to the review-demo fixture so `seed-review` carries it. |
 | R-8, PI-10, CL-8 | Seeds that only the click-through harness makes (`coverage_note_repos`, a run outside every project) | Expose both as `seed-review --variant` values, as `moved-clean` already is. |
 | CL-7 | A Vite app whose browser code calls a model API | Add the CL-7 folder as a planted case of `acme-ai-sample` (its `vite-app` holds the runtime cases only). Zero-token. |
-| E-7 | A deep report holding a recorded fixture key | A seed variant that writes one, from the `key_values` tests. |
+| E-7 | A deep report holding a key value | Test only (E-7), for the same reason. |
 | AI lane (#759) | `--variant ai` and `--variant no-ai` | Land with PR 1057. |
 | AI rules calibration | The #754 fixture run on `acme-ai-sample` and the no-AI sample | Paid; owner's yes (already queued on #648). |
 | CL-9, CL-10, PI-10 to PI-14, S-8, L-5 | Saved runs (held, interrupted, outage-stopped, Claude Code sessions) | One Paid agent finder run on `e2e_report_repo` with a low spend limit gives the stopped and held states for most of them. Owner's yes. |
