@@ -70,36 +70,61 @@ pub(in crate::cockpit) struct ArmResultView {
     /// The governance branch created/pushed (Apply step).
     #[serde(default)]
     pub branch: Option<String>,
+    /// `client_delivery` when the server refused this repository on a client engagement (#814):
+    /// the screen shows `message` as the delivery notice under the control, not as a failure.
+    #[serde(default)]
+    pub refused: Option<String>,
+}
+
+impl ArmResultView {
+    /// Whether this repository was refused by the delivery guard (#814).
+    pub(in crate::cockpit) fn is_refused(&self) -> bool {
+        crate::delivery_notice::is_refused(self.refused.as_deref())
+    }
+
+    /// The notice to show for a refused repository: the server's sentence, else the owner's.
+    pub(in crate::cockpit) fn notice(&self) -> String {
+        self.message
+            .clone()
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| crate::delivery_notice::NOTICE.to_string())
+    }
 }
 
 /// Apply: write the selected rules onto a governance branch in each repo's LOCAL clone and
 /// push it to origin — NO pull request. The architect opens the PR separately.
+///
+/// A delivery refusal of the whole request (a client engagement, #785) is `Refused` with the
+/// notice to show under Apply (#814); every other answer is `Done((ok, message, results))`, and a
+/// transport or parse failure is `Failed`.
 pub(in crate::cockpit) async fn apply_rules(
     rules: &[ArmRuleReq],
     custom: &[CustomRuleView],
     findings: &[FindingView],
-) -> Option<(bool, String, Vec<ArmResultView>)> {
-    let v: serde_json::Value = reqwest::Client::new()
-        .post(format!("{}/api/onboard/apply", crate::bff_base()))
-        .json(&serde_json::json!({ "rules": rules, "custom": custom, "findings": findings }))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
-    let message = v
-        .get("message")
-        .and_then(|m| m.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let results = v
-        .get("results")
-        .cloned()
-        .and_then(|r| serde_json::from_value(r).ok())
-        .unwrap_or_default();
-    Some((ok, message, results))
+) -> crate::delivery_notice::Delivery<(bool, String, Vec<ArmResultView>)> {
+    use crate::delivery_notice::Delivery;
+    let Some(v) = post_json(
+        "/api/onboard/apply",
+        &serde_json::json!({ "rules": rules, "custom": custom, "findings": findings }),
+    )
+    .await
+    else {
+        return Delivery::Failed;
+    };
+    Delivery::from_answer(&v, |v| {
+        let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+        let message = v
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let results = v
+            .get("results")
+            .cloned()
+            .and_then(|r| serde_json::from_value(r).ok())
+            .unwrap_or_default();
+        Some((ok, message, results))
+    })
 }
 
 /// One repo's set of governance files that ALREADY EXIST and would be OVERWRITTEN by Apply.
