@@ -407,7 +407,10 @@ fn reached_then(
 /// The check refused for the whole inspection (no repository to blame, as the saved counts are
 /// the inspection's): 422, `problem` said, nothing written in memory or on disk, the export
 /// still refused.
-pub(super) async fn assert_whole_refusal_and_nothing_written(saved: &Saved, problem: &str) {
+pub(super) async fn assert_whole_refusal_and_nothing_written(
+    saved: &Saved,
+    problem: &str,
+) -> String {
     let before = saved_file(saved);
     let (status, body) = saved.check().await;
     assert_eq!(
@@ -416,7 +419,7 @@ pub(super) async fn assert_whole_refusal_and_nothing_written(saved: &Saved, prob
         "the check answered: {body}"
     );
     let answer: serde_json::Value = serde_json::from_str(&body).expect("json");
-    let message = answer["message"].as_str().expect("a message");
+    let message = answer["message"].as_str().expect("a message").to_string();
     assert!(
         message.contains(problem),
         "the sentence does not say `{problem}`: {message}"
@@ -436,6 +439,7 @@ pub(super) async fn assert_whole_refusal_and_nothing_written(saved: &Saved, prob
         StatusCode::UNPROCESSABLE_ENTITY,
         "the export passed"
     );
+    message
 }
 
 /// What to do when the check reaches fewer files than the inspection did.

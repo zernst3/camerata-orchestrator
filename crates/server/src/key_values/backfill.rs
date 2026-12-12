@@ -260,7 +260,10 @@ impl WalkReach {
                 format!("{} files", self.key_files_missed)
             };
             return Some(BackfillRefusal::whole(format!(
-                "it now leaves out {files} in which the inspection found a key; {PUT_BACK}"
+                "it cannot reach {files} in which the inspection found a key. If the project's \
+                 exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS changed since the inspection, put \
+                 it back as it was and try again. If neither changed, this inspection cannot be \
+                 checked; a new inspection can be, and it costs model calls"
             )));
         }
         if self.files_read < then.files_read {

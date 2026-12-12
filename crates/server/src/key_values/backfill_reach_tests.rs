@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 use camerata_secrets::fixtures::wallet_hex_key;
 
 use super::guard_tests::{
-    a_source_map_with_a_key, assert_whole_refusal_and_nothing_written, exclude, resave, PUT_BACK,
+    a_source_map_with_a_key, assert_whole_refusal_and_nothing_written, exclude, resave,
 };
 use super::tests::{
     a_model_free_run, a_model_free_run_excluding, git, origins, state_of, write, Saved,
@@ -224,14 +224,16 @@ async fn a_swapped_exclusion_that_leaves_out_a_file_with_a_found_key_refuses() {
     let saved = saved_with_a_left_out_then().await;
     let _clear = camerata_test_env::EnvGuard::remove("CAMERATA_SCAN_EXCLUDE_DIRS");
     exclude(&saved, &[B_MAP]);
-    assert_whole_refusal_and_nothing_written(
-        &saved,
-        &format!(
-            "The key-value check could not run: it now leaves out 1 file in which the \
-             inspection found a key; {PUT_BACK}"
-        ),
-    )
-    .await;
+    let message = assert_whole_refusal_and_nothing_written(&saved, "1 file").await;
+    // The product owner's sentence (PR 1017, round 5), word for word.
+    assert_eq!(
+        message,
+        "The key-value check could not run: it cannot reach 1 file in which the inspection \
+         found a key. If the project's exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS changed since \
+         the inspection, put it back as it was and try again. If neither changed, this inspection \
+         cannot be checked; a new inspection can be, and it costs model calls. Nothing was \
+         written, and every export of this inspection stays refused."
+    );
 }
 
 /// The guard twin: the list is as it was for the inspection, so the check reaches b and records
