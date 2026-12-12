@@ -2684,6 +2684,11 @@ pub fn build_workbook_with_counts(
             corpus,
         ),
     ];
+    // The AI inventory (#465): the one assembled section, as the client package carries it, only
+    // when the inspection armed the `ai-app` domain. In "What we checked", after Rules checked.
+    if let Some(ai) = crate::ai_inventory::section(reviewed, corpus) {
+        tables.push(ai_inventory_sheet::ai_inventory_table(&ai.for_client()));
+    }
     if let Some(patterns) = &patterns_json {
         tables.push(sheets::patterns_table(patterns));
     }
@@ -3297,6 +3302,7 @@ pub fn build_csv_exports(
     Ok(csv)
 }
 
+mod ai_inventory_sheet;
 pub mod review_sheets;
 mod sheets;
 mod subgroups;

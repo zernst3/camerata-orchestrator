@@ -29,9 +29,9 @@ pub const NO_FINDING_AT_CALL: &str = "No finding at this call.";
 /// The banner over a section the inspection could not read in full. The reasons follow it, one per
 /// line, because the Coverage view that will hold them is not built yet.
 pub const INCOMPLETE: &str = "The AI passes did not finish. What was not read:";
-/// Where the rows of the Call sites view come from, in the package's words. The workbook sheet
-/// is not built yet (#465), so the line names the files that are.
-pub const SAME_ROWS: &str = "Same rows as the ai-inventory files in the client package.";
+/// Where the rows of the Call sites view come from, in the package's words (J12 of the PO flow):
+/// the workbook's AI inventory sheet (#465) has the same rows.
+pub const SAME_ROWS: &str = "Same rows as the AI inventory sheet.";
 /// A view whose screen is not built yet.
 pub const NOT_BUILT: &str = "Not built yet.";
 /// The toast after **Copy entry**.

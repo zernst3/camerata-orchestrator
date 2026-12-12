@@ -199,6 +199,13 @@ fn the_readme_paragraph_names_the_files_and_counts_the_calls() {
     assert!(text.starts_with("json/ai-inventory.json and csv/ai-inventory.csv\n"));
     assert!(text.contains("No call to a model was found."), "{text}");
     assert!(text.contains("never its text"), "{text}");
+    // #464, #465: the README says where else the same rows are.
+    assert!(
+        text.contains(
+            "the AI inventory sheet of the workbook and the AI inventory section of the PDF."
+        ),
+        "{text}"
+    );
     section.call_sites = vec![Default::default()];
     assert!(readme_paragraph(&section).contains("1 call site."));
     section.call_sites = vec![Default::default(), Default::default()];

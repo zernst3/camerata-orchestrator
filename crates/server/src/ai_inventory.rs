@@ -27,6 +27,7 @@
 //! presents a partial inventory as the whole one.
 
 mod assemble;
+pub mod client_text;
 
 pub use assemble::{finding_in_call, has_section, lane_view, section};
 
@@ -203,11 +204,13 @@ pub fn readme_paragraph(section: &camerata_api_types::ai_inventory::AiSection) -
          \x20 stack showed an AI library: the provider, the model as the code states it (or not\n\
          \x20 determined, with the reason), where each prompt is (never its text), the inputs,\n\
          \x20 where the output goes, the identity the call runs with, the tools, the stores and\n\
-         \x20 the findings at that call. The same rows are the ai_inventory key of {inspection}.\n\
+         \x20 the findings at that call. The same rows are the ai_inventory key of {inspection},\n\
+         \x20 the {sheet} sheet of the workbook and the {sheet} section of the PDF.\n\
          \x20 {count}\n",
         json = json_path(DS_AI_INVENTORY),
         csv = csv_path(DS_AI_INVENTORY),
         inspection = INSPECTION_JSON,
+        sheet = crate::xlsx_export::vocabulary::AI_INVENTORY,
     );
     if !section.incomplete.is_empty() {
         text.push_str("  The inspection could not read all of the AI layer, so these rows may not be every call:\n");

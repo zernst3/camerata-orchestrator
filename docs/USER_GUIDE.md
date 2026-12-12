@@ -1910,7 +1910,7 @@ so on hover. **Findings** lists the AI rules' findings in the same table, each w
 at; clicking a row opens that finding in the Tree lane.
 
 **Call sites.** A line over the table says how many, for example "2 call sites, 1 with the model not
-determined. Same rows as the ai-inventory files in the client package." The table is the same one the
+determined. Same rows as the AI inventory sheet." The table is the same one the
 Flat view uses, with the columns **Provider**, **Model**, **File:line**, **Function**, **Prompt**,
 **Tools**, **Stores** and **Findings**, in file then position order (the package's order). Header sort
 and filter work as in the other tables. A model the code does not settle reads "not determined", and
@@ -1935,6 +1935,17 @@ and **Retry**. An AI library with no call to a model replaces the table with "Th
 AI library but no call to a model." A filter that hides every row says "No call site matches the
 filter." with **Clear filters**. A run whose AI passes did not finish shows the banner "The AI passes
 did not finish. What was not read:" over the table, with each file or reason listed.
+
+**In the export.** **Export product (ZIP: PDF + Excel + JSON)** writes the same rows three ways: the
+PDF's **AI inventory** section (after Dependencies; the executive summary gives it one line), the
+workbook's **AI inventory** sheet (after Rules checked; Start here lists it with its row count) and
+`json/ai-inventory.json` with `csv/ai-inventory.csv`. The PDF shows the model id, provider, place,
+tools, vector stores and data inputs of each call site, with the reasons for each value not
+determined printed under the row and a note on what the inventory cannot show (a call made without a
+model library, a value set only when the app runs and code in files the inspection did not read). The
+sheet has every column, and its Model id cell reads exactly as the PDF's. Both list facts about the
+code and judge none; a finding at a call stays with the findings. An AI library with no call says "No
+call to a model was found." in both. A run with no AI use has neither, and no placeholder heading.
 
 ---
 
@@ -4087,6 +4098,7 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Departures** | One row per RULE, not per place, because the departure numbers are computed per rule. "2 of 47 places depart from URI-versioned endpoints" is adjacent columns (Places departing, Places checked). |
 | **Dependencies** | The dependency audit. |
 | **Rules checked** | Every rule that ran and what it found, clean rules included. |
+| **AI inventory** | Only when the inspection found an AI library: one row per call site (one place where the code calls a model), with the model id, the provider, the library, the prompts (where and what kind, never the text), the tools, the vector stores, the data inputs and, for each value the code does not settle, the reason. The same rows as the PDF's AI inventory section, the AI lane's Call sites view and `json/ai-inventory.json`. |
 | **Patterns across services** | Only for a project of several repos: how each service follows each rule. |
 | **Ruled out** | Everything a reviewer or the engine ruled out, kept rather than deleted, with the reason. |
 | **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: <pass> did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). The app's Incomplete banner and the PDF's "Not run this inspection" list use the same words. Across several repositories the sheet counts the findings of all of them. The count is the final one: a finding merged into another or ruled out by a reviewer is not counted, so the words always match the findings the report lists. When none is left the rule reads "Not reviewed: <pass> did not run." |

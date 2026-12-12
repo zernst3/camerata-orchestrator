@@ -368,6 +368,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
+        "crates/server/src/ai_inventory/client_text_tests.rs",
+        "the AI inventory's client words (#464, #465): a client-source fixture that calls a model \
+         SDK, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/ai_app/patterns/browser_provider/gemini.rs",
         "the browser rule's Gemini case (#810): names the Gemini SDK packages and client classes \
          as data, to find them in client source; the checks crate has no HTTP dependency",
