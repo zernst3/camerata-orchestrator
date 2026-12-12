@@ -145,7 +145,7 @@ pub(super) fn is_engine_text_path(path: &str) -> bool {
 const TREE_PATH: &str = "_camerata/context/tree.txt";
 const NEIGHBOURS_PATH: &str = "_camerata/context/neighbours.md";
 const CONTEXT_LIST_PATH: &str = "_camerata/context/context-files.txt";
-const CHECKLIST_PATH: &str = "_camerata/checklist.md";
+pub(crate) const CHECKLIST_PATH: &str = "_camerata/checklist.md";
 /// The most outline lines the neighbours file holds on each side.
 const MAX_NEIGHBOUR_LINES: usize = 400;
 
@@ -414,6 +414,20 @@ impl Room {
     /// replace a file the room already has. They are never piece files and never owed in coverage;
     /// they are served plain, like the checklist.
     pub fn with_rule_files(mut self, files: &[(String, String)]) -> Result<Room, RoomError> {
+        // With rule files the checklist is the rule index, and a `not_applicable` answer may rest
+        // on its line alone: a line of it the command line Read would cut is never served.
+        if !files.is_empty() {
+            if let Some(n) = self.files.get(CHECKLIST_PATH).and_then(|text| {
+                text.lines()
+                    .position(|l| l.chars().count() > MAX_READ_LINE_CHARS)
+            }) {
+                return Err(RoomError::Invalid(format!(
+                    "line {} of {CHECKLIST_PATH} is longer than the {MAX_READ_LINE_CHARS} \
+                     characters one read shows whole",
+                    n + 1
+                )));
+            }
+        }
         for (path, text) in files {
             let normal = normalize(path)
                 .filter(|p| is_rule_file_path(p))
@@ -428,7 +442,8 @@ impl Room {
                 )));
             }
             // The command line Read cuts a longer line on every read, so such a rule file could
-            // never be read whole and every answer that needs it would stay not completed. Both
+            // never be read whole and every answer that needs it would stay not completed. The
+            // checklist wraps every rule's text within the limit, so this is a backstop. Both
             // transports refuse it, so they agree on which parts use the rule index.
             if let Some(n) = text
                 .lines()

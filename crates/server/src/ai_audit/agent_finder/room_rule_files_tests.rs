@@ -210,3 +210,24 @@ fn a_rule_file_the_room_does_not_hold_is_answered_with_where_the_rule_files_are_
         Err(RoomError::NotFound(_))
     ));
 }
+
+/// Round 2, must-fix 1: with the rule index on, `checklist.md` is the index the agent may answer
+/// `not_applicable` from, so a line of it the command line Read would cut must never be served.
+/// The room refuses the rule files when the checklist it holds has such a line (the run then
+/// reviews that part with the whole checklist), and accepts them when every line fits.
+#[test]
+fn rule_files_are_refused_when_the_checklist_has_a_line_one_read_would_cut() {
+    use super::room::{CHECKLIST_PATH, MAX_READ_LINE_CHARS};
+    let index = |n: usize| format!("# Rule index\n\n- {}\n", "a".repeat(n - 2));
+    let at_limit = Room::build(&piece(), &repo(), &index(MAX_READ_LINE_CHARS)).room;
+    assert!(at_limit.with_rule_files(&rule_files()).is_ok());
+    let over = Room::build(&piece(), &repo(), &index(MAX_READ_LINE_CHARS + 1)).room;
+    match over.with_rule_files(&rule_files()) {
+        Err(RoomError::Invalid(why)) => {
+            assert!(why.contains(CHECKLIST_PATH), "{why}");
+            assert!(why.contains("line 3"), "{why}");
+            assert!(why.contains(&MAX_READ_LINE_CHARS.to_string()), "{why}");
+        }
+        other => panic!("a checklist line over the limit is refused: {other:?}"),
+    }
+}

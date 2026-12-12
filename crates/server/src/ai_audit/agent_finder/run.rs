@@ -417,10 +417,12 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
     let built = Room::build(&piece, shared.files, &list.render());
     let not_served = built.not_served;
     // With the rule index on, each rule's text is its own file. The paths come from the
-    // checklist (one file per rule, under the rules folder, never the same file twice), so the
-    // room accepts them. If it ever refused one, this piece is reviewed the old way instead: the
-    // whole checklist in the room and the check without the read rule, both from the same list,
-    // so the piece is neither left partial nor checked against files it was never given.
+    // checklist (one file per rule, under the rules folder, never the same file twice) and every
+    // line of the index and of each rule file is wrapped within what one read shows whole, so
+    // the room accepts them. If it ever refused them, this piece is reviewed the old way
+    // instead: the whole checklist in the room (wrapped the same way, so no line of it is cut)
+    // and the check without the read rule, both from the same list, so the piece is neither
+    // left partial nor checked against files or lines it was never given.
     let (list, room) = match built.room.with_rule_files(&list.rule_files()) {
         Ok(room) => (list, room),
         Err(e) => {

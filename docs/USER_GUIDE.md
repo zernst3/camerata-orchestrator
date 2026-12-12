@@ -2034,8 +2034,9 @@ moment it is picked, like the other rows. On the command line, `camerata inspect
 turns it on for that run (and for a resume of it).
 
 - **Off** is the agent finder exactly as described above: every rule's full text is in the checklist.
-- **On**, the checklist is a short index instead, one line per rule with its id, title, when it
-  applies (shown only when the rule has its own line saying so) and its stacks. Each rule's full text (its directive, suggested severity and options) is a
+- **On**, the checklist is a short index instead, one entry per rule with its id, title, its stacks,
+  the file that holds its text and when it applies (shown only when the rule has its own line saying
+  so). A long entry goes on over indented lines. Each rule's full text (its directive, suggested severity and options) is a
   file of its own in the review room, `_camerata/rules/<rule id>.md`, which the agent opens when the
   rule matters for the code it read. The answers are the same four. A **problems**, **clean** or
   **not a problem here** answer counts only when the tool trace shows the agent read that rule's
@@ -2046,9 +2047,13 @@ turns it on for that run (and for a resume of it).
   rule file that returned nothing), the run's notes name the part and the file. A problem the
   agent ties to a rule that is not in the inspection's rules is kept under its own label, never
   under that rule.
-- A rule whose text has a line too long for the agent to read whole (over 2,000 characters, which
-  a project's own rule can have) makes that part use the whole checklist instead, and the run's
+- A line the agent could not read whole (over 2,000 characters, which a long "when it applies" or a
+  project's own rule can have) is wrapped onto shorter lines, in the index, in each rule's file and
+  in the whole checklist, so no answer rests on rule text the agent was shown cut. If a part's room
+  still could not take the rule files, that part uses the whole checklist instead, and the run's
   notes say so.
+- With it on, `camerata inspect --plan-only` sizes each part as the index plus every rule's file,
+  the most rule text a part can be given, so the plan stays an upper bound.
 
 It is experimental: it aims to use fewer tokens per piece, and it stays off by default until graded
 runs show it finds as much as the whole checklist does. Until then it is for your own development

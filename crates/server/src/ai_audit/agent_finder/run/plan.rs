@@ -19,7 +19,8 @@ pub struct PieceFigures {
     pub context_files: usize,
     /// Bytes of the context files the room adds beside the piece.
     pub context_bytes: usize,
-    /// Bytes of the checklist file the room serves.
+    /// Bytes of the checklist file the room serves (with the rule index on, the index; the rule
+    /// files are counted in [`Self::peak_tokens`]).
     pub checklist_bytes: usize,
     /// Estimated input of the first request (system text, tools and brief; the room's files are
     /// read later, by tool calls), the output reserve NOT included.
@@ -47,7 +48,11 @@ impl PieceFigures {
 
 /// The figures of every piece of one repository: the same cut, rooms, checklists and limits
 /// [`super::find_repo`] uses, over the same redacted files. `model` is the finder's model.
+/// `rule_index` is the run's rule index setting (#787): with it on, each room is sized as the
+/// index plus every rule file, the most rule text a piece can be given, so the plan stays an
+/// upper bound on the rule text whichever rules the agent opens.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn piece_figures(
     repo: &str,
     files: &[(String, String)],
@@ -55,6 +60,7 @@ pub fn piece_figures(
     corpus: &camerata_rules::RuleSet,
     force_pieces: Option<usize>,
     applies_to_routing: bool,
+    rule_index: bool,
     model: &str,
 ) -> Vec<PieceFigures> {
     let mut model_files = crate::onboard::redact::files_for_model(files);
@@ -71,9 +77,20 @@ pub fn piece_figures(
             .filter(|(p, _)| piece.files.contains(p))
             .cloned()
             .collect();
-        let list = checklist::build(&selected, corpus, &pairs, applies_to_routing);
+        let list = checklist::build(&selected, corpus, &pairs, applies_to_routing)
+            .with_rule_index(rule_index);
         let rendered = list.render();
-        let room = Room::build(&piece, &model_files, &rendered).room;
+        let built = Room::build(&piece, &model_files, &rendered).room;
+        // As the run does: if the room ever refused the rule files, the piece would be reviewed
+        // with the whole checklist, so that is what is sized.
+        let (rendered, room) = match built.with_rule_files(&list.rule_files()) {
+            Ok(room) => (rendered, room),
+            Err(_) => {
+                let whole = list.with_rule_index(false).render();
+                let room = Room::build(&piece, &model_files, &whole).room;
+                (whole, room)
+            }
+        };
         let lines = lines_of(&model_files, &piece.files);
         let limits = PieceLimits::for_piece_reading(
             piece.files.len(),

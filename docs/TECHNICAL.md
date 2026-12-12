@@ -6207,14 +6207,17 @@ every rule of it not completed on every resume, since a replayed piece is never 
 
 **Off.** Nothing differs: `checklist.md` is byte for byte what it was (a golden test pins the text for
 a made-up piece: `checklist_index_tests.rs`), the room has no `_camerata/rules/` folder and the
-checks are unchanged.
+checks are unchanged. The one exception is a line longer than one command line Read shows whole,
+which is wrapped in both modes (see "No line longer than one read" below); no shipped rule's
+directive is that long.
 
 **On.** `Checklist::with_rule_index(true)`:
 
 * `checklist.md` keeps the same three instructions and the same answer contract, adds one paragraph
-  on opening a rule's file and ends with a `# Rule index` of one line per routed rule:
-  `- ID | Title | When it applies: ... | Stacks: ... | Text: _camerata/rules/ID.md`. "When it applies"
-  is the corpus rule's `qualifies` text on one line (`camerata_rules::Rule::qualifies`). It is left
+  on opening a rule's file and ends with a `# Rule index` of one entry per routed rule:
+  `- ID | Title | Stacks: ... | Text: _camerata/rules/ID.md | When it applies: ...`. "When it
+  applies" comes last, so however long it is the stacks and the file stay on the entry's first line.
+  It is the corpus rule's `qualifies` text on one line (`camerata_rules::Rule::qualifies`). It is left
   out when the rule has no `qualifies` line (its summary is then the decision's rationale or the
   title, which say why the rule exists, not when it applies), when it only repeats the title, and
   when the corpus does not hold the rule. That line is all the agent sees before a `not_applicable`
@@ -6266,16 +6269,32 @@ answered "no such rule file: ... The rule files of this part are the ones the ru
 `_camerata/checklist.md` names ..." (`Room::read_plain`), so the agent is not left guessing at ids;
 any other missing path keeps the plain "no such file" answer.
 
+**No line longer than one read.** The command line Read cuts a line longer than
+`room::MAX_READ_LINE_CHARS` (2,000 characters) on every read, so text past it is text the agent was
+never shown whole. `Checklist::render` (both modes) and `Checklist::rule_files` therefore wrap every
+such line (`checklist.rs::within_read_lines`): it breaks at a space, the space giving way to a line
+break and a two space indent, and a word longer than a line is split between two characters, so no
+line is longer than the limit and nothing of the text is dropped. A line within the limit is left as
+it is. 14 shipped rules have a "When it applies" over 2,000 characters (the longest 6,839), so their
+index entries are wrapped; no shipped directive is that long (the longest is about 1,400
+characters), but a project's own rule can be. Without the wrap, the command line Read would cut those
+index lines, losing the end of "When it applies" and the rule's file, and a `not_applicable` answer
+from the cut line would still be accepted. `plan_rule_index_tests.rs` checks every line of the index,
+of each rule file and of the whole checklist on the whole shipped corpus and on every fixture.
+
 **If the room refuses the rule files.** The paths come from the checklist, so the folder and the
-names always fit. The room also refuses a rule file with a line longer than the command line Read
-shows whole (`room::MAX_READ_LINE_CHARS`, 2,000 characters): that tool cuts such a line on every
-read, so the rule's file could never be read whole and every answer that needs it would stay not
-completed. A rule's directive is one line; the longest in the shipped corpus is about 1,400
-characters, but a project's own rule can be longer. The limit is checked on both transports, so
-they agree on which pieces use the index. When `Room::with_rule_files` refuses, that one piece is
-reviewed the old way: the room and the check are both built from `list.with_rule_index(false)`, so
-the piece is neither left partial nor checked against files it was never given. The run records a
-note naming the part and why (or logs it when the run has no meter).
+names always fit, and the wrap keeps every line within the limit, so this is a backstop. With rule
+files to add, `Room::with_rule_files` refuses when `_camerata/checklist.md` (the index) has a line
+over the limit, since a `not_applicable` answer may rest on it alone, and refuses a rule file with
+such a line, since that file could never be read whole. The limit is checked on both transports, so
+they agree on which pieces use the index. When it refuses, that one piece is reviewed the old way:
+the room and the check are both built from `list.with_rule_index(false)`, whose whole checklist is
+wrapped the same way, so the piece is neither left partial nor checked against files or lines it was
+never given whole. The run records a note naming the part and why (or logs it when the run has no
+meter). The runner tests read the way the command line transport does
+(`ScriptedAgent::cutting_long_lines`: a Read of a line over the limit is recorded split around it,
+as `cli_agent.rs::split_read` records it), so a line served too long shows up as a rule not read
+whole.
 
 **What is measured.** `CheckOutcome::not_applicable_from_index` lists the rules whose answer stood
 as `not_applicable` while their file was not read whole: answered from the index line alone. The
@@ -6290,22 +6309,28 @@ it. It no longer rides in the runner notes, a section for spend the ledger canno
 Nothing is recorded with the index off, and a ledger saved before the field existed reads as
 having none.
 
-**Not changed by it.** The plan only figures (`run/plan.rs`) still size the room with the whole
-checklist, so the estimate stays on the safe side while the setting is experimental; it is re-priced
-when the default flips.
+**The plan only figures.** With the setting on, `--plan-only` (`run/plan.rs::piece_figures`, given
+the run's `review.finder_rule_index`) sizes each room as the index plus every rule file, the most
+rule text a piece can be given, so its peak stays an upper bound on the rule text whichever rules the
+agent opens. With the setting off it sizes the whole checklist, as before. The measurement test
+checks, on every fixture, that the plan's peak with the setting on is at least the peak with every
+rule file opened.
 
-**What it costs, measured.** `run/plan_rule_index_tests.rs` sizes every piece of the repository's
-own fixtures four ways with `api_agent::request_sizes` (the arithmetic of the context guard and
-`--plan-only`; no model call): no rule text, the whole checklist, the index with no rule file
-opened and the index with every rule file opened. On the 23 fixtures (one piece each, a checklist
-of 103 routed rules on average) the rule text is 37,093 tokens a piece with the whole checklist,
-30,324 with the index and no rule opened (18 percent less) and 74,403 with every rule opened; each
-opened rule adds about 400 to 470 tokens, so the index saves tokens only while the agent opens
-fewer than 3.6 to 27.3 rules a piece. The index lines are heavy because "When it applies" carries the whole `qualifies`
-text (about 850 characters where a rule has one, longer than the average directive): cut to its
-first sentence the index would take 14,749 tokens, without it 8,649. Those two shapes are measured,
-not built. The test pins what holds on every fixture (the index alone is smaller than the whole
-checklist, every rule opened is larger, a shorter "When it applies" never costs more) and prints
+**What it costs, in estimated tokens (request bytes / 3, the context guard's arithmetic).**
+`run/plan_rule_index_tests.rs` sizes every piece of the repository's own fixtures four ways with
+`api_agent::request_sizes` (the arithmetic of the context guard and `--plan-only`; no model call,
+no tokenizer): no rule text, the whole checklist, the index with no rule file opened and the index
+with every rule file opened. The percentages are ratios of bytes, so they do not depend on the 3
+byte factor. On the 23 fixtures (one piece each, a checklist of 103 routed rules on average) the rule
+text is an estimated 37,093 tokens a piece with the whole checklist, 30,351 with the index and no
+rule opened (18 percent less) and 74,429 with every rule opened; each opened rule adds an estimated
+400 to 470 tokens, so the index saves tokens only while the agent opens fewer than 3.5 to 27.2 rules
+a piece. The index lines are heavy because "When it applies" carries the whole `qualifies` text
+(about 850 characters where a rule has one, longer than the average directive): cut to its first
+sentence the index would take an estimated 14,767 tokens, without it 8,667. Those two shapes are
+estimated, not built; the full text stays until a graded arm decides (#1125). The test pins what holds on every fixture (the index alone is smaller than the whole
+checklist, every rule opened is larger, a shorter "When it applies" never costs more, no room file
+has a line over the read limit, the plan with the setting on is at least every rule opened) and prints
 the table (`--no-capture`); `docs/EFFICIENCY_RESULTS.md` holds it.
 
 **How it is judged.** Graded fixtures, at least twice per arm: recall and precision against the answer

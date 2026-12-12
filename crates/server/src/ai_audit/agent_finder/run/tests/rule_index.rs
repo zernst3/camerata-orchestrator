@@ -175,6 +175,18 @@ async fn with_the_index_off_no_rule_index_figures_are_recorded() {
 struct RoomSpy {
     inner: ScriptedAgent,
     seen: std::sync::Mutex<Vec<(Vec<String>, String)>>,
+    /// The room's lines over the read limit, for each run (see [`Room::long_lines`]).
+    long_lines: std::sync::Mutex<Vec<std::collections::BTreeMap<String, Vec<usize>>>>,
+}
+
+impl RoomSpy {
+    fn new(inner: ScriptedAgent) -> Self {
+        Self {
+            inner,
+            seen: std::sync::Mutex::new(Vec::new()),
+            long_lines: std::sync::Mutex::new(Vec::new()),
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -193,6 +205,7 @@ impl PieceAgent for RoomSpy {
             .lock()
             .unwrap()
             .push((room.rule_files().to_vec(), checklist));
+        self.long_lines.lock().unwrap().push(room.long_lines());
         self.inner.run(room, brief, limits).await
     }
 
@@ -214,10 +227,7 @@ impl PieceAgent for RoomSpy {
 #[tokio::test]
 async fn the_room_holds_the_index_and_one_file_per_rule_only_with_the_setting_on() {
     for on in [false, true] {
-        let spy = RoomSpy {
-            inner: ScriptedAgent::new(good_script(vec![], vec![])),
-            seen: std::sync::Mutex::new(Vec::new()),
-        };
+        let spy = RoomSpy::new(ScriptedAgent::new(good_script(vec![], vec![])));
         let opts = FinderOptions {
             rule_index: on,
             ..options()
@@ -417,23 +427,26 @@ async fn with_every_rule_file_read_no_rule_file_is_reported() {
     );
 }
 
-/// A rule whose directive is one line longer than the command line Read shows whole (a project's
-/// own rule can be): its file could never be read whole, so every answer needing it would stay
-/// not completed. The room refuses the rule files, and that part is reviewed with the whole
-/// checklist instead, recorded as a note on the run, and answered as before: nothing is left
-/// partial and no rule file is asked for.
+/// Round 2, must-fix 2: a rule whose directive is one line longer than the command line Read
+/// shows whole (a project's own rule can be). The directive is wrapped onto lines one read shows
+/// whole, so the room holds no line of its own files that a read would cut, the rule index stays
+/// on and the agent, reading the way the command line transport does, reads every rule file
+/// whole: its answers stand on text it saw. No answer is ever accepted against a cut line.
 #[tokio::test]
-async fn a_rule_too_long_to_read_whole_reviews_the_part_with_the_whole_checklist_and_says_so() {
+async fn a_directive_longer_than_one_read_line_is_wrapped_and_read_whole_with_the_index_on() {
     let long = format!("Check the caller. {}", "Then check it again. ".repeat(120));
     assert!(long.len() > super::super::super::room::MAX_READ_LINE_CHARS);
     let rules = vec![
         AuditRule::new("ARCH-ONE-1", "Keep one thing in one place."),
         AuditRule::new("SEC-TWO-1", long.clone()),
     ];
-    let spy = RoomSpy {
-        inner: ScriptedAgent::new(good_script(vec![], vec![])),
-        seen: std::sync::Mutex::new(Vec::new()),
-    };
+    let mut steps = vec![
+        read_all("_camerata/checklist.md", 400),
+        read_all("_camerata/rules/ARCH-ONE-1.md", 50),
+        read_all("_camerata/rules/SEC-TWO-1.md", 50),
+    ];
+    steps.extend(good_script(vec![], vec![]));
+    let spy = RoomSpy::new(ScriptedAgent::new(steps).cutting_long_lines());
     let meter = crate::ai_audit::UsageMeter::with_controls(RunControls::default());
     let (_, _, _, failed, _, extras) = find_repo(
         &spy,
@@ -447,24 +460,32 @@ async fn a_rule_too_long_to_read_whole_reviews_the_part_with_the_whole_checklist
     )
     .await
     .expect("the finder returns a result");
+    let long_lines = spy.long_lines.lock().unwrap().clone();
+    assert_eq!(long_lines.len(), 1, "one piece");
+    assert!(
+        !long_lines[0].keys().any(|p| p.starts_with("_camerata/")),
+        "a room file holds a line one read would cut: {:?}",
+        long_lines[0]
+    );
     let seen = spy.seen.lock().unwrap().clone();
-    assert_eq!(seen.len(), 1, "one piece");
-    let (rule_files, checklist) = &seen[0];
-    assert!(rule_files.is_empty(), "{rule_files:?}");
-    assert!(checklist.contains("# Rules\n"), "{checklist}");
-    assert!(checklist.contains(&long), "the whole directive is there");
+    let (rule_files, _) = &seen[0];
+    assert!(
+        rule_files.contains(&"_camerata/rules/SEC-TWO-1.md".to_string()),
+        "the rule index stays on: {rule_files:?}"
+    );
     assert!(failed.is_empty(), "{failed:?}");
     assert!(
         extras.partial_rules.is_empty(),
-        "{:?}",
+        "every answer stands on a rule file read whole: {:?}",
         extras.partial_rules
+    );
+    assert!(
+        spy.inner.messages().is_empty(),
+        "no rule is asked for again"
     );
     let notes = meter.notes();
     assert!(
-        notes
-            .iter()
-            .any(|n| n.contains("reviewed with the whole checklist")
-                && n.contains("_camerata/rules/SEC-TWO-1.md")),
+        !notes.iter().any(|n| n.contains("whole checklist")),
         "{notes:?}"
     );
 }

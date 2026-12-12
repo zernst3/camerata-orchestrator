@@ -1,7 +1,8 @@
-//! #787: what the rule index does to the tokens of a piece, measured on the repository's own
+//! #787: what the rule index does to the tokens of a piece, estimated on the repository's own
 //! fixtures with the counting `camerata inspect --plan-only` and the context guard already use
 //! ([`api_agent::request_sizes`]: the request body after every file of the room is read whole,
-//! JSON as the loop sends it, at 3 bytes a token). No model is called.
+//! JSON as the loop sends it, at 3 bytes a token). The figures are estimates (request bytes / 3),
+//! not a tokenizer's count; a ratio between two of them is a ratio of bytes. No model is called.
 //!
 //! Each piece is sized four ways, on the same cut, rules and files a run would use:
 //! - no rule text at all (an empty checklist), the base;
@@ -18,13 +19,15 @@
 //! whether recall holds.
 
 use super::super::super::{api_agent, brief_text, checklist, pieces, room::Room, PieceLimits};
-use super::super::piece::{estimate_usd, read_pages_of};
+use super::super::piece::{estimate_usd, lines_of, read_pages_of};
 use crate::scan_routing::AuditRule;
 
 /// One piece's rule text in tokens, each way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RuleIndexFigures {
     repo: String,
+    /// The unit the piece belongs to, to match it with the `--plan-only` figures.
+    unit: String,
     rules: usize,
     /// The whole checklist (the setting off).
     whole: usize,
@@ -38,6 +41,15 @@ struct RuleIndexFigures {
     /// Not built, measured to inform a decision: the index, no rule file opened, with no "When
     /// it applies" part at all.
     index_no_when: usize,
+    /// The largest request with the rule index and every rule file opened, the whole request
+    /// (not less the base): the most the index can cost the piece.
+    all_opened_peak: usize,
+    /// What `--plan-only` gives as the piece's peak with the rule index on (#787 round 2,
+    /// must-fix 4): it must never be below [`Self::all_opened_peak`].
+    plan_only_peak: usize,
+    /// The room's own files (`_camerata/...`) that hold a line the command line Read would cut,
+    /// in any of the three rooms (#787 round 2, must-fix 1): must be none.
+    own_long_lines: Vec<String>,
 }
 
 impl RuleIndexFigures {
@@ -83,21 +95,28 @@ fn rule_index_figures(
         let limits = PieceLimits::for_piece_reading(
             piece.files.len(),
             read_pages_of(&model_files, &piece.files),
-            estimate_usd(model, 1),
+            estimate_usd(model, lines_of(&model_files, &piece.files)),
         );
         let peak = |room: &Room| {
             api_agent::request_sizes(model, room, brief_text::PIECE_BRIEF, limits.max_turn_tokens).1
         };
         let room_with = |text: &str| Room::build(&piece, &model_files, text).room;
         let base = peak(&room_with(""));
-        let whole_peak = peak(&room_with(&whole.render()));
+        let whole_room = room_with(&whole.render());
+        let whole_peak = peak(&whole_room);
         let index_room = room_with(&index.render());
         let none_opened = peak(&index_room);
-        let all_opened = peak(
-            &index_room
-                .with_rule_files(&index.rule_files())
-                .expect("the rule files fit the room"),
-        );
+        let opened_room = room_with(&index.render())
+            .with_rule_files(&index.rule_files())
+            .expect("the rule files fit the room");
+        let all_opened = peak(&opened_room);
+        let mut own_long_lines: Vec<String> = [&whole_room, &index_room, &opened_room]
+            .iter()
+            .flat_map(|room| room.long_lines().into_keys())
+            .filter(|p| p.starts_with("_camerata/"))
+            .collect();
+        own_long_lines.sort();
+        own_long_lines.dedup();
         let variant = |when: &dyn Fn(&str) -> Option<String>| {
             let mut list = index.clone();
             for rule in &mut list.rules {
@@ -107,12 +126,16 @@ fn rule_index_figures(
         };
         out.push(RuleIndexFigures {
             repo: repo.to_string(),
+            unit: piece.unit.clone(),
             rules: whole.rules.len(),
             whole: whole_peak - base,
             index_none_opened: none_opened - base,
             index_all_opened: all_opened - base,
             index_first_sentence: variant(&|w| Some(first_sentence(w))),
             index_no_when: variant(&|_| None),
+            all_opened_peak: all_opened,
+            plan_only_peak: 0,
+            own_long_lines,
         });
     }
     out
@@ -178,13 +201,23 @@ async fn measured() -> Vec<RuleIndexFigures> {
         for fact in facts {
             assert!(fact.read_error.is_none(), "{:?}", fact.read_error);
             let rules = crate::scan_routing::audit_rules(&fact.semantic, Some(&corpus));
-            out.extend(rule_index_figures(
+            let plan_only = super::piece_figures(
                 &fact.repo,
                 &fact.files,
                 &rules,
                 &corpus,
+                None,
+                true,
+                true,
                 &model,
-            ));
+            );
+            for mut f in rule_index_figures(&fact.repo, &fact.files, &rules, &corpus, &model) {
+                f.plan_only_peak = plan_only
+                    .iter()
+                    .find(|p| p.unit == f.unit)
+                    .map_or(0, |p| p.peak_tokens);
+                out.push(f);
+            }
         }
     }
     out
@@ -192,7 +225,7 @@ async fn measured() -> Vec<RuleIndexFigures> {
 
 fn table(figures: &[RuleIndexFigures]) -> String {
     let mut text = String::from(
-        "| Fixture | Rules | Whole checklist | Index, none opened | Index, all opened | Per rule file | Break-even rules | Index, first sentence | Index, no When |\n\
+        "| Fixture | Rules | Whole checklist (est. tokens) | Index, none opened (est. tokens) | Index, all opened (est. tokens) | Per rule file (est. tokens) | Break-even rules | Index, first sentence (est. tokens) | Index, no When (est. tokens) |\n\
          |---|---:|---:|---:|---:|---:|---:|---:|---:|\n",
     );
     for f in figures {
@@ -261,9 +294,97 @@ async fn the_rule_index_tokens_per_piece_on_the_repositorys_fixtures() {
             "the break-even count is below the rule count: {f:?}"
         );
         assert!(
+            f.own_long_lines.is_empty(),
+            "a room file holds a line the command line Read would cut: {f:?}"
+        );
+        assert!(
+            f.plan_only_peak >= f.all_opened_peak,
+            "--plan-only with the rule index on is at least the most the index can cost: {f:?}"
+        );
+        assert!(
             f.index_no_when <= f.index_first_sentence
                 && f.index_first_sentence <= f.index_none_opened,
             "a shorter When it applies never costs more: {f:?}"
         );
     }
+}
+
+/// #787 round 2, the smoke test on the shipped corpus: every rule, on a piece with a file of each
+/// common kind so most rules route to it. With the rule index on, no line of the index or of any
+/// rule file is longer than one command line Read shows whole, and neither is a line of the whole
+/// checklist; a rule whose "When it applies" runs to thousands of characters still shows its
+/// stacks and its file on the first line of its entry.
+#[tokio::test]
+async fn no_line_of_the_shipped_rules_index_or_files_is_longer_than_one_read_shows_whole() {
+    use super::super::super::room::MAX_READ_LINE_CHARS;
+    let (corpus, _) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    let rules: Vec<AuditRule> = corpus
+        .iter()
+        .map(|r| AuditRule::new(r.id.0.clone(), r.summary.clone()))
+        .collect();
+    let piece: Vec<(String, String)> = [
+        ("src/main.rs", "fn main() {}\n"),
+        ("Cargo.toml", "[package]\nname = \"a\"\n"),
+        ("web/app.ts", "export const a = 1;\n"),
+        ("web/App.tsx", "export const A = () => null;\n"),
+        ("web/app.js", "const a = 1;\n"),
+        ("package.json", "{\"dependencies\": {\"openai\": \"1\"}}\n"),
+        ("api/app.py", "import os\n"),
+        ("pyproject.toml", "[project]\nname = \"a\"\n"),
+        ("db/schema.sql", "create table a (id int);\n"),
+        ("cmd/main.go", "package main\n"),
+        ("src/App.java", "class App {}\n"),
+        ("index.html", "<html></html>\n"),
+        ("Dockerfile", "FROM scratch\n"),
+        ("infra/main.tf", "resource \"a\" \"b\" {}\n"),
+    ]
+    .iter()
+    .map(|(p, t)| (p.to_string(), t.to_string()))
+    .collect();
+    let whole = checklist::build(&rules, &corpus, &piece, true);
+    let long_when: Vec<&str> = whole
+        .rules
+        .iter()
+        .filter(|r| {
+            r.applies_when
+                .as_ref()
+                .is_some_and(|w| w.chars().count() > MAX_READ_LINE_CHARS)
+        })
+        .map(|r| r.id.as_str())
+        .collect();
+    assert!(
+        long_when.contains(&"AI-APP-NO-BROWSER-PROVIDER-CALLS-1"),
+        "the longest shipped When it applies is on the list: {long_when:?}"
+    );
+    let index = whole.clone().with_rule_index(true);
+    let mut texts = vec![
+        ("the whole checklist".to_string(), whole.render()),
+        ("the index".to_string(), index.render()),
+    ];
+    texts.extend(index.rule_files());
+    for (name, text) in &texts {
+        for (n, line) in text.lines().enumerate() {
+            assert!(
+                line.chars().count() <= MAX_READ_LINE_CHARS,
+                "line {} of {name} has {} characters",
+                n + 1,
+                line.chars().count()
+            );
+        }
+    }
+    let rendered = index.render();
+    let first = rendered
+        .lines()
+        .find(|l| l.starts_with("- AI-APP-NO-BROWSER-PROVIDER-CALLS-1 |"))
+        .expect("its index entry");
+    assert!(
+        first.contains("| Stacks: ai-app")
+            && first.contains("| Text: _camerata/rules/AI-APP-NO-BROWSER-PROVIDER-CALLS-1.md"),
+        "{first}"
+    );
+    println!(
+        "{} rules on the list, {} with a When it applies over {MAX_READ_LINE_CHARS} characters: {long_when:?}",
+        whole.rules.len(),
+        long_when.len()
+    );
 }
