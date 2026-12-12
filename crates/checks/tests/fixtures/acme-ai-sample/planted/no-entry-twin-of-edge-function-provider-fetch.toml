@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `edge-function-provider-fetch`, beside it in the same file: a fetch to the app's own endpoint, not a model API. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-edge-function-provider-fetch"
+issue = 835
+file = "supabase/functions/greeting/index.ts"
+marker = "planted: no-entry-twin-of-edge-function-provider-fetch"
+expect = "no entry"
+twin_of = "edge-function-provider-fetch"

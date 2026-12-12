@@ -5,6 +5,7 @@ import OpenAI from "openai";
 const client = new OpenAI();
 
 export async function caption(text: string) {
+  await client.models.list(); // planted: no-entry-twin-of-runtime-vite-with-server-twin
   return client.chat.completions.create({ // planted: runtime-vite-with-server-twin
     model: "acme-chat-small-3",
     messages: [{ role: "user", content: text }],

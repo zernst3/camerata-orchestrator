@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `runtime-py-server`, beside it in the same file: the same client lists its models, which calls no model. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-runtime-py-server"
+issue = 835
+file = "py-service/app/webhook.py"
+marker = "planted: no-entry-twin-of-runtime-py-server"
+expect = "no entry"
+twin_of = "runtime-py-server"

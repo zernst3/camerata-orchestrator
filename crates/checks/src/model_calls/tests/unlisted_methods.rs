@@ -129,11 +129,13 @@ fn video_and_ocr_have_their_own_names_in_the_map() {
     }
 }
 
-/// A kind is an enum value an older reader cannot read, so the map's schema version moves with
-/// the two new kinds (the rule on `SCHEMA_VERSION`).
+/// A kind is an enum value an older reader cannot read, so the map's schema version moved with
+/// the two new kinds (the rule on `SCHEMA_VERSION`): version 4, past the version 3 that a reader
+/// without them knows. The unread list moved it again to 5 (#835); the exact value is pinned by
+/// `a_version_4_reader_refuses_a_map_this_build_writes`.
 #[test]
 fn the_map_schema_version_is_bumped_for_the_video_and_ocr_kinds() {
-    assert_eq!(crate::ai_app::inventory::SCHEMA_VERSION, 4);
+    const { assert!(crate::ai_app::inventory::SCHEMA_VERSION > 3) };
 }
 
 /// The video methods that name no model (retrieve, list, remix) stay out of the map.
