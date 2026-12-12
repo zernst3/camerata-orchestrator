@@ -426,6 +426,10 @@ impl ReviewSource for HttpReviewSource {
         Box::pin(self.get_json("review/export-gate", self.run_query()))
     }
 
+    fn ai_inventory(&self) -> SourceFuture<'_, camerata_api_types::ai_inventory::AiLaneView> {
+        Box::pin(self.get_json("review/ai", self.run_query()))
+    }
+
     fn settings(&self) -> SourceFuture<'_, ReviewSettingsView> {
         Box::pin(self.get_json("review/settings", self.inspection_query()))
     }

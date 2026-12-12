@@ -1419,6 +1419,17 @@ pub struct AuditReportJson {
     /// Where the services of a multi-repo project differ on a rule: an observation after the
     /// findings, with no severity, in no total. `None` (and nothing rendered) for one repo.
     pub patterns_across_services: Option<PatternsAcrossServicesJson>,
+    /// The AI inventory (#463): every model call site of the repos whose stack armed the `ai-app`
+    /// domain, as the client package carries it ([`crate::ai_inventory::section`], with the
+    /// reviewer's own fields left out). `None`, and absent from the data, for a run with no AI
+    /// use or one saved before the AI layer. The PDF section reads it (#464).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_inventory: Option<camerata_api_types::ai_inventory::AiSection>,
+    /// The PDF's AI inventory section (#464): every word of it, written from `ai_inventory` by
+    /// [`crate::ai_inventory::client_text::view`]. `None` exactly when `ai_inventory` is, so a run
+    /// with no AI use has no such heading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_inventory_view: Option<crate::ai_inventory::client_text::AiInventoryView>,
     pub whats_healthy: WhatsHealthyJson,
     /// W1: rules the ledger confirms did NOT run this scan, each with its real reason — the
     /// "excluded from this audit" section. Empty whenever `report.ledger` carries no rule

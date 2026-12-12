@@ -2229,6 +2229,8 @@ pub fn build_report_json_with_counts(
         String::new()
     };
     let tasks = tasks_section_of(task_lines, counts);
+    // The AI inventory (#463, #464): the one assembled section, as the client package carries it.
+    let ai_inventory = crate::ai_inventory::section(reviewed, corpus).map(|s| s.for_client());
 
     AuditReportJson {
         counts: counts.clone(),
@@ -2272,6 +2274,10 @@ pub fn build_report_json_with_counts(
         curated_findings,
         held_for_review_findings,
         patterns_across_services: patterns_across_services_json(report, corpus, dispositions),
+        ai_inventory_view: ai_inventory
+            .as_ref()
+            .map(crate::ai_inventory::client_text::view),
+        ai_inventory,
         whats_healthy: WhatsHealthyJson {
             rules: healthy_rules,
             further_clean_count,

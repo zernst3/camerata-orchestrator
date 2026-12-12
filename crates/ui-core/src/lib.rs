@@ -8,6 +8,7 @@
 //! modules are added here as each surface's logic moves over.
 
 pub mod adopt;
+pub mod ai_lane;
 pub mod backend;
 pub mod convention_view;
 pub mod csv_cell;

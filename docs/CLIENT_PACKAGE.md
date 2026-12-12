@@ -50,6 +50,7 @@ A Task counts once, at the highest severity among its fixes.
 | `csv/false-positives.csv` and `json/false-positives.json` | The same rows as the Ruled out sheet | Tools |
 | `csv/coverage.csv` and `json/coverage.json` | The same rows as the Rules checked sheet | Tools |
 | `csv/rules-applied.csv` and `json/rules-applied.json` | For each rule with several accepted ways to do a thing, the way the inspection judged the code against, with the evidence | Tools |
+| `csv/ai-inventory.csv` and `json/ai-inventory.json` | Only in the package of an inspection that found AI use (an AI library in the stack). Every place the app calls a model, one row each, in file then position order: the entry id, the repo, file, line, column and function (with its line range), the provider, library and operation, the model id and how it was found (`literal`, `constant`, `env_default` or `not_determined`, with the reason), the prompts, inputs, outputs, the identity the call runs with, the tools and the stores (each with a note where this inspection did not extract it) and the findings inside the call's function (rule, title, severity, file, line and decision). It names where a prompt is but never what it says, an endpoint or a key. `json/inspection.json` carries the same rows under `ai_inventory`, with the repos, the count of calls whose model is not determined and what the AI passes could not read | Tools; the architect |
 | `manifest.json` | At the top level, because it describes the whole ZIP: the list of the files in the ZIP, each with its purpose, its schema version and a checksum, and the facts of the inspection: the commit of each repo, the build the inspection was made with (`scanned_with`) and the build that made the package (`package_built_with`), the engine version, the rule library version and the models used | Anyone checking that the package is whole and unchanged |
 | `README.txt` | What each file is and how to import the tickets | Whoever opens the ZIP first |
 
@@ -85,15 +86,16 @@ The sheets are in reading order and in four colour groups. Every table has its h
 **What we checked (gray tabs)**
 
 10. **Rules checked.** Every rule that ran and what it found, clean rules included.
-11. **Patterns across services.** Only in a project of several repos: how each service follows each rule. An observation with no severity, in no count.
-12. **Ruled out.** What was looked at and is not a problem, with the reason.
-13. **Not checked.** The rules that did not run or could not finish, the files that were not read and the dependency manifests that could not be checked, so nothing is dropped silently.
+11. **AI inventory.** Only when the inspection found an AI library in the stack: one row for each call site (one place where the code calls a model), with the columns File, Line, Provider, Library, Model id, Model id status, Prompt kind, Prompt location, Includes input, Tools, Vector stores, Data inputs, Data hints and Not determined (the reason for each value the code does not settle, the same words the PDF prints under the row), and the Entry id in the technical columns. A section of several repos adds Repo first. The Model id cell reads exactly as the PDF's ("not determined" when the code does not settle it). The note on the first header cell names what the inventory cannot show and, when the AI passes did not finish, what was not read. A value from the client's code that opens like a formula (a path such as `=cmd/run.js`, a scoped package such as `@acme/sdk`) carries an apostrophe in front, as the CSV does. An AI library with no call reads "No call to a model was found." in place of the first row. Start here lists it with its row count; the rows are those of `json/ai-inventory.json`.
+12. **Patterns across services.** Only in a project of several repos: how each service follows each rule. An observation with no severity, in no count.
+13. **Ruled out.** What was looked at and is not a problem, with the reason.
+14. **Not checked.** The rules that did not run or could not finish, the files that were not read and the dependency manifests that could not be checked, so nothing is dropped silently.
 
 **For reviewers (light tabs)**
 
-14. **All source rows.** The raw record: every row the engine produced, including the source rows behind a merged problem. It is the one sheet where a problem can be listed more than once.
-15. **Reviewer decisions.** Every decision a reviewer recorded.
-16. **How problems were grouped.** How problems were gathered into areas, rules, rule groups and fixes, with the counts at each step.
+15. **All source rows.** The raw record: every row the engine produced, including the source rows behind a merged problem. It is the one sheet where a problem can be listed more than once.
+16. **Reviewer decisions.** Every decision a reviewer recorded.
+17. **How problems were grouped.** How problems were gathered into areas, rules, rule groups and fixes, with the counts at each step.
 
 Every other sheet shows a problem once.
 
@@ -117,6 +119,8 @@ The PDF is a summary. Its outline has sixteen sections, in this order:
 14. **Where the details are.** Which sheet answers which question, using the exact tab names.
 15. **How this was done and its limits.** The method and what it cannot show, with every model stage the run used, the model each ran on and its reasoning effort, read from the run's own record. Each stage keeps a fixed reasoning effort, for example "Finder: acme-scan-model, high reasoning effort, batch and live." A stage whose model takes no effort setting reads "default reasoning effort". A run saved before the effort was recorded says "effort not recorded" for each stage, never a guessed level. The rule fit judge reads "Rule matching". A client package never lists a stage that ran through the Claude CLI: client projects run on the API alone, so such a package is refused at release, and only an internal export says "the Claude CLI's default reasoning effort". The Key term "Model stages" points to this list.
 16. **Disclaimer.** The report is an assessment and not a certification, warranty or guarantee.
+
+**AI inventory**, only in the package of an inspection that found an AI library in the stack (an outline of seventeen sections then): it sits after Dependencies and before Next steps, and the executive summary adds one line pointing to it ("The AI inventory section lists 4 call sites."). It opens with what the rows are (facts about the code that judge nothing), then the counts ("4 call sites, 3 models, 3 providers, 0 tools and 0 vector stores."), then how many call sites have each value not determined ("Marked not determined: the model id at 1 of 4 call sites, the prompts at 4, ..."), then a table with one row for each call site: Model id, Provider, Where, Tools, Vector stores and Data inputs. A value the code does not settle reads "not determined", and the row's reasons are printed under it ("Not determined. Model id: the model id is the parameter `model` of `translate`, so the caller decides it."), so no entry is shown without why. A long model id or path wraps inside its cell. When the AI passes could not read everything, a box says the table may not hold every call and lists what was not read. A note then names what the inventory cannot show: a call made without a model library, a value set only when the app runs and code in files the inspection did not read. An AI library with no call to a model prints the section with "No call to a model was found." and the same note. A package without AI use has no such section and no placeholder. The rows are those of the AI inventory sheet and `json/ai-inventory.json`, from the same assembly.
 
 A report that no human reviewer has signed off carries a draft banner on every page.
 
@@ -158,6 +162,8 @@ A place below the line is not left unchecked. The engine checked it against the 
 - Problems the engine or the reviewer ruled out, apart from a count and the Ruled out sheet that gives the reason for each.
 
 ## What changed in the layout
+
+An inspection that found AI use also has an AI inventory section in the PDF (after Dependencies, with one line about it in the executive summary) and an AI inventory sheet in the workbook (after Rules checked), both from the same rows as the files below; the Glossary defines AI inventory and Call site in every workbook. An inspection that found AI use adds the AI inventory: `csv/ai-inventory.csv` and `json/ai-inventory.json` (listed in the manifest and the README) and an `ai_inventory` key in `json/inspection.json`. The manifest states `inspection/1.2` for `json/inspection.json` (the key was added; it is absent when the inspection found no AI use). A package without AI use has no AI file. The release gate refuses a package whose `json/inspection.json` has the key and whose AI files are missing, extra or disagree with it.
 
 Tasks became the top level of the package. The ticket file has one ticket for each Task where it had one for each fix, and its Fix id column is now two columns, Task id and Fix ids. The workbook has a Tasks sheet before the Fix plan, the PDF's "The other fixes" section is the Tasks section and a Key terms page follows the executive summary. `json/inspection.json` has a `tasks` list and its `counts` object a `tasks` entry. The manifest states the new schema versions: `inspection/1.1` for `json/inspection.json` (the list and the counts were added) and `tickets/2.0` for `csv/tickets.csv` (its columns changed). The other files stay at 1.0. Packages exported before this change no longer pass `camerata release-gate`, because the gate holds every one of these to the others.
 
@@ -332,6 +338,8 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Departures | Where your code departs from a convention it mostly follows. | The What to fix tabs |
 | Dependencies | Known vulnerabilities in the packages you depend on. | The What to fix tabs |
 | Rules checked | Every rule we ran and what it found. | The What we checked tabs |
+| AI inventory | Every place the code calls a model, one row each: the model id, the provider, the tools, the vector stores and the data inputs as the code states them, with the reason for each value not determined. It states facts and judges none. | The What we checked tabs and a section of the PDF, when the inspection found an AI library |
+| Call site | One place where the code calls a model: one row of the AI inventory. | The AI inventory sheet and its section of the PDF |
 | Patterns across services | How each service follows each rule, patterns and differences alike: violated in some places, clean, not applicable or not reviewed. It is an observation, so it carries no severity. | The What we checked tabs, for projects of several repos |
 | Pattern | How one service follows one rule: violated in some places, clean, not applicable or not reviewed. A difference between services is a pattern too. | Patterns across services |
 | Not checked | What we could not or did not check: rules that could not finish, rules that did not run, files we did not read. | The What we checked tabs |

@@ -1855,6 +1855,7 @@ fn assemble(
             engine_check: engine.cards.len(),
             engine_check_off: p.sample_size == 0,
             flat_rows: unresolved,
+            ai: false,
         },
         export_gate: gate.clone(),
         stale: StaleSummary {

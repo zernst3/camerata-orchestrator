@@ -413,6 +413,17 @@ pub(crate) fn assemble_package(
         }
     }
 
+    // The AI files (#463), named before the manifest's paragraph, only when the run carries them.
+    if let Some(ai) = &report_json.ai_inventory {
+        let anchor = format!("\n{MANIFEST_JSON}\n");
+        let at = readme.find(&anchor).ok_or_else(|| {
+            anyhow::anyhow!(
+                "the README has no paragraph for {MANIFEST_JSON} to put the AI files before"
+            )
+        })?;
+        readme.insert_str(at + 1, &crate::ai_inventory::readme_paragraph(ai));
+    }
+
     let tool_claim_problems = tool_claim::problems(report, &report_json);
     // Outside review item 2: read before the findings export moves into the package.
     let critical_or_unsure_without_decision = needs_decision::critical_or_unsure_without_decision(
@@ -1207,6 +1218,12 @@ mod evidence_tests;
 #[cfg(test)]
 pub(crate) mod needs_decision_tests;
 
+#[cfg(test)]
+mod ai_inventory_pdf_tests;
+#[cfg(test)]
+mod ai_inventory_sheet_tests;
+#[cfg(test)]
+mod ai_inventory_tests;
 #[cfg(test)]
 mod tool_claim_tests;
 

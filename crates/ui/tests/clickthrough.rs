@@ -97,6 +97,11 @@ mod coverage_note_repos;
 #[path = "clickthrough/anchor.rs"]
 mod anchor;
 
+/// #759: the AI lane (its tab and key, the Call sites view, the detail and its controls); no tab
+/// on a run with no AI use.
+#[path = "clickthrough/ai_lane.rs"]
+mod ai_lane;
+
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
