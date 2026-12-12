@@ -11270,12 +11270,14 @@ tree's version 2 digest now, then read under the content rule: it matches only w
 untracked file now, and with one it is refused ("repository R has untracked files (not yet added to
 git), and run <id> was made by an earlier version of Camerata that recorded untracked files by name
 only, so whether one was edited since cannot be told; start a new run"), never called a change.
-For the same reason a version 2 digest that matches while a submodule is not what the index records
-is refused ("repository R has a submodule that differs from the commit the index records, and run
-<id> was made by an earlier version of Camerata that did not record the files in a submodule, so
-whether one was edited since cannot be told; start a new run"): version 2 holds git's view of a
-submodule only, a commit and whether it is dirty, or nothing under an `ignore` setting. A version 1
-digest of a clean tree matches only when every submodule is what the index records too.
+A version 1 or version 2 digest is refused whenever the index holds a submodule, changed or not
+(EM ruling on #987 review round 4, as `client_source/rescan.rs` does): neither recorded the files
+in a submodule, only git's view of one (a commit and whether it is dirty, or nothing at all under an
+`ignore` setting), so a resume cannot prove nothing in it changed. The refusal says a new inspection
+is needed: "repository R has a submodule, and run <id> was made by an earlier version of Camerata
+that did not record the files in a submodule, so whether one changed since cannot be told. A new
+inspection is needed: start a new run". Tested in `tree_submodule_tests.rs` for both versions, with
+and without an `ignore` setting.
 Version 2 never shipped in a client release, so client runs meet only versions 1 and 3. A run
 holding a version 1 or version 2 digest was saved before #897 and recorded no folder, so it reaches
 these comparisons only through the folder rule for such runs (refusal 3a below: its saved path has

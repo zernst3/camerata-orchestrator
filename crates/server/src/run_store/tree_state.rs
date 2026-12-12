@@ -35,6 +35,10 @@
 //!   in plain words (the run was saved with changes, by an earlier version of Camerata, in a form
 //!   this one cannot compare; start a new run).
 //!
+//! Neither version 1 nor version 2 recorded the files in a submodule, so a run holding either is
+//! refused whenever the index holds a submodule, changed or not: a new inspection is needed (the
+//! ruling on review round 4 of #987).
+//!
 //! A folder in no repository has no commit, is not clean and has the one digest of "no
 //! repository", as before. A repository that IS there but cannot be read (an untracked file that
 //! cannot be read among it) is never vouched for: [`TreeState::unread`] carries why, and the check
@@ -76,10 +80,9 @@ pub struct TreeState {
     /// Whether the status names an untracked path: a version 2 digest cannot vouch for its
     /// content.
     pub(crate) untracked: bool,
-    /// A submodule in the index is not what the index records (another commit, a change inside
-    /// it or something else at its path), whether or not git's status shows it: an `ignore`
-    /// setting can hide it (review round 3 of #987).
-    pub(crate) submodule_changed: bool,
+    /// Whether the index holds a submodule. A version 1 or version 2 digest never recorded the files
+    /// in one, so it cannot vouch for them (the ruling on review round 4 of #987).
+    pub(crate) submodules: bool,
     /// The folder the repo's path leads to, every link followed (#897). `None` when the path
     /// leads nowhere.
     pub resolved: Option<String>,
@@ -104,9 +107,9 @@ pub(crate) enum Compared {
     /// A version 2 digest that matches the tree now by path, while the tree has an untracked
     /// path: version 2 holds no content, so whether that file was edited cannot be told.
     EarlierFormUntracked,
-    /// A version 2 digest that matches the tree now, while a submodule is not what the index
-    /// records: version 2 holds git's view only (a commit and whether it is dirty, or nothing at
-    /// all under an `ignore` setting), so whether a file in it was edited cannot be told.
+    /// A version 1 or version 2 digest while the index holds a submodule: neither recorded the
+    /// files in a submodule (git's view: a commit and whether it is dirty, or nothing at all under
+    /// an `ignore` setting), so whether one changed cannot be told, even with the tree unchanged.
     EarlierFormSubmodule,
 }
 
@@ -132,13 +135,16 @@ pub(crate) fn compare(saved: &str, now: &TreeState) -> Compared {
             Compared::Differs
         };
     }
+    // Version 1 and version 2 never recorded the files in a submodule: refused while the index
+    // holds one, changed or not (the ruling on review round 4 of #987, as the re-scan does).
+    if now.submodules {
+        return Compared::EarlierFormSubmodule;
+    }
     if saved.starts_with(DIGEST_V2) {
         return if saved != now.digest_v2 {
             Compared::Differs
         } else if now.untracked {
             Compared::EarlierFormUntracked
-        } else if now.submodule_changed {
-            Compared::EarlierFormSubmodule
         } else {
             Compared::Same
         };
@@ -170,7 +176,7 @@ pub fn tree_state(dir: &Path) -> TreeState {
                 digest: no_repository_digest(DIGEST_V3),
                 digest_v2: no_repository_digest(DIGEST_V2),
                 untracked: false,
-                submodule_changed: false,
+                submodules: false,
                 resolved,
                 changed: Vec::new(),
                 unread: None,
@@ -190,7 +196,7 @@ fn unread(why: String, resolved: Option<String>) -> TreeState {
         digest: format!("{DIGEST_V3}unread"),
         digest_v2: format!("{DIGEST_V2}unread"),
         untracked: false,
-        submodule_changed: false,
+        submodules: false,
         resolved,
         changed: Vec::new(),
         unread: Some(why),
@@ -366,7 +372,9 @@ fn read(repo: &gix::Repository) -> Result<TreeState, String> {
         .index_or_empty()
         .map_err(|e| format!("the index could not be read: {e}"))?;
     let mut submodule_changed = false;
+    let mut submodules = false;
     for entry in index.entries().iter().filter(|e| e.mode.is_submodule()) {
+        submodules = true;
         let path = entry.path(&index);
         let submodule = submodule_content(workdir, path, file_mode, &entry.id)?;
         v3.update(b"gitlink\0");
@@ -387,7 +395,7 @@ fn read(repo: &gix::Repository) -> Result<TreeState, String> {
         digest: format!("{DIGEST_V3}{}", hex(&v3.finalize())),
         digest_v2: format!("{DIGEST_V2}{}", hex(&v2.finalize())),
         untracked,
-        submodule_changed,
+        submodules,
         resolved: None,
         changed,
         unread: None,

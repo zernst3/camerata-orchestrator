@@ -156,106 +156,63 @@ fn a_plain_folder_at_a_submodule_path_counts_by_its_files() {
     });
 }
 
-/// A run saved with a version 2 digest (git's view: a submodule's commit and whether it is dirty,
-/// or nothing under an `ignore` setting) cannot vouch for the files in a submodule. When a
-/// submodule is not what the index records now, such a run is refused in plain words; with every
-/// submodule as the index records it, it resumes.
+/// The ruling on review round 4 of #987: a run saved with a version 1 or version 2 digest never
+/// recorded the files in a submodule (git's view: a commit and whether it is dirty, or nothing at
+/// all under an `ignore` setting), so a resume cannot prove nothing in one changed. Such a run is
+/// refused, saying a new inspection is needed, whenever the index holds a submodule, even with
+/// the tree unchanged, with or without an `ignore` setting. A version 3 run of the same tree
+/// resumes.
 #[test]
 #[serial_test::serial(process_env)]
-fn a_version_2_run_is_refused_while_a_submodule_differs_from_the_index() {
-    if skipped_without_git("a_version_2_run_is_refused_while_a_submodule_differs_from_the_index") {
+fn an_earlier_version_run_is_refused_when_the_index_holds_a_submodule() {
+    if skipped_without_git("an_earlier_version_run_is_refused_when_the_index_holds_a_submodule") {
         return;
     }
     let (_home, _guards) = crate::test_git::isolated_git_config();
     let (_state, _state_guard) = state_dir();
-    let tmp = tempfile::TempDir::new().unwrap();
-    let dir = with_submodule(&tmp.path().canonicalize().unwrap(), |dir| {
-        run(
-            dir,
-            &["config", "-f", ".gitmodules", "submodule.sub.ignore", "all"],
-        );
-    });
-    let store = RunStore::create(new_run(&dir)).unwrap();
-    let id = store.run_id();
-    drop(store);
-    as_the_base_wrote_it(&id, &tree_state(&dir).digest_v2);
-    let sources = vec![("acme/api".to_string(), dir.clone())];
-    let resume = || {
-        super::open_for_resume(
+    for setting in [None, Some("all")] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = with_submodule(&tmp.path().canonicalize().unwrap(), |dir| {
+            if let Some(setting) = setting {
+                run(
+                    dir,
+                    &[
+                        "config",
+                        "-f",
+                        ".gitmodules",
+                        "submodule.sub.ignore",
+                        setting,
+                    ],
+                );
+            }
+        });
+        let store = RunStore::create(new_run(&dir)).unwrap();
+        let id = store.run_id();
+        drop(store);
+        let sources = vec![("acme/api".to_string(), dir.clone())];
+        let (reopened, _) = super::open_for_resume(
             &id,
             &sources,
             &super::tree_state_tests::key(),
             &super::tree_state_tests::models(),
             &super::tree_moves_tests::pin(),
         )
-    };
-    let (reopened, _) = resume().unwrap_or_else(|e| panic!("the unchanged tree was refused: {e}"));
-    drop(reopened);
+        .unwrap_or_else(|e| panic!("ignore {setting:?}: a version 3 run was refused: {e}"));
+        drop(reopened);
 
-    write(&dir.join("sub"), "lib.rs", "pub fn acme() { edited() }\n");
-    let message = refusal(&id, &dir, "a version 2 run over an edited submodule");
-    assert!(
-        message.contains("submodule") && message.contains("earlier version"),
-        "{message}"
-    );
-}
-
-/// A run saved with a version 1 digest of a clean tree, git's own output, which an `ignore = all`
-/// setting keeps clean whatever changes inside the submodule. The tree matches it only when every
-/// submodule is what the index records too: an edit inside the submodule, tracked or untracked, is
-/// refused, naming it.
-#[test]
-#[serial_test::serial(process_env)]
-fn a_version_1_clean_run_is_refused_after_a_hidden_edit_inside_a_submodule() {
-    if skipped_without_git(
-        "a_version_1_clean_run_is_refused_after_a_hidden_edit_inside_a_submodule",
-    ) {
-        return;
+        let (_, _, clean_v1, _) = git_tree_state(&dir);
+        for (version, digest) in [
+            ("version 1", clean_v1),
+            ("version 2", tree_state(&dir).digest_v2),
+        ] {
+            as_the_base_wrote_it(&id, &digest);
+            let what = format!("ignore {setting:?}: a {version} run of the unchanged tree");
+            let message = refusal(&id, &dir, &what);
+            assert!(
+                message.contains("has a submodule")
+                    && message.contains("A new inspection is needed"),
+                "{what}: {message}"
+            );
+        }
     }
-    let (_home, _guards) = crate::test_git::isolated_git_config();
-    let (_state, _state_guard) = state_dir();
-    let tmp = tempfile::TempDir::new().unwrap();
-    let dir = with_submodule(&tmp.path().canonicalize().unwrap(), |dir| {
-        run(
-            dir,
-            &["config", "-f", ".gitmodules", "submodule.sub.ignore", "all"],
-        );
-    });
-    let store = RunStore::create(new_run(&dir)).unwrap();
-    let id = store.run_id();
-    drop(store);
-    let (_, _, clean_v1, _) = git_tree_state(&dir);
-    as_the_base_wrote_it(&id, &clean_v1);
-    let sources = vec![("acme/api".to_string(), dir.clone())];
-    let (reopened, _) = super::open_for_resume(
-        &id,
-        &sources,
-        &super::tree_state_tests::key(),
-        &super::tree_state_tests::models(),
-        &super::tree_moves_tests::pin(),
-    )
-    .unwrap_or_else(|e| panic!("the unchanged tree was refused: {e}"));
-    drop(reopened);
-
-    write(&dir.join("sub"), "lib.rs", "pub fn acme() { edited() }\n");
-    let message = refusal(
-        &id,
-        &dir,
-        "a version 1 run over a tracked edit in the submodule",
-    );
-    assert!(
-        message.contains("changes that were not there") && message.contains("sub"),
-        "{message}"
-    );
-    run(&dir.join("sub"), &["checkout", "-q", "--", "lib.rs"]);
-    write(&dir.join("sub"), "notes.rs", "fn notes() {}\n");
-    let message = refusal(
-        &id,
-        &dir,
-        "a version 1 run over an untracked file in the submodule",
-    );
-    assert!(
-        message.contains("changes that were not there") && message.contains("sub"),
-        "{message}"
-    );
 }

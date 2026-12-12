@@ -2829,10 +2829,9 @@ pub fn check_repo_trees(
         }
         if compared.contains(&tree_state::Compared::EarlierFormSubmodule) {
             return refuse(format!(
-                "repository {} has a submodule that differs from the commit the index records, \
-                 and run {} was made by an earlier version of Camerata that did not record the \
-                 files in a submodule, so whether one was edited since cannot be told; start a \
-                 new run",
+                "repository {} has a submodule, and run {} was made by an earlier version of \
+                 Camerata that did not record the files in a submodule, so whether one changed \
+                 since cannot be told. A new inspection is needed: start a new run",
                 saved.name, record.run_id
             ));
         }

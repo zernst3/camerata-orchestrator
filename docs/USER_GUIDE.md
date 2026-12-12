@@ -903,7 +903,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    on a clean tree still resumes, and one saved while the tree had uncommitted changes is refused
    with a message saying so (start it again instead). A run saved by a development build that
    recorded untracked files by name only resumes when the tree has no untracked file; with one it
-   is refused, because whether it was edited cannot be told. The same rules apply to a rerun
+   is refused, because whether it was edited cannot be told. An earlier version never recorded
+   the files in a submodule, so a run it saved of a repository with a submodule is refused, even
+   when nothing changed: a new inspection is needed. The same rules apply to a rerun
    (`--rerun-deterministic`), a recheck (`--recheck-saved`) and the app's **Run what remains**,
    including its preview.
 
