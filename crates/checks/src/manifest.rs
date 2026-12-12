@@ -289,7 +289,8 @@ pub fn load_manifest(repo_root: &Path) -> Result<Option<CheckManifest>, Manifest
             });
         }
     };
-    toml::from_str::<CheckManifest>(&text)
+    // Behind the depth check (#990): a manifest nested too deep to parse safely is a parse error.
+    camerata_ai_detect::toml_guard::from_str::<CheckManifest>(&text)
         .map(Some)
         .map_err(|e| ManifestParseError {
             path,
