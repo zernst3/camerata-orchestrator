@@ -1581,12 +1581,27 @@ inspection spend limit stay; every other row travels, the Loop guard included.
   overwrite. An older file that still carries any effort setting (#993) sets `effort_left_out`,
   and the summary ends with "Effort settings were not brought in: this machine's effort settings
   apply." (`EFFORT_NOT_IMPORTED`); the effort settings themselves are never read. The Projects
-  page toast is `projects_home::imported_toast`, built from `ImportedLimits::summary()`. Tests
+  page toast is `projects_home::imported_toast`, built from `ImportedLimits::summary()`. Its life is
+  `projects_home::imported_toast_life` (#1010): an overwrite whose `brought_in` is not empty is
+  pushed with `ToastLife::UntilDismissed`, so the changed-limits list stays until the operator
+  presses its dismiss control; every other import toast is `ToastLife::Timed`. Tests
   for #993: the routes (`project_limits_travel_tests.rs`), the real Import button against a stub
   answer (`project_home_tests.rs`, `an_import_of_a_file_with_effort_says_this_machines_effort_
   applies`) and the whole app (`clickthrough/project_import_limits.rs`: the export carries no
   effort field, and an older file with `tier_effort` overwrites the project, shows the line and
   leaves Settings' effort as it was).
+
+**Toast life (#1010).** `crate::toast::Toast` carries a `ToastLife`. `push_toast` pushes a
+`Timed` toast, which closes on the shared timer (`CAMERATA_UI_TOAST_SECS`, default 10 seconds) or
+on dismiss, as every toast did before. `push_toast_with(list, kind, message,
+ToastLife::UntilDismissed)` pushes one that waits for a dismiss: `ToastCard` starts no timer for
+it, and only its dismiss control closes it. That control is a `<button type="button">` with `aria-label="Dismiss"`, so it is
+in the tab order and Enter or Space presses it. When more than six toasts are up, the oldest
+`Timed` toast is dropped first; an `UntilDismissed` one goes only when every toast up waits for a
+dismiss. Use it for a toast that carries a list a person must read, not for a status line.
+The host (`ToastHost`, always mounted) is a polite live region, `aria-live="polite"` with
+`aria-relevant="additions"`, so a screen reader announces each new card once; it is not
+`role="status"`, whose implicit `aria-atomic` would re-read the whole stack on every change.
 
 **Read at run start, never mid-run.** A run calls `Project::limits()` once, when it starts, and
 keeps the value. A setting saved while a run is going applies from the next run start.

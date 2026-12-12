@@ -362,7 +362,8 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
   machine** instead (§5a).
 - **Import** a project config; it **upserts** into the operator's local projects. If the operator already has a
   project with the same name, Camerata **warns before overwriting**. The operator's own workspace settings are
-  never touched. The toast lists the Run limits the import brought in. After import the repos have
+  never touched. The toast lists the Run limits the import brought in; after an overwrite that changed
+  limits it stays until the operator dismisses it (§17, Limits). After import the repos have
   no local paths yet; resolve them in the Rules view (§5).
 
 **Project config vs. project data:** the exported JSON contains only the project's transferable
@@ -5204,9 +5205,13 @@ An import that overwrites a project replaces every travelling row, so a row the 
 carry goes back to its default, even a cap you had tightened on this machine. The toast then names
 every limit whose value changed, with the value it had before, after the number of rows changed,
 for example "Imported. Limits changed (2): Agents at once 3 runs (was 1), Usage line 90 percent
-(was 50). Resolve the repo paths in the Rules view." With nothing changed it says "No limits changed." Check the list before you start
-a run: a limit you tightened on purpose and that now shows its default is one to set again in
-Settings.
+(was 50). Resolve the repo paths in the Rules view." This toast stays on screen until you close it
+with its **Dismiss** button (the **×** at its right; Tab to it and press Enter or Space from the
+keyboard), so a long list does not close before you have read it. A screen reader announces each
+new toast, this one included, once it has finished what it is saying. Every other toast still
+closes on its own after ten seconds. With nothing changed it says "No limits changed." and closes on its own
+like any other toast. Check the list before you start a run: a limit you tightened on purpose and
+that now shows its default is one to set again in Settings.
 
 An export made before this rule may still carry a budget; the toast then adds "Not imported, each
 machine sets its own: Per-unit budget." (naming each one).
