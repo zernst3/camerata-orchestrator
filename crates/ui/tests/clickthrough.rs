@@ -98,6 +98,9 @@ mod framework_items;
 /// #488: framework references on each finding, read from the package the Export button saves.
 #[path = "clickthrough/framework_refs.rs"]
 mod framework_refs;
+/// #1007: the Queue table's undo bar says a decision replaced an earlier one.
+#[path = "clickthrough/queue_replaced.rs"]
+mod queue_replaced;
 
 use support::{Seed, Stack};
 

@@ -378,6 +378,22 @@ fn rule_3_same_rule(g: &FixFacts, plan: &PlanFacts) -> Option<TaskKind> {
     })
 }
 
+/// The title of a Task of one Fix: the title of that Fix's own ticket in `csv/tickets.csv`, the
+/// rule and then the cause the group reviewer gave, or the sub-group's label when it gave none
+/// (#1024). Never the label alone: a group reviewer can label a sub-group that holds every place
+/// "All", which names nothing. The Tasks sheet, the Fix plan's Task column, the PDF and
+/// `json/inspection.json` read this title; the release gate holds each of them to the ticket's
+/// (`release_gate::tasks_check`), so this and the ticket cannot part without the release being
+/// held.
+pub(crate) fn one_fix_title(g: &FixFacts) -> String {
+    let tail = if g.cause.is_empty() {
+        &g.label
+    } else {
+        &g.cause
+    };
+    format!("{}: {tail}", g.rule_title)
+}
+
 /// The rules in the order they are tried. A Fix none of them takes is its own Task (rule 4).
 const RULES: [fn(&FixFacts, &PlanFacts) -> Option<TaskKind>; 3] = [
     rule_1_dependency_upgrades,
@@ -448,7 +464,7 @@ pub(crate) fn tasks_of(plan: &[&FixFacts]) -> Vec<TaskFacts> {
                         .map_or("", |l| l.command),
                 ),
             ),
-            TaskKind::OneFix { .. } => (name, g.fix.clone()),
+            TaskKind::OneFix { .. } => (one_fix_title(g), g.fix.clone()),
         };
         made.insert(kind.clone(), out.len());
         out.push(TaskFacts {
@@ -792,6 +808,28 @@ mod tests {
             Some(TaskKind::Lint { .. })
         ));
         assert!(RULES[2](plan[1], &facts).is_none());
+    }
+
+    /// #1024: a Task of one Fix is named as that Fix's ticket names it, the rule and then the
+    /// cause the group reviewer gave, never by the sub-group's label alone. The stand-in group
+    /// reviewer, and a live one, can label a sub-group "All", which tells a client nothing.
+    #[test]
+    fn a_task_of_one_fix_is_titled_as_its_ticket_never_by_the_label_alone() {
+        let mut named_all = fix("zzz", "acme/api", "SYN-Z-1", "", "Medium");
+        named_all.label = "All".to_string();
+        named_all.cause = "one shared cause".to_string();
+        let mut no_cause = fix("yyy", "acme/api", "SYN-Y-1", "", "Low");
+        no_cause.label = "All".to_string();
+        let tasks = drawn(&[named_all, no_cause]);
+        assert!(tasks
+            .iter()
+            .all(|t| matches!(t.kind, TaskKind::OneFix { .. })));
+        assert_eq!(tasks[0].title, "Title of SYN-Z-1: one shared cause");
+        // With no cause the ticket falls back to the label, after the rule.
+        assert_eq!(tasks[1].title, "Title of SYN-Y-1: All");
+        for task in &tasks {
+            assert_ne!(task.title, "All");
+        }
     }
 
     #[test]
