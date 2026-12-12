@@ -32,17 +32,17 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
             let d = self.names.decl(decl);
             if d.exported {
                 found.not_whole(format!(
-                    "the model object is exported as `{}` (line {}), and tools given to it in \
+                    "the model object is exported as {} (line {}), and tools given to it in \
                      other files are not followed",
-                    d.name,
+                    shown(&d.name),
                     line(d.at)
                 ));
             } else if S::LANG == SdkLang::Python && S::function_around(d.at).is_none() {
                 if let Some(other) = elsewhere::importer(self.files, self.path, &d.name) {
                     found.not_whole(format!(
-                        "the model object `{}` is imported by {other}, and tools given to it \
+                        "the model object {} is imported by {other}, and tools given to it \
                          there are not followed",
-                        d.name
+                        shown(&d.name)
                     ));
                 }
             }
@@ -61,8 +61,9 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
                 self.slot(call, *position, keys, found);
             } else if !NEUTRAL_METHODS.contains(&path.as_str()) {
                 found.not_whole(format!(
-                    "the model object's `{path}` is called (line {}), a method the inventory \
-                     does not read, so tools given to it are not determined",
+                    "the model object's {} is called (line {}), a method the inventory does \
+                     not read, so tools given to it are not determined",
+                    shown(&path),
                     line(call)
                 ));
             }
@@ -98,8 +99,12 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
                 if NEUTRAL_SINKS.contains(&name) {
                     return;
                 }
+                let to = S::callee(call)
+                    .and_then(|c| callee_name(text(c, self.source)))
+                    .map(|n| format!("`{n}`"))
+                    .unwrap_or_else(|| "a call".to_string());
                 found.not_whole(format!(
-                    "the model object is passed to `{name}` (line {}), which is not followed, so \
+                    "the model object is passed to {to} (line {}), which is not followed, so \
                      tools given to it there are not determined",
                     line(call)
                 ));

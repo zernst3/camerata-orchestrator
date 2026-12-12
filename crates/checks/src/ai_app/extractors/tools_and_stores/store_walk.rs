@@ -16,7 +16,7 @@ use std::collections::{BTreeSet, HashMap};
 use tree_sitter::Node;
 
 use super::elsewhere;
-use super::names::{Bound, Names, Resolved};
+use super::names::{shown, shown_module, Bound, Names, Resolved};
 use super::store_table::{self, Access, ClientCall, NameArg, StoreCall, StoreLib};
 use super::stores::{Event, Key, Place, ReadAt, What};
 use super::syntax::{line, position, text, Arg, Member, Syntax};
@@ -244,7 +244,8 @@ impl<'a, 't, S: Syntax> Walk<'a, 't, S> {
             }
             ClientCall::Neutral => {}
             ClientCall::Unlisted => seen.unfollowed.push(format!(
-                "it calls `{path}` at line {}, a method the inventory does not read",
+                "it calls {} at line {}, a method the inventory does not read",
+                shown(&path),
                 line(call)
             )),
         }
@@ -365,8 +366,8 @@ impl<'a, 't, S: Syntax> Walk<'a, 't, S> {
                 target,
                 call,
                 What::Unfollowed(format!(
-                    "the code calls `{path}` on it at line {}, a method the inventory does not \
-                     read",
+                    "the code calls {} on it at line {}, a method the inventory does not read",
+                    shown(&path),
                     line(call)
                 )),
             ),
@@ -432,16 +433,16 @@ impl<'a, 't, S: Syntax> Walk<'a, 't, S> {
         let d = self.names.decl(decl);
         if d.exported {
             return Some(format!(
-                "the {what} is exported as `{}`, and other files are not followed",
-                d.name
+                "the {what} is exported as {}, and other files are not followed",
+                shown(&d.name)
             ));
         }
         let top_level = S::function_around(d.at).is_none();
         if top_level && S::LANG == SdkLang::Python {
             if let Some(other) = elsewhere::importer(self.files, self.path, &d.name) {
                 return Some(format!(
-                    "the {what} `{}` is imported by {other}, which is not followed",
-                    d.name
+                    "the {what} {} is imported by {other}, which is not followed",
+                    shown(&d.name)
                 ));
             }
         }
@@ -516,9 +517,9 @@ impl<'a, 't, S: Syntax> Walk<'a, 't, S> {
                 }
             }
             return Some(KeyRead::Unsettled(Fact::not_determined(because(format!(
-                "the options are held in `{}`, which the code does not settle, so {what} is not \
+                "the options are held in {}, which the code does not settle, so {what} is not \
                  determined",
-                text(node, self.source)
+                shown(text(node, self.source))
             )))));
         }
         if !S::is_object(node) {
@@ -586,20 +587,26 @@ pub(super) fn value_name<S: Syntax>(
                     value_name::<S>(names, source, *value, what, hops + 1)
                 }
                 Bound::Param => Fact::not_determined(because(format!(
-                    "{what} is the parameter `{name}`, set by the caller"
+                    "{what} is the parameter {}, set by the caller",
+                    shown(name)
                 ))),
                 Bound::Import { module, .. } => Fact::not_determined(because(format!(
-                    "{what} is `{name}`, imported from {module}, and imports are not followed"
+                    "{what} is {}, imported from {}, and imports are not followed",
+                    shown(name),
+                    shown_module(module)
                 ))),
                 _ => Fact::not_determined(because(format!(
-                    "{what} is `{name}`, which the code does not settle"
+                    "{what} is {}, which the code does not settle",
+                    shown(name)
                 ))),
             },
             Resolved::Several => Fact::not_determined(because(format!(
-                "{what} is `{name}`, which is assigned more than once"
+                "{what} is {}, which is assigned more than once",
+                shown(name)
             ))),
             Resolved::Free => Fact::not_determined(because(format!(
-                "{what} is `{name}`, which is not defined in this file"
+                "{what} is {}, which is not defined in this file",
+                shown(name)
             ))),
         };
     }

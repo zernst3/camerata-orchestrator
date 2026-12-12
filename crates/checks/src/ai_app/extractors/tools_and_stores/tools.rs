@@ -20,7 +20,7 @@ use std::collections::{BTreeSet, HashMap};
 use tree_sitter::Node;
 
 use super::elsewhere;
-use super::names::{Bound, Names, Resolved};
+use super::names::{callee_name, shown, shown_module, Bound, Names, Resolved};
 use super::store_walk::{because, value_name};
 use super::syntax::{line, text, Arg, Member, Syntax};
 use super::tool_shapes::{
@@ -126,9 +126,9 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
                     match self.object_of(value, 0) {
                         Ok(Some(object)) => self.options(object, found, 0),
                         Ok(None) => {}
-                        Err(name) if index == 0 => found.not_whole(format!(
-                            "the request is held in `{name}`, which the code does not settle \
-                             (line {}), so its tools are not determined",
+                        Err(held) if index == 0 => found.not_whole(format!(
+                            "the request is {held}, which the code does not settle (line {}), so \
+                             its tools are not determined",
                             line(value)
                         )),
                         Err(_) => {}
@@ -217,8 +217,9 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
     }
 
     /// The object literal (or dictionary) a value is, or a same-file name holds. `Ok(None)` for
-    /// a value that is plainly not an object (a string, a number, a function); `Err(name)` for a
-    /// value the code does not settle.
+    /// a value that is plainly not an object (a string, a number, a function); `Err(held)` for a
+    /// value the code does not settle, where `held` says what holds it without quoting code
+    /// ([`held_in`]).
     fn object_of(&self, value: Node<'t>, hops: usize) -> Result<Option<Node<'t>>, String> {
         let value = S::inner(value);
         if S::is_object(value) {
@@ -235,10 +236,10 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
                     }
                 }
             }
-            return Err(name.to_string());
+            return Err(held_in::<S>(value, self.source));
         }
         if S::is_call(value) || value.kind() == "member_expression" || value.kind() == "attribute" {
-            return Err(text(value, self.source).chars().take(40).collect());
+            return Err(held_in::<S>(value, self.source));
         }
         Ok(None)
     }
@@ -268,15 +269,18 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
                 Resolved::One(decl) => match &self.names.decl(decl).bound {
                     Bound::Value(v) if !self.grown(decl) => self.list(*v, kind, found, hops + 1),
                     Bound::Import { module, .. } => found.not_whole(format!(
-                        "the tools `{name}` are imported from {module} (line {}), and imports \
-                         are not followed",
+                        "the tools {} are imported from {} (line {}), and imports are not \
+                         followed",
+                        shown(name),
+                        shown_module(module),
                         line(value)
                     )),
                     _ => found.runtime(value),
                 },
                 Resolved::Several => found.runtime(value),
                 Resolved::Free => found.not_whole(format!(
-                    "the tools `{name}` are not defined in this file (line {})",
+                    "the tools {} are not defined in this file (line {})",
+                    shown(name),
                     line(value)
                 )),
             }
@@ -403,6 +407,34 @@ pub(super) fn method_call<'t, S: Syntax>(
         current = member;
     }
     None
+}
+
+/// What holds a value the code does not settle, as a reason may say it: the name that holds
+/// it, the result of a named call, or the field it is read from. Never the code's own text: a
+/// call or a field read can carry a key or an address (#460 review, round 1).
+pub(super) fn held_in<S: Syntax>(value: Node<'_>, source: &str) -> String {
+    if S::is_identifier(value) {
+        return format!("held in {}", shown(text(value, source)));
+    }
+    if S::is_call(value) {
+        return match S::callee(value).and_then(|c| callee_name(text(c, source))) {
+            Some(name) => format!("the result of `{name}(...)`"),
+            None => "the result of a call".to_string(),
+        };
+    }
+    if matches!(value.kind(), "member_expression" | "attribute") {
+        if let Some(field) = value
+            .child_by_field_name("property")
+            .or_else(|| value.child_by_field_name("attribute"))
+        {
+            let field = text(field, source);
+            if callee_name(field) == Some(field) {
+                return format!("read from the field `{field}`");
+            }
+        }
+        return "read from a field".to_string();
+    }
+    "a value the code computes".to_string()
 }
 
 /// The name `@tool("...")` gives a Python function, when it gives one.

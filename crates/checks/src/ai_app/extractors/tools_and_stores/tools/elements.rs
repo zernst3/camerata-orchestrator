@@ -39,12 +39,15 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
                             self.push_named(&tool_name, def_line, ToolKind::Function, found);
                         }
                         Bound::Function(_) | Bound::Class(_) => found.not_whole(format!(
-                            "a tool passed as `{name}` states no tool name (line {})",
+                            "a tool passed as {} states no tool name (line {})",
+                            shown(name),
                             line(e)
                         )),
                         Bound::Import { module, .. } => found.not_whole(format!(
-                            "the tool `{name}` is imported from {module} (line {}), and imports \
-                             are not followed",
+                            "the tool {} is imported from {} (line {}), and imports are not \
+                             followed",
+                            shown(name),
+                            shown_module(module),
                             line(e)
                         )),
                         Bound::Param | Bound::Other => found.runtime(e),
@@ -52,7 +55,8 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
                 }
                 Resolved::Several => found.runtime(e),
                 Resolved::Free => found.not_whole(format!(
-                    "the tool `{name}` is not defined in this file (line {})",
+                    "the tool {} is not defined in this file (line {})",
+                    shown(name),
                     line(e)
                 )),
             }
@@ -71,9 +75,10 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
     /// with a `name` attribute, or `from_function(func=f)` names it by `f`.
     pub(super) fn made_by_call(&self, call: Node<'t>, kind: ListKind, at: u32, found: &mut Found) {
         let callee = S::callee(call);
-        let callee_name = callee
-            .map(|c| last_segment(text(c, self.source)))
-            .unwrap_or("");
+        let maker = callee
+            .and_then(|c| callee_name(text(c, self.source)))
+            .map(|n| format!("`{n}(...)`"))
+            .unwrap_or_else(|| "a call".to_string());
         let mut fields: Vec<(&'t str, Node<'t>)> = Vec::new();
         for arg in S::args(call, self.source) {
             match arg {
@@ -109,7 +114,7 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
             }
         }
         found.not_whole(format!(
-            "a tool made by `{callee_name}(...)` states no tool name (line {})",
+            "a tool made by {maker} states no tool name (line {})",
             line(call)
         ));
     }
@@ -325,8 +330,10 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
                         Bound::Value(v) => S::inner(*v),
                         Bound::Import { module, .. } => {
                             found.not_whole(format!(
-                                "the function declaration `{name}` is imported from {module} \
-                                 (line {}), and imports are not followed",
+                                "the function declaration {} is imported from {} (line {}), \
+                                 and imports are not followed",
+                                shown(name),
+                                shown_module(module),
                                 line(e)
                             ));
                             continue;
@@ -342,8 +349,8 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
                     }
                     Resolved::Free => {
                         found.not_whole(format!(
-                            "the function declaration `{name}` is not defined in this file \
-                             (line {})",
+                            "the function declaration {} is not defined in this file (line {})",
+                            shown(name),
                             line(e)
                         ));
                         continue;

@@ -96,3 +96,107 @@ export const ask = () => client.chat.completions.create({ model: "acme-chat-4", 
     no_tools(site);
     assert!(site.vector_stores.is_complete());
 }
+
+// ── A store file the scan could not read (#460 review, round 1, must-fix 2) ──────────────────
+
+/// A list nested past the walkers' depth limit, so the file cannot be parsed.
+fn too_deep() -> String {
+    let depth = crate::extract::nesting::MAX_TREE_NESTING + 600;
+    format!("{}1{}", "[".repeat(depth), "]".repeat(depth))
+}
+
+/// The one call's retrieval list is not complete and names the unread file.
+#[track_caller]
+fn retrieval_not_complete(files: &[(&str, &str)], call_file: &str, unread_file: &str) {
+    let inv = inventory(files);
+    let unread: Vec<&str> = inv.unread.iter().map(|u| u.file.as_str()).collect();
+    assert!(unread.contains(&unread_file), "unread: {unread:?}");
+    let site = inv
+        .map
+        .call_sites()
+        .iter()
+        .find(|s| s.location().file.as_str() == call_file)
+        .expect("the call site");
+    match &site.vector_stores.completeness {
+        Completeness::NotDetermined { reason } => assert!(
+            reason.as_str().contains(unread_file),
+            "the reason should name {unread_file}: {:?}",
+            reason.as_str()
+        ),
+        Completeness::Complete => panic!(
+            "a store file was unread, yet the call's retrieval list is complete: {:?}",
+            site.vector_stores
+        ),
+    }
+}
+
+/// The one call's retrieval list is complete and empty.
+#[track_caller]
+fn retrieval_complete_and_empty(files: &[(&str, &str)]) {
+    let inv = inventory(files);
+    let site = &inv.map.call_sites()[0];
+    assert!(site.vector_stores.is_complete(), "{:?}", site.vector_stores);
+    assert!(site.vector_stores.items.is_empty());
+}
+
+const CHAT_PY: &str = r#"from openai import OpenAI
+
+client = OpenAI()
+
+def chat(question):
+    return client.chat.completions.create(model="acme-chat-4", messages=[])
+"#;
+
+const CHAT_TS: &str = r#"import OpenAI from "openai";
+const client = new OpenAI();
+export const chat = () => client.chat.completions.create({ model: "acme-chat-4", messages: [] });
+"#;
+
+#[test]
+fn an_unread_store_file_leaves_retrieval_not_complete_py() {
+    let store = format!("import chromadb\n\nx = {}\n", too_deep());
+    retrieval_not_complete(
+        &[("app/chat.py", CHAT_PY), ("app/store.py", &store)],
+        "app/chat.py",
+        "app/store.py",
+    );
+}
+
+#[test]
+fn an_unread_store_file_leaves_retrieval_not_complete_ts() {
+    let store = format!(
+        "import {{ ChromaClient }} from \"chromadb\";\nexport const x = {};\n",
+        too_deep()
+    );
+    retrieval_not_complete(
+        &[("src/chat.ts", CHAT_TS), ("src/store.ts", &store)],
+        "src/chat.ts",
+        "src/store.ts",
+    );
+}
+
+#[test]
+fn an_unread_store_file_leaves_retrieval_not_complete_js() {
+    let store = format!(
+        "import {{ Pinecone }} from \"@pinecone-database/pinecone\";\nexport const x = {};\n",
+        too_deep()
+    );
+    retrieval_not_complete(
+        &[("src/chat.ts", CHAT_TS), ("src/store.js", &store)],
+        "src/chat.ts",
+        "src/store.js",
+    );
+}
+
+#[test]
+fn twin_a_readable_file_with_no_store_keeps_retrieval_complete_py() {
+    retrieval_complete_and_empty(&[("app/chat.py", CHAT_PY), ("app/store.py", "x = [[1]]\n")]);
+}
+
+#[test]
+fn twin_a_readable_file_with_no_store_keeps_retrieval_complete_ts() {
+    retrieval_complete_and_empty(&[
+        ("src/chat.ts", CHAT_TS),
+        ("src/store.ts", "export const x = [[1]];\n"),
+    ]);
+}

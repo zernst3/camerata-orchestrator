@@ -212,3 +212,47 @@ fn looks_like_secret(value: &str) -> bool {
     let has_letter = value.chars().any(|c| c.is_ascii_alphabetic());
     long && no_separator && has_digit && has_letter
 }
+
+/// A name from the code as a reason shows it: in backticks when it is a plain name (letters,
+/// digits, `_`, `$` and dots) that [`refusal`] passes, otherwise "a name the inventory does not
+/// copy". A reason names the place (file and line) and never quotes other code text, so a key or
+/// an address written in a call can never reach the map through a reason (#460 review, round 1).
+pub(super) fn shown(name: &str) -> String {
+    if plain_name(name) && refusal(name, "the name").is_none() {
+        format!("`{name}`")
+    } else {
+        "a name the inventory does not copy".to_string()
+    }
+}
+
+/// A module specifier as a reason shows it: the specifier when [`refusal`] passes it (a URL
+/// import, as Deno and esm.sh use, is refused), otherwise "another module".
+pub(super) fn shown_module(module: &str) -> String {
+    let ok = !module.is_empty()
+        && module
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_$.-/@".contains(c))
+        && refusal(module, "the module").is_none();
+    if ok {
+        module.to_string()
+    } else {
+        "another module".to_string()
+    }
+}
+
+/// The last segment of a callee's text, when that segment is a plain name a reason may show.
+/// `None` for a callee such as `make("...")()` or `table["x"]`, whose text is not a name.
+pub(super) fn callee_name(callee: &str) -> Option<&str> {
+    let trimmed = callee.trim();
+    let last = trimmed.rsplit('.').next().unwrap_or(trimmed).trim();
+    (plain_name(last) && !last.contains('.') && refusal(last, "the name").is_none()).then_some(last)
+}
+
+/// Letters, digits, `_`, `$` and dots only, not starting with a digit.
+fn plain_name(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with(|c: char| c.is_ascii_digit())
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '.')
+}

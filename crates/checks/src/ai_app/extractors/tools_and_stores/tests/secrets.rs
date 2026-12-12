@@ -121,3 +121,109 @@ col.query(query_texts=["x"])
     );
     assert_eq!(name(&store), Some("acme-faq"));
 }
+
+// ── Reasons never quote code (#460 review, round 1, must-fix 1) ─────────────────────────────
+
+/// The call site's tool list reason, which must exist.
+#[track_caller]
+fn tools_reason(site: &CallSite) -> String {
+    match &site.tools.completeness {
+        Completeness::NotDetermined { reason } => reason.as_str().to_string(),
+        Completeness::Complete => panic!("expected not determined, got {:?}", site.tools),
+    }
+}
+
+#[test]
+fn a_key_and_an_address_in_a_request_built_by_a_call_never_reach_a_reason_ts() {
+    let source = format!(
+        r#"import OpenAI from "openai";
+const client = new OpenAI();
+export const ask = () => client.chat.completions.create(withKey("{KEY}", "{URL}"));
+"#
+    );
+    never_in_output(&[("src/ask.ts", &source)]);
+    let site = one("src/ask.ts", &source);
+    tools_not_determined(&site, "`withKey(...)`");
+}
+
+#[test]
+fn a_key_in_a_request_read_from_a_field_never_reaches_a_reason_js() {
+    let source = format!(
+        r#"import OpenAI from "openai";
+const client = new OpenAI();
+export const ask = (settings) => client.chat.completions.create(settings["{KEY}"].request);
+"#
+    );
+    never_in_output(&[("src/ask.js", &source)]);
+    let site = one("src/ask.js", &source);
+    let reason = tools_reason(&site);
+    assert!(!reason.contains("settings["), "{reason}");
+}
+
+#[test]
+fn tools_imported_from_an_address_never_name_it_ts() {
+    let source = format!(
+        r#"import OpenAI from "openai";
+import {{ tools }} from "{URL}/tools.ts";
+const client = new OpenAI();
+export const ask = (messages) =>
+  client.chat.completions.create({{ model: "acme-chat-1", messages, tools }});
+"#
+    );
+    never_in_output(&[("src/ask.ts", &source)]);
+    let site = one("src/ask.ts", &source);
+    tools_not_determined(&site, "imported from another module");
+}
+
+#[test]
+fn a_store_name_imported_from_an_address_never_names_it_ts() {
+    let source = format!(
+        r#"import {{ ChromaClient }} from "chromadb";
+import {{ collectionName }} from "{URL}/config.ts";
+const client = new ChromaClient();
+export const get = () => client.getCollection({{ name: collectionName }}).then((c) => c.query({{}}));
+"#
+    );
+    never_in_output(&[("src/search.ts", &source)]);
+    let store = one_store("src/search.ts", &source);
+    not_determined(&store.name, "another module");
+}
+
+#[test]
+fn a_key_in_the_callee_a_model_object_is_passed_to_never_reaches_a_reason_py() {
+    let source = format!(
+        r#"from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(model="acme-chat-1")
+getattr(registry, "{KEY}")(llm)
+"#
+    );
+    never_in_output(&[("app/agent.py", &source)]);
+    let site = one("app/agent.py", &source);
+    tools_not_determined(&site, "is passed to a call");
+}
+
+#[test]
+fn twin_a_request_built_by_a_named_call_names_the_call_ts() {
+    let site = one(
+        "src/ask.ts",
+        r#"import OpenAI from "openai";
+const client = new OpenAI();
+export const ask = (q: string) => client.chat.completions.create(buildRequest(q));
+"#,
+    );
+    tools_not_determined(&site, "the result of `buildRequest(...)`");
+}
+
+#[test]
+fn twin_a_model_object_passed_to_a_named_function_names_it_py() {
+    let site = one(
+        "app/agent.py",
+        r#"from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(model="acme-chat-1")
+register(llm)
+"#,
+    );
+    tools_not_determined(&site, "is passed to `register`");
+}

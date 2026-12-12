@@ -102,7 +102,7 @@ pub fn scan_stores(repo: &RepoView<'_>) -> StoreScan {
 /// [`scan_stores`] returned for the same repository, whose entries the map was built with.
 pub fn fill(repo: &RepoView<'_>, map: &mut AiInventory, scan: &StoreScan) {
     let ids = store_ids(map, scan);
-    let any_store = !map.vector_stores().is_empty();
+    let reach = StoreReach::of(map, scan);
     let mut by_file: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (index, site) in map.call_sites().iter().enumerate() {
         by_file
@@ -121,11 +121,9 @@ pub fn fill(repo: &RepoView<'_>, map: &mut AiInventory, scan: &StoreScan) {
                 let sites: Vec<&CallSite> = indexes.iter().map(|i| &map.call_sites()[*i]).collect();
                 let results = match sites.first().map(|s| s.language) {
                     Some(Language::Python) => {
-                        fill_file::<Py>(repo, &path, source, &sites, scan, &ids, any_store)
+                        fill_file::<Py>(repo, &path, source, &sites, scan, &ids, &reach)
                     }
-                    Some(_) => {
-                        fill_file::<Ecma>(repo, &path, source, &sites, scan, &ids, any_store)
-                    }
+                    Some(_) => fill_file::<Ecma>(repo, &path, source, &sites, scan, &ids, &reach),
                     None => Vec::new(),
                 };
                 indexes
@@ -181,7 +179,7 @@ fn fill_file<S: Syntax>(
     sites: &[&CallSite],
     scan: &StoreScan,
     ids: &[Option<EntryId>],
-    any_store: bool,
+    reach: &StoreReach,
 ) -> Vec<(Traced<ToolRef>, Traced<EntryId>)> {
     let unreadable = |reason: Reason| {
         sites
@@ -226,7 +224,7 @@ fn fill_file<S: Syntax>(
                 );
             };
             let tools = reader.tools_at(node, &site.operation);
-            let stores = linked_stores::<S>(node, path, &site.operation, scan, ids, any_store);
+            let stores = linked_stores::<S>(node, path, &site.operation, scan, ids, reach);
             (tools, stores)
         })
         .collect()
@@ -239,14 +237,14 @@ fn linked_stores<S: Syntax>(
     operation: &crate::ai_app::inventory::Fact<Operation>,
     scan: &StoreScan,
     ids: &[Option<EntryId>],
-    any_store: bool,
+    reach: &StoreReach,
 ) -> Traced<EntryId> {
     if let Some(op) = operation.value() {
         if !matches!(op, Operation::Generation | Operation::AgentRun) {
             return Traced::complete(Vec::new());
         }
     }
-    if !any_store {
+    if !reach.any_store && reach.unread.is_none() {
         return Traced::complete(Vec::new());
     }
     let function = S::function_around(node);
@@ -256,13 +254,53 @@ fn linked_stores<S: Syntax>(
         .filter(|(read, _)| read.file == path && read.function == function)
         .filter_map(|(_, index)| ids.get(*index).cloned().flatten())
         .collect();
-    Traced::partial(
-        items,
-        because(
+    let mut reasons = Vec::new();
+    if let Some(unread) = &reach.unread {
+        reasons.push(unread.clone());
+    }
+    if reach.any_store {
+        reasons.push(
             "a store is linked when it is read in the same function as the call; a read in \
-             another function whose results reach the call is not followed",
-        ),
-    )
+             another function whose results reach the call is not followed"
+                .to_string(),
+        );
+    }
+    Traced::partial(items, because(reasons.join("; ")))
+}
+
+/// What the store scan saw of the repository, for every call's retrieval list: whether the map
+/// holds any store, and which files that may hold one could not be read. An unread file can
+/// hold a store any call reads, so its retrieval list is never complete then (#460 review,
+/// round 1, must-fix 2).
+struct StoreReach {
+    any_store: bool,
+    unread: Option<String>,
+}
+
+impl StoreReach {
+    fn of(map: &AiInventory, scan: &StoreScan) -> Self {
+        const SHOWN: usize = 3;
+        let unread = (!scan.unread.is_empty()).then(|| {
+            let mut files: Vec<&str> = scan.unread.iter().map(|u| u.file.as_str()).collect();
+            files.sort_unstable();
+            files.dedup();
+            let mut shown = files
+                .iter()
+                .take(SHOWN)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ");
+            if files.len() > SHOWN {
+                shown.push_str(&format!(" and {} more", files.len() - SHOWN));
+            }
+            let noun = if files.len() == 1 { "a file" } else { "files" };
+            format!("{noun} that may hold a vector store could not be read: {shown}")
+        });
+        StoreReach {
+            any_store: !map.vector_stores().is_empty(),
+            unread,
+        }
+    }
 }
 
 /// The call node of a call site: the call starting at its line and column. Several calls can
