@@ -98,6 +98,10 @@ mod anchor;
 #[path = "clickthrough/ai_lane.rs"]
 mod ai_lane;
 
+/// #1007: the Queue table's undo bar says a decision replaced an earlier one.
+#[path = "clickthrough/queue_replaced.rs"]
+mod queue_replaced;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

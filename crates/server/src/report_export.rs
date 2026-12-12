@@ -1930,6 +1930,7 @@ pub fn build_report_json_with_counts(
     failed_pass_notes.extend(tool_coverage_disclosures_for(
         &report.coverage_notes,
         &report_ledger,
+        report.repos.len(),
     ));
     let (narrative, is_override) = match &opts.executive_summary_override {
         Some(text) if !text.trim().is_empty() => (text.clone(), true),

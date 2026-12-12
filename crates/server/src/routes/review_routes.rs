@@ -21,8 +21,6 @@
 //! ([`crate::served_inspection`]). A `run_id` query that is not the inspection served answers 409
 //! `run_changed`, so a screen never mixes two runs.
 
-use std::collections::HashMap;
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -31,14 +29,13 @@ use axum::{Json, Router};
 use camerata_api_types::project::ReviewSettings;
 use camerata_api_types::review::{EscalationBudget, EscalationReason};
 use camerata_api_types::review_view::{
-    EngineCheckVerdictReq, EscalationBudgetOutcome, EscalationBudgetReq, MovedFromView,
-    ReviewViewError, SampleSizeReq, SampleSizeResp, ESCALATION_FLOOR_MAX, ESCALATION_RATE_MAX,
+    EngineCheckVerdictReq, EscalationBudgetOutcome, EscalationBudgetReq, ReviewViewError,
+    SampleSizeReq, SampleSizeResp, ESCALATION_FLOOR_MAX, ESCALATION_RATE_MAX,
     QUEUE_BELOW_PAGE_SIZE, SAMPLE_SIZE_MAX, SITES_PAGE_SIZE,
 };
 use serde::Deserialize;
 
 use crate::inspections::InspectionEntry;
-use crate::review_tree::KeyLink;
 use crate::review_view::{decode_cursor, ReviewComposer, ReviewInputs};
 use crate::served_inspection::{served, writable, InspectionQuery};
 use crate::AppState;
@@ -120,57 +117,6 @@ fn guard(state: &AppState, id: &str) -> Result<crate::project::Project, Response
         ));
     }
     Ok(project)
-}
-
-/// The sites that moved between each earlier run a decision or an edit was made on and `latest`:
-/// the key links the decision standings read, and where each moved site was.
-fn moved_sites(
-    state: &AppState,
-    id: &str,
-    latest: &InspectionEntry,
-) -> (Vec<KeyLink>, HashMap<String, MovedFromView>) {
-    let mut runs: Vec<String> = state
-        .decisions
-        .active(id)
-        .into_iter()
-        .map(|d| d.run_id)
-        .chain(state.edits.active(id).into_iter().map(|e| e.run_id))
-        .filter(|r| !r.is_empty() && *r != latest.id)
-        .collect();
-    runs.sort();
-    runs.dedup();
-    let mut links: Vec<KeyLink> = Vec::new();
-    let mut moved: HashMap<String, MovedFromView> = HashMap::new();
-    if runs.is_empty() {
-        return (links, moved);
-    }
-    let entries = state.inspections.list(id);
-    for run in runs {
-        let Some(prev) = entries.iter().find(|e| e.id == run) else {
-            continue;
-        };
-        let old_lines: HashMap<&str, usize> = prev
-            .report
-            .findings
-            .iter()
-            .map(|f| (f.site_key.as_str(), f.line))
-            .collect();
-        for link in
-            crate::review_tree::match_runs(&prev.report.findings, &latest.report.findings).moved
-        {
-            if links.iter().any(|l| l.old_key == link.old_key) {
-                continue;
-            }
-            moved
-                .entry(link.new_key.clone())
-                .or_insert_with(|| MovedFromView {
-                    key: link.old_key.clone(),
-                    line: old_lines.get(link.old_key.as_str()).copied(),
-                });
-            links.push(link);
-        }
-    }
-    (links, moved)
 }
 
 /// Load what the views are composed from and run `compose` on it, with whether the inspection
@@ -339,7 +285,8 @@ fn with_composer_using(
     // The verdicts in force for this run: its own, and an earlier run's No that nothing here has
     // answered (marked `carried_from`), so the lane shows the card as the No it still is.
     let verdicts = state.engine_check.verdicts_in_force(id, &shown.id);
-    let (links, moved) = moved_sites(state, id, &shown);
+    // The one source of the moved links, which the decision routes read too (#1012).
+    let (links, moved) = crate::decisions::stale::moved_sites(state, id, &shown);
     let second_look = state.engine_check.second_look(id, &shown.id);
     let inputs = ReviewInputs {
         run_id: &shown.id,

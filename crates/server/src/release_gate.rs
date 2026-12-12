@@ -1177,6 +1177,9 @@ mod rule_id_minors_tests;
 mod rule_id_round1_tests;
 
 #[cfg(test)]
+mod task_title_tests;
+
+#[cfg(test)]
 mod patterns_tests;
 
 #[cfg(test)]
@@ -1254,6 +1257,9 @@ mod dep_note_repo_tests;
 // The other osv-scanner notes name their repository in a package of several (#893).
 #[cfg(test)]
 mod other_osv_note_repo_tests;
+// The private-copy note names its repository in a package of several (#992).
+#[cfg(test)]
+mod private_copy_note_repo_tests;
 
 #[cfg(test)]
 mod published_example_tests;
