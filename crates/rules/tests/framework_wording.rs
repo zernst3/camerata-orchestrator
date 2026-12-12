@@ -8,9 +8,9 @@
 
 use camerata_rules::{
     framework_claim_hits, framework_claim_hits_about, load_corpus,
-    rules_with_framework_claim_words, ClaimKind, FrameworkRegistry, RuleSet,
-    FRAMEWORK_CLAIM_ALLOWLIST, FRAMEWORK_CLAIM_PHRASES, FRAMEWORK_CLAIM_WORDS,
-    FRAMEWORK_LIMITS_NOTE, FRAMEWORK_REFERENCES_DISCLAIMER,
+    rule_text_with_framework_claim_words, rules_with_framework_claim_words, ClaimKind,
+    FrameworkRegistry, RuleSet, FRAMEWORK_CLAIM_ALLOWLIST, FRAMEWORK_CLAIM_PHRASES,
+    FRAMEWORK_CLAIM_WORDS, FRAMEWORK_LIMITS_NOTE, FRAMEWORK_REFERENCES_DISCLAIMER,
 };
 
 fn registry() -> FrameworkRegistry {
@@ -429,6 +429,106 @@ async fn no_mapping_in_the_bundled_corpus_breaks_the_contract() {
         Vec::<String>::new()
     );
 }
+
+/// #487 round 1: no rule text a client package prints (title, summary, decision, option
+/// label, directive, why and remediation, source titles) breaks the contract. A bad rule sentence
+/// fails the build here instead of refusing a client export at the gate.
+#[tokio::test]
+async fn no_printed_rule_text_in_the_bundled_corpus_breaks_the_contract() {
+    let corpus = load_corpus(&camerata_rules::corpus_path())
+        .await
+        .expect("the bundled corpus loads");
+    assert_eq!(
+        rule_text_with_framework_claim_words(&corpus, &registry()),
+        Vec::<String>::new()
+    );
+}
+
+/// A whole rule id is an identifier, not a claim; a longer token that only contains it is not
+/// that id, and a contract word next to it is still refused.
+#[test]
+fn a_contract_word_inside_a_whole_rule_id_is_not_a_claim() {
+    let ids = ["ORCH-CONFORMANCE-1"];
+    let hits = |text: &str| {
+        camerata_rules::framework_claim_hits_outside_rule_ids(text, &registry(), &ids)
+            .into_iter()
+            .map(|h| text[h.start..h.end].to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        hits("AGENTS.md: ORCH-CONFORMANCE-1 (the rule)."),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        hits("See `ORCH-CONFORMANCE-1`, then go on."),
+        Vec::<String>::new()
+    );
+    assert_eq!(hits("ORCH-CONFORMANCE-12 is another id."), ["CONFORMANCE"]);
+    assert_eq!(hits("XORCH-CONFORMANCE-1 is not the id."), ["CONFORMANCE"]);
+    assert_eq!(hits("ORCH-CONFORMANCE-1_x is not the id."), ["CONFORMANCE"]);
+    assert_eq!(hits("ORCH-CONFORMANCE-1 is conforming."), ["conforming"]);
+    assert_eq!(
+        camerata_rules::rule_id_ranges("a ORCH-CONFORMANCE-1 b ORCH-CONFORMANCE-1", &ids),
+        vec![(2, 20), (23, 41)]
+    );
+    assert_eq!(
+        camerata_rules::rule_id_ranges("anything", &[""]),
+        Vec::new()
+    );
+}
+
+/// Every printed field of a rule is read and named; the fields the package does not print (the
+/// id, a source's URL, `qualifies`, which the summary comes from) are not.
+#[tokio::test]
+async fn every_printed_rule_text_field_is_held_and_named() {
+    let (_dir, set) = corpus_with(RULE_WITH_EVERY_FIELD.to_string()).await;
+    assert_eq!(
+        rule_text_with_framework_claim_words(&set, &registry()),
+        [
+            "decision.question",
+            "decision.why",
+            "options[0].directive",
+            "options[0].label",
+            "options[0].remediation",
+            "options[0].why",
+            "sources[0].title",
+            "title",
+        ]
+        .map(|field| format!(
+            "FW-WORDING-1: {field} holds the word \"certified\" (a form of \"certified\")"
+        ))
+    );
+}
+
+/// A rule whose every printed field holds "certified", and whose `qualifies` and source URL hold
+/// it where the package does not print them.
+const RULE_WITH_EVERY_FIELD: &str = r#"
+id = "FW-WORDING-1"
+version = 1
+title = "A certified title"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+default = true
+verification = "grounded"
+qualifies = "Holds when certified."
+
+[[sources]]
+url = "https://example.com/certified"
+title = "A certified source"
+
+[decision]
+question = "Is it certified?"
+why = "Because certified."
+default = "do-it"
+
+[[option]]
+id = "do-it"
+label = "A certified option"
+directive = "Do the certified thing."
+why = "It is certified."
+remediation = "Make it certified."
+"#;
 
 /// A rule with one `[[frameworks]]` mapping whose `field` is `value`.
 fn rule_with_mapping(field: &str, value: &str) -> String {

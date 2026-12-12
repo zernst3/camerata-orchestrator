@@ -7,7 +7,9 @@
 //!
 //! - **The corpus test** (`crates/rules/tests/framework_wording.rs`, through
 //!   [`rules_with_framework_claim_words`]): every text field of every `[[frameworks]]` mapping.
-//!   A bad mapping title fails the build, naming the rule and the field.
+//!   A bad mapping title fails the build, naming the rule and the field. The same test holds the
+//!   rule text a package prints ([`rule_text_with_framework_claim_words`]): title, the decision,
+//!   each option's label, directive, why and remediation, and each source's title.
 //! - **The release gate** (`framework_claim_words` in the server's text style family): the PDF's
 //!   text, every workbook cell, every `json/` and CSV dataset and the README of a client package.
 //!   A hit refuses the package, naming the file, the place and the word.
@@ -30,7 +32,7 @@
 //! The two fixed sentences every surface uses, [`FRAMEWORK_REFERENCES_DISCLAIMER`] and
 //! [`FRAMEWORK_LIMITS_NOTE`], are held to the same contract with no exemption.
 
-use crate::RuleSet;
+use crate::{Rule, RuleSet};
 
 use super::{FrameworkEntry, FrameworkRegistry};
 
@@ -504,6 +506,92 @@ pub fn rules_with_framework_claim_words(
                         hit.describe()
                     ));
                 }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The byte ranges of `text` that are whole occurrences of one of `rule_ids`: matched exactly,
+/// and neither preceded nor followed by a letter, a digit, `-` or `_`. A rule id is an
+/// identifier, not wording, so a contract word inside one (`ORCH-CONFORMANCE-1`) is not a claim;
+/// a longer token that only contains an id (`ORCH-CONFORMANCE-12`) is not that id (PO ruling on
+/// #487: whole occurrences on word boundaries, nothing looser).
+pub fn rule_id_ranges(text: &str, rule_ids: &[&str]) -> Vec<(usize, usize)> {
+    let id_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let mut ranges = Vec::new();
+    for id in rule_ids.iter().filter(|id| !id.is_empty()) {
+        for (at, found) in text.match_indices(id) {
+            let end = at + found.len();
+            let open = text[..at].chars().next_back().is_none_or(|c| !id_char(c));
+            let close = text[end..].chars().next().is_none_or(|c| !id_char(c));
+            if open && close {
+                ranges.push((at, end));
+            }
+        }
+    }
+    ranges
+}
+
+/// [`framework_claim_hits`] less the hits that sit inside a whole occurrence of one of
+/// `rule_ids` ([`rule_id_ranges`]).
+pub fn framework_claim_hits_outside_rule_ids(
+    text: &str,
+    registry: &FrameworkRegistry,
+    rule_ids: &[&str],
+) -> Vec<ClaimHit> {
+    let hits = framework_claim_hits(text, registry);
+    if hits.is_empty() {
+        return hits;
+    }
+    let ids = rule_id_ranges(text, rule_ids);
+    hits.into_iter()
+        .filter(|h| !ids.iter().any(|&(a, b)| a <= h.start && h.end <= b))
+        .collect()
+}
+
+/// The rule text a client package can print, as `(field, text)`: the fields of the rule record a
+/// report carries (the server's `ProposedRule`), which are the title, the decision's question and
+/// why, each option's label, directive, why and remediation, and each source's title. Ids, URLs,
+/// the summary (and the `qualifies` it comes from) and comments are not in that record, so they
+/// are not printed and not listed.
+pub fn printed_rule_text(rule: &Rule) -> Vec<(String, &str)> {
+    let mut fields: Vec<(String, &str)> = vec![("title".to_string(), rule.title.as_str())];
+    if let Some(question) = &rule.decision_question {
+        fields.push(("decision.question".to_string(), question.as_str()));
+    }
+    if let Some(why) = &rule.decision_why {
+        fields.push(("decision.why".to_string(), why.as_str()));
+    }
+    for (i, option) in rule.options.iter().enumerate() {
+        fields.push((format!("options[{i}].label"), option.label.as_str()));
+        fields.push((format!("options[{i}].directive"), option.directive.as_str()));
+        fields.push((format!("options[{i}].why"), option.why.as_str()));
+        if let Some(remediation) = &option.remediation {
+            fields.push((format!("options[{i}].remediation"), remediation.as_str()));
+        }
+    }
+    for (i, source) in rule.sources.iter().enumerate() {
+        fields.push((format!("sources[{i}].title"), source.title.as_str()));
+    }
+    fields
+}
+
+/// CORPUS GATE (#487 round 1). Every contract hit in the rule text of `set` a client package can
+/// print ([`printed_rule_text`]), as `"<rule id>: <field> holds <hit>"`, sorted. A hit inside a
+/// whole occurrence of a rule id of `set` is not a claim ([`rule_id_ranges`]). A bad rule
+/// sentence fails the build here, not a client export at the release gate.
+pub fn rule_text_with_framework_claim_words(
+    set: &RuleSet,
+    registry: &FrameworkRegistry,
+) -> Vec<String> {
+    let ids: Vec<&str> = set.iter().map(|rule| rule.id.0.as_str()).collect();
+    let mut found = Vec::new();
+    for rule in set.iter() {
+        for (field, text) in printed_rule_text(rule) {
+            for hit in framework_claim_hits_outside_rule_ids(text, registry, &ids) {
+                found.push(format!("{}: {field} holds {}", rule.id.0, hit.describe()));
             }
         }
     }
