@@ -20,6 +20,22 @@ name: CI
 #
 # `govern` keeps the name of the old single gate job ("Camerata governs its own code"), so a
 # check required under that name still means "every blocking gate passed".
+#
+# Light set on cloud builder branches (#1047). A push to `claude/**` or `cloud/**` runs:
+#
+#   paths, ignores, fmt, clippy                                             unchanged, at once
+#   scope                    scripts/ci-scope.sh: light or full, and the light set's crates
+#   changed-crates           needs `scope`; nextest and doctests of the crates the push changes
+#                            (since the merge base with feat/audit-report-export), the crates
+#                            that depend on them and the crates whose tests use them
+#   govern                   green only if the light set is
+#
+# Every other job needs `scope` and runs unless it answered `light`, so when the changed set
+# cannot be worked out (or `scope` fails) the push gets the full suite: fail closed, never fewer
+# tests. Anything else (`feat/gate-*`, feat/audit-report-export, main, every other branch, pull
+# requests into main and runs asked for by hand) skips `scope` and `changed-crates` and runs
+# every job it ran before. The full suite on a cloud branch on demand: put `[full ci]` in the
+# pushed commit's message, or run this workflow by hand on the branch (workflow_dispatch).
 
 on:
   push:
@@ -32,10 +48,14 @@ on:
   # account's runner limit (2026-11-30). Pull requests into main keep their own run.
   pull_request:
     branches: [main]
+  # The full suite on demand, on any branch: Actions tab, CI, "Run workflow", pick the branch. A
+  # run asked for by hand is never the light set (#1047).
+  workflow_dispatch:
 
 # One run per branch: a new push cancels the branch's older run, which tested a commit nobody
 # will merge. Gate branches, the integration line and main keep every run, because the push gate
-# waits on that exact run.
+# waits on that exact run. A run asked for by hand on a cloud branch is in the same group, so it
+# replaces that branch's light run, and the branch's next push replaces it.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/feat/gate-') && github.ref != 'refs/heads/feat/audit-report-export' && github.ref != 'refs/heads/main' }}
@@ -137,6 +157,114 @@ jobs:
       - name: Clippy gate (deny all warnings)
         run: ./scripts/ci-gate.sh "Clippy gate" cargo clippy --workspace --all-targets -- -D warnings
 
+  # Light or full (#1047). Runs only for a push to a cloud builder branch; everywhere else it is
+  # skipped, and a skipped `scope` leaves its outputs empty, so every full suite job runs as
+  # before. scripts/ci-scope.sh answers `full` whenever it cannot work out the changed set, and
+  # prints the changed files and the crate list into the log and the job summary. The full
+  # history is fetched so the merge base with feat/audit-report-export can be found.
+  scope:
+    name: CI scope (light set or full suite)
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/claude/') || startsWith(github.ref, 'refs/heads/cloud/'))
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      crates: ${{ steps.scope.outputs.crates }}
+      doc_crates: ${{ steps.scope.outputs.doc_crates }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      # cargo reads the workspace manifests (`cargo metadata --no-deps --offline`); no build.
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95.0 branch
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      # The commit message reaches the script through the environment, never pasted into the
+      # command, so no text in it can run.
+      - name: Light set or full suite
+        id: scope
+        env:
+          CI_SCOPE_EVENT: ${{ github.event_name }}
+          CI_SCOPE_REF: ${{ github.ref }}
+          CI_SCOPE_MESSAGE: ${{ github.event.head_commit.message }}
+          CI_SCOPE_BASE: origin/feat/audit-report-export
+        run: ./scripts/ci-scope.sh "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The light set's tests (#1047): the crates `scope` listed, built and tested in one job with
+  # the same nextest profile, toolchain and system packages as the partitions, plus their
+  # doctests. Not weakened: every test of those crates runs, the two very long tests included
+  # when their crate is listed. A push that reaches no crate (a file no crate names) runs no
+  # tests here and says so.
+  changed-crates:
+    name: Changed crate tests (light set)
+    needs: scope
+    if: needs.scope.outputs.mode == 'light'
+    runs-on: ubuntu-latest
+    env:
+      CRATES: ${{ needs.scope.outputs.crates }}
+      DOC_CRATES: ${{ needs.scope.outputs.doc_crates }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: The crates this push reaches
+        run: |
+          {
+            echo '### Light set (#1047)'
+            echo "Crates to build and test: ${CRATES:-none}"
+            echo "Crates with doctests: ${DOC_CRATES:-none}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          for crate in $CRATES $DOC_CRATES; do
+            case "$crate" in
+              *[!A-Za-z0-9_-]*) echo "::error title=Light set::'$crate' is not a crate name"; exit 1 ;;
+            esac
+          done
+      - name: Free disk space
+        if: env.CRATES != ''
+        run: ./scripts/ci-free-disk.sh
+      - name: Install system packages
+        if: env.CRATES != ''
+        run: ./scripts/ci-apt-deps.sh
+      - name: Install typst (pinned)
+        if: env.CRATES != ''
+        run: ./scripts/ci-install-typst.sh
+      - name: Read the pinned toolchain
+        if: env.CRATES != ''
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95.0 branch
+        if: env.CRATES != ''
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: env.CRATES != ''
+      - name: Install cargo-nextest (pinned)
+        if: env.CRATES != ''
+        run: ./scripts/ci-install-nextest.sh
+      - name: Test gate (changed crates)
+        if: env.CRATES != ''
+        run: |
+          packages=()
+          for crate in $CRATES; do packages+=(-p "$crate"); done
+          ./scripts/ci-gate.sh "Changed crate tests" \
+            cargo nextest run --profile ci --locked --no-fail-fast "${packages[@]}"
+      - name: Doctest gate (changed crates)
+        if: env.DOC_CRATES != ''
+        run: |
+          packages=()
+          for crate in $DOC_CRATES; do packages+=(-p "$crate"); done
+          ./scripts/ci-gate.sh "Changed crate doctests" \
+            cargo test --doc --locked --no-fail-fast "${packages[@]}"
+      - name: Upload JUnit results
+        if: always() && env.CRATES != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-changed-crates
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: warn
+          retention-days: 14
+
   # Gate 3: SELF-MEASUREMENT (W6 / I1 + I2).
   #
   # Every defect on the audit findings tracker was found by paying
@@ -156,6 +284,9 @@ jobs:
   # point, so the signal is named rather than buried among ~1900 other tests.
   self-measurement:
     name: Self-measurement gate
+    # Full suite only: off in the light set (#1047), on wherever `scope` did not answer light.
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'light' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -180,6 +311,9 @@ jobs:
   # archive. The partition jobs run the tests from it, so the suite is built once, not N times.
   build:
     name: Build test archive
+    # Full suite only: off in the light set (#1047), on wherever `scope` did not answer light.
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'light' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -245,6 +379,10 @@ jobs:
   test:
     name: Test gate (partition ${{ matrix.partition }})
     needs: build
+    # Runs exactly when `build` passed, as before #1047. Spelled out because the default condition
+    # also looks past `build` at `scope`, which is skipped on every branch but claude/** and
+    # cloud/**, and would skip this job there.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     strategy:
       # One red partition must not cancel the others: every failure in the suite is reported,
@@ -306,6 +444,10 @@ jobs:
   test-long:
     name: Test gate (long test ${{ matrix.id }})
     needs: build
+    # Runs exactly when `build` passed, as before #1047. Spelled out because the default condition
+    # also looks past `build` at `scope`, which is skipped on every branch but claude/** and
+    # cloud/**, and would skip this job there.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -366,6 +508,10 @@ jobs:
   rehearsal:
     name: Full size rehearsal
     needs: build
+    # Runs exactly when `build` passed, as before #1047. Spelled out because the default condition
+    # also looks past `build` at `scope`, which is skipped on every branch but claude/** and
+    # cloud/**, and would skip this job there.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       CAMERATA_NO_KEYCHAIN: "1"
@@ -452,6 +598,9 @@ jobs:
   # and checksum. See scripts/ci-clean-container-inspection.sh.
   clean-container:
     name: Clean container inspection (no python3, node, git, typst or ruff)
+    # Full suite only: off in the light set (#1047), on wherever `scope` did not answer light.
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'light' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -472,6 +621,9 @@ jobs:
   # Gate 4c: doctests. nextest does not run them, so they run here, in parallel with the rest.
   doctests:
     name: Doctest gate
+    # Full suite only: off in the light set (#1047), on wherever `scope` did not answer light.
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'light' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -495,9 +647,15 @@ jobs:
   # The one check that stands for all the blocking gates. It is red when any of them failed,
   # was cancelled or was skipped (a skipped partition ran no tests), and it prints the slowest
   # tests of the run into the job summary.
+  #
+  # Which gates are blocking depends on the run (#1047). The full suite: every job it ran before
+  # #1047 must pass, exactly as before; `scope` and `changed-crates` may only pass or be skipped.
+  # The light set (only when `scope` answered light for a push to claude/** or cloud/**): paths,
+  # ignores, fmt, clippy, scope and changed-crates must pass, and every other job may only pass
+  # or be skipped. A light answer anywhere else is not trusted: the full suite rule applies.
   govern:
     name: Camerata governs its own code
-    needs: [paths, ignores, fmt, clippy, self-measurement, build, test, test-long, rehearsal, verify-tests, doctests, deny, clean-container]
+    needs: [paths, ignores, fmt, clippy, self-measurement, build, test, test-long, rehearsal, verify-tests, doctests, deny, clean-container, scope, changed-crates]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -520,9 +678,26 @@ jobs:
       - name: Every blocking gate passed
         env:
           RESULTS: ${{ toJSON(needs) }}
+          MODE: ${{ needs.scope.outputs.mode }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          failed="$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")')"
+          light=false
+          if [ "$MODE" = light ] && [ "$EVENT" = push ]; then
+            case "$REF" in refs/heads/claude/?* | refs/heads/cloud/?*) light=true ;; esac
+          fi
+          if [ "$light" = true ]; then
+            echo "Light set (#1047): paths, ignores, fmt, clippy, scope and changed-crates are blocking."
+            blocking='["paths","ignores","fmt","clippy","scope","changed-crates"]'
+          else
+            echo "Full suite: every job but scope and changed-crates is blocking."
+            blocking="$(echo "$RESULTS" | jq -c '[keys[] | select(. != "scope" and . != "changed-crates")]')"
+          fi
+          failed="$(echo "$RESULTS" | jq -r --argjson blocking "$blocking" '[to_entries[]
+            | select(if (.key as $k | $blocking | index($k)) then .value.result != "success"
+                     else (.value.result != "success" and .value.result != "skipped") end)
+            | .key] | join(", ")')"
           if [ -n "$failed" ]; then
             echo "::error title=Blocking gates not green::${failed}"
             exit 1
@@ -534,6 +709,9 @@ jobs:
   # fix it, or add a reasoned exception to deny.toml.
   deny:
     name: Supply chain (cargo deny)
+    # Full suite only: off in the light set (#1047), on wherever `scope` did not answer light.
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'light' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -550,6 +728,9 @@ jobs:
   # gate via [workspace.lints.clippy] unwrap_used = "deny" in Cargo.toml.
   strict-frontier:
     name: Strict frontier (informational, non-blocking)
+    # Full suite only: off in the light set (#1047), on wherever `scope` did not answer light.
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'light' }}
     runs-on: ubuntu-latest
     continue-on-error: true
     env:
