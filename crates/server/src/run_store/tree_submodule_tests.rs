@@ -12,7 +12,7 @@ use std::path::Path;
 
 use super::tree_moves_tests::{as_the_base_wrote_it, refusal};
 use super::tree_state_tests::{
-    add_submodule, git_fixture, new_run, run, skipped_without_git, state_dir, write,
+    add_submodule, git_fixture, git_tree_state, new_run, run, skipped_without_git, state_dir, write,
 };
 use super::{tree_state, RunStore};
 
@@ -196,6 +196,66 @@ fn a_version_2_run_is_refused_while_a_submodule_differs_from_the_index() {
     let message = refusal(&id, &dir, "a version 2 run over an edited submodule");
     assert!(
         message.contains("submodule") && message.contains("earlier version"),
+        "{message}"
+    );
+}
+
+/// A run saved with a version 1 digest of a clean tree, git's own output, which an `ignore = all`
+/// setting keeps clean whatever changes inside the submodule. The tree matches it only when every
+/// submodule is what the index records too: an edit inside the submodule, tracked or untracked, is
+/// refused, naming it.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_version_1_clean_run_is_refused_after_a_hidden_edit_inside_a_submodule() {
+    if skipped_without_git(
+        "a_version_1_clean_run_is_refused_after_a_hidden_edit_inside_a_submodule",
+    ) {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let (_state, _state_guard) = state_dir();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = with_submodule(&tmp.path().canonicalize().unwrap(), |dir| {
+        run(
+            dir,
+            &["config", "-f", ".gitmodules", "submodule.sub.ignore", "all"],
+        );
+    });
+    let store = RunStore::create(new_run(&dir)).unwrap();
+    let id = store.run_id();
+    drop(store);
+    let (_, _, clean_v1, _) = git_tree_state(&dir);
+    as_the_base_wrote_it(&id, &clean_v1);
+    let sources = vec![("acme/api".to_string(), dir.clone())];
+    let (reopened, _) = super::open_for_resume(
+        &id,
+        &sources,
+        &super::tree_state_tests::key(),
+        &super::tree_state_tests::models(),
+        &super::tree_moves_tests::pin(),
+    )
+    .unwrap_or_else(|e| panic!("the unchanged tree was refused: {e}"));
+    drop(reopened);
+
+    write(&dir.join("sub"), "lib.rs", "pub fn acme() { edited() }\n");
+    let message = refusal(
+        &id,
+        &dir,
+        "a version 1 run over a tracked edit in the submodule",
+    );
+    assert!(
+        message.contains("changes that were not there") && message.contains("sub"),
+        "{message}"
+    );
+    run(&dir.join("sub"), &["checkout", "-q", "--", "lib.rs"]);
+    write(&dir.join("sub"), "notes.rs", "fn notes() {}\n");
+    let message = refusal(
+        &id,
+        &dir,
+        "a version 1 run over an untracked file in the submodule",
+    );
+    assert!(
+        message.contains("changes that were not there") && message.contains("sub"),
         "{message}"
     );
 }
