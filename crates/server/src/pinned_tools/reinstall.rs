@@ -80,6 +80,18 @@ pub enum ReinstallError {
     },
 }
 
+impl ReinstallError {
+    /// The refusal as one sentence, ending with a period, as the app and the command line show it.
+    pub fn sentence(&self) -> String {
+        let text = self.to_string();
+        if text.ends_with('.') {
+            text
+        } else {
+            format!("{text}.")
+        }
+    }
+}
+
 /// Reinstall `tool` (a name from [`REINSTALLABLE_TOOLS`]) in `env`'s tooling folder.
 ///
 /// Refuses before touching anything when the name is not a pinned tool, when Camerata is offline
