@@ -144,6 +144,10 @@ mod export_panel_inspection_tests;
 #[cfg(test)]
 mod held_rows_tests;
 
+/// #1007: the Queue table's bulk decisions say how many rows replaced an earlier decision.
+#[cfg(test)]
+mod replaced_note_tests;
+
 /// The inspection setup's client-name field follows the project it is shown for. The field keeps
 /// its own text while it is on screen, so without a key a switch from one project to another
 /// reuses the first project's text and the next save posts it under the second project's id.

@@ -13,6 +13,7 @@ use camerata_api_types::decisions::{DecisionState, Scope, REPLACES_CHANGED_MESSA
 use camerata_api_types::review_view::{DecisionView, ReplacedDecisionView, SiteRow};
 use camerata_ui::review_io::{RecordingWrites, ReviewApi, Written};
 use camerata_ui::review_source::FixtureReviewSource;
+use camerata_ui_core::edits::LineAction;
 use camerata_ui_core::test_support::review_fixtures::{dataset_base, ReviewDataSet};
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::triage::TriageState;
@@ -22,7 +23,7 @@ use dioxus::html::{
 };
 use dioxus::prelude::*;
 
-use super::super::site_detail::decide_button_id;
+use super::super::site_detail::{decide_button_id, stale_decision_button_id};
 use super::{DoorRequest, ShellRefresh, TreeHost};
 
 thread_local! {
@@ -320,6 +321,48 @@ async fn another_refusal_does_not_read_the_lane_again() {
 
     assert_eq!(toasts(), vec!["The server is busy.".to_string()]);
     assert_eq!(sites_reads(), before, "no read after another refusal");
+}
+
+/// The detail's Reapply on a stale decision posts through the same route, so it meets the same
+/// refusal when the stale decision it reapplies is no longer the one waiting (#1012). The detail
+/// shows the refusal and the lane reads its rows again, as the Confirmed button's refusal does;
+/// without the read the stale line stayed and every Reapply was refused the same way.
+#[tokio::test(flavor = "current_thread")]
+async fn a_reapply_refused_because_the_stale_decision_changed_reads_the_lane_again() {
+    let ds = dataset_base();
+    let row = stale_row(&ds);
+    let (mut vdom, writes) = open_on(ds, &row).await;
+    *writes.refuse.borrow_mut() = Some(REPLACES_CHANGED_MESSAGE.to_string());
+    let before = sites_reads();
+    assert!(before > 0, "the lane read its sites");
+    let reapply = IDS
+        .with(|ids| {
+            ids.borrow()
+                .get(stale_decision_button_id(LineAction::Reapply))
+                .copied()
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "the stale decision's Reapply: {}",
+                dioxus_ssr::render(&vdom)
+            )
+        });
+
+    click(&vdom, reapply);
+    pump(&mut vdom, 120).await;
+
+    // The Reapply reached the write side and was refused there (a refused write records nothing).
+    assert!(writes.log.borrow().is_empty(), "nothing was recorded");
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains(REPLACES_CHANGED_MESSAGE),
+        "the detail shows the refusal: {html}"
+    );
+    assert!(
+        sites_reads() > before,
+        "the lane reads its sites again after the refusal ({before} reads before, {} after)",
+        sites_reads()
+    );
 }
 
 fn send(vdom: &VirtualDom, name: &str, id: ElementId, data: Box<dyn Any>) {
