@@ -10,9 +10,12 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::delivery_notice::click_support::{
-    assert_refused_and_nothing_else_sent, delivery_posts, refusal_body, Mounted,
+    assert_notice_under, assert_refused_and_nothing_else_sent, delivery_posts, is_delivery_path,
+    posts, refusal_body, Mounted,
 };
-use crate::delivery_notice::{CTRL_OPEN_PR, CTRL_OPEN_PR_STEP, CTRL_PUSH_BRANCH, CTRL_SHIP_ALL};
+use crate::delivery_notice::{
+    CTRL_COMMENT_LINK, CTRL_OPEN_PR, CTRL_OPEN_PR_STEP, CTRL_PUSH_BRANCH, CTRL_SHIP_ALL,
+};
 
 const OPEN_ROUTE: &str = "/api/uow/S-1/pr/open";
 
@@ -223,4 +226,102 @@ async fn ship_all_on_an_internal_project_ships_with_no_notice() {
         "the ship went out"
     );
     assert!(!page.html().contains("delivery-notice"), "{}", page.html());
+}
+
+// ── #814: the Ship panel's comments ─────────────────────────────────────────────────────────
+
+const COMMENT_ROUTE: &str = "/api/uow/S-1/pr/comment";
+
+/// `stub`, with the pull request comment route answering `comment`.
+async fn stub_with_comment(
+    client_engagement: bool,
+    open: ResponseTemplate,
+    comment: ResponseTemplate,
+) -> MockServer {
+    let server = stub(client_engagement, open).await;
+    Mock::given(method("POST"))
+        .and(path(COMMENT_ROUTE))
+        .respond_with(comment)
+        .mount(&server)
+        .await;
+    server
+}
+
+/// The POST paths the stub saw, in order.
+async fn post_paths(server: &MockServer) -> Vec<String> {
+    posts(server).await.into_iter().map(|(p, _)| p).collect()
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn comment_link_stays_enabled_on_a_client_engagement_and_shows_the_notice_under_it() {
+    let server = stub_with_comment(true, refused(), refused()).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(ShipPanelPage);
+    let html = page
+        .until("the Ship panel, read as a client engagement", |h| {
+            h.contains("Comment link") && !button_tag(h, CTRL_COMMENT_LINK).contains("disabled")
+        })
+        .await;
+    assert!(html.contains("Comment link"), "{html}");
+    page.click(CTRL_COMMENT_LINK);
+    assert_notice_under(&mut page, &server, CTRL_COMMENT_LINK).await;
+    let sent: Vec<String> = post_paths(&server)
+        .await
+        .into_iter()
+        .filter(|p| p == COMMENT_ROUTE || is_delivery_path(p))
+        .collect();
+    assert_eq!(
+        sent,
+        vec![COMMENT_ROUTE.to_string()],
+        "the one comment and nothing else"
+    );
+    assert!(page.html().contains("Comment link"), "the control stays");
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn comment_link_waits_for_a_pull_request_on_an_internal_project_as_before() {
+    let server = internal_stub().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(ShipPanelPage);
+    let html = page
+        .until("the Ship panel", |h| h.contains("Comment link"))
+        .await;
+    page.pump(200).await;
+    assert!(
+        button_tag(&page.html(), CTRL_COMMENT_LINK).contains("disabled"),
+        "{html}"
+    );
+}
+
+/// Ship all under an internal project whose pull request opened but whose comment the server
+/// refused (the repository is a client engagement's): the notice under Ship all, not a toast.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn ship_all_shows_a_refused_comment_as_the_notice_under_ship_all() {
+    let server = stub_with_comment(
+        false,
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true, "pr_number": 7, "pr_url": "https://github.com/acme/app/pull/7",
+        })),
+        refused(),
+    )
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(ShipPanelPage);
+    page.until("the Ship panel", |h| h.contains("Ship all repos"))
+        .await;
+    page.click(CTRL_SHIP_ALL);
+    assert_notice_under(&mut page, &server, CTRL_SHIP_ALL).await;
+    let sent: Vec<String> = post_paths(&server)
+        .await
+        .into_iter()
+        .filter(|p| p == COMMENT_ROUTE || is_delivery_path(p))
+        .collect();
+    assert_eq!(
+        sent,
+        vec![OPEN_ROUTE.to_string(), COMMENT_ROUTE.to_string()],
+        "the pull request, then the one refused comment"
+    );
 }

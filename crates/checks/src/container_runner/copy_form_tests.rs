@@ -166,6 +166,8 @@ fn folder_rule_reads_names_like_the_file_rule() {
         ".keys",
         ".tokens",
         ".api_keys",
+        // A digit joined to the secret word is read as the word (#1026, item 3).
+        "secrets2",
     ] {
         assert_eq!(
             folder_rule(name),
@@ -182,7 +184,6 @@ fn folder_rule_reads_names_like_the_file_rule() {
         "secretary",
         "secrets.d",
         "secret_files",
-        "secrets2",
     ] {
         assert_eq!(
             folder_rule(name),
