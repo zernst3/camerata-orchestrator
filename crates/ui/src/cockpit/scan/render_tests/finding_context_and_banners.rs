@@ -396,7 +396,7 @@ fn deep_export_panel_renders_button_and_soc2_on_hint() {
         "panel container; html=\n{html}"
     );
     assert!(
-        html.contains("Export deep compliance report"),
+        html.contains("Export deep security review report"),
         "section label; html=\n{html}"
     );
     // soc2_enabled = true → the "also included" hint, not the "disabled" one.
@@ -1484,5 +1484,43 @@ fn rescan_sticky_bar_shows_rescanning_label_and_disables_the_button() {
     assert!(
         html.contains("disabled"),
         "button disabled while rescanning; html=\n{html}"
+    );
+}
+
+// PO ruling on #487: the app names the opt-in deep tier "Deep security review", the name the
+// client package uses, and never "compliance".
+fn deep_tier_row_harness() -> Element {
+    rsx! {
+        crate::cockpit::scan::InspectionRunControls {
+            finder: camerata_api_types::project::ProjectFinder::Agent,
+            checks: camerata_ui_core::scan::inspection_run::ChecksToRun::All,
+            on_checks: move |_| {},
+            run_mode: "auto".to_string(),
+            recommended_mode: "auto".to_string(),
+            on_run_mode: move |_| {},
+            full_ticked: false,
+            on_full: move |_| {},
+            spend_limit: String::new(),
+            on_spend_limit: move |_| {},
+            deep_available: true,
+            deep: false,
+            on_deep: move |_| {},
+            busy: false,
+        }
+    }
+}
+
+#[test]
+fn the_deep_tier_row_is_named_deep_security_review() {
+    let mut vdom = VirtualDom::new(deep_tier_row_harness);
+    vdom.rebuild_in_place();
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains(">Deep security review (opt-in)<"),
+        "the deep tier's label; html=\n{html}"
+    );
+    assert!(
+        !html.to_ascii_lowercase().contains("compliance"),
+        "the run controls never say compliance; html=\n{html}"
     );
 }
