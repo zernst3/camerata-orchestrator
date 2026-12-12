@@ -3,6 +3,7 @@
 // the fetch is the only sign that the repo builds on a model API (#723).
 
 Deno.serve(async () => {
+  await fetch("/api/greeting-log", { method: "POST" }); // planted: no-entry-twin-of-edge-function-provider-fetch
   const res = await fetch("https://api.openai.com/v1/chat/completions", { // planted: edge-function-provider-fetch
     method: "POST",
     headers: {

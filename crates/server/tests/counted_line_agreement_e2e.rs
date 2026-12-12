@@ -144,6 +144,7 @@ async fn the_count_the_plan_and_the_report_state_the_same_counted_lines() {
         incremental: false,
         client_engagement: false,
         start_warnings: Vec::new(),
+        stage_efforts: camerata_api_types::limits::StageEfforts::default(),
     })
     .await
     .unwrap();

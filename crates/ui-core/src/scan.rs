@@ -6,6 +6,9 @@ use camerata_api_types::project::ProjectBackend;
 pub mod ai_app;
 pub mod chain_stack;
 pub mod inspection_run;
+pub mod stage_effort;
+
+pub use stage_effort::RunEfforts;
 
 /// Human-readable token count by magnitude (900 -> "900", 2_000 -> "2k", 2_000_000 -> "2.0M").
 pub fn human_tokens(t: u64) -> String {
@@ -1103,6 +1106,9 @@ pub struct RunFlags {
     pub deep: bool,
     pub backend: ProjectBackend,
     pub terse_output: bool,
+    /// The effort each stage runs at (#866): a stage above its default is priced with the more
+    /// thinking each of its calls may do ([`stage_effort`]).
+    pub efforts: RunEfforts,
 }
 
 /// How many findings (sites) the run estimate assumes the scan reports, and so how many stage 1
@@ -1262,6 +1268,32 @@ pub fn cockpit_run_estimate(
     )
 }
 
+/// One repository's share of the stages after the Agent finder's pieces (#891): the group review
+/// and the fix stage, priced by the same arithmetic as the Engine finder's figure over the sites
+/// the run estimate expects for the files read, at each stage's effort. At API prices, as
+/// [`cockpit_run_estimate`] is. The Agent finder writes each finding whole, so there is no detail
+/// step. `None` for a stage whose model `models` does not price: the screen names it as not
+/// priced, never as free.
+pub fn agent_later_stages(
+    repo: &RunRepoInput,
+    mode: &str,
+    models: &RunModels<'_>,
+    flags: RunFlags,
+) -> (Option<f64>, Option<f64>) {
+    let mode = priced_mode(mode, flags.backend);
+    let flags = RunFlags {
+        backend: ProjectBackend::Api,
+        terse_output: false,
+        deep: false,
+        ..flags
+    };
+    let d = estimate_run_stage_dollars(repo, mode, models, flags);
+    (
+        models.group_review.map(|_| d.group_review),
+        models.fix.map(|_| d.fix),
+    )
+}
+
 /// The arithmetic of [`estimate_run_cost_bounds`], with the regeneration stage priced by
 /// `regen_of` (the expected figure or the ceiling).
 fn estimate_run_with_regeneration(
@@ -1374,6 +1406,10 @@ fn estimate_run_stages_with_regeneration<'a>(
     let (cal_in_price, cal_out_price) = (models.calibration.price_in, models.calibration.price_out);
     let scan_scale = output_scale(models.scan.id);
     let cal_scale = output_scale(models.calibration.id);
+    // The thinking each call of a stage adds when its effort is above the default its figures
+    // were measured at (#866). Not scaled by the model: it is the allowance of the request's cap.
+    let extra = |stage| flags.efforts.extra_tokens_per_call(stage);
+    use camerata_api_types::limits::InspectionStage as Effort;
     let batch_discount = if mode == "batch" { 0.5 } else { 1.0 };
 
     // ── Passes: per chunk, per routing group, per rule batch of that group. ──
@@ -1420,8 +1456,10 @@ fn estimate_run_stages_with_regeneration<'a>(
         resolution_calls as f64 * (prefix_tokens * CACHE_READ_MULT + pass_overhead + cli_call);
     let scan_out = (f64::from(SCAN_OUTPUT_TOKENS_PER_RULE) * selected as f64
         + OUTPUT_PER_CODE_TOKEN * code_tokens * calls_per_chunk as f64)
-        * scan_scale;
-    let resolution_out = OUT_TOKENS_PER_PASS * resolution_calls as f64 * scan_scale;
+        * scan_scale
+        + passes as f64 * extra(Effort::ScanPass);
+    let resolution_out = OUT_TOKENS_PER_PASS * resolution_calls as f64 * scan_scale
+        + resolution_calls as f64 * extra(Effort::ScanPass);
 
     // The findings the scan reports, from its output volume (text, before the model's scale).
     let (findings_out, findings) = run_findings(fit, repo, mode);
@@ -1432,14 +1470,15 @@ fn estimate_run_stages_with_regeneration<'a>(
     let sites = if selected > 0 { findings } else { 0.0 };
     let calibration = calibration_estimate(sites, flags.backend);
     let cal_in = calibration.input_tokens;
-    let cal_out = calibration.output_tokens * cal_scale;
+    let cal_out = calibration.output_tokens * cal_scale
+        + calibration.calls as f64 * extra(Effort::Calibration);
 
     // ── Group review: stage 2 reads each rule once, in real time, on its own model. ──
     let (gr_in, gr_out, gr_dollars, gr_calls) = match models.group_review {
         Some(m) => {
             let e = group_review_estimate_with(fit, sites, repo.selected, flags.backend);
             let gr_scale = output_scale(m.id);
-            let gout = e.output_tokens * gr_scale;
+            let gout = e.output_tokens * gr_scale + e.calls as f64 * extra(Effort::GroupReview);
             (
                 e.input_tokens,
                 gout,
@@ -1470,7 +1509,8 @@ fn estimate_run_stages_with_regeneration<'a>(
     // Not scaled by the model: the reply fills its per-rule allowance (6,800 output tokens a call
     // for 17 rules in the lumen run, 4,300 in the supabase-portal fixture's), where the model
     // scale was measured on the scan's replies.
-    let alt_out = f64::from(ALTERNATIVES_OUTPUT_TOKENS_PER_RULE) * multi as f64;
+    let alt_out = f64::from(ALTERNATIVES_OUTPUT_TOKENS_PER_RULE) * multi as f64
+        + alt_calls as f64 * extra(Effort::Alternatives);
 
     // ── Detail regeneration (terse_output): audit model, no batch discount. ──
     let regen = if flags.terse_output {
@@ -1496,7 +1536,7 @@ fn estimate_run_stages_with_regeneration<'a>(
         regen.output_tokens * scan_scale
     } else {
         regen.output_tokens
-    };
+    } + regen.calls as f64 * extra(Effort::DetailRegeneration);
 
     // The rates the fix stage and the clone judge are billed at: their own model's, except on the
     // CLI backend, where the fast model was billed at the calibration model's rates in every run
@@ -1519,16 +1559,17 @@ fn estimate_run_stages_with_regeneration<'a>(
     let (fix_in, fix_out, fix_dollars, fix_calls) = match models.fix.map(billed_as) {
         Some(m) if findings > 0.0 => {
             let batches = (findings as usize).div_ceil(FIX_BATCH_FINDINGS) as f64;
+            let fix_extra = batches * extra(Effort::FixGeneration);
             let (fin, fout) = match flags.backend {
                 ProjectBackend::Cli => (
                     (findings * fit.fix_cli_input_tokens_per_site
                         + batches * CLI_CALL_OVERHEAD_TOKENS)
                         * CLI_CACHE_WRITE_MULT,
-                    findings * fit.fix_cli_output_tokens_per_site,
+                    findings * fit.fix_cli_output_tokens_per_site + fix_extra,
                 ),
                 ProjectBackend::Api => (
                     findings * FIX_INPUT_TOKENS_PER_FINDING + batches * cli_call,
-                    findings * FIX_OUTPUT_TOKENS_PER_FINDING,
+                    findings * FIX_OUTPUT_TOKENS_PER_FINDING + fix_extra,
                 ),
             };
             (
@@ -1937,6 +1978,9 @@ mod saved_runs_tests;
 
 #[cfg(test)]
 mod agent_finder_estimate_tests;
+
+#[cfg(test)]
+mod stage_effort_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3772,6 +3816,7 @@ mod tests {
             deep: false,
             backend: ProjectBackend::Api,
             terse_output: true,
+            efforts: RunEfforts::default(),
         }
     }
 
@@ -4250,6 +4295,7 @@ mod tests {
             deep: false,
             backend: ProjectBackend::Cli,
             terse_output: true,
+            efforts: RunEfforts::default(),
         }
     }
 
