@@ -19,7 +19,7 @@ use super::*;
 /// stopped on in `rule_file`; the banner then offers **Show**, which opens the Rules screen at
 /// that file. A refusal that names only the library folder has no file, so no Show.
 #[component]
-pub(in crate::cockpit) fn ScanJobFailedBanner(
+pub(crate) fn ScanJobFailedBanner(
     message: Option<String>,
     #[props(default)] rule_file: Option<RuleFileProblemView>,
 ) -> Element {

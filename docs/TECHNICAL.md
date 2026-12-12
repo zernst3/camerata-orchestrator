@@ -5590,6 +5590,28 @@ count of 5,893, one 267 MB engine binary); the cost test
 builds a tree of that shape and prints the first and the repeated check. The test fakes record their
 runs under `<tooling>/fake-records/`, outside every install tree (`fixtures::RECORD`).
 
+**The reinstall: the one way out of the refusal (#1115).** `pinned_tools::reinstall::reinstall_tool`
+is called by the app's **Reinstall** button (`POST /api/tools/:tool/reinstall`,
+`routes/tool_reinstall_route.rs`) and by `camerata tools reinstall <tool>` (`crates/cli/src/tools_cmd.rs`),
+and by nothing else: no inspection, resume or export reinstalls a tool. It refuses before touching
+anything when the name is not a pinned tool, when Camerata is offline (`fetch::offline`, the offline
+install sentence), when the machine has no build of the tool or when a test process points at the
+real tooling folder. Otherwise, under the tool's install lock, it moves the install folder (for
+eslint the generation the `eslint` link points to, for semgrep `pinned/semgrep-<version>/`) with one
+rename to the move-aside folder `changed/<tool>-<UTC time>` under the tooling folder
+(`%Y%m%dT%H%M%SZ`, with `-2`, `-3` added when a reinstall in the same second already used the name),
+never deleting it, then releases the lock and provisions the pinned version as on a first install
+(`tool_set::provision_component`), which writes a new record. Nothing reads or cleans `changed/`;
+the operator deletes it. The answer is "<tool> was installed again. The changed copy is kept at
+changed/<tool>-<UTC time>; you may delete it." If the fresh install fails, the changed copy stays where
+it was moved and the refusal says so. Reinstalling python leaves semgrep's environment in place: its
+links name the same CPython path, which the fresh install fills again. A run that is using the tool
+when it is moved has that tool fail, so its tools part is a failed part that a resume runs again.
+The refusal sentences are built and read in one place, `camerata_api_types::tool_reinstall`
+(`missing_sentence`, `added_sentence`, `changed_sentence` and `refused_tool`): the app shows the
+button wherever `refused_tool` finds one in the text it shows (the start's failure message, a failed
+part's reason, a coverage note, a refused export's message), once per tool.
+
 **What the tree check does not catch.** The record sits in the install folder with the same owner
 and permissions as the files it lists, and nothing outside the folder holds its hash, so a program
 running as the same user that rewrites a tool file and the record to match is not seen. The check

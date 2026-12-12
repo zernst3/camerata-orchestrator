@@ -835,11 +835,27 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
        failed part: its rules read **Not assessed** with the sentence as the reason, the client
        export stays locked and a resume runs the tool again. The dependency audit and the PDF say
        the same when it is osv-scanner or typst.
-     - **To clear it,** look at the named file, then delete that tool's folder under `pinned/` (or
-       `eslint/`) in the tooling folder; the next inspection, or the resume, installs it again. The
-       record is rebuilt only that way: Camerata does not install over a changed folder by itself.
+     - **To clear it,** look at the named file, then click **Reinstall** with the tool's name (for
+       example **Reinstall ruff**). The button sits beside the sentence wherever it shows: on the
+       banner of the inspection that did not start, under the list of failed parts, under the scan
+       coverage notes (the dependency audit's osv-scanner among them) and under a refused PDF
+       export. The second way is the command `camerata tools reinstall <tool>` (for example
+       `camerata tools reinstall ruff`). Both move the tool's folder aside, never deleting it, to
+       `changed/<tool>-<UTC time>` in the tooling folder, then install the pinned version again with
+       the same checks and a new record. They say "ruff was installed again. The changed copy is kept
+       at changed/ruff-20261212T101500Z; you may delete it." A second reinstall keeps both changed
+       copies. Then start the inspection again, or click **Run what remains**, which runs the tools
+       part again.
+     - **Offline** (`CAMERATA_OFFLINE=1`) the button and the command refuse with the offline sentence
+       ("ruff is not installed in ... and Camerata is offline (CAMERATA_OFFLINE=1), so nothing was
+       downloaded.") and change nothing.
+     - **Nothing else reinstalls a tool:** the record is rebuilt only by the button, the command or
+       deleting the tool's folder under `pinned/` (or `eslint/`) by hand, after which the next
+       inspection installs it. Camerata does not install over a changed folder by itself. Reinstall
+       while no inspection is running: a run that is using the tool at that moment has its tools part
+       fail, and **Run what remains** runs it again.
      - **On a Mac** the usual cause of "was added to its install" is a `.DS_Store` file, which Finder
-       writes into a folder someone opened. Delete the tool's folder as above.
+       writes into a folder someone opened. Reinstall the tool as above.
      - **What it catches:** damage and a file written into the folder by another program or by an
        older Camerata build. It also catches any change by something that does not also rewrite the
        record.
@@ -2416,6 +2432,10 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   as `camerata inspect --resume --max-cost-usd` does. The cost panel then names the limit that
   covers what remains ("resume with a spend limit of at least ..."). The export stays locked until
   every part is done.
+- **Reinstall** with a tool's name (button, under the list of parts) shows when a tools part
+  failed because the tool's install changed after Camerata installed it: it installs that tool
+  again, keeping the changed copy under `changed/` in the tooling folder (see "A changed install is
+  not run" in §3). Click **Run what remains** after it to run the tools part again.
 - **Make a diagnostic bundle** (button, under the list of parts) saves the bundle a developer needs
   to fix a failed part: counts, rule ids and hashed paths from the run record and the inspection's
   own ledger and failure report, never client code. It is the bundle `camerata diagnose bundle`
