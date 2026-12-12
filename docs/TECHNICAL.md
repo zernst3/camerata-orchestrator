@@ -3608,6 +3608,41 @@ from the new section and the one "Model stages" Key term (the PDF's Key terms pa
 rows and the Glossary's row count on Start here). To regenerate the fixture, run that function over
 the saved runs on the base build (last made on `feat/audit-report-export` at 6982894a).
 
+#### Reviewed, never "signed off" (#1107)
+
+In a security report "signed off" reads to a client or an investor as an attestation that the code
+is secure, which the report does not make. What is true is that the preparer reviewed the report
+and its findings and issues it as of a date, so every text a client reads says "reviewed". The PO
+ruled the sentences on #1107 (issue body, then comment 7644926187, which wins over the body):
+
+- **The PDF's closing block** (`templates/audit_report.typ`, gated on the same `is_draft` as the draft
+  banner). A reviewed run: "Prepared and reviewed by: <name>", then the dated line unchanged (the
+  version's sealed date, `cover.version_dated`). An unreviewed draft: "Prepared by: <name>
+  (unreviewed draft)".
+- **The next steps** (`counts_prose::next_steps`, the PDF and `methodology.next_steps` in the data).
+  Client text says "inspection", never "scan": the retest "re-inspects the repo" (or "the repos") and
+  "writes a short addendum showing which items are closed", and ongoing coverage is "a monthly
+  inspection of what changed". The release gate rebuilds a released client package's next steps
+  from the counts (`release_gate/counts_check.rs`), so `camerata release-gate` refuses a released
+  package an older build made with the old words.
+- **The Fix tier's evidence comment on a pull request** (`evidence::render_pr_markdown`). The status
+  line is ":x: **Review blocked:** a critical security finding must be resolved first.",
+  ":white_check_mark: **Reviewed** by <name> at <time> (run <id>)" with ". Note: <note>" after it when
+  the reviewer left one, or ":hourglass: **Waiting for review** by the architect." The scoped
+  summary line ends ", **including CRITICAL findings that block review**". None has a dash. The
+  `Controls satisfied: <codes>` line is gone: naming compliance controls as "satisfied" is a framework
+  claim, and the claim rules allow none until the mappings are verified. The evidence record keeps
+  its control mapping (`EvidenceSignOff::controls`, part of the content hash); only the line goes.
+
+Internal identifiers (`sign_off`, `SignOff`, `is_sign_off_blocked`, the `sign_off` event kind and the
+`/api/runs/:id/sign-off` route) are unchanged. The operator's own labels in the app ("Sign off this
+run", "Needs sign-off") change in a later story (#1108). Tests: `report_export/reviewed_wording_tests.rs`
+(the template as source and as rendered PDF text, both states, and the next steps for one repo and
+for several), `evidence_pr_comment_tests.rs` (every status line, the note, the removed line and
+no "sign off" in any state) and `release_gate/reviewed_wording_package_tests.rs` (a real draft and a
+real reviewed package, released through the gate with a compiled PDF: no member, read as the client
+reads it, holds the old words).
+
 ### The report seal
 
 `ScanReport::seal()` returns a `SealedReport` - a `Deref`-only newtype over
@@ -8282,9 +8317,10 @@ which includes a run left running by a killed recheck of it (below). The rules:
   `commit_recheck` does for the command's own export. A later recheck of a held version then makes
   the next number. It records on the run named by the exported report (`report.run_id`), not the
   newest inspection entry. The PDF-only route records no release: the released package is the zip.
-- **The sign-off date.** The sign-off block prints `cover.version_dated`, the same field as the cover's
-  "dated" line and the manifest's `report_version_dated`, on every version. The reviewer's sign-off is
-  not recorded separately with a date of its own, so there is no other date to print.
+- **The closing block's date.** The closing block ("Prepared and reviewed by", #1107) prints
+  `cover.version_dated`, the same field as the cover's "dated" line and the manifest's
+  `report_version_dated`, on every version. The review is not recorded separately with a date of
+  its own, so there is no other date to print.
 - **An orphan export after a kill.** A kill after the `hard_link` and before `report.json` is saved
   leaves a complete package at the `--export` path that passed the release gate, while the run does not
   record it: the run still reads complete with the released report, no `report-<seal>.json` was

@@ -1149,6 +1149,9 @@ pub(crate) fn test_internal_incomplete_package() -> ProductPackage {
 mod counts_tests;
 
 #[cfg(test)]
+mod reviewed_wording_package_tests;
+
+#[cfg(test)]
 mod key_terms_diagram_tests;
 
 #[cfg(test)]
