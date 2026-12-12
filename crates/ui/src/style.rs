@@ -3858,7 +3858,7 @@ html, body {
   overflow-y: auto;
 }
 
-/* ── Deep compliance & security tier (#55) ────────────────────────────── */
+/* ── Deep security review tier (#55) ──────────────────────────────────── */
 .deep-tier-warning {
   color: #b45309;
   font-weight: 500;
