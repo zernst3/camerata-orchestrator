@@ -515,6 +515,7 @@ mod tests {
         OneImportPathChecker.check(&RepoView {
             spec: "test/repo",
             files: f,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         })
     }
 

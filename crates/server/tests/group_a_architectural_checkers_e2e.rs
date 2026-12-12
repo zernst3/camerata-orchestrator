@@ -216,6 +216,7 @@ async fn arch_handler_no_db_rule_id_stays_eligible_for_the_llm_prompt_per_d3_whe
     let repo = camerata_checks::arch_checker::RepoView {
         spec: "e2e/group-a-arch-fixture",
         files: &files,
+        highlight_budget: camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
     };
 
     let per_repo = camerata_checks::arch_checker::checker_rule_ids_for_repo(&repo);

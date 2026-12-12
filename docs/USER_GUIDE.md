@@ -920,7 +920,15 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    | **Deviation** (the workbook says a departure) | A consistency violation against the convention the codebase itself predominantly follows: "2 of 47 assessed endpoints do not use URI versioning". The numerator, the denominator (when it could be counted honestly) and the convention's own name come as separate fields, not prose to read. | All problems (per place) and Departures (one row per rule) |
    | **Convention observed** | The codebase consistently follows this convention and there are zero violations. This is not filler: it is the decision set the inspection derived from the code, and it is what governance will later enforce. | Your conventions |
    | **No convention** | No convention has been adopted here; the codebase is inconsistent with no clear majority. Exactly one row per rule, never one per place. | Your conventions |
-   | **Not assessed** | The rule was armed but could not be evaluated: a tool failed, no files matched or the model declined. An honesty row, deliberately distinguishable from "we checked and it was clean". | Not checked, as a rule that could not be completed |
+   | **Not assessed** | The rule was armed but could not be evaluated: a tool failed, no files matched, the model declined or a file the rule needed could not be read (for example it took longer to read than the **Batch highlight budget per file**, and the row names that budget and its value). An honesty row, deliberately distinguishable from "we checked and it was clean". | Not checked, as a rule that could not be completed |
+
+   A deterministic rule that reads code tokens reads each file within the project's **Batch
+   highlight budget per file** (Settings, This project, Limits; 5 seconds by default), not the
+   code viewer's quarter second. A file that takes longer is never skipped silently: it is one
+   **Not assessed** row at line 1 whose reason names the budget, for example "it took longer to
+   read than the Batch highlight budget per file (5 seconds) allows". The inspection's record
+   keeps the budget it ran with, so that row can be checked against it. The write-time gate keeps
+   the viewer's 250 ms, since it runs inside an agent's turn.
 
    A row whose producer never assigned a kind shows as **Unclassified**, and the Start here
    sheet shows that count only when it is non-zero. It is never silently rendered
@@ -5120,9 +5128,10 @@ no schedule is saved and no scheduled inspection runs until it is.
 | Usage line | 90 percent | Travels | The share of the week's usage after which no new piece starts. |
 | Rename limit | 1000 files | Travels | The most removed and added files paired up to find renamed files when a re-inspection compares two commits. Past it the re-inspection refuses rather than read a moved file as removed: compare closer commits, or raise the limit. A high value can make a comparison take long: the search grows with the square of the files. |
 | Importer files | 50 files | Travels | The most files that did not change a re-inspection also reads because they import a changed file, when **Also read files that import a changed file** is ticked. Past it the re-inspection refuses: raise the limit or untick the box. |
+| Batch highlight budget per file | 5 seconds | Travels | How long a batch inspection may spend reading one file's code. A file that takes longer is listed as Not assessed in Coverage with this budget named, never skipped silently. The code viewer keeps its own quarter second. |
 
 Agents at once, Loop guard, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
-Camerata starts today. The scheduled inspection spend limit is read when a schedule is saved
+Camerata starts today. **Batch highlight budget per file** is read when an inspection starts. The scheduled inspection spend limit is read when a schedule is saved
 (`camerata schedule set`). The others are saved now and say "Takes effect when #N lands." under the
 row: the console story that uses each one reads it when it lands.
 

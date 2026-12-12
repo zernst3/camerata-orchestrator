@@ -40,6 +40,7 @@ pub(crate) fn run(f: &[(String, String)]) -> Vec<ArchViolation> {
     .check(&RepoView {
         spec: "t/r",
         files: f,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 

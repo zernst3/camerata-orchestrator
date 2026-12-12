@@ -128,7 +128,7 @@ fn every_limit_the_registry_says_is_read_is_read_there() {
                 let by_key = format!("LimitKey::{key:?}");
                 let by_accessor = format!(".{}()", key.id());
                 // The accessor of a limit with a unit in its id may drop the unit: `.cli_time()`.
-                let short = ["_minutes", "_dollars", "_percent"]
+                let short = ["_minutes", "_dollars", "_percent", "_seconds"]
                     .iter()
                     .find_map(|unit| key.id().strip_suffix(unit))
                     .map(|id| format!(".{id}()"));

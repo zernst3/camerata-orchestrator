@@ -1056,6 +1056,12 @@ pub struct ScanProvenance {
     /// its start time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inspection_started_at: Option<String>,
+    /// The Batch highlight budget per file this run's deterministic checkers read each file
+    /// within, in seconds (#1023), so a Not assessed row that names the budget can be checked
+    /// against the run's own record. `None` when the deterministic checks did not run, or for a
+    /// report saved before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_highlight_budget_seconds: Option<u64>,
 }
 
 pub use crate::run_store::engine_pin::ScanBuild;
@@ -3127,6 +3133,7 @@ pub async fn audit_repos_with_llm_controlled(
                 let repo_view = camerata_checks::arch_checker::RepoView {
                     spec,
                     files: &files,
+                    highlight_budget: controls.highlight_budget(),
                 };
                 // A scan that stopped at a file limit (code or reference text) cannot prove a
                 // file is unreferenced, so rules that reason from absence are withheld: not run
@@ -3264,7 +3271,12 @@ pub async fn audit_repos_with_llm_controlled(
                     );
                     let arch_input =
                         architectural::architectural_input(&files, &reference_files, &arch_armed);
-                    let arch = audit_architectural(spec, &arch_input, &arch_armed);
+                    let arch = audit_architectural(
+                        spec,
+                        &arch_input,
+                        &arch_armed,
+                        controls.highlight_budget(),
+                    );
                     if let Some((jstore, jid)) = job {
                         jstore.det_tool_done(
                             jid,
@@ -4512,6 +4524,8 @@ pub async fn audit_repos_with_llm_controlled(
         scanned_with: None,
         // Filled by the same callers from the saved run (#780), which knows when it started.
         inspection_started_at: None,
+        batch_highlight_budget_seconds: run_deterministic
+            .then(|| controls.batch_highlight_budget.seconds()),
     };
     // Stamp `ai_covered` exactly here, not earlier: `run_ai_review` may have been forced false
     // above (the `Blocked` gate), and `report.ai_error` (from `first_ai_error`) only reaches its
@@ -9061,6 +9075,7 @@ mod tests {
             }],
             scanned_with: None,
             inspection_started_at: None,
+            batch_highlight_budget_seconds: None,
         };
         let json = serde_json::to_string(&prov).unwrap();
         let back: ScanProvenance = serde_json::from_str(&json).unwrap();
@@ -9714,7 +9729,12 @@ mod tests {
         // fire on the config files either — proves the broadening doesn't leak into the
         // AST/style tier, which self-scopes by interest_globs but is worth asserting directly.
         let all_rule_ids = camerata_checks::arch_checker::all_checker_rule_ids();
-        let arch_findings = audit_architectural("test/repo", &extracted.files, &all_rule_ids);
+        let arch_findings = audit_architectural(
+            "test/repo",
+            &extracted.files,
+            &all_rule_ids,
+            camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
+        );
         let arch_noise: Vec<_> = arch_findings
             .iter()
             .filter(|f| config_paths.contains(&f.path.as_str()))

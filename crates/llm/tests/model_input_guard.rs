@@ -391,6 +391,18 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".spawn(", ".output(", ".post("],
     ),
     (
+        "crates/checks/src/ai_app/patterns/browser_provider/budget_tests.rs",
+        "the browser rule's highlight budget tests (#1023): a client-source fixture that imports \
+         a model SDK, read as text within a budget",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/server/src/onboard/batch_highlight_budget_tests.rs",
+        "the batch highlight budget tests (#1023): a client-source fixture that imports a model \
+         SDK, written to a temp folder and inspected; no model is called",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
         "crates/camerata-check/tests/browser_runtime_walk.rs",
         "the browser rule through `camerata-check` (#945): a made-up Vite app whose fetch names a \
          model API host; it runs the `camerata-check` binary on it, which makes no model call",

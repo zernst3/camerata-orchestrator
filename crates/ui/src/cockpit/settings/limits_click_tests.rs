@@ -775,3 +775,50 @@ async fn the_scheduled_inspection_spend_limit_is_set_and_cleared_through_its_row
         "cleared is not set"
     );
 }
+
+/// #1023 (PO ruling): Batch highlight budget per file is a Run limits row with its default of 5
+/// seconds and its help. Typing 9 and saving sends it under its saved key, and the screen opened
+/// again shows the 9 the server holds.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_batch_highlight_budget_is_set_through_its_row_and_shown_after_a_reload() {
+    let (server, held) = stub(project()).await;
+    let (mut m, env) = open_limits(&server).await;
+    let html = m.html();
+    assert!(html.contains("Batch highlight budget per file"), "the row");
+    // The help line (its apostrophe is escaped in the rendered page).
+    assert!(
+        html.contains("A file that takes longer is listed as Not assessed in Coverage"),
+        "its help"
+    );
+    assert!(
+        tag_of(&html, "limit-input-batch_highlight_budget_seconds").contains("value=\"5\""),
+        "the field starts at the default"
+    );
+    m.click("limits-view-run").await;
+    m.type_into("limit-input-batch_highlight_budget_seconds", "9")
+        .await;
+    m.click("limits-save").await;
+    m.until("the save answered", |_| !posts(&held).is_empty())
+        .await;
+    m.pump(150).await;
+    let sent = posts(&held);
+    assert_eq!(sent[0]["run"]["batch_highlight_budget_seconds"], 9);
+    assert_eq!(m.toasts().last().map(String::as_str), Some(SAVED_MESSAGE));
+    let saved = held.lock().unwrap().saved.clone().unwrap();
+    assert_eq!(
+        saved.resolve().unwrap().batch_highlight_budget().seconds(),
+        9
+    );
+    drop(m);
+    drop(env);
+
+    // Opened again, the screen reads the 9 back from the server.
+    let (m, _env) = open_limits(&server).await;
+    let html = m.html();
+    assert!(
+        tag_of(&html, "limit-input-batch_highlight_budget_seconds").contains("value=\"9\""),
+        "the field shows the saved 9"
+    );
+    assert!(html.contains("Default: 5"), "the default beside it");
+}

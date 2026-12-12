@@ -343,6 +343,7 @@ pub(super) fn meter(efficiency: EfficiencyConfig, cap: Option<f64>) -> UsageMete
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     })
 }
 

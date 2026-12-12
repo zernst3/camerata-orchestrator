@@ -58,6 +58,7 @@ fn every_planted_786_runtime_case_holds_in_the_sample_app() {
     let repo = RepoView {
         spec: "acme/acme-ai-sample",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let map = model_call_inventory(&repo, AiAppDomain::Armed).unwrap().map;
     let cases: Vec<PlantedCase> = planted_cases()
@@ -147,6 +148,7 @@ fn the_runtime_is_filled_and_the_rest_stays_not_extracted() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let map = model_call_inventory(&repo, AiAppDomain::Armed).unwrap().map;
     let runtime_of = |file: &str| {
@@ -191,6 +193,7 @@ fn the_registry_shape_fills_the_same_runtime_and_a_map_with_no_call_site_is_left
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let entry = model_call_inventory(&repo, AiAppDomain::Armed).unwrap().map;
     let mut again = entry.clone();
@@ -212,6 +215,7 @@ fn the_registry_shape_fills_a_map_built_without_it() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let site = CallSite::new(
         Location {

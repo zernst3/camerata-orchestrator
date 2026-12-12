@@ -36,8 +36,9 @@
 //!    with no key. See that module for the import forms and the key.
 //!
 //! A file worth reading (it names the switch, a provider host or a Gemini SDK) that the
-//! highlighter cannot read within its limits (time, line length and nesting depth) is one
-//! `NotAssessed` row at line 1, unless it is server code.
+//! highlighter cannot read within its limits (the run's highlight budget, line length and nesting
+//! depth) is one `NotAssessed` row at line 1 whose message names why (#1023), unless it is
+//! server code.
 //!
 //! # Files read beyond the globs (#945)
 //!
@@ -67,7 +68,7 @@ use std::ops::Range;
 
 use camerata_ai_detect::provider_host_in;
 
-use super::code::{is_ident_char, word_boundary, CodeView};
+use super::code::{is_ident_char, word_boundary, CodeView, Unread};
 use super::runtime::{decision_paths_above, RepoRuntimes, NOT_SHOWN};
 use super::{skipped_path, JS_TS_GLOBS};
 use crate::ai_app::inventory::Runtime;
@@ -153,18 +154,21 @@ impl ArchChecker for BrowserProviderChecker {
             return Vec::new();
         }
         // Built only when a file may hold a finding: it follows imports across the repo.
-        let runtimes = RepoRuntimes::new(repo.files);
+        let runtimes = RepoRuntimes::new(repo.files, &repo.highlight_budget);
         let mut out = Vec::new();
         for (path, content) in candidates {
             let fact = runtimes.runtime_of(path);
             let runtime = fact.value();
             let server_code = runtime.is_some_and(|r| r.is_server_side());
-            let Some(view) = CodeView::new(path, content) else {
-                // Worth reading but unreadable: what it holds is not known, so say so once.
-                if !server_code {
-                    out.push(not_assessed(path, 1, unreadable_message()));
+            let view = match CodeView::read(path, content, &repo.highlight_budget) {
+                Ok(view) => view,
+                Err(why) => {
+                    // Worth reading but unreadable: what it holds is not known, so say so once.
+                    if !server_code {
+                        out.push(not_assessed(path, 1, unreadable_message(&why)));
+                    }
+                    continue;
                 }
-                continue;
             };
             if !server_code {
                 out.extend(switch_findings(&view));
@@ -797,14 +801,16 @@ fn unshown_message(shape: shapes::Shape) -> String {
     )
 }
 
-fn unreadable_message() -> String {
-    "Not assessed: this file could not be read within the highlighter's limits on time, line \
-     length and nesting depth, so whether it switches an AI SDK client on for the browser, \
-     builds a Gemini SDK client with a key or calls a model API with an auth header is not \
-     known. \
-     Check it by hand, move any such call behind the app's own server endpoint, rotate any key \
-     that shipped and re-run the inspection."
-        .to_string()
+fn unreadable_message(why: &Unread) -> String {
+    format!(
+        "Not assessed: this file could not be read within the highlighter's limits on time, line \
+         length and nesting depth ({}), so whether it switches an AI SDK client on for the \
+         browser, builds a Gemini SDK client with a key or calls a model API with an auth header \
+         is not known. \
+         Check it by hand, move any such call behind the app's own server endpoint, rotate any \
+         key that shipped and re-run the inspection.",
+        why.reason()
+    )
 }
 
 /// A Not assessed row: the rule could not decide here, so the coverage statement says so
@@ -836,6 +842,8 @@ fn violation(path: &str, line: usize, message: String) -> ArchViolation {
 mod gemini;
 mod shapes;
 
+#[cfg(test)]
+mod budget_tests;
 #[cfg(test)]
 mod destination_tests;
 #[cfg(test)]

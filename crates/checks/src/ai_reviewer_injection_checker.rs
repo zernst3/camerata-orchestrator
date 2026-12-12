@@ -34,8 +34,9 @@
 
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_MEDIUM};
 use crate::extract::highlight::{
-    highlight, highlight_lang_for_path, line_ranges, HighlightStatus, TokenClass,
+    highlight_lang_for_path, highlight_with_clock, line_ranges, HighlightStatus, TokenClass,
 };
+use crate::extract::highlight_budget::HighlightBudget;
 
 pub const RULE_AI_REVIEWER_INSTRUCTIONS: &str = "SEC-NO-AI-REVIEWER-INSTRUCTIONS-1";
 
@@ -152,7 +153,7 @@ impl ArchChecker for AiReviewerInjectionChecker {
             .filter(|(path, _)| crate::arch_checker::matches_any_glob(INTEREST_GLOBS, path))
             .filter(|(path, _)| !SKIP_PATH_FRAGMENTS.iter().any(|frag| path.contains(frag)))
             .filter(|(path, _)| !crate::extract::paths::is_test_path(path))
-            .flat_map(|(path, content)| violations_in_file(path, content))
+            .flat_map(|(path, content)| violations_in_file(path, content, &repo.highlight_budget))
             .collect()
     }
 }
@@ -201,21 +202,27 @@ fn may_hold_a_phrase(content: &str) -> bool {
 
 /// Every violation in one file. Files that hold no phrase anywhere are skipped before any parse,
 /// which is nearly every file.
-fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
+fn violations_in_file(path: &str, content: &str, budget: &HighlightBudget) -> Vec<ArchViolation> {
     if !may_hold_a_phrase(content) {
         return Vec::new();
     }
-    comment_and_string_lines(path, content)
+    comment_and_string_lines(path, content, budget)
         .into_iter()
         .filter_map(|(line, text)| phrase_in(&text).map(|phrase| violation(path, line, phrase)))
         .collect()
 }
 
-/// `(1-based line, the comment and string text on it)` for every line that has any.
-fn comment_and_string_lines(path: &str, content: &str) -> Vec<(usize, String)> {
+/// `(1-based line, the comment and string text on it)` for every line that has any, highlighted
+/// within the run's highlight budget (#1023). A file past it is read by the lexical fallback,
+/// so it is never silent.
+fn comment_and_string_lines(
+    path: &str,
+    content: &str,
+    budget: &HighlightBudget,
+) -> Vec<(usize, String)> {
     let lang = highlight_lang_for_path(path);
     if lang.is_some() {
-        let highlighted = highlight(lang, content);
+        let highlighted = highlight_with_clock(lang, content, budget.per_file(), budget.clock());
         if highlighted.status == HighlightStatus::Highlighted {
             let ranges = line_ranges(content);
             return highlighted
@@ -289,6 +296,7 @@ mod tests {
         AiReviewerInjectionChecker.check(&RepoView {
             spec: "t/r",
             files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         })
     }
 

@@ -331,6 +331,7 @@ fn meter_with(config: EfficiencyConfig) -> UsageMeter {
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     })
 }
 
@@ -788,6 +789,7 @@ async fn the_spend_limit_stopping_the_step_leaves_every_finding_marked() {
         consensus: false,
         estimate_hint_usd: None,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     });
     let (findings, failed) = audit(&llm, &meter).await;
     assert_eq!(findings.len(), 1);
@@ -865,6 +867,7 @@ async fn a_billed_refusal_in_regeneration_counts_toward_the_cap_and_is_named_in_
         consensus: false,
         estimate_hint_usd: None,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     });
     let (out, failed) = regenerate_full_details(
         &llm,
@@ -1605,6 +1608,7 @@ async fn the_third_round_is_still_bounded_by_the_spend_limit() {
         consensus: false,
         estimate_hint_usd: None,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     });
     let (out, failed) = regenerate_full_details(
         &llm,
@@ -3164,6 +3168,7 @@ mod batch_route {
             clone_judge_model: None,
             consensus: false,
             checkpoint: Default::default(),
+            batch_highlight_budget: Default::default(),
         })
     }
 

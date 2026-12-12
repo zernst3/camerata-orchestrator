@@ -204,6 +204,7 @@ async fn export_text(regeneration_down: bool) -> (String, Vec<camerata_server::o
         fix_model: None,
         clone_judge_model: None,
         consensus: false,
+        batch_highlight_budget: Default::default(),
     });
     let (findings, _proposed, _recs, failed_passes, stage_samples) = ai_audit::audit_repo(
         &stub,

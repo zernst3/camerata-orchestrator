@@ -30,6 +30,10 @@ pub struct RepoView<'a> {
     /// look at files whose path matches one of its own [`ArchChecker::interest_globs`] —
     /// the caller is not required to pre-filter, but pre-filtering keeps the checker cheap.
     pub files: &'a [(String, String)],
+    /// How long a checker may spend highlighting one file to read its code tokens (#1023): the
+    /// batch inspection's Batch highlight budget per file, or the write-time gate's. A file
+    /// past it is a Not assessed row naming the budget, never read as clean.
+    pub highlight_budget: crate::extract::highlight_budget::HighlightBudget,
 }
 
 /// The severity vocabulary a violation carries — matches the existing `Finding.severity`
@@ -533,6 +537,7 @@ mod tests {
             let view = RepoView {
                 spec: "t/r",
                 files: fixture,
+                highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
             };
             let violations = checker.check(&view);
             assert!(
@@ -762,6 +767,7 @@ mod tests {
         let repo = RepoView {
             spec: "test/repo",
             files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         assert!(!DummyConfigGatedChecker.config_unsatisfied_for(&repo));
     }
@@ -772,6 +778,7 @@ mod tests {
         let repo = RepoView {
             spec: "test/repo",
             files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         assert!(DummyConfigGatedChecker.config_unsatisfied_for(&repo));
     }
@@ -787,6 +794,7 @@ mod tests {
         let repo = RepoView {
             spec: "test/repo",
             files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         let per_repo = checker_rule_ids_for_repo(&repo);
         let static_set = all_checker_rule_ids();
@@ -853,6 +861,7 @@ allowed_in = ["repositories"]
         let repo = RepoView {
             spec: "test/repo",
             files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         assert_eq!(checker_rule_ids_for_repo(&repo), all_checker_rule_ids());
     }
@@ -906,6 +915,7 @@ allowed_in = ["repositories"]
         let repo = RepoView {
             spec: "test/repo",
             files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         let ledger_ids = ledger_detector_rule_ids_for_repo(&repo);
         for gated in [
@@ -933,6 +943,7 @@ allowed_in = ["repositories"]
         let repo = RepoView {
             spec: "test/repo",
             files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         let ledger_ids = ledger_detector_rule_ids_for_repo(&repo);
         assert!(
@@ -964,6 +975,7 @@ allowed_in = ["repositories"]
         let repo = RepoView {
             spec: "test/repo",
             files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         let ledger_ids = ledger_detector_rule_ids_for_repo(&repo);
         for id in FIVE_REAL_DETECTOR_RULES {
@@ -992,6 +1004,7 @@ allowed_in = ["repositories"]
             let repo = RepoView {
                 spec: "t/r",
                 files: &f,
+                highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
             };
             assert!(
                 checker_rule_ids_for_repo(&repo).contains(id),
@@ -1004,6 +1017,7 @@ allowed_in = ["repositories"]
         let repo = RepoView {
             spec: "t/r",
             files: &java,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         assert!(!checker_rule_ids_for_repo(&repo).contains(id));
         assert!(!ledger_detector_rule_ids_for_repo(&repo).contains(id));
