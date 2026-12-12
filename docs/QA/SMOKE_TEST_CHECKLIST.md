@@ -1,16 +1,17 @@
 # Smoke test checklist: what the double week shipped
 
 One walk through every feature that landed on `feat/audit-report-export` from 2026-12-04 to
-2026-12-11 (issue #783), in the app and on the command line. It is broad, not granular: each item
+2026-12-12 (issue #783), in the app and on the command line. It is broad, not granular: each item
 is the feature's main flow, enough to find most problems by clicking through it. Edge cases stay
 with the automated tests.
 
 **Who uses it.** The agent smoke test of Dec 13 to 19 (the liveview build in Chrome, as the #757
 click-through drives it) and then the owner's own pass after Dec 20. Its other requirements are
-`docs/USER_GUIDE.md` (the reference for every word on screen) and the User flow and "Smoke test:"
+`docs/USER_GUIDE.md` (the reference for every word on screen; where it and the screen differ, the
+item names what the screen draws) and the User flow and "Smoke test:"
 line of each story it cites.
 
-**Built from** the commits on `feat/audit-report-export` up to `5b2c0667` (2026-12-11), the closed
+**Built from** the commits on `feat/audit-report-export` up to `1014feb2` (2026-12-12), the closed
 pull requests into it, each story's proof comment ("Smoke test:" line) and each epic's posted User
 flow: the Fix foundation (#252), the AI features (#384) and the agent pack (#387). Anything that had
 not landed by then is under [Cannot be smoked yet](#cannot-be-smoked-yet).
@@ -27,14 +28,22 @@ not landed by then is under [Cannot be smoked yet](#cannot-be-smoked-yet).
 - **In the agent walk:** Sonnet drives, saves a screenshot per step and does the first compare.
   Fable reviews every mismatch and a random sample of passes (default 10%, at least one per
   section), and files each confirmed bug as an issue titled `[smoke <item id>] <what is wrong>`,
-  with the item id, the step, the expected line, what it saw and the screenshot.
+  with the item id, the step, the expected line, what it saw and the screenshot. "If Fable
+  overturns a sampled pass, it re-reviews the rest of that section's passes." (owner, 2026-12-11)
 - **Every confirmed bug grows the gate.** Its fix adds a click-through or visual baseline that
   fails first on the bug and passes with the fix. Three or more bugs in one section or screen get
   broader click-through coverage of that area in the same week.
+- **Gate gaps** (owner, 2026-12-11). When an item passes and the coverage map
+  [`GATE_COVERAGE.md`](GATE_COVERAGE.md) marks it "none", note a gate gap on the item and add a
+  line for it under "Gate gaps found in the walk" in that file (create the file if it is gone). A
+  gap is not a bug: it gets no `[smoke ...]` issue. The map's rows are written by a read-only pass
+  early in the smoke week; until an item has a row there, the walk skips this note for it.
 - **Tags** on an item:
   - **Zero-token**: no model call. The agent smoke test runs only these by default.
   - **Paid**: needs a model call (API or Claude Code subscription). Needs the owner's yes first.
   - **Mac only**: needs macOS (launchd, the keychain, a `.dmg`). The owner's pass.
+  - **Owner only**: needs something the agent walk never does (setting a key or a token). The
+    item says why; the agent walk skips it.
   - **Fixture missing**: the repository has no committed fixture for it yet; the item says what
     to make by hand from made-up data, and [Fixtures still missing](#fixtures-still-missing)
     proposes the fixture.
@@ -56,7 +65,7 @@ cargo build -p camerata -p camerata-server --bins
 cargo build -p camerata-ui --features liveview-review --bin camerata-ui
 ```
 
-**S-2. Make a smoke folder and the four seeds.** Each seed goes into its own data folder, because
+**S-2. Make a smoke folder and the five seeds.** Each seed goes into its own data folder, because
 a seed refuses a folder that is not empty. `camerata seed-review` writes through the server's own
 stores and makes no model call and no network call; it needs `git` on the path.
 
@@ -65,18 +74,19 @@ export SMOKE="$(mktemp -d)"
 ```
 
 ```bash
-for v in base moved clean pack; do target/debug/camerata seed-review crates/server/fixtures/review-demo --data-dir "$SMOKE/$v" --variant "$v"; done
+for v in base moved clean moved-clean pack; do target/debug/camerata seed-review crates/server/fixtures/review-demo --data-dir "$SMOKE/$v" --variant "$v"; done
 ```
 
-Each run prints "Seeded project proj-1 into ..." and an `inspections:` line (the `moved` seed lists
-two, the earlier first). Keep the output: some items need an inspection id. Seeding a folder that
-is not empty is refused: "... is not empty. Seed into a new folder, or pass --force ...".
+Each run prints "Seeded project proj-1 into ..." and an `inspections:` line (the `moved` and
+`moved-clean` seeds list two, the earlier first). Keep the output: some items need an inspection
+id. Seeding a folder that is not empty is refused: "... is not empty. Seed into a new folder, or pass --force ...".
 
 | Seed | Project on the Projects home | What it holds |
 |---|---|---|
 | `base` | Acme Portal (`acme/portal`) | One inspection and the reviewer's work on it, with held rows. A real git clone, so the code viewer opens real code. |
 | `moved` | Acme Portal | The base, then a second inspection after the code moved: a stale decision, a stale edit, a new site. |
 | `clean` | Acme Portal | The base with every held row released: the release gate refuses nothing. |
+| `moved-clean` | Acme Portal | The clean seed, then the second inspection after the code moved: the earlier inspection has nothing held. |
 | `pack` | Acme (`acme/agent-pack-sample`) | The agent pack's client project, on a client engagement, with one sealed and released inspection. |
 
 **S-3. Start the server on one seed.** It listens on `127.0.0.1:8787`, where the app looks. The
@@ -125,10 +135,12 @@ cp -R crates/server/tests/fixtures/ai_detection/no_ai_repo "$SMOKE/no_ai_repo"
 for r in acme-ai-sample no_ai_repo; do git -C "$SMOKE/$r" init -q && git -C "$SMOKE/$r" add . && git -C "$SMOKE/$r" -c user.name=smoke -c user.email=smoke@example.com commit -qm sample; done
 ```
 
-**S-6. A zero-token inspection in the app.** On the Inspection screen, before **Start inspection**,
-untick **AI architectural review** and keep **Deterministic scans (floor + linters)** ticked. That
-pass spends no tokens (USER_GUIDE section 3). The #757 click-through runs the full scan on
-recorded judgments instead; by hand, deterministic only is the zero-token path.
+**S-6. A zero-token inspection in the app.** On the Inspection screen, under "2. Inspect", set
+**Checks to run** to **Deterministic checks only** before **Inspect code against selected rules**.
+The line beside it reads "Calls no model and costs nothing." and the estimate "$0, no model
+calls". The deterministic tools (ruff, osv-scanner and the others) download on first use, so the
+machine needs network to github.com. The #757 click-through runs the full scan on recorded
+judgments instead; by hand, deterministic only is the zero-token path.
 
 ---
 
@@ -147,12 +159,12 @@ recorded judgments instead; by hand, deterministic only is the zero-token path.
 
 ### PI-2. AI app chip in the detected stack (#370, #723)
 - **Fixture:** `$SMOKE/acme-ai-sample` and `$SMOKE/no_ai_repo` (S-5). **Tags:** Zero-token.
-- **Steps:** Create a project on the Projects home and open it. **Inspection**, choose
-  **Brownfield**, click **Browse for a local repo folder…**, pick `$SMOKE/acme-ai-sample`, click
-  **Propose rules**. Hover the chip. Then, in another project, do the same with `$SMOKE/no_ai_repo`.
+- **Steps:** On the Projects home, under "Create a project", type a name in the project name field
+  and click **Create & open**; it opens on **Inspection**. Choose **Brownfield**, click **Browse
+  for a local repo folder…**, pick `$SMOKE/acme-ai-sample`, click **Propose rules**. Hover the chip. Then, in another project, do the same with `$SMOKE/no_ai_repo`.
 - **You should see:** the detected stack list sits above the proposed rules; the row reads
   `non_github/acme-ai-sample` with the **AI app** chip and, under it, a "Found in:" line such as
-  "calls api.openai.com in supabase/functions/greeting/index.ts". The hover reads "Detected as an
+  "js-service/package.json (@anthropic-ai/sdk); ... and 16 more". The hover reads "Detected as an
   AI app: this repo uses an AI library or calls a model API." The no-AI row has no chip and no
   "Found in" line.
 - [ ] Pass
@@ -183,19 +195,32 @@ recorded judgments instead; by hand, deterministic only is the zero-token path.
   check.
 - **You should see:** the stack row shows Blockchain client (go-ethereum), Gin, Go modules and
   Spring; the pre-start check shows "Images, fonts and other binary files (not code) (.png, 1
-  file)" and "(.woff2, 1 file)", then "File type not recognized (.dll, 1 file)" and "File type not
-  recognized (.zzz, 1 file)", with no `.mod` row; **Start inspection** stays on.
+  file)" and "(.woff2, 1 file)", then "Compiled code and packaged builds (not source code) (.dll, 1
+  file)" (#996) and "File type not recognized (.zzz, 1 file)", with no `.mod` row; **Start inspection** stays on.
 - [ ] Pass
 - Problem: ______
 
 ### PI-5. A zero-token inspection runs and lands on Review (#757, #829)
-- **Fixture:** `$SMOKE/acme-ai-sample` (S-5). **Tags:** Zero-token.
-- **Steps:** In the project of PI-2, type a **Client name** (for example Example Client Ltd), pick
-  the rules, untick **AI architectural review** (S-6), click **Inspect**, read the pre-flight and
-  click **Start inspection**. Wait for the run to end and click **Review**.
-- **You should see:** the run goes as a job on the live run screen and ends; the results show the
-  kind tabs (**Queue**, **Conventions**, **No convention**, **Not assessed**) and **Review** opens
-  the lanes. The usage meter does not move. (The old synchronous route is gone: item CL-14.)
+- **Fixture:** `$SMOKE/acme-ai-sample` (S-5), in the project of PI-2. A project made on the
+  Projects home is a client engagement on the API backend (the Inspection settings read "Client
+  engagement: On"), so the run needs a spend limit. The tools need network (S-6). **Tags:**
+  Zero-token.
+- **Steps:** In the project of PI-2, on **Inspection**: (1) type Example Client Ltd in **Client
+  name** and leave the field. (2) Keep the proposed rules ticked: with none ticked the button only
+  says "Select at least one rule (tick its checkbox) to inspect against." (3) Under "2. Inspect",
+  set **Checks to run** to **Deterministic checks only** (S-6). (4) Leave **Spend limit (USD)**
+  empty and click **Inspect code against selected rules**. (5) Type 1 in **Spend limit (USD)**,
+  click **Inspect code against selected rules** again, read the **Pre-flight** panel and click
+  **Start inspection**. (6) Wait for the run to end and click **Review**.
+- **You should see:** (1) "Client name saved." (3) "Calls no model and costs nothing." and
+  "ESTIMATED COST $0, no model calls". (4) The **Pre-flight** panel reads "This client inspection
+  did not start: it needs a spend limit. Enter a spend limit above zero in US dollars (the
+  pre-flight suggests one), then start again. Nothing was read and no model was called."
+  (5) It reads "Spend limit: $1.00"; the run goes as a job on the live run screen and ends. (6) The
+  results show the kind tabs (**Queue**, **Conventions**, **No convention**, **Not assessed**) and
+  **Review** opens the lanes. The usage meter stays at $0.00 and 0 calls. (The old synchronous
+  route is gone: item CL-14.) Without network the start stops with "this inspection did not start:
+  ruff <version> could not be provisioned: ... Nothing was sent to a model."
 - [ ] Pass
 - Problem: ______
 
@@ -229,7 +254,9 @@ recorded judgments instead; by hand, deterministic only is the zero-token path.
 - **Fixture:** a copy of the rule library with one broken file (it never touches the checkout):
   `cp -R crates/rules/principles "$SMOKE/corpus" && printf 'not = [valid\n' > "$SMOKE/corpus/broken.toml"`.
   Start the server with `CAMERATA_CORPUS_PATH="$SMOKE/corpus"` added. **Tags:** Zero-token.
-- **Steps:** Set up an inspection as in PI-5 and click **Start inspection**. Click **Show**. Then
+- **Steps:** Set up an inspection as in PI-5 steps 1 to 5 (ticked rules, **Deterministic checks
+  only**, spend limit 1, **Inspect code against selected rules**) and click **Start inspection**.
+  Click **Show**. Then
   restart the server without `CAMERATA_CORPUS_PATH` and start again.
 - **You should see:** "Inspection not started" with a sentence naming `broken.toml` and a **Show**
   button; **Show** opens the Rules screen at that file; no run is saved. Without the broken file
@@ -322,6 +349,55 @@ recorded judgments instead; by hand, deterministic only is the zero-token path.
   that import a changed file (L lines))". The report's message gives, per repository, how many
   files were also read and how many lines they hold. It ends with what the search does not follow. (2) No "plus". (3)
   The rescan does not start and says why.
+- [ ] Pass
+- Problem: ______
+
+### PI-16. The live run screen shows true tool states (#198, bug cluster C, PR 932)
+- **Fixture:** the PI-5 run (`$SMOKE/acme-ai-sample` has a `package.json` with no lockfile).
+  **Tags:** Zero-token.
+- **Steps:** Watch the **Deterministic scan** panel on the live run screen while PI-5 runs.
+- **You should see:** a tool not started yet reads **queued**; the dependency audit row reads **not
+  checked** with its reason and no findings count; the count line reads "N/M tools, 1 not checked"
+  (one more for each tool that did not check). No row reads "done, 0 findings" for a tool that
+  checked nothing.
+- [ ] Pass
+- Problem: ______
+
+### PI-17. No false stall warning; one spend figure (#195, #197, bug cluster C, PR 932)
+- **Fixture:** `$SMOKE/acme-ai-sample` with **Checks to run** on **All checks**, the Agent finder
+  and a spend limit. **Tags:** Paid.
+- **Steps:** Run the inspection to its end on the CLI backend of an internal project, then on the
+  API backend.
+- **You should see:** no stall warning while pieces run (on the API backend a rate limit wait over
+  two minutes still shows it, #948); at the end the nav meter's dollars and calls match Actual cost
+  and the cost panel's "Spent".
+- [ ] Pass
+- Problem: ______
+
+### PI-18. Compiled builds are their own Not read group; LICENSE and NOTICE are docs; .csproj is read for the stack (#996, #992, PR 1029)
+- **Fixture:** made up by hand (Fixture missing). In `$SMOKE/dotnet-sample` put `bin/app.exe` (any
+  bytes), `LICENSE`, `NOTICE`, a `run` script and a `MyApp.csproj` that references
+  `Microsoft.AspNetCore`; commit as in S-5. **Tags:** Zero-token.
+- **Steps:** Open a project, **Inspection**, add the folder, click **Propose rules**, read the
+  stack row and the pre-start check.
+- **You should see:** `app.exe` under "Compiled code and packaged builds (not source code)", `run`
+  under "File type not recognized"; LICENSE and NOTICE are not in a not read group (they count as
+  docs); the stack row shows .NET and ASP.NET.
+- [ ] Pass
+- Problem: ______
+
+### PI-19. Rescan importers follow workspace crate and package names (#1003, PR 1031)
+- **Fixture:** made up by hand (Fixture missing). A Cargo workspace where `crates/cart` lists
+  `money = { path = "../money" }` and `crates/cart/src/total.rs` has `use money::rates::rate;`,
+  inspected once (PI-5). Then an npm workspace where `packages/web/src/cart.ts` imports
+  `@acme/money`, whose `package.json` has `"main": "src/index.ts"`. **Tags:** Paid (a rescan reads
+  with the model, as PI-15 step 1).
+- **Steps:** Change `crates/money/src/rates.rs` and commit; then in **Repository Workspace** tick **Also
+  read files that import a changed file** and click **Rescan changes**. Then the same in the npm
+  workspace, changing a file of `@acme/money`.
+- **You should see:** the header says "plus 1 file that imports a changed file"; the list names
+  `crates/cart/src/total.rs` (then `packages/web/src/cart.ts`); the report's note ends with the
+  sentence on what the search followed and did not follow.
 - [ ] Pass
 - Problem: ______
 
@@ -423,6 +499,18 @@ seed open in the review mount (S-4). The new AI lane (#759) has not landed: see
 - [ ] Pass
 - Problem: ______
 
+### R-9. The Queue table's bar names the decision a fresh one replaces (#1007, #1012, PR 1039)
+- **Seed:** the harness seed of `queue_replaced` (the `moved` seed's latest inspection saved as the
+  draft). **Tags:** Zero-token, Fixture missing (harness only).
+- **Steps:** `CAMERATA_CHROME=<a Chrome or Chromium binary> scripts/clickthrough.sh queue_replaced`.
+  By hand on the `moved` seed in the review mount, R-3 walks the same decision on the **Tree**.
+- **You should see:** the test passes: after "Continue where you left off", **Queue**,
+  `SEC-NO-RAW-SQL-CONCAT-1`, `src/orders/search.rs` and **Confirmed** on the moved row, the undo
+  bar reads "Confirmed 1 finding. It replaces an earlier decision." and the new record's
+  `replaces` is the stale Confirmed's id; the decision is recorded, never refused as out of date.
+- [ ] Pass
+- Problem: ______
+
 ---
 
 ## 3. Export
@@ -476,8 +564,7 @@ seed open in the review mount (S-4). The new AI lane (#759) has not landed: see
 - Problem: ______
 
 ### E-5. No package from an earlier inspection (#790)
-- **Seed:** two inspections with nothing held on the earlier one (the `moved-clean` seed, which only
-  the click-through harness makes today). **Tags:** Zero-token, Fixture missing.
+- **Seed:** `moved-clean` (two inspections, nothing held on the earlier one). **Tags:** Zero-token.
 - **Steps:** Open the earlier inspection as in R-4 and press **Export product**.
 - **You should see:** "This is an earlier inspection. It is read only." and no package recorded.
 - [ ] Pass
@@ -525,21 +612,36 @@ screen, **Governed Development**, and the client engagement refusals around it.
 - [ ] Pass
 - Problem: ______
 
-### C-2. A client engagement refuses push, ship and pull request routes (#785)
-- **Seed:** `pack` (client) and a new internal project made on the Projects home with **Client
-  engagement** turned off. **Tags:** Zero-token.
-- **Steps:** On Acme click **Create App**; try **Push and Ship** and **Open governance PR**; in the
-  CI-rules panel click **Create mechanical-rules CI story**. With no project open, click **Create
-  App**.
-- **You should see:** on the client project each shows the notice and nothing is created or sent
-  (no new project, no folder, no push); with no project open, Create App makes an internal project
-  named after the app.
+### C-2. A client engagement refuses push, ship and pull request controls (#785)
+- **Seed:** `pack` (Acme is on a client engagement; its clone is
+  `$SMOKE/pack/clones/acme-agent-pack-sample`). No token is set, so nothing could reach a remote
+  even if a refusal failed. **Tags:** Zero-token.
+- **Steps:** Open **Acme**. (1) **Repository Workspace**: click **Push** in the "SYNC (MAIN)" row,
+  then **Ship (push + PR)**. (2) **Inspection**: click **Browse for a local repo folder…**, pick
+  the clone, click **Propose rules**, then **Open governance PR** under the rules table.
+- **You should see:** after each click "Not sent. On a client engagement, delivery to the client's
+  repository waits for the approval step, which is not built yet. Nothing left this machine." In
+  Repository Workspace it sits under the button clicked with a **What the approval step will do**
+  button; for **Open governance PR** it shows as an error toast. Nothing else changes: the clone
+  stays on main, clean.
+- **Not in the walk:** **Push & open PR** (a unit's PR panel in **Governed Development**) and
+  **Create mechanical-rules CI story** (a unit's CI rules panel) need a unit past Authoring, which
+  takes a model draft or a code host token. Covered by
+  `uow::tests::delivery_click_tests::push_and_open_pr_on_a_client_engagement_shows_the_notice_and_sends_nothing_more`
+  and `uow::tests::ci_story_click_tests::the_create_story_control_on_a_client_engagement_shows_the_notice_and_sends_one_request`
+  (camerata-ui). Create App has no control on any screen: see
+  [Library only, covered by tests](#library-only-covered-by-tests).
 - [ ] Pass
 - Problem: ______
 
 ### C-3. A governed run never pushes on its own for a client (#778, #415)
-- **Seed:** a client project with a GitHub token set and a unit ready to run. **Tags:** Paid.
-- **Steps:** Run the unit through Development to its commit.
+- **Not in the agent walk.** Its main path needs a code host token on a client project, and no
+  item asks a tester to set a key or a token; a client project with a token is also the one place
+  the walk could reach a real remote. The decision is covered by
+  `governed_push::tests::a_client_engagement_never_pushes_whatever_the_token` (camerata-server).
+  **Tags:** Owner only, Paid: the owner sets their own token outside the walk, on a throwaway
+  repository of their own.
+- **Steps (owner):** Run a unit of a client project through Development to its commit.
 - **You should see:** the run stops at the local commit and its history reads "Committed locally.
   This is a client engagement, so the run does not push on its own: pushing `<branch>` waits for
   the operator's approval."; on an internal project the push goes as before.
@@ -674,18 +776,20 @@ Every command runs from the repository root with the debug build (`target/debug/
 shell with `CAMERATA_DATA_DIR` pointed at a seed or an empty folder under `$SMOKE`.
 
 ### CL-1. Schedule a project: set, show, pause, resume (#491, #809)
-- **Seed:** `clean` after E-1 (its **Export product** records the package that makes the
-  inspection released), with **Scheduled inspection spend limit** set to 250 in Limits (L-1). Stop
-  the server first. Run with `CAMERATA_DATA_DIR="$SMOKE/clean"`, `CAMERATA_NO_KEYCHAIN=1` and
-  `ANTHROPIC_API_KEY=dummy`. **Tags:** Zero-token.
-- **Steps:** `camerata schedule set proj-1 --day 3 --time 09:00` before E-1, then after it; then
-  `show`, `pause`, `resume`. Then without `ANTHROPIC_API_KEY`, `set` again.
-- **You should see:** before E-1, "A schedule needs a released inspection first. Release this
-  project's inspection, then set the schedule."; after it, "Saved. Monthly on day 3 at 09:00.
-  Next: <the next 3rd at 09:00>."; `show`
-  prints the same and "Spend limit per run: 250 US dollars."; `pause` ends "Paused. Nothing runs
-  and nothing is recorded as missed."; `resume` starts "Resumed."; without the key "Not saved: no
-  API key is stored." and no file written.
+- **Seed:** `clean`. Run with `CAMERATA_DATA_DIR="$SMOKE/clean"` and `CAMERATA_NO_KEYCHAIN=1`; leave
+  `ANTHROPIC_API_KEY` unset. **Tags:** Zero-token for steps 1 and 2; Owner only for step 3 (`set` saves
+  only with an Anthropic key stored, and no item asks a tester to set a key).
+- **Steps:** (1) `camerata schedule show proj-1`. (2) `camerata schedule set proj-1 --day 3 --time 09:00`
+  before E-1. (3) Owner, with their own key stored and after E-1 (its **Export product** records the
+  package that makes the inspection released) and **Scheduled inspection spend limit** set to 250
+  in Limits (L-1): `set` again, then `show`, `pause` and `resume`.
+- **You should see:** (1) "No schedule. This project is re-inspected only when you click
+  Re-inspect." and "Spend limit per run: not set. ...". (2) Exit 1 with "A schedule needs a
+  released inspection first. Release this project's inspection, then set the schedule."
+  (3) "Saved. Monthly on day 3 at 09:00. Next: <the next 3rd at 09:00>."; `show` prints the same
+  and "Spend limit per run: 250 US dollars."; `pause` ends "Paused. Nothing runs and nothing is
+  recorded as missed."; `resume` starts "Resumed.". With no key stored, `set` after E-1 reads "Not
+  saved: no API key is stored." and writes no file.
 - [ ] Pass
 - Problem: ______
 
@@ -712,13 +816,14 @@ shell with `CAMERATA_DATA_DIR` pointed at a seed or an empty folder under `$SMOK
 - [ ] Pass
 - Problem: ______
 
-### CL-4. Count names the binary group and go.mod (#861, #862)
+### CL-4. Count names the binary and compiled groups and go.mod (#861, #862, #996)
 - **Fixture:** `$SMOKE/binary-sample` (PI-4). **Tags:** Zero-token.
-- **Steps:** `camerata count` on the folder.
+- **Steps:** `camerata count "$SMOKE/binary-sample"`.
 - **You should see:** "not read, Images, fonts and other binary files (not code) (2 files, by
-  type: 1 .png, 1 .woff2)" and "not read, File type not recognized (2 files, by type: 1 .dll, 1
-  .zzz)". `go.mod` is listed under "not read, this file type is not inspected yet; only its
-  declared runtime and package versions are checked". The last line names the Blockchain client
+  type: 1 .png, 1 .woff2)", "not read, Compiled code and packaged builds (not source code) (1 file,
+  by type: 1 .dll)" (#996) and "not read, File type not recognized (1 file, by type: 1 .zzz)".
+  `go.mod` is listed under "not read, this file type is not inspected yet; only its declared
+  runtime and package versions are checked". The last line names the Blockchain client
   (go-ethereum) as read under the general rules only.
 - [ ] Pass
 - Problem: ______
@@ -732,13 +837,13 @@ shell with `CAMERATA_DATA_DIR` pointed at a seed or an empty folder under `$SMOK
 - Problem: ______
 
 ### CL-6. A rule library that did not load in full stops the inspection (#628)
-- **Fixture:** `$SMOKE/corpus` (PI-8). **Tags:** Zero-token (the default agent finder stops at
-  start).
-- **Steps:** with `CAMERATA_NO_KEYCHAIN=1` and `ANTHROPIC_API_KEY=dummy` (without a key the
-  missing-key refusal comes first; a dummy key cannot spend):
-  `CAMERATA_CORPUS_PATH="$SMOKE/corpus" camerata inspect --repo "$SMOKE/acme-ai-sample" --export "$SMOKE/c628.zip" --client "Example Client Ltd"`.
-- **You should see:** exit 1 and no ZIP, with "Not started: the rule library could not be fully loaded.
-  <...>/broken.toml: it is not valid TOML: ... Fix it and start again."
+- **Fixture:** `$SMOKE/corpus` (PI-8). **Tags:** Zero-token. No key: the plan only form reads no
+  credential, and a full run without a key stops at the missing key before the rule library.
+- **Steps:** with `CAMERATA_NO_KEYCHAIN=1` and no `ANTHROPIC_API_KEY`:
+  `CAMERATA_CORPUS_PATH="$SMOKE/corpus" camerata inspect --plan-only --repo "$SMOKE/acme-ai-sample" --export "$SMOKE/c628.zip" --client "Example Client Ltd"`.
+- **You should see:** exit 1 and no ZIP, with "camerata inspect --plan-only: Not started: the rule
+  library could not be fully loaded. <...>/broken.toml: it is not valid TOML: ... Fix it and start
+  again."
 - [ ] Pass
 - Problem: ______
 
@@ -805,11 +910,13 @@ shell with `CAMERATA_DATA_DIR` pointed at a seed or an empty folder under `$SMOK
 
 ### CL-11. Plan only names a stale exclude (#592)
 - **Fixture:** `$SMOKE/acme-ai-sample`. **Tags:** Zero-token.
-- **Steps:** From inside the folder, with `ANTHROPIC_API_KEY=dummy`: `camerata inspect --plan-only --internal --repo . --exclude "repo/src/**" --export "$SMOKE/out.zip" --client "Example Client Ltd"`.
+- **Steps:** From inside the folder, with no `ANTHROPIC_API_KEY` (the plan reads no credential): `camerata inspect --plan-only --internal --repo . --exclude "repo/src/**" --export "$SMOKE/out.zip" --client "Example Client Ltd"`.
   Then with `--exclude "acme-ai-sample/web/**"`.
 - **You should see:** the first exits 1 with "Cannot start: Excluded by agreement holds a pattern
-  that matches no file: "repo/src/**". ... Write it as "acme-ai-sample/src/**""; the second prints
-  the plan (the tools it would install) and exits 0.
+  that matches no file: "repo/src/**". Fix or remove it, then start again. ... Write it as
+  "acme-ai-sample/src/**""; the second prints the plan ("figures only. No model call, no network,
+  no credential read, nothing saved.", then "API key: not checked (a real run refuses without
+  one)." and the files admitted) and exits 0.
 - [ ] Pass
 - Problem: ______
 
@@ -906,6 +1013,10 @@ Each line is a feature that shipped (or is in review) with no way to click or ru
 | Fitted and made-up rule ids in the export | #742 | `minors_tests` (by hand it needs a Paid run with a fitted id) |
 | Resume keeps a raised spend limit | #753 | the app route rehearsal tests (by hand it needs a Paid outage) |
 | One word per concept: grouping terms | #744, #614 | the vocabulary tests; the words are checked on every screen of this walk |
+| Create App refuses a client engagement; with no project it makes an internal one | #785 | `client_delivery::tests::run_create_app_on_a_client_engagement_sends_nothing_creates_nothing` and the other `create_app` tests there (camerata-server). It is the `POST /api/apps` route; no screen has a Create App control. |
+| A one-Fix Task takes its ticket's title; the gate refuses a title that differs or reads All | #1024 (PR 1051) | `cargo nextest run -p camerata-server --lib -E 'test(task_title_tests)'` (10 tests) |
+| AI call map: an unlisted function of a listed SDK module fails closed | #1025 (PR 1034) | `cargo test -p camerata-checks --lib model_calls::tests::unlisted_functions` (14 tests); the map is not in the scan yet (#835) |
+| A pass that did not run says why in the Not checked sheet | #999 (PR 1029) | `crates/server/src/tests/pass_not_run_reason.rs`; by hand it needs a tool that cannot install, so no network for the tooling folder |
 
 ### Developer tooling (no product surface)
 
@@ -913,8 +1024,9 @@ Click-through harness waits and settling (#749), rehearsal hardening (#745, #748
 clone lints (#825), Mac-only test fixes (#741), test-ignore allowlist (#361), child process reaping
 (#82), stack boxing (#738), load-proof timing tests (#629, #704, #994, #1009), dead API address for
 tests (#887, #914), test hygiene (#922, #901, #830, #848, #637), the disk guard keeping kept builds
-(#873), the visual test's Chrome launch (#870), CI on more branch kinds, apt retries (#989) and the
-incremental cache turned off. Each pull request names its own command; none has a screen.
+(#873), the visual test's Chrome launch (#870), CI on more branch kinds, apt retries (#989), the
+incremental cache turned off, the lighter CI set on cloud builder branches (#1047, PR 1052) and the
+Script tests job that runs every `scripts/test-*.sh` (#1022, PR 1032). Each pull request names its own command; none has a screen.
 
 The "by Cantus Works" branding (#751) is in `README.md` and `LICENSE`, not in the app.
 
@@ -931,7 +1043,7 @@ run in the catch-up week as they are; the paid runs need the owner's yes.
 | E-4 | A chain-app sample with wallet keys | Do not commit key-shaped values: the repository is public and push protection may refuse them. Add a script that writes made-up keys into a temp copy at test time, then a zero-token inspection. |
 | E-6 | An npm sample with a via-parent advisory and an override | Commit a small `package.json` and `package-lock.json` pair; zero-token, but the advisory feed needs the network. |
 | R-7 | A run with a model-found convention departure | Paid run on `acme-ai-sample` or `e2e_report_repo`; then add the row to the review-demo fixture so `seed-review` carries it. |
-| R-8, E-5, PI-10, CL-8 | Seeds that only the click-through harness makes (`coverage_note_repos`, `moved-clean`, a run outside every project) | Add `moved-clean` to `seed-review --variant` (the server already has it) and expose the other two as variants. |
+| R-8, PI-10, CL-8 | Seeds that only the click-through harness makes (`coverage_note_repos`, a run outside every project) | Expose both as `seed-review --variant` values, as `moved-clean` already is. |
 | CL-7 | A Vite app whose browser code calls a model API | Add the CL-7 folder as a planted case of `acme-ai-sample` (its `vite-app` holds the runtime cases only). Zero-token. |
 | E-7 | A deep report holding a recorded fixture key | A seed variant that writes one, from the `key_values` tests. |
 | AI lane (#759) | `--variant ai` and `--variant no-ai` | Land with PR 1057. |
