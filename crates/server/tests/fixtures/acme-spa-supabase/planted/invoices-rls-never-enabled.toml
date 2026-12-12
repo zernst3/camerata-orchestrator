@@ -1,0 +1,9 @@
+id = "invoices-rls-never-enabled"
+issue = 853
+claim = "rls-on-every-exposed-table"
+rule_id = "SUPABASE-RLS-ENABLED-1"
+file = "supabase/migrations/20240102000000_invoices.sql"
+marker = "planted: invoices-rls-never-enabled"
+expect = "finding"
+found_by = "deterministic"
+why = "public.invoices is created in an exposed schema and row level security is never turned on, so the anon key reads every invoice."

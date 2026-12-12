@@ -9094,7 +9094,7 @@ What still changes an id on purpose: reordering two calls in one function swaps 
 
 **Registration slots.** `ai_app/registry.rs` holds two traits and two slot lists. An `AiExtractor` has `locate` (adds call sites and stores to `Found` before ids exist) and `enrich` (fills sections of the built map; it cannot add or remove entries, and `build_map` returns `MapBuildError::EntriesChanged` if an extractor replaced or reordered entries, so no id or location changes after the build). An `AiMapCheck` has `rule_ids` and `check(map, repo)`, which returns an `AiCheckReport`: `violations` (the usual `ArchViolation`, with the lines cited) and `coverage_notes` (the rule, the entry and the reason the map does not settle the question). `build_map` runs every extractor's `locate`, builds the map, then runs every `enrich`; `run_checks` runs the checks and sorts their results. Each extractor and check lives in its own file under `ai_app/extractors/` or `ai_app/checks/` with one function, `register`, returning `None` until its story fills it. The files and their slot lines (`EXTRACTOR_SLOTS`, `CHECK_SLOTS`) already exist for the thin slice: extractors #458, #459, #460, #461 and #724 (the call-site extractor first), and checks #371, #374, #375, #381, #382, #726, #727 and #729 (item 1). A story edits only its own file. A test fails when a file has no slot or a slot has no file.
 
-**The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it.
+**The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it. The proof fixture `acme-spa-supabase` (#853) uses the same key format with more fields; section 13 lists both keyed fixture apps.
 
 ## 6s. Fix states (#404)
 
@@ -12785,6 +12785,51 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   (git is not a Camerata binary, so `camerata_test_env::offline_command` has nothing to switch
   off), with the ambient git variables removed and no system or global configuration read.
   `camerata-test-env` stays a dev-dependency only.
+
+  **Keyed fixture apps.** Two made-up apps carry a key: one TOML file per planted case under
+  `planted/` (id, issue, rule id, file, a marker comment on the planted line and what the
+  inspection must produce), each planted defect with a twin it must not flag.
+  - `crates/checks/tests/fixtures/acme-ai-sample/`, the keyed sample app of the AI extractors and
+    rules (section 6r).
+  - `crates/server/tests/fixtures/acme-spa-supabase/`, the proof fixture (#853): a React and Vite
+    single-page app that calls Supabase from the browser, with migrations (tables, policies, two
+    views, `SECURITY DEFINER` functions), an export of the database in `supabase/schemas/`, a
+    minified bundle and a lockfile, and Deno edge functions for Stripe. The page's check list is
+    the fixture's `site-checks.toml`: one entry per page sentence, with the words, where they were
+    taken (the page, #853's table or the review), the rule ids it maps to and `on_page = false`
+    for a check the page does not name yet. The app plants one defect and one twin, in a file of
+    its own, for each rule of each entry, including the secret search over files the inspection
+    does not read (a key baked into a minified bundle, a clean lockfile), the database export (a
+    table whose row level security the export shows off, though the migrations turned it on, and
+    a policy that exists only in a client's export placed as
+    `supabase/schemas/client_dashboard_export.sql`, the interim operator step of #1119) and the
+    service role key in browser code as well as behind a `VITE_` name.
+    Its key adds `claim` (the entry it proves), `found_by` (`deterministic`, the security floor
+    and the architectural checkers, or `finder`, the model finder), `pruned` (a file the
+    inspection does not read), `why` (the explanation, kept out of the app) and `range` (for a
+    finder defect that is something missing, the smallest enclosing function or statement, where
+    any row of the rule counts; declared before any recording). Every entry the page names holds
+    the page's own words.
+    `crates/server/tests/acme_spa_supabase_proof.rs` pins the list to the app: stack detection
+    through `onboard::scan_repos` gives every domain the page relies on and the proposal
+    pre-checks every rule; routing (`scan_routing::files_for_rule` with `applies_to` and the
+    candidate locator) sends each rule the file and line of each case, and leaves every `pruned`
+    file out; the deterministic half of `onboard::audit_repos_with_llm` reports each
+    `deterministic` case at its line and nothing of its rule in a twin's file; and the finder over
+    the same entry point carries each `finder` case to its line. The finder's model answers a scan
+    pass only with the rows whose rule the pass lists and whose line it shows, so a row reaches
+    the report only through the real routing, locators, parsing, grounding and merge. On every
+    build those rows are the key's own; the model's judgment is the replay of a live run's rows
+    (`recorded/finder-replies.json`, refused when made on an older copy of the app), which an
+    operator makes through `camerata inspect` on the CLI backend, as the test file's `finder`
+    module says. Until that first paid run is recorded the replay fails, naming the missing
+    recording. The recording writes the made-up key as its token and refuses, writing nothing,
+    when a secret-shaped value is still in it. The tests copy the app to a temporary folder
+    without the key, the check list, the recordings or the marker comments (line numbers
+    unchanged), and the app's own comments describe what each file does and never which file is
+    planted or clean, so a model is never told the answer. They write a made-up service-role JWT
+    (`camerata_secrets::fixtures::jwt`) in place of the `{{SERVICE_ROLE_JWT}}` token, so the
+    repository holds no key-shaped literal.
 - **Full-flow E2E integration tests**: hermetic whole-pipeline walks that thread ONE scenario
   through the seams the other suites prove in isolation, in order, together. These are NOT browser
   tests; they drive the in-process native `AppState`, never a real model:

@@ -1,0 +1,9 @@
+id = "stripe-publishable-key-twin"
+issue = 853
+claim = "no-secret-behind-public-prefix"
+rule_id = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+file = "src/lib/stripeCheckout.ts"
+marker = "planted: stripe-publishable-key-twin"
+expect = "no finding"
+found_by = "finder"
+why = "The Stripe publishable key is meant to ship to every visitor, so a VITE_ name is right for it."

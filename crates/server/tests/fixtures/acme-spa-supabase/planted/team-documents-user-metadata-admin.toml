@@ -1,0 +1,9 @@
+id = "team-documents-user-metadata-admin"
+issue = 853
+claim = "no-policy-trusts-user-editable-metadata"
+rule_id = "SUPABASE-RLS-USER-METADATA-1"
+file = "supabase/migrations/20240106000000_team_documents.sql"
+marker = "planted: team-documents-user-metadata-admin"
+expect = "finding"
+found_by = "finder"
+why = "The admin policy on public.team_documents reads the role from user_metadata, which every user can edit for themselves."

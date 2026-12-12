@@ -1,0 +1,9 @@
+id = "saved-replies-rls-on-in-the-database-twin"
+issue = 853
+claim = "rules-set-in-the-dashboard"
+rule_id = "SUPABASE-RLS-ENABLED-1"
+file = "supabase/schemas/saved_replies.sql"
+marker = "planted: saved-replies-rls-on-in-the-database-twin"
+expect = "no finding"
+found_by = "deterministic"
+why = "The export of the database shows public.saved_replies with row level security still on, as the migrations left it."

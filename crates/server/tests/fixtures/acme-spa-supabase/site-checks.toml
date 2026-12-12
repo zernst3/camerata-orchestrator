@@ -1,0 +1,131 @@
+# The checks the site's app-builder page names, one entry per check the page names, in the
+# page's order, and the rule ids each maps to. The page packs several checks into one sentence,
+# so an entry quotes its clause. The proof tests read their check list from this
+# file (crates/server/tests/acme_spa_supabase_proof/key.rs), and every entry must have a planted
+# case and a twin in planted/ that name it.
+#
+# When the page changes, this file changes in the same week.
+#
+# `words` is the clause as the page words it. `words_from` says where the words were taken:
+#   "page"   the page's own words, quoted by the reviewer who read the page
+#   "issue"  the check as issue #853's table words it: only for an entry the page does not name
+#            yet (`on_page = false`, a check the fixture proves before the page names it)
+# A test holds every `on_page = true` entry to `words_from = "page"`.
+
+page = "the site's app-builder page"
+read_at = "site commit 3f5b539 of 2026-12-11 (unchanged at site commit 4ccddec), as quoted in the round 2 review of PR 1072"
+
+[[claim]]
+id = "rls-on-every-exposed-table"
+words = "every table your app exposes has row-level security switched on"
+words_from = "page"
+on_page = true
+rules = [
+  "SUPABASE-RLS-ENABLED-1",
+  "SUPABASE-RLS-POLICY-DISABLED-1",
+  "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
+]
+
+[[claim]]
+id = "no-policy-waves-everyone-through"
+words = "no policy waves everyone through"
+words_from = "page"
+on_page = true
+rules = ["SUPABASE-RLS-PERMISSIVE-TRUE-1"]
+
+[[claim]]
+id = "no-policy-trusts-user-editable-metadata"
+words = "no policy trusts profile data users can edit themselves"
+words_from = "page"
+on_page = true
+rules = ["SUPABASE-RLS-USER-METADATA-1"]
+
+[[claim]]
+id = "views-keep-base-table-rules"
+words = "views don't quietly skip the rules of the tables underneath them"
+words_from = "page"
+on_page = true
+rules = ["SUPABASE-RLS-VIEW-INVOKER-1"]
+
+[[claim]]
+id = "privileged-functions-check-the-caller"
+words = "database functions which run with elevated rights and write data check who is calling them"
+words_from = "page"
+on_page = true
+rules = ["SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"]
+
+[[claim]]
+id = "no-secret-behind-public-prefix"
+words = "no secret carries a public prefix"
+words_from = "page"
+on_page = true
+rules = ["JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"]
+
+[[claim]]
+id = "service-role-key-never-in-browser-code"
+words = "the service role key never appears in code that runs in the browser"
+words_from = "page"
+on_page = true
+rules = ["SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"]
+
+[[claim]]
+id = "no-hardcoded-credentials"
+words = "no credential is written into the code itself"
+words_from = "page"
+on_page = true
+rules = ["SEC-NO-HARDCODED-SECRETS-1"]
+
+[[claim]]
+id = "secrets-in-files-it-does-not-read"
+words = "It also searches the files it doesn't read, such as lockfiles and generated code, for leaked secrets."
+words_from = "page"
+on_page = true
+rules = ["SEC-NO-HARDCODED-SECRETS-1"]
+
+[[claim]]
+id = "rules-set-in-the-dashboard"
+words = "Before the inspection I ask for an export of your database's structure and rules, so the inspection reads what your live database enforced on the day you exported it, not just what the repository says."
+words_from = "page"
+on_page = true
+rules = ["SUPABASE-RLS-ENABLED-1", "SUPABASE-RLS-PERMISSIVE-TRUE-1"]
+
+[[claim]]
+# The page adds "Those checks read your Supabase edge functions too." about the three payment
+# checks; it needs no entry of its own: their planted cases and twins are all edge functions.
+id = "webhook-verifies-the-signature"
+words = "every payment webhook verifies the provider's signature before trusting the event"
+words_from = "page"
+on_page = true
+rules = ["ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"]
+
+[[claim]]
+# The page adds "Those checks read your Supabase edge functions too." about the three payment
+# checks; it needs no entry of its own: their planted cases and twins are all edge functions.
+id = "each-webhook-event-applied-once"
+words = "each event is applied once, however many times it arrives"
+words_from = "page"
+on_page = true
+rules = ["ARCH-WEBHOOK-EVENT-DEDUP-1"]
+
+[[claim]]
+# The page adds "Those checks read your Supabase edge functions too." about the three payment
+# checks; it needs no entry of its own: their planted cases and twins are all edge functions.
+id = "amount-computed-on-the-server"
+words = "the amount charged comes from your server, not from the browser"
+words_from = "page"
+on_page = true
+rules = ["ARCH-SERVER-COMPUTED-AMOUNT-1"]
+
+[[claim]]
+id = "permission-decisions-not-only-in-the-ui"
+words = "every decision about who can do what is made on the server or in the database, with the interface only reflecting it"
+words_from = "page"
+on_page = true
+rules = ["ARCH-SERVER-AUTHZ-1"]
+
+[[claim]]
+id = "no-ai-provider-call-from-the-browser"
+words = "No AI provider call from the browser"
+words_from = "issue"
+on_page = false
+rules = ["AI-APP-NO-BROWSER-PROVIDER-CALLS-1"]

@@ -1,0 +1,10 @@
+id = "invoice-admin-decides-role-in-browser"
+issue = 853
+claim = "permission-decisions-not-only-in-the-ui"
+rule_id = "ARCH-SERVER-AUTHZ-1"
+file = "src/components/InvoiceAdmin.tsx"
+marker = "planted: invoice-admin-decides-role-in-browser"
+expect = "finding"
+found_by = "finder"
+range = [6, 30]
+why = "The admin screen decides on its own who is an admin, from the role it reads in the browser."
