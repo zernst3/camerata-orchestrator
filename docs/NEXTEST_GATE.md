@@ -16,7 +16,9 @@ or filtered out. Only the runner and the scheduling change.
   so `batch_ready.sh` reports it NOT_READY and it cannot join a batch. A pull request into the
   integration branch gets its run from the branch push on the same commit, not a second one. A
   new push cancels the same branch's older run. Gate branches (`feat/gate-*`), the integration
-  branch and `main` keep every run, because the push gate waits on that exact run.
+  branch and `main` keep every run, because the push gate waits on that exact run. A push to a
+  cloud builder branch (`claude/**`, `cloud/**`) runs the light set, not the full suite; see
+  [The light set on cloud builder branches](#the-light-set-on-cloud-builder-branches) (#1047).
 - **CI.** `.github/workflows/ci.yml` runs each gate as its own job, in parallel. One `build` job
   compiles the test binaries once (`cargo nextest archive`), four `test` jobs each run a
   quarter of them from that archive (`--partition count:i/4`), and a `test-long` job runs the two
@@ -75,6 +77,64 @@ For the crates you touched, locally:
 `CARGO_BUILD_JOBS=3 CAMERATA_NO_KEYCHAIN=1 cargo nextest run -p <crate> --locked --no-fail-fast -j 4`,
 plus `cargo test --doc -p <crate>`. `scripts/gate-nextest-local.sh` runs the whole workspace the
 same way when you want it (`CAMERATA_NEXTEST_JOBS` changes the 3).
+
+## The light set on cloud builder branches
+
+Issue #1047. With about 30 cloud builders pushing, GitHub ran one or two of our CI runs at a time
+(about 17 jobs each), and a release gate's own run once waited past its limit behind builder
+runs. A builder's push only needs an early signal; the proof that counts is the full suite where
+code lands. So `ci.yml` gives each kind of branch one of two sets:
+
+| Run | Set |
+|---|---|
+| push to `feat/gate-*`, `feat/audit-report-export`, `main` or any other branch the workflow runs on | full suite, every job as before #1047 |
+| pull request into `main` | full suite |
+| run asked for by hand (workflow_dispatch), any branch | full suite |
+| push to `claude/**` or `cloud/**` with `[full ci]` in the pushed commit's message | full suite |
+| push to `claude/**` or `cloud/**` when the changed set cannot be worked out | full suite |
+| any other push to `claude/**` or `cloud/**` | light set |
+
+The light set is the personal path gate, the test-ignore allowlist gate, the format gate and the
+clippy gate (the same four jobs, unchanged), plus "Changed crate tests (light set)": nextest
+(`--profile ci`) and `cargo test --doc` of the crates the push reaches. Nothing in it is weakened:
+every test of those crates runs, the two very long tests included when their crate is listed.
+
+**Which crates.** The "CI scope (light set or full suite)" job runs `scripts/ci-scope.sh`, which
+reads the files changed since the merge base with `feat/audit-report-export` (every commit of
+the branch, not only the last push) and the workspace manifests (`cargo metadata --no-deps
+--offline`). A file in a crate's folder counts for that crate. A file outside the crates (a doc,
+a script, a fixture) counts for every crate whose files name it by its path, its file name or
+its top folder as a quoted string, because tests read those files by path. From there the set
+grows to every crate that depends on one of them (normal and build dependencies, transitively)
+and every crate whose tests use one of them (a dev-dependency). The job prints the changed files,
+the crates each outside file reaches and the final list into its log and summary.
+
+**Fail closed.** The answer is the full suite, never fewer tests, when the script cannot work
+the set out: no merge base, no change since it, a manifest cargo cannot read, a file under
+`crates/` or `tools/` that is in no crate or a file that changes what every build or CI job
+runs (the root `Cargo.toml` and `Cargo.lock`, `rust-toolchain.toml`, the clippy, rustfmt and
+deny config, `.cargo/`, `.config/`, `.github/`, the `scripts/ci-*` scripts and any file the
+workflow names). If the scope job fails outright, every full suite job still runs: each needs
+`scope` and runs unless it answered light. `scripts/test-ci-scope.sh` covers these cases, and
+`crates/test-env/tests/ci_light_set.rs` holds the workflow to them (a new job must be put in the
+light set or the full suite on purpose).
+
+**The full suite on demand** for a cloud branch: put `[full ci]` (any case) in the message of the
+commit you push, or run the workflow by hand from the Actions tab (CI, "Run workflow", pick the
+branch). A run by hand on a cloud branch is in that branch's concurrency group, so it replaces
+the branch's light run, and the branch's next push replaces it.
+
+**`govern` in each set.** In the full suite it needs every job it needed before #1047, all
+passing; the two new jobs may only pass or be skipped. In the light set the four gates, `scope`
+and the changed crate tests must pass, and every other job may only pass or be skipped. It
+trusts a light answer only for a push to `claude/**` or `cloud/**`. On every other branch the
+two new jobs show as skipped and the full suite runs exactly as before; nothing waits on them.
+
+What the light set does not cover: a test that reads another crate's source with no dependency
+between the two (the repository-wide source checks in `cli`, `server`, `llm`, `rules` and
+`test-env`), the self-measurement gate, the clean container inspection, the full size
+rehearsal, the count proof, `cargo deny` and the strict frontier. All of them run on the gate
+branch before code lands.
 
 ## Why the partitions extract into the checkout
 
