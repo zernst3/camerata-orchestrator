@@ -66,11 +66,12 @@ fn filled_call() -> CallSite {
             start_line: 30,
             end_line: 34,
         },
-        kind: PromptKind::TemplateFile {
+        kind: Fact::determined(PromptKind::TemplateFile {
             path: path("prompts/summarize.txt"),
-        },
+        }),
         size: Fact::determined(PromptSize::Medium),
         includes_input: Fact::determined(true),
+        note: Some(PromptNote::NotTraced),
     }]);
     site.tools = Traced::complete(vec![ToolRef {
         name: "lookup_order".into(),

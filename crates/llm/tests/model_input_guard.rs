@@ -342,6 +342,84 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/ai_app/extractors/prompts/keys.rs",
+        "the prompt extractor's key table (#459): names the Vercel AI SDK package as data, to read \
+         its calls' options in client source; the checks crate has no HTTP dependency",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/prompts/tests/ecma.rs",
+        "the prompt extractor's tests (#459): client-source fixtures that call model SDKs, \
+         read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/prompts/tests/fail_closed.rs",
+        "the prompt extractor's tests (#459): client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/prompts/tests/python.rs",
+        "the prompt extractor's tests (#459): client-source fixtures that call model SDKs, \
+         read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/prompts/tests/review.rs",
+        "the prompt extractor's tests (#459): client-source fixtures that call model SDKs, \
+         read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/prompts/tests/secrets.rs",
+        "the prompt extractor's tests (#459): client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/prompts/tests/sizes.rs",
+        "the prompt extractor's tests (#459): client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/inputs/tests/ecma.rs",
+        "the inputs extractor's tests (#461): client-source fixtures that call model SDKs, \
+         read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/inputs/tests/hints.rs",
+        "the inputs extractor's tests (#461): client-source fixtures that call model SDKs, \
+         read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/inputs/tests/python.rs",
+        "the inputs extractor's tests (#461): client-source fixtures that call model SDKs, \
+         read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/inputs/tests/review.rs",
+        "the inputs extractor's tests (#461): client-source fixtures that call model SDKs, \
+         read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/inputs/tests/values.rs",
+        "the inputs extractor's tests (#461): client-source fixtures that call model SDKs, \
+         read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/server/src/release_gate/ai_map_secrets_tests.rs",
+        "the release gate's AI map secrets test (#459): a client-source fixture that calls a model \
+         SDK, read as text by the map and never run",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/model_calls/tests/unlisted_functions.rs",
         "the model call-site extractor's tests (#1025): client-source fixtures that call \
          functions of model SDK modules the table does not list, read as text",

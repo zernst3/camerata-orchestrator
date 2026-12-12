@@ -115,8 +115,10 @@ fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 /// Where the checks crate says "repository" on purpose, as (file, the line's text): a code word
 /// or a different thing than the repo a client sends us. The layer name the architecture config
 /// matches, and the data layer a handler must delegate to (the repository pattern), are not the
-/// code repo. The log line is for the machine's own log, not a client file.
-const REPOSITORY_STAYS: [(&str, &str); 5] = [
+/// code repo. The log line is for the machine's own log, not a client file. The AI map's prompt
+/// reader (#461) lists `repository` among the words that name a database object
+/// (`userRepository.findOne`), the same data layer pattern.
+const REPOSITORY_STAYS: [(&str, &str); 6] = [
     ("architecture_config.rs", "\"repositories\","),
     (
         "architecture_config.rs",
@@ -131,6 +133,7 @@ const REPOSITORY_STAYS: [(&str, &str); 5] = [
         "delegate to a service/repository",
     ),
     ("repo_path.rs", "repositories can be opened"),
+    ("sources.rs", "\"repository\","),
 ];
 
 /// The checks crate's finding messages reach the client as the detail of a problem

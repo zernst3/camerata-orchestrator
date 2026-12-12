@@ -1,0 +1,6 @@
+# #461: the twin: the call's one input is the database read product.title, with no hint.
+id = "inputs-title-only-twin"
+issue = 461
+file = "py-service/app/product_blurb.py"
+marker = "planted: inputs-title-only-twin"
+expect = "entry"

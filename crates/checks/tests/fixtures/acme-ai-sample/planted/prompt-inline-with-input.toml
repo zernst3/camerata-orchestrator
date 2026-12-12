@@ -1,0 +1,6 @@
+# #459: the map holds the prompt at this line: kind inline literal, includes_input true.
+id = "prompt-inline-with-input"
+issue = 459
+file = "js-service/src/support-reply.js"
+marker = "planted: prompt-inline-with-input"
+expect = "entry"

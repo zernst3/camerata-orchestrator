@@ -1265,3 +1265,7 @@ pub(crate) fn cover_version_problems(
 
 #[cfg(test)]
 mod cli_stage_tests;
+
+// The AI map's prompts and inputs (#459, #461) never carry a prompt's secret into the package.
+#[cfg(test)]
+mod ai_map_secrets_tests;

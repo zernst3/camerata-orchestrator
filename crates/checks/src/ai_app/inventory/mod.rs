@@ -43,6 +43,8 @@ pub mod prompts;
 pub mod tools;
 
 #[cfg(test)]
+mod schema_v6_tests;
+#[cfg(test)]
 mod tests;
 
 pub use context::{CallContext, Entrypoint, EntrypointKind, Runtime};
@@ -55,7 +57,7 @@ pub use inputs::{DataHint, DataInput, InputSource};
 pub use limits::{CallLimits, Setting};
 pub use model_id::ModelId;
 pub use outputs::{OutputSink, RunsAs, RunsAsKind, SinkKind};
-pub use prompts::{PromptKind, PromptRef, PromptRole, PromptSize};
+pub use prompts::{PromptKind, PromptNote, PromptRef, PromptRole, PromptSize};
 pub use tools::{StoreAccess, ToolRef, VectorStore};
 
 use serde::{Deserialize, Serialize};
@@ -76,7 +78,12 @@ use std::collections::BTreeMap;
 /// Version 3 (#836): [`Operation`] gained `image`, `speech`, `transcription`, `translation` and
 /// `moderation`.
 /// Version 4 (#998): [`Operation`] gained `video` and `ocr`.
-pub const SCHEMA_VERSION: u32 = 4;
+/// Version 5 is #835's (PR 1044).
+/// Version 6 (#459): [`PromptRef::kind`] became a [`Fact`], so a prompt whose kind the code does
+/// not settle is listed as not determined with its reason rather than left out, and
+/// [`PromptRef`] gained `note` ([`PromptNote`]). No map before version 6 held a prompt (no
+/// extractor filled the list), so every older map still loads.
+pub const SCHEMA_VERSION: u32 = 6;
 
 /// The language of the file a call site is in. The extractors cover these three (#458).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
