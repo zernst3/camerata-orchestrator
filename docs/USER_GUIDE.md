@@ -275,13 +275,16 @@ The other forms a secret takes stay out as well:
   with a mark on it (`secᎡ҃ets.yml`) still leave it out. Such a character inside a key or token
   qualifier or an environment name leaves the file out when the word it could complete would
   (`secrets-prᎤd.js` may be `secrets-prod.js`, and a folder named so leaves out its source files
-  too); a short Cyrillic name is still copied when no rule would meet it. A name written in Chinese, Japanese,
+  too), also with a separator look-alike right beside it (`key∙Ꮒrod.js` may be `key-prod.js`,
+  `my∙Ꮒpikey.py` may be `my-apikey.py`); a qualifier or environment name alone (`my∙Ꮒpi.py`) and
+  a short Cyrillic name are still copied when no rule would meet them. A name written in Chinese, Japanese,
   Korean, Arabic, Hebrew, an Indic script or Thai is copied unless one of those readings meets a
   rule, for up to six runs of unreadable characters (characters side by side) whose readings
   number at most 16,384 (longer runs need more readings, so five runs of four characters are
   already past it). Above that the name cannot be read every way and is left out as unsure: a long Russian or Greek name, or a
   name in one of those scripts with seven or more separated words, stays out, is named in the run
-  record and can be opted in.
+  record and can be opted in. Words in those scripts separated by `_` are read like any other
+  words, so `说明_文档.md` is copied.
 - **Hard links.** A file with more than one name stays out, because its other name may be a
   secret file inside or outside the repository.
 
@@ -290,7 +293,8 @@ in, for a private registry or a test fixture that really needs it (a file below 
 named by its path, or by its bare name at any depth). The run record names every file
 left out and the rule that matched, every file opted in, every opt-in entry that matched nothing
 and the container command with the engine version it reported; when a step fails the agent is told which files were left out. If
-a package manifest (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml` and the like) was left
+a package manifest (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml` and the like) or a
+lockfile (`Cargo.lock`, `package-lock.json`, `yarn.lock`, `go.sum` and the like) was left
 out because its folder's name holds "secret", "credential" or "key", the copy still leaves it out,
 but when a step then fails the run says plainly that the step likely broke because of it, names
 the files that folder rule left out (the first 20, then how many more) and says to add their paths

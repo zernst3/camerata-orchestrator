@@ -512,9 +512,9 @@ impl CheckRunner for ContainerCheckRunner {
                 let note = redact_for_model(&record.left_out_lines().join("\n")).into_owned();
                 outcome.push_diagnostics(&note);
             }
-            // A package manifest the weaker folder rule left out likely broke the phase: say so
-            // plainly and name the opt-in, last and bounded so the diagnostics cap keeps it
-            // (#1004; review round 1 on PR 1015).
+            // A package manifest or lockfile the weaker folder rule left out likely broke the
+            // phase: say so plainly and name the opt-in, last and bounded so the diagnostics cap
+            // keeps it (#1004, #1064; review round 1 on PR 1015).
             let failed = Phase::ALL
                 .into_iter()
                 .find(|phase| outcome.violated.contains(&phase.rule()));

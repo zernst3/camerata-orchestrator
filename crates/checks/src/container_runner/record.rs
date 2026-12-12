@@ -10,7 +10,7 @@
 //! checkpoint.
 
 use super::command::Phase;
-use super::copy::{is_package_manifest, is_source_file, LeftOutFile};
+use super::copy::{is_lockfile, is_package_manifest, is_source_file, LeftOutFile};
 
 /// How many left-out files the record's lines name one by one; the rest are counted.
 pub const LEFT_OUT_LINES_SHOWN: usize = 20;
@@ -77,19 +77,22 @@ impl ContainerRunRecord {
     }
 
     /// When the weaker folder rule (a folder whose name holds "secret", "credential" or "key",
-    /// see [`super::copy::ExclusionRule::is_weak_folder_rule`]) left out a package manifest and
-    /// the `failed` phase failed: a plain sentence that the phase likely broke because of it,
-    /// naming every manifest, every file that folder rule left out (none held back, unlike
+    /// see [`super::copy::ExclusionRule::is_weak_folder_rule`]) left out a package manifest or a
+    /// lockfile (#1064: a locked build breaks on a missing lockfile too, as when the manifest
+    /// was opted in and the lockfile was not) and the `failed` phase failed: a plain sentence
+    /// that the phase likely broke because of it, naming every manifest, then every lockfile,
+    /// every file that folder rule left out (none held back, unlike
     /// [`ContainerRunRecord::left_out_lines`]) and the job's opt-in that lets them back in, so a
     /// rerun is one step (the product owner's ruling on #1004: keep failing closed, make the
-    /// break easy to fix). `None` when no manifest was left out that way. This is the record's
-    /// full form; the diagnostics and the log get [`ContainerRunRecord::manifest_break_summary`].
+    /// break easy to fix). `None` when no manifest or lockfile was left out that way. This is the
+    /// record's full form; the diagnostics and the log get
+    /// [`ContainerRunRecord::manifest_break_summary`].
     pub fn manifest_break_note(&self, failed: Phase) -> Option<String> {
         self.manifest_break(failed, usize::MAX)
     }
 
     /// [`ContainerRunRecord::manifest_break_note`] with at most [`LEFT_OUT_LINES_SHOWN`]
-    /// manifests and [`LEFT_OUT_LINES_SHOWN`] other files named, then how many more, all named
+    /// manifests and lockfiles and [`LEFT_OUT_LINES_SHOWN`] other files named, then how many more, all named
     /// in the run record. It is bounded so the diagnostics cap never cuts the sentence that says
     /// why the phase broke, the opt-in or the phase's own output (review round 1 on PR 1015).
     pub fn manifest_break_summary(&self, failed: Phase) -> Option<String> {
@@ -109,14 +112,23 @@ impl ContainerRunRecord {
             .copied()
             .filter(|path| is_package_manifest(path))
             .collect();
-        if manifests.is_empty() {
-            return None;
-        }
-        let what = if manifests.len() == 1 {
-            "a package manifest"
-        } else {
-            "package manifests"
+        let lockfiles: Vec<&str> = by_folder
+            .iter()
+            .copied()
+            .filter(|path| is_lockfile(path))
+            .collect();
+        let what = match (manifests.len(), lockfiles.len()) {
+            (0, 0) => return None,
+            (1, 0) => "a package manifest",
+            (_, 0) => "package manifests",
+            (0, 1) => "a lockfile",
+            (0, _) => "lockfiles",
+            (1, 1) => "a package manifest and a lockfile",
+            (1, _) => "a package manifest and lockfiles",
+            (_, 1) => "package manifests and a lockfile",
+            (_, _) => "package manifests and lockfiles",
         };
+        let blamed: Vec<&str> = manifests.iter().chain(&lockfiles).copied().collect();
         Some(format!(
             "The {} likely broke because the container's copy left out {what}: {}. A file with no \
              source code extension inside a folder whose name holds \"secret\", \"credential\" \
@@ -124,7 +136,7 @@ impl ContainerRunRecord {
              them in, add their paths to the job's opt-in files (opt_in_files) and run again; \
              the run record then lists every file let back in.",
             failed.label(),
-            named(&manifests, shown),
+            named(&blamed, shown),
             named(&by_folder, shown),
         ))
     }
