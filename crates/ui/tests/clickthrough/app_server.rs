@@ -39,7 +39,9 @@ use axum07::response::Response;
 use camerata_server::ai_audit::agent_finder::run::{
     with_agent_factory_override, AgentFactoryOverride,
 };
-use camerata_server::ai_audit::agent_finder::PieceAgent;
+use camerata_server::ai_audit::agent_finder::{
+    AgentRun, ConversationHandle, FollowUp, PieceAgent, PieceLimits, Room,
+};
 use camerata_server::ai_audit::{BatchApi, BatchSeam};
 use camerata_server::llm::LlmPort;
 use camerata_server::network_wait::with_app_run_model;
@@ -151,6 +153,87 @@ impl Refusals {
     }
 }
 
+/// Holds the finder's pieces back while a test looks at the live view of a run that is still
+/// working. Open unless a test closes it; a closed gate only delays a piece's first send, so the
+/// run itself is unchanged. The live view polls every second and a half, and the recorded run
+/// can end inside one poll, so without a hold no poll may ever see it running.
+#[derive(Default)]
+pub struct FinderGate {
+    closed: AtomicBool,
+}
+
+// Used by the live scan view lane only; the `clickthrough` binary builds this file too.
+#[allow(dead_code)]
+impl FinderGate {
+    /// Hold every piece before its first send until the returned hold is dropped. Dropping it
+    /// opens the gate, so a test that fails while it holds the run (a panicking wait) never
+    /// leaves the run stuck behind it.
+    #[must_use = "the gate opens again when the hold is dropped"]
+    pub fn hold(self: &Arc<Self>) -> GateHold {
+        self.closed.store(true, Ordering::SeqCst);
+        GateHold(self.clone())
+    }
+
+    async fn pass(&self) {
+        while self.closed.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+/// A closed [`FinderGate`]: open again when dropped. (Built by the live scan view lane only.)
+#[allow(dead_code)]
+pub struct GateHold(Arc<FinderGate>);
+
+impl Drop for GateHold {
+    fn drop(&mut self) {
+        self.0.closed.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The finder's transport, behind the gate: each call waits for the gate, then is the
+/// rehearsal's own.
+struct Gated {
+    inner: Arc<dyn PieceAgent>,
+    gate: Arc<FinderGate>,
+}
+
+#[async_trait::async_trait]
+impl PieceAgent for Gated {
+    async fn run(
+        &self,
+        room: &Room,
+        brief: &str,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        self.gate.pass().await;
+        self.inner.run(room, brief, limits).await
+    }
+
+    async fn follow_up(
+        &self,
+        room: &Room,
+        prior: &AgentRun,
+        turn: &FollowUp,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        self.gate.pass().await;
+        self.inner.follow_up(room, prior, turn, limits).await
+    }
+
+    fn release(&self, conversation: &ConversationHandle) {
+        self.inner.release(conversation);
+    }
+
+    fn meters_its_own_turns(&self) -> bool {
+        self.inner.meters_its_own_turns()
+    }
+
+    fn trace_note(&self) -> Option<String> {
+        self.inner.trace_note()
+    }
+}
+
 /// The hosts a model call goes to, as a proxied connection names them.
 const MODEL_HOSTS: [&str; 3] = ["api.anthropic.com", "openrouter.ai", "api.openai.com"];
 
@@ -257,6 +340,10 @@ pub struct AppServer {
     pub scheduler: SchedulerRig,
     /// What the finder's scripted wire saw (its turns, the problems it wrote).
     pub finder: Arc<Shared>,
+    /// Holds the finder's pieces while a test looks at a run that is still working (the live scan
+    /// view lane; the `clickthrough` binary builds this file and never reads it).
+    #[allow(dead_code)]
+    pub finder_gate: Arc<FinderGate>,
     /// The fake batch API the other passes went through (its accepted items).
     pub batches: Arc<Batches>,
     /// The refusing proxy's count when this server started, and when its stack had opened.
@@ -317,6 +404,7 @@ impl AppServer {
         });
         let batches = Arc::new(Batches::new(spend, &NO_FAULTS));
         batches.credit_armed.store(false, Ordering::SeqCst);
+        let finder_gate = Arc::new(FinderGate::default());
         let judgments = Judgments {
             model: Arc::new(BatchSeam::new(match lock(&BATCH_FRONT).take() {
                 Some(front) => front(batches.clone()),
@@ -324,11 +412,15 @@ impl AppServer {
             })),
             finder: {
                 let shared = finder.clone();
+                let gate = finder_gate.clone();
                 Arc::new(move |meter| {
-                    Arc::new(Rehearsal {
-                        meter,
-                        shared: shared.clone(),
-                        kept: Mutex::new(HashMap::new()),
+                    Arc::new(Gated {
+                        inner: Arc::new(Rehearsal {
+                            meter,
+                            shared: shared.clone(),
+                            kept: Mutex::new(HashMap::new()),
+                        }),
+                        gate: gate.clone(),
                     }) as Arc<dyn PieceAgent>
                 })
             },
@@ -379,6 +471,7 @@ impl AppServer {
             port,
             scheduler,
             finder,
+            finder_gate,
             batches,
             refused_at_start,
             refused_at_open: AtomicUsize::new(refused_at_start),
