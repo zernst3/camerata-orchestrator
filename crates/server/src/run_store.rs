@@ -263,8 +263,8 @@ pub struct RepoRecord {
     pub tree_at_end: Option<String>,
     /// The folder `dir` led to at the start, every link followed (#897). The release gate keeps it
     /// as an operator root beside `dir`, and a resume, a rerun or a recheck is refused when `dir`
-    /// leads to another folder now. `None` in a run saved before #897: such a run is refused there,
-    /// because the folder it read cannot be told.
+    /// leads to another folder now. `None` in a run saved before #897: such a run is accepted only
+    /// while `dir` has no link in it (see `check_repo_folder`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved: Option<String>,
 }
@@ -2850,9 +2850,16 @@ pub fn check_repo_trees(
 }
 
 /// Refuse when the folder of the repo `saved` leads somewhere other than the folder run `record`
-/// read (#897): a link in its path was moved, or the run was saved before the folder was recorded
-/// (so it cannot be told). A resume over another folder would mix findings from code the run never
-/// read, and the release gate would not know the folder the stored replies came from.
+/// read (#897): a link in its path was moved, or the repository moved. A resume over another
+/// folder would mix findings from code the run never read, and the release gate would not know the
+/// folder the stored replies came from.
+///
+/// A run saved before #897 recorded no folder (`resolved` is `None`). Owner ruling on PR 1053: it is
+/// accepted only when its saved path has no link in it now (the path resolves to itself), so the
+/// folder read now is the one the path names, and nothing is recorded for it. One whose path goes
+/// through a link today is refused, naming the path: where the link led when the run was made
+/// cannot be told. The commit and digest checks still follow, so a version 1 run passes only on a
+/// clean tree.
 fn check_repo_folder(
     record: &RunRecord,
     saved: &RepoRecord,
@@ -2860,11 +2867,21 @@ fn check_repo_folder(
 ) -> Result<(), RunStoreError> {
     let refuse = |why: String| Err(RunStoreError::Refused(why));
     let Some(then) = &saved.resolved else {
-        return refuse(format!(
-            "run {} was saved before Camerata recorded the folder each repository path leads to, \
-             so it cannot tell whether {} still leads to the folder the run read; start a new run",
-            record.run_id, saved.dir
-        ));
+        return match &now.resolved {
+            Some(folder) if Path::new(folder) == Path::new(&saved.dir) => Ok(()),
+            Some(folder) => refuse(format!(
+                "run {} was saved before Camerata recorded the folder each repository path leads \
+                 to, and the path of repository {}, {}, goes through a link now (it leads to \
+                 {folder}), so whether that is the folder the run read cannot be told. Start a \
+                 new run",
+                record.run_id, saved.name, saved.dir
+            )),
+            None => refuse(format!(
+                "run {} read repository {} at {}, which leads to no folder now. Put the folder \
+                 back, or start a new run",
+                record.run_id, saved.name, saved.dir
+            )),
+        };
     };
     match &now.resolved {
         Some(folder) if folder == then => Ok(()),

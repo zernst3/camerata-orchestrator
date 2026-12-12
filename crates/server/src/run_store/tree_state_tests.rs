@@ -80,7 +80,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The tree state as runs saved before #735 read it: git's status and diff output, hashed. A
 /// copy of the earlier reader, kept here as the reference the new one is held to.
-fn git_tree_state(dir: &Path) -> (Option<String>, bool, String, Vec<String>) {
+pub(super) fn git_tree_state(dir: &Path) -> (Option<String>, bool, String, Vec<String>) {
     use sha2::{Digest, Sha256};
     let commit = system(dir, &["rev-parse", "HEAD"])
         .map(|b| String::from_utf8_lossy(&b).trim().to_string())
@@ -165,7 +165,7 @@ pub(super) fn git_fixture(dir: &Path) {
 
 /// A library repository at `lib` with two commits, added to `dir` as the submodule `sub` at the
 /// second and committed. Returns the first commit, for a move.
-fn add_submodule(lib: &Path, dir: &Path) -> String {
+pub(super) fn add_submodule(lib: &Path, dir: &Path) -> String {
     std::fs::create_dir_all(lib).unwrap();
     run(lib, &["init", "-q"]);
     write(lib, "lib.rs", "pub fn acme() {}\n");
@@ -462,7 +462,9 @@ pub(super) fn saved(
         clean: true,
         tree_at_start: start.to_string(),
         tree_at_end: end.map(str::to_string),
-        resolved: tree_state(dir).resolved,
+        // As an earlier version wrote it: no folder recorded (#897). `dir` must have no link
+        // in it for the record to pass the folder check (owner ruling on PR 1053).
+        resolved: None,
     }];
     record
 }
@@ -486,7 +488,8 @@ fn a_digest_saved_before_the_change_is_recognised_and_re_read() {
     let (_home, _guards) = crate::test_git::isolated_git_config();
     let (_state, _state_guard) = state_dir();
     let tmp = tempfile::TempDir::new().unwrap();
-    let dir = tmp.path().join("acme-api");
+    // Resolved, so the path has no link in it (a macOS temp folder is reached through /var).
+    let dir = tmp.path().canonicalize().unwrap().join("acme-api");
     git_fixture(&dir);
 
     // Saved on a clean tree: the same clean tree resumes, a changed one is refused as changed.

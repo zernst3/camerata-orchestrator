@@ -9,7 +9,8 @@
 use std::path::Path;
 
 use super::tree_state_tests::{
-    check, git_fixture, key, models, new_run, run, saved, skipped_without_git, state_dir, write,
+    add_submodule, check, git_fixture, git_tree_state, key, models, new_run, run, saved,
+    skipped_without_git, state_dir, write,
 };
 use super::{open_for_resume, read_record, tree_state, RunStore, RunStoreError};
 
@@ -127,7 +128,7 @@ fn a_version_2_digest_resumes_only_without_untracked_files() {
     let (_home, _guards) = crate::test_git::isolated_git_config();
     let (_state, _state_guard) = state_dir();
     let tmp = tempfile::TempDir::new().unwrap();
-    let dir = tmp.path().join("acme-api");
+    let dir = tmp.path().canonicalize().unwrap().join("acme-api");
     git_fixture(&dir);
 
     // Saved with a tracked edit: the same edit resumes, another is a change.
@@ -222,31 +223,106 @@ fn an_untracked_repository_inside_the_tree_counts_by_its_content() {
     );
 }
 
-/// A run saved before #897 recorded no folder its repository path leads to. Whether the path still
-/// leads to the folder the run read cannot be told, so the run is refused in plain words.
+/// Rewrite the saved run `id`'s one repository as a build before #897 wrote it: no `resolved`
+/// field at all in `run.json`, the start digest `start` and no end digest.
+fn as_the_base_wrote_it(id: &str, start: &str) {
+    let file = super::runs_dir().join(id).join("run.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let repo = record["repos"][0].as_object_mut().unwrap();
+    repo.remove("resolved");
+    repo.insert("tree_at_start".into(), serde_json::json!(start));
+    repo.insert("tree_at_end".into(), serde_json::Value::Null);
+    std::fs::write(&file, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+}
+
+/// Owner ruling on PR 1053 (decision 2), the plain side: a run saved before #897 recorded no
+/// folder. On a path with no link in it, it is accepted and read under its own digest: a version 1
+/// run on a clean tree resumes and one saved with changes is refused as before; a version 2 run
+/// resumes on the same tree with no untracked file and is refused with one.
 #[test]
 #[serial_test::serial(process_env)]
-fn a_run_saved_without_its_folder_is_refused() {
-    if skipped_without_git("a_run_saved_without_its_folder_is_refused") {
+fn a_run_saved_before_the_folder_was_recorded_resumes_on_a_path_with_no_link() {
+    if skipped_without_git(
+        "a_run_saved_before_the_folder_was_recorded_resumes_on_a_path_with_no_link",
+    ) {
         return;
     }
     let (_home, _guards) = crate::test_git::isolated_git_config();
     let (_state, _state_guard) = state_dir();
     let tmp = tempfile::TempDir::new().unwrap();
-    let dir = tmp.path().join("acme-api");
+    let dir = tmp.path().canonicalize().unwrap().join("acme-api");
     git_fixture(&dir);
-    let now = tree_state(&dir);
-    let mut record = saved(&dir, now.commit.clone(), &now.digest, None);
-    assert_eq!(check(&record, &dir), Ok(()));
-    record.repos[0].resolved = None;
-    let refused = check(&record, &dir);
-    let Err(RunStoreError::Refused(message)) = &refused else {
-        panic!("a run with no recorded folder resumed: {refused:?}");
+    let sources = vec![("acme/api".to_string(), dir.clone())];
+    let store = RunStore::create(new_run(&dir)).unwrap();
+    let id = store.run_id();
+    drop(store);
+    let mut problems = Vec::new();
+    let mut resumes = |what: &str, problems: &mut Vec<String>| {
+        if let Err(e) = open_for_resume(&id, &sources, &key(), &models(), &pin()) {
+            problems.push(format!("{what}: refused: {e}"));
+        }
     };
+
+    // Version 1, saved on a clean tree: the clean tree resumes.
+    let (_, _, clean_v1, _) = git_tree_state(&dir);
+    as_the_base_wrote_it(&id, &clean_v1);
+    resumes("a version 1 run on a clean tree", &mut problems);
+
+    // Version 2, saved with a tracked edit: the same tree resumes.
+    write(&dir, "a.txt", "two\n");
+    as_the_base_wrote_it(&id, &tree_state(&dir).digest_v2);
+    resumes("a version 2 run on the same tree", &mut problems);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+
+    // Version 2 with an untracked file: refused, its content was never recorded.
+    write(&dir, "draft.rs", "fn draft() {}\n");
+    as_the_base_wrote_it(&id, &tree_state(&dir).digest_v2);
+    let message = refusal(&id, &dir, "a version 2 run with an untracked file");
+    assert!(
+        message.contains("recorded untracked files by name only"),
+        "{message}"
+    );
+
+    // Version 1, saved with changes: refused as an earlier form.
+    let (_, _, dirty_v1, _) = git_tree_state(&dir);
+    as_the_base_wrote_it(&id, &dirty_v1);
+    let message = refusal(&id, &dir, "a version 1 run saved with changes");
+    assert!(message.contains("earlier version of Camerata"), "{message}");
+}
+
+/// Owner ruling on PR 1053 (decision 2), the link side: a run saved before #897 whose path goes
+/// through a link today is refused, naming the path, because where the link led when the run was
+/// made cannot be told. Its digest is never compared.
+#[cfg(unix)]
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_saved_before_the_folder_was_recorded_is_refused_when_its_path_goes_through_a_link() {
+    if skipped_without_git(
+        "a_run_saved_before_the_folder_was_recorded_is_refused_when_its_path_goes_through_a_link",
+    ) {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let (_state, _state_guard) = state_dir();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let folder = root.join("acme-api-first");
+    git_fixture(&folder);
+    let link = root.join("acme-api");
+    std::os::unix::fs::symlink(&folder, &link).unwrap();
+    let store = RunStore::create(new_run(&link)).unwrap();
+    let id = store.run_id();
+    drop(store);
+    let (_, _, clean_v1, _) = git_tree_state(&link);
+    as_the_base_wrote_it(&id, &clean_v1);
+
+    let message = refusal(&id, &link, "an old run through a link");
     assert!(
         message.contains("saved before Camerata recorded the folder")
-            && message.contains(&dir.display().to_string())
-            && message.contains("start a new run"),
+            && message.contains(&link.display().to_string())
+            && message.contains("goes through a link")
+            && message.contains(&folder.display().to_string()),
         "{message}"
     );
 }
@@ -289,4 +365,134 @@ fn copy_folder(from: &Path, to: &Path) {
             std::fs::copy(entry.path(), dest).unwrap();
         }
     }
+}
+
+/// Review round 1, must-fix 2: a submodule whose `.git` is not a repository of its own (an empty
+/// `.git` folder; a `.git` file naming a gitdir that does not exist, as in a copied or unzipped
+/// clone). Opening it searched upward and found the OUTER repository, whose status names the same
+/// submodule again: with an empty `.git` folder the read recursed until the stack overflowed. The
+/// tree is unread now, naming the submodule, and a run on it is refused. (The `.git` file case was
+/// already refused: the status itself cannot read that submodule.)
+#[test]
+#[serial_test::serial(process_env)]
+fn a_submodule_whose_git_is_not_a_repository_is_unread_never_the_outer_repository() {
+    if skipped_without_git(
+        "a_submodule_whose_git_is_not_a_repository_is_unread_never_the_outer_repository",
+    ) {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let (_state, _state_guard) = state_dir();
+    type Break = (&'static str, fn(&Path));
+    let breaks: [Break; 2] = [
+        ("an empty .git folder", |sub: &Path| {
+            std::fs::remove_file(sub.join(".git")).unwrap();
+            std::fs::create_dir_all(sub.join(".git")).unwrap();
+        }),
+        (
+            "a .git file naming a gitdir that does not exist",
+            |sub: &Path| {
+                std::fs::write(sub.join(".git"), "gitdir: ../missing/modules/sub\n").unwrap();
+            },
+        ),
+    ];
+    for (name, break_it) in breaks {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("acme-api");
+        git_fixture(&dir);
+        let first = add_submodule(&tmp.path().join("acme-lib"), &dir);
+        // A staged move of the submodule: the status names it from the index.
+        run(&dir.join("sub"), &["checkout", "-q", &first]);
+        run(&dir, &["add", "sub"]);
+        break_it(&dir.join("sub"));
+
+        let state = tree_state(&dir);
+        let why = state
+            .unread
+            .unwrap_or_else(|| panic!("{name}: the tree was read: digest {}", state.digest));
+        assert!(
+            why.contains("sub"),
+            "{name}: the reason names the submodule: {why}"
+        );
+        let store = RunStore::create(new_run(&dir)).unwrap();
+        let id = store.run_id();
+        drop(store);
+        let message = refusal(&id, &dir, name);
+        assert!(message.contains("could not be read"), "{name}: {message}");
+    }
+}
+
+/// The same for a folder holding an empty `.git` folder: its content is never the outer
+/// repository's. Read as a repository, it is refused as unread; inside a tree it is never vouched
+/// for by the outer repository's digest.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_folder_with_an_empty_git_folder_is_never_read_as_the_outer_repository() {
+    if skipped_without_git(
+        "a_folder_with_an_empty_git_folder_is_never_read_as_the_outer_repository",
+    ) {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().join("acme-api");
+    git_fixture(&dir);
+    let folder = dir.join("vendor").join("acme-lib");
+    write(&folder, "lib.rs", "fn lib() {}\n");
+    std::fs::create_dir_all(folder.join(".git")).unwrap();
+
+    let content =
+        super::tree_state::content_on_disk(&folder, gix::bstr::BStr::new(b"vendor/acme-lib"), true);
+    let outer = tree_state(&dir);
+    match &content {
+        Err(why) => assert!(why.contains("vendor/acme-lib"), "{why}"),
+        Ok(bytes) => panic!(
+            "the folder was read as a repository: {} (the outer digest is {})",
+            String::from_utf8_lossy(bytes),
+            outer.digest
+        ),
+    }
+    // Whatever the walk makes of it, an edit inside the folder is never invisible.
+    let before = tree_state(&dir);
+    write(&folder, "lib.rs", "fn lib() { edited() }\n");
+    let after = tree_state(&dir);
+    assert!(
+        before.unread.is_some() || after.unread.is_some() || before.digest != after.digest,
+        "an edit inside the folder changed nothing: {}",
+        after.digest
+    );
+}
+
+/// An untracked folder whose `.git` file names a gitdir that does not exist is not a repository:
+/// the walk lists its files one by one and each counts by its content, so an edit inside it is a
+/// change. It is never read as the outer repository.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_untracked_folder_whose_git_file_names_a_missing_gitdir_counts_its_files() {
+    if skipped_without_git(
+        "an_untracked_folder_whose_git_file_names_a_missing_gitdir_counts_its_files",
+    ) {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().join("acme-api");
+    git_fixture(&dir);
+    let folder = dir.join("vendor").join("acme-lib");
+    write(&folder, "lib.rs", "fn lib() {}\n");
+    std::fs::write(folder.join(".git"), "gitdir: ../missing/modules/acme-lib\n").unwrap();
+
+    let before = tree_state(&dir);
+    assert_eq!(before.unread, None);
+    assert!(
+        before.changed.iter().any(|p| p == "vendor/acme-lib/lib.rs"),
+        "{:?}",
+        before.changed
+    );
+    write(&folder, "lib.rs", "fn lib() { edited() }\n");
+    assert_ne!(
+        tree_state(&dir).digest,
+        before.digest,
+        "an edit inside it is a change"
+    );
 }

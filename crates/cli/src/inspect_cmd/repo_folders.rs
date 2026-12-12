@@ -100,8 +100,9 @@ pub fn resolved_folders(args: &InspectArgs) -> Vec<PathBuf> {
 }
 
 /// The folders a saved run's `repos` recorded their repo folders leading to when it started
-/// (`RepoRecord::resolved`, #897). A run saved before #897 recorded none, and its resume, rerun
-/// or recheck is refused by the tree check (`run_store::check_repo_trees`).
+/// (`RepoRecord::resolved`, #897). A run saved before #897 recorded none: the tree check
+/// (`run_store::check_repo_trees`) accepts it only while its saved path has no link in it, so the
+/// saved path is then the folder read.
 pub fn recorded_folders(repos: &[camerata_server::run_store::RepoRecord]) -> Vec<PathBuf> {
     repos
         .iter()

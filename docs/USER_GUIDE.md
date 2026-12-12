@@ -862,10 +862,15 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved
-   by an earlier version of Camerata on a clean tree still resumes; one saved while the tree had
-   uncommitted changes is refused with a message saying so (start it again instead). A run saved
-   by a development build that recorded untracked files by name only resumes when the tree has
-   no untracked file; with one it is refused, because whether it was edited cannot be told.
+   by an earlier version of Camerata did not record which folder its repository path led to. It
+   is read only while that path has no symbolic link in it; when the path goes through a link
+   today, it is refused, naming the path (start a new run). On a path with no link, a run saved
+   on a clean tree still resumes, and one saved while the tree had uncommitted changes is refused
+   with a message saying so (start it again instead). A run saved by a development build that
+   recorded untracked files by name only resumes when the tree has no untracked file; with one it
+   is refused, because whether it was edited cannot be told. The same rules apply to a rerun
+   (`--rerun-deterministic`), a recheck (`--recheck-saved`) and the app's **Run what remains**,
+   including its preview.
 
    Other parts of the app still use the git on this computer when it is there: deleting a
    repository's source from disk and the connected repository's branches, commits and pushes.
@@ -4256,7 +4261,8 @@ When `--repo` is, or goes through, a symbolic link, the run also records the fol
 when it started. That folder stays one the client files may not name, whatever the link does later.
 If the link is moved to another folder before a resume, a rerun or a recheck, it is refused, naming
 the link and both folders: point the link back, or start a new run. A run saved by an older build
-did not record that folder and is refused the same way (start a new run).
+did not record that folder: it is accepted only while its saved `--repo` path has no link in it,
+and refused, naming the path, when the path goes through a link today (start a new run).
 
 **`--repo` must be the repository's own folder, never a folder inside it.** git reads a subfolder
 (`src/api` inside a clone of `acme/widgets`, say) as the whole repository, so an inspection of it

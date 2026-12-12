@@ -10930,13 +10930,19 @@ tree's version 2 digest now, then read under the content rule: it matches only w
 untracked file now, and with one it is refused ("repository R has untracked files (not yet added to
 git), and run <id> was made by an earlier version of Camerata that recorded untracked files by name
 only, so whether one was edited since cannot be told; start a new run"), never called a change.
-Version 2 never shipped in a client release, so client runs meet only versions 1 and 3. The version 1
+Version 2 never shipped in a client release, so client runs meet only versions 1 and 3. A run
+holding a version 1 or version 2 digest was saved before #897 and recorded no folder, so it reaches
+these comparisons only through the folder rule for such runs (refusal 3a below: its saved path has
+no link in it now). The version 1
 digest of an empty status and an empty diff (a
 clean tree, or a folder git could not read) matches a tree that is clean now (or still in no
 repository); any other version 1 digest is refused ("had uncommitted changes when run ... was
 made, and an earlier version of Camerata recorded them in a form this version cannot compare;
 start a new run"), because git's diff bytes cannot be rebuilt without git. So a run saved on a
-clean tree resumes across the upgrade, and one saved with changes is run again instead.
+clean tree, on a path with no link in it, resumes across the upgrade, and one saved with changes
+is run again instead. `run_store/tree_moves_tests.rs` builds version 1 and version 2 runs as a
+build before #897 wrote `run.json` (no `resolved` field) and resumes them through
+`open_for_resume`.
 `run_store/tree_state_tests.rs` holds the reader to git: over twenty-three tree states made in one
 repository with a submodule (an edit, a second edit, the edit put back, untracked files, an
 untracked file edited, an ignored file and folder, a staged file, an edit staged, another version
@@ -13205,9 +13211,22 @@ cockpit; each refusal is a plain sentence naming what differs). In the order the
    the folder A when run <id> was made (its path was P), and it would be read in B now: a link in
    its path was moved, or the repository moved. Point it back at A, or start a new run". A link
    moved to a second clone of the same commit passes the tree digest, but the run never read that
-   clone. A path that leads to no folder now is refused the same way. A run saved before #897 recorded no folder, so it is refused too: "run <id> was saved
-   before Camerata recorded the folder each repository path leads to, so it cannot tell whether P
-   still leads to the folder the run read; start a new run".
+   clone. A path that leads to no folder now is refused the same way. A run saved before #897
+   recorded no folder (no `resolved`). Owner ruling on PR 1053: it is accepted only when its saved
+   path has no link in it now (the path resolves to itself, compared by `Path` components), and
+   nothing is recorded for it; the commit and digest checks then follow, so a version 1 run passes
+   only on a clean tree. One whose path goes through a link today is refused, naming the path:
+   "run <id> was saved before Camerata recorded the folder each repository path leads to, and the
+   path of repository R, P, goes through a link now (it leads to B), so whether that is the folder
+   the run read cannot be told. Start a new run". The rule is in `check_repo_trees`, so a resume,
+   a rerun (`open_for_rerun`), the cockpit's preview (`preview_resume`) and both tree checks of
+   `--recheck-saved` (`run_store/recheck.rs`) follow it. Tested both ways in
+   `run_store/tree_moves_tests.rs` on records written as the earlier build wrote them.
+   A nested repository is read only at its own folder (#987 review): `tree_state::repository_content`
+   refuses a repository whose working folder is not the folder it was asked about, because opening
+   searches upward and an empty `.git` folder or a `.git` file naming a missing gitdir would
+   otherwise open the outer repository again (an endless recursion through a staged submodule).
+   Such a tree is unread and refused.
 4. **A repository's commit differs:** "repository R is at commit C now; run <id> was made at commit D.
    Check out that commit to resume it, or start a new run".
 5. **The files changed.** The tree's digest (status, diff and the content of every untracked file;

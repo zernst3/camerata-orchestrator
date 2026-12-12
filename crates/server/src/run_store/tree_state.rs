@@ -43,7 +43,9 @@
 //! [`TreeState::resolved`] is the folder the repo's path leads to when it is read, every link in
 //! it followed (#897). A run records it at its start, and the check refuses a tree whose path
 //! leads to another folder now: a link moved to a second clone of the same commit passes the
-//! digest, but the run never read that clone.
+//! digest, but the run never read that clone. A run saved before #897 recorded none, so it holds
+//! a version 1 or version 2 digest: it reaches [`compare`] only when its saved path has no link in
+//! it now (`run_store::check_repo_folder`), and is refused otherwise.
 
 use std::path::Path;
 
@@ -399,13 +401,24 @@ fn submodule_content(workdir: Option<&Path>, path: &BStr) -> Result<Vec<u8>, Str
 
 /// A repository inside the tree at `full` (`shown` is its path in the tree): its commit and its own
 /// version 3 digest, or why it could not be read.
+///
+/// Opening a folder searches upward for a repository, and a `.git` that is not one (an empty `.git`
+/// folder, a `.git` file naming a gitdir that is gone, as in a copied clone) is passed over: the
+/// search would find the OUTER repository, whose status names `full` again, an endless recursion,
+/// or record the outer repository's content for `full` (review round 1 of #987). So the repository
+/// opened must have `full` as its own working folder; any other is refused, and the tree is unread.
 fn repository_content(full: &Path, shown: &BStr) -> Result<Vec<u8>, String> {
-    let nested = tree_state(full);
-    if let Some(why) = nested.unread {
-        return Err(format!(
-            "the repository at {shown} could not be read: {why}"
+    let unreadable = |why: String| format!("the repository at {shown} could not be read: {why}");
+    let repo = open_trusted(full).map_err(unreadable)?;
+    let own = repo.workdir().and_then(|folder| folder.canonicalize().ok());
+    if own.is_none() || own != full.canonicalize().ok() {
+        return Err(unreadable(
+            "its .git is not a repository of its own (an empty .git folder, or a .git file naming \
+             a git folder that is not there)"
+                .to_string(),
         ));
     }
+    let nested = read(&repo).map_err(unreadable)?;
     let mut out = b"repository ".to_vec();
     out.extend_from_slice(nested.commit.unwrap_or_default().as_bytes());
     out.push(b' ');
@@ -416,7 +429,11 @@ fn repository_content(full: &Path, shown: &BStr) -> Result<Vec<u8>, String> {
 /// What is on disk at `full` (`shown` is its path in the tree): absent, a link's target, a file's
 /// kind and bytes, or a folder's entries in name order, each with its own content (a repository
 /// among them by [`repository_content`]). A link is never followed.
-fn content_on_disk(full: &Path, shown: &BStr, file_mode: bool) -> Result<Vec<u8>, String> {
+pub(super) fn content_on_disk(
+    full: &Path,
+    shown: &BStr,
+    file_mode: bool,
+) -> Result<Vec<u8>, String> {
     let unreadable = |e: std::io::Error| format!("{shown} could not be read: {e}");
     let meta = match std::fs::symlink_metadata(full) {
         Ok(meta) => meta,
