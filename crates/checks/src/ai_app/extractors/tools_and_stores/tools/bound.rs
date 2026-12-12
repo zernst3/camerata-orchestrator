@@ -166,14 +166,17 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
 }
 
 /// Where a value sits among a call's arguments.
-enum Slot<'t> {
+pub(super) enum Slot<'t> {
     Position(usize),
     Key(&'t str),
 }
 
 /// The call a value is an argument of, and its slot: a positional index, a Python keyword or a
 /// key of a JavaScript options object.
-fn argument_of<'t, S: Syntax>(outer: Node<'t>, source: &'t str) -> Option<(Node<'t>, Slot<'t>)> {
+pub(super) fn argument_of<'t, S: Syntax>(
+    outer: Node<'t>,
+    source: &'t str,
+) -> Option<(Node<'t>, Slot<'t>)> {
     let parent = outer.parent()?;
     match parent.kind() {
         "arguments" | "argument_list" => {

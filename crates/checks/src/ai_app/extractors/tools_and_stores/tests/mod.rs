@@ -11,6 +11,7 @@ mod table;
 mod tools_ecma;
 mod tools_py;
 
+pub(super) use super::super::tools_and_stores::TOOLS_SET_AT_RUNTIME;
 use crate::ai_app::inventory::{
     CallSite, Completeness, Fact, StoreAccess, ToolKind, ToolRef, VectorStore,
 };

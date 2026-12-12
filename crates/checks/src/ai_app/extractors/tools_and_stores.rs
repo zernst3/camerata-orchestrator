@@ -203,16 +203,22 @@ fn fill_file<S: Syntax>(
         Err(e) => return unreadable(because(format!("the path cannot be used ({e})"))),
     };
     let names = S::names(&tree, source);
-    let reader = tools::ToolReader::<S>::new(path, source, &names, repo.files, file);
     let calls: Vec<Node<'_>> = crate::extract::ecma_walk::descendants(tree.root_node())
         .into_iter()
         .filter(|n| S::is_call(*n))
         .collect();
     let model_names = model_call_names(S::LANG);
+    let nodes: Vec<Option<Node<'_>>> = sites
+        .iter()
+        .map(|site| site_node::<S>(&calls, site, source, &model_names))
+        .collect();
+    let model_calls = nodes.iter().flatten().map(|n| n.id()).collect();
+    let reader = tools::ToolReader::<S>::new(path, source, &names, repo.files, file, model_calls);
     sites
         .iter()
-        .map(|site| {
-            let Some(node) = site_node::<S>(&calls, site, source, &model_names) else {
+        .zip(nodes)
+        .map(|(site, node)| {
+            let Some(node) = node else {
                 let reason = because(format!(
                     "the call at line {} could not be found again, so its tools and stores are \
                      not determined",

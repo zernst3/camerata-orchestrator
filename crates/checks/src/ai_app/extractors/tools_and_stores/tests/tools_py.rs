@@ -230,3 +230,104 @@ vec = client.embeddings.create(model="acme-embed-3", input="hi")
     );
     no_tools(&site);
 }
+
+// ── A list used anywhere but a tool slot (#460 review, round 1, must-fix 3) ────────────────────
+
+#[test]
+fn a_list_passed_to_another_function_before_the_call_is_set_at_runtime_py() {
+    let site = one(
+        "app/agent.py",
+        r#"from openai import OpenAI
+
+client = OpenAI()
+
+def answer(messages):
+    tools = [{"type": "function", "function": {"name": "search_orders"}}]
+    register_default_tools(tools)
+    return client.chat.completions.create(model="acme-chat-4", messages=messages, tools=tools)
+"#,
+    );
+    tools_not_determined(&site, TOOLS_SET_AT_RUNTIME);
+}
+
+#[test]
+fn an_alias_grown_with_append_is_set_at_runtime_py() {
+    let site = one(
+        "app/agent.py",
+        r#"from openai import OpenAI
+
+client = OpenAI()
+
+def answer(messages, extra):
+    tools = [{"type": "function", "function": {"name": "search_orders"}}]
+    more = tools
+    more.append(extra)
+    return client.chat.completions.create(model="acme-chat-4", messages=messages, tools=tools)
+"#,
+    );
+    tools_not_determined(&site, TOOLS_SET_AT_RUNTIME);
+}
+
+#[test]
+fn a_list_kept_on_an_object_is_set_at_runtime_py() {
+    let site = one(
+        "app/agent.py",
+        r#"from openai import OpenAI
+
+client = OpenAI()
+
+class Agent:
+    def answer(self, messages):
+        tools = [{"type": "function", "function": {"name": "search_orders"}}]
+        self.tools = tools
+        self.prepare()
+        return client.chat.completions.create(model="acme-chat-4", messages=messages, tools=tools)
+"#,
+    );
+    tools_not_determined(&site, TOOLS_SET_AT_RUNTIME);
+}
+
+#[test]
+fn a_module_list_another_file_imports_is_set_at_runtime_py() {
+    let inv = inventory(&[
+        (
+            "app/agent.py",
+            r#"from openai import OpenAI
+
+client = OpenAI()
+TOOLS = [{"type": "function", "function": {"name": "search_orders"}}]
+
+def answer(messages):
+    return client.chat.completions.create(model="acme-chat-4", messages=messages, tools=TOOLS)
+"#,
+        ),
+        (
+            "app/plugins.py",
+            "from app.agent import TOOLS\n\nTOOLS.append({\"type\": \"function\", \"function\": {\"name\": \"run_shell\"}})\n",
+        ),
+    ]);
+    let site = &inv.map.call_sites()[0];
+    tools_not_determined(site, TOOLS_SET_AT_RUNTIME);
+    tools_not_determined(site, "app/plugins.py");
+}
+
+#[test]
+fn twin_one_list_passed_to_two_model_calls_and_nothing_else_stays_complete_py() {
+    let inv = inventory(&[(
+        "app/agent.py",
+        r#"from openai import OpenAI
+
+client = OpenAI()
+
+def answer(messages):
+    tools = [{"type": "function", "function": {"name": "search_orders"}}]
+    first = client.chat.completions.create(model="acme-chat-4", messages=messages, tools=tools)
+    return client.chat.completions.create(model="acme-chat-4", messages=messages, tools=tools)
+"#,
+    )]);
+    let sites = inv.map.call_sites();
+    assert_eq!(sites.len(), 2);
+    for site in sites {
+        complete_tools(site, &["search_orders"]);
+    }
+}

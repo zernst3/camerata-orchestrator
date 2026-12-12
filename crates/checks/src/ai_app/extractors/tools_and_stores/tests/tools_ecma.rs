@@ -303,3 +303,73 @@ export const vec = (t) => client.embeddings.create({ model: "acme-embed-3", inpu
     );
     no_tools(&site);
 }
+
+// ── A list used anywhere but a tool slot (#460 review, round 1, must-fix 3) ────────────────────
+
+#[test]
+fn a_list_passed_to_another_function_before_the_call_is_set_at_runtime_ts() {
+    let site = one(
+        "src/agent.ts",
+        r#"import OpenAI from "openai";
+const client = new OpenAI();
+export async function answer(messages: any[]) {
+  const tools = [{ type: "function", function: { name: "search_orders" } }];
+  registerDefaultTools(tools);
+  return client.chat.completions.create({ model: "acme-chat-4", messages, tools });
+}
+"#,
+    );
+    tools_not_determined(&site, TOOLS_SET_AT_RUNTIME);
+}
+
+#[test]
+fn an_alias_grown_with_push_is_set_at_runtime_js() {
+    let site = one(
+        "src/agent.js",
+        r#"import OpenAI from "openai";
+const client = new OpenAI();
+export async function answer(messages, extra) {
+  const tools = [{ type: "function", function: { name: "search_orders" } }];
+  const more = tools;
+  more.push(extra);
+  return client.chat.completions.create({ model: "acme-chat-4", messages, tools });
+}
+"#,
+    );
+    tools_not_determined(&site, TOOLS_SET_AT_RUNTIME);
+}
+
+#[test]
+fn an_exported_list_is_set_at_runtime_ts() {
+    let site = one(
+        "src/agent.ts",
+        r#"import OpenAI from "openai";
+const client = new OpenAI();
+export const tools = [{ type: "function", function: { name: "search_orders" } }];
+export async function answer(messages: any[]) {
+  return client.chat.completions.create({ model: "acme-chat-4", messages, tools });
+}
+"#,
+    );
+    tools_not_determined(&site, TOOLS_SET_AT_RUNTIME);
+}
+
+#[test]
+fn twin_one_list_passed_to_two_model_calls_and_nothing_else_stays_complete_ts() {
+    let inv = inventory(&[(
+        "src/agent.ts",
+        r#"import OpenAI from "openai";
+const client = new OpenAI();
+const tools = [{ type: "function", function: { name: "search_orders" } }];
+export async function answer(messages: any[]) {
+  await client.chat.completions.create({ model: "acme-chat-4", messages, tools });
+  return client.chat.completions.create({ model: "acme-chat-4", messages, tools: tools });
+}
+"#,
+    )]);
+    let sites = inv.map.call_sites();
+    assert_eq!(sites.len(), 2);
+    for site in sites {
+        complete_tools(site, &["search_orders"]);
+    }
+}

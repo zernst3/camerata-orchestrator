@@ -8,14 +8,16 @@
 //! a same-file class with a `name` attribute.
 //!
 //! What the code does not settle is never dropped: the list becomes not determined with a
-//! reason. A list built at runtime (a parameter, a call's result, a list grown in place, a name
-//! assigned twice) reads "tools set at runtime, not enumerated"; a tool imported from another
-//! file names the file; a tool whose name the code does not state says so, with its line.
+//! reason. A list built at runtime (a parameter, a call's result, a name assigned twice, a list
+//! used anywhere but a tool slot, which may change it, or one another file reaches, see
+//! [`uses`]) reads "tools set at runtime, not enumerated"; a tool imported from another file
+//! names the file; a tool whose name the code does not state says so, with its line.
 
 mod bound;
 mod elements;
+mod uses;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use tree_sitter::Node;
 
@@ -29,6 +31,7 @@ use super::tool_shapes::{
 };
 use crate::ai_app::inventory::{Fact, LineRef, Operation, RepoPath, ToolKind, ToolRef, Traced};
 use crate::model_calls::table::SdkLang;
+use uses::Held;
 
 /// The words every runtime-built tool list's reason starts with (#460's acceptance line).
 pub const RUNTIME: &str = "tools set at runtime, not enumerated";
@@ -61,6 +64,8 @@ pub(super) struct ToolReader<'a, 't, S: Syntax> {
     pub files: &'a [(String, String)],
     pub file: RepoPath,
     by_value: HashMap<usize, usize>,
+    /// The node ids of this file's model call sites.
+    model_calls: HashSet<usize>,
     _syntax: std::marker::PhantomData<S>,
 }
 
@@ -71,6 +76,7 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
         names: &'a Names<'t>,
         files: &'a [(String, String)],
         file: RepoPath,
+        model_calls: HashSet<usize>,
     ) -> Self {
         let by_value = names
             .all()
@@ -86,6 +92,7 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
             files,
             file,
             by_value,
+            model_calls,
             _syntax: std::marker::PhantomData,
         }
     }
@@ -230,7 +237,7 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
             if hops < MAX_HOPS {
                 if let Resolved::One(decl) = self.names.resolve(name, value.start_byte()) {
                     if let Bound::Value(v) = self.names.decl(decl).bound {
-                        if !self.grown(decl) {
+                        if self.changed(decl, Held::Request).is_none() {
                             return self.object_of(v, hops + 1);
                         }
                     }
@@ -267,7 +274,12 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
             let name = text(value, self.source);
             match self.names.resolve(name, value.start_byte()) {
                 Resolved::One(decl) => match &self.names.decl(decl).bound {
-                    Bound::Value(v) if !self.grown(decl) => self.list(*v, kind, found, hops + 1),
+                    Bound::Value(v) => match self.changed(decl, Held::List) {
+                        None => self.list(*v, kind, found, hops + 1),
+                        Some(why) => {
+                            found.not_whole(format!("{RUNTIME} (line {}): {why}", line(value)))
+                        }
+                    },
                     Bound::Import { module, .. } => found.not_whole(format!(
                         "the tools {} are imported from {} (line {}), and imports are not \
                          followed",
@@ -298,22 +310,6 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
         } else {
             found.runtime(value);
         }
-    }
-
-    /// Whether a list a name holds is changed after it is made (`tools.append(x)`,
-    /// `tools.push(x)`, `tools[0] = x`): then its contents are set at runtime.
-    fn grown(&self, decl: usize) -> bool {
-        self.names.uses(decl).iter().any(|u| {
-            let outer = S::outer(*u);
-            let parent = outer.parent();
-            S::member_of(*u, self.source).is_some()
-                || parent.is_some_and(|p| {
-                    matches!(p.kind(), "subscript" | "subscript_expression")
-                        && p.parent().is_some_and(|g| {
-                            matches!(g.kind(), "assignment" | "assignment_expression")
-                        })
-                })
-        })
     }
 
     /// A Vercel AI SDK tool set: `{ weather: tool({...}), search }`, each key a tool's name.
