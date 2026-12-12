@@ -1,13 +1,74 @@
 //! How far the key-value check's walk reaches against the saved inspection's (#1005 review round
-//! 3): the comparison passes for a saved inspection with a real run's counts. Every value is
-//! made up at runtime by `camerata_secrets::fixtures`; a failing assertion never prints text that
-//! may hold one.
+//! 3): a saved inspection whose secret search did not run (an AI-only inspection, or one saved
+//! before the search kept counts) has no class counts to compare, so a build output, vendored or
+//! lock file the walk leaves out now refuses the check; and the comparison passes for a saved
+//! inspection with a real run's counts. Every value is made up at runtime by
+//! `camerata_secrets::fixtures`; a failing assertion never prints text that may hold one.
 
 use axum::http::StatusCode;
 use camerata_secrets::fixtures::wallet_hex_key;
 
-use super::guard_tests::{assert_whole_refusal_and_nothing_written, exclude, resave};
+use super::guard_tests::{
+    a_source_map_with_a_key, assert_whole_refusal_and_nothing_written, exclude, resave,
+};
 use super::tests::{a_model_free_run, origins, state_of, Saved};
+
+/// The refusal for `n` files of these classes left out now, when the inspection kept no count of
+/// them. Its wording goes to the product owner (round 3 review).
+fn cannot_tell(n: usize) -> String {
+    let (files, them) = if n == 1 {
+        ("1 file".to_string(), "it")
+    } else {
+        (format!("{n} files"), "them")
+    };
+    format!(
+        "The project's exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS now leaves out {files} of \
+         build output, vendored code or lockfiles, and the inspection saved no count of such \
+         files, so the check cannot tell whether the inspection read {them}. If the exclusion \
+         list or CAMERATA_SCAN_EXCLUDE_DIRS changed since the inspection, put it back as it was \
+         and try again. If it did not change, this inspection cannot be checked; a new \
+         inspection can be, and it costs model calls."
+    )
+}
+
+// ── Must-fix 1: a saved inspection whose secret search did not run ───────────────────────────
+
+/// Saved with `ran` false (the fixture's default, as an AI-only inspection saves it): the
+/// inspection's model could open the source map, and nothing saved says how many such files it
+/// could reach. The list now leaves the map out, so the check cannot tell and refuses.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_source_map_left_out_now_when_the_search_did_not_run_refuses() {
+    let saved = Saved::new(&a_source_map_with_a_key(71));
+    exclude(&saved, &["chain-donations/dist/**"]);
+    assert_whole_refusal_and_nothing_written(&saved, &cannot_tell(1)).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_folder_named_by_the_scan_exclude_env_when_the_search_did_not_run_refuses() {
+    let saved = Saved::new(&a_source_map_with_a_key(72));
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_SCAN_EXCLUDE_DIRS", "dist");
+    assert_whole_refusal_and_nothing_written(&saved, &cannot_tell(1)).await;
+}
+
+/// The guard twin: the search did not run then, and nothing is left out now. The walk reaches
+/// the map, so the check records its value and goes ahead.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_source_map_reached_now_when_the_search_did_not_run_is_recorded() {
+    let _clear = camerata_test_env::EnvGuard::remove("CAMERATA_SCAN_EXCLUDE_DIRS");
+    let saved = Saved::new(&a_source_map_with_a_key(73));
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    assert!(
+        origins(&saved.record())
+            .iter()
+            .any(|o| o.ends_with("dist/app.js.map, line 1")),
+        "the map's value was not recorded: {:?}",
+        origins(&saved.record())
+    );
+}
 
 // ── Must-fix 2: the comparison against a real run's saved counts ─────────────────────────────
 

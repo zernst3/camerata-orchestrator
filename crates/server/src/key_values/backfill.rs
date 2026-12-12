@@ -144,6 +144,10 @@ pub struct WalkReach {
     pub files_read: usize,
     /// Only each class's `files` and `ran` are compared.
     pub secret_only: SecretOnlyTotals,
+    /// Files of those classes the walk leaves out now, unnamed, by the exclusion list or
+    /// `CAMERATA_SCAN_EXCLUDE_DIRS` (`ExtractedRepo::secret_only_left_out`). The check's walk
+    /// only: compared when the saved inspection kept no class counts.
+    pub left_out: usize,
 }
 
 /// What to do when the check reaches fewer files than the inspection did.
@@ -158,6 +162,7 @@ impl WalkReach {
         Self {
             files_read: input.files_scanned,
             secret_only: input.skipped_totals.secret_only,
+            left_out: 0,
         }
     }
 
@@ -176,18 +181,26 @@ impl WalkReach {
         Self {
             files_read: extracted.files.len(),
             secret_only,
+            left_out: extracted.secret_only_left_out,
         }
     }
 
     fn add(&mut self, other: WalkReach) {
         self.files_read += other.files_read;
         self.secret_only.add(other.secret_only);
+        self.left_out += other.left_out;
     }
 
     /// The refusal when the check's walk (`self`, every repository) reaches fewer files than the
     /// inspection's (`then`): fewer read, or fewer of a class its secret search met (when that
     /// search ran). More is never refused: a file read now that was not read then only records
     /// more.
+    ///
+    /// When the saved search did not run (an inspection with the deterministic pass off, whose
+    /// model could still open these files, or one saved before the search kept counts), nothing
+    /// saved says how many of these files the inspection could reach. Then any file of these
+    /// classes the walk leaves out now refuses, in the shape of the product owner's cut-list
+    /// sentence: the check cannot tell a changed list from an unchanged one.
     fn refusal(&self, then: &WalkReach) -> Option<BackfillRefusal> {
         if self.files_read < then.files_read {
             return Some(BackfillRefusal::whole(format!(
@@ -196,7 +209,11 @@ impl WalkReach {
             )));
         }
         if !then.secret_only.ran {
-            return None;
+            return (self.left_out > 0).then(|| BackfillRefusal {
+                repo: None,
+                problem: cannot_tell_left_out(self.left_out),
+                final_sentence: true,
+            });
         }
         SecretOnlyClass::ALL.into_iter().find_map(|class| {
             let (was, now) = (
@@ -212,6 +229,24 @@ impl WalkReach {
             })
         })
     }
+}
+
+/// The refusal for `n` files of build output, vendored code or lockfiles the walk leaves out now
+/// when the saved inspection kept no count of them. Counts only, never a path or contents.
+fn cannot_tell_left_out(n: usize) -> String {
+    let (files, them) = if n == 1 {
+        ("1 file".to_string(), "it")
+    } else {
+        (format!("{n} files"), "them")
+    };
+    format!(
+        "The project's exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS now leaves out {files} of \
+         build output, vendored code or lockfiles, and the inspection saved no count of such \
+         files, so the check cannot tell whether the inspection read {them}. If the exclusion \
+         list or CAMERATA_SCAN_EXCLUDE_DIRS changed since the inspection, put it back as it was \
+         and try again. If it did not change, this inspection cannot be checked; a new \
+         inspection can be, and it costs model calls."
+    )
 }
 
 /// Why the check wrote nothing: the repository (when one is to blame) and the problem, in plain

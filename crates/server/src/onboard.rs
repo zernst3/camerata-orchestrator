@@ -2823,6 +2823,8 @@ pub async fn audit_repos_with_llm_controlled(
                     unrecognized,
                     secret_only,
                     secret_only_unnamed,
+                    // The key-value check's (#1005); a run searches what the walk names.
+                    secret_only_left_out: _,
                     git_read_failure,
                 },
                 noise_lines,
