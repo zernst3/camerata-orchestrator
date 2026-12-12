@@ -1369,7 +1369,7 @@ fn npm_project_listing(rd: SiblingReader, dir: &Path, name: &str) -> (NpmListing
 
 /// What the project files in `dir` show about `product`, found in a lockfile in the same folder.
 /// Checked only when a project file lists it as a direct, non-dev dependency. Anything only
-/// transitive, only a dev dependency, or with no project file beside the lockfile to show
+/// transitive, only a dev dependency or with no project file beside the lockfile to show
 /// otherwise is not. A project file that is there but cannot be read or parsed shows neither
 /// way (#1114): when no readable file lists the framework directly, the answer is
 /// [`Directness::Unknown`] and the framework stays checked (fail closed).

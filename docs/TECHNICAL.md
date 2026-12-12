@@ -4728,7 +4728,7 @@ test groups; `pyproject.toml` or a Pipfile; a Gradle build file with an `impleme
 and test configurations ignored); anything else is `Excluded` too. A JavaScript framework listed
 only under `optionalDependencies` or only under `peerDependencies` is excluded with that reason.
 A project file that is there but cannot be read or parsed (`detect::Beside::Unreadable`: not UTF-8
-text, a read error, or not valid TOML or JSON) never shows that a framework is not direct (#1114,
+text, a read error or not valid TOML or JSON) never shows that a framework is not direct (#1114,
 fail closed). `detect::directness` returns `Directness::Unknown` when no readable file lists the
 framework directly and at least one file that could is unreadable: the `package.json` beside the
 lockfile, a workspace `package.json`, `pnpm-workspace.yaml`, `composer.json`, the Gemfile,
