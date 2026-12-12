@@ -3377,6 +3377,15 @@ not admit them. Each is still named when it is too deep, by two channels:
   `ScanLedger::record_too_deep_read`, which names a file once (a file already named keeps its
   row) and moves a file named as versions-only to the too-deep reason.
 
+A refused sibling is never read as absent. `SiblingReader::toml_beside` returns `TomlBeside`
+(`Parsed`, `TooDeep` or `Absent`), and `python_project_lists_django` counts a `pyproject.toml` or
+`Pipfile` refused for its depth as listing Django: the file was not read, so it cannot show that
+Django is not a direct dependency, and the framework beside it stays checked (fail closed; #990
+review round 2). Both siblings are always looked at, so each refused one is named.
+`runtime_audit::tests::a_pipfile_too_deep_to_read_keeps_django_checked` and
+`a_pyproject_too_deep_to_read_keeps_django_checked` hold it, with
+`a_readable_pipfile_without_django_still_excludes_it` as the control.
+
 A stage that does not run reads nothing and names nothing: with the dependency audit turned off,
 only the walk names these files.
 

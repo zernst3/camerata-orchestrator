@@ -1186,8 +1186,9 @@ pub struct ExtractedRepo {
     /// only: stack detection opens each with [`read_for_ai_detection`] and hands it to AI
     /// detection alone. Never inspected, billed, counted, searched for secrets or sent to a
     /// model. It stays listed where the walk lists it (`not_inspected` or the unclassified
-    /// tally), so what an inspection reads and bills is unchanged. Never a noise path, a file
-    /// excluded by agreement or one over [`MAX_FILE_BYTES`].
+    /// tally), so what an inspection reads and bills is unchanged, except a `Pipfile` nested past
+    /// the TOML depth limit, which is listed in [`ExtractedRepo::too_deep_on_disk`] instead
+    /// (#990). Never a noise path, a file excluded by agreement or one over [`MAX_FILE_BYTES`].
     pub ai_detection_only: Vec<String>,
     /// Symbolic links the walk met (a tracked one included), by path: never followed, so neither
     /// the file nor the folder a link points to is read, sized or counted through it. Listed under
@@ -1685,8 +1686,9 @@ impl WalkSink {
             // generated one is skipped.
             let size = len();
             // A dependency file AI detection parses is named for it (#370): stack detection opens
-            // it for AI detection alone. It keeps its listing below, so what the inspection
-            // reads, bills and counts is unchanged.
+            // it for AI detection alone. It keeps its listing below (or the too-deep one just
+            // after, for a `Pipfile` past the depth limit), so what the inspection reads, bills
+            // and counts is unchanged.
             if !name_only
                 && size.is_some_and(|n| n as usize <= MAX_FILE_BYTES)
                 && super::propose::is_ai_dependency_file(&rel)

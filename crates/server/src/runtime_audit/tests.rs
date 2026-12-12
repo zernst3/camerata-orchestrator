@@ -2319,13 +2319,87 @@ fn framework_reasons(dir: &tempfile::TempDir) -> Vec<(Product, Option<String>)> 
     detect::detect_declarations(dir.path(), &crate::onboard::scope::RepoScope::none())
         .declarations
         .into_iter()
-        .filter(|d| matches!(d.product, Product::Next | Product::React | Product::Express))
+        .filter(|d| {
+            matches!(
+                d.product,
+                Product::Next | Product::React | Product::Express | Product::Django
+            )
+        })
         .map(|d| (d.product, excluded_reason(&d)))
         .collect()
 }
 
 const LOCK_REACT: &str = "{\n  \"packages\": {\n    \"node_modules/react\": {\n      \"version\": \"18.2.0\"\n    }\n  }\n}\n";
 const NOT_DIRECT_TEXT: &str = "it is not a direct, non-dev dependency of the project";
+
+/// A first line nested one level past the TOML depth limit, so the whole file is refused.
+fn too_deep_toml_prefix() -> String {
+    let limit = camerata_ai_detect::toml_guard::MAX_TOML_NESTING;
+    format!(
+        "deep = {}1{}\n",
+        "[".repeat(limit + 1),
+        "]".repeat(limit + 1)
+    )
+}
+
+const PIPFILE_LOCK_DJANGO: &str =
+    r#"{"default": {"django": {"version": "==4.2.7"}}, "develop": {}}"#;
+
+fn names_not_read(dir: &tempfile::TempDir) -> Vec<String> {
+    detect::detect_declarations(dir.path(), &crate::onboard::scope::RepoScope::none()).too_deep
+}
+
+/// #990 review round 2: a project file beside a Python lockfile that is refused for its TOML
+/// depth is not read, so it cannot show Django is not a direct dependency. The framework stays
+/// checked from the lockfile's version (fail closed), never excluded as "not direct" on the
+/// strength of a file nobody read. The refused file is still named as not read.
+#[test]
+fn a_pipfile_too_deep_to_read_keeps_django_checked() {
+    let dir = repo(&[
+        (
+            "Pipfile",
+            &format!("{}\n[packages]\ndjango = \"*\"\n", too_deep_toml_prefix()),
+        ),
+        ("Pipfile.lock", PIPFILE_LOCK_DJANGO),
+    ]);
+    assert_eq!(framework_reasons(&dir), vec![(Product::Django, None)]);
+    assert_eq!(names_not_read(&dir), ["Pipfile"]);
+}
+
+/// The same for a `pyproject.toml` beside a `poetry.lock` (#990 review round 2).
+#[test]
+fn a_pyproject_too_deep_to_read_keeps_django_checked() {
+    let dir = repo(&[
+        (
+            "pyproject.toml",
+            &format!(
+                "{}\n[project]\ndependencies = [\"django>=4.2\"]\n",
+                too_deep_toml_prefix()
+            ),
+        ),
+        (
+            "poetry.lock",
+            "[[package]]\nname = \"django\"\nversion = \"4.2.7\"\n",
+        ),
+    ]);
+    assert_eq!(framework_reasons(&dir), vec![(Product::Django, None)]);
+    assert_eq!(names_not_read(&dir), ["pyproject.toml"]);
+}
+
+/// Control for the two above: a readable project file that does not list Django still
+/// excludes it as not a direct dependency.
+#[test]
+fn a_readable_pipfile_without_django_still_excludes_it() {
+    let dir = repo(&[
+        ("Pipfile", "[packages]\nrequests = \"*\"\n"),
+        ("Pipfile.lock", PIPFILE_LOCK_DJANGO),
+    ]);
+    assert_eq!(
+        framework_reasons(&dir),
+        vec![(Product::Django, Some(NOT_DIRECT_TEXT.to_string()))]
+    );
+    assert!(names_not_read(&dir).is_empty());
+}
 
 #[test]
 fn a_framework_in_dependencies_counts_whatever_else_lists_it() {

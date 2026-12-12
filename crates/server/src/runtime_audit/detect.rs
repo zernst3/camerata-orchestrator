@@ -1098,21 +1098,23 @@ impl SiblingReader<'_> {
     }
 
     /// `dir/name` parsed as TOML, behind the depth check (#990). A file nested too deep is not
-    /// parsed: it reads as absent and is named in [`Detected::too_deep`].
-    fn toml_beside(&self, dir: &Path, name: &str) -> Option<toml::Table> {
-        let text = self.beside(dir, name)?;
+    /// parsed: it reads as [`TomlBeside::TooDeep`], never as absent, and is named in
+    /// [`Detected::too_deep`].
+    fn toml_beside(&self, dir: &Path, name: &str) -> TomlBeside {
+        let Some(text) = self.beside(dir, name) else {
+            return TomlBeside::Absent;
+        };
         match camerata_ai_detect::toml_guard::parse_table(&text) {
-            Ok(doc) => Some(doc),
-            Err(refused) => {
-                if refused.is_too_deep() {
-                    if let Ok(rel) = dir.join(name).strip_prefix(self.root) {
-                        self.too_deep
-                            .borrow_mut()
-                            .push(rel.to_string_lossy().replace('\\', "/"));
-                    }
+            Ok(doc) => TomlBeside::Parsed(doc),
+            Err(refused) if refused.is_too_deep() => {
+                if let Ok(rel) = dir.join(name).strip_prefix(self.root) {
+                    self.too_deep
+                        .borrow_mut()
+                        .push(rel.to_string_lossy().replace('\\', "/"));
                 }
-                None
+                TomlBeside::TooDeep
             }
+            Err(_) => TomlBeside::Absent,
         }
     }
 
@@ -1120,6 +1122,17 @@ impl SiblingReader<'_> {
         self.beside(dir, name)
             .and_then(|t| serde_json::from_str(&t).ok())
     }
+}
+
+/// A TOML sibling as [`SiblingReader::toml_beside`] found it. A file refused for its depth is
+/// kept apart from an absent or unparsable one: nobody read it, so it cannot show that a
+/// framework is not a direct dependency (#990).
+enum TomlBeside {
+    Parsed(toml::Table),
+    /// Present but nested past `MAX_TOML_NESTING`: not read, named as not read.
+    TooDeep,
+    /// Not there, excluded by agreement, behind a link, or not valid TOML.
+    Absent,
 }
 
 /// How a package.json lists a package, strongest first. Only `Direct` is shipped code.
@@ -1277,7 +1290,9 @@ fn npm_project_listing(rd: SiblingReader, dir: &Path, name: &str) -> NpmListing 
 
 /// Why `product`, found in a lockfile in `dir`, is not checked, or `None` when the manifest in the
 /// same folder lists it as a direct, non-dev dependency. Anything only transitive, only a dev
-/// dependency, or with no manifest beside the lockfile to show otherwise is not.
+/// dependency, or with no manifest beside the lockfile to show otherwise is not. A Python
+/// project file beside the lockfile that is too deeply nested to read is not taken as showing
+/// otherwise: Django stays checked (#990, see [`python_project_lists_django`]).
 fn exclusion_reason(rd: SiblingReader, dir: &Path, product: Product) -> Option<&'static str> {
     if let Product::Next | Product::React | Product::Express = product {
         let name = match product {
@@ -1460,31 +1475,45 @@ fn requirement_name(requirement: &str) -> String {
 
 /// Whether the project file beside a Python lockfile lists Django as a direct, non-dev
 /// dependency: `project.dependencies` or `tool.poetry.dependencies` in `pyproject.toml`, or
-/// `[packages]` in a `Pipfile`.
+/// `[packages]` in a `Pipfile`. A `pyproject.toml` or `Pipfile` refused for its TOML depth
+/// counts as listing it (fail closed, #990): the file was not read, so it cannot show that
+/// Django is not direct, and the framework stays checked from the lockfile's version. Both
+/// files are always looked at, so each one refused is named as not read.
 fn python_project_lists_django(rd: SiblingReader, dir: &Path) -> bool {
-    let in_pyproject = rd.toml_beside(dir, "pyproject.toml").is_some_and(|doc| {
-        let pep621 = doc
-            .get("project")
-            .and_then(|p| p.get("dependencies"))
-            .and_then(|d| d.as_array())
-            .is_some_and(|deps| {
-                deps.iter()
-                    .filter_map(|d| d.as_str())
-                    .any(|d| requirement_name(d) == "django")
-            });
-        let poetry = doc
-            .get("tool")
-            .and_then(|t| t.get("poetry"))
-            .and_then(|p| p.get("dependencies"))
-            .and_then(|d| d.as_table())
-            .is_some_and(|deps| deps.keys().any(|k| requirement_name(k) == "django"));
-        pep621 || poetry
-    });
-    in_pyproject
-        || rd
-            .toml_beside(dir, "Pipfile")
-            .and_then(|doc| doc.get("packages").and_then(|p| p.as_table()).cloned())
-            .is_some_and(|pkgs| pkgs.keys().any(|k| requirement_name(k) == "django"))
+    let pyproject = rd.toml_beside(dir, "pyproject.toml");
+    let pipfile = rd.toml_beside(dir, "Pipfile");
+    if matches!(pyproject, TomlBeside::TooDeep) || matches!(pipfile, TomlBeside::TooDeep) {
+        return true;
+    }
+    let in_pyproject = match &pyproject {
+        TomlBeside::Parsed(doc) => {
+            let pep621 = doc
+                .get("project")
+                .and_then(|p| p.get("dependencies"))
+                .and_then(|d| d.as_array())
+                .is_some_and(|deps| {
+                    deps.iter()
+                        .filter_map(|d| d.as_str())
+                        .any(|d| requirement_name(d) == "django")
+                });
+            let poetry = doc
+                .get("tool")
+                .and_then(|t| t.get("poetry"))
+                .and_then(|p| p.get("dependencies"))
+                .and_then(|d| d.as_table())
+                .is_some_and(|deps| deps.keys().any(|k| requirement_name(k) == "django"));
+            pep621 || poetry
+        }
+        TomlBeside::TooDeep | TomlBeside::Absent => false,
+    };
+    let in_pipfile = match &pipfile {
+        TomlBeside::Parsed(doc) => doc
+            .get("packages")
+            .and_then(|p| p.as_table())
+            .is_some_and(|pkgs| pkgs.keys().any(|k| requirement_name(k) == "django")),
+        TomlBeside::TooDeep | TomlBeside::Absent => false,
+    };
+    in_pyproject || in_pipfile
 }
 
 // ─── the walk ────────────────────────────────────────────────────────────────
