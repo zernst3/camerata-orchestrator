@@ -1587,7 +1587,7 @@ async fn fetch_deep_report_gives_a_fixed_sentence_on_an_error_with_no_message() 
 
     // A non-2xx with no `message` never shows the raw error body, only the fixed sentence.
     assert_eq!(
-        md.expect_err("a non-2xx is an error"),
+        md.expect_err("a non-2xx is an error").message,
         "The deep report could not be exported. Run an audit with the deep tier first."
     );
 }

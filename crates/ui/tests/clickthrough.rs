@@ -60,6 +60,11 @@ mod limits_settings;
 /// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
 #[path = "clickthrough/earlier_inspection.rs"]
 mod earlier_inspection;
+
+/// #1005: a saved inspection with no key-value record, checked from the export refusal.
+#[path = "clickthrough/key_value_check.rs"]
+mod key_value_check;
+
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
 /// #800: the Queue's group headers, the Rule options view and the G / Esc keys.

@@ -21,7 +21,7 @@ fn recorded(files: &[(String, String)]) -> KeyValueRecord {
 
 fn origins(record: &KeyValueRecord) -> Vec<String> {
     match record {
-        KeyValueRecord::Recorded { set } => set
+        KeyValueRecord::Recorded { set, .. } => set
             .origins()
             .into_iter()
             .map(|o| format!("{} at {}", o.kind, o.source))
@@ -135,6 +135,15 @@ fn a_refusal_names_the_free_key_value_check_and_never_a_rerun() {
         },
     ] {
         let why = record.for_export().unwrap_err();
+        // #1005: the sentence names the real action, not a check still to come.
+        assert!(why.contains(backfill::ACTION_LABEL), "{why}");
+        // The command line shows the same sentence and has no such action yet (PR 1017 review):
+        // the sentence says where the check is run.
+        assert!(
+            why.contains(&format!("{} in the app", backfill::ACTION_LABEL)),
+            "the sentence does not say the check is run from the app: {why}"
+        );
+        assert!(!why.contains("coming in an update"), "{why}");
         assert!(why.contains("key-value check"), "{why}");
         assert!(why.contains("no model call"), "{why}");
         assert!(why.contains("costs nothing"), "{why}");
@@ -211,7 +220,10 @@ fn an_ai_only_run_records_the_values_of_the_files_it_does_not_read() {
         &secret_only,
         &mut used,
     );
-    let found = origins(&KeyValueRecord::Recorded { set: part });
+    let found = origins(&KeyValueRecord::Recorded {
+        set: part,
+        backfill: None,
+    });
     assert!(
         found.iter().any(
             |o| o == "wallet private key at acme/chain-donations: dist/assets/index.js, line 1"

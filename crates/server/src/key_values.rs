@@ -19,12 +19,15 @@
 use camerata_secrets::{KeyValueHit, KeyValueSet};
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub mod backfill;
+pub(crate) mod check_route;
+
 /// The way out every fail closed refusal names (PO ruling on PR 969): the key-value check of the
-/// saved inspection, which reads its code again with no model call (#1005). Never a rerun, which
-/// costs model money. One sentence, so #1005 swaps in its button's wording here when it lands.
-pub const KEY_VALUE_CHECK_WAY_OUT: &str = "It needs the key-value check first: a check of the \
-     saved inspection that reads its code again with no model call and costs nothing. That check \
-     is coming in an update of Camerata; until then no export of this inspection is written.";
+/// saved inspection, which reads its code again with no model call (#1005,
+/// [`backfill::ACTION_LABEL`] is its button). Never a rerun, which costs model money.
+pub const KEY_VALUE_CHECK_WAY_OUT: &str = "It needs the key-value check first: choose Check this \
+     inspection for key values in the app. The check reads the saved inspection's code again at the commit \
+     it read, with no model call, and costs nothing; then export again.";
 
 /// What a run knows about the key values its secret search found.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -35,7 +38,14 @@ pub enum KeyValueRecord {
     #[default]
     NotSearched,
     /// The digests of every value the search found (none is a valid, clean record).
-    Recorded { set: KeyValueSet },
+    Recorded {
+        set: KeyValueSet,
+        /// Set when the record was made by the key-value check of a saved inspection
+        /// ([`backfill`], #1005) instead of by the run itself: when, and the commits it read.
+        /// A run's own record has none, and is saved exactly as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backfill: Option<backfill::KeyValueBackfill>,
+    },
     /// The report was saved by a build that did not record the values. What a saved ledger
     /// without the field loads as.
     SavedBeforeRecording,
@@ -54,8 +64,8 @@ impl KeyValueRecord {
     pub fn for_export(&self) -> Result<Option<&KeyValueSet>, String> {
         match self {
             KeyValueRecord::NotSearched => Ok(None),
-            KeyValueRecord::Recorded { set } if set.is_empty() => Ok(None),
-            KeyValueRecord::Recorded { set } => Ok(Some(set)),
+            KeyValueRecord::Recorded { set, .. } if set.is_empty() => Ok(None),
+            KeyValueRecord::Recorded { set, .. } => Ok(Some(set)),
             KeyValueRecord::SavedBeforeRecording => Err(format!(
                 "This inspection was saved by a build that did not record the key values its \
                  secret search found, so no export of it can be checked for them yet. \
@@ -196,18 +206,23 @@ impl RunKeyValues {
     /// The record the run's ledger keeps.
     pub fn into_record(self) -> KeyValueRecord {
         match self.set {
-            Ok(set) => KeyValueRecord::Recorded { set },
+            Ok(set) => KeyValueRecord::Recorded {
+                set,
+                backfill: None,
+            },
             Err(reason) => KeyValueRecord::Unreadable { reason },
         }
     }
 }
 
 /// Record every key value in the files the inspection does not read, when the deterministic pass
-/// is off (an AI-only run): the over-limit and generated files, then the build output, vendored
+/// is off (an AI-only run) and for the key-value check of a saved inspection (#1005): the
+/// over-limit and generated files, then the build output, vendored
 /// code and lockfiles, by the same reader, ceilings and budgets as the secret search the
 /// deterministic pass runs over them. A model's file tools can open these files, so their values
 /// must be known even when no secret row is made. Nothing else is recorded: no row, no count, no
-/// Coverage line. Blocking IO: call from `spawn_blocking`.
+/// Coverage line. Returns the paths whose text was searched (the key-value check asks which
+/// files it reached; a run ignores them). Blocking IO: call from `spawn_blocking`.
 pub(crate) fn record_unread_files(
     part: &mut KeyValueSet,
     root: &std::path::Path,
@@ -216,7 +231,8 @@ pub(crate) fn record_unread_files(
     sizes: &std::collections::HashMap<String, u64>,
     secret_only: &[crate::onboard::secret_only::SecretOnlyFile],
     used: &mut (u64, u64),
-) {
+) -> Vec<String> {
+    let mut searched = Vec::new();
     let (to_search, _over_budget) = crate::onboard::files::plan_secret_search(
         over_limit,
         sizes,
@@ -228,9 +244,10 @@ pub(crate) fn record_unread_files(
             crate::onboard::files::read_for_secret_search(root, rel)
         {
             part.record_file(rel, &text, &format!("{repo}: {rel}"));
+            searched.push(rel.clone());
         }
     }
-    let _ = crate::onboard::secret_only::search_recording(
+    let found = crate::onboard::secret_only::search_recording(
         root,
         repo,
         secret_only,
@@ -239,6 +256,8 @@ pub(crate) fn record_unread_files(
         crate::onboard::secret_only::MAX_SECRET_ONLY_TOTAL_BYTES,
         Some(part),
     );
+    searched.extend(found.searched);
+    searched
 }
 
 #[cfg(test)]

@@ -1253,6 +1253,33 @@ impl AppState {
         self.inspections.latest(project_id).map(|e| e.report)
     }
 
+    /// Save the key-value record the check of a saved inspection made (#1005) everywhere an
+    /// export reads that inspection from: the persisted entry, the in-memory last scan and the
+    /// finished jobs that hold it. Only the copies of the inspection that started at
+    /// `started_at` take it. `Ok(false)` when no copy is that inspection any more (a newer one
+    /// was saved while the check ran): nothing was written.
+    pub(crate) fn record_backfilled_key_values(
+        &self,
+        project_id: &str,
+        started_at: &str,
+        record: &crate::key_values::KeyValueRecord,
+    ) -> Result<bool, std::io::Error> {
+        let stored = self
+            .inspections
+            .record_key_values(project_id, started_at, record.clone())?;
+        let mut guard = self.last_scan.lock().unwrap_or_else(|e| e.into_inner());
+        let in_memory = match guard.get_mut(project_id) {
+            Some(report) if report.provenance.started_at == started_at => {
+                report.ledger.record_key_values(record.clone());
+                true
+            }
+            _ => false,
+        };
+        drop(guard);
+        self.jobs.record_key_values(project_id, started_at, record);
+        Ok(stored || in_memory)
+    }
+
     /// Retrieve the most recently completed scan, regardless of which project it belonged to.
     ///
     /// ISOLATION (A5): this was a last-resort fallback in `active_project_context`, but it
@@ -2269,6 +2296,12 @@ pub fn router(state: AppState) -> Router {
         )
         // ── Deep-report export ────────────────────────────────────────────────
         .route("/api/projects/:id/deep-report", get(export_deep_report))
+        // #1005: the key-value check of the saved inspection, offered by every export refusal
+        // for a missing key-value record. Reads files and git data only: no model call.
+        .route(
+            "/api/projects/:id/key-value-check",
+            post(crate::key_values::check_route::check_key_values),
+        )
         // ── Triage log (the operator's file, never in the client package) ─────
         .route(
             concat!(
@@ -3975,6 +4008,12 @@ async fn export_deep_report(
         )
             .into_response();
     };
+    // #1005: a report with no readable key-value record offers the check that makes one.
+    if let Some(refused) =
+        crate::key_values::check_route::refuse_unrecorded(&id, &key_values, false)
+    {
+        return refused;
+    }
 
     let markdown = deep_report_markdown(deep, state.feature_flags.soc2);
     // The value-aware seal sweep (#924): a deep report that holds a key value its run's secret
@@ -4042,6 +4081,15 @@ async fn export_triage_log(
         )
             .into_response();
     };
+    // #1005: an inspection with no readable key-value record offers the check that makes one;
+    // an earlier inspection (#790) is offered none, as the check reads the latest only.
+    if let Some(refused) = crate::key_values::check_route::refuse_unrecorded(
+        &id,
+        report.ledger.key_values(),
+        earlier_id.is_some(),
+    ) {
+        return refused;
+    }
     let report = report.seal_with_restored(&crate::decisions::restored_keys_of(
         &state.decisions.active(&id),
     ));
@@ -4240,6 +4288,12 @@ async fn export_audit_report(
         )
             .into_response();
     };
+    // #1005: an inspection with no readable key-value record offers the check that makes one.
+    if let Some(refused) =
+        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values(), false)
+    {
+        return refused;
+    }
     // Pass-1 W1 seal fix: `last_scan` is written only AFTER the scan pipeline's own row-adding
     // passes (the external-tool preview merge, the dependency audit, the evidence-of-violation
     // gate) have all already run — see `onboard_audit_start`'s doc comments at its own
@@ -4628,6 +4682,12 @@ async fn export_product(
         )
             .into_response();
     };
+    // #1005: an inspection with no readable key-value record offers the check that makes one.
+    if let Some(refused) =
+        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values(), false)
+    {
+        return refused;
+    }
     // Pass-1 W1 seal fix: see the identical comment in `export_audit_report` — this is the
     // "row set is final" point for every artifact this handler builds (PDF, xlsx,
     // json/inspection.json), all three now reading the SAME sealed set.

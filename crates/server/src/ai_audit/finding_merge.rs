@@ -336,7 +336,7 @@ pub(super) const PLACEHOLDER_SEVERITY_CEILING: &str = "low";
 
 /// The floor rule about committed secret-bearing files (`.env.production`, key files): a secret
 /// rule with no value shape of its own.
-pub(super) const SECRET_FILE_RULE: &str = "SEC-NO-SECRET-FILE-1";
+pub(super) const SECRET_FILE_RULE: &str = crate::onboard::audit::SECRET_FILE_RULE;
 
 /// Whether `rule_id` is one of the secret rules: a rule the secrets crate detects values for, or
 /// the secret-file rule. NOT every `SEC-` rule: the prefix also covers injection, transport and
