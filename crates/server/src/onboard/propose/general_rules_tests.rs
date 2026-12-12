@@ -294,8 +294,9 @@ fn an_ai_app_gets_no_general_rules_line_once_it_has_a_rule() {
 }
 
 /// #862: a `go.mod` opened for detection only arms the Go frameworks it names, as an admitted
-/// manifest would, and never a language; any other file opened for detection only (a `Pipfile`)
-/// still adds AI and blockchain client labels alone, so its stack is unchanged.
+/// manifest would, and never a language; a file opened for detection only that is not in
+/// `READ_FOR_FRAMEWORK_DETECTION` (a `Gemfile`; a `Pipfile` is in it since #996 item 2) still adds
+/// AI and blockchain client labels alone, so its stack is unchanged.
 #[test]
 fn a_go_mod_read_for_detection_arms_the_go_frameworks_and_no_language() {
     let go_mod = "module acme/api\n\ngo 1.22\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.9.1\n\tgorm.io/gorm v1.25.0\n)\n";
@@ -315,11 +316,11 @@ fn a_go_mod_read_for_detection_arms_the_go_frameworks_and_no_language() {
         "the same stack as an admitted go.mod gives"
     );
 
-    let pipfile = "[packages]\ndjango = \"*\"\n";
+    let gemfile = "source \"https://rubygems.org\"\ngem \"rails\"\n";
     let p = detect_stack_with_ai_manifests(
         "acme/web",
         &[],
-        &[("Pipfile".to_string(), pipfile.to_string())],
+        &[("Gemfile".to_string(), gemfile.to_string())],
     );
     assert!(p.frameworks.is_empty(), "{p:?}");
 }

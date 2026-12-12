@@ -130,6 +130,14 @@ pub(super) fn build_standard() -> DecisionTable {
     );
     t.insert("ledger.rules[].repos_not_run[]", Node::Leaf(Repo));
     t.leaves(
+        "ledger.rules[].pass_not_run",
+        &[
+            // (open) The pass as the client reads it, an engine phrase.
+            ("pass", Text),
+            ("why", Enum(e::PASS_NOT_RUN_WHY)),
+        ],
+    );
+    t.leaves(
         "ledger.rules[].scope_coverage",
         &[
             ("checked", Number),
@@ -215,6 +223,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("smart_contract", Number),
             ("unrecognized_type", Number),
             ("binary_file", Number),
+            ("compiled_build", Number),
             ("secret_over_budget", Number),
             ("secret_search_ran", Bool),
             ("secret_searched", Number),
@@ -244,6 +253,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("extension", Text),
             ("files", Number),
             ("binary", Bool),
+            ("compiled", Bool),
         ],
     );
     t.leaves(

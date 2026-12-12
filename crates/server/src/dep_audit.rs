@@ -223,9 +223,21 @@ pub fn client_note_text(note: &CoverageNote, repo_count: usize) -> String {
         return format!("{}{DID_NOT_RUN_ON}{repo}: {reason}", &message[..at]);
     }
     if repo_count > 1 && opens_without_its_repo(&message) {
-        return format!("{IN_REPO_PREFIX}{repo}: {}", message.trim_start());
+        return in_repo(Some(repo), &message);
     }
     message
+}
+
+/// `message` as a note about `repo` in an inspection of several repositories (#893, #992): "In
+/// acme/api: <message>". A note stored without its repository (`None` or blank) names none it
+/// cannot know: "In one of the repos in this inspection: <message>". The one prefix the
+/// osv-scanner notes and the private-copy notes share.
+pub(crate) fn in_repo(repo: Option<&str>, message: &str) -> String {
+    let repo = match repo {
+        Some(repo) if !repo.trim().is_empty() => repo,
+        _ => ONE_OF_SEVERAL_REPOS,
+    };
+    format!("{IN_REPO_PREFIX}{repo}: {}", message.trim_start())
 }
 
 /// True when `message` opens with one of the osv-scanner notes that do not name their repository
@@ -1239,6 +1251,53 @@ pub fn record_audited_files(
 ) {
     if run.is_some_and(|r| r.ran) {
         report.ledger.record_audited_dependency_files(files);
+    }
+}
+
+/// What the live view's deterministic panel shows for one repository's dependency audit (#198).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DepAuditProgress {
+    /// The audit checked dependency files: its findings count is a result, zero included.
+    Checked(usize),
+    /// The audit checked nothing: it did not run, or it found no dependency file it could check.
+    /// The reason is the coverage note the run records, so the panel says what the record says.
+    NotChecked(String),
+}
+
+/// The panel's state for one repository's dependency audit, from what the audit returned: its
+/// findings, its coverage note and how many dependency files osv-scanner was given. A count of
+/// zero is shown as zero findings only when files were checked; an audit that did not run or had
+/// nothing to check never reads as zero findings (#198).
+pub fn dep_audit_progress(
+    findings: usize,
+    note: Option<&CoverageNote>,
+    files_checked: usize,
+) -> DepAuditProgress {
+    if findings > 0 {
+        return DepAuditProgress::Checked(findings);
+    }
+    if let Some(note) = note.filter(|n| !note_means_scanned(n)) {
+        return DepAuditProgress::NotChecked(note.message.clone());
+    }
+    if files_checked == 0 {
+        return DepAuditProgress::NotChecked(note.map_or_else(
+            || "no dependency file was given to the dependency audit".to_string(),
+            |n| n.message.clone(),
+        ));
+    }
+    DepAuditProgress::Checked(0)
+}
+
+/// Show one repository's dependency audit on the job's deterministic panel under `key`.
+pub fn show_dep_audit_progress(
+    jobs: &crate::jobs::JobStore,
+    job: &str,
+    key: &str,
+    progress: &DepAuditProgress,
+) {
+    match progress {
+        DepAuditProgress::Checked(n) => jobs.det_tool_done(job, key, *n),
+        DepAuditProgress::NotChecked(why) => jobs.det_tool_not_checked(job, key, why.as_str()),
     }
 }
 

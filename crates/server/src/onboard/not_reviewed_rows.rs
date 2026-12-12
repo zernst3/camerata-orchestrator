@@ -70,20 +70,73 @@ impl ScanReport {
                 .count()
         };
         let mut restated = self.ledger.restate_not_reviewed_rows(findings_under);
+        let ledger = &self.ledger;
+        let mut disclosed: Vec<(String, String)> = Vec::new();
         for disclosure in self.failed_passes.iter_mut().filter(|f| f.scope_note) {
             let Some((rule_id, text)) = disclosure.reason.split_once(": ") else {
                 continue;
             };
-            let Some(pass) = nc::pass_of_not_reviewed_row(text) else {
-                continue;
+            let (rule_id, text) = (rule_id.to_string(), text.to_string());
+            let (rule_id, text) = (rule_id.as_str(), text.as_str());
+            let saved = ledger.pass_not_run(rule_id, &disclosure.repo);
+            let findings = findings_under(rule_id, &disclosure.repo);
+            let pass = match nc::pass_of_not_reviewed_row(text) {
+                Some(pass) => pass.to_string(),
+                // #999, the mirror case: the line of a rule with no finding at the preview pass
+                // ("<pass> did not run: <reason>") moves to the #911 text once a finding is filed
+                // under the rule, as its ledger row does.
+                None => match saved {
+                    Some(saved)
+                        if findings > 0
+                            && saved.pass == disclosure.pass
+                            && text.starts_with(&format!("{} did not run", saved.pass)) =>
+                    {
+                        saved.pass.clone()
+                    }
+                    _ => continue,
+                },
             };
-            let text = nc::not_reviewed_row_for_final_rows(
-                pass,
-                findings_under(rule_id, &disclosure.repo),
-            );
+            let text =
+                nc::not_reviewed_row_for_final_rows_because(&pass, findings, saved.map(|s| s.why));
             disclosure.reason = format!("{rule_id}: {text}");
+            disclosed.push((rule_id.to_string(), disclosure.repo.clone()));
             restated += 1;
         }
+        // #999, the mirror case for a tool that was started and failed: at the preview pass its
+        // rule with no finding had a failed part and no line of its own. Once the rule reads the
+        // #911 text it gets one, as a rule with findings at the preview pass does.
+        let mut added: Vec<crate::ai_audit::FailedPass> = Vec::new();
+        for entry in ledger.rules() {
+            let (Some(saved), Some(text)) = (&entry.pass_not_run, &entry.skip_reason) else {
+                continue;
+            };
+            if entry.ran || !nc::is_not_reviewed_with_findings_from_other_checks(text) {
+                continue;
+            }
+            let repo = if entry.repo.is_empty() {
+                self.repos.join(", ")
+            } else {
+                entry.repo.clone()
+            };
+            if disclosed
+                .iter()
+                .any(|(rule, r)| *rule == entry.rule_id && (*r == repo || entry.repo.is_empty()))
+            {
+                continue;
+            }
+            added.push(crate::ai_audit::FailedPass {
+                repo,
+                pass: saved.pass.clone(),
+                reason: format!("{}: {text}", entry.rule_id),
+                files_not_reviewed: 0,
+                class: crate::ai_audit::FailureClass::Content,
+                files: Vec::new(),
+                attempts: Vec::new(),
+                scope_note: true,
+            });
+        }
+        restated += added.len();
+        self.failed_passes.extend(added);
         // Two lines that said the same rule with different counts say the same thing now: the
         // banner and the PDF list it once. No path today carries an earlier report's line into a
         // run that writes it again (a resume builds its report afresh), so this guards a later one.

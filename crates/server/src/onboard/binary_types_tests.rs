@@ -1,7 +1,7 @@
 //! #861: images, fonts and other binary files are their own Not read group. The list never
 //! overlaps what the walk reads, lists or prunes. Each type line names its group, and the ledger
 //! records the group with its own reason. Compiled code and packaged builds are code, never in
-//! the group.
+//! the group: they are their own group (#996, `compiled_types_tests.rs`).
 
 use super::files::{
     is_admissible_text, is_binary_type, is_noise_path, is_not_inspected_type, not_read_type_line,
@@ -61,18 +61,18 @@ fn each_type_line_names_its_group() {
 }
 
 /// Compiled code and packaged builds are code (round 1 ruling on #861), so none is under the
-/// "(not code)" group: they stay under File type not recognized, which fails closed, until they
-/// get a group of their own (#996). An image and a plain archive stay in the group, through the
-/// list, each type line, the walk and the ledger.
+/// "(not code)" group: since #996 they are their own group, "Compiled code and packaged builds
+/// (not source code)". An image and a plain archive stay in the binary group, through the list,
+/// each type line, the walk and the ledger.
 #[test]
-fn compiled_and_packaged_code_stays_under_file_type_not_recognized() {
+fn compiled_and_packaged_code_is_never_in_the_binary_group() {
     for code in [
         ".exe", ".dll", ".so", ".dylib", ".class", ".pyc", ".wasm", ".bin", ".jar", ".war", ".ear",
     ] {
         assert!(!BINARY_TYPES.contains(&code), "{code} is code");
         assert_eq!(
             not_read_type_line(code, 1),
-            format!("File type not recognized ({code}, 1 file)")
+            format!("Compiled code and packaged builds (not source code) ({code}, 1 file)")
         );
     }
     assert_eq!(
@@ -93,9 +93,10 @@ fn compiled_and_packaged_code_stays_under_file_type_not_recognized() {
     }
     let extracted =
         super::files::read_local_repo_files(dir.path(), &super::scope::RepoScope::none()).unwrap();
-    let (binary, rest) = split_unrecognized(&extracted.unrecognized);
-    assert_eq!(binary, ["logo.png", "src.zip"]);
-    assert_eq!(rest, ["java/Main.class", "lib/App.dll"]);
+    let split = split_unrecognized(&extracted.unrecognized);
+    assert_eq!(split.binary, ["logo.png", "src.zip"]);
+    assert_eq!(split.compiled, ["java/Main.class", "lib/App.dll"]);
+    assert!(split.unrecognized.is_empty(), "{split:?}");
     let sizes = std::collections::HashMap::new();
     let mut list = SkippedFileList::default();
     let unrecognized: Vec<&str> = extracted.unrecognized.iter().map(String::as_str).collect();
@@ -103,7 +104,14 @@ fn compiled_and_packaged_code_stays_under_file_type_not_recognized() {
     let types: Vec<(&str, usize)> = tally.iter().map(|(t, n)| (t.as_str(), *n)).collect();
     list.record_repo("acme/app", skips(&unrecognized, &types, &sizes));
     let totals = list.totals();
-    assert_eq!((totals.binary_file, totals.unrecognized_type), (2, 2));
+    assert_eq!(
+        (
+            totals.binary_file,
+            totals.compiled_build,
+            totals.unrecognized_type
+        ),
+        (2, 2, 0)
+    );
     let mut rows: Vec<(String, SkipReason)> = list
         .finish()
         .0
@@ -115,8 +123,8 @@ fn compiled_and_packaged_code_stays_under_file_type_not_recognized() {
     assert_eq!(
         rows,
         [
-            ("java/Main.class".to_string(), SkipReason::UnrecognizedType),
-            ("lib/App.dll".to_string(), SkipReason::UnrecognizedType),
+            ("java/Main.class".to_string(), SkipReason::CompiledBuild),
+            ("lib/App.dll".to_string(), SkipReason::CompiledBuild),
             ("logo.png".to_string(), SkipReason::BinaryFile),
             ("src.zip".to_string(), SkipReason::BinaryFile),
         ]
@@ -128,9 +136,9 @@ fn split_unrecognized_keeps_the_order_given_in_each_group() {
     let paths: Vec<String> = ["b.zzz", "logo.png", "a.yyy", "font.woff2"]
         .map(String::from)
         .to_vec();
-    let (binary, rest) = split_unrecognized(&paths);
-    assert_eq!(binary, ["logo.png", "font.woff2"]);
-    assert_eq!(rest, ["b.zzz", "a.yyy"]);
+    let split = split_unrecognized(&paths);
+    assert_eq!(split.binary, ["logo.png", "font.woff2"]);
+    assert_eq!(split.unrecognized, ["b.zzz", "a.yyy"]);
 }
 
 fn skips<'a>(
@@ -185,7 +193,10 @@ fn the_ledger_records_binary_files_under_their_own_reason_and_their_rows_last() 
     let types: Vec<(String, String)> = list
         .unrecognized_types()
         .into_iter()
-        .map(|t| (t.repo, type_line_in_group(t.binary, &t.extension, t.files)))
+        .map(|t| {
+            let line = type_line_in_group(t.group(), &t.extension, t.files);
+            (t.repo, line)
+        })
         .collect();
     assert_eq!(
         types,
@@ -237,9 +248,9 @@ fn the_walk_names_a_binary_file_never_read() {
     assert_eq!(read, ["src/a.ts"]);
     assert_eq!(extracted.unrecognized, ["a.zzz", "logo.png"]);
     assert_eq!(extracted.skipped_sizes.get("logo.png"), Some(&17));
-    let (binary, rest) = split_unrecognized(&extracted.unrecognized);
+    let split = split_unrecognized(&extracted.unrecognized);
     assert_eq!(
-        (binary, rest),
+        (split.binary, split.unrecognized),
         (vec!["logo.png".to_string()], vec!["a.zzz".to_string()])
     );
 }
@@ -256,7 +267,7 @@ fn a_ledger_saved_before_the_binary_group_keeps_its_wording() {
     .unwrap();
     assert!(!old.binary);
     assert_eq!(
-        type_line_in_group(old.binary, &old.extension, old.files),
+        type_line_in_group(old.group(), &old.extension, old.files),
         "File type not recognized (.png, 2 files)"
     );
     let new = UnrecognizedTypeCount {
@@ -264,7 +275,7 @@ fn a_ledger_saved_before_the_binary_group_keeps_its_wording() {
         ..old.clone()
     };
     assert_eq!(
-        type_line_in_group(new.binary, &new.extension, new.files),
+        type_line_in_group(new.group(), &new.extension, new.files),
         format!("{BINARY} (.png, 2 files)")
     );
     let json = serde_json::to_value(&new).unwrap();
@@ -274,6 +285,7 @@ fn a_ledger_saved_before_the_binary_group_keeps_its_wording() {
         extension: ".zzz".to_string(),
         files: 1,
         binary: false,
+        compiled: false,
     };
     assert_eq!(
         serde_json::to_value(&zzz).unwrap(),

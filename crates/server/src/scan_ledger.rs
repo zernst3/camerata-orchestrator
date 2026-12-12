@@ -218,6 +218,48 @@ pub struct RuleLedgerEntry {
     /// look at, not that it found nothing ([`Self::cell_state`]).
     #[serde(default)]
     pub repo_level: bool,
+    /// #999: the pass of an external tool rule that did not run, and why, as the engine decided it
+    /// ([`PassNotRun`]). The Not reviewed text of a rule with no finding left names the reason
+    /// ("Not reviewed: <pass> did not run because <reason>."), and a rule with no finding at the
+    /// preview pass that later gets one (a rule fit row) moves to the #911 text through it. Set
+    /// via [`ScanLedger::note_pass_not_run`]. Additive: absent on a ledger saved before #999, which
+    /// still loads and reads "did not run." as before; left out of the JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_not_run: Option<PassNotRun>,
+}
+
+/// The pass of a rule that did not run and the engine's own reason (#999). Never the tool's own
+/// words: they can carry a path or a value, and the reason reaches the client package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassNotRun {
+    /// The pass as the client reads it ("commodity taint pass").
+    pub pass: String,
+    /// Why it did not run.
+    pub why: camerata_api_types::not_checked::PassNotRunWhy,
+}
+
+/// The reason every one of `entries` saved for `pass` (#999), or `None` when one saved none, one
+/// saved another pass or two differ: a row, an entry or a line that joins several repositories
+/// names a reason only when it is true of all of them (PR 1029 round 1). Decided by the saved
+/// [`PassNotRun`] of every entry passed in, never by the form of its row's text: an entry that
+/// had no finding at the preview pass keeps "<pass> did not run: <reason>" and is still joined.
+fn shared_why(
+    entries: &[&RuleLedgerEntry],
+    pass: &str,
+) -> Option<camerata_api_types::not_checked::PassNotRunWhy> {
+    shared_pass_not_run(entries.iter().copied())
+        .filter(|saved| saved.pass == pass)
+        .map(|saved| saved.why)
+}
+
+/// The [`PassNotRun`] every one of `entries` saved, the same pass and the same reason, or `None`
+/// when there is no entry, one saved none or two differ.
+fn shared_pass_not_run<'a>(
+    entries: impl IntoIterator<Item = &'a RuleLedgerEntry>,
+) -> Option<&'a PassNotRun> {
+    let mut saved = entries.into_iter().map(|e| e.pass_not_run.as_ref());
+    let first = saved.next()??;
+    saved.all(|s| s == Some(first)).then_some(first)
 }
 
 /// The files a scoped rule was checked against, over every repo of the scan.
@@ -1282,6 +1324,26 @@ pub struct UnrecognizedTypeCount {
     /// as its rows do: "File type not recognized". Left out of the JSON when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub binary: bool,
+    /// Whether the type is compiled code or a packaged build (#996), named under that group in
+    /// Coverage. Recorded when the run is saved, as `binary` is, so an inspection saved before
+    /// #996 (where it is absent, and so false) still names its types as its rows do. Left out of
+    /// the JSON when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compiled: bool,
+}
+
+impl UnrecognizedTypeCount {
+    /// The Not read group the type was recorded under.
+    pub fn group(&self) -> crate::onboard::files::NotReadTypeGroup {
+        use crate::onboard::files::NotReadTypeGroup;
+        if self.binary {
+            NotReadTypeGroup::Binary
+        } else if self.compiled {
+            NotReadTypeGroup::Compiled
+        } else {
+            NotReadTypeGroup::Unrecognized
+        }
+    }
 }
 
 /// Files skipped, counted per [`SkipReason`] over every file, named or not.
@@ -1330,6 +1392,10 @@ pub struct SkippedTotals {
     /// or searched for secrets.
     #[serde(default)]
     pub binary_file: usize,
+    /// Compiled code and packaged builds ([`SkipReason::CompiledBuild`], #996): not read, billed
+    /// or searched for secrets.
+    #[serde(default)]
+    pub compiled_build: usize,
     /// Symbolic links: never followed, so what one points to is not read through it.
     #[serde(default)]
     pub symlink: usize,
@@ -1472,6 +1538,7 @@ impl SkippedTotals {
             SkipReason::SmartContract => self.smart_contract,
             SkipReason::UnrecognizedType => self.unrecognized_type,
             SkipReason::BinaryFile => self.binary_file,
+            SkipReason::CompiledBuild => self.compiled_build,
             SkipReason::ExcludedNeverRead => self.excluded_never_read,
             SkipReason::Symlink => self.symlink,
             SkipReason::NameNotText => self.name_not_text,
@@ -1494,6 +1561,7 @@ impl SkippedTotals {
             + self.smart_contract
             + self.unrecognized_type
             + self.binary_file
+            + self.compiled_build
             + self.symlink
             + self.name_not_text
     }
@@ -1524,6 +1592,7 @@ impl SkippedTotals {
             SkipReason::SmartContract => &mut self.smart_contract,
             SkipReason::UnrecognizedType => &mut self.unrecognized_type,
             SkipReason::BinaryFile => &mut self.binary_file,
+            SkipReason::CompiledBuild => &mut self.compiled_build,
             SkipReason::ExcludedNeverRead => &mut self.excluded_never_read,
             SkipReason::Symlink => &mut self.symlink,
             SkipReason::NameNotText => &mut self.name_not_text,
@@ -1749,11 +1818,12 @@ impl SkippedFileList {
         // versions carry their own reason: never plainly "not read".
         let (not_inspected_plain, not_inspected_versions, smart_contract) =
             crate::onboard::files::split_not_inspected(&skips.not_inspected_type);
-        // Images, fonts and other binary files are their own group (#861), and their types come
-        // first in this repo's lines so neither group's lines are split by the other's.
-        let (binary, unrecognized) = crate::onboard::files::split_unrecognized(&skips.unrecognized);
+        // Images, fonts and other binary files (#861) and compiled code and packaged builds
+        // (#996) are their own groups, and their types come in group order in this repo's lines
+        // so no group's lines are split by another's.
+        let split = crate::onboard::files::split_unrecognized(&skips.unrecognized);
         let mut types = skips.unrecognized_types;
-        crate::onboard::files::binary_types_first(&mut types, |(extension, _)| extension);
+        crate::onboard::files::types_in_group_order(&mut types, |(extension, _)| extension);
         self.unrecognized_types
             .extend(
                 types
@@ -1761,6 +1831,7 @@ impl SkippedFileList {
                     .map(|(extension, files)| UnrecognizedTypeCount {
                         repo: repo.to_string(),
                         binary: crate::onboard::files::is_binary_type_key(&extension),
+                        compiled: crate::onboard::files::is_compiled_type_key(&extension),
                         extension,
                         files,
                     }),
@@ -1781,8 +1852,9 @@ impl SkippedFileList {
             (skips.symlink, SkipReason::Symlink),
             (skips.name_not_text, SkipReason::NameNotText),
             // Last in the repo; `finish` also moves these rows after every other repo's rows.
-            (binary, SkipReason::BinaryFile),
-            (unrecognized, SkipReason::UnrecognizedType),
+            (split.binary, SkipReason::BinaryFile),
+            (split.compiled, SkipReason::CompiledBuild),
+            (split.unrecognized, SkipReason::UnrecognizedType),
         ] {
             for path in paths {
                 if reason == SkipReason::ExcludedNeverRead
@@ -1845,23 +1917,31 @@ impl SkippedFileList {
 
     /// The named files and the count of those not named.
     pub fn finish(self) -> (Vec<SkippedFile>, usize) {
-        // Binary files (#861) and files of a type nothing recognizes come after every other row
-        // of every repo (#855 review round 2), so one repo full of images never pushes another
-        // repo's skipped files out of the PDF's capped list; the types nobody has listed first,
-        // then the binary rows last, so images never push a type nobody has listed (which may be
-        // code) out of the list either (#861 review round 1). Every other row keeps its order.
+        // Binary files (#861), compiled code and packaged builds (#996) and files of a type
+        // nothing recognizes come after every other row of every repo (#855 review round 2), so
+        // one repo full of images never pushes another repo's skipped files out of the PDF's
+        // capped list. The types nobody has listed come first (they may be hand-written code),
+        // then the compiled rows (code, but never readable here), then the binary rows last, so
+        // images never push either out of the list (#861 review round 1). Every other row keeps
+        // its order.
         let (mut listed, last): (Vec<SkippedFile>, Vec<SkippedFile>) =
             self.listed.into_iter().partition(|f| {
                 !matches!(
                     f.reason,
-                    SkipReason::BinaryFile | SkipReason::UnrecognizedType
+                    SkipReason::BinaryFile
+                        | SkipReason::CompiledBuild
+                        | SkipReason::UnrecognizedType
                 )
             });
-        let (binary, unrecognized): (Vec<SkippedFile>, Vec<SkippedFile>) = last
-            .into_iter()
-            .partition(|f| f.reason == SkipReason::BinaryFile);
-        listed.extend(unrecognized);
-        listed.extend(binary);
+        let rank = |reason: SkipReason| match reason {
+            SkipReason::UnrecognizedType => 0,
+            SkipReason::CompiledBuild => 1,
+            _ => 2,
+        };
+        let mut last = last;
+        // A stable sort: each group keeps its order.
+        last.sort_by_key(|f| rank(f.reason));
+        listed.extend(last);
         (listed, self.beyond_cap_total)
     }
 }
@@ -1926,6 +2006,11 @@ pub enum SkipReason {
     /// opened, so not read, billed or searched for secrets. Its own group, so
     /// [`SkipReason::UnrecognizedType`] is left for types nobody has listed.
     BinaryFile,
+    /// Compiled code or a packaged build (`onboard::files::COMPILED_TYPES`, #996): never opened,
+    /// so not read, billed or searched for secrets. Code, so never under
+    /// [`SkipReason::BinaryFile`]; its own group, so [`SkipReason::UnrecognizedType`] is left for
+    /// types nobody has listed.
+    CompiledBuild,
     /// An Excluded by agreement pattern that matches only files Camerata never reads anyway: the
     /// exclusion removed nothing that would have been read or billed.
     ExcludedNeverRead,
@@ -1959,6 +2044,7 @@ impl SkipReason {
             SkipReason::SmartContract => crate::onboard::files::smart_contract_label(),
             SkipReason::UnrecognizedType => crate::onboard::files::unrecognized_type_label(),
             SkipReason::BinaryFile => crate::onboard::files::binary_label(),
+            SkipReason::CompiledBuild => crate::onboard::files::compiled_label(),
             SkipReason::ExcludedNeverRead => {
                 "excluded by agreement; nothing here is read by default".to_string()
             }
@@ -2747,6 +2833,7 @@ impl ScanLedger {
                 not_run_reason: None,
                 scope_coverage: None,
                 repo_level: false,
+                pass_not_run: None,
             });
         self.invalidate_merged();
         self.rules.get(&key).expect("just inserted")
@@ -2913,6 +3000,7 @@ impl ScanLedger {
                     not_run_reason: None,
                     scope_coverage: None,
                     repo_level: false,
+                    pass_not_run: None,
                 },
             );
         }
@@ -2996,16 +3084,37 @@ impl ScanLedger {
         self.invalidate_merged();
         self.final_findings_under_rule.clear();
         for (key, entry) in &mut self.rules {
-            let Some(pass) = entry
+            let written = entry
                 .skip_reason
                 .as_deref()
                 .and_then(nc::pass_of_not_reviewed_row)
-                .map(str::to_string)
-            else {
-                continue;
+                .map(str::to_string);
+            let findings = match (&written, &entry.pass_not_run) {
+                (Some(_), _) => findings_under(&entry.rule_id, &entry.repo),
+                // #999, the mirror case: a rule that did not run with no finding at the preview
+                // pass keeps its not run reason until a finding is filed under it (a rule fit
+                // row), then reads the #911 text as a rule with findings at the preview pass does.
+                (None, Some(_)) if !entry.ran => {
+                    let findings = findings_under(&entry.rule_id, &entry.repo);
+                    if findings == 0 {
+                        continue;
+                    }
+                    findings
+                }
+                _ => continue,
             };
-            let findings = findings_under(&entry.rule_id, &entry.repo);
-            entry.skip_reason = Some(nc::not_reviewed_row_for_final_rows(&pass, findings));
+            let why = entry.pass_not_run.as_ref().map(|p| p.why);
+            let pass = match written {
+                Some(pass) => pass,
+                None => entry
+                    .pass_not_run
+                    .as_ref()
+                    .map(|p| p.pass.clone())
+                    .unwrap_or_default(),
+            };
+            entry.skip_reason = Some(nc::not_reviewed_row_for_final_rows_because(
+                &pass, findings, why,
+            ));
             self.final_findings_under_rule.insert(key.clone(), findings);
         }
         self.final_findings_under_rule.len()
@@ -3134,10 +3243,39 @@ impl ScanLedger {
                 not_run_reason: None,
                 scope_coverage: None,
                 repo_level: false,
+                pass_not_run: None,
             },
         );
         self.invalidate_merged();
         self.rules.get(&key).expect("just inserted")
+    }
+
+    /// Save the pass of a rule that did not run on `repo` and why (#999, [`PassNotRun`]). Called
+    /// by the preview pass's reconciliation after it corrects the row; a rule with no row for the
+    /// repo is left alone.
+    pub(crate) fn note_pass_not_run(&mut self, repo: &str, rule_id: &str, not_run: PassNotRun) {
+        if let Some(entry) = self.rules.get_mut(&(rule_id.to_string(), repo.to_string())) {
+            entry.pass_not_run = Some(not_run);
+            self.invalidate_merged();
+        }
+    }
+
+    /// The saved pass and reason (#999) of `rule_id` on `repo`, or, when `repo` names no single
+    /// entry (a disclosure that names several repos), the one every repo the rule did not run on
+    /// saved alike, `None` when they differ.
+    pub(crate) fn pass_not_run(&self, rule_id: &str, repo: &str) -> Option<&PassNotRun> {
+        self.rules
+            .get(&(rule_id.to_string(), repo.to_string()))
+            .and_then(|e| e.pass_not_run.as_ref())
+            .or_else(|| {
+                // Joined over several repositories: only a reason true of every repository the
+                // rule did not run on (PR 1029 round 1).
+                shared_pass_not_run(
+                    self.rules
+                        .values()
+                        .filter(|e| e.rule_id == rule_id && !e.ran),
+                )
+            })
     }
 
     /// The rule as one entry merged over its repos (see [`Self::rules_merged`]), or `None` when
@@ -3642,9 +3780,10 @@ fn merged_findings_from_other_checks(
             .as_deref()
             .and_then(nc::pass_of_not_reviewed_row)
     })?;
-    Some(nc::not_reviewed_row_for_final_rows(
+    Some(nc::not_reviewed_row_for_final_rows_because(
         pass,
         other_check_findings(&not_reviewed, pass, final_counts),
+        shared_why(&not_reviewed, pass),
     ))
 }
 
@@ -3695,9 +3834,10 @@ fn gap_reason(
     Some(match nc::pass_of_not_reviewed_row(reason) {
         Some(pass) => {
             let gaps: Vec<&RuleLedgerEntry> = gaps.iter().map(|e| **e).collect();
-            nc::not_reviewed_row_for_final_rows(
+            nc::not_reviewed_row_for_final_rows_because(
                 pass,
                 other_check_findings(&gaps, pass, final_counts),
+                shared_why(&gaps, pass),
             )
         }
         None => reason.to_string(),
@@ -3838,6 +3978,9 @@ fn merge_rule_entries(
         scope_coverage,
         // A merged entry is read by rule id, never for a cell.
         repo_level: entries.iter().all(|e| e.repo_level),
+        // The reason every repo the rule did not run on saved alike, none when they differ (PR
+        // 1029 round 1): the merged entry speaks for all of them.
+        pass_not_run: shared_pass_not_run(entries.iter().copied().filter(|e| !e.ran)).cloned(),
     }
 }
 

@@ -48,7 +48,8 @@ pub(crate) fn is_toml_path(path: &str) -> bool {
 
 /// The file types the inspection reads, as the method text and the workbook's About sheet state
 /// them. Built from the lists that admit them ([`MARKUP_EXTS`], [`BUILD_BASENAMES`], [`DOCS_EXTS`],
-/// [`STYLES_EXTS`]), so the sentence names exactly what is admitted and no more.
+/// [`DOCS_BASENAMES`], [`STYLES_EXTS`]), so the sentence names exactly what is admitted and no
+/// more.
 pub fn inspected_types() -> String {
     let exts = |list: &[&str]| {
         join_with_and(
@@ -64,12 +65,15 @@ pub fn inspected_types() -> String {
             runners.push((*name).to_string());
         }
     }
+    let docs_names: Vec<String> = DOCS_BASENAMES.iter().map(|n| n.to_string()).collect();
     format!(
         "code and configuration, HTML and server-side templates ({}), build-runner files ({}), \
-         Markdown documentation ({}) and stylesheets ({})",
+         Markdown documentation ({}), documentation files with no extension ({}) and stylesheets \
+         ({})",
         exts(MARKUP_EXTS),
         join_with_and(&runners),
         exts(DOCS_EXTS),
+        join_with_and(&docs_names),
         exts(STYLES_EXTS),
     )
 }
@@ -614,6 +618,20 @@ const MARKUP_EXTS: &[&str] = &[
 ];
 /// Extensions of Markdown documentation.
 const DOCS_EXTS: &[&str] = &["md", "mdx"];
+/// Well-known text files with no extension that count as docs (#996 item 3, owner ruling): the
+/// one fixed list, matched on the file name with case ignored, so `LICENSE`, `License` and
+/// `license` are all docs. A name with an extension is judged by its extension, and any other
+/// extensionless name keeps its treatment (a script named `run` stays a type not recognized).
+const DOCS_BASENAMES: &[&str] = &[
+    "LICENSE",
+    "LICENCE",
+    "COPYING",
+    "NOTICE",
+    "AUTHORS",
+    "CONTRIBUTORS",
+    "CHANGELOG",
+    "README",
+];
 /// Extensions of stylesheets.
 const STYLES_EXTS: &[&str] = &["css", "scss", "less"];
 
@@ -716,6 +734,9 @@ pub(crate) const NOT_INSPECTED_TYPES: &[&str] = &[
     "Vagrantfile",
     "Brewfile",
     "Pipfile",
+    // An sbt build definition: stack detection reads it for Spring (#996 item 2), so it is a
+    // known type, listed as not inspected yet, never as a file type not recognized.
+    "build.sbt",
     // Smart contract source (#855, #856): Solidity, Vyper, Move and Cairo. Listed under their own
     // reason, "Smart contract code (outside this inspection)" ([`SMART_CONTRACT_TYPES`]), never
     // as a type not inspected yet: smart contract auditing is outside this inspection.
@@ -760,10 +781,9 @@ pub fn unrecognized_type_in_a_list() -> String {
 
 /// Images, fonts, media, archives, office documents and binary data (#861): file types that are
 /// not code, named under their own Not read group ([`binary_label`]) so "File type not
-/// recognized" is left for types nobody has listed. Compiled code and packaged builds (`.exe`,
-/// `.dll`, `.so`, `.dylib`, `.class`, `.pyc`, `.wasm`, `.bin`, `.jar`, `.war`, `.ear`) are code,
-/// so they are not here: they stay under File type not recognized, which fails closed, until they
-/// get a group of their own (#996). Extensions with a dot, matched without case
+/// recognized" is left for types nobody has listed. Compiled code and packaged builds are code,
+/// so they are not here: they are their own group ([`COMPILED_TYPES`], #996). Extensions with a
+/// dot, matched without case
 /// on the file's [`type_key`]. Consulted only for a file nothing else claims: the exclusion list,
 /// the noise filter, every admission list and [`NOT_INSPECTED_TYPES`] win, and none of them holds
 /// one of these (`no_binary_type_is_admitted_listed_or_noise`), so a binary key store (`.p12`,
@@ -782,12 +802,81 @@ pub(crate) const BINARY_TYPES: &[&str] = &[
     ".sqlite", ".sqlite3",
 ];
 
+/// Compiled code and packaged builds (#996 item 1): code, so never in the "(not code)" group of
+/// [`BINARY_TYPES`], and named under their own Not read group ([`compiled_label`]) so "File type
+/// not recognized" is left for types nobody has listed. Never opened: their source is not in the
+/// repository as text, so they are not read, billed or searched for secrets. Extensions with a
+/// dot, matched without case on the file's [`type_key`], consulted only for a file nothing else
+/// claims (`no_compiled_type_is_admitted_listed_noise_or_binary`).
+pub(crate) const COMPILED_TYPES: &[&str] = &[
+    ".exe", ".dll", ".so", ".dylib", ".class", ".pyc", ".wasm", ".bin", ".jar", ".war", ".ear",
+];
+
+/// Whether a file of type `type_key` (as [`type_key`] gives it) is one of [`COMPILED_TYPES`].
+pub(crate) fn is_compiled_type_key(type_key: &str) -> bool {
+    COMPILED_TYPES.contains(&type_key)
+}
+
+/// Whether `path` is compiled code or a packaged build ([`COMPILED_TYPES`]).
+#[cfg(test)]
+pub(crate) fn is_compiled_type(path: &str) -> bool {
+    is_compiled_type_key(&type_key(path))
+}
+
+/// The reason compiled code or a packaged build is not read (#996), as Coverage, `camerata count`
+/// and the pre-start check state it.
+pub fn compiled_label() -> String {
+    camerata_api_types::audit::COMPILED_BUILD_LABEL.to_string()
+}
+
+/// [`compiled_label`] worded for a count in a list ("2 of compiled code and packaged builds (not
+/// source code)").
+pub fn compiled_in_a_list() -> String {
+    camerata_api_types::audit::COMPILED_BUILD_IN_A_LIST.to_string()
+}
+
+/// The Not read group a type of file nothing reads or lists is named under, in the order the
+/// groups are listed: images, fonts and other binary files (#861), compiled code and packaged
+/// builds (#996), then the types nobody has listed (#855).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NotReadTypeGroup {
+    /// [`BINARY_TYPES`].
+    Binary,
+    /// [`COMPILED_TYPES`].
+    Compiled,
+    /// Every other type nothing reads or lists.
+    Unrecognized,
+}
+
+impl NotReadTypeGroup {
+    /// The group of a type, as [`type_key`] gives it.
+    pub fn of_type_key(type_key: &str) -> Self {
+        if is_binary_type_key(type_key) {
+            NotReadTypeGroup::Binary
+        } else if is_compiled_type_key(type_key) {
+            NotReadTypeGroup::Compiled
+        } else {
+            NotReadTypeGroup::Unrecognized
+        }
+    }
+
+    /// The group's label, as Coverage, `camerata count` and the pre-start check state it.
+    pub fn label(self) -> String {
+        match self {
+            NotReadTypeGroup::Binary => binary_label(),
+            NotReadTypeGroup::Compiled => compiled_label(),
+            NotReadTypeGroup::Unrecognized => unrecognized_type_label(),
+        }
+    }
+}
+
 /// Whether a file of type `type_key` (as [`type_key`] gives it) is one of [`BINARY_TYPES`].
 pub(crate) fn is_binary_type_key(type_key: &str) -> bool {
     BINARY_TYPES.contains(&type_key)
 }
 
 /// Whether `path` is an image, a font or another binary file ([`BINARY_TYPES`]).
+#[cfg(test)]
 pub(crate) fn is_binary_type(path: &str) -> bool {
     is_binary_type_key(&type_key(path))
 }
@@ -804,39 +893,57 @@ pub fn binary_in_a_list() -> String {
     camerata_api_types::audit::BINARY_FILE_IN_A_LIST.to_string()
 }
 
+/// The files nothing reads or admits (`ExtractedRepo::unrecognized`), split by the Not read group
+/// each is listed under ([`NotReadTypeGroup`]). Each in the order given.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct UnrecognizedSplit {
+    /// Images, fonts and other binary files ([`BINARY_TYPES`], #861).
+    pub binary: Vec<String>,
+    /// Compiled code and packaged builds ([`COMPILED_TYPES`], #996).
+    pub compiled: Vec<String>,
+    /// The types nobody has listed (#855).
+    pub unrecognized: Vec<String>,
+}
+
 /// `paths` (all files nothing reads or admits, `ExtractedRepo::unrecognized`) split by the group
-/// each is listed under (#861): images, fonts and other binary files ([`BINARY_TYPES`]), then the
-/// types nobody has listed. Each in the order given. The one split every surface uses, as
+/// each is listed under ([`UnrecognizedSplit`]). The one split every surface uses, as
 /// [`split_not_inspected`] is for the listed types.
-pub(crate) fn split_unrecognized(paths: &[String]) -> (Vec<String>, Vec<String>) {
-    paths.iter().cloned().partition(|p| is_binary_type(p))
+pub(crate) fn split_unrecognized(paths: &[String]) -> UnrecognizedSplit {
+    let mut split = UnrecognizedSplit::default();
+    for path in paths {
+        let group = match NotReadTypeGroup::of_type_key(&type_key(path)) {
+            NotReadTypeGroup::Binary => &mut split.binary,
+            NotReadTypeGroup::Compiled => &mut split.compiled,
+            NotReadTypeGroup::Unrecognized => &mut split.unrecognized,
+        };
+        group.push(path.clone());
+    }
+    split
 }
 
 /// One type of file nothing reads, as Coverage and the pre-start check name it, under its group:
 /// "Images, fonts and other binary files (not code) (.png, 2 files)" for a [`BINARY_TYPES`] entry
-/// (#861), else "File type not recognized (.zzz, 2 files)".
+/// (#861), "Compiled code and packaged builds (not source code) (.dll, 1 file)" for a
+/// [`COMPILED_TYPES`] entry (#996), else "File type not recognized (.zzz, 2 files)".
 pub fn not_read_type_line(extension: &str, files: usize) -> String {
-    type_line_in_group(is_binary_type_key(extension), extension, files)
+    type_line_in_group(NotReadTypeGroup::of_type_key(extension), extension, files)
 }
 
-/// [`not_read_type_line`] for a type whose group was recorded (`binary`), as a saved ledger holds
-/// it (`scan_ledger::UnrecognizedTypeCount::binary`).
-pub fn type_line_in_group(binary: bool, extension: &str, files: usize) -> String {
-    let label = if binary {
-        binary_label()
-    } else {
-        unrecognized_type_label()
-    };
+/// [`not_read_type_line`] for a type whose group was recorded, as a saved ledger holds it
+/// (`scan_ledger::UnrecognizedTypeCount::group`).
+pub fn type_line_in_group(group: NotReadTypeGroup, extension: &str, files: usize) -> String {
     format!(
-        "{label} ({extension}, {files} {})",
+        "{} ({extension}, {files} {})",
+        group.label(),
         if files == 1 { "file" } else { "files" }
     )
 }
 
-/// `types` (type and count, as the walk tallies them) with every binary type first, each group
-/// keeping the order given (#861): the lines of one group are never split by the other's.
-pub(crate) fn binary_types_first<T>(types: &mut [T], type_of: impl Fn(&T) -> &str) {
-    types.sort_by_key(|t| !is_binary_type_key(type_of(t)));
+/// `types` (type and count, as the walk tallies them) in group order ([`NotReadTypeGroup`]):
+/// binary types first, then compiled types, then the types nobody has listed, each group keeping
+/// the order given (#861, #996): the lines of one group are never split by another's.
+pub(crate) fn types_in_group_order<T>(types: &mut [T], type_of: impl Fn(&T) -> &str) {
+    types.sort_by_key(|t| NotReadTypeGroup::of_type_key(type_of(t)));
 }
 
 /// Whether `path` is a hand-written file of a type the inspection does not read yet
@@ -928,6 +1035,12 @@ pub fn text_kind(path: &str) -> Option<TextKind> {
     let basename = path.rsplit('/').next().unwrap_or(path);
     if BUILD_BASENAMES.contains(&basename) {
         return Some(TextKind::Build);
+    }
+    if DOCS_BASENAMES
+        .iter()
+        .any(|name| basename.eq_ignore_ascii_case(name))
+    {
+        return Some(TextKind::Docs);
     }
     let (stem, ext) = basename.rsplit_once('.')?;
     if stem.is_empty() {
@@ -1691,7 +1804,7 @@ impl WalkSink {
             // and counts is unchanged.
             if !name_only
                 && size.is_some_and(|n| n as usize <= MAX_FILE_BYTES)
-                && super::propose::is_ai_dependency_file(&rel)
+                && super::propose::is_read_for_detection(&rel)
             {
                 self.ai_detection_only.push(rel.clone());
             }
@@ -3327,8 +3440,10 @@ mod tests {
         ] {
             assert!(is_admissible_text(yes), "{yes} must be audited");
         }
+        // `README` counts as docs since #996 item 3 (owner ruling); `notes` and `run` are
+        // extensionless names not on the list.
         for no in [
-            "README",
+            "run",
             "notes",
             "keys/id_rsa.pub",
             "logo.png",
