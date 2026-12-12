@@ -36,6 +36,7 @@ mod migrate;
 #[cfg(test)]
 mod replaces_tests;
 pub(crate) mod routes;
+pub(crate) mod stale;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
