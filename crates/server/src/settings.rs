@@ -83,6 +83,14 @@ pub struct Settings {
     /// while unset, so a settings file stays as it was until the operator changes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_input_token_cap: Option<u64>,
+    /// The "Chat context budget" (#1136): the most estimated tokens the app adds to one chat
+    /// question (the directory, the fixed instructions and the fetched pieces). `None` or 0 means
+    /// the built-in default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_context_budget: Option<u64>,
+    /// The model the chat router call uses (#1136). `None` means the built-in default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_router_model: Option<String>,
 }
 
 /// The built-in per-question input limit of the chat, in estimated tokens (#454). The guides the
@@ -204,6 +212,50 @@ impl SettingsStore {
                 Err(_) => return Settings::default(),
             };
             s.chat_input_token_cap = tokens.filter(|n| *n > 0);
+            s.clone()
+        };
+        self.save();
+        updated
+    }
+
+    /// The "Chat context budget": the stored value, else the built-in default.
+    pub fn chat_context_budget(&self) -> u64 {
+        self.get()
+            .chat_context_budget
+            .filter(|n| *n > 0)
+            .unwrap_or(camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET)
+    }
+
+    /// Set (or, with `None` or 0, clear back to the default) the chat context budget.
+    pub fn set_chat_context_budget(&self, tokens: Option<u64>) -> Settings {
+        let updated = {
+            let mut s = match self.inner.lock() {
+                Ok(s) => s,
+                Err(_) => return Settings::default(),
+            };
+            s.chat_context_budget = tokens.filter(|n| *n > 0);
+            s.clone()
+        };
+        self.save();
+        updated
+    }
+
+    /// The chat router's model: the stored model, else the built-in default.
+    pub fn chat_router_model(&self) -> String {
+        self.get()
+            .chat_router_model
+            .filter(|m| is_real_model_id(m))
+            .unwrap_or_else(|| camerata_ui_core::chat_router::DEFAULT_ROUTER_MODEL.to_string())
+    }
+
+    /// Set (or clear back to the default) the chat router's model.
+    pub fn set_chat_router_model(&self, model: Option<String>) -> Settings {
+        let updated = {
+            let mut s = match self.inner.lock() {
+                Ok(s) => s,
+                Err(_) => return Settings::default(),
+            };
+            s.chat_router_model = model.filter(|m| is_real_model_id(m));
             s.clone()
         };
         self.save();

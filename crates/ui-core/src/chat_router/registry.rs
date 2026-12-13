@@ -257,7 +257,7 @@ impl Registry {
     /// id for every piece in the group; a source id for the best keyword matches inside it.
     pub fn expand(&self, ids: &[String], question: &str, per_source: usize) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        let mut add = |id: &str, out: &mut Vec<String>| {
+        let add = |id: &str, out: &mut Vec<String>| {
             if !out.iter().any(|o| o == id) {
                 out.push(id.to_string());
             }
