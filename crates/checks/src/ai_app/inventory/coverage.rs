@@ -95,7 +95,7 @@ impl MapCoverage {
                 format!("{n} files")
             };
             said.push_str(&format!(
-                " The inspection also skipped {files} while it walked the repository (too large, \
+                " The inspection also skipped {files} while it walked the repo (too large, \
                  not text, past the file limit, excluded, generated or build output), and none of \
                  them was read for this map."
             ));
