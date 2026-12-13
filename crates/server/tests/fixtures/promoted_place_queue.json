@@ -134,6 +134,7 @@
             "disagreements": []
           },
           "markers": [
+            "held",
             "escalated"
           ],
           "decision": null,
@@ -144,8 +145,8 @@
           "flagged_by": [],
           "possible_duplicate_of": null,
           "merged_into": null,
-          "held": null,
-          "needs_own_decision": false,
+          "held": "high_without_decision",
+          "needs_own_decision": true,
           "decided_alone": false,
           "review_level": "engine_verified",
           "added_by_reviewer": false,

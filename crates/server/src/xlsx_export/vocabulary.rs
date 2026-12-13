@@ -2525,6 +2525,8 @@ mod tests {
                 "Place",
                 "Rule",
                 "Severity",
+                // #1133: a major problem is one rated critical or high.
+                "Major problem",
                 "Fix order",
                 "Needs a decision",
                 "Ruled out",
