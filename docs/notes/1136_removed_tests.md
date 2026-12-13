@@ -80,3 +80,12 @@ Result (red):
 With the edit reverted both pass (135 chat tests pass). The old prompt in production measured about
 505,000 tokens (the issue's number); the 692,464 here is the same shape on the seeded project with
 its 3,000-rule catalog and 10,000-finding inspection.
+
+## The 413 wording
+
+When the server refuses a question as too large (413) and the question alone is under the "Chat
+context budget", the chat now shows: "This is a Camerata bug: the assistant's context grew past
+its limit. Please report it." followed by the setting's name and value and the server's own text.
+The issue gives no exact wording, so this is the fallback sentence from the task. A question that
+is itself over the budget keeps the server's text. Tests: `tests_refusal.rs` (red first: the
+bug-wording test failed before `blame_for_refusal` existed).

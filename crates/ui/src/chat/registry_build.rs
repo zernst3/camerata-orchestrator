@@ -204,7 +204,10 @@ pub(crate) const CHAT_DOCS_EXCLUDED: &[(&str, &str)] = &[
     ("decisions/", "internal decision records"),
     ("design/", "internal design records and brand assets"),
     ("metrics/", "internal measurements"),
-    ("notes/", "internal working notes for a change, not documentation"),
+    (
+        "notes/",
+        "internal working notes for a change, not documentation",
+    ),
     ("plans/", "internal planning documents"),
     (
         "rule-grounding/",

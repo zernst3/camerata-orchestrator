@@ -135,6 +135,28 @@ async fn route<C: ChatCaller>(
 pub(crate) const FALLBACK_NOTE: &str =
     "(The router model could not be used for this question, so the sources were picked by keyword.)\n\n";
 
+/// What the chat says when the server refuses a question as too large and the cause is the app's
+/// own context, not the question.
+pub(crate) const APP_CONTEXT_BUG: &str =
+    "This is a Camerata bug: the assistant's context grew past its limit. Please report it.";
+
+/// Rewrite a "413 Payload Too Large" refusal when the cause is the app's own context. The app
+/// holds its context under the "Chat context budget", so a refusal for size is the app's bug
+/// unless the question alone is over that budget (then it is the user's, and the server's own
+/// advice stands). Any other error is returned as it was.
+fn blame_for_refusal(err: String, question: &str, budget: u64) -> String {
+    if !err.contains("413") {
+        return err;
+    }
+    if camerata_ui_core::chat_router::estimate_tokens(question) > budget {
+        return err;
+    }
+    format!(
+        "{APP_CONTEXT_BUG} The \"Chat context budget\" setting (now {budget} tokens) caps what \
+         the app adds to one question; the question itself was small.\n\nThe server said: {err}"
+    )
+}
+
 /// The operator's model selection for one chat turn, grouped so the turn functions stay under the
 /// argument limit.
 #[derive(Clone, Debug, Default)]
@@ -178,7 +200,8 @@ pub(super) async fn routed_turn<C: ChatCaller>(
                 ctx.project_id(),
                 history.clone(),
             )
-            .await?
+            .await
+            .map_err(|e| blame_for_refusal(e, question, settings.budget))?
     };
     for _ in 0..FOLLOWUP_FETCH_CAP {
         let Some(more) = parse_followup(&resp.text, &ctx.registry()) else {
@@ -194,7 +217,8 @@ pub(super) async fn routed_turn<C: ChatCaller>(
                 ctx.project_id(),
                 history.clone(),
             )
-            .await?;
+            .await
+            .map_err(|e| blame_for_refusal(e, question, settings.budget))?;
     }
     // A second marker is not honored (the cap): it is removed from what the operator reads.
     resp.text = strip_followup(&resp.text);
