@@ -342,9 +342,21 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/model_calls/tests/registry_wiring.rs",
+        "the model call-site extractor's wire-up tests (#835): client-source fixtures that call \
+         model SDKs, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/model_calls/tests/unlisted_functions.rs",
         "the model call-site extractor's tests (#1025): client-source fixtures that call \
          functions of model SDK modules the table does not list, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/rsc_package.rs",
+        "the model call-site extractor's tests (#1069): client-source fixtures that call the \
+         Vercel AI SDK's `@ai-sdk/rsc` package, read as text",
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
@@ -389,6 +401,75 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "the browser rule's file walk tests (#945): a made-up Vite app whose fetch names a model \
          API host, written to a temp folder and read by the rule",
         &["reqwest::", "Command::new", ".spawn(", ".output(", ".post("],
+    ),
+    // The tools and stores extractor (#460): names model SDK methods, tool keys and vector store
+    // libraries as DATA, to read a client's tool lists and stores. It reads syntax trees and
+    // opens no connection or process.
+    (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/tool_shapes.rs",
+        "the tools and stores extractor's tool shapes: model SDK methods and agent \
+         factories that take tools, read in a client's source; it opens no connection or process",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/store_table.rs",
+        "the tools and stores extractor's store table: vector store libraries, clients and \
+         methods to find in a client's source; it opens no connection or process",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/tool_types.rs",
+        "the tools and stores extractor's reviewed tool types: vendor tool type names and who \
+         runs each, read in a client's source; it opens no connection or process",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/tests/kinds.rs",
+        "the tools and stores extractor's tests (#460): client-source fixtures that call \
+         model SDKs with vendor tools, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/tests/tools_ecma.rs",
+        "the tools and stores extractor's tests (#460): client-source fixtures that call \
+         model SDKs and vector stores, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/tests/tools_py.rs",
+        "the tools and stores extractor's tests (#460): client-source fixtures that call \
+         model SDKs and vector stores, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/tests/stores_ecma.rs",
+        "the tools and stores extractor's tests (#460): client-source fixtures that call \
+         model SDKs and vector stores, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/tests/stores_py.rs",
+        "the tools and stores extractor's tests (#460): client-source fixtures that call \
+         model SDKs and vector stores, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/tests/links.rs",
+        "the tools and stores extractor's tests (#460): client-source fixtures that call \
+         model SDKs and vector stores, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/tests/secrets.rs",
+        "the tools and stores extractor's tests (#460): client-source fixtures that call \
+         model SDKs and vector stores, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/tools_and_stores/tests/sample.rs",
+        "the tools and stores extractor's tests (#460): client-source fixtures that call \
+         model SDKs and vector stores, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
         "crates/camerata-check/tests/browser_runtime_walk.rs",
