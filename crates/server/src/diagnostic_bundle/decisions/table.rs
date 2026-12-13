@@ -460,6 +460,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("rules_asked", Number),
             ("not_applicable", Number),
             ("not_applicable_from_index", Number),
+            ("rules_text_not_given", Number),
         ],
     );
     t.leaves(
