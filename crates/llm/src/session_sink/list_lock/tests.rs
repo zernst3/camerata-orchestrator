@@ -207,43 +207,95 @@ fn a_call_is_refused_while_a_deletion_holds_the_calls() {
     assert_eq!(ids(&list), ["a"], "the refused call is not listed");
 }
 
-/// #1000: a deletion takes the calls at once when no call is running, and waits (outside the
-/// list's lock) for a call that is: the call ends at the point the deletion found it running.
+/// The sentence a delete that meets a model call in flight answers with (#1042).
+const REFUSAL: &str =
+    "Not deleted: a model call is using this list right now. Delete again when it has finished.";
+
+/// Take the deletion's locks on a thread and report how it ended, so a take that wrongly waits
+/// for the call is a failed assertion and not a test that never ends. `release` lets the held
+/// call go, which unblocks a take that waited, so the thread is always joined.
+fn take_on_a_thread(
+    list: &std::path::Path,
+    release: impl FnOnce(),
+) -> Option<std::io::Result<Option<super::DeleteLocks>>> {
+    let (done, finished) = mpsc::channel();
+    let list = list.to_path_buf();
+    let worker = std::thread::spawn(move || {
+        let _ = done.send(super::DeleteLocks::take(&list));
+    });
+    // A bound for a failure only: a take that refuses at once answers long before it.
+    let answer = finished
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .ok();
+    release();
+    let _ = worker.join();
+    answer
+}
+
+/// #1042: a deletion that meets a model call in flight refuses at once with the one sentence, and
+/// takes no lock: the list and its lock file are as they were.
 #[test]
-fn a_deletion_waits_for_the_calls_in_flight() {
-    let dir = scratch("t-calls-wait");
+fn a_deletion_refuses_at_once_while_a_call_is_in_flight() {
+    let dir = scratch("t-calls-refuse");
     let list = dir.join("model-sessions.jsonl");
-    let quiet = SessionSink::journaled(&list)
+    let call = SessionSink::journaled(&list)
         .try_record(session("a"))
         .unwrap();
-    drop(quiet);
-    let held = super::DeleteLocks::take(&list)
-        .unwrap()
-        .expect("the list's folder exists");
-    assert!(!held.waited_for_calls(), "no call was running");
-    drop(held);
+    let before = std::fs::read(&list).unwrap();
+    let call = Mutex::new(Some(call));
 
-    let running = Mutex::new(Some(
+    let answer = take_on_a_thread(&list, || drop(call.lock().unwrap().take()));
+
+    let answer = answer.expect("the deletion answered while the call was still in flight");
+    let err = answer.expect_err("a call is in flight: the deletion is refused");
+    assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
+    assert_eq!(err.to_string(), REFUSAL);
+    assert_eq!(
+        std::fs::read(&list).unwrap(),
+        before,
+        "the list is untouched"
+    );
+    assert_eq!(ids(&list), ["a"]);
+    // The refusal let go of everything it took: the list's lock is free again.
+    assert!(ListLock::for_writer(&list).is_ok());
+}
+
+/// The twin: with no call running, the deletion takes its locks and removes the files it owns.
+#[test]
+fn a_deletion_takes_its_locks_when_no_call_is_in_flight() {
+    let dir = scratch("t-calls-none");
+    let list = dir.join("model-sessions.jsonl");
+    drop(
         SessionSink::journaled(&list)
-            .try_record(session("b"))
+            .try_record(session("a"))
             .unwrap(),
-    ));
-    let ended_while_waited = std::sync::Arc::new(AtomicBool::new(false));
-    let _hook = {
-        let ended = ended_while_waited.clone();
-        hooks::set(&list, move |point| {
-            if point == ListPoint::CallsRunning {
-                drop(running.lock().unwrap().take());
-                ended.store(true, Ordering::SeqCst);
-            }
-        })
-    };
+    );
+
     let held = super::DeleteLocks::take(&list)
         .unwrap()
         .expect("the list's folder exists");
-    assert!(ended_while_waited.load(Ordering::SeqCst));
-    assert!(held.waited_for_calls(), "the deletion waited for the call");
+
     held.remove_files().unwrap();
     assert!(!super::calls_lock_path(&list).exists());
     assert!(!list_lock_path(&list).exists());
+}
+
+/// #1042: the probe the delete paths use before they remove anything says whether a call is in
+/// flight, and creates nothing when the list never had one.
+#[test]
+fn the_probe_sees_a_call_in_flight_and_creates_nothing() {
+    let dir = scratch("t-calls-probe");
+    let list = dir.join("model-sessions.jsonl");
+    assert!(!super::calls_in_flight(&list).unwrap());
+    assert!(
+        !super::calls_lock_path(&list).exists(),
+        "nothing is created"
+    );
+
+    let call = SessionSink::journaled(&list)
+        .try_record(session("a"))
+        .unwrap();
+    assert!(super::calls_in_flight(&list).unwrap());
+    drop(call);
+    assert!(!super::calls_in_flight(&list).unwrap(), "the call ended");
 }

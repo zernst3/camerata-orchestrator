@@ -23,7 +23,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use camerata_llm::session_sink::{list_hooks, DeleteLocks, ListPoint};
+use camerata_llm::session_sink::{
+    calls_in_flight, list_hooks, DeleteLocks, ListPoint, CALLS_RUNNING_REFUSAL,
+};
 
 use super::guard::GuardedTarget;
 use super::records::{DeletionRecord, PurgeOutcome, PurgedItem, PurgedKind};
@@ -684,9 +686,10 @@ pub(super) fn list_still_needed(
 /// a write that was under way when the deletion reached this step finishes first and the re-read
 /// sees its id (the list is kept, the item reads failed), and a write that starts while the
 /// deletion holds the lock waits and then starts a new list. A model call running when the
-/// deletion reached this step is waited for, so the session file it wrote is found by the check
-/// (the list is kept, the item reads failed, deleting again removes it). The lock and calls files
-/// go with the list. A list whose lock cannot be taken is kept. Blocking.
+/// deletion reaches this step refuses it at once (#1042): the item reads failed with
+/// [`CALLS_RUNNING_REFUSAL`], nothing is removed, and deleting again once the call has finished
+/// removes the session file and then the list. The lock and calls files go with the list. A list
+/// whose lock cannot be taken is kept. Blocking, but never for a call.
 pub(super) fn remove_after_sessions(
     claude_dir: Option<&Path>,
     path: &Path,
@@ -710,11 +713,16 @@ pub(crate) fn remove_after_sessions_with(
     } else {
         path.to_path_buf()
     };
-    // The list's lock, and every model call of the list ended (#1000): a call that was running
-    // when this delete started writes its session file until its process is gone, so the list
-    // that names it is never removed before the file is checked.
+    // The list's lock, and no model call of the list in flight (#1000, #1042): a call running now
+    // writes its session file until its process is gone, so the list that names it is never
+    // removed under it. The delete does not wait for the call: it refuses at once.
     let held = match DeleteLocks::take(&list) {
         Ok(held) => held,
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+            return PurgeOutcome::Failed {
+                error: CALLS_RUNNING_REFUSAL.to_string(),
+            }
+        }
         Err(e) => {
             return PurgeOutcome::Failed {
                 error: format!(
@@ -726,17 +734,9 @@ pub(crate) fn remove_after_sessions_with(
         }
     };
     if let Some(why) = list_still_needed(claude_dir, path, ids, unreadable) {
-        let waited = held.as_ref().is_some_and(DeleteLocks::waited_for_calls);
-        let error = if waited {
-            format!(
-                "{}: a model call on its list was running when this delete started and has ended \
-                 since; {why}",
-                path.display()
-            )
-        } else {
-            format!("{}: {why}", path.display())
+        return PurgeOutcome::Failed {
+            error: format!("{}: {why}", path.display()),
         };
-        return PurgeOutcome::Failed { error };
     }
     list_hooks::fire(&list, ListPoint::Removing);
     let outcome = remove(path);
@@ -747,6 +747,50 @@ pub(crate) fn remove_after_sessions_with(
         }
     }
     outcome
+}
+
+/// The session list a saved run folder or a session list at `path` stands for.
+fn list_at(path: &Path) -> PathBuf {
+    if path.is_dir() {
+        crate::session_lists::run_list_path(path)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// Whether a model call is in flight on the list `path` stands for (#1042). An unreadable calls
+/// file counts as a call in flight: the delete is refused rather than risk the list of a running
+/// call (fail closed).
+pub(crate) fn call_in_flight_on(path: &Path) -> bool {
+    calls_in_flight(&list_at(path)).unwrap_or(true)
+}
+
+/// The refusal of a whole delete when a model call is in flight on any list it would remove
+/// (#1042): looked for before anything is removed, so the refusal changes nothing on disk. Every
+/// session file the delete would remove first belongs to a list, so one call in flight keeps the
+/// session files, the list and the records all as they were. The sentence is
+/// [`CALLS_RUNNING_REFUSAL`], word for word. A call that starts after this look is on its list
+/// before it starts, so the delete's own re-read of the list under its lock keeps the list.
+pub(super) fn calls_running_refusal<'a>(
+    lists: impl IntoIterator<Item = &'a Path>,
+) -> Option<super::Refusal> {
+    lists
+        .into_iter()
+        .any(call_in_flight_on)
+        .then(|| super::Refusal::conflict("model_call_running", CALLS_RUNNING_REFUSAL))
+}
+
+/// The lists `plan` would remove: its saved runs' lists and its session lists.
+pub(super) fn plan_lists(plan: &PurgePlan) -> Vec<&Path> {
+    plan.steps
+        .iter()
+        .filter_map(|s| match &s.action {
+            Action::SavedRun { path, .. } | Action::AfterSessions { path, .. } => {
+                Some(path.as_path())
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The step that removes `path` (a saved run folder or a session list) once the sessions it names

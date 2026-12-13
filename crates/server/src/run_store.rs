@@ -3285,6 +3285,16 @@ pub fn prune_runs_report_in(
             continue;
         }
         let dir = root.join(&listed.run_id);
+        // A model call in flight on the run's list keeps the run, looked for before the run's
+        // lock is taken so the refusal changes nothing on disk (#1042). The cleanup does not wait
+        // for the call; the next cleanup finishes the run.
+        if crate::client_source::purge::call_in_flight_on(&dir) {
+            pruned.failed.push((
+                listed.run_id.clone(),
+                camerata_llm::session_sink::CALLS_RUNNING_REFUSAL.to_string(),
+            ));
+            continue;
+        }
         // Then the lock (see the module docs): a run a live process works on is refused here,
         // and nothing can open the run between this decision and the delete. What rules the run
         // in is the record read under the lock, not the one listed above.
@@ -3312,6 +3322,15 @@ pub fn prune_runs_report_in(
 /// whose removal stops part way is still found by its marked record by the next cleanup or project
 /// delete. Whatever is not removed in full is reported in `pruned.failed`.
 fn remove_pruned_run(claude_dir: Option<&Path>, dir: &Path, run_id: &str, pruned: &mut Pruned) {
+    // A model call in flight on the run's list keeps the run, before any session file goes
+    // (#1042): the cleanup does not wait for it, and the next cleanup finishes the run.
+    if crate::client_source::purge::call_in_flight_on(dir) {
+        pruned.failed.push((
+            run_id.to_string(),
+            camerata_llm::session_sink::CALLS_RUNNING_REFUSAL.to_string(),
+        ));
+        return;
+    }
     let ids = match crate::client_source::run_sessions::remove_listed_session_ids(claude_dir, dir) {
         Ok((_, ids)) => ids,
         Err(why) => {
