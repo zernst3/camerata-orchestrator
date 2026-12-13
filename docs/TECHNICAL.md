@@ -11341,7 +11341,17 @@ run made, file edited: refused), the same order the other way (run made, then fl
 edited: refused), the twins (flagged and unchanged, or written again with the same bytes: resumes;
 a skip-worktree file off the disk resumes until it appears) and a version 1 and a version 2 run
 over two flagged files (refused with the count) against the same runs once the flags are taken off
-(resume).
+(resume). A flagged file deleted after the run is a change too (its content goes from bytes to
+absent), and a flagged file inside a submodule counts through the nested digest, because
+`repository_content` reads the submodule with the same reader; both are tested, each with a twin
+(put back as it was, or left alone: resumes). A real `git sparse-checkout` in cone mode is tested
+both ways. Without a sparse index, git marks each file out of the cone skip-worktree and takes it
+off the disk, so the files count as absent: the unchanged checkout resumes, and a file that appears
+out of the cone is refused. With `--sparse-index`, the folder out of the cone is one directory entry,
+and gitoxide's status cannot diff such an index ("Cannot diff indices that contain sparse
+entries"): the tree is read as unread, which is refused before any comparison, so no resume goes
+ahead on a sparse index, changed or not (fail closed; the status fails the same way on every
+version, so this is not new).
 Version 2 never shipped in a client release, so client runs meet only versions 1 and 3. A run
 holding a version 1 or version 2 digest was saved before #897 and recorded no folder, so it reaches
 these comparisons only through the folder rule for such runs (refusal 3a below: its saved path has

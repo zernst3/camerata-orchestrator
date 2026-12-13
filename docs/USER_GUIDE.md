@@ -910,7 +910,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    at, which a sparse checkout also sets): git never reports an edit to one, so Camerata reads
    each by its content when it checks the tree, and a run saved by an earlier version, which did
    not, is refused while the repository has any, with their count (start a new run). A resume is
-   refused when such a file was edited since the run, as it is for any other file. The same rules apply to a rerun
+   refused when such a file was edited, deleted or added since the run, as it is for any other
+   file. A repository cut down with a "sparse index" (`git sparse-checkout init --sparse-index`)
+   cannot be read by Camerata's tree check, so a run on it is never resumed: start a new run. The same rules apply to a rerun
    (`--rerun-deterministic`), a recheck (`--recheck-saved`) and the app's **Run what remains**,
    including its preview.
 
