@@ -94,10 +94,28 @@ const STOPWORDS: &[&str] = &[
 ];
 
 fn words(s: &str) -> Vec<String> {
-    s.split(|c: char| !c.is_ascii_alphanumeric())
+    let mut out: Vec<String> = s
+        .split(|c: char| !c.is_ascii_alphanumeric())
         .map(str::to_ascii_lowercase)
         .filter(|w| w.len() >= 3 && !STOPWORDS.contains(&w.as_str()))
-        .collect()
+        .collect();
+    // An identifier such as `RULE-7-1` is also matched whole: it is far more specific than its parts.
+    for tok in s.split(|c: char| c.is_whitespace() || ",;:()?!\"'".contains(c)) {
+        let t = tok.trim_matches('.').to_ascii_lowercase();
+        if t.len() >= 4 && t.contains('-') && t.chars().any(|c| c.is_ascii_digit()) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// How much one matched term counts: an identifier counts five times a plain word.
+fn weight(term: &str) -> u64 {
+    if term.contains('-') {
+        5
+    } else {
+        1
+    }
 }
 
 /// Best keyword matches inside one source: score = 3 per question word in the id or description,
@@ -116,10 +134,10 @@ pub fn keyword_in(source: &Source, question: &str, max: usize) -> Vec<String> {
             }
             seen.push(w);
             if head.contains(w.as_str()) {
-                score += 3;
+                score += 3 * weight(w);
             }
             if body.contains(w.as_str()) {
-                score += 1;
+                score += weight(w);
             }
         }
         if score > 0 {
@@ -150,7 +168,11 @@ pub fn keyword_pick(registry: &Registry, question: &str, client_allowed: bool, m
                     let head = format!("{} {}", p.id(), p.description()).to_ascii_lowercase();
                     let body = p.body().to_ascii_lowercase();
                     q.iter()
-                        .map(|w| u64::from(head.contains(w.as_str())) * 3 + u64::from(body.contains(w.as_str())))
+                        .map(|w| {
+                            (u64::from(head.contains(w.as_str())) * 3
+                                + u64::from(body.contains(w.as_str())))
+                                * weight(w)
+                        })
                         .sum::<u64>()
                 })
                 .unwrap_or(0);

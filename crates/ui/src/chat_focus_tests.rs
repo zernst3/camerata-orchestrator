@@ -21,10 +21,18 @@ fn focused_finding() -> FindingContext {
 #[test]
 fn the_focused_layer_carries_the_focused_context_and_the_explanation_modes() {
     let f = focused_finding();
-    let prompt = unified_system_prompt("", "", None, Some(&f), None, None, None, None);
-    let layer4 = &prompt[prompt
-        .find("=== LAYER 4: FOCUSED FINDING")
-        .expect("layer 4")..];
+    let ctx = ChatContext {
+        project_open: true,
+        project: Some(OpenProject {
+            id: "acme-project".into(),
+            name: "Acme".into(),
+            ..OpenProject::default()
+        }),
+        finding: Some(f),
+        ..ChatContext::default()
+    };
+    let prompt = ctx.routed_prompt(&[], "why was this flagged", 60_000).system;
+    let layer4 = &prompt[prompt.find("=== finding:focused").expect("the focused piece")..];
     assert!(
         layer4.contains("Never build SQL from strings"),
         "the rule text: {layer4}"

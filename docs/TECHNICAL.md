@@ -12816,6 +12816,31 @@ inspection settings (`Stage::Chat`) or by a pick in the chat box while the proje
 (`persist_chat_choice` with the project id). `resolve_chat_model_for_project` resolves: the request's
 model, the project's role, the app-level `chat_model`, `DEFAULT_MODEL`.
 
+**The chat router (#1136).** The chat no longer sends whole docs. `camerata_ui_core::chat_router` is the
+headless core: `Registry` (sources registered once, each with pieces: an id, a one-line description,
+the body and a client-material flag), `split_markdown` (cuts a doc at `##` and `###` headings, never
+inside a code fence, parts of at most `MAX_PIECE_TOKENS`), `Registry::directory_for_budget` (every
+piece with its description and size; when that passes half of the budget the largest source is listed
+by group, then by one line, and naming a source id gets the best keyword matches inside it),
+`Registry::fetch` (the only maker of `FetchedPiece`, which `assemble` is the only consumer of, so
+content cannot reach the prompt from anywhere else; a client-material piece is refused when the chat
+may not send it), `parse_router_reply`, `keyword_pick` (the deterministic fallback), `choose_model`
+(the chat header's pick always wins), `parse_followup` (`[[fetch: id, id]]`, `FOLLOWUP_FETCH_CAP` = 1,
+at most 3 ids) and `assemble` (never over the budget; a piece that does not fit is dropped and named).
+The UI crate registers its sources in `chat/registry_build.rs` (`ChatContext::registry`): the docs in
+`CHAT_DOCS` (every file under `docs/` is there or in `CHAT_DOCS_EXCLUDED` with a reason, held by
+`every_file_in_docs_is_registered_or_excluded_with_a_reason`), the rules catalog by domain, and the
+project's development state, pulled issues, inspection results, selected rules, ruleset and focused
+finding. The panel rows (`ChatContext::rows`) are generated from the same registry. `chat/routed_turn.rs`
+runs a turn through a `ChatCaller` (the real one posts to `/api/chat`): the router call on the
+`chat_router_model` setting (counted in usage like any model call), the fetch, the answer and at most
+one follow-up. Settings: `chat_context_budget` (default `DEFAULT_CHAT_CONTEXT_BUDGET` = 60,000;
+`POST /api/settings/chat-context-budget`) and `chat_router_model` (default `DEFAULT_ROUTER_MODEL`;
+`POST /api/settings/chat-router-model`), both read in `GET /api/settings`. Not yet in the registry:
+the conversation's earlier turns (still sent whole in `history`), the project's learnings and
+per-finding server lookups for a very large inspection (the inspection section is split into
+pieces of the section the server already caps).
+
 **The per-question input limit.** `Settings::chat_input_token_cap` (app settings, `None` means
 `DEFAULT_CHAT_INPUT_TOKEN_CAP` = 500,000, raised from 400,000 when the two guides passed it; `POST /api/settings/chat-input-cap`, read back in
 `GET /api/settings` as `chat_input_token_cap` and `chat_input_token_cap_default`). The `chat`

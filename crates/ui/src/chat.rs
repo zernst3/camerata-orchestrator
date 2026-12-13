@@ -6,7 +6,12 @@
 //!
 //! ## What the assistant can see
 //!
-//! The unified system prompt is assembled in four layers, in this order:
+//! Since #1136 the prompt no longer carries whole docs. Every source registers once in
+//! `registry_build` (the one registry); a small router model reads the question and the directory
+//! and picks the pieces to fetch; only those pieces ride with the question. The panel is generated
+//! from the same registry. The older description below names the sources, not what is sent.
+//!
+//! The sources are, in this order:
 //!
 //! 1. **Technical reference** (`docs/TECHNICAL.md`, static, baked in at compile
 //!    time). How Camerata works: crates, modules, structs, algorithms.
@@ -46,13 +51,7 @@ use dioxus::prelude::*;
 
 use crate::md::md_to_html;
 
-// Layer 1: technical reference, baked in at compile time so it can't drift.
-// Grounded in docs/TECHNICAL.md — the canonical source for how Camerata works.
-const TECHNICAL_DOC: &str = include_str!("../../../docs/TECHNICAL.md");
-
-// Layer 1b: the user guide, baked in alongside the technical doc.
-// Grounded in docs/USER_GUIDE.md — flows, how-to steps, feature descriptions.
-const USER_GUIDE: &str = include_str!("../../../docs/USER_GUIDE.md");
+// The operator docs are baked in at compile time and registered in `registry_build::CHAT_DOCS`.
 
 // The model selector's data shapes + option-group building now live in the framework-agnostic core
 // (RUST-HEADLESS-CORE-1); this crate is the Dioxus adapter that renders them.
@@ -60,9 +59,15 @@ use camerata_ui_core::models::{chat_model_groups, ModelOption, ModelsResp};
 
 mod context_layers;
 mod prompt;
+mod registry_build;
+mod routed_turn;
+mod settings_fields;
 mod wire;
 pub use context_layers::*;
 pub(crate) use prompt::*;
+pub(crate) use registry_build::*;
+pub(crate) use routed_turn::*;
+pub(crate) use settings_fields::ChatRouterSettings;
 pub(crate) use wire::*;
 
 // ── component ─────────────────────────────────────────────────────────────────
@@ -341,6 +346,12 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     let catalog_btn = rules_catalog;
     let project_open_kd = props.project_open;
     let project_open_btn = props.project_open;
+    // The models the router may choose between (the registry's), for the question's difficulty.
+    let allowed_kd: Vec<String> = models
+        .as_ref()
+        .map(|m| m.models.iter().map(|o| o.id.clone()).collect())
+        .unwrap_or_default();
+    let allowed_btn = allowed_kd.clone();
     let block_kd = send_block.clone();
     let block_btn = send_block.clone();
     // Marks for the mounted tests that drive the panel from another screen (#454).
@@ -525,6 +536,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                         value: "{draft}",
                         onkeydown: {
                             let catalog_kd2 = catalog_kd;
+                            let allowed_kd2 = allowed_kd;
                             let finding_kd = finding_now.clone();
                             move |e: Event<KeyboardData>| {
                                 if e.key() == Key::Enter && !e.modifiers().shift() {
@@ -535,6 +547,8 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         return;
                                     }
                                     let mdl = model();
+                                    let picked_in_header = user_override();
+                                    let allowed_send = allowed_kd2.clone();
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
                                     let history = turns_to_history(&turns.read());
@@ -555,6 +569,8 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                             finding_send,
                                             &prompt,
                                             &mdl,
+                                            picked_in_header,
+                                            allowed_send,
                                             history,
                                         )
                                         .await;
@@ -582,6 +598,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                             "data-test": send_mark,
                             onclick: {
                                 let catalog_btn2 = catalog_btn;
+                                let allowed_btn2 = allowed_btn;
                                 let finding_btn = finding_now;
                                 move |_| {
                                     let prompt = draft().trim().to_string();
@@ -589,6 +606,8 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         return;
                                     }
                                     let mdl = model();
+                                    let picked_in_header = user_override();
+                                    let allowed_send = allowed_btn2.clone();
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
                                     let history = turns_to_history(&turns.read());
@@ -606,6 +625,8 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                             finding_send,
                                             &prompt,
                                             &mdl,
+                                            picked_in_header,
+                                            allowed_send,
                                             history,
                                         )
                                         .await;
@@ -656,3 +677,5 @@ mod focus_tests;
 mod tests_context;
 #[cfg(test)]
 mod tests_prompt;
+#[cfg(test)]
+pub(crate) mod tests_router;

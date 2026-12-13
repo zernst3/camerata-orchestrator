@@ -266,7 +266,12 @@ impl Registry {
             if self.piece(id).is_some() {
                 add(id, &mut out);
             } else if let Some(s) = self.sources.iter().find(|s| &s.id == id) {
-                for p in super::router::keyword_in(s, question, per_source) {
+                let mut best = super::router::keyword_in(s, question, per_source);
+                if best.is_empty() {
+                    // Naming a source never returns nothing: the first piece stands in.
+                    best = s.pieces.iter().take(1).map(|p| p.id.clone()).collect();
+                }
+                for p in best {
                     add(&p, &mut out);
                 }
             } else {

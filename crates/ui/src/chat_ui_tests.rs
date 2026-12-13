@@ -273,10 +273,7 @@ impl Stub {
             .await;
         Mock::given(method("POST"))
             .and(path("/api/chat"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({ "text": "ok", "backend": "cli" })),
-            )
+            .respond_with(crate::chat::tests_router::RoutedResponder::new("ok"))
             .mount(&server)
             .await;
         Mock::given(method("POST"))
@@ -400,10 +397,7 @@ impl Stub {
     async fn chat_replies(&self, text: &str) {
         Mock::given(method("POST"))
             .and(path("/api/chat"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({ "text": text, "backend": "cli" })),
-            )
+            .respond_with(crate::chat::tests_router::RoutedResponder::new(text))
             .with_priority(1)
             .mount(&self.server)
             .await;
@@ -413,11 +407,10 @@ impl Stub {
     async fn chat_replies_after(&self, text: &str, ms: u64) {
         Mock::given(method("POST"))
             .and(path("/api/chat"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_delay(Duration::from_millis(ms))
-                    .set_body_json(serde_json::json!({ "text": text, "backend": "cli" })),
-            )
+            .respond_with(crate::chat::tests_router::RoutedResponder {
+                text: text.to_string(),
+                delay_ms: ms,
+            })
             .with_priority(1)
             .mount(&self.server)
             .await;
@@ -434,8 +427,13 @@ impl Stub {
             .collect()
     }
 
+    /// The answering calls (the router's own call is `router_posts`).
     async fn chat_posts(&self) -> Vec<serde_json::Value> {
-        self.requests_to("POST", "/api/chat").await
+        self.requests_to("POST", "/api/chat")
+            .await
+            .into_iter()
+            .filter(|b| !crate::chat::tests_router::is_router_post(b))
+            .collect()
     }
 
     async fn asked_for(&self, p: &str) -> bool {
@@ -621,11 +619,11 @@ async fn no_project_open_sends_no_project_layer_and_is_not_locked() {
         assert!(body["project_id"].is_null(), "names no project: {body}");
         let sys = body["system"].as_str().unwrap();
         assert!(
-            !sys.contains("=== LAYER 3") && !sys.contains("=== LAYER 4"),
+            !sys.contains("=== inspection:") && !sys.contains("=== finding:") && !sys.contains("=== state:"),
             "no project layer"
         );
         assert!(
-            sys.contains("=== LAYER 2:"),
+            sys.contains("=== rules:"),
             "the rules catalog is still sent"
         );
     }
@@ -652,7 +650,7 @@ async fn a_normal_project_open_names_it_and_sends_its_layers() {
     let html = page.html();
     assert!(html.contains("Project open: Faktura Test"), "{html}");
     assert!(!html.contains("No project open"), "{html}");
-    assert!(html.contains("Scan results (Faktura Test)"), "{html}");
+    assert!(html.contains("Inspection results (Faktura Test)"), "{html}");
     assert!(
         html.contains("Selected rules (96 selected, Faktura Test)"),
         "{html}"
@@ -668,8 +666,8 @@ async fn a_normal_project_open_names_it_and_sends_its_layers() {
     assert_eq!(posts.len(), 1, "{posts:?}");
     assert_eq!(posts[0]["project_id"], "proj-16");
     let sys = posts[0]["system"].as_str().unwrap();
-    assert!(sys.contains("=== LAYER 3c:") && sys.contains("Total findings: 41"));
-    assert!(sys.contains("=== LAYER 3d:") && sys.contains("Total selected: 96"));
+    assert!(sys.contains("=== inspection:") && sys.contains("Total findings: 41"));
+    assert!(sys.contains("=== selected-rules:") && sys.contains("Total selected: 96"));
 }
 
 /// A PROJECT WITH ONLY AN ONBOARDING DRAFT (selected rules, no scan): only that layer is a row.
@@ -690,7 +688,7 @@ async fn a_project_with_only_a_draft_lists_only_the_selected_rules() {
         "{html}"
     );
     assert!(
-        !html.contains("Scan results"),
+        !html.contains("Inspection results"),
         "no scan section is sent, so no row; {html}"
     );
 }
@@ -729,7 +727,7 @@ async fn a_focused_finding_is_a_row_and_is_sent() {
     assert!(posts[0]["system"]
         .as_str()
         .unwrap()
-        .contains("=== LAYER 4:"));
+        .contains("=== finding:focused"));
 }
 
 // ── Part 3: the client lock follows the open project ─────────────────────────
@@ -939,7 +937,7 @@ async fn a_finding_from_another_project_is_not_sent_under_the_open_project() {
     let posts = stub.chat_posts().await;
     let sys = posts[0]["system"].as_str().unwrap();
     assert!(
-        !sys.contains("=== LAYER 4:") && !sys.contains("client secret snippet"),
+        !sys.contains("=== finding:focused") && !sys.contains("client secret snippet"),
         "{sys}"
     );
 }
@@ -968,7 +966,7 @@ async fn pulled_issues_follow_the_project_they_were_pulled_for() {
         page.press_enter().await;
         let posts = stub.chat_posts().await;
         let sys = posts[0]["system"].as_str().unwrap();
-        assert_eq!(sys.contains("=== LAYER 3b:"), expect_rows, "{pulled_for}");
+        assert_eq!(sys.contains("=== issues:"), expect_rows, "{pulled_for}");
         assert_eq!(sys.contains("client issue"), expect_rows, "{pulled_for}");
     }
 }
