@@ -5,8 +5,14 @@
 use super::*;
 use camerata_ui_core::chat_router::{
     choose_model, keyword_pick, parse_followup, parse_router_reply, router_prompt,
-    router_system_prompt, strip_followup, FOLLOWUP_FETCH_CAP,
+    router_system_prompt, strip_followup, validate_chat_context_budget, FOLLOWUP_FETCH_CAP,
+    FOLLOWUP_MAX_PIECES, ROUTER_TIMEOUT_SECS,
 };
+
+/// How long the router call may take. A router that is slow or hung falls back to the keyword
+/// pick (with the fallback note) instead of holding the question.
+pub(crate) const ROUTER_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(ROUTER_TIMEOUT_SECS);
 
 /// The settings one turn reads: the "Chat context budget" and the router's model.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,10 +51,10 @@ pub(super) async fn fetch_router_settings() -> RouterSettings {
     let d = RouterSettings::default();
     match got {
         Some(l) => RouterSettings {
-            budget: if l.chat_context_budget > 0 {
-                l.chat_context_budget
-            } else {
-                d.budget
+            // A value outside the accepted range (an older settings file) is not used.
+            budget: match validate_chat_context_budget(Some(l.chat_context_budget)) {
+                Ok(Some(n)) => n,
+                _ => d.budget,
             },
             router_model: if l.chat_router_model.trim().is_empty() {
                 d.router_model
@@ -106,16 +112,19 @@ async fn route<C: ChatCaller>(
     let registry = ctx.registry();
     let client_allowed = ctx.client_allowed();
     let directory = registry.directory_for_budget(client_allowed, settings.budget);
-    let reply = caller
-        .call(
+    // A router call that does not answer in time counts as a failed call.
+    let reply = tokio::time::timeout(
+        ROUTER_TIMEOUT,
+        caller.call(
             &settings.router_model,
             &router_system_prompt(allowed_models),
             &router_prompt(&directory, &[], question),
             ctx.project_id(),
             Vec::new(),
-        )
-        .await;
-    if let Ok(r) = reply {
+        ),
+    )
+    .await;
+    if let Ok(Ok(r)) = reply {
         if let Ok(pick) = parse_router_reply(&r.text, &registry) {
             return Routed {
                 ids: pick.piece_ids,
@@ -140,20 +149,37 @@ pub(crate) const FALLBACK_NOTE: &str =
 pub(crate) const APP_CONTEXT_BUG: &str =
     "This is a Camerata bug: the assistant's context grew past its limit. Please report it.";
 
-/// Rewrite a "413 Payload Too Large" refusal when the cause is the app's own context. The app
-/// holds its context under the "Chat context budget", so a refusal for size is the app's bug
-/// unless the question alone is over that budget (then it is the user's, and the server's own
-/// advice stands). Any other error is returned as it was.
-fn blame_for_refusal(err: String, question: &str, budget: u64) -> String {
-    if !err.contains("413") {
+/// What the chat says when the server refuses a question as too large and the earlier turns are
+/// the bulk of it.
+pub(crate) const LONG_CHAT_413: &str =
+    "This chat is too long: the earlier turns alone are over the limit. Start a new chat to drop them.";
+
+/// Rewrite a "413 Payload Too Large" refusal into whose cause it is. The HTTP status decides
+/// (the error text starts with `backend error 413`), never a "413" somewhere in the text. Three
+/// cases, in order: the typed question alone is over the budget (the server's own text stands),
+/// the earlier turns alone are over the budget (the chat is too long: start a new one), else the
+/// app's own context grew past its budget and that is the app's bug. The server's "ask about
+/// less" advice is not repeated where it would not help. Any other error is returned as it was.
+fn blame_for_refusal(
+    err: String,
+    question: &str,
+    history: &[ChatHistoryTurn],
+    budget: u64,
+) -> String {
+    if !err.starts_with("backend error 413") {
         return err;
     }
-    if camerata_ui_core::chat_router::estimate_tokens(question) > budget {
+    let estimate = camerata_ui_core::chat_router::estimate_tokens;
+    if estimate(question) > budget {
         return err;
+    }
+    let history_tokens: u64 = history.iter().map(|t| estimate(&t.content)).sum();
+    if history_tokens > budget {
+        return LONG_CHAT_413.to_string();
     }
     format!(
         "{APP_CONTEXT_BUG} The \"Chat context budget\" setting (now {budget} tokens) caps what \
-         the app adds to one question; the question itself was small.\n\nThe server said: {err}"
+         the app adds to one question; the question itself was small."
     )
 }
 
@@ -201,13 +227,18 @@ pub(super) async fn routed_turn<C: ChatCaller>(
                 history.clone(),
             )
             .await
-            .map_err(|e| blame_for_refusal(e, question, settings.budget))?
+            .map_err(|e| blame_for_refusal(e, question, &history, settings.budget))?
     };
     for _ in 0..FOLLOWUP_FETCH_CAP {
         let Some(more) = parse_followup(&resp.text, &ctx.registry()) else {
             break;
         };
-        picked.extend(more.piece_ids);
+        // The cap counts pieces after a group or a source id expands, never ids.
+        let mut pieces = ctx
+            .registry()
+            .expand(&more.piece_ids, question, FOLLOWUP_MAX_PIECES);
+        pieces.truncate(FOLLOWUP_MAX_PIECES);
+        picked.extend(pieces);
         let a = ctx.routed_prompt(&picked, question, settings.budget);
         resp = caller
             .call(
@@ -218,7 +249,7 @@ pub(super) async fn routed_turn<C: ChatCaller>(
                 history.clone(),
             )
             .await
-            .map_err(|e| blame_for_refusal(e, question, settings.budget))?;
+            .map_err(|e| blame_for_refusal(e, question, &history, settings.budget))?;
     }
     // A second marker is not honored (the cap): it is removed from what the operator reads.
     resp.text = strip_followup(&resp.text);

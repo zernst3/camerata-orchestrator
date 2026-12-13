@@ -12825,8 +12825,11 @@ by group, then by one line, and naming a source id gets the best keyword matches
 `Registry::fetch` (the only maker of `FetchedPiece`, which `assemble` is the only consumer of, so
 content cannot reach the prompt from anywhere else; a client-material piece is refused when the chat
 may not send it), `parse_router_reply`, `keyword_pick` (the deterministic fallback), `choose_model`
-(the chat header's pick always wins), `parse_followup` (`[[fetch: id, id]]`, `FOLLOWUP_FETCH_CAP` = 1,
-at most 3 ids) and `assemble` (never over the budget; a piece that does not fit is dropped and named).
+(the chat header's pick always wins), `parse_followup` (`[[fetch: id, id]]`, `FOLLOWUP_FETCH_CAP` = 1)
+and `assemble` (never over the budget; a piece that does not fit is dropped and named). The follow-up
+cap counts pieces, not ids: `routed_turn` expands the named ids (a group id into its pieces, a source
+id into its best matches) and keeps at most `FOLLOWUP_MAX_PIECES` = 3 of them, then the client rule
+and the budget apply as for any piece.
 The UI crate registers its sources in `chat/registry_build.rs` (`ChatContext::registry`): the docs in
 `CHAT_DOCS` (every file under `docs/` is there or in `CHAT_DOCS_EXCLUDED` with a reason, held by
 `every_file_in_docs_is_registered_or_excluded_with_a_reason`), the rules catalog by domain, and the
@@ -12834,18 +12837,40 @@ project's development state, pulled issues, inspection results, selected rules, 
 finding. The panel rows (`ChatContext::rows`) are generated from the same registry. `chat/routed_turn.rs`
 runs a turn through a `ChatCaller` (the real one posts to `/api/chat`): the router call on the
 `chat_router_model` setting (counted in usage like any model call), the fetch, the answer and at most
-one follow-up. Settings: `chat_context_budget` (default `DEFAULT_CHAT_CONTEXT_BUDGET` = 60,000;
+one follow-up. The router call has a fixed time-out, `ROUTER_TIMEOUT` (built from
+`ROUTER_TIMEOUT_SECS` = 20 seconds, `crates/ui/src/chat/routed_turn.rs`); a router that has not
+answered by then counts as a failed call and the question falls back to the labelled keyword pick.
+Settings: `chat_context_budget` (default `DEFAULT_CHAT_CONTEXT_BUDGET` = 60,000;
 `POST /api/settings/chat-context-budget`) and `chat_router_model` (default `DEFAULT_ROUTER_MODEL`;
-`POST /api/settings/chat-router-model`), both read in `GET /api/settings`. Not yet in the registry:
+`POST /api/settings/chat-router-model`), both read in `GET /api/settings`. The budget accepts
+`MIN_CHAT_CONTEXT_BUDGET` = 16,000 to `MAX_CHAT_CONTEXT_BUDGET` = 400,000 tokens (the top stays
+below the server's 500,000 default input limit, so a request the app allowed is never refused by the
+server). `validate_chat_context_budget` is the one check: the route answers 400 with a sentence that
+names the range for any other number, the Settings field checks it before posting, and a stored value
+outside the range (an older settings file) reads as the default (`effective_chat_context_budget`).
+Not yet in the registry:
 the conversation's earlier turns (still sent whole in `history`), the project's learnings and
 per-finding server lookups for a very large inspection (the inspection section is split into
 pieces of the section the server already caps).
 
+**The chat on the projects home.** A request that names no project may carry only the shipped docs
+and the rules catalog. The server's `chat_lock` checks the system prompt's `=== ` header lines by
+structure: a header `=== <id> (<description>) ===` passes only when `<id>` is a source id in
+`camerata_ui_core::chat_router::PROJECT_FREE_SOURCE_IDS` or a piece of one (`<source>:<rest>`); the
+project sources (`state`, `issues`, `inspection`, `selected-rules`, `ruleset`, `finding`), any other id,
+a lookalike prefix and a header with no id are refused with 409 before any model is called. The UI
+holds a test that every source `ChatContext::registry()` makes with no project open is in that list, so
+a new doc cannot break the home screen chat. The project's name is client text on a client engagement,
+so `fixed_instructions_for` leaves it out (and says the project's material is withheld) wherever the
+Backend rule withholds client material.
+
 When the server refuses an answer with 413, `blame_for_refusal` in `crates/ui/src/chat/routed_turn.rs`
-decides whose fault it is. If the typed question alone is under the Chat context budget, the app's own
-context grew too large, so the chat says "This is a Camerata bug", names the Chat context budget
-setting with its current value and appends the server's text. A question that is itself over the
-budget keeps the server's text unchanged, as does any error that is not a 413.
+decides whose fault it is. It reads the HTTP status (the error starts with `backend error 413`), never
+a "413" inside the text. Three cases in order: the typed question alone is over the Chat context budget
+(the server's text is shown unchanged); the earlier turns alone are over the budget (the chat says it
+is too long and to start a new chat); otherwise the app's own context grew too large, and the chat says
+"This is a Camerata bug", names the Chat context budget setting with its current value and does not
+repeat the server's advice to ask about less. Any other error is returned as it was.
 
 **The per-question input limit.** `Settings::chat_input_token_cap` (app settings, `None` means
 `DEFAULT_CHAT_INPUT_TOKEN_CAP` = 500,000, raised from 400,000 when the two guides passed it; `POST /api/settings/chat-input-cap`, read back in

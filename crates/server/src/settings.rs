@@ -218,22 +218,25 @@ impl SettingsStore {
         updated
     }
 
-    /// The "Chat context budget": the stored value, else the built-in default.
+    /// The "Chat context budget": the stored value when it is inside the accepted range (16,000 to
+    /// 400,000), else the built-in default. A value from an older settings file that is out of
+    /// range never reaches the assembler.
     pub fn chat_context_budget(&self) -> u64 {
-        self.get()
-            .chat_context_budget
-            .filter(|n| *n > 0)
-            .unwrap_or(camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET)
+        camerata_ui_core::chat_router::effective_chat_context_budget(self.get().chat_context_budget)
     }
 
-    /// Set (or, with `None` or 0, clear back to the default) the chat context budget.
+    /// Set (or, with `None`, clear back to the default) the chat context budget. A value outside
+    /// the accepted range is not stored (the route refuses it first with a sentence naming the
+    /// range; this is the second guard).
     pub fn set_chat_context_budget(&self, tokens: Option<u64>) -> Settings {
         let updated = {
             let mut s = match self.inner.lock() {
                 Ok(s) => s,
                 Err(_) => return Settings::default(),
             };
-            s.chat_context_budget = tokens.filter(|n| *n > 0);
+            s.chat_context_budget = tokens.filter(|n| {
+                camerata_ui_core::chat_router::validate_chat_context_budget(Some(*n)).is_ok()
+            });
             s.clone()
         };
         self.save();

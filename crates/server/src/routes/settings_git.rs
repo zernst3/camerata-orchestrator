@@ -65,9 +65,14 @@ pub(crate) async fn get_settings(State(state): State<AppState>) -> Json<Settings
 pub(crate) async fn set_chat_context_budget(
     State(state): State<AppState>,
     Json(req): Json<ChatInputCapReq>,
-) -> Json<serde_json::Value> {
-    state.settings.set_chat_context_budget(req.tokens);
-    Json(serde_json::json!({ "ok": true, "tokens": state.settings.chat_context_budget() }))
+) -> Result<Json<serde_json::Value>, AppError> {
+    // A number outside 16,000 to 400,000 is refused with a sentence naming the range.
+    let tokens = camerata_ui_core::chat_router::validate_chat_context_budget(req.tokens)
+        .map_err(|why| AppError::with_status(StatusCode::BAD_REQUEST, anyhow::anyhow!(why)))?;
+    state.settings.set_chat_context_budget(tokens);
+    Ok(Json(
+        serde_json::json!({ "ok": true, "tokens": state.settings.chat_context_budget() }),
+    ))
 }
 
 /// `POST /api/settings/chat-router-model` — set (or clear back to the default) the chat

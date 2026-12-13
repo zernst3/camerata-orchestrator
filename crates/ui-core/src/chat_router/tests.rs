@@ -121,7 +121,11 @@ fn the_assembler_stays_under_the_budget_and_names_what_it_dropped() {
         .collect();
     let got = r.fetch(&ids, true);
     let out = assemble(&r.directory(true), "fixed", got.pieces(), 400);
-    assert!(estimate_tokens(&out.system) <= 400, "{}", estimate_tokens(&out.system));
+    assert!(
+        estimate_tokens(&out.system) <= 400,
+        "{}",
+        estimate_tokens(&out.system)
+    );
     assert!(!out.dropped.is_empty());
     assert!(out.system.contains("not included"));
 }
@@ -178,9 +182,18 @@ fn the_keyword_fallback_is_deterministic_and_finds_the_matching_section() {
 #[test]
 fn the_header_model_always_beats_the_router_model() {
     let allowed = vec!["m-cheap".to_string(), "m-strong".to_string()];
-    assert_eq!(choose_model(Some("hdr"), Some("m-cheap"), &allowed, "dflt"), "hdr");
-    assert_eq!(choose_model(None, Some("m-strong"), &allowed, "dflt"), "m-strong");
-    assert_eq!(choose_model(None, Some("unknown"), &allowed, "dflt"), "dflt");
+    assert_eq!(
+        choose_model(Some("hdr"), Some("m-cheap"), &allowed, "dflt"),
+        "hdr"
+    );
+    assert_eq!(
+        choose_model(None, Some("m-strong"), &allowed, "dflt"),
+        "m-strong"
+    );
+    assert_eq!(
+        choose_model(None, Some("unknown"), &allowed, "dflt"),
+        "dflt"
+    );
     assert_eq!(choose_model(None, None, &allowed, "dflt"), "dflt");
 }
 
@@ -200,4 +213,61 @@ fn only_registry_pieces_can_reach_the_assembler() {
     // `FetchedPiece` has no public constructor: the only way to get one is `Registry::fetch`.
     let src = include_str!("registry.rs");
     assert!(!src.contains("pub fn new_fetched"));
+}
+
+// ── #1136 round 2: the budget range and the project-free headers ──────────────────────────
+
+#[test]
+fn the_budget_accepts_only_sixteen_thousand_to_four_hundred_thousand_or_blank() {
+    assert_eq!(validate_chat_context_budget(None), Ok(None));
+    assert_eq!(validate_chat_context_budget(Some(16_000)), Ok(Some(16_000)));
+    assert_eq!(
+        validate_chat_context_budget(Some(400_000)),
+        Ok(Some(400_000))
+    );
+    for bad in [0, 1, 100, 15_999, 400_001, 500_000, u64::MAX] {
+        let why = validate_chat_context_budget(Some(bad)).expect_err("refused");
+        assert!(why.contains("16,000") && why.contains("400,000"), "{why}");
+    }
+    assert_eq!(
+        effective_chat_context_budget(Some(100)),
+        DEFAULT_CHAT_CONTEXT_BUDGET
+    );
+    assert_eq!(effective_chat_context_budget(Some(20_000)), 20_000);
+    assert_eq!(
+        effective_chat_context_budget(None),
+        DEFAULT_CHAT_CONTEXT_BUDGET
+    );
+    // The top of the range stays below the server's default per-question limit.
+    assert!(MAX_CHAT_CONTEXT_BUDGET < 500_000);
+}
+
+#[test]
+fn a_piece_header_is_project_free_only_for_a_known_source() {
+    for ok in [
+        "=== technical:1.0-x (Technical reference) ===",
+        "=== user-guide (a whole source) ===",
+        "=== rules:security (Governance rules) ===",
+        "  === architecture:3.2-y (indented) ===",
+    ] {
+        assert!(is_project_free_piece_header(ok), "{ok}");
+    }
+    for refused in [
+        "=== inspection:1 (Inspection results) ===",
+        "=== finding:focused (finding) ===",
+        "=== state:0.0-x (state) ===",
+        "=== selected-rules:1 (x) ===",
+        "=== ruleset:1 (x) ===",
+        "=== issues:1 (x) ===",
+        "=== technical-x:1 (lookalike) ===",
+        "=== rulesx:1 (lookalike) ===",
+        "=== rules: (no piece) ===",
+        "=== LAYER 3c: SCAN ===",
+        "=== STORY ===",
+        "technical:1 (not a header)",
+        "===technical:1 (no space)",
+        "=== (nothing) ===",
+    ] {
+        assert!(!is_project_free_piece_header(refused), "{refused}");
+    }
 }

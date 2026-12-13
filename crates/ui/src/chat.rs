@@ -686,4 +686,8 @@ mod tests_refusal;
 #[cfg(test)]
 mod tests_removed_intents;
 #[cfg(test)]
+mod tests_round2;
+#[cfg(test)]
 pub(crate) mod tests_router;
+#[cfg(test)]
+mod tests_settings_fields;

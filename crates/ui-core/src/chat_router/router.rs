@@ -1,8 +1,8 @@
 //! The router's side (#1136): the call's prompt, reading its reply, the deterministic keyword
 //! fallback, the model choice and the capped follow-up fetch.
 
-use super::registry::{FetchedPiece, Registry, Source};
 use super::estimate_tokens;
+use super::registry::{FetchedPiece, Registry, Source};
 
 /// What the router picked.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,7 +69,11 @@ pub fn parse_router_reply(reply: &str, registry: &Registry) -> Result<RouterPick
                 .collect()
         })
         .unwrap_or_default();
-    let known: Vec<String> = named.iter().filter(|id| id_is_known(registry, id)).cloned().collect();
+    let known: Vec<String> = named
+        .iter()
+        .filter(|id| id_is_known(registry, id))
+        .cloned()
+        .collect();
     if !named.is_empty() && known.is_empty() {
         return Err(RouterFailure::OnlyUnknownIds);
     }
@@ -145,12 +149,21 @@ pub fn keyword_in(source: &Source, question: &str, max: usize) -> Vec<String> {
         }
     }
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    scored.into_iter().take(max).map(|(_, _, id)| id.to_string()).collect()
+    scored
+        .into_iter()
+        .take(max)
+        .map(|(_, _, id)| id.to_string())
+        .collect()
 }
 
 /// The fallback pick when the router call fails: the best keyword matches across every source
 /// the chat may send, at most `max` pieces.
-pub fn keyword_pick(registry: &Registry, question: &str, client_allowed: bool, max: usize) -> Vec<String> {
+pub fn keyword_pick(
+    registry: &Registry,
+    question: &str,
+    client_allowed: bool,
+    max: usize,
+) -> Vec<String> {
     let mut all: Vec<(u64, usize, String)> = Vec::new();
     let q = words(question);
     let mut order = 0usize;
@@ -268,14 +281,21 @@ pub fn assemble(directory: &str, fixed: &str, pieces: &[FetchedPiece], budget: u
             included.push(p.id().to_string());
             continue;
         }
-        let room = budget.saturating_sub(NOTE_RESERVE_TOKENS).saturating_sub(used + estimate_tokens(&head));
+        let room = budget
+            .saturating_sub(NOTE_RESERVE_TOKENS)
+            .saturating_sub(used + estimate_tokens(&head));
         if included.is_empty() && room > 200 {
-            let max_bytes = usize::try_from(room * 4).unwrap_or(usize::MAX).min(p.text().len());
+            let max_bytes = usize::try_from(room * 4)
+                .unwrap_or(usize::MAX)
+                .min(p.text().len());
             let mut cut = max_bytes;
             while !p.text().is_char_boundary(cut) {
                 cut -= 1;
             }
-            system.push_str(&format!("{head}{}\n[cut here: too long for the budget]\n", &p.text()[..cut]));
+            system.push_str(&format!(
+                "{head}{}\n[cut here: too long for the budget]\n",
+                &p.text()[..cut]
+            ));
             included.push(p.id().to_string());
         } else {
             dropped.push(p.id().to_string());

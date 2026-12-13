@@ -1,5 +1,5 @@
 //! #1136: the intents of the prompt-format tests the router change removed (`LAYER n` headers),
-//! restated against the router. The table lives in `docs/notes/1136_removed_tests.md`.
+//! restated against the router. The old-to-new table is in a comment on PR 1138.
 
 use super::*;
 const BUDGET: u64 = camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET;

@@ -628,12 +628,71 @@ async fn no_project_open_sends_no_project_layer_and_is_not_locked() {
             sys.contains("=== rules:"),
             "the rules catalog is still sent"
         );
+        // #1136 round 2: the server refuses a project-less request by the structure of its piece
+        // headers; every header this chat sends must be one it accepts.
+        for line in sys.lines().filter(|l| l.starts_with("=== ")) {
+            assert!(
+                camerata_ui_core::chat_router::is_project_free_piece_header(line),
+                "the server would refuse this header on the projects home: {line}"
+            );
+        }
     }
     assert!(
         !stub.asked_for("/api/projects/active/context").await
             && !stub.asked_for("/api/development/context").await,
         "no project data was even fetched"
     );
+}
+
+/// #1136 click-through: a seeded project is open, a stub model answers, and the operator asks both
+/// questions of the issue by typing and pressing Enter. Each gets an answer that cites a piece the
+/// question actually carried, and no 413 or bug message is shown. (The seeded server and the
+/// stub model are the wiremock stub; the real route handler's side is held by
+/// `a_project_less_question_with_router_piece_headers_is_accepted_by_the_route` in
+/// `camerata-server`.)
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn both_questions_on_a_seeded_project_get_an_answer_that_cites_a_section() {
+    let stub = Stub::start("cli", None).await;
+    stub.registry_ok().await;
+    stub.project(false, true).await;
+    stub.chat_replies("The inspection found 41 findings (inspection:1).")
+        .await;
+    let _env = bff!(stub);
+    let mut page = Page::mount(true, None).await;
+    page.click_fab().await;
+    page.settle_until("Project open: Faktura Test", 5000).await;
+    for question in [
+        "Tell me a short summary about Camerata",
+        "Tell me about this inspection",
+    ] {
+        page.type_text(question).await;
+        page.press_enter().await;
+        page.settle_until("(inspection:1)", 5000).await;
+    }
+    let html = page.html();
+    assert_eq!(
+        html.matches("(inspection:1)").count(),
+        2,
+        "one cited answer per question; {html}"
+    );
+    for refusal in ["413", "Camerata bug", "chat failed", "Payload Too Large"] {
+        assert!(!html.contains(refusal), "{refusal} is shown; {html}");
+    }
+    let posts = stub.chat_posts().await;
+    assert_eq!(posts.len(), 2, "{posts:?}");
+    for body in &posts {
+        let sys = body["system"].as_str().unwrap();
+        assert!(
+            sys.contains("=== inspection:1 ("),
+            "the cited piece rode with the question"
+        );
+        assert!(
+            camerata_ui_core::chat_router::estimate_tokens(sys)
+                <= camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET,
+            "under the budget"
+        );
+    }
 }
 
 /// A NORMAL (non-client) PROJECT OPEN on the cli: named in the panel, rows name it and match what
