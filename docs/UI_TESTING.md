@@ -160,6 +160,15 @@ and reads what the screen and the server's own files say. A request-logging prox
 liveview build and the server, so a test can assert the requests a click sent. A missing Chrome
 fails the test; it never skips. A test that could reach a model ends with `assert_no_model_calls`.
 
+Each test binary run starts **one Chrome** (#1105): the first test that needs it launches it and it
+serves the whole run, and each test opens a **browser context of its own** in it
+(`Target.createBrowserContext`, over the second DevTools connection in
+`crates/ui/tests/common/browser_link.rs`). A context has its own cookies, local and session
+storage, history and cache, and is disposed of when the test's stack drops, so tests stay isolated
+as they were with a Chrome each
+(`waits::two_tests_in_one_chrome_cannot_see_each_others_storage`). What a test does not share is
+its data folder: each still seeds a fresh one.
+
 Two mounts:
 
 - **The review lanes** (`Stack::open(seed)`): `camerata-ui liveview --project <id>` serves the review
@@ -224,8 +233,20 @@ a click handler that does not hold the target (the liveview marks each such node
 `data-dioxus-id`). Only a press on something inert (the target's own row or region, or a node
 nothing listens on) is pressed again. Wait on what stays, not on a toast: a toast leaves after a few
 seconds and a burst of others pushes it out sooner, so a loaded machine can look for it too late. A
-save or copy is waited on through the platform's call log (`Stack::wait_for_platform_call`). Never
-widen `PATIENCE` to get a test through: a wait that runs out is a bug to find.
+save or copy is waited on through the platform's call log (`Stack::wait_for_platform_call`). A
+toast that was shown is waited on with `Stack::wait_toast`: the page records every toast the moment
+it appears, so a loaded machine that looks late still finds it (#775). Never widen `PATIENCE` to get
+a test through: a wait that runs out is a bug to find.
+
+**Waits (#1105).** The harness has no fixed sleep that hopes a screen is done. Every wait is a
+condition with a deadline (`crates/ui/tests/common/wait.rs`): it polls, returns the moment the
+condition holds, and when the deadline passes it fails with `timed out after <deadline> waiting for
+<what>`, followed by what the page said and the liveview log. A wait with no page expression to
+read uses `Stack::wait_on_state` (a store file, the platform's call log); a quiet stretch (a look
+that must send nothing, a boot read that must not come late) is counted in the page's own animation
+frames with `Stack::wait_frames`, so a loaded machine, which draws fewer frames a second, gets a
+longer stretch rather than a shorter one. A test that needs a different deadline uses
+`Stack::wait_for_within`. The short polling interval inside a wait is not a sleep for a result.
 
 **Adding a story's seed and screen.** A story extends the harness from its own test file, with no
 change to `support.rs` or `app_server.rs`; `story_extension.rs` is the worked example.
@@ -356,9 +377,12 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
   the script finds Chrome in `/Applications`.
 
 **Nothing is left running.** Every process a stack starts (the server when it is a process, the
-liveview build, Chrome) is killed by the stack's drop, which also runs on a panic. A watchdog shell in
-its own process group kills them if the test process itself is killed before its drop can run (a
-stopped gate, a runner's timeout, Ctrl-C), so no headless Chrome outlives its test (#775). The visual
+liveview build) is killed by the stack's drop, which also runs on a panic, and its browser context
+is disposed of. The run's one Chrome has a watchdog of its own: a shell in its own process group
+that kills Chrome and removes its profile folder once the test process is gone, however it ended (a
+normal exit, a stopped gate, a runner's timeout, Ctrl-C), so no headless Chrome outlives its run
+(#775). Another watchdog kills a test's own processes if the test process is killed before its drop
+can run. The visual
 gate's screenshot Chromes (`scripts/visual-check.sh`, one per worker for its whole share) are watched
 by the same watchdog (`crates/ui/tests/common/watchdog.rs`). Each of their screenshots runs in a
 browser context of its own, disposed of after it even when the shot fails, so no page sees the

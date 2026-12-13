@@ -18,8 +18,9 @@ impl Drop for Killed {
 
 /// A shell that outlives this process only to kill what it started: it waits while this process
 /// is alive, then kills `pids` and every process started with `profile` (Chrome's helpers carry
-/// its profile folder on their command line). It runs in its own process group, so a Ctrl-C or a
-/// test runner's kill of this process's group does not take it down first. In the normal case the
+/// its profile folder on their command line), then removes the profile folder. It runs in its own
+/// process group, so a Ctrl-C or a test runner's kill of this process's group does not take it
+/// down first. In the normal case the
 /// owner's drop stops every process itself and then drops this shell, which has done nothing.
 /// `name` is the shell's name in a process listing.
 pub(crate) fn watchdog(name: &str, pids: &[u32], profile: &Path) -> Killed {
@@ -27,7 +28,7 @@ pub(crate) fn watchdog(name: &str, pids: &[u32], profile: &Path) -> Killed {
     let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
     let script = format!(
         "while kill -0 {parent} 2>/dev/null; do sleep 1; done; kill -9 {pids} 2>/dev/null; \
-         pkill -9 -f -- \"$1\"",
+         pkill -9 -f -- \"--user-data-dir=$1\"; rm -rf -- \"$1\"",
         parent = std::process::id(),
         pids = pids.join(" ")
     );
