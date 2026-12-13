@@ -208,3 +208,118 @@ async fn the_preflight_panel_has_no_dashes_and_no_serial_comma() {
     );
     assert!(!panel.contains(", and "), "{panel}");
 }
+
+// ── The pre-flight with the AI review off (#1120) ─────────────────────────────────────────────
+
+/// A plan with a cost projection and a projection warning, as a run that calls a model gets it,
+/// beside a file warning that is not about cost.
+fn plan_with_projection() -> Value {
+    let mut body = plan(None);
+    body["plan"]["projected_usd"] = json!(2.05);
+    body["plan"]["warnings"] = json!([
+        "warning: me/api/seeds/data.js is over the 1 MB file size limit",
+        "WARNING: the estimate (projected, API prices) is above the spend limit; a real run is \
+         expected to stop before it finishes"
+    ]);
+    body["plan"]["text"] = json!(
+        "\n== ADMISSION (what a real run would read) ==\n  me/api: 10 files admitted\n\
+         projected, API prices: $2.05\nWARNING: the estimate (projected, API prices) is above \
+         the spend limit\n"
+    );
+    body
+}
+
+/// The screen with rules proposed, the checks picked, a spend limit typed and Inspect pressed.
+async fn inspect_with_checks(checks: &str) -> Screen {
+    let mut screen = Screen::mount(rules_proposed);
+    screen.pump(900).await;
+    screen.pick("inspection-checks", checks);
+    screen.pump(200).await;
+    screen.type_into("inspection-spend-limit", "50");
+    screen.pump(200).await;
+    screen.click_tour("run-inspection");
+    screen.pump(1500).await;
+    screen
+}
+
+/// With the AI review off the run makes no model call, so the pre-flight shows no projection,
+/// none of the projection's warnings and none of the command line's text that carries them. It
+/// still shows what the run reads and the file warning, which are true of a deterministic run,
+/// and says that no model is called.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn deterministic_checks_only_shows_no_projection_and_says_no_model_is_called() {
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    mount_job(&server, "running").await;
+    mount_plan(&server, plan_with_projection()).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let screen = inspect_with_checks("deterministic").await;
+
+    let asked = requests_to(&server, "/api/onboard/plan").await;
+    assert_eq!(asked.len(), 1, "the plan is asked for once");
+    assert_eq!(asked[0]["run_ai_review"], json!(false), "{}", asked[0]);
+
+    let html = screen.html();
+    let at = html
+        .find("id=\"inspection-preflight\"")
+        .expect("the pre-flight is shown");
+    let panel = visible_text(&html[at..]);
+    for want in [
+        "Lines: 1,234",
+        "Files admitted: 10",
+        "Warnings (1):",
+        "me/api/seeds/data.js is over the 1 MB file size limit",
+        "This run makes no model calls, so it has no cost to project.",
+    ] {
+        assert!(panel.contains(want), "missing {want:?} in:\n{panel}");
+    }
+    for unwanted in [
+        "Projected",
+        "$2.05",
+        "API prices",
+        "Suggested spend limit",
+        "WARNING",
+        "above the spend limit",
+        "The plan as the command line prints it",
+    ] {
+        assert!(
+            !panel.contains(unwanted),
+            "{unwanted:?} is shown with the AI review off:\n{panel}"
+        );
+    }
+}
+
+/// The twin: with the AI review on the same plan shows its projection, its warnings and the plan
+/// as the command line prints it, and does not say that no model is called.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_run_that_calls_a_model_still_shows_its_projection_and_warnings() {
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    mount_job(&server, "running").await;
+    mount_plan(&server, plan_with_projection()).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let screen = inspect_with_checks("all").await;
+
+    let asked = requests_to(&server, "/api/onboard/plan").await;
+    assert_eq!(asked[0]["run_ai_review"], json!(true), "{}", asked[0]);
+
+    let html = screen.html();
+    let at = html
+        .find("id=\"inspection-preflight\"")
+        .expect("the pre-flight is shown");
+    let panel = visible_text(&html[at..]);
+    for want in [
+        "Projected cost: about $2.05 (projected, API prices)",
+        "Suggested spend limit:",
+        "Warnings (2):",
+        "me/api/seeds/data.js is over the 1 MB file size limit",
+        "above the spend limit; a real run is expected to stop before it finishes",
+        "The plan as the command line prints it",
+    ] {
+        assert!(panel.contains(want), "missing {want:?} in:\n{panel}");
+    }
+    assert!(
+        !panel.contains("This run makes no model calls"),
+        "a model run does not say it calls no model:\n{panel}"
+    );
+}

@@ -8,6 +8,10 @@
 //! while the plan is loading and when the server says Start would refuse (a client inspection
 //! with no spend limit, or a limit under the projection). The server refuses those starts itself;
 //! this panel only says so first.
+//!
+//! With the AI review off (deterministic checks only) the run calls no model, so there is no cost
+//! to project: the panel shows no projection, no cost warning and the command line's own text,
+//! and says that no model is called (#1120).
 
 use super::*;
 
@@ -19,6 +23,9 @@ pub(in crate::cockpit) const PREFLIGHT_REFUSAL_ID: &str = "preflight-rule-librar
 pub(in crate::cockpit) const CTRL_PREFLIGHT_START: &str = "preflight-start";
 pub(in crate::cockpit) const PREFLIGHT_START_ID: &str = "preflight-start";
 pub(in crate::cockpit) const PREFLIGHT_BACK_ID: &str = "preflight-back";
+/// The sentence the pre-flight shows in place of the cost when the AI review is off (#1120).
+pub(in crate::cockpit) const NO_MODEL_LINE: &str =
+    "This run makes no model calls, so it has no cost to project.";
 
 /// The inspection the operator asked for, held while its pre-flight is on screen.
 #[derive(Clone, PartialEq)]
@@ -103,10 +110,12 @@ pub(in crate::cockpit) struct PlanView {
 #[derive(Clone, PartialEq, Debug)]
 pub(in crate::cockpit) enum PreflightState {
     Loading,
-    /// The plan, and what Start would say when it would refuse.
+    /// The plan, what Start would say when it would refuse, and whether the run calls a model
+    /// (the AI review is on). A run that calls no model shows no cost (#1120).
     Ready {
         plan: Box<PlanView>,
         start_refusal: Option<String>,
+        run_ai_review: bool,
     },
     /// The plan could not be made; the reason.
     Failed(String),
@@ -167,6 +176,7 @@ pub(in crate::cockpit) async fn fetch_plan(pending: &PendingStart) -> PreflightS
         Ok(plan) => PreflightState::Ready {
             plan: Box::new(plan),
             start_refusal: value["start_refusal"].as_str().map(str::to_string),
+            run_ai_review: pending.run_ai_review,
         },
         Err(_) => PreflightState::Failed("the server's plan could not be read".to_string()),
     }
@@ -192,6 +202,17 @@ fn failed_line(why: &str) -> String {
     format!(
         "The pre-flight could not be made: {why}. Start makes its own checks and says why if it does not start."
     )
+}
+
+/// The warnings the pre-flight shows. With the AI review off the run calls no model, so the
+/// server's `WARNING` lines (the spend and piece warnings, which only a model run can raise) are
+/// left out; the file warnings, which are true of any run, stay (#1120).
+fn shown_warnings(plan: &PlanView, run_ai_review: bool) -> Vec<String> {
+    plan.warnings
+        .iter()
+        .filter(|w| run_ai_review || !w.starts_with("WARNING"))
+        .cloned()
+        .collect()
 }
 
 /// The panel. `on_start` sends the inspection; `on_back` closes the panel without sending it.
@@ -230,53 +251,65 @@ pub(in crate::cockpit) fn PreflightPanel(
                         rule_file: rule_file.clone(),
                     }
                 },
-                PreflightState::Ready { plan, start_refusal } => rsx! {
-                    ul { class: "preflight-figures",
-                        li { "Lines: {count(plan.total_lines)}" }
-                        li { "Files admitted: {count(plan.total_files)}" }
-                        for repo in plan.repos.iter() {
-                            li { key: "{repo.repo}",
-                                "{repo.repo}: {count(repo.files)} files admitted, {count(repo.lines)} lines"
-                                if repo.left_out.is_empty() {
-                                    "; none left out"
+                PreflightState::Ready { plan, start_refusal, run_ai_review } => {
+                    let warnings = shown_warnings(plan, *run_ai_review);
+                    rsx! {
+                        ul { class: "preflight-figures",
+                            li { "Lines: {count(plan.total_lines)}" }
+                            li { "Files admitted: {count(plan.total_files)}" }
+                            for repo in plan.repos.iter() {
+                                li { key: "{repo.repo}",
+                                    "{repo.repo}: {count(repo.files)} files admitted, {count(repo.lines)} lines"
+                                    if repo.left_out.is_empty() {
+                                        "; none left out"
+                                    }
+                                    for row in repo.left_out.iter() {
+                                        "; {count(row.files)} left out ({row.reason})"
+                                    }
                                 }
-                                for row in repo.left_out.iter() {
-                                    "; {count(row.files)} left out ({row.reason})"
+                            }
+                            if *run_ai_review {
+                                li {
+                                    match plan.projected_usd {
+                                        Some(usd) => rsx! { "Projected cost: about ${usd:.2} (projected, API prices)" },
+                                        None => rsx! { "Projected cost: not available (a model has no list price)" },
+                                    }
                                 }
+                                li { "Suggested spend limit: ${plan.full_scan.limit:.2}" }
                             }
-                        }
-                        li {
-                            match plan.projected_usd {
-                                Some(usd) => rsx! { "Projected cost: about ${usd:.2} (projected, API prices)" },
-                                None => rsx! { "Projected cost: not available (a model has no list price)" },
-                            }
-                        }
-                        li { "Suggested spend limit: ${plan.full_scan.limit:.2}" }
-                        li {
-                            match plan.limit_usd {
-                                Some(usd) => rsx! { "Spend limit: ${usd:.2}" },
-                                None => rsx! { "Spend limit: none" },
-                            }
-                        }
-                    }
-                    if plan.warnings.is_empty() {
-                        p { class: "preflight-warnings", "Warnings: none" }
-                    } else {
-                        div { class: "preflight-warnings",
-                            p { "Warnings ({plan.warnings.len()}):" }
-                            ul {
-                                for (i, w) in plan.warnings.iter().enumerate() {
-                                    li { key: "{i}", "{w}" }
+                            li {
+                                match plan.limit_usd {
+                                    Some(usd) => rsx! { "Spend limit: ${usd:.2}" },
+                                    None => rsx! { "Spend limit: none" },
                                 }
                             }
                         }
-                    }
-                    if let Some(why) = start_refusal {
-                        p { class: "preflight-refusal", role: "alert", "{why}" }
-                    }
-                    details { class: "preflight-text",
-                        summary { "The plan as the command line prints it" }
-                        pre { "{plan.text}" }
+                        if !*run_ai_review {
+                            p { class: "preflight-no-model", "{NO_MODEL_LINE}" }
+                        }
+                        if warnings.is_empty() {
+                            p { class: "preflight-warnings", "Warnings: none" }
+                        } else {
+                            div { class: "preflight-warnings",
+                                p { "Warnings ({warnings.len()}):" }
+                                ul {
+                                    for (i, w) in warnings.iter().enumerate() {
+                                        li { key: "{i}", "{w}" }
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(why) = start_refusal {
+                            p { class: "preflight-refusal", role: "alert", "{why}" }
+                        }
+                        // The command line's text carries the projection, so it is not shown with
+                        // the AI review off.
+                        if *run_ai_review {
+                            details { class: "preflight-text",
+                                summary { "The plan as the command line prints it" }
+                                pre { "{plan.text}" }
+                            }
+                        }
                     }
                 },
             }

@@ -86,7 +86,7 @@ impl Screen {
             .unwrap_or_else(|| panic!("no element {html_id}: {:?}", self.by_html_id.keys()))
     }
 
-    fn pick(&self, html_id: &str, value: &str) {
+    pub(super) fn pick(&self, html_id: &str, value: &str) {
         let id = self.id_of(html_id);
         assert!(
             self.listeners
