@@ -357,7 +357,7 @@ fn the_reload_after_a_decision_keeps_the_table_and_the_pane_on_the_page() {
             new MutationObserver(ms => {
                 for (const m of ms) {
                     for (const n of m.removedNodes) {
-                        if (named(n, '.site-table')) window.__left.push('the site table left');
+                        if (named(n, '.review-table')) window.__left.push('the review table left');
                         if (named(n, '.site-detail')) window.__left.push('the pane left');
                     }
                     for (const n of m.addedNodes) {

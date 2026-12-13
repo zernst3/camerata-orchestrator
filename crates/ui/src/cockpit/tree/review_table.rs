@@ -290,6 +290,13 @@ fn headline_cell(r: &ReviewRow) -> Element {
     }
 }
 
+/// What makes a table row the same row from one read to the next. A place several rules cover
+/// is one site key under each of those rules' sub-groups, so the key alone names more than one
+/// row; the sub-group is part of the name.
+fn row_identity(r: &ReviewRow) -> String {
+    format!("{}\u{0}{}", r.node, r.row.site_key)
+}
+
 fn decision_cell_view(r: &ReviewRow) -> Element {
     let decision = decision_cell(&r.row);
     let merged = camerata_ui_core::edits::merged_into_jump(&r.row);
@@ -299,7 +306,7 @@ fn decision_cell_view(r: &ReviewRow) -> Element {
             a {
                 class: "dec-decided merged-pointer",
                 href: "#",
-                title: "Open the row this one was merged into",
+                title: "{decision.label}. Open the row this one was merged into.",
                 onclick: move |e| {
                     e.prevent_default();
                     e.stop_propagation();
@@ -483,7 +490,7 @@ pub(crate) fn ReviewTable(
     let mut row_ids = use_signal(|| {
         initial
             .iter()
-            .map(|(id, r)| (r.row.site_key.clone(), *id))
+            .map(|(id, r)| (row_identity(r), *id))
             .collect::<HashMap<String, RowId>>()
     });
     let handle = super::super::use_table({
@@ -501,10 +508,14 @@ pub(crate) fn ReviewTable(
 
     // Keep the table's rows the tree's rows: the same rows are updated in place (the cursor, a
     // tick, a decision), and a different list is set whole. Then bring the open sets together.
+    // The table's own open groups, so a click on a group's arrow reaches the tree (it opens the
+    // sub-group, reads a stale one again) and not only the table.
+    let table_collapsed = use_memo(move || handle.signal().read().collapsed_groups.clone());
     {
         let index_fx = index.clone();
         let open = state.open.clone();
         use_effect(use_reactive((&rows, &open), move |(rows, open)| {
+            let _ = table_collapsed.read();
             let current: Vec<(RowId, ReviewRow)> = handle.signal().peek().rows.as_ref().clone();
             let same_keys = current.len() == rows.len()
                 && current
@@ -517,7 +528,7 @@ pub(crate) fn ReviewTable(
                 let next: Vec<(RowId, ReviewRow)> = rows
                     .iter()
                     .map(|r| {
-                        let id = *ids.entry(r.row.site_key.clone()).or_insert_with(RowId::new);
+                        let id = *ids.entry(row_identity(r)).or_insert_with(RowId::new);
                         (id, r.clone())
                     })
                     .collect();

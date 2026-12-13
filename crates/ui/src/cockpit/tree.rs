@@ -39,7 +39,9 @@ use camerata_ui_core::tree::batch::{
     why_text, BatchPlan, TreeUndo,
 };
 use camerata_ui_core::tree::export::Door;
-use camerata_ui_core::tree::keys::{keys_hint, tree_command, tree_keys_armed, TreeCommand};
+use camerata_ui_core::tree::keys::{
+    claimed_keys, keys_hint, tree_command, tree_keys_armed, TreeCommand,
+};
 use camerata_ui_core::tree::shell::{lane_for_key, NOT_GROUP_REVIEWED, NO_INSPECTION};
 use camerata_ui_core::tree::state::{SitesRequest, TreeIndex, TreeRef, TreeState};
 use camerata_ui_core::tree::thousands;
@@ -227,6 +229,32 @@ pub(crate) fn TreeScreen(
     let armed = tree_keys_armed(focus);
     let prompt_open = prompt.is_some();
     let cursor_kind = state.cursor_kind();
+    // The table's own keyboard handling stops a key it acts on from rising to the region, so the
+    // lane's keys would never be heard. A capture listener on the region hands each key the lane
+    // claims (`claimed_keys`, derived from `tree_command`) to the region as a copy and stops the
+    // original; typing in a field and every other key are left alone.
+    let claimed = serde_json::to_string(&claimed_keys(focus, cursor_kind)).unwrap_or_default();
+    use_effect(use_reactive!(|claimed| {
+        let script = format!(
+            "window.__camerataClaimed = {claimed};
+             const region = document.getElementById('{TREE_REGION_ID}');
+             if (region && !region.__camerataCapture) {{
+               region.__camerataCapture = true;
+               region.addEventListener('keydown', e => {{
+                 if (e.__camerataCopy || e.ctrlKey || e.altKey || e.metaKey) return;
+                 const tag = (e.target && e.target.nodeName) || '';
+                 if (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(tag)) return;
+                 if (!(window.__camerataClaimed || []).includes(e.key)) return;
+                 e.preventDefault();
+                 e.stopPropagation();
+                 const copy = new KeyboardEvent('keydown', {{ key: e.key, code: e.code, shiftKey: e.shiftKey, bubbles: true, cancelable: true }});
+                 copy.__camerataCopy = true;
+                 region.dispatchEvent(copy);
+               }}, true);
+             }}"
+        );
+        let _ = dioxus::document::eval(&script);
+    }));
     let focused_node = match &state.cursor {
         Some(TreeRef::Node(id)) => index.node(id).cloned(),
         _ => None,

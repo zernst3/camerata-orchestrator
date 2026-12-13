@@ -7251,6 +7251,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-row .col-dec, .site-row .col-markers, .site-row .col-headline {
   display: block; white-space: normal; overflow: hidden; overflow-wrap: break-word; word-break: normal; line-height: 1.25;
 }
+.site-row .col-dec .merged-pointer { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .site-row .col-markers .mark-cell { display: flex; flex-wrap: wrap; gap: 2px 6px; }
 .site-row .col-loc, .site-row .col-kind { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .table-widths-bar { margin: 0 0 4px; }

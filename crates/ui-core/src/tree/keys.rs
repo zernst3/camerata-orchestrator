@@ -112,6 +112,50 @@ pub fn tree_command(
     }
 }
 
+/// Every key the lane acts on at this focus and cursor, for the page to claim before the table's
+/// own keyboard handling sees it (chorale's table stops a key it handles from rising, so the
+/// lane's region would never be told). It is derived from `tree_command` over the keys the map
+/// names, so what the page claims and what the handler does cannot drift apart. Tab, Escape and
+/// every key not in the map are never in it.
+pub fn claimed_keys(focus: PaneFocus, at: CursorKind) -> Vec<String> {
+    const CANDIDATES: [&str; 21] = [
+        "ArrowDown",
+        "ArrowUp",
+        "ArrowRight",
+        "ArrowLeft",
+        "Enter",
+        " ",
+        "c",
+        "C",
+        "i",
+        "I",
+        "f",
+        "F",
+        "t",
+        "T",
+        "e",
+        "m",
+        "a",
+        "u",
+        "o",
+        "b",
+        "E",
+    ];
+    let plain = KeyMods::none();
+    let shifted = KeyMods {
+        shift: true,
+        ..KeyMods::none()
+    };
+    CANDIDATES
+        .iter()
+        .filter(|k| {
+            tree_command(focus, k, plain, at).is_some()
+                || tree_command(focus, k, shifted, at).is_some()
+        })
+        .map(|k| k.to_string())
+        .collect()
+}
+
 /// Whether the lane's keys will fire under this focus, for the armed or off indicator. Defined as
 /// "would `Down` produce a command", so what the reviewer is told and what the handler does
 /// cannot drift apart.
@@ -133,6 +177,59 @@ pub fn keys_hint(armed: bool, prompt_open: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_claimed_keys_are_exactly_the_keys_the_key_map_acts_on() {
+        use super::*;
+        // Elsewhere: nothing is claimed, so every key goes to the page.
+        assert!(claimed_keys(PaneFocus::Elsewhere, CursorKind::Node).is_empty());
+        // On a node: the arrows, Enter and the batch letters, in both cases, and no more.
+        let node = claimed_keys(PaneFocus::Cursor, CursorKind::Node);
+        for key in [
+            "ArrowDown",
+            "ArrowUp",
+            "ArrowRight",
+            "ArrowLeft",
+            "Enter",
+            "c",
+            "C",
+            "e",
+            "b",
+        ] {
+            assert!(node.iter().any(|k| k == key), "{key} is claimed on a node");
+        }
+        assert!(
+            !node.iter().any(|k| k == " "),
+            "Space ticks an outlier only"
+        );
+        assert!(!node.iter().any(|k| k == "o"), "O opens a site's code only");
+        assert!(
+            !node.iter().any(|k| k == "x"),
+            "an unmapped letter is left alone"
+        );
+        assert!(!node.iter().any(|k| k == "Tab"), "Tab still tabs");
+        // On an outlier: Space too, and Enter no longer.
+        let outlier = claimed_keys(PaneFocus::Cursor, CursorKind::OutlierSite);
+        assert!(outlier.iter().any(|k| k == " "));
+        assert!(!outlier.iter().any(|k| k == "Enter"));
+        // The claim is the key map's own: each claimed key maps to a command.
+        for key in &node {
+            assert!(
+                tree_command(PaneFocus::Cursor, key, KeyMods::none(), CursorKind::Node).is_some()
+                    || tree_command(
+                        PaneFocus::Cursor,
+                        key,
+                        KeyMods {
+                            shift: true,
+                            ..KeyMods::none()
+                        },
+                        CursorKind::Node
+                    )
+                    .is_some(),
+                "{key}"
+            );
+        }
+    }
+
     use super::*;
     use crate::triage::TriageState;
 

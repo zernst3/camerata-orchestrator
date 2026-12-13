@@ -2485,6 +2485,12 @@ fn a_place_with_two_rules_is_decided_once_a_rule_decided_alone_wins_and_the_gate
             support::js_str(&carried_place)
         ),
     );
+    // The group was closed when the decision was written; opening it reads it again, so wait for
+    // the row to show the decision (the stale rows are kept until the page arrives).
+    stack.wait_for(
+        "the carried row to read the decision",
+        "T.has('.site-row.row-carried .col-dec', 'inherited')",
+    );
     let carried_row = stack.js_string(
         "(document.querySelector('.site-row.row-carried .col-dec')||{textContent:''}).textContent",
     );
