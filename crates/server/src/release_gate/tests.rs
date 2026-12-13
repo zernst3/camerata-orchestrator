@@ -30,7 +30,7 @@ pub(crate) fn scan_report() -> ScanReport {
         path: "src/db.rs".to_string(),
         line: 12,
         rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
-        severity: "high".to_string(),
+        severity: "medium".to_string(),
         snippet: "format!(\"select {}\", x)".to_string(),
         detail: "raw SQL concatenation".to_string(),
         ..Finding::default()
@@ -439,7 +439,7 @@ fn release_passes_a_clean_package_and_reports_sixteen_checks() {
             "reviewer decision on restored findings",
             "reviewer decision on split-out problems",
             "reviewer correction on flagged findings",
-            "reviewer decision on critical and unsure findings",
+            "reviewer decision on major and unsure findings",
             "confidentiality marking",
             "manifest",
             "provenance",
@@ -465,7 +465,7 @@ fn the_readme_and_manifest_state_the_release_checks_that_ran() {
              kind counts, finding content, reviewer decision on unverified evidence, \
              decision records behind merged rows, reviewer decision on restored findings, \
              reviewer decision on split-out problems, reviewer correction on flagged findings, \
-             reviewer decision on critical and unsure findings, confidentiality marking, manifest, \
+             reviewer decision on major and unsure findings, confidentiality marking, manifest, \
              provenance, unsynced reviewer changes, reviewer decision on split rules, one fix per \
              row, client text style, internal notes kept out, operator paths kept out (all passed)"
         ),
@@ -1261,7 +1261,7 @@ async fn export_product_success_names_the_release_checks_in_a_header() {
             "secrets, dataset set, dataset parity, row parity, severity and kind counts, \
              finding content, reviewer decision on unverified evidence, decision records behind \
              merged rows, reviewer decision on restored findings, reviewer decision on split-out problems, reviewer correction on \
-             flagged findings, reviewer decision on critical and unsure findings, \
+             flagged findings, reviewer decision on major and unsure findings, \
              confidentiality marking, manifest, provenance, unsynced \
              reviewer changes, reviewer decision on split rules, one fix per row, client text \
              style, internal notes kept out, operator paths kept out"
@@ -1801,12 +1801,13 @@ fn mixed_scan_report() -> ScanReport {
 
 pub(super) fn mixed_package() -> ProductPackage {
     let report = mixed_scan_report();
-    // The gate refuses a critical row with no decision of its own, so the fixture's critical rows
-    // carry one; every other row stays as it was.
+    // The gate refuses a major row (critical or high, #1133) or an unsure row with no decision
+    // of its own, so the fixture's major and unsure rows carry one; every other row stays as it
+    // was.
     let decided: HashMap<String, crate::report_export::DispositionWire> = report
         .findings
         .iter()
-        .filter(|f| f.severity == "critical" || f.needs_review)
+        .filter(|f| crate::release_gate::needs_decision::why(f).is_some())
         .map(|f| {
             (
                 crate::report_export::finding_key(f),

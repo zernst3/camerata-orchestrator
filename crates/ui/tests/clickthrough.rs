@@ -22,6 +22,10 @@ mod place_ruling;
 #[path = "clickthrough/held_tree.rs"]
 mod held_tree;
 
+/// #1133: an undecided high blocks the export until it is decided.
+#[path = "clickthrough/major_held.rs"]
+mod major_held;
+
 /// #785: delivery controls refuse on a client engagement.
 #[path = "clickthrough/client_delivery.rs"]
 mod client_delivery;
@@ -157,6 +161,27 @@ impl Model {
             .as_array()
             .expect("held list")
             .iter()
+            .map(|h| h["site"].as_str().expect("a site").to_string())
+            .collect()
+    }
+
+    /// The held rows of the base variant whose only hold is a decision of their own (a major
+    /// or unsure row with no decision): a Fix or rule group decision covers them (#611, #1133).
+    fn held_for_own_decision(&self) -> BTreeSet<String> {
+        self.overlays["expected_held"]["base"]
+            .as_array()
+            .expect("held list")
+            .iter()
+            .filter(|h| {
+                matches!(
+                    h["reason"].as_str(),
+                    Some(
+                        "critical_without_decision"
+                            | "high_without_decision"
+                            | "unsure_without_decision"
+                    )
+                )
+            })
             .map(|h| h["site"].as_str().expect("a site").to_string())
             .collect()
     }
@@ -332,7 +357,7 @@ fn liveview_serves_only_the_review_lanes() {
         false_positive: 2,
         tech_debt: 1,
         merged: 1,
-        held: 7,
+        held: 11,
     });
     stack.assert_no_model_calls();
 }
@@ -359,13 +384,16 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
     let subgroup = format!("sub:{rule}/0");
 
     // What the batch covers, worked out from the fixture: the sub-group's sites, less the held
-    // rows (always excluded), the row a merge took out of play (a batch never overwrites a merge)
-    // and every row the reviewer already decided on the row itself, whatever its state
+    // rows (excluded, except a major row held only for a decision of its own, which the group
+    // decision covers: #611, #1133), the row a merge took out of play (a batch never overwrites
+    // a merge) and every row the reviewer already decided on the row itself, whatever its state
     // (#611: a group decision never changes such a row; it says how many kept their own
     // decision). The two outliers are ticked; one of them is held, so it stays out and the other
     // goes in.
     let members = model.subgroup_of_rule(rule);
-    let held = model.held();
+    let own_decision = model.held_for_own_decision();
+    let held: BTreeSet<String> = model.held().difference(&own_decision).cloned().collect();
+    let majors_covered = members.iter().filter(|m| own_decision.contains(*m)).count();
     let prior = model.prior_states();
     let outliers: BTreeSet<String> = model
         .outliers()
@@ -401,11 +429,13 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
             held_here,
             merged_here,
             kept_own,
+            majors_covered,
             covered.len()
         ),
-        (13, 5, 1, 4, 3),
+        (13, 5, 1, 4, 2, 5),
         "the fixture's arithmetic: two confirmed, one false positive and one tech debt row were \
-         decided on the row itself and keep their own decision"
+         decided on the row itself and keep their own decision; the two highs nobody decided are \
+         covered by the group decision"
     );
 
     open_subgroup(
@@ -460,6 +490,12 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
     );
     assert!(
         sentence.contains(&format!("{kept_own} rows kept their own decision.")),
+        "{sentence}"
+    );
+    assert!(
+        sentence.contains(&format!(
+            "{majors_covered} major or unsure rows are covered by this decision."
+        )),
         "{sentence}"
     );
 
@@ -527,10 +563,12 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
     }
 
     // The shell counts: each covered site left the bucket it was in and became Confirmed.
+    // A covered high was held only for want of a decision, so it leaves the held count too.
     let mut after = strip_before;
     for site in &covered {
         after.shift_to_confirmed(prior.get(*site).map(String::as_str));
     }
+    after.held -= majors_covered;
     assert_eq!(
         after.confirmed,
         strip_before.confirmed + covered.len(),
@@ -549,7 +587,7 @@ const BASE: Strip = Strip {
     false_positive: 2,
     tech_debt: 1,
     merged: 1,
-    held: 7,
+    held: 11,
 };
 
 #[test]
@@ -689,7 +727,7 @@ fn engine_check_no_wrong_severity_change_it_and_the_row_is_no_longer_held() {
         ".engine-state-text",
         "held from export until corrected (wrong severity)",
     );
-    assert_eq!(stack.strip().held, 7);
+    assert_eq!(stack.strip().held, 11);
 
     // Correct it: it was wrong about the severity, and the right one is critical.
     stack.click(".engine-card button", "Correct it");
@@ -730,7 +768,7 @@ fn engine_check_no_wrong_severity_change_it_and_the_row_is_no_longer_held() {
     );
     assert_eq!(
         stack.gate_held().len(),
-        6,
+        10,
         "the row left the gate's holds: one fewer than before"
     );
 
@@ -764,15 +802,15 @@ fn engine_check_no_wrong_severity_change_it_and_the_row_is_no_longer_held() {
     );
     stack.wait_for(
         "the export panel to count the row out",
-        "T.text('.export-blocked-head').includes('6 held rows')",
+        "T.text('.export-blocked-head').includes('10 held rows')",
     );
     let gate_text = stack.js_string("T.text('.export-blocked-head')");
-    assert!(gate_text.contains("6 held rows"), "{gate_text}");
+    assert!(gate_text.contains("10 held rows"), "{gate_text}");
 
     // A severity edit is not a decision record: the strip's decision counts do not move, only the
     // held count does.
     let mut after = BASE;
-    after.held = 6;
+    after.held = 10;
     stack.assert_shell_counts(&after);
     stack.assert_no_model_calls();
 }

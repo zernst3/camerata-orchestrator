@@ -418,7 +418,7 @@ pub(crate) fn assemble_package(
     let critical_or_unsure_without_decision = needs_decision::critical_or_unsure_without_decision(
         &report.findings,
         reviewed,
-        &findings_export.shown_critical_site_ids(),
+        &findings_export.shown_major_site_ids(),
     );
 
     Ok(ProductPackage {
@@ -1209,6 +1209,9 @@ mod evidence_tests;
 
 #[cfg(test)]
 pub(crate) mod needs_decision_tests;
+
+#[cfg(test)]
+mod major_decision_tests;
 
 #[cfg(test)]
 mod tool_claim_tests;

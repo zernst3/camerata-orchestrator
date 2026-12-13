@@ -86,7 +86,9 @@ fn a_held_row_names_why_it_is_held_and_a_junk_row_shows_its_mark() {
         vec![
             junk_row("src/roles.rs"),
             unverified_row("src/redirect.rs"),
-            row("SEC-AUTHZ-4", "src/fine.rs", 5, "high"),
+            // Medium: a high is held until it is decided (#1133), and this row is the one nothing
+            // holds.
+            row("SEC-AUTHZ-4", "src/fine.rs", 5, "medium"),
         ],
         |_| {},
     ));
@@ -387,13 +389,14 @@ fn rows_the_engine_threw_out_are_counted_not_listed_as_findings() {
 /// on the least useful part.
 #[test]
 fn the_context_is_bounded_and_the_held_rows_come_before_the_top_findings() {
+    // Medium rows: a high is held until it is decided (#1133), and here only the junk row is.
     let mut rows: Vec<Finding> = (0..3_000)
         .map(|i| {
             row(
                 "SEC-NO-RAW-SQL-CONCAT-1",
                 &format!("src/q{i:04}.rs"),
                 10,
-                "high",
+                "medium",
             )
         })
         .collect();

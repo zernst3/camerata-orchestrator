@@ -3188,6 +3188,8 @@ mod reviewed_wording_tests;
 
 #[cfg(test)]
 pub(crate) mod inspection_wording_tests;
+#[cfg(test)]
+mod major_wording_tests;
 
 #[cfg(test)]
 mod fn_batch_c_sites_tests;

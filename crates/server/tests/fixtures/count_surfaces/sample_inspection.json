@@ -483,6 +483,12 @@
     }
   },
   "dispositions": {
+    "harbor-portal\u0000supabase/migrations/20240412_storage.sql\u0000cc4cc64d10cbc7ff\u00000": {
+      "state": "Confirmed",
+      "reason": "read in person against the repository and confirmed",
+      "bucket": "",
+      "confirmed_by_client": false
+    },
     "harbor-portal\u0000apps/web/lib/analytics.ts\u000080d71f422df6bd51\u00000": {
       "state": "FalsePositive",
       "reason": "the token in the URL is a public, non-secret analytics write-key",

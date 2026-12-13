@@ -218,18 +218,27 @@ pub struct UndoEntry {
     spent: bool,
 }
 
+/// What the findings table says when every row of a group action needs a decision of its own,
+/// so nothing was decided.
+pub const GROUP_ALL_NEED_OWN_DECISION: &str = "Each of these findings needs a decision of its own \
+     (it is a major problem, rated critical or high, or it is marked unsure). Open one and decide \
+     it, or decide its Fix. Nothing was decided.";
+
 /// Whether a group action leaves `f` alone: the gate lists it as needing a decision of its own
-/// (`needs_decision`, the server's set), or `f` itself shows it is critical or unsure.
+/// (`needs_decision`, the server's set), or `f` itself shows it is a major problem (critical or
+/// high) or unsure.
 pub fn group_keeps_out(f: &FindingView, needs_decision: &HashSet<String>) -> bool {
     needs_decision_of_its_own(f) || needs_decision.contains(&finding_key(f))
 }
 
 /// Whether the release gate needs a decision on `f` made on the row itself or with its Fix: it
-/// is critical, or the finder or the group review marked it unsure. A bulk action never decides
+/// is a major problem (critical or high, #1133), or the finder or the group review marked it
+/// unsure. A bulk action never decides
 /// one (#615), because the gate reads a bare site record as decided in person and the reviewer
 /// has not opened the row.
 pub fn needs_decision_of_its_own(f: &FindingView) -> bool {
     f.severity.eq_ignore_ascii_case("critical")
+        || f.severity.eq_ignore_ascii_case("high")
         || f.needs_review
         || f.confidence.as_deref() == Some("needs-review")
 }
@@ -351,7 +360,7 @@ impl TriageModel {
     /// The write behind [`Self::dispose_with_undo`] and [`Self::dispose_group_with_undo`]. A
     /// `group` action leaves every row the release gate holds for a decision of their own
     /// (#615): the keys in `needs_decision`, which the server lists with export-time severity
-    /// bounds this crate cannot work out, and the rows this crate can see are critical or unsure
+    /// bounds this crate cannot work out, and the rows this crate can see are major or unsure
     /// (see [`group_keeps_out`]). A single focused row (`group` false) is the reviewer looking at
     /// the row, and is decided as asked. Returns `None`, having written nothing, for a blank
     /// reason where one is needed, no rows, or a group of rows that all need their own decision.
@@ -414,7 +423,7 @@ impl TriageModel {
                 let mut message = undo_message(state, prior.len());
                 if left_out > 0 {
                     message.push_str(&format!(
-                        " {left_out} critical or unsure {} left for a decision of their own.",
+                        " {left_out} major or unsure {} left for a decision of their own.",
                         if left_out == 1 {
                             "finding was"
                         } else {

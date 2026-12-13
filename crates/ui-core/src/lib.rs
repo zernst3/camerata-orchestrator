@@ -61,3 +61,6 @@ mod person_words_tests;
 
 #[cfg(test)]
 mod limits_effort_tests;
+
+#[cfg(test)]
+mod major_problem_tests;

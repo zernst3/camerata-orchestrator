@@ -74,7 +74,7 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_critical_and_unsure_decided": true
+          "every_major_and_unsure_decided": false
         }
       },
       "site_total": 1,
@@ -169,6 +169,10 @@
           {
             "term": "Severity",
             "meaning": "How bad a problem is if it is left alone. Critical is the worst, then High, Medium and Low."
+          },
+          {
+            "term": "Major problem",
+            "meaning": "A problem rated critical or high."
           },
           {
             "term": "Fix order",
@@ -617,7 +621,7 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_critical_and_unsure_decided": true
+          "every_major_and_unsure_decided": false
         }
       },
       "findings": [
@@ -834,7 +838,7 @@
             ],
             [
               "C",
-              "158"
+              "160"
             ]
           ],
           [
@@ -1413,6 +1417,20 @@
           [
             [
               "A",
+              "Major problem"
+            ],
+            [
+              "B",
+              "A problem rated critical or high."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
               "Fix order"
             ],
             [
@@ -1847,6 +1865,20 @@
           [
             [
               "A",
+              "Major problem"
+            ],
+            [
+              "B",
+              "A problem rated Critical or High. The reviewer is shown every major problem and decides it, whatever the review budget."
+            ],
+            [
+              "C",
+              "Start here; How this was done in the report"
+            ]
+          ],
+          [
+            [
+              "A",
               "Info"
             ],
             [
@@ -2061,7 +2093,7 @@
             ],
             [
               "B",
-              "How many places a person reads in person in one inspection, set from the amount of code. Every critical place and every place the review marked unsure is shown to the reviewer and decided, on its own or together with the other places of its fix, whatever the budget."
+              "How many places a person reads in person in one inspection, set from the amount of code. Every place with a major problem and every place the review marked unsure is shown to the reviewer and decided, on its own or together with the other places of its fix, whatever the budget."
             ],
             [
               "C",
@@ -5250,7 +5282,7 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_critical_and_unsure_decided": true
+          "every_major_and_unsure_decided": false
         }
       },
       "site_total": 1,
@@ -5345,6 +5377,10 @@
           {
             "term": "Severity",
             "meaning": "How bad a problem is if it is left alone. Critical is the worst, then High, Medium and Low."
+          },
+          {
+            "term": "Major problem",
+            "meaning": "A problem rated critical or high."
           },
           {
             "term": "Fix order",
@@ -5793,7 +5829,7 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_critical_and_unsure_decided": true
+          "every_major_and_unsure_decided": false
         }
       },
       "findings": [
@@ -6010,7 +6046,7 @@
             ],
             [
               "C",
-              "158"
+              "160"
             ]
           ],
           [
@@ -6589,6 +6625,20 @@
           [
             [
               "A",
+              "Major problem"
+            ],
+            [
+              "B",
+              "A problem rated critical or high."
+            ],
+            [
+              "C",
+              "Key terms"
+            ]
+          ],
+          [
+            [
+              "A",
               "Fix order"
             ],
             [
@@ -7023,6 +7073,20 @@
           [
             [
               "A",
+              "Major problem"
+            ],
+            [
+              "B",
+              "A problem rated Critical or High. The reviewer is shown every major problem and decides it, whatever the review budget."
+            ],
+            [
+              "C",
+              "Start here; How this was done in the report"
+            ]
+          ],
+          [
+            [
+              "A",
               "Info"
             ],
             [
@@ -7237,7 +7301,7 @@
             ],
             [
               "B",
-              "How many places a person reads in person in one inspection, set from the amount of code. Every critical place and every place the review marked unsure is shown to the reviewer and decided, on its own or together with the other places of its fix, whatever the budget."
+              "How many places a person reads in person in one inspection, set from the amount of code. Every place with a major problem and every place the review marked unsure is shown to the reviewer and decided, on its own or together with the other places of its fix, whatever the budget."
             ],
             [
               "C",

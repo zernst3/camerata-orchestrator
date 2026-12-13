@@ -55,7 +55,9 @@ fn arm_rule(id: &str, scope: &str, repos: &[&str]) -> crate::arm::ArmRule {
     }
 }
 
-/// Helper: build a minimal ScanReport with one active finding.
+/// Helper: build a minimal ScanReport with one active finding. The row is medium: a major
+/// row (critical or high) is held from export until it is decided (#1133), and these tests
+/// export with no decisions.
 fn make_scan_report(rule_id: &str) -> crate::onboard::ScanReport {
     crate::onboard::ScanReport {
         run_id: None,
@@ -89,7 +91,7 @@ fn make_scan_report(rule_id: &str) -> crate::onboard::ScanReport {
             path: "src/main.rs".to_string(),
             line: 42,
             rule_id: rule_id.to_string(),
-            severity: "high".to_string(),
+            severity: "medium".to_string(),
             snippet: String::new(),
             detail: "test finding".to_string(),
             status: "active".to_string(),

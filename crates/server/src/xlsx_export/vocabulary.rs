@@ -591,8 +591,8 @@ pub fn places_word(n: usize) -> &'static str {
 
 /// What a person read in this inspection and the review budget that bounds it, in one line the
 /// PDF and the workbook's Start here both print (so a blank "Reviewed in person" cell is
-/// explained, not hidden). The sentence about every critical place and every place the engine was
-/// unsure of is printed only when the release gate guarantees it
+/// explained, not hidden). The sentence about every place with a major problem (critical or high)
+/// and every place the engine was unsure of is printed only when the release gate guarantees it
 /// ([`crate::release_gate::needs_decision`]).
 pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
     let n = c.reviewed_in_person;
@@ -611,11 +611,11 @@ pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
             places_word(budget)
         ));
     }
-    if n > 0 && c.every_critical_and_unsure_decided {
+    if n > 0 && c.every_major_and_unsure_decided {
         out.push_str(
-            " Every critical place and every place the review marked unsure was also shown to the \
-             reviewer and decided, on its own or together with the other places of its fix, \
-             whatever the budget.",
+            " Every place with a major problem and every place the review marked unsure was also \
+             shown to the reviewer and decided, on its own or together with the other places of \
+             its fix, whatever the budget.",
         );
     }
     out.push_str(&format!(
@@ -1327,7 +1327,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only.",
         "Fix plan; All problems; Needs a decision",
     )
-    .key(7, "When to do a fix. First means before the others, Next means after those and Later means it can be planned for a later time."),
+    .key(8, "When to do a fix. First means before the others, Next means after those and Later means it can be planned for a later time."),
     e(
         "First",
         "Fix order: do this fix before the others. Every critical and high fix, and the medium fixes that are quick.",
@@ -1355,6 +1355,12 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     )
     .key(6, "How bad a problem is if it is left alone. Critical is the worst, then High, Medium and Low."),
     e(
+        "Major problem",
+        "A problem rated Critical or High. The reviewer is shown every major problem and decides it, whatever the review budget.",
+        "Start here; How this was done in the report",
+    )
+    .key(7, "A problem rated critical or high."),
+    e(
         "Info",
         "A severity for an observation that is not a defect, such as a convention noted. It counts in the Low column of the scorecard.",
         "The Severity column; the scorecard on Start here",
@@ -1374,25 +1380,25 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "How sure the review is that the problem is real: High, Low or Disputed. Low has three causes. One is that the review marked the problem unsure. Another is that no published standard backs it. The third is that it reads as a convention to consider. Only the first means the review was unsure, and only those problems are always read in person. Disputed means the review judged it probably not a real problem. A Low problem waits on Needs a decision.",
         "All problems; Needs a decision",
     )
-    .key(12, "How sure the review is that a problem is real."),
+    .key(13, "How sure the review is that a problem is real."),
     e(
         MODEL_STAGES,
         "The stages of the inspection that called a model, listed as Inspection models by stage on the Start here sheet and in How this was done in the report. The stages are Finder (Finder and the checks across repos on a project of several repos), Rule matching (whether a problem the finder named itself matches a rule in the library), Group review, Duplicate check, Clone check, Fix text, Calibration, Problem detail, Alternative options and Deep compliance and security review. A stage that made no model call is left off. Each stage names the model it ran on, its reasoning effort and whether it ran in batch or live. Reasoning effort is how much the model was asked to think before it answered; it is not the Effort of a fix. Batch means the calls went through the model provider's batch service; live means each call was answered as it was made. A stage that says effort not recorded is from an inspection saved before the effort was recorded.",
         "Start here (Inspection models by stage); How this was done in the report",
     )
-    .key(13, "The stages of the inspection that called a model. Each names the model it ran on and its reasoning effort. The list is in How this was done and on the Start here sheet."),
+    .key(14, "The stages of the inspection that called a model. Each names the model it ran on and its reasoning effort. The list is in How this was done and on the Start here sheet."),
     e(
         "Needs a decision",
         "A reviewer must rule on the problem before you act on it. On the Fix plan, a fix whose places wait for a decision says Needs a decision in the Fix order column and is counted with the fixes to do.",
         "The Needs a decision sheet; the column of that name on All problems; the Fix order column of Fix plan",
     )
-    .key(8, "A person who reviews the report must decide whether this is a real problem before you act on it."),
+    .key(9, "A person who reviews the report must decide whether this is a real problem before you act on it."),
     e(
         "Ruled out",
         "Looked at and not a problem. The reason is on the Ruled out sheet.",
         "The Ruled out sheet",
     )
-    .key(9, "Looked at and found not to be a problem. The reason is written down."),
+    .key(10, "Looked at and found not to be a problem. The reason is written down."),
     e(
         "Convention",
         "A habit your code already follows consistently.",
@@ -1440,7 +1446,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Review budget",
-        "How many places a person reads in person in one inspection, set from the amount of code. Every critical place and every place the review marked unsure is shown to the reviewer and decided, on its own or together with the other places of its fix, whatever the budget.",
+        "How many places a person reads in person in one inspection, set from the amount of code. Every place with a major problem and every place the review marked unsure is shown to the reviewer and decided, on its own or together with the other places of its fix, whatever the budget.",
         "Start here; the PDF's most serious problems",
     ),
     e(
@@ -1488,13 +1494,13 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "A published vulnerability in a package you depend on.",
         "The Dependencies sheet",
     )
-    .key(10, "A dependency is a package your code uses. An advisory is a published warning about a weakness in one."),
+    .key(11, "A dependency is a package your code uses. An advisory is a published warning about a weakness in one."),
     e(
         DEVELOPMENT_ONLY,
         "An advisory in a package used only for development, such as a build or test tool, and not by the running product. Its severity is lowered one level and never below Low. The original severity is still shown. It is lowered only where the lockfile confirms the package runs no install script, which is an npm lockfile of version 2 or 3. A Yarn, Cargo, npm version 1 or pub lockfile cannot confirm it, so those advisories keep their full severity. It is never lowered for a malware advisory or an advisory known to be exploited. When no rating is published for the advisory, there is nothing to lower and it stays as it is.",
         "The Dependencies sheet",
     )
-    .key(11, "An advisory in a package used only to build or test your code. Its severity is lowered one level, never below Low, only when an npm lockfile confirms no install script runs. The original severity is still shown."),
+    .key(12, "An advisory in a package used only to build or test your code. Its severity is lowered one level, never below Low, only when an npm lockfile confirms no install script runs. The original severity is still shown."),
     e(
         "Status",
         "The state the engine holds a problem in: active, carried-baseline (matched to a baseline record Cantus wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools.",

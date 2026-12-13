@@ -125,13 +125,16 @@ pub enum HoldReason {
     SplitOutWithoutDecision,
     /// The problem is shown at critical severity and no reviewer decision is recorded for it.
     CriticalWithoutDecision,
+    /// The problem is shown at high severity and no reviewer decision is recorded for it (#1133:
+    /// a major problem is one rated critical or high).
+    HighWithoutDecision,
     /// The finder was unsure the problem is real and no reviewer decision is recorded for it.
     UnsureWithoutDecision,
 }
 
 impl HoldReason {
     /// Every reason, in the order the release gate runs its checks.
-    pub const ALL: [HoldReason; 8] = [
+    pub const ALL: [HoldReason; 9] = [
         Self::JunkContent,
         Self::EvidenceUnverified,
         Self::RestoredWithoutDecision,
@@ -139,6 +142,7 @@ impl HoldReason {
         Self::MergedWithoutDecision,
         Self::EngineCheckNoWithoutCorrection,
         Self::CriticalWithoutDecision,
+        Self::HighWithoutDecision,
         Self::UnsureWithoutDecision,
     ];
 
@@ -152,8 +156,19 @@ impl HoldReason {
             Self::MergedWithoutDecision => "merged with no decision record",
             Self::SplitOutWithoutDecision => "split out of a ruled-out problem, no decision",
             Self::CriticalWithoutDecision => "critical, no decision",
+            Self::HighWithoutDecision => "high, no decision",
             Self::UnsureWithoutDecision => "the finder was unsure, no decision",
         }
+    }
+
+    /// Whether the gate holds the row only because it needs a decision of its own: a major
+    /// problem (critical or high) or an unsure one with no decision. A decision on its Fix or rule
+    /// group covers it (#611); a bulk action never decides it.
+    pub fn needs_own_decision(self) -> bool {
+        matches!(
+            self,
+            Self::CriticalWithoutDecision | Self::HighWithoutDecision | Self::UnsureWithoutDecision
+        )
     }
 }
 

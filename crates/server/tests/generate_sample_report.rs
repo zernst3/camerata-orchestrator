@@ -253,12 +253,15 @@ async fn regenerate_sample_report() {
             confirmed_by_client: false,
         },
     );
-    // The release gate refuses a critical problem with no decision of its own, so the sample's
-    // two critical problems carry the auditor's own confirmation (not a client's).
+    // The release gate refuses a major problem (critical or high, #1133) with no decision of its
+    // own, so the sample's two critical problems and its open high problems carry the auditor's
+    // own confirmation (not a client's). The other high, the getSession row, carries the
+    // auditor's proposed Ignored below, which is a decision.
     let edge_jwt = fn_by_rule(&all_findings, "SUPABASE-AUTH-EDGE-JWT-1");
-    for critical in [&rls_enabled, &key_service_role, &edge_jwt] {
+    let storage = fn_by_rule(&all_findings, "SUPABASE-STORAGE-PUBLIC-BUCKET-1");
+    for major in [&rls_enabled, &key_service_role, &edge_jwt, &storage] {
         dispositions.insert(
-            report_export::finding_key(critical),
+            report_export::finding_key(major),
             DispositionWire {
                 state: "Confirmed".to_string(),
                 reason: "read in person against the repository and confirmed".to_string(),

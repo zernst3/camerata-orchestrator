@@ -298,9 +298,11 @@ fn ledger_states_budget_escalated_and_over_budget() {
         (1, 3, 2)
     );
     let sentence = block.sentence();
+    // A high goes past the budget for the same reasons as a critical (#1133), so the ledger names
+    // the reason at high or critical.
     assert_eq!(
         sentence,
-        "Escalated 3 of a budget of 1 (2 over, all unauthenticated reach at critical)"
+        "Escalated 3 of a budget of 1 (2 over, all unauthenticated reach at high or critical)"
     );
     let value =
         serde_json::to_value(build_report_json(&reviewed, None, &client_options())).unwrap();

@@ -3815,6 +3815,47 @@ beside each saved sentence, and `release_gate/reviewed_wording_package_tests.rs`
 words in every member of a released draft and reviewed package (JSON by values, so key names such
 as `files_scanned` are not client text).
 
+#### Every major problem is shown and decided (#1133)
+
+A "major problem" is one rated critical or high. The report promises that a person was shown every
+major problem and every unsure one and decided it, so the review, the gate and the report all read
+the same two tiers:
+
+- **The review budget** (`ReviewReason::may_exceed_budget` in `api-types/src/review.rs`, used by
+  `review_tree.rs` and `scan_ledger.rs`). A high row goes past the budget for every reason a critical
+  row does (the allowed set, `unauthenticated_reach` included). Unverified evidence still goes past at
+  any severity, and a doubt reason (`needs_more_code`, for one) never does, at critical or at high.
+  The ledger's escalation sentence says "at high or critical" for every reason but unverified
+  evidence.
+- **The release gate** (`release_gate/needs_decision.rs`). Check 12 refuses a row shown at critical
+  or at high (`Why::of_severity` over the row's stored severity, or the tier the exports show it at,
+  `xlsx_export::shown_major_site_ids_of`) and a row the finder was unsure of, with no reviewer
+  decision. The #611 exception is unchanged: a decision on a Fix or a rule group covers the rows it
+  lists, a rule, area or place decision does not, and a severity edit on the row counts as its
+  decision whichever way it moved. The check's label is "reviewer decision on major and unsure
+  findings"; its id (`CriticalOrUnsureWithoutDecision`) and function name are unchanged.
+- **The flag** (`ReportCounts::every_major_and_unsure_decided`, renamed through the code from
+  `every_critical_and_unsure_decided`). It is computed at export and nothing stores it, but a
+  released package's counts file carries it, so the field keeps `#[serde(alias =
+  "every_critical_and_unsure_decided")]` and an older package still reads.
+- **The app** (`HoldReason::HighWithoutDecision`, "high, no decision"). The held list, the export
+  panel's count and the tree's left-out rows count highs with criticals and unsure rows
+  (`HoldReason::needs_own_decision`). A row another check already holds, a merge with no decision
+  record included, is listed once, under that check's reason.
+- **The report.** The PDF methodology says "Every major problem (each one rated critical or high)
+  and every problem the review marked unsure was shown to me and decided, on its own or together
+  with the other problems of its fix." The workbook's review sentence and the Review budget glossary
+  entry say "Every place with a major problem and every place the review marked unsure". The
+  Glossary has a key term "Major problem: a problem rated critical or high." The fix order, the one
+  line per task sheet and the severity labels still name the tiers.
+
+Tests: `release_gate/major_decision_tests.rs` (an undecided high refused and named, decided by a
+decision, a severity edit or a Fix or rule group decision, the export panel, the shown tier and the
+flag), `report_export/major_wording_tests.rs` (the exact sentences and the key term),
+`ui-core/src/major_problem_tests.rs` (the app's words and the bulk action) and the rank tests in
+`review_tree/rank_tests.rs`. The review-demo seed holds its undecided highs in the base variant and
+decides them in the clean one.
+
 ### The report seal
 
 `ScanReport::seal()` returns a `SealedReport` - a `Deref`-only newtype over
@@ -5386,7 +5427,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 9 | reviewer decision on restored findings | a finding the engine threw out and the reviewer put back is decided before it ships (A12 item 2) |
 | 10 | reviewer decision on split-out problems | a problem split out of one the reviewer ruled out has a decision of its own |
 | 11 | reviewer correction on flagged findings | a site the Engine Check said No to carries a correction, a decision or a later edit. An Engine Check file that cannot be read refuses too. (The README's label does not say Engine Check: it never appears in a client output.) |
-| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the critical and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A critical or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin, hold no rule or come from a corpus that did not load in full when the inspection started (#628, the refusal names the file) are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
+| 12 | reviewer decision on major and unsure findings | every finding shown at critical or high severity (a major problem, #1133), and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical or high at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the major and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A major or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin, hold no rule or come from a corpus that did not load in full when the inspection started (#628, the refusal names the file) are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
 | 13 | confidentiality marking | every workbook sheet's footer carries the confidentiality line naming the client, and it is the PDF's line |
 | 14 | manifest | every manifest hash equals the archive member's hash and every member is listed. A client package whose manifest records an incomplete run is refused. |
 | 15 | provenance | an internal package's README provenance lines equal the manifest's. A client package's README carries none of them. |
@@ -5401,7 +5442,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 warn tier (`GateReport::is_clean`). An internal package released with `release_internal`
 (`allow_incomplete` in `gate_report`) skips the checks that wait on a reviewer or on client facing
 text: reviewer decision on unverified evidence (7), on restored findings (9), on split-out problems
-(10), on flagged findings (11), on critical and unsure findings (12), on split rules (17), the junk
+(10), on flagged findings (11), on major and unsure findings (12), on split rules (17), the junk
 content part of finding content (6), client text style (19), and the incomplete run refusal inside the
 manifest check (14). It still applies secrets, dataset set, dataset parity, row parity, counts, the
 tool claim part of finding content, decision records behind merged rows (8), confidentiality marking,
@@ -6968,9 +7009,9 @@ candidates and makes no model call.
 **Reasons that may exceed the budget** (`over_budget_reasons`, the "May exceed the budget"
 checkboxes): the default set is `unauthenticated_reach`, `secret_exposure`, `data_loss`,
 `cross_tenant`, `authorization_bypass`, `injection` and `evidence_unverified`. A candidate goes over
-only if its reason is in the set and its severity is critical, or high for the reasons of
-`is_severe_at_high` (all of them except unauthenticated reach). `evidence_unverified` always goes
-over, at any severity, whatever the stored set says.
+only if its reason is in the set and it is a major problem: its severity is critical or high, for
+every reason in the set (#1133; before it, unauthenticated reach went over only at critical).
+`evidence_unverified` always goes over, at any severity, whatever the stored set says.
 
 **A serious held row always rises** (`EscalationCandidate::rises_when_held`). A candidate whose row
 is held for a decision, at high or critical ordering severity, with one of the six security reasons
