@@ -692,8 +692,15 @@ pub(crate) async fn git_push(
         Err(e) => return e.into_response(),
     };
     let keys = crate::key_values::FoundKeyValues::of(&state);
-    match crate::workspace::push_branch(&state.projects, &keys, &dir, &req.repo, &req.branch, &token)
-        .await
+    match crate::workspace::push_branch(
+        &state.projects,
+        &keys,
+        &dir,
+        &req.repo,
+        &req.branch,
+        &token,
+    )
+    .await
     {
         Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
         // A repository a client engagement lists is refused whichever project the URL names.

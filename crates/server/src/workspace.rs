@@ -2374,7 +2374,12 @@ pub(crate) async fn refuse_unchecked_push(
     }
     let tip = match git(
         Some(dir),
-        &["rev-parse", "--verify", "--quiet", &format!("{branch}^{{commit}}")],
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{branch}^{{commit}}"),
+        ],
     )
     .await
     {
@@ -2415,7 +2420,11 @@ pub(crate) async fn refuse_unchecked_push(
     };
     // Name the piece that holds it, unless the refusal is about a list that cannot be read (or a
     // run in progress): that refuses every piece alike, so the whole refusal says it best.
-    if whole.problems.iter().any(|(at, _)| !at.starts_with("line ")) {
+    if whole
+        .problems
+        .iter()
+        .any(|(at, _)| !at.starts_with("line "))
+    {
         return Err(whole.into());
     }
     for piece in push_pieces(&log) {
@@ -2423,7 +2432,10 @@ pub(crate) async fn refuse_unchecked_push(
             None => format!("The message of commit {}", piece.sha),
             // A file name that holds a value is not printed.
             Some(path) if keys.refuse_send("The file name", path).is_err() => {
-                format!("A file whose name holds a found key value, in commit {}", piece.sha)
+                format!(
+                    "A file whose name holds a found key value, in commit {}",
+                    piece.sha
+                )
             }
             Some(path) => format!("The change to {path} in commit {}", piece.sha),
         };
@@ -4487,8 +4499,8 @@ mod tests {
                 "main",
                 "tok",
             )
-                .await
-                .unwrap_err(),
+            .await
+            .unwrap_err(),
             pull_branch(dir.path(), repo, "main", "tok")
                 .await
                 .map(|_| ())

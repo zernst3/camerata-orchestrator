@@ -689,8 +689,7 @@ fn no_function_pushes_without_being_listed() {
 
 #[test]
 fn every_other_crate_file_that_runs_git_push_is_known() {
-    // A push anywhere else in the server would skip the check; the only other places are the
-    // test fixtures and the client source readers, which push to a local bare repository.
+    // A push anywhere else in the server would skip the check; test files are left out.
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = Vec::new();
     fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>) {
@@ -698,9 +697,15 @@ fn every_other_crate_file_that_runs_git_push_is_known() {
             let path = entry.path();
             if path.is_dir() {
                 walk(&path, root, out);
-            } else if path.extension().is_some_and(|e| e == "rs") {
+            } else if path.extension().is_some_and(|e| e == "rs")
+                // Test modules loaded from their own files push to local bare repositories.
+                && !path.to_string_lossy().contains("test")
+            {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
-                let live = text.split("#[cfg(test)]").next().unwrap_or_default();
+                let live = text
+                    .split("#[cfg(test)]\nmod tests")
+                    .next()
+                    .unwrap_or_default();
                 if live.contains("[\"push\"") || live.contains("\"push\",") {
                     out.push(
                         path.strip_prefix(root)
