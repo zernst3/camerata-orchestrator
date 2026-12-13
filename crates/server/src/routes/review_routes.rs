@@ -7,6 +7,8 @@
 //!   `show_below` is a view flag and writes nothing (U5).
 //! - `GET /api/projects/:id/review/engine-check` and `POST .../review/engine-check/:key`.
 //! - `GET /api/projects/:id/review/export-gate`: what the release gate refuses.
+//! - `GET /api/projects/:id/review/framework-references`: the framework references of the
+//!   inspection's rule snapshot, by rule and by row (#762).
 //! - `GET /api/projects/:id/review/settings`.
 //! - `POST /api/projects/:id/escalation-budget/preview`: the line for a proposed rate and floor;
 //!   writes nothing. `POST /api/projects/:id/escalation-budget`: the same, and saves the setting.
@@ -54,6 +56,10 @@ pub(crate) fn review_routes() -> Router<AppState> {
             post(post_engine_check_verdict),
         )
         .route("/api/projects/:id/review/export-gate", get(get_export_gate))
+        .route(
+            "/api/projects/:id/review/framework-references",
+            get(get_framework_references),
+        )
         .route("/api/projects/:id/review/settings", get(get_settings))
         .route(
             "/api/projects/:id/escalation-budget/preview",
@@ -546,6 +552,41 @@ pub(crate) async fn get_export_gate(
             let mut gate = c.export_gate();
             gate.corpus_problem = problem;
             Json(gate).into_response()
+        },
+    )
+}
+
+/// `GET /api/projects/:id/review/framework-references` (#762): the framework references the rule
+/// snapshot of the served inspection holds, by rule and by row, with the fixed disclaimer. Never
+/// the current library. Rules that cannot be used are read as the export gate reads them, and the
+/// problem rides on the answer (its maps empty), so a screen says the references could not be
+/// read instead of showing every finding as unmapped.
+pub(crate) async fn get_framework_references(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<RunQuery>,
+) -> Response {
+    let shown_run = match served(&state, &id, q.inspection.as_deref()) {
+        Ok(Some(shown)) => shown.entry.report.run_id,
+        // An unknown id is refused below, before anything is composed.
+        _ => None,
+    };
+    let (corpus, problem) = load_review_corpus_checked(&state, &id, shown_run.as_deref()).await;
+    with_composer_using(
+        &state,
+        &id,
+        q.run_id.as_deref(),
+        q.inspection.as_deref(),
+        corpus.as_ref(),
+        |c, _| {
+            let mut view = c.framework_references();
+            if problem.is_some() {
+                // Nothing read from rules that cannot be used is shown as a mapping.
+                view.rules.clear();
+                view.sites.clear();
+                view.problem = problem;
+            }
+            Json(view).into_response()
         },
     )
 }

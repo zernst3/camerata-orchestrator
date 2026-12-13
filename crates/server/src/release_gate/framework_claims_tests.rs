@@ -1,0 +1,605 @@
+//! #487: the gate's `framework_claim_words` check. A word of the framework wording contract
+//! planted in any client file refuses the package, naming the file, the place and the word; the
+//! client's own names and quoted code do not.
+
+use std::collections::BTreeMap;
+
+use serde_json::{json, Value};
+
+use super::framework_claims::{
+    csv_problems, owned_names, owned_names_of, pdf_problems_of, text_problems, xlsx_problems,
+    ClaimContext, OWNED_KEYS,
+};
+use super::tests::{package, plant, rewrite_xlsx_part, rezip, Surface};
+use super::text_style::PdfText;
+use super::*;
+
+fn claim_problems(report: &GateReport) -> Vec<&Problem> {
+    report
+        .checks
+        .iter()
+        .filter(|o| o.check == CheckId::FrameworkClaimWords)
+        .flat_map(|o| o.problems.iter())
+        .collect()
+}
+
+fn failure_of(package: ProductPackage) -> GateFailure {
+    match release(package) {
+        Err(ReleaseError::Blocked(failure)) => failure,
+        Err(other) => panic!("expected the gate to block, got {other}"),
+        Ok(_) => panic!("expected the gate to block, but the package was released"),
+    }
+}
+
+fn clean_entries() -> BTreeMap<String, Vec<u8>> {
+    let released = release(package()).expect("clean");
+    read_zip_entries(&released.bytes).expect("zip")
+}
+
+const WORKBOOK: &str = "acme-inspection-findings.xlsx";
+
+#[test]
+fn a_clean_package_clears_the_framework_wording_check_and_lists_it() {
+    let released = release(package()).expect("a clean package must clear the gate");
+    assert!(released.report.is_clean());
+    assert!(
+        released
+            .report
+            .check_names()
+            .contains(&"framework claim words"),
+        "{:?}",
+        released.report.check_names()
+    );
+    let names: Vec<_> = released.report.checks.iter().map(|o| o.check).collect();
+    let style = names.iter().position(|c| *c == CheckId::ClientTextStyle);
+    let claims = names
+        .iter()
+        .position(|c| *c == CheckId::FrameworkClaimWords);
+    assert_eq!(
+        claims,
+        style.map(|s| s + 1),
+        "it runs in the text style family, straight after the text style check"
+    );
+    assert_eq!(
+        serde_json::to_value(CheckId::FrameworkClaimWords).expect("serializes"),
+        json!("framework_claim_words")
+    );
+}
+
+#[test]
+fn certified_planted_on_each_surface_is_refused_naming_the_file_and_the_word() {
+    for (surface, file, location) in [
+        (
+            Surface::DataJson,
+            "PDF data (data.json)",
+            "$.a_field_added_tomorrow.note",
+        ),
+        (
+            Surface::FindingsJson,
+            "json/inspection.json",
+            "$.a_field_added_tomorrow",
+        ),
+        (Surface::Readme, "README.txt", "line "),
+        (Surface::XlsxSharedString, WORKBOOK, "shared string #"),
+    ] {
+        let mut pkg = package();
+        plant(&mut pkg, surface, "The vendor is certified for this.");
+        let failure = failure_of(pkg);
+        let problems = claim_problems(&failure.report);
+        let hit = problems
+            .iter()
+            .find(|p| p.file == file && p.location.starts_with(location))
+            .unwrap_or_else(|| {
+                panic!("{surface:?}: no problem at {file} {location}: {problems:?}")
+            });
+        assert!(
+            hit.message.contains("\"certified\""),
+            "the message names the word: {}",
+            hit.message
+        );
+        assert_eq!(
+            hit.evidence.as_deref().map(|e| e.contains("certified")),
+            Some(true),
+            "{hit:?}"
+        );
+    }
+}
+
+#[test]
+fn certified_in_a_workbook_cell_is_refused_with_the_sheet_and_cell() {
+    let mut entries = clean_entries();
+    let edited = rewrite_xlsx_part(&entries[WORKBOOK], "xl/sharedStrings.xml", |xml| {
+        // The first shared string is one a cell points at: replace its text.
+        let open = xml.find("<si>").expect("a shared string");
+        let close = open + xml[open..].find("</si>").expect("closed");
+        format!(
+            "{}<si><t>Certified by the reviewer</t>{}",
+            &xml[..open],
+            &xml[close..]
+        )
+    });
+    entries.insert(WORKBOOK.to_string(), edited);
+    let report = audit_zip(&rezip(&entries), None);
+    let problems = claim_problems(&report);
+    assert!(
+        problems.iter().any(|p| p.file == WORKBOOK
+            && p.location.starts_with("sheet ")
+            && p.location.contains(" cell ")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn certified_in_the_pdf_text_is_refused_naming_the_pdf() {
+    let bytes = rezip(&clean_entries());
+    let clean = audit_zip(&bytes, Some("A clean page. The Fix was approved."));
+    assert!(
+        claim_problems(&clean).is_empty(),
+        "{:?}",
+        claim_problems(&clean)
+    );
+    let report = audit_zip(&bytes, Some("Page one\nThis product is certified.\n"));
+    let problems = claim_problems(&report);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.file.ends_with(".pdf") && p.message.contains("\"certified\"")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_csv_cell_and_a_json_field_of_a_dataset_are_refused() {
+    for (member, edit) in [("csv/tickets.csv", "csv"), ("json/coverage.json", "json")] {
+        let mut entries = clean_entries();
+        match edit {
+            "csv" => entries
+                .get_mut(member)
+                .expect("tickets")
+                .extend_from_slice(b"\"The setup is compliant\"\n"),
+            _ => {
+                entries.insert(
+                    member.to_string(),
+                    serde_json::to_vec(&json!([{ "title": "The setup is compliant" }]))
+                        .expect("json"),
+                );
+            }
+        }
+        let report = audit_zip(&rezip(&entries), None);
+        assert!(
+            claim_problems(&report).iter().any(|p| p.file == member),
+            "{member}: {:?}",
+            claim_problems(&report)
+        );
+    }
+}
+
+#[test]
+fn a_phrase_word_in_a_sentence_naming_a_framework_is_refused_and_elsewhere_allowed() {
+    let mut pkg = package();
+    plant(
+        &mut pkg,
+        Surface::FindingsJson,
+        "The chat feature meets Article 50 of the EU AI Act.",
+    );
+    let failure = failure_of(pkg);
+    let problems = claim_problems(&failure.report);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.message.contains("\"meets\"") && p.message.contains("names EU AI Act")),
+        "{problems:?}"
+    );
+
+    let mut pkg = package();
+    plant(
+        &mut pkg,
+        Surface::FindingsJson,
+        "The Fix was approved. It relates to EU AI Act, Article 50.",
+    );
+    let report = match release(pkg) {
+        Ok(released) => released.report,
+        Err(ReleaseError::Blocked(failure)) => failure.report,
+        Err(other) => panic!("{other}"),
+    };
+    assert!(
+        claim_problems(&report).is_empty(),
+        "{:?}",
+        claim_problems(&report)
+    );
+}
+
+#[test]
+fn the_clients_own_names_and_quoted_code_are_not_claims() {
+    let mut entries = clean_entries();
+    let mut doc: Value = serde_json::from_slice(&entries["json/inspection.json"]).expect("json");
+    doc["provenance"]["client_name"] = json!("Compliance Partners Ltd");
+    doc["findings"] = json!([{
+        "rule_id": "SEC-X-1",
+        "headline": "Secrets are logged.",
+        "repo": "acme/certified-api",
+        "path": "src/compliance/handler.ts",
+        "snippet": "if (user.certified) { log(user) }",
+    }]);
+    entries.insert(
+        "json/inspection.json".to_string(),
+        serde_json::to_vec_pretty(&doc).expect("json"),
+    );
+    entries.get_mut("README.txt").expect("readme").extend_from_slice(
+        b"\nPrepared for Compliance Partners Ltd. See src/compliance/handler.ts in acme/certified-api.\n",
+    );
+    entries
+        .get_mut("csv/tickets.csv")
+        .expect("tickets")
+        .extend_from_slice(b"\"src/compliance/handler.ts:12\"\n");
+    let report = audit_zip(
+        &rezip(&entries),
+        Some("Page 3\nThe handler at src/compliance/\nhandler.ts logs secrets.\n"),
+    );
+    assert!(
+        claim_problems(&report).is_empty(),
+        "{:?}",
+        claim_problems(&report)
+    );
+
+    // The same word in our own prose is still refused, even beside an owned name.
+    entries
+        .get_mut("README.txt")
+        .expect("readme")
+        .extend_from_slice(b"\nThe compliance of src/compliance/handler.ts is shown.\n");
+    let report = audit_zip(&rezip(&entries), None);
+    let problems = claim_problems(&report);
+    assert_eq!(
+        problems.iter().filter(|p| p.file == "README.txt").count(),
+        1,
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn the_owned_keys_are_read_at_any_depth_and_nothing_else_is() {
+    let doc = json!({
+        "provenance": { "client_name": "Compliance Partners", "repos": ["acme/a", "acme/b"] },
+        "findings": [{ "path": "src/x.ts", "headline": "certified", "place_subject": "certify-lib" }],
+        "tasks": [{ "steps": [{ "file": "lib/y.rs" }] }],
+    });
+    let mut names = super::framework_claims::owned_names(&doc);
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "Compliance Partners",
+            "acme/a",
+            "acme/b",
+            "certify-lib",
+            "lib/y.rs",
+            "src/x.ts"
+        ]
+    );
+    assert!(OWNED_KEYS.contains(&"client_name") && !OWNED_KEYS.contains(&"headline"));
+}
+
+#[test]
+fn an_allowlisted_published_name_in_a_client_file_passes() {
+    let mut entries = clean_entries();
+    entries
+        .get_mut("README.txt")
+        .expect("readme")
+        .extend_from_slice(b"\nSource: Rust API Guidelines, Casing conforms to RFC 430.\n");
+    let report = audit_zip(&rezip(&entries), None);
+    assert!(
+        claim_problems(&report).is_empty(),
+        "{:?}",
+        claim_problems(&report)
+    );
+}
+
+#[test]
+fn the_pdf_only_route_refuses_a_contract_word_in_its_data() {
+    let data = serde_json::to_string(&json!({ "headline": "Fully compliant." })).expect("json");
+    let failure = check_pdf_data("acme", &data).expect_err("a contract word blocks the route");
+    assert!(!claim_problems(&failure.report).is_empty());
+    assert!(check_pdf_data("acme", "{\"headline\": \"clean\"}").is_ok());
+}
+
+#[test]
+fn a_member_with_many_hits_reports_the_first_few_and_the_count() {
+    let mut entries = clean_entries();
+    let many = (0..12)
+        .map(|i| format!("entry {i} is certified"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    entries.insert("README.txt".to_string(), many.into_bytes());
+    let report = audit_zip(&rezip(&entries), None);
+    let problems: Vec<_> = claim_problems(&report)
+        .into_iter()
+        .filter(|p| p.file == "README.txt")
+        .collect();
+    assert_eq!(problems.len(), 6, "five places and the count: {problems:?}");
+    assert!(problems.iter().any(|p| p.location == "line 1"));
+    assert!(problems
+        .iter()
+        .any(|p| p.message.contains("7 more") && p.message.contains("12 in all")));
+}
+
+#[test]
+fn an_unreadable_registry_refuses_rather_than_passes() {
+    let ctx = ClaimContext::with_registry(Err("broken".to_string()), &[]);
+    let problems = super::framework_claims::archive_problems_with(
+        &clean_entries(),
+        None,
+        &BTreeMap::new(),
+        &ctx,
+    );
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].message.contains("could not be checked"),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn the_shipped_fixed_texts_hold_no_contract_word() {
+    // The texts every client package carries whatever its rows: the PDF footer, the report
+    // disclaimer, the model stage glossary entry.
+    let template = include_str!("../../templates/audit_report.typ");
+    let registry = camerata_rules::FrameworkRegistry::bundled().expect("registry");
+    for line in template
+        .lines()
+        .filter(|l| l.contains("inspection report ("))
+    {
+        assert_eq!(
+            camerata_rules::framework_claim_hits(line, &registry),
+            Vec::new(),
+            "{line}"
+        );
+    }
+    for text in [
+        crate::report_export::AUDIT_REPORT_DISCLAIMER,
+        crate::report_export::AUDIT_REPORT_DISCLAIMER_MULTI,
+    ] {
+        assert_eq!(
+            camerata_rules::framework_claim_hits(text, &registry),
+            Vec::new(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn an_identifier_field_is_not_wording_but_the_same_word_in_a_label_is() {
+    let mut entries = clean_entries();
+    let mut doc: Value = serde_json::from_slice(&entries["json/inspection.json"]).expect("json");
+    doc["tree"]["nodes"] = json!([{
+        "id": "cat:arch-conformance",
+        "parent": "cat:arch-conformance",
+        "rule_id": "ORCH-CONFORMANCE-1",
+        "label": "Architecture",
+    }]);
+    entries.insert(
+        "json/inspection.json".to_string(),
+        serde_json::to_vec_pretty(&doc).expect("json"),
+    );
+    entries
+        .get_mut("csv/tickets.csv")
+        .expect("tickets")
+        .extend_from_slice(b"\"Architecture\"\n");
+    let report = audit_zip(&rezip(&entries), None);
+    assert!(
+        claim_problems(&report).is_empty(),
+        "{:?}",
+        claim_problems(&report)
+    );
+
+    doc["tree"]["nodes"][0]["label"] = json!("Arch conformance");
+    entries.insert(
+        "json/inspection.json".to_string(),
+        serde_json::to_vec_pretty(&doc).expect("json"),
+    );
+    let report = audit_zip(&rezip(&entries), None);
+    let problems = claim_problems(&report);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].location, "$.tree.nodes[0].label");
+    for (name, is_id) in [
+        ("id", true),
+        ("parent", true),
+        ("rule_id", true),
+        ("Group id", true),
+        ("Parent group id", true),
+        ("Fix ids", true),
+        ("label", false),
+        ("headline", false),
+        ("idea", false),
+        ("valid", false),
+    ] {
+        assert_eq!(
+            super::framework_claims::is_identifier_field(name),
+            is_id,
+            "{name}"
+        );
+    }
+}
+
+/// A client name that ends with a contract word excuses that word up to its last letter.
+#[test]
+fn a_client_name_that_ends_with_a_contract_word_is_not_a_claim() {
+    let ctx = ClaimContext::new(&["Acme Certified".to_string()]);
+    assert!(
+        text_problems("README.txt", "Prepared for Acme Certified.", &ctx).is_empty(),
+        "the client's own name"
+    );
+    assert_eq!(
+        text_problems("README.txt", "Prepared for Acme. It is certified.", &ctx).len(),
+        1,
+        "the word in our own sentence is still refused"
+    );
+}
+
+/// Only a client name that holds a contract word excuses anything. "Certi fied Labs" holds none,
+/// though with its spaces removed it reads as our own "Certified Labs".
+#[test]
+fn a_client_name_without_a_contract_word_excuses_nothing() {
+    let ctx = ClaimContext::new(&["Certi fied Labs".to_string()]);
+    let problems = text_problems("README.txt", "This is Certified Labs work.", &ctx);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+}
+
+/// A name held as an object under an owned key (a repo listed with its fields) is read too, and
+/// only the strings under owned keys are names.
+#[test]
+fn an_owned_name_held_in_an_object_is_read() {
+    let doc = json!({
+        "provenance": { "client_name": "Example Client Ltd" },
+        "repos": [{ "name": "acme/certified-api", "branch": "main" }],
+        "summary": { "headline": "Certified Co" },
+    });
+    assert_eq!(
+        owned_names(&doc),
+        ["Example Client Ltd", "acme/certified-api", "main"]
+    );
+}
+
+/// The names of several documents, together, sorted and once each; a document that is not JSON
+/// gives none.
+#[test]
+fn the_names_of_several_documents_are_read_together() {
+    let names = owned_names_of(&[
+        br#"{"provenance":{"client_name":"Example Client Ltd"},"repo":"acme/certified-api"}"#,
+        b"not json",
+        br#"{"findings":[{"repo":"acme/certified-api","path":"src/a.ts"}]}"#,
+    ]);
+    assert_eq!(
+        names,
+        ["Example Client Ltd", "acme/certified-api", "src/a.ts"]
+    );
+}
+
+fn locations(problems: &[Problem]) -> Vec<String> {
+    problems.iter().map(|p| p.location.clone()).collect()
+}
+
+/// A plain text hit names its line, counted from one.
+#[test]
+fn a_hit_in_plain_text_names_its_line() {
+    let problems = text_problems(
+        "README.txt",
+        "One.\nTwo.\nIt is certified.\n",
+        &ClaimContext::new(&[]),
+    );
+    assert_eq!(locations(&problems), ["line 3"]);
+}
+
+/// Up to five hits of one word are each named; only a sixth adds the line counting the rest.
+#[test]
+fn the_rest_line_comes_only_past_the_cap() {
+    let ctx = ClaimContext::new(&[]);
+    let five = "It is certified.\n".repeat(5);
+    let problems = text_problems("README.txt", &five, &ctx);
+    assert_eq!(problems.len(), 5, "{problems:?}");
+    assert!(problems
+        .iter()
+        .all(|p| p.location != "(the rest of the file)"));
+
+    let six = "It is certified.\n".repeat(6);
+    let problems = text_problems("README.txt", &six, &ctx);
+    assert_eq!(problems.len(), 6, "{problems:?}");
+    assert_eq!(problems[5].location, "(the rest of the file)");
+    assert!(problems[5].message.contains("1 more forms"), "{problems:?}");
+}
+
+/// In a CSV, an id column, a quoted code column and the code inside a cell that holds JSON are
+/// the client's own text; a word in our own column is refused.
+#[test]
+fn a_csv_skips_ids_quoted_code_and_code_inside_a_json_cell() {
+    let ctx = ClaimContext::new(&[]);
+    let csv = "site_id,snippet,headline,detail\n\
+               acme-certified-1,if (user.certified) {},Secrets are logged.,\"{\"\"snippet\"\":\"\"user.certified\"\",\"\"note\"\":\"\"kept\"\"}\"\n\
+               acme-certified-2,user.certified = true,Keys are kept.,\"[{\"\"snippet\"\":\"\"certified\"\"}]\"\n";
+    assert_eq!(
+        locations(&csv_problems("csv/tickets.csv", csv.as_bytes(), &ctx)),
+        Vec::<String>::new()
+    );
+
+    let ours = csv.replace("Keys are kept.", "It is certified.");
+    assert_eq!(
+        locations(&csv_problems("csv/tickets.csv", ours.as_bytes(), &ctx)),
+        ["row 2, column \"headline\""]
+    );
+}
+
+/// A workbook sheet with a quoted code column and an id column under a header in the top rows.
+/// The cells under those headers are the client's own; the header text itself is read, and only
+/// the top three rows hold headers (a cell reading "ids" lower down hides nothing).
+fn a_workbook_with_quoted_code() -> Vec<u8> {
+    let mut book = rust_xlsxwriter::Workbook::new();
+    let sheet = book.add_worksheet();
+    sheet.set_name("Problems").expect("a sheet name");
+    let rows: &[&[&str]] = &[
+        &["Headline", "Code seen", "Rule id", "Certified id"],
+        &[
+            "Secrets are logged.",
+            "if (user.certified) {}",
+            "ACME-CERTIFIED-1",
+            "",
+        ],
+        &[
+            "Keys are kept.",
+            "user.certified = true",
+            "ACME-CERTIFIED-2",
+            "",
+        ],
+        &["ids", "", "", ""],
+        &["", "", "", ""],
+        &["It is certified.", "", "", ""],
+    ];
+    for (r, row) in rows.iter().enumerate() {
+        for (c, text) in row.iter().enumerate() {
+            if !text.is_empty() {
+                sheet
+                    .write_string(r as u32, c as u16, *text)
+                    .expect("a cell");
+            }
+        }
+    }
+    book.save_to_buffer().expect("a workbook")
+}
+
+#[test]
+fn a_workbook_skips_the_cells_under_a_quoted_code_or_id_header_and_nothing_else() {
+    let problems = xlsx_problems(
+        "acme.xlsx",
+        &a_workbook_with_quoted_code(),
+        &ClaimContext::new(&[]),
+    );
+    let mut at = locations(&problems);
+    at.sort();
+    assert_eq!(
+        at,
+        [
+            "sheet \"Problems\" cell A6".to_string(),
+            "sheet \"Problems\" cell D1".to_string(),
+        ],
+        "{problems:?}"
+    );
+}
+
+/// The compiled PDF's text is read page by page; text that cannot be read refuses, and a stand-in
+/// is not judged.
+#[test]
+fn the_pdf_is_read_page_by_page() {
+    let ctx = ClaimContext::new(&[]);
+    let pages = PdfText::Pages(vec![
+        "A clean page.".to_string(),
+        "It is certified.".to_string(),
+    ]);
+    assert_eq!(
+        locations(&pdf_problems_of("acme.pdf", &pages, &ctx)),
+        ["page 2"]
+    );
+    let unreadable = PdfText::Unreadable("no text layer".to_string());
+    assert_eq!(
+        locations(&pdf_problems_of("acme.pdf", &unreadable, &ctx)),
+        ["PDF text"]
+    );
+    assert!(pdf_problems_of("acme.pdf", &PdfText::NotJudged, &ctx).is_empty());
+}

@@ -33,9 +33,16 @@ use thiserror::Error;
 use crate::{days_from_civil, parse_ymd, CorpusFreshness, RuleSet};
 
 mod due;
+mod wording;
 pub use due::{
     format_framework_due, framework_due_report, FrameworkDue, FrameworkDueReport,
     FrameworkDueSubject, FrameworkNotAged,
+};
+pub use wording::{
+    framework_claim_hits, framework_claim_hits_about, rules_with_framework_claim_words,
+    AllowedName, ClaimHit, ClaimKind, ClaimWord, FRAMEWORK_CLAIM_ALLOWLIST,
+    FRAMEWORK_CLAIM_PHRASES, FRAMEWORK_CLAIM_WORDS, FRAMEWORK_LIMITS_NOTE,
+    FRAMEWORK_REFERENCES_DISCLAIMER,
 };
 
 /// One framework mapping on a rule: a `[[frameworks]]` block.
@@ -105,6 +112,10 @@ pub(crate) const FRAMEWORK_FIELDS: &[&str] = &[
 pub fn frameworks_registry_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("FRAMEWORKS.toml")
 }
+
+/// The registry as it ships, compiled in, so a check that runs on the operator's machine (the
+/// release gate's wording check) reads the same registry the build gates read.
+const BUNDLED_REGISTRY: &str = include_str!("../FRAMEWORKS.toml");
 
 // ────────────────────────────────────────────────────────────────────────────
 // Reference forms
@@ -203,39 +214,67 @@ impl ReferenceForm {
 
     /// Whether `reference` is exactly this form.
     pub fn matches(&self, reference: &str) -> bool {
-        let mut rest = reference;
+        self.prefix_len(reference, false) == Some(reference.len())
+    }
+
+    /// Whether this form occurs in running `text` as a whole reference, letter case ignored: it
+    /// starts where no letter or digit is right before it and ends where none is right after it
+    /// ("Article 50" in "It meets article 50(1).", not in "Article 500"). For the wording contract
+    /// (#487), which asks whether a sentence names a framework by a reference.
+    pub fn occurs_in(&self, text: &str) -> bool {
+        let is_word = |c: char| c.is_alphanumeric();
+        text.char_indices().any(|(at, _)| {
+            let starts_clean = !text[..at].chars().next_back().is_some_and(is_word);
+            starts_clean
+                && self
+                    .prefix_len(&text[at..], true)
+                    .is_some_and(|len| !text[at + len..].chars().next().is_some_and(is_word))
+        })
+    }
+
+    /// How many bytes at the start of `text` this form takes, reading each number greedily, or
+    /// `None` when `text` does not start with it. `ignore_case` compares the literal text ASCII
+    /// case blind.
+    fn prefix_len(&self, text: &str, ignore_case: bool) -> Option<usize> {
+        let mut rest = text;
         for piece in &self.pieces {
             match piece {
-                Piece::Text(text) => match rest.strip_prefix(text.as_str()) {
-                    Some(after) => rest = after,
-                    None => return false,
-                },
+                Piece::Text(literal) => {
+                    let head = rest.get(..literal.len())?;
+                    let same = if ignore_case {
+                        head.eq_ignore_ascii_case(literal)
+                    } else {
+                        head == literal
+                    };
+                    if !same {
+                        return None;
+                    }
+                    rest = &rest[literal.len()..];
+                }
                 Piece::Number { min, max, width } => {
                     let end = rest
                         .find(|c: char| !c.is_ascii_digit())
                         .unwrap_or(rest.len());
                     let digits = &rest[..end];
                     if digits.is_empty() {
-                        return false;
+                        return None;
                     }
                     let written_right = match width {
                         Some(w) => digits.len() == *w,
                         None => !digits.starts_with('0'),
                     };
                     if !written_right {
-                        return false;
+                        return None;
                     }
-                    let Ok(value) = digits.parse::<u64>() else {
-                        return false;
-                    };
+                    let value = digits.parse::<u64>().ok()?;
                     if value < *min || max.is_some_and(|m| value > m) {
-                        return false;
+                        return None;
                     }
                     rest = &rest[end..];
                 }
             }
         }
-        rest.is_empty()
+        Some(text.len() - rest.len())
     }
 }
 
@@ -302,8 +341,9 @@ pub enum FrameworkRegistryError {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RegistryToml {
+    /// Each entry with its place in the file, so the registry keeps the order it is written in.
     #[serde(default)]
-    frameworks: BTreeMap<String, EntryToml>,
+    frameworks: BTreeMap<String, toml::Spanned<EntryToml>>,
 }
 
 #[derive(Deserialize)]
@@ -358,6 +398,9 @@ impl FrameworkEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameworkRegistry {
     entries: BTreeMap<String, FrameworkEntry>,
+    /// The ids in the order the registry file writes them (#488): the order a package lists the
+    /// frameworks of a finding's references in.
+    file_order: Vec<String>,
 }
 
 impl FrameworkRegistry {
@@ -378,7 +421,15 @@ impl FrameworkRegistry {
         let raw: RegistryToml = toml::from_str(text)?;
         let invalid = |m: String| Err(FrameworkRegistryError::Invalid(m));
         let mut entries = BTreeMap::new();
+        let mut placed: Vec<(usize, String)> = raw
+            .frameworks
+            .iter()
+            .map(|(id, e)| (e.span().start, id.clone()))
+            .collect();
+        placed.sort();
+        let file_order = placed.into_iter().map(|(_, id)| id).collect();
         for (id, e) in raw.frameworks {
+            let e = e.into_inner();
             if id.is_empty()
                 || !id
                     .chars()
@@ -449,7 +500,15 @@ impl FrameworkRegistry {
                 }
             }
         }
-        Ok(Self { entries })
+        Ok(Self {
+            entries,
+            file_order,
+        })
+    }
+
+    /// The registry as it ships (`crates/rules/FRAMEWORKS.toml`, compiled in).
+    pub fn bundled() -> Result<Self, FrameworkRegistryError> {
+        Self::parse(BUNDLED_REGISTRY)
     }
 
     /// Every id, in order.
@@ -461,6 +520,65 @@ impl FrameworkRegistry {
     pub fn get(&self, id: &str) -> Option<&FrameworkEntry> {
         self.entries.get(id)
     }
+
+    /// Every id in the order the registry file writes them (#488). [`Self::ids`] is alphabetical;
+    /// a package lists frameworks in this order, the one the registry's authors chose.
+    pub fn ids_in_file_order(&self) -> impl Iterator<Item = &str> {
+        self.file_order.iter().map(String::as_str)
+    }
+
+    /// Where `id` stands in [`Self::ids_in_file_order`], or `None` when the registry does not
+    /// list it.
+    pub fn file_position(&self, id: &str) -> Option<usize> {
+        self.file_order.iter().position(|listed| listed == id)
+    }
+}
+
+/// The natural order of two references of one framework (#488, #490): runs of digits compare as
+/// numbers, so `Article 9` comes before `Article 10` and `GOVERN 1.2` before `GOVERN 1.10`. Text
+/// runs compare letter case blind first and exactly after, so the order is total and the same on
+/// every run.
+pub fn compare_references(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    /// One run of `text`: digits or anything else.
+    fn runs(text: &str) -> Vec<(bool, &str)> {
+        let mut out = Vec::new();
+        let mut start = 0;
+        let mut digits = None;
+        for (at, c) in text.char_indices() {
+            let is_digit = c.is_ascii_digit();
+            if digits.is_some_and(|d| d != is_digit) {
+                out.push((digits == Some(true), &text[start..at]));
+                start = at;
+            }
+            digits = Some(is_digit);
+        }
+        if start < text.len() {
+            out.push((digits == Some(true), &text[start..]));
+        }
+        out
+    }
+    let (left, right) = (runs(a), runs(b));
+    for ((a_digits, a_run), (b_digits, b_run)) in left.iter().zip(&right) {
+        let order = match (a_digits, b_digits) {
+            (true, true) => {
+                let (a_num, b_num) = (a_run.trim_start_matches('0'), b_run.trim_start_matches('0'));
+                a_num
+                    .len()
+                    .cmp(&b_num.len())
+                    .then_with(|| a_num.cmp(b_num))
+                    .then_with(|| a_run.len().cmp(&b_run.len()))
+            }
+            _ => a_run
+                .to_ascii_lowercase()
+                .cmp(&b_run.to_ascii_lowercase())
+                .then_with(|| a_run.cmp(b_run)),
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    left.len().cmp(&right.len())
 }
 
 // ────────────────────────────────────────────────────────────────────────────

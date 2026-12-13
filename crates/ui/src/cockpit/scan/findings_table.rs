@@ -329,6 +329,10 @@ pub(in crate::cockpit) fn FindingDetailPane(
     /// `None` shows nothing. It is the reviewer's own text from this draft, drawn as a text node.
     #[props(default)]
     previously: Option<String>,
+    /// The focused finding's framework references and the disclaimer, from the inspection's rule
+    /// snapshot (#762). The default is no block, the pane exactly as before.
+    #[props(default)]
+    framework_references: crate::cockpit::framework_refs::RefsShown,
 ) -> Element {
     let armed = pane_keys_armed(focus);
     let pane_key = row
@@ -514,6 +518,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
                         p { class: "rule-modal-detail", "{fix}" }
                     }
                 }
+                crate::cockpit::framework_refs::FrameworkRefs { shown: framework_references.clone(), modal: true }
             } else {
                 p { class: "pane-empty",
                     "No finding focused. Click a row, or press Tab into this panel and use the \
@@ -1192,6 +1197,9 @@ pub(in crate::cockpit) fn FindingsTable(
         let focused = focused_key(&cursor.peek(), &visible_keys.peek());
         recut_table(handle, want, focused.as_deref());
     });
+    // #762: the focused finding's framework references, from the inspection's rule snapshot.
+    let pane_refs = crate::cockpit::framework_refs::use_snapshot_refs()
+        .for_site(focused_finding.as_ref().map_or("", |f| f.site_key.as_str()));
     let pane_row = focused_finding.as_ref().map(|f| {
         DetailPaneRow::from_finding(
             f,
@@ -2459,6 +2467,7 @@ pub(in crate::cockpit) fn FindingsTable(
         }
         FindingDetailPane {
             row: pane_row,
+            framework_references: pane_refs,
             focus: pane_focus(),
             prompt: prompt(),
             prompt_reason: prompt_reason(),

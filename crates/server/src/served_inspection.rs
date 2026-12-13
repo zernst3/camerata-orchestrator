@@ -85,6 +85,11 @@ pub const INSPECTION_ROUTES: &[InspectionRoute] = &[
         Access::Write,
     ),
     route("GET", "/api/projects/:id/review/export-gate", Access::Read),
+    route(
+        "GET",
+        "/api/projects/:id/review/framework-references",
+        Access::Read,
+    ),
     route("GET", "/api/projects/:id/review/settings", Access::Read),
     route(
         "POST",

@@ -302,6 +302,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         .as_ref()
         .map(|a| a.findings.clone())
         .unwrap_or_default();
+    // #762: the framework references of the inspection the Queue shows, for its pane, its
+    // full detail modal and the Rule Hub.
+    crate::cockpit::framework_refs::use_provide_snapshot_refs(
+        project_id.clone(),
+        audited.as_ref().and_then(|a| a.run_id.clone()),
+    );
 
     // "High severity" stat covers the top two tiers (critical + high) so the exploitable
     // criticals are never invisible in the summary.

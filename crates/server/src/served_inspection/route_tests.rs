@@ -529,6 +529,7 @@ per_route! {
     review_engine_check: "GET" "/api/projects/:id/review/engine-check";
     engine_check_verdict: "POST" "/api/projects/:id/review/engine-check/:key";
     review_export_gate: "GET" "/api/projects/:id/review/export-gate";
+    review_framework_references: "GET" "/api/projects/:id/review/framework-references";
     review_settings: "GET" "/api/projects/:id/review/settings";
     escalation_budget_preview: "POST" "/api/projects/:id/escalation-budget/preview";
     escalation_budget: "POST" "/api/projects/:id/escalation-budget";

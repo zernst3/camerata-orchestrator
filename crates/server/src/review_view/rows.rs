@@ -331,6 +331,19 @@ impl<'a> ReviewComposer<'a> {
         })
     }
 
+    /// The framework references the inspection's rule snapshot holds for its rules and rows
+    /// (#762), for the screens that read the scan's own rows: the Queue's detail pane, its full
+    /// detail modal and the Rule Hub. The same derivation as each [`SiteRow`]'s own.
+    pub fn framework_references(
+        &self,
+    ) -> camerata_api_types::review_view::SnapshotFrameworkReferences {
+        crate::framework_refs::snapshot_view(
+            self.report.run_id.as_deref().unwrap_or_default(),
+            self.report.findings.iter().chain(&self.report.discarded),
+            self.inputs.corpus,
+        )
+    }
+
     /// One site row.
     pub(super) fn site_row(&self, f: &Finding) -> SiteRow {
         let key = f.site_key.as_str();
@@ -420,6 +433,9 @@ impl<'a> ReviewComposer<'a> {
             possible_false_positive: self.possible_false_positive(f),
             same_place_as: self.same_place_as(f),
             severity_bounds: self.severity_bounds(f),
+            framework_references: crate::framework_refs::view_of(
+                &crate::framework_refs::references_of_finding(f, self.inputs.corpus),
+            ),
         }
     }
 }
