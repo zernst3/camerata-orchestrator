@@ -1111,7 +1111,7 @@ pub(crate) fn join_repo_previews(
 /// Three outcomes, decided per rule id:
 ///
 /// 1. **The tool ran for the repo**: it was invoked (`tools_attempted`) and either found
-///    something or no hard-failure `CoverageNote` names it. The entry is corrected to
+///    something, and no `CoverageNote` names it for the repo (#1099). The entry is corrected to
 ///    `ran = true` with the REAL emitted count (from `report.findings`, post-dedup, via
 ///    [`finding_grounds_to`]), never the hardcoded `0` the pre-pass loop guessed. A genuinely
 ///    clean pass (tool ran, zero findings) is still honestly `verified_clean()` here. A finding
@@ -1137,12 +1137,14 @@ pub(crate) fn join_repo_previews(
 ///    as outcome 2 — the pass-level outcome is what's authoritative here, not the absence of a
 ///    per-finding failure note.
 ///
-/// A tool that was invoked, failed for SOME repos and produced real findings for others is
-/// treated as outcome 1 (a nonzero `emitted` count wins): the honest statement in that case
-/// is "ran, N findings", not "did not run", and the per-repo failure is still visible in
-/// `report.coverage_notes` either way (this function never removes a `CoverageNote`). The
-/// count wins only for an invoked tool: an outage-stopped attempt (#849), where no tool
-/// started, reads "did not run" for every rule, whatever findings carry its id (#888).
+/// The decision is per (rule, repo): a tool that failed or was withheld on one repo says nothing
+/// about the rule on another, and the failure is still visible in `report.coverage_notes` either
+/// way (this function never removes a `CoverageNote`). A tool's note for the repo (or for no
+/// repo) beats every finding under the rule's id (#1099): "invoked" is counted before any tool
+/// runs, so a withheld, failed or unable tool is invoked too, and a finding another check filed
+/// under the id is no evidence it ran. The rule then reads "did not run", with its findings kept
+/// and counted on the row. An outage-stopped attempt (#849), where no tool started, reads "did not
+/// run" for every rule, whatever findings carry its id (#888).
 /// Which external tool backs `rule_id`'s detector, for [`reconcile_external_tool_ledger`]'s
 /// per-rule disclosure text. Reuses `scan_tools::tool_for_rule` verbatim (the SAME function
 /// `group_by_tool`/`run_scan_tools` use to decide which tool actually drives a rule at scan
@@ -1260,11 +1262,32 @@ fn reconcile_tool_ledger_after(
         let tool_name = external_tool_name_for_ledger_rule(&rule_id, corpus);
         let pass_label = pass_label_for_tool(tool_name);
 
-        // #888: a finding under the rule's id credits the rule as run only when its tool was
-        // invoked. A finding that reached the report another way (a deterministic row under the
-        // same id, or an attempt the outage stop ended before any tool started) is kept, and
-        // its count stays on the row, but the row falls through to "did not run" below.
-        if emitted > 0 && tools_attempted.invoked(&repo, tool_name) {
+        // A note for this tool that names this repo, or names no repo at all. "unrouted" is a
+        // ROUTING gap (a selected rule with no tool to drive it), never a tool-execution failure.
+        let failure = report
+            .coverage_notes
+            .iter()
+            .filter(|n| n.tool != "unrouted" && n.tool == tool_name)
+            .find(|n| match n.repo.as_deref() {
+                Some(note_repo) => repo.is_empty() || note_repo == repo,
+                None => true,
+            })
+            .map(|n| {
+                (
+                    n.message.clone(),
+                    n.tool_failed,
+                    crate::scan_tools::is_client_tooling_skip(n),
+                )
+            });
+
+        // #888, #1099: a finding under the rule's id credits the rule as run only when its tool
+        // was invoked AND has no note for this repository. "Attempted" is counted before any tool
+        // runs, so a tool the client lock withheld, one that was started and failed and one that
+        // could not run are all attempted: only the tool's own note says it did not run. A finding
+        // that reached the report another way (a deterministic row under the same id, or an
+        // attempt the outage stop ended before any tool started) is kept, and its count stays on
+        // the row, but the row falls through to "did not run" below.
+        if emitted > 0 && failure.is_none() && tools_attempted.invoked(&repo, tool_name) {
             report
                 .ledger
                 .correct_rule_after_external_pass(&repo, rule_id, true, None, emitted);
@@ -1287,24 +1310,6 @@ fn reconcile_tool_ledger_after(
                 .clone()
                 .unwrap_or_else(|| format!("{pass_label} did not run: {reason}"))
         };
-
-        // A note for this tool that names this repo, or names no repo at all. "unrouted" is a
-        // ROUTING gap (a selected rule with no tool to drive it), never a tool-execution failure.
-        let failure = report
-            .coverage_notes
-            .iter()
-            .filter(|n| n.tool != "unrouted" && n.tool == tool_name)
-            .find(|n| match n.repo.as_deref() {
-                Some(note_repo) => repo.is_empty() || note_repo == repo,
-                None => true,
-            })
-            .map(|n| {
-                (
-                    n.message.clone(),
-                    n.tool_failed,
-                    crate::scan_tools::is_client_tooling_skip(n),
-                )
-            });
 
         if let Some((reason, invoked_and_failed, withheld)) = failure {
             report.ledger.correct_rule_after_external_pass(
