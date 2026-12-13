@@ -2008,6 +2008,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/settings/chat-model", post(set_chat_model))
         .route("/api/settings/chat-backend", post(set_chat_backend_handler))
         .route("/api/settings/chat-input-cap", post(set_chat_input_cap))
+        .route(
+            "/api/settings/chat-context-budget",
+            post(set_chat_context_budget),
+        )
+        .route(
+            "/api/settings/chat-router-model",
+            post(set_chat_router_model),
+        )
         // Pass 2 (provider-safety UI): the settings-panel "Data safety" toggle + pin.
         .route(
             "/api/settings/provider-policy",

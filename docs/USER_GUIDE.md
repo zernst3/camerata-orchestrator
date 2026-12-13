@@ -3596,20 +3596,23 @@ When the chat is focused on a finding, it reads everything the review holds abou
 
 ### What the assistant can see
 
-A **"What this assistant can see"** strip at the top of the panel lists its context sources and whether each is currently loaded:
+A **"What this assistant can see"** strip at the top of the panel lists its context sources and whether each is currently loaded. The assistant does not send whole documents with every question. It keeps a short **directory** of what it can read (each source split into pieces, each piece with a one-line description and its size), and a small, cheap **router model** reads your question and the directory and picks the few pieces to fetch. Only those pieces go to the answering model with your question. The strip and the directory come from one registry, so they always list the same sources. The sources are:
 
-1. **Technical reference** (`docs/TECHNICAL.md`), baked in at compile time: how Camerata works.
-2. **User guide** (`docs/USER_GUIDE.md`), baked in at compile time: flows, how-to steps, feature descriptions.
-3. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session): every rule with its domain, scope, enforcement kind (mechanical, architectural, structured or prose, or "kind not stated") and alternatives, so a question such as "which of my rules are architectural?" is answered from the rule's own field.
-4. **Development state**, fetched from `GET /api/uow` and refreshed each turn: every Unit of Work with its lifecycle stage, gate/bounce status and sign-off state, so a "where are we at" question returns a real cross-project status report.
+1. **The operator docs** (the technical reference, the user guide, the client package guide and the other documents under `docs/` that describe the product), baked in at compile time and split by heading.
+2. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session), split by domain: every rule with its domain, scope, enforcement kind (mechanical, architectural, structured or prose, or "kind not stated") and alternatives, so a question such as "which of my rules are architectural?" is answered from the rule's own field.
+3. **Development state**, fetched from `GET /api/uow` and refreshed each turn: every Unit of Work with its lifecycle stage, gate/bounce status and sign-off state.
 
-More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Scan results (active project, live)**, **Selected rules** (from the onboarding draft) and **Project ruleset (committed)**. A **see more** toggle expands the strip. A row without its data reads "(none yet)" or "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and the chat adds that row's focused context (above) to the rest of its context.
+More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Inspection results** (the active project), **Selected rules** (from the onboarding draft) and **Project ruleset (committed)**. A row without its data reads "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and that row's focused context (above) always goes with the question.
+
+**The router.** The router model is a setting (**Chat router model** in Settings, default Claude Haiku 5.5). If the router call fails, does not answer within 20 seconds or returns something unusable, the app picks pieces by a plain keyword match against the directory and the answer starts with a line saying so, so the chat never goes dead. The answering model can ask for more once: if the pieces it got do not answer the question, it names more pieces from the directory and the app fetches them for one more try. The model picker in the chat header always decides the answering model once you have picked one in this chat; until then the router may choose a model by the question's difficulty. A piece that holds client material follows the project's Backend rule: on a client engagement whose Backend is CLI the chat cannot send, and such pieces are neither listed to the router nor fetched. The answer cites the pieces it used.
+
+**Chat context budget.** A setting (Settings, **Chat context budget**, default 60,000 tokens, accepted from 16,000 to 400,000) caps what the app adds to one question: the fixed instructions, the directory and the fetched pieces together. A number outside that range is refused with a sentence that names the range; leave the field blank for the default. A piece that does not fit is left out and the answer says so. The directory itself is held to half of the budget by a test, so growing documents or a large inspection cannot break the chat. If the server still refuses a question as too large, the chat says whose doing it is: when the question alone is over the budget it shows the server's text; when the earlier turns of the chat are the bulk it says the chat is too long and to start a new one; otherwise it says "This is a Camerata bug: the assistant's context grew past its limit. Please report it." and names this setting.
 
 **The panel's controls.** A model select at the top of the panel and a badge naming the backend in use. While a project is open the select shows that project's **Chat model** (the row of the Settings lane) and a pick saves it there; on the projects home it shows and saves the global **Chat assistant model** of Settings. The input box takes **Enter to send** and **Shift+Enter for a new line**. **Send** sends, **New chat** clears the conversation. A reply shows **+ Add to learnings**, which adds that reply to the active project's memory as an approved decision entry (the line "Added to project memory." confirms it; "No active project, or the add failed." says why not). When the chosen model is an OpenRouter model, a provider sub-selector appears under the header. While the model works the panel shows "thinking...". A failed call shows a line starting with a warning sign and the reason. On the projects home the chat's backend is the global **Chat backend** setting. While a project is open the chat follows that project's own **Backend**, the same rule its inspection follows: a client engagement whose Backend is CLI cannot send, and the panel says so before the operator types ("This project is a client engagement: the chat runs only on the API, like the project's inspection. Set this project's Backend to API in its Settings, or turn off Client engagement there.").
 
-**Chat input limit.** Every question is checked against a limit on the tokens it sends to the model, estimated at four bytes a token: the guides, the open project's layers, the row asked about and the earlier turns together. The built-in default is 500,000, above the roughly 400,000 the two guides alone come to. Over the limit the chat sends nothing and says by how much: "This question would send about N tokens to the model, M over the chat's limit of C tokens per question, so nothing was sent. Start a new chat to drop the earlier turns, ask about less at once, or raise the limit in Settings (Chat input limit)." The limit is in the cross-project Settings (§17).
+**Chat input limit.** Every question is checked against a limit on the tokens it sends to the model, estimated at four bytes a token: the instructions, the directory, the fetched pieces, the row asked about and the earlier turns together. The built-in default is 500,000. The chat context budget above keeps a normal question far below it. Over the limit the chat sends nothing and says by how much: "This question would send about N tokens to the model, M over the chat's limit of C tokens per question, so nothing was sent. Start a new chat to drop the earlier turns, ask about less at once, or raise the limit in Settings (Chat input limit)." The limit is in the cross-project Settings (§17).
 
-The technical reference, user guide and rules catalog form a stable prefix that is cached for cheap reuse; the development snapshot refreshes each turn.
+Each question's prompt leads with the fixed instructions and the directory, then the fetched pieces; the development snapshot and the project's other sections are read fresh each turn. With no project open the chat sends only the guides and the rules catalog and the server checks that. On a client engagement whose Backend is CLI the project's name is withheld as well.
 
 ### Honesty guardrail
 
@@ -4980,6 +4983,15 @@ scopes.
   on any project's scan, alternative recommendations, rescans or governed dev loop: those always
   read that project's own Backend setting, described next. While a project is open the chat reads
   that project's Backend as well.
+- **Chat context budget**: the most tokens the app adds to one chat question (§8). Type a whole
+  number from 16,000 to 400,000 and **Save**, or leave it blank and **Save** to go back to the
+  built-in default (60,000). Any other number shows an error toast naming the range and saves
+  nothing. The line under the field reads "Now: N tokens. Built-in default: N." Messages: "Chat
+  context budget saved.", "Could not save the chat context budget."
+- **Chat router model**: the model that picks what to fetch for each chat question (§8). Type a
+  model id and **Save**, or leave it blank and **Save** to go back to the built-in default. The
+  line under the field reads "Now: MODEL. Built-in default: MODEL." Messages: "Chat router model
+  saved.", "Could not save the chat router model."
 - **Chat input limit**: the most tokens one chat question may send to the model (§8). Type a whole
   number and **Save**, or leave it blank and **Save** to go back to the built-in default (400,000).
   The line under the field reads "Now: N tokens per question. Built-in default: 500000." Messages:
@@ -5786,6 +5798,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Settings (cross-project) | Credential rows: **Save**, **Remove** | 0, 17 |
 | Settings (cross-project) | **Refresh models** (OpenRouter, Anthropic) | 17 |
 | Settings (cross-project) | Chat backend CLI or API, Chat assistant model, Chat input limit | 0, 8, 17 |
+| Settings (cross-project) | Chat context budget, Chat router model: **Save** | 8, 17 |
 | Settings (cross-project) | Data safety **SAFE MODE** or **TESTING MODE** | 17 |
 | Settings (cross-project) | Background Animation: Animate, Preview | 17 |
 | Settings (project) | **Backend** CLI or API | 0, 17 |
@@ -5855,3 +5868,4 @@ above. A control not listed has its own heading in the section named for its scr
 | Routines | Templates, form, **Add routine**, Start or Stop, Run now, Set up | 18 |
 | Docs | **User Guide**, **Technical** | 2 |
 | Chat panel | Model select, **Send**, **New chat**, **+ Add to learnings**, context strip, see more | 8 |
+| Chat panel | A question on a seeded project and a question on the projects home: answers that cite a section, no 413 | 8 |
