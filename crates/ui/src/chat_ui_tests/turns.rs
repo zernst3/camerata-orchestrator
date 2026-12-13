@@ -132,3 +132,75 @@ async fn a_summary_that_returns_after_the_chat_was_cleared_stores_nothing() {
     assert_eq!(last["history"], serde_json::json!([]), "{last}");
     assert!(last["project_id"].is_null());
 }
+
+/// THE REAL TAG. Three questions on a seeded project, then the context fetch starts failing, then
+/// a fourth question: that request names no project, so every `/api/chat` post of it (router,
+/// answer) has a null project, no history and none of the earlier turns anywhere. This holds
+/// only because the chat tags each answer with the project it ran under. `by_button` picks the
+/// send path (the Send button or Enter).
+async fn a_project_chat_whose_context_stops_loading_sends_none_of_its_turns(by_button: bool) {
+    let stub = Stub::start("api", None).await;
+    stub.registry_ok().await;
+    stub.project(false, true).await;
+    stub.chat_replies("earlier-answer-marker").await;
+    let _env = bff!(stub);
+    let mut page = Page::mount(true, None).await;
+    page.click_fab().await;
+    page.settle_until("Project open: Faktura Test", 5000).await;
+    for q in ["earlier-q1 first", "earlier-q2 second", "earlier-q3 third"] {
+        ask(&mut page, q).await;
+    }
+    let before = stub.requests_to("POST", "/api/chat").await.len();
+    // From now on the context endpoint fails (the later mock wins by priority).
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active/context"))
+        .respond_with(ResponseTemplate::new(503))
+        .with_priority(1)
+        .mount(&stub.server)
+        .await;
+    page.type_text("the fourth question").await;
+    if by_button {
+        page.click_send().await;
+    } else {
+        page.press_enter().await;
+    }
+    page.settle(700).await;
+    let posts: Vec<serde_json::Value> = stub
+        .requests_to("POST", "/api/chat")
+        .await
+        .into_iter()
+        .skip(before)
+        .collect();
+    assert!(
+        posts.iter().any(|b| b["prompt"] == "the fourth question"),
+        "the fourth question was sent: {posts:?}"
+    );
+    for b in &posts {
+        assert!(b["project_id"].is_null(), "names no project: {b}");
+        assert_eq!(b["history"], serde_json::json!([]), "no history: {b}");
+        // The summary call that follows the fourth answer holds that turn's own question and
+        // answer by design; only the router and answering calls are held to the no-turns rule.
+        if crate::chat::tests_router::is_summary_post(b) {
+            continue;
+        }
+        for field in ["system", "prompt"] {
+            let text = b[field].as_str().unwrap_or_default();
+            assert!(
+                !text.contains("earlier-q") && !text.contains("earlier-answer-marker"),
+                "an earlier turn rode the request in {field}: {b}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_failed_context_sends_none_of_the_projects_turns_by_enter() {
+    a_project_chat_whose_context_stops_loading_sends_none_of_its_turns(false).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_failed_context_sends_none_of_the_projects_turns_by_the_button() {
+    a_project_chat_whose_context_stops_loading_sends_none_of_its_turns(true).await;
+}

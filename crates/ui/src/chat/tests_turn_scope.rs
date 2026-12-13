@@ -101,7 +101,8 @@ fn ctx_on(project: Option<&str>, client: bool, backend: &str) -> ChatContext {
 }
 
 /// `n` finished exchanges that ran under `project`, each with a marker in the question, the
-/// answer and the stored summary.
+/// answer and the stored summary. Built the way the app builds it: the question is pushed
+/// untagged and only the answer carries the project, so the answer's tag decides for the pair.
 fn history(project: Option<&str>, n: usize) -> Vec<ChatHistoryTurn> {
     let mut h = Vec::new();
     for i in 1..=n {
@@ -109,7 +110,7 @@ fn history(project: Option<&str>, n: usize) -> Vec<ChatHistoryTurn> {
             role: "user",
             content: format!("QMARK-{i}"),
             summary: None,
-            project: project.map(str::to_string),
+            project: None,
         });
         h.push(ChatHistoryTurn {
             role: "assistant",
