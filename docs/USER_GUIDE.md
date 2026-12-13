@@ -1516,33 +1516,51 @@ no Task is to do.
 The tree is the main place to work. The left column is the tree and the right column is the detail
 of whatever the cursor is on (a node or a place).
 
-- **Nodes.** The tree has three levels: an **area** (a category such as security), a **rule**, and
-  a **rule group** (the places of one rule that share one cause). A node
-  header has an arrow (Open or Close), a green check when every place under it is decided, its label
-  and a "N flags" tag when the group reviewer flagged it, then a counts line such as
-  `312 sites · 4 esc · 2 outl · 12 new · 298 decided`. The words are: `esc` escalated, `outl`
-  outliers, `new` new since a decision, `stale` stale, `held` held, `decided` decided. The review
-  screens call a place a "site".
-- **Opening a node** loads its sites in pages ("N of M loaded"; **Show next N of M remaining**;
-  "Loading sites"; a failed page shows its reason and **Retry**).
-- **The site table** has these columns: a checkbox (only on an outlier), **Markers**, **Severity**,
-  **Kind**, **File:line**, **Headline**, **Stage 1**, **Stage 2** and **Decision**. At most two
-  markers are shown; the rest fold into `+N` with a tooltip that lists them.
-- **Jumping to another finding.** In a place's detail, "Possible duplicate of RULE at file:line"
-  is a link, as are the other causes at the same place and "Go to carrier". A jump opens the named
-  finding's group, scrolls it into view, selects it and opens its detail. A **Back to RULE at
-  file:line** button then appears above the detail and returns you to the row you left. It is one
-  step: after you use it the button goes.
-- **Column widths and cut-off text.** No header is cut off ("Severity", "Decision" read whole) and
-  words are never broken in the middle; a long headline is clipped to one line, and its full text
-  shows when you hover it. In the Queue every column can be dragged wider by its header border. The
-  widths are kept for the Queue across reloads, and **Reset widths** above the table puts every
-  column back to its default (it is off while nothing has been dragged). Double-click a border to
-  reset one column.
-- **What changed (#1137).** The Queue keeps dragged widths and has Reset widths; the Tree lane's
-  headers no longer truncate and its cells no longer break words; the engine's possible-duplicate
-  link jumps, with Back to. The Queue and Review lanes are not yet one table: that merge is still
-  in progress.
+- **One table.** The Tree lane is one table with one header for the whole table. The area, the
+  rule and the rule group are nested group rows of one line each: an arrow (Open or Close), a green
+  check when every place under it is decided, its label, a "N flags" tag when the group reviewer
+  flagged it, and a counts line such as `312 sites · 4 esc · 2 outl · 12 new · 298 decided`. The
+  words are: `esc` escalated, `outl` outliers, `new` new since a decision, `stale` stale, `held`
+  held, `decided` decided. The review screens call a place a "site".
+- **Opening a group** shows its sites in the same table. The first page of every group is read
+  when the lane opens, so every group is there to open; a group with more than one page says
+  "Show next N of M remaining" and "N of M loaded" in its row, and a failed page shows its reason
+  and **Retry**.
+- **The columns** are a checkbox (only on an outlier), **Markers**, **Severity**, **Kind**,
+  **File:line**, **Headline**, **Stage 1**, **Stage 2**, **Decision** and **Ask**. At most two
+  markers are shown; the rest fold into `+N` with a tooltip that lists them. Every column can be
+  dragged wider by the border of its header. The widths are kept for this table across reloads,
+  and **Reset widths** above the table puts every column back to its default (it is off while
+  nothing has been dragged). A cell that is longer than its column shows its full text when you
+  hover it, and words are never broken in the middle.
+- **State tabs, chips and search.** Above the table, the tabs **All**, **Unresolved**,
+  **Confirmed**, **Ignored**, **False positive**, **Tech debt**, **Merged** and **Held** show only
+  the rows in that state (a row put back from the engine's thrown-out set is Unresolved until you
+  rule on it). The chips **Escalated**, **Outliers**, **Possible duplicates** and **Possible false
+  positives** narrow the tab further; with two on, a row must carry both. The search box takes
+  words and shows the rows that contain every one of them in their rule, file and line, headline or
+  detail, in any order. "N of M rows shown" says how many of the rows read are shown, and **Clear
+  filters** brings every row back. The keys skip a row the view hides.
+- **Jumping to another finding.** These are links: "Possible duplicate of RULE at file:line", the
+  other causes at the same place, "Go to carrier", a merged row's "Go to it" (and its Decision cell
+  in the table) and each outlier listed in a group's detail. A jump opens the named finding's group,
+  scrolls it into view, selects it and opens its detail. If the state tab, a chip or the search
+  would hide that finding, the jump switches to the finding's own tab or clears what hides it, so
+  you always land on it. A **Back to RULE at file:line** button then appears above the detail and
+  returns you to the row you left (and puts the view back the way that row needs). It is one step:
+  after you use it the button goes.
+- **Back to a lane.** When a row in the Escalations or the Engine Check lane opens a finding in
+  the Tree, **Back to Escalations** (or **Back to Engine Check**) appears above the lane and
+  returns you to the lane you came from. It is one step as well.
+- **The Queue's columns** (the Flat view) work the same way: every column can be dragged wider,
+  the widths are kept across reloads, **Reset widths** puts them back, and no header is cut off.
+  Double-click a border to reset one column.
+- **What changed (#1137), the merge.** The Tree lane's table is now one table with one header (it
+  was a table for every group), with columns you can drag and reset, group rows of one line, state
+  tabs, chips and a search box, and links that jump (with Back to) from a possible duplicate, a
+  merged row, a "decided with" pointer and a group's outliers. A jump that the view would hide
+  switches the tab or clears the filter. The Escalations and the Flat view lanes are still their
+  own tables; only the Tree lane is this table so far.
 - **The node detail** shows the crumb (area > rule > group), the title, the cause, then
   **Summary (model)** or **Summary (edited by you)** with an **Edit** button, then two more texts,
   **Why it matters to the business** and **Why it matters technically**, each with its own **Edit**

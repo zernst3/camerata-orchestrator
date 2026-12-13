@@ -583,7 +583,7 @@ fn merge_keeps_the_row() {
     let mut unresolved = merged.clone();
     unresolved.merged_into.as_mut().unwrap().rule_id.clear();
     assert_eq!(merged_into_jump(&unresolved), None);
-    assert_eq!(merged_into_jump(&row), None);
+    assert_eq!(merged_into_jump(row), None);
 }
 
 #[test]

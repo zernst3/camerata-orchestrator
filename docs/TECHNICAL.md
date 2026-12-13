@@ -7431,7 +7431,7 @@ the reviewer's own write, each of which could turn a quick second press into ano
   written node until the new page came in. For that moment the table gave way to "Loading sites"
   and the pane to "Select a node or a site.", the page grew shorter, the browser pulled a scrolled
   view back up and every control moved. It now keeps the rows and marks the entry `refreshing`:
-  `SiteTable` draws the rows it has, shows no "Loading the next sites" line and keeps the "Show
+  the review table (`ReviewTable`, since #1137; it was `SiteTable`) draws the rows it has, shows no "Loading the next sites" line and keeps the "Show
   more" button in its place (a press asks for nothing while the page is loading). `apply_page`
   replaces the rows and `apply_failure` clears the mark.
 
@@ -14061,3 +14061,33 @@ A run whose every part is done and whose only unfinished step is the client rele
 - **The rule selection is compared like with like (#858).** The record keeps one fingerprint of the run's rule selection, `RunRecord::rules_fingerprint`, which is the scan key's `directives_fingerprint` (`scan_cache::directives_fingerprint`: FNV-1a over the sorted `id` and directive pairs) of the STARTED selection: every rule `camerata inspect` curated (`inspect_cmd.rs`, `AiScanKey::new` over `curated_rule_selection`). The report keeps another kind, `provenance.rules_fingerprint` (`scan_cache::rules_fingerprint_with_content`: FNV-1a over the sorted `id@repos#content_hash`, made for the scan cache), and `provenance.audited_rule_ids`, both over the SCANNED selection: `audit_repos` first drops every rule marked `inspectable = false` (`inspectable_rules_for_scan`, the process rules a scan cannot assess). The import never reads the report's fingerprint. `onboard::selection::started_selection_matches` rebuilds the started selection from the report: the audited ids exactly, plus the never-scanned rules `curated_rule_selection` picks for `report.stacks` (each through `domains_for_stack` and `propose_rules_from_library`, as the scan did), each under its default directive. If the stacks do not reproduce them, every combination of the stack-dependent never-scanned rules (at most 8; the bundled library has 2) is tried beside the universal and agentic ones, which every stack selects; over that limit the import refuses and says so (it never passes). Only never-scanned rules are ever added, so a scanned rule more or less, a run started with a directive that is not the default, a scanned id the rules do not hold or one they mark never scanned is refused (`EnginePinMismatch`). The rules are the run's own snapshot (`rule_snapshot::read_run_dir`, verified against the pinned digest), not the live library, so a library that has changed since does not refuse the import, and the app reviews and exports with the same snapshot. A missing or damaged snapshot is refused (`RulesNotKept`, which names `camerata run snapshot-rules` for a run saved before snapshots). A record saved before the fix holds exactly what this needs, so it imports with no rerun and no new field. A cockpit run started with an option the reviewer chose instead of the default is refused by this check (it fails closed); the cockpit already stores its own inspection in the app when the scan ends.
 - **Re-import of a rechecked run.** A report whose ledger names a later rerun than the stored entry's replaces that entry in place (`InspectionStore::replace_report`, same entry id), after the same project, exact-repos and engagement checks. Reviewer work lives in the decision and edit stores keyed by site key, so it carries over by key, but site key ordinals are always unique, so `reviewer_losses` compares the (repo, path, fingerprint) group of each key (size and, for repeats, the lines and advisory ids the ordinal follows) between the stored and the new report. It covers decisions (and merge targets), site edits (a split, a Subgroup edit keyed by the site, survives while its site does: its rule group is built by the overlay from the reviewer's label and never exists as a sealed node), text edits of a tree node (Summary, WhyBusiness, WhyTechnical, keyed by node id: refused when the stored tree had the node and the rechecked tree does not) and standards rulings (the rule and option must exist), for sites the stored inspection holds only. A site gone or a group changed refuses with counts per kind (`DecisionsWouldBeLost`, no client text), leaving the store byte-identical. An entry amended by an alternatives rescan (`InspectionEntry.amended`, `AmendedInApp`) is not replaced. An entry with a package stays frozen as released (#417, #646): the rechecked report is added as a new entry beside it in the same project, after the same loss check, so the decisions carry over by site key and only the new rows need one. `InspectionStore::find_run` returns the newest entry of the run, and `set_package` never overwrites a recorded package (the earlier one moves to `InspectionEntry::earlier_packages`). The app's recorded model sessions are kept (union), except that sessions forgotten with a deleted checkout (`model_sessions_cleared`) are not added back. The liveness probe runs before the record is read and again after the report.
 - **Not carried.** The run's pin and reruns have no field in `InspectionEntry` (the ledger keeps the last rerun), and an app export does not update `run.json`.
+
+## The review table (#1137)
+
+The Tree lane draws one `CamerataTable<ReviewRow>` (`crates/ui/src/cockpit/tree/review_table.rs`)
+instead of a node header and a small table per group. `TreeState` still owns the cursor, the open
+set, the ticks, the decisions and the pages; the table draws it and reports clicks.
+
+- **Rows and groups.** One row per loaded site, grouped by three hidden columns that hold node ids
+  (category, rule, sub-group), so the group header's label is the node id and the header looks the
+  node up in the `TreeIndex`. A group with no rows has no header, so `TreeHost` reads the first page
+  of every sub-group when the tree loads (`ui-core tree/table.rs::first_pages_to_read`). A write
+  marks closed sub-groups `stale` (`LoadedSites::stale`) and opening one reads it again, so a
+  decision does not re-read every group.
+- **Two open sets.** Chorale keeps collapsed groups; the tree keeps `open`. `open_sync` compares the
+  tree's, the table's and the set both last agreed on: a click on the table's own chevron is
+  followed by the tree, a key or a jump in the tree is followed by the table.
+  `CamerataTable::open_groups` mounts the table with the tree's open groups open.
+- **Cells that act.** A chorale cell renderer is `Fn + Send + Sync` and cannot hold a `Callback`,
+  so the tick and the jump links write one `CellAction` to a global signal that the table reads.
+- **The view.** `TreeState::view` (`ui-core tree/views.rs::ViewState`: a state tab, chips and a
+  search) is applied in `visible` (the keyboard cursor), `ordered_sites` (the table rows) and
+  `group_outliers`. `reveal` gives the view that shows a jump's target (its own tab, the chips it
+  carries, the search cleared).
+- **Widths.** `CamerataTable::widths_key` ("review") keeps dragged widths in local storage and
+  draws "Reset widths".
+- **Back.** `JumpOrigin` (row level, in `TreeHost`) and `LaneOrigin` (the lane a door left, kept by
+  the shell in `review_shell.rs`).
+- **Wire.** `DuplicateView.group_id` and `MergedIntoView.rule_id` and `.group_id` are additive,
+  optional fields (empty is skipped); the wire-shape snapshot has the added lines only.
+
