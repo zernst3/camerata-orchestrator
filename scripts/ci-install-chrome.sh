@@ -24,9 +24,10 @@ set -euo pipefail
 VERSION="${CI_CHROME_VERSION:-159.0.8154.59}"
 URL="${CI_CHROME_URL:-https://storage.googleapis.com/chrome-for-testing-public/${VERSION}/linux64/chrome-linux64.zip}"
 # SHA-256 of chrome-linux64.zip for the version above. Google does not publish sums for these
-# zips, so this is the sum of the zip as downloaded when the pin was set. A mismatch prints the
+# zips, so this is the sum of the zip as first downloaded by the CI job when the pin was set (it
+# is not checked against a second source). A mismatch prints the
 # sum that was downloaded; moving the pin means reading that, reviewing it and committing it.
-PINNED_SHA256="${CI_CHROME_SHA256:-0000000000000000000000000000000000000000000000000000000000000000}"
+PINNED_SHA256="${CI_CHROME_SHA256:-90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423}"
 DIR="${CI_CHROME_DIR:-${HOME}/chrome-for-testing}"
 
 dest="${DIR}/${VERSION}"
