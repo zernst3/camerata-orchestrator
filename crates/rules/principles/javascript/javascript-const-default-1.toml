@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-CONST-DEFAULT-1"
-version = 2
+version = 3
 title = "const is the default binding; let only when the binding is reassigned"
 domain = "javascript"
 layer = "language"
@@ -18,7 +18,7 @@ linter = "eslint: prefer-const"
 [decision]
 question = "Which keyword does JavaScript code use by default to declare a binding?"
 default = "const-is-the-default-binding-let-only-when-the-binding-is-reassigned"
-why = "A const binding tells the reader, in one keyword at the declaration site, that this name will never be reassigned, so they can reason about the rest of the scope without scanning for a later mutation. let makes no such promise and forces the reader to keep watching. Defaulting to const and reaching for let only at an actual reassignment makes the exceptions visible: a let in the code is a signal that something is mutated, which is exactly where attention should go. Defaulting to let everywhere for uniformity erases that signal, so every binding now looks mutable whether it is or not, and the reader loses the cheap local guarantee const provides at no cost. (const constrains the binding, not the referenced object; a const-bound array or object can still have its contents mutated, which is a separate concern from rebinding.)"
+why = "A const binding tells the reader, in one keyword at the declaration site, that this name will never be reassigned, so they can reason about the rest of the scope without checking for a later mutation. let makes no such promise and forces the reader to keep watching. Defaulting to const and reaching for let only at an actual reassignment makes the exceptions visible: a let in the code is a signal that something is mutated, which is exactly where attention should go. Defaulting to let everywhere for uniformity erases that signal, so every binding now looks mutable whether it is or not, and the reader loses the cheap local guarantee const provides at no cost. (const constrains the binding, not the referenced object; a const-bound array or object can still have its contents mutated, which is a separate concern from rebinding.)"
 
 [[option]]
 id = "const-is-the-default-binding-let-only-when-the-binding-is-reassigned"
@@ -28,10 +28,10 @@ remediation = """
 Change the declaration from let to const, since the binding is never reassigned after initialization. Reserve let only for bindings that are genuinely reassigned. Verify by confirming the linter's prefer-const rule passes on this file.
 """
 effort = "medium"
-why = "A const binding tells the reader at the declaration site that the name will never be reassigned, so they can reason about the scope without scanning for a later mutation."
+why = "A const binding tells the reader at the declaration site that the name will never be reassigned, so they can reason about the scope without checking for a later mutation."
 
 [[option]]
 id = "let-is-used-as-the-default-binding-keyword-for-u"
 label = "Default to let, const only when needed"
 directive = "let is used as the default binding keyword for uniformity, with const reserved for a narrower set of cases, rather than defaulting to const and using let only where reassignment actually occurs"
-why = "Using let uniformly means every binding looks mutable whether it is or not, erasing the cheap local guarantee that const provides at the declaration site: a reader can no longer skim the top of a scope to know what is stable and must instead scan for later assignments everywhere. This choice trades reader-visible mutation signals for stylistic uniformity."
+why = "Using let uniformly means every binding looks mutable whether it is or not, erasing the cheap local guarantee that const provides at the declaration site: a reader can no longer skim the top of a scope to know what is stable and must instead search for later assignments everywhere. This choice trades reader-visible mutation signals for stylistic uniformity."

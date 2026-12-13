@@ -1,5 +1,5 @@
 id = "IAC-TERRAFORM-NETWORK-EXPOSURE-1"
-version = 1
+version = 2
 title = "Network rules defined in Terraform never open administration or database ports to the whole internet"
 domain = "iac:terraform"
 layer = "platform"
@@ -39,7 +39,7 @@ default = "admin-and-database-ports-restricted-to-known-sources"
 why = """
 The address range `0.0.0.0/0` means every IPv4 address and `::/0` means every IPv6 address. An
 inbound rule with either range on SSH, Remote Desktop or a database port puts that service in
-front of every scanner on the internet, which find new hosts within minutes and try stolen and
+front of every automated probe on the internet, which find new hosts within minutes and try stolen and
 default passwords against them continuously. The network rule is often the only thing between
 those attempts and the service, because a database or an administration login was built to be
 reached from inside a private network. Limiting the source to a known range, a bastion host, a
@@ -84,4 +84,4 @@ rule no longer lists an open range, then confirm the port does not answer from a
 the allowed range.
 """
 effort = "low"
-why = "Every scanner on the internet can reach the service. Automated password guessing and exploit attempts begin within minutes of the rule being applied. One weak credential or one unpatched flaw then gives an outsider a login on the host or direct access to the data."
+why = "Every automated probe on the internet can reach the service. Automated password guessing and exploit attempts begin within minutes of the rule being applied. One weak credential or one unpatched flaw then gives an outsider a login on the host or direct access to the data."

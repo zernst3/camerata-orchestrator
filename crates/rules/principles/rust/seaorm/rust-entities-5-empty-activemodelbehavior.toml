@@ -1,5 +1,5 @@
 id = "RUST-ENTITIES-5"
-version = 3
+version = 4
 title = "Empty ActiveModelBehavior unless a hook is genuinely needed"
 domain = "rust:seaorm"
 layer = "library"
@@ -27,7 +27,7 @@ why = "The vast majority of entities need no hooks; stubbing concrete hook bodie
 id = "every-entity-carries-stub-concrete-hook-bodies-o"
 label = "Stub hook bodies on every ActiveModelBehavior"
 directive = "every entity carries stub concrete hook bodies on its ActiveModelBehavior impl, regardless of whether the entity actually needs a hook"
-why = "Trades the empty-by-default rule's silence for visual uniformity but spends reviewer attention on placeholder hooks that never run: contributors scanning for hook logic must read through stub bodies on every entity to determine that none of them actually do anything."
+why = "Trades the empty-by-default rule's silence for visual uniformity but spends reviewer attention on placeholder hooks that never run: contributors checking for hook logic must read through stub bodies on every entity to determine that none of them actually do anything."
 
 [[option]]
 id = "entities-without-hooks-omit-the-activemodelbehav"

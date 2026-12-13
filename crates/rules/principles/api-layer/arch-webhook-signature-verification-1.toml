@@ -1,5 +1,5 @@
 id = "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"
-version = 5
+version = 6
 title = "A payment-provider webhook handler verifies the provider's signature on the raw request body before trusting the event"
 domain = "api-layer"
 layer = "universal"
@@ -13,7 +13,7 @@ inspectable = true
 min_severity = "critical"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over webhook route handlers (a route whose path or handler name matches a webhook/callback naming pattern, or whose body is parsed into a payment-provider event-shaped object) for a call to the provider's signature-verification helper (e.g. Stripe's `constructEvent` / `constructEventAsync`, a raw HMAC-SHA256 comparison against the provider's signing secret and a documented header) occurring BEFORE the event payload is used to drive any business logic (updating order/subscription state, crediting an account, triggering a refund). Conformance holds when every payment-webhook route's handler verifies the signature first and rejects on failure before any other code runs; it fails when the handler parses and acts on the JSON body with no signature check, or checks it only after already acting on the payload."
+qualifies = "Enforced by an inspection of webhook route handlers (a route whose path or handler name matches a webhook/callback naming pattern, or whose body is parsed into a payment-provider event-shaped object) for a call to the provider's signature-verification helper (e.g. Stripe's `constructEvent` / `constructEventAsync`, a raw HMAC-SHA256 comparison against the provider's signing secret and a documented header) occurring BEFORE the event payload is used to drive any business logic (updating order/subscription state, crediting an account, triggering a refund). Conformance holds when every payment-webhook route's handler verifies the signature first and rejects on failure before any other code runs; it fails when the handler parses and acts on the JSON body with no signature check, or checks it only after already acting on the payload."
 
 [[sources]]
 url = "https://docs.stripe.com/webhooks#verify-official-libraries"

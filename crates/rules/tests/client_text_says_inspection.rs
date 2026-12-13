@@ -25,32 +25,39 @@ use common::client_reaching_fields;
 /// Matched case-blind against the text of a client-reaching field.
 const OTHER_SCANS: &[(&str, &str)] = &[
     (
-        "codeql code scanning",
-        "GitHub's CodeQL feature, by its own name",
+        "code scanning",
+        "GitHub's code scanning feature, by its own name",
     ),
+    ("code-scanning", "the name of the client's CodeQL workflow"),
     ("codeql scan results", "what GitHub's CodeQL shows"),
     ("osv-scanner", "the OSV tool, by its own name"),
     (
-        "dependency-scan run",
-        "a run of the client's osv-scanner job",
+        "osv-scan:",
+        "the job id of the client's osv-scanner workflow",
     ),
     (
-        "every ci run is scanned",
-        "the client's osv-scanner job in CI",
+        "dependency vulnerability scanner by google",
+        "the title of the OSV-Scanner page cited as a source",
     ),
     ("secret scan", "a secret scanner the client runs"),
+    ("secret-scan", "a secret scanner the client runs"),
     (
         "repository-wide scan finds",
         "a secret scanner the client runs",
     ),
     ("ast scan", "a static analysis check the client wires in"),
     ("linter that scans", "a migration linter"),
-    (
-        "local scan preview",
-        "the client's own build tooling preview",
-    ),
     ("narrow a scan", "a database's own table scan"),
     ("full table scan", "a database's own table scan"),
+    ("full-table scan", "a database's own table scan"),
+    ("sequential scan", "a database's own table scan"),
+    ("sequential-scan", "a database's own table scan"),
+    ("rows.scan(", "Go's database/sql method, by its own name"),
+    (").scan(&", "GORM's method, by its own name"),
+    (
+        "configurationpropertiesscan",
+        "a Spring annotation, by its own name",
+    ),
 ];
 
 /// Whether `word` (lowercase) is a form of re-scan.
