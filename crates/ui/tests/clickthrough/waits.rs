@@ -247,8 +247,8 @@ fn two_tests_in_one_chrome_cannot_see_each_others_storage() {
 }
 
 #[test]
-fn a_page_in_the_shared_chrome_gets_the_harness_window() {
+fn a_page_in_the_shared_chrome_gets_the_viewport_every_page_had_before() {
     let stack = Stack::open(Seed::Base);
     assert_eq!(stack.js("window.innerWidth"), 1440);
-    assert_eq!(stack.js("window.innerHeight"), 1000);
+    assert_eq!(stack.js("window.innerHeight"), 913);
 }

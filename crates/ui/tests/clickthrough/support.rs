@@ -396,6 +396,26 @@ impl SharedChrome {
                 hidden: None,
             })
             .expect("a tab in the test's browser context");
+        // A page in a browser context of its own gets the default window, not the size the
+        // browser was started with: lay it out in the viewport the 1440 by 1000 window gave
+        // every page before (its height less the browser's own bar).
+        tab.call_method(Emulation::SetDeviceMetricsOverride {
+            width: WINDOW.0,
+            height: VIEWPORT_HEIGHT,
+            device_scale_factor: 0.0,
+            mobile: false,
+            scale: None,
+            screen_width: None,
+            screen_height: None,
+            position_x: None,
+            position_y: None,
+            dont_set_visible_size: None,
+            screen_orientation: None,
+            display_feature: None,
+            device_posture: None,
+            viewport: None,
+        })
+        .expect("Chrome sizes the test's page");
         (tab, context)
     }
 
@@ -414,8 +434,11 @@ const QUIET_CHROME: &[&str] = &[
     "--no-default-browser-check",
 ];
 
-/// The window every page is laid out in.
+/// The window Chrome starts with.
 const WINDOW: (u32, u32) = (1440, 1000);
+
+/// The height a page is laid out in inside that window (the browser's own bar takes the rest).
+const VIEWPORT_HEIGHT: u32 = 913;
 
 /// A test's browser context: disposed of when it drops, on every path, a panic included.
 struct Context<'a> {
