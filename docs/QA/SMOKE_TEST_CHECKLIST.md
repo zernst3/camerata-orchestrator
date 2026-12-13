@@ -16,6 +16,8 @@ pull requests into it, each story's proof comment ("Smoke test:" line) and each 
 flow: the Fix foundation (#252), the AI features (#384) and the agent pack (#387). Anything that had
 not landed by then is under [Cannot be smoked yet](#cannot-be-smoked-yet). Lines marked "gate AD"
 are for PRs 1030, 1033, 1037 and 1041, which landed on 2026-12-12 (up to `f68ce2da`).
+The third review round added the pull requests that landed on 2026-12-13, up to `ab60381e`
+(PR 1050): PI-20 and rows in the tables below.
 
 ## How to use it
 
@@ -411,12 +413,17 @@ judgments instead; by hand, deterministic only is the zero-token path.
   starts: the estimate shows before **Start inspection**. **Tags:** Zero-token. Covered by the
   click-through `estimate_effort` (`crates/ui/tests/clickthrough/estimate_effort.rs`).
 - **Steps:** In the project of PI-2, on **Inspection**, choose **Agent finder** as the finder and read
-  the box labelled **Estimated cost**. Then, in **Settings**, **This project**, **Limits**, raise the
-  effort of one stage under **Inspection stage effort**, go back to **Inspection** and read the box again.
+  the box labelled **Estimated cost**. Then click **Settings**; under **Limits** (in This project)
+  click **Effort**, raise one stage under "Inspection stage effort" (say **Group review** from
+  medium, its default, to high) and click **Save limits**. Go back to **Inspection** and read the
+  box again.
 - **You should see:** the box labelled **Estimated cost** shows a figure and the line "Finder stage
   about $..., group review about $..., fix stage about $...." followed by "The rule fit judge and the
-  duplicate check are extra and are not in the figure." After the raise, the stage you raised costs more
-  in the figure. If a saved limit cannot be read, the box reads "Estimate not available for the Agent finder".
+  duplicate check are extra and are not in the figure." The save says "Limits saved. They apply
+  from the next run start." After the raise, the stage you raised and the total cost more and the
+  other stages stay the same (in the round 3 walk on the sample, Group review to high took the total
+  from about $6.61 to about $25.81 and group review from $4.32 to $23.52; finder $2.17 and fix $0.12
+  stayed). If a saved limit cannot be read, the box reads "Estimate not available for the Agent finder".
 - [ ] Pass
 - Problem: ______
 
