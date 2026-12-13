@@ -646,18 +646,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    credential tokens, secret-bearing file paths, TLS verification disabled, ranked Critical, free +
    instant).
 
-   **Scan-type selector, what to run.** At audit-start two checkboxes decide which passes run, both
-   **on by default** (today's behavior):
-   - **AI architectural review**: the LLM scan of architectural/structured/prose rules (and the deep
-     tier). Unticking it skips **every** model call: **no tokens** are spent.
-   - **Deterministic scans (floor + linters)**: the always-on security floor **plus** the scan-time
-     mechanical preview (below). Local, **no LLM, no tokens**.
+   **Checks to run, what to run.** At the start of an inspection, the **Checks to run** select on the Inspection screen decides which checks run. **All checks** is the default. The three choices are:
+   - **All checks**: the deterministic checks and the AI review.
+   - **AI review only**: the model reviews your ticked rules. The security floor and the linters are skipped.
+   - **Deterministic checks only**: the always-on security floor **plus** the mechanical linters, run on your machine. It calls no model, so it **costs nothing** and spends **no tokens**.
 
-   The operator needs at least one ticked; if the operator unticks both, Camerata runs both rather than nothing. **Pick
-   deterministic-only** for a fast, free pass (it's also the cleanest way to sanity-check the linter
-   findings); **pick AI-only** for just the judgment review. The deep-report toggle is hidden when AI
-   review is off (the deep tier is itself an LLM pass). The scan-mode picker below (Parallel /
-   Sequential / Background / Batch) is unchanged.
+   Pick **Deterministic checks only** for a fast, free pass (it is also the cleanest way to sanity-check the linter findings). Pick **AI review only** for just the judgment review. The **Deep compliance and security (opt-in)** option is hidden when the run calls no model, because the deep tier is itself an LLM pass. The **Run mode** select (Engine finder only) sets how the model is called, and this choice does not change it.
 
    **Two different axes, and conflating them is the usual confusion.** A finding row carries both,
    and they answer different questions:
@@ -1964,16 +1958,16 @@ Everything after the finder is the same for both: the possible-duplicate check, 
 - **In the app:** open **Review** (§3a), then the **Settings** tab (key `5`) and pick **Finder**:
   **Agent (one model reviews each part)** or **Engine (rule by rule)**. The row's note reads "agent:
   one model reviews each part; engine: rule by rule". The choice is saved on the project the moment it
-  is picked, and it can be changed only while no run is in flight. The **Review** button appears once a
-  scan has produced a result. A deterministic-only scan (untick **AI architectural review**) calls no
-  model, so it can be used to get to the Review screen before the first paid scan.
+  is picked, and it can be changed only while no run is in flight. The **Review** button appears once an
+  inspection has produced a result. A **Deterministic checks only** inspection (**Checks to run**) calls no
+  model, so it can be used to get to the Review screen before the first paid inspection.
 - **On the command line:** `camerata inspect` (the default finder is `agent`; `--finder engine` picks the scan passes instead). `--finder-model
   <ID>` sets its model. The command line refuses `--finder agent` together with `--consensus`, and
   refuses an incremental re-inspection ("--finder agent needs a full inspection ... Pass --full"), so
   add `--full` when an earlier inspection of the same code exists. The app does not show that refusal
   and needs no action: **an Agent run is always a full run.** The app reads the stored baseline only for
-  the Engine finder (`uses_prior_manifest`), so an Agent scan reviews every file whether or not
-  **Full scan** is ticked. `--finder-force-pieces K` is for internal runs only.
+  the Engine finder (`uses_prior_manifest`), so an Agent inspection reviews every file whether or not
+  **Full inspection** is ticked. `--finder-force-pieces K` is for internal runs only.
 - A saved run keeps the finder it started with: a resume prints "The finder stays on agent, the one
   this run started with." even if the project's setting changed since.
 
@@ -2216,7 +2210,7 @@ OpenRouter id cannot slip through when a model list is empty.
 6. Leave **Calibration** alone: the agent finder does not call it, but on a client engagement it is
    still checked by the client lock and the price check, so it must still be a Claude model. It also
    becomes the fix model when the `fix_on_haiku` measure is off. Leave the rest on their defaults.
-7. **Full scan** makes no difference to the Agent finder: an Agent run always reviews every file (the
+7. **Full inspection** makes no difference to the Agent finder: its box is ticked and locked, and an Agent run always reviews every file (the
    baseline the app keeps after a scan is read only by the Engine finder).
 8. Set a **Spend limit (USD)**. A client inspection does not start without one (§3c step 4). An
    internal session may leave it blank; the run then goes to completion with no Cost panel.
@@ -2254,9 +2248,9 @@ This is the order of a paid run, with every control the scan screen shows.
 |---|---|
 | **Audit model** | The model for the scan passes of this run (hint: "Faster models finish sooner; stronger models catch more."). Wins over the project's Audit model for this run only. |
 | **Calibration model** | The model for stage 1 of this run ("Recalibrates severity + flags low-confidence findings. Default = the scan model; pick a stronger one for cheap-scan-plus-smart-verify."). Also wins for this run only. Not used by the agent finder. |
-| **What to scan** | Two checkboxes, both on by default: **AI architectural review** and **Deterministic scans (floor + linters)**. Untick AI for a free, token-free pass. At least one must be ticked; unticking both runs both. |
+| **Checks to run** | A select: **All checks** (the default), **AI review only** or **Deterministic checks only**. Deterministic checks only calls no model, costs nothing and skips the AI review. AI review only skips the security floor and the linters. |
 | **Scan mode** | A select: **Default (batch on the API backend, else parallel)**, **Parallel (real time)**, **Sequential (real time, slower, gentlest)**, **Background job (walk away, default mode)** or **Batch (50% off, async, API key required)**. The app picks for the scan's size and marks it "✓ auto-selected for this scan's size": Background job for more than one repo or more than 150 files, otherwise Default. The agent finder is not batched (each piece is a live conversation). |
-| **Full scan** | Tick **Re-scan every file (ignore the incremental cache)**. Off by default: a re-scan sends only files changed since the last scan and reuses the rest. The first scan is full regardless. It has no effect when the finder is Agent: an Agent run always reviews every file. |
+| **Full inspection** | The box reads **Inspect every file**. Off by default for the Engine finder: a second inspection reuses results for files that did not change, and the first inspection of a project is always full. Tick it to inspect every file again. For the Agent finder the box is ticked and locked, because an Agent run always inspects every file. |
 | **Spend limit (USD)** | Required for a client inspection; optional when **Client engagement** is off, where blank is "no limit". See step 4. A value that is not a positive amount is refused with "The spend limit "x" is not a positive dollar amount. Enter a number such as 25, or clear the field for no limit." A leading `$` and thousands commas are accepted. The pre-flight (step 3a) suggests a limit. |
 | **Deep compliance & security (opt-in)** | Adds about three extra whole-repo passes (SOC-2 gap analysis, deep security audit, threat model). The most expensive option; advisory only (§11). |
 
@@ -5593,7 +5587,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 | Limit what a scan can spend | **Spend limit (USD)** on the scan screen, or `--max-cost-usd` (§3c). |
 | Keep going after a cost pause | **Approve and continue**, then **Confirm and resume** (§3c). |
 | Finish a scan that failed or was interrupted | **Run what remains** (§3c, §11a). |
-| Do a free pass first | Untick **AI architectural review** (§3c). |
+| Do a free pass first | Set **Checks to run** to **Deterministic checks only** (§3c). |
 | Open the review screen | **Review** next to the kind tabs (§3a). |
 | Review an inspection run with `camerata inspect` | Close the app, run `camerata run import --run <ID>`, open the app (§3d). |
 | Decide a whole group at once | Tree > the node > **Confirm all** / **Ignore all** / **False positive all** / **Tech debt all** (§3a). |
@@ -5788,7 +5782,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Inspection | Per-repo rule table, repo select, "Needs option" filter | 3 |
 | Inspection | **Audit code against selected rules** | 3, 3c |
 | Scan screen | **Client name** | 3c, 11a |
-| Scan screen | **Audit model**, **Calibration model**, **What to scan**, **Scan mode**, **Full scan**, **Spend limit (USD)**, **Deep compliance and security (opt-in)** | 3c |
+| Inspection screen | **Audit model**, **Calibration model**, **Checks to run**, **Scan mode**, **Full inspection**, **Spend limit (USD)**, **Deep compliance and security (opt-in)** | 3c |
 | Scan screen | Estimated cost, **Actual cost** | 3c |
 | Scan screen | **■ Stop scan**, stall warning, progress bar | 3c |
 | Scan screen | **Cost** panel, **Approve and continue**, **Confirm and resume**, **Stop here**, **Back** | 3c |
