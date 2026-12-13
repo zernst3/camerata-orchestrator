@@ -3203,14 +3203,28 @@ pub fn runs_of_project(
 /// Delete the oldest runs of `project_key` beyond the newest `keep`. A run that is not complete
 /// is deleted only when a newer complete run exists for the same commits, and neither a run a
 /// live process works on nor a client engagement's run (it holds the sealed report the app
-/// imports) is ever deleted here. Returns the ids deleted.
+/// imports) is ever deleted here. Returns the ids deleted and the runs it could not remove in full.
 ///
 /// `claude_dir` is Claude Code's session folder: a run's Claude Code sessions are removed before
 /// its folder (#889), because the folder holds the only list of their ids. A run whose sessions
 /// cannot all be removed (or whose list cannot be read, or that names sessions when there is no
 /// folder to remove them from) is kept, and the cleanup tries it again next time.
-pub fn prune_runs(project_key: &str, keep: usize, claude_dir: Option<&Path>) -> Vec<String> {
-    prune_runs_in_with(&runs_dir(), project_key, keep, claude_dir)
+///
+/// A run folder is removed as a delete removes it (#1011): `run.json` renamed to
+/// [`DELETING_RECORD_FILE`] first, then the folder. A folder whose removal stops part way is
+/// reported failed and stays findable by its marked record: the next cleanup of the project, or
+/// a project delete, removes the rest.
+pub fn prune_runs(project_key: &str, keep: usize, claude_dir: Option<&Path>) -> Pruned {
+    prune_runs_report_in(&runs_dir(), project_key, keep, claude_dir)
+}
+
+/// What a saved-run cleanup did ([`prune_runs`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pruned {
+    /// The runs removed in full.
+    pub deleted: Vec<String>,
+    /// Runs the cleanup set out to remove and could not remove in full, each with why.
+    pub failed: Vec<(String, String)>,
 }
 
 /// [`prune_runs_in_with`] for runs that name no Claude Code session (what the cleanup tests use).
@@ -3218,12 +3232,23 @@ pub fn prune_runs_in(root: &Path, project_key: &str, keep: usize) -> Vec<String>
     prune_runs_in_with(root, project_key, keep, None)
 }
 
+/// [`prune_runs_report_in`], the runs removed in full.
 pub fn prune_runs_in_with(
     root: &Path,
     project_key: &str,
     keep: usize,
     claude_dir: Option<&Path>,
 ) -> Vec<String> {
+    prune_runs_report_in(root, project_key, keep, claude_dir).deleted
+}
+
+/// [`prune_runs`] in the runs folder `root`.
+pub fn prune_runs_report_in(
+    root: &Path,
+    project_key: &str,
+    keep: usize,
+    claude_dir: Option<&Path>,
+) -> Pruned {
     let mut runs: Vec<RunRecord> = list_runs_in(root)
         .into_iter()
         .filter(|r| r.project_key == project_key)
@@ -3248,7 +3273,10 @@ pub fn prune_runs_in_with(
                 .iter()
                 .any(|n| n.status == RunStatus::Complete && commits(n) == commits(run))
     };
-    let mut deleted = Vec::new();
+    let mut pruned = Pruned::default();
+    // A run an earlier cleanup or delete could not finish removing first: it was ruled deletable
+    // then, and only its marked record is left to find it by.
+    finish_marked_runs(root, project_key, claude_dir, &mut pruned);
     for (idx, listed) in runs.iter().enumerate().skip(keep) {
         let newer = &runs[..idx];
         // The listed record is enough to rule a run out, so a run that may not go is passed over
@@ -3269,37 +3297,87 @@ pub fn prune_runs_in_with(
         if !deletable(&run, newer) {
             continue;
         }
-        // The run's Claude Code sessions go first (#889): its folder holds the only list of
-        // their ids, so a run whose sessions cannot all be removed stays, ids and all.
-        let Ok((_, ids)) =
-            crate::client_source::run_sessions::remove_listed_session_ids(claude_dir, &dir)
-        else {
-            continue;
-        };
-        // The record goes next, under the lock (and the list's lock, #940, so no session listed
-        // since is lost with the folder): from then on the folder is no run anything can open or
-        // list, even if the rest of it cannot be deleted.
-        let removed = crate::client_source::purge::remove_after_sessions_with(
-            claude_dir,
-            &dir,
-            &ids,
-            None,
-            |dir| match std::fs::remove_file(dir.join("run.json")) {
-                Ok(()) => {
-                    let _ = std::fs::remove_dir_all(dir);
-                    crate::client_source::PurgeOutcome::Removed
-                }
-                Err(e) => crate::client_source::PurgeOutcome::Failed {
-                    error: e.to_string(),
-                },
-            },
-        );
-        if removed.is_clear() {
-            deleted.push(run.run_id.clone());
-        }
+        remove_pruned_run(claude_dir, &dir, &run.run_id, &mut pruned);
         drop(lock);
     }
-    deleted
+    pruned
+}
+
+/// Remove the run folder `dir` (`run_id`) the cleanup ruled deletable, under its lock (held by the
+/// caller): its Claude Code sessions first (#889; its folder holds the only list of their ids, so a
+/// run whose sessions cannot all be removed stays, ids and all), then the folder under the list's
+/// lock (#940, so no session listed since is lost with it, and no model call of the list is in
+/// flight, #1000). The folder goes as a delete removes it (#1011): `run.json` renamed to
+/// [`DELETING_RECORD_FILE`] first, so from then on nothing can open or list the run, while a folder
+/// whose removal stops part way is still found by its marked record by the next cleanup or project
+/// delete. Whatever is not removed in full is reported in `pruned.failed`.
+fn remove_pruned_run(claude_dir: Option<&Path>, dir: &Path, run_id: &str, pruned: &mut Pruned) {
+    let ids = match crate::client_source::run_sessions::remove_listed_session_ids(claude_dir, dir) {
+        Ok((_, ids)) => ids,
+        Err(why) => {
+            pruned.failed.push((
+                run_id.to_string(),
+                format!("its Claude Code sessions were not all removed ({why}), so it is kept"),
+            ));
+            return;
+        }
+    };
+    let removed = crate::client_source::purge::remove_after_sessions_with(
+        claude_dir,
+        dir,
+        &ids,
+        None,
+        crate::client_source::purge::remove_run_folder,
+    );
+    match removed {
+        crate::client_source::PurgeOutcome::Failed { error } => {
+            pruned.failed.push((run_id.to_string(), error));
+        }
+        outcome if outcome.is_clear() => pruned.deleted.push(run_id.to_string()),
+        other => pruned
+            .failed
+            .push((run_id.to_string(), format!("{}: {other:?}", dir.display()))),
+    }
+}
+
+/// Finish the run folders of `project_key` in `root` whose removal an earlier cleanup or delete
+/// started and could not finish: no `run.json`, a marked record ([`DELETING_RECORD_FILE`]). Each
+/// is removed under its lock ([`lock_for_delete`]); one a live process holds is left and reported.
+fn finish_marked_runs(
+    root: &Path,
+    project_key: &str,
+    claude_dir: Option<&Path>,
+    pruned: &mut Pruned,
+) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut dirs: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+    dirs.sort();
+    for dir in dirs {
+        if std::fs::symlink_metadata(dir.join("run.json")).is_ok() {
+            continue;
+        }
+        let Ok((record, _)) = load_record_file(&dir, DELETING_RECORD_FILE) else {
+            continue;
+        };
+        if record.project_key != project_key {
+            continue;
+        }
+        let lock = match lock_for_delete(&dir) {
+            Ok(DeleteLock::Held(lock)) => lock,
+            Ok(DeleteLock::Absent) => continue,
+            Err(e) => {
+                pruned.failed.push((
+                    record.run_id.clone(),
+                    format!("its lock could not be taken ({e}), so it is kept"),
+                ));
+                continue;
+            }
+        };
+        remove_pruned_run(claude_dir, &dir, &record.run_id, pruned);
+        drop(lock);
+    }
 }
 
 #[cfg(test)]
