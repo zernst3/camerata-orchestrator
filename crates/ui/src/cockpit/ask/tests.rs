@@ -346,16 +346,15 @@ async fn a_failed_focused_read_says_so_and_sends_nothing() {
 async fn a_late_reply_for_one_row_never_lands_in_the_next_rows_chat() {
     use super::test_support::ask_mark;
     use wiremock::matchers::{method, path};
-    use wiremock::{Mock, ResponseTemplate};
+    use wiremock::Mock;
     const LATE: &str = "LATE-REPLY-ABOUT-ROW-A";
     let stub = AskStub::start().await;
     Mock::given(method("POST"))
         .and(path("/api/chat"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({ "text": LATE, "backend": "api" }))
-                .set_delay(std::time::Duration::from_millis(2500)),
-        )
+        .respond_with(crate::chat::tests_router::RoutedResponder {
+            text: LATE.to_string(),
+            delay_ms: 2500,
+        })
         .with_priority(1)
         .mount(&stub.server)
         .await;

@@ -1,0 +1,72 @@
+{
+  "rules": {
+    "AI-APP-NO-BROWSER-PROVIDER-CALLS-1": {
+      "answered_by": [
+        "pattern checker"
+      ],
+      "fires": [
+        {
+          "case": "browser-gemini-client",
+          "file": "web/src/components/GeminiHelper.tsx",
+          "line": 7,
+          "points_to": [],
+          "severity": "high"
+        },
+        {
+          "case": "browser-provider-axios",
+          "file": "web/src/components/AxiosAsk.tsx",
+          "line": 10,
+          "points_to": [],
+          "severity": "high"
+        },
+        {
+          "case": "browser-provider-fetch",
+          "file": "web/src/components/QuickAsk.tsx",
+          "line": 7,
+          "points_to": [],
+          "severity": "high"
+        },
+        {
+          "case": "browser-public-key-switch",
+          "file": "web/src/components/DemoChat.tsx",
+          "line": 8,
+          "points_to": [
+            "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+          ],
+          "severity": "high"
+        },
+        {
+          "case": "browser-sdk-switch",
+          "file": "web/src/components/ChatBox.tsx",
+          "line": 7,
+          "points_to": [],
+          "severity": "high"
+        }
+      ],
+      "not_assessed": [
+        {
+          "case": "browser-gemini-client-undetermined",
+          "file": "web/src/lib/acmeGemini.ts",
+          "grade": "not_assessed",
+          "line": 5
+        }
+      ],
+      "quiet_twins": [
+        "browser-gemini-client-no-key-twin",
+        "browser-gemini-client-server-twin",
+        "browser-gemini-client-undetermined-twin",
+        "browser-own-endpoint-twin",
+        "browser-provider-axios-body-url-twin",
+        "browser-provider-fetch-no-header-twin",
+        "browser-sdk-switch-comment-twin",
+        "browser-sdk-switch-pages-api-twin",
+        "browser-sdk-switch-server-twin"
+      ],
+      "sent_to_model": false,
+      "severity_bounds": {
+        "max": "critical",
+        "min": "high"
+      }
+    }
+  }
+}

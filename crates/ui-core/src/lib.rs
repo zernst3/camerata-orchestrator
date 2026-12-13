@@ -9,6 +9,7 @@
 
 pub mod adopt;
 pub mod backend;
+pub mod chat_router;
 pub mod convention_view;
 pub mod csv_cell;
 pub mod decision_memory;
