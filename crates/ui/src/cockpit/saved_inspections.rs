@@ -448,7 +448,7 @@ mod tests {
             origin: "cockpit".to_string(),
             remaining_parts: 4,
             estimate_usd: 0.25,
-            estimate_unknown: false,
+            estimate_kind: camerata_ui_core::saved_inspections::EstimateKind::Known,
             resumable_here: matches!(status, SavedStatus::Interrupted | SavedStatus::Incomplete),
             reasons: Vec::new(),
             started_on_build: Some("aaaaaaaaaaaa".to_string()),
@@ -529,7 +529,7 @@ mod tests {
         let zero: SavedInspection = serde_json::from_value(serde_json::json!({
             "id": "r1", "started": "2026-10-29T10:00:00Z", "repos": ["acme/one"],
             "status": "interrupted", "origin": "cockpit", "remaining_parts": 2,
-            "estimate_usd": 0.0, "estimate_unknown": false, "resumable_here": true,
+            "estimate_usd": 0.0, "estimate_kind": "known", "resumable_here": true,
             "reasons": []
         }))
         .unwrap();

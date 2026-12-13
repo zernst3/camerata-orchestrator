@@ -11,6 +11,8 @@
 
 use serde::Deserialize;
 
+pub use camerata_api_types::inspection_estimate::EstimateKind;
+
 /// Where a saved inspection stands (the server's `InspectionStatus`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,11 +43,11 @@ pub struct SavedInspection {
     pub remaining_parts: usize,
     #[serde(default)]
     pub estimate_usd: f64,
-    /// True when the cost of finishing it is not known (#1124): some of the work left has no
-    /// price, so `estimate_usd` is not a figure and the offer shows none. Absent from a server
-    /// that does not send it, which reads as a known cost.
+    /// `estimate_usd` is the cost ([`EstimateKind::Known`]), the priced lower bound of the cost
+    /// ([`EstimateKind::AtLeast`]), or not a figure at all ([`EstimateKind::NotKnown`], #1124).
+    /// A missing kind reads as not known: the offer never shows a figure it cannot vouch for.
     #[serde(default)]
-    pub estimate_unknown: bool,
+    pub estimate_kind: EstimateKind,
     /// Whether this screen can resume it: unfinished, started here and on this build.
     #[serde(default)]
     pub resumable_here: bool,
@@ -206,13 +208,16 @@ impl SavedInspection {
             );
         }
         // A cost that is not known reads as not known, never as a dollar figure (#1124, #576).
-        let cost = if self.estimate_unknown {
-            "the cost of finishing it is not known".to_string()
-        } else {
-            format!(
+        let cost = match self.estimate_kind {
+            EstimateKind::Known => format!(
                 "finishing it should cost about ${:.2} more",
                 self.estimate_usd
-            )
+            ),
+            EstimateKind::AtLeast => format!(
+                "finishing it should cost at least ${:.2} more",
+                self.estimate_usd
+            ),
+            EstimateKind::NotKnown => "the cost of finishing it is not known".to_string(),
         };
         format!(
             "Started {} on {repos}. {parts} {noun} remain; {cost}. Work already paid for is not \
@@ -322,7 +327,7 @@ mod tests {
             origin: "cockpit".to_string(),
             remaining_parts: 3,
             estimate_usd: 0.5,
-            estimate_unknown: false,
+            estimate_kind: EstimateKind::Known,
             resumable_here: matches!(status, SavedStatus::Interrupted | SavedStatus::Incomplete),
             reasons: Vec::new(),
             started_on_build: Some("aaaaaaaaaaaa".to_string()),
@@ -529,7 +534,7 @@ mod tests {
     }
 
     /// #1124: a cost that is not known reads as not known. The server sends `estimate_usd: 0.0`
-    /// for an unpriced run, with `estimate_unknown` set; the offer must not turn that 0 into
+    /// for an unpriced run, with `estimate_kind` "not_known"; the offer must not turn that 0 into
     /// "$0.00".
     #[test]
     fn an_unknown_cost_reads_as_not_known_never_as_a_dollar_figure() {
@@ -542,7 +547,7 @@ mod tests {
                 "origin": "cockpit",
                 "remaining_parts": 4,
                 "estimate_usd": 0.0,
-                "estimate_unknown": true,
+                "estimate_kind": "not_known",
                 "resumable_here": true,
                 "reasons": []
             }]
@@ -570,7 +575,7 @@ mod tests {
                 "origin": "cockpit",
                 "remaining_parts": 4,
                 "estimate_usd": 0.0,
-                "estimate_unknown": false,
+                "estimate_kind": "known",
                 "resumable_here": true,
                 "reasons": []
             }]
@@ -581,6 +586,84 @@ mod tests {
             summary.contains("should cost about $0.00 more"),
             "{summary}"
         );
+    }
+
+    /// #1124, the owner's ruling: a partly known cost reads "at least", as the resume plan does,
+    /// and the figure is the priced lower bound.
+    #[test]
+    fn a_partly_known_cost_reads_at_least_as_the_resume_plan_does() {
+        let body = serde_json::json!({
+            "inspections": [{
+                "id": "r1",
+                "started": "2026-10-29T10:00:00Z",
+                "repos": ["acme/one"],
+                "status": "interrupted",
+                "origin": "cockpit",
+                "remaining_parts": 4,
+                "estimate_usd": 2.5,
+                "estimate_kind": "at_least",
+                "resumable_here": true,
+                "reasons": []
+            }]
+        });
+        let parsed: SavedInspections = serde_json::from_value(body).unwrap();
+        assert_eq!(
+            parsed.inspections[0].summary(),
+            "Started 2026-10-29T10:00:00Z on acme/one. 4 parts remain; finishing it should cost at \
+             least $2.50 more. Work already paid for is not sent again."
+        );
+    }
+
+    /// #1124, fail closed: a listing with no `estimate_kind` (an older server) reads as not known,
+    /// never as the $0.00 it carries.
+    #[test]
+    fn a_listing_with_no_estimate_kind_reads_as_not_known() {
+        let body = serde_json::json!({
+            "inspections": [{
+                "id": "r1",
+                "started": "2026-10-29T10:00:00Z",
+                "repos": ["acme/one"],
+                "status": "interrupted",
+                "origin": "cockpit",
+                "remaining_parts": 4,
+                "estimate_usd": 0.0,
+                "resumable_here": true,
+                "reasons": []
+            }]
+        });
+        let parsed: SavedInspections = serde_json::from_value(body).unwrap();
+        let summary = parsed.inspections[0].summary();
+        assert!(
+            summary.contains("the cost of finishing it is not known"),
+            "{summary}"
+        );
+        assert!(!summary.contains('$'), "{summary}");
+    }
+
+    /// #1124, fail closed: a kind this build does not know reads as not known.
+    #[test]
+    fn an_unrecognized_estimate_kind_reads_as_not_known() {
+        let body = serde_json::json!({
+            "inspections": [{
+                "id": "r1",
+                "started": "2026-10-29T10:00:00Z",
+                "repos": ["acme/one"],
+                "status": "interrupted",
+                "origin": "cockpit",
+                "remaining_parts": 4,
+                "estimate_usd": 0.0,
+                "estimate_kind": "probably",
+                "resumable_here": true,
+                "reasons": []
+            }]
+        });
+        let parsed: SavedInspections = serde_json::from_value(body).unwrap();
+        let summary = parsed.inspections[0].summary();
+        assert!(
+            summary.contains("the cost of finishing it is not known"),
+            "{summary}"
+        );
+        assert!(!summary.contains('$'), "{summary}");
     }
 
     #[test]
