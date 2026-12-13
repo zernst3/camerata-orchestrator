@@ -1129,7 +1129,7 @@ fn chunk_request(
             .with_max_tokens(staged_max_tokens(
                 chunk.len(),
                 OUTPUT_TOKENS_PER_MEMBER,
-                camerata_ui_core::scan::GROUP_REVIEW_EFFORT,
+                run_stage_effort(camerata_api_types::limits::InspectionStage::GroupReview),
             ))
             .with_temperature(AUDIT_TEMPERATURE)
             .with_response_schema(reply_schemas::stage2_reply_schema())
@@ -2105,7 +2105,7 @@ pub async fn review_groups(
                 .with_max_tokens(staged_max_tokens(
                     1,
                     2_000,
-                    camerata_ui_core::scan::GROUP_REVIEW_EFFORT,
+                    run_stage_effort(camerata_api_types::limits::InspectionStage::GroupReview),
                 ))
                 .with_temperature(AUDIT_TEMPERATURE)
                 .with_response_schema(reply_schemas::rule_summary_reply_schema())
@@ -2241,7 +2241,7 @@ pub async fn review_groups(
     let mut rebuilt = crate::review_tree::build_tree(
         &mut report.findings,
         &mut report.discarded,
-        prev,
+        prev.as_ref(),
         &crate::review_tree::ToolMap::builtin(),
         &run_id,
     );
@@ -2465,10 +2465,7 @@ pub async fn review_groups_metered(
     let meter = UsageMeter::continuing(controls.clone(), &prior);
     // The stage's pause reaches the job state the UI polls, as the scan's own meter does.
     if let Some((jobs, id)) = cfg.job {
-        let (jobs, id) = (jobs.clone(), id.to_string());
-        meter.set_job_sink(crate::cost_checkpoint::CheckpointSink::new(move |cp| {
-            jobs.set_cost_checkpoint(&id, cp.clone());
-        }));
+        meter.follow_job(jobs, id);
     }
     // A run the cost checkpoint paused stays paused: this fresh meter learns the stop from the
     // scan's record, so the stage sends nothing and is recorded NOT RUN (see

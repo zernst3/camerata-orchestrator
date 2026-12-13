@@ -836,3 +836,102 @@ fn a_refused_batch_item_is_an_error_row_and_is_absent_from_the_results_map() {
     );
     assert!(results.responses.contains_key("c0-b1"));
 }
+
+/// #889: the session is on the run's list ON DISK before the call is made. The stand-in copies
+/// the list as it starts, so what it saw is what a crash during the call would have left.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_journaled_sink_has_the_session_on_disk_before_the_call_runs() {
+    let fake = FakeClaude::new(
+        "journal-first",
+        r#"#!/bin/sh
+D="$(dirname "$0")"
+cp "$D/list.jsonl" "$D/seen-at-start.txt"
+printf '%s\n' "$@" > "$D/args.txt"
+cat > /dev/null
+printf '%s\n' '{"type":"result","is_error":false,"result":"OK","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+"#,
+    );
+    let _env = fake_cli_env(&fake.dir, 5);
+    let list = fake.dir.join("list.jsonl");
+    let sink = SessionSink::journaled(&list);
+    let llm = cli_llm().with_session_sink(sink.clone());
+
+    llm.complete(LlmRequest::new("a prompt").with_model("claude-sonnet-5-5"))
+        .await
+        .expect("fake claude answers");
+
+    let args = std::fs::read_to_string(fake.dir.join("args.txt")).unwrap();
+    let lines: Vec<&str> = args.lines().collect();
+    let at = lines.iter().position(|a| *a == "--session-id").unwrap();
+    let seen = std::fs::read_to_string(fake.dir.join("seen-at-start.txt")).unwrap();
+    assert!(
+        seen.contains(lines[at + 1]),
+        "the list on disk named the session when the call started: {seen}"
+    );
+    let kept = crate::session_sink::read_session_list(&list).unwrap();
+    assert_eq!(kept, sink.snapshot());
+}
+
+/// #889: a list that cannot be written means no call is made (fail closed), and the error says
+/// so in plain words.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_list_that_cannot_be_written_means_no_call_is_made() {
+    let fake = FakeClaude::new(
+        "journal-unwritable",
+        r#"#!/bin/sh
+touch "$(dirname "$0")/ran.txt"
+cat > /dev/null
+printf '%s\n' '{"type":"result","is_error":false,"result":"OK","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+"#,
+    );
+    let _env = fake_cli_env(&fake.dir, 5);
+    // A plain file where the list's folder should be: nothing can be created under it.
+    let blocker = fake.dir.join("blocker");
+    std::fs::write(&blocker, "not a folder").unwrap();
+    let sink = SessionSink::journaled(blocker.join("lists").join("run.jsonl"));
+    let llm = cli_llm().with_session_sink(sink.clone());
+
+    let err = llm
+        .complete(LlmRequest::new("prompt").with_model("claude-sonnet-5-5"))
+        .await
+        .expect_err("the call must not be made");
+
+    let text = format!("{err:#}");
+    assert!(
+        text.contains("could not be written") && text.contains("Nothing was sent to the model"),
+        "{text}"
+    );
+    assert!(
+        !fake.dir.join("ran.txt").exists(),
+        "the stand-in claude was never started"
+    );
+    assert!(
+        sink.snapshot().is_empty(),
+        "nothing was recorded as spawned"
+    );
+}
+
+/// #889: a sink made for a run with nowhere to keep its list refuses every call.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_refusing_sink_makes_no_call() {
+    let fake = FakeClaude::new(
+        "journal-refusing",
+        r#"#!/bin/sh
+touch "$(dirname "$0")/ran.txt"
+cat > /dev/null
+"#,
+    );
+    let _env = fake_cli_env(&fake.dir, 5);
+    let llm = cli_llm().with_session_sink(SessionSink::refusing("there is no place for the list"));
+
+    let err = llm
+        .complete(LlmRequest::new("prompt").with_model("claude-sonnet-5-5"))
+        .await
+        .expect_err("refused");
+
+    assert!(format!("{err:#}").contains("there is no place for the list"));
+    assert!(!fake.dir.join("ran.txt").exists());
+}

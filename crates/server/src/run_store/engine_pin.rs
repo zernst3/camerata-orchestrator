@@ -595,10 +595,15 @@ pub fn dirty_note(saved: Option<&EnginePin>, now: &BuildId) -> Option<String> {
 }
 
 /// The refusal to START an inspection for a client on a build that cannot be named exactly: one
-/// with uncommitted changes or no commit. Internal runs are not refused.
+/// with uncommitted changes or no commit. Also while a test clock is set
+/// ([`crate::run_clock::client_refusal`], #780), so no client package is dated by it. Internal
+/// runs are not refused.
 pub fn client_start_refusal(client_engagement: bool, build: &BuildId) -> Option<String> {
     if !client_engagement {
         return None;
+    }
+    if let Some(why) = crate::run_clock::client_refusal(client_engagement) {
+        return Some(why);
     }
     if build.commit.is_none() {
         return Some(

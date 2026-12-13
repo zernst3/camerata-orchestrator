@@ -120,7 +120,7 @@ fn PaneHarness(props: PaneCase) -> Element {
             view: Some(props.view.clone()),
             status: QueueStatus::Ready,
             state: QueueState {
-                cursor: Some(props.cursor.clone()),
+                cursor: Some(props.cursor),
                 ..QueueState::default()
             },
             focus: PaneFocus::Cursor,
@@ -237,7 +237,7 @@ fn PromptHarness(props: PromptCase) -> Element {
                 ..QueueState::default()
             },
             focus: PaneFocus::ReasonPrompt,
-            prompt: Some(props.prompt.clone()),
+            prompt: Some(props.prompt),
             undo: None,
         }
     }

@@ -28,15 +28,6 @@ pub(in crate::cockpit) fn RulesView() -> Element {
     // Import repo scoping (multiselect): which repos the imported rules target. Empty = keep the
     // imported scoping as-is.
     let mut import_repos = use_signal(Vec::<String>::new);
-    let mut emitting_local = use_signal(|| false);
-    // Emitting writes into (and would re-clone) every repo's checkout, so it is off while any
-    // repo's source is deleted on purpose; the notice beside it carries the way back.
-    let source_block = crate::source_ui::use_scan_block();
-    // Emit cascade toggles (each requires the previous): commit to a managed branch → push it →
-    // open a PR. All off = write the ruleset into the local working copy only.
-    let mut emit_branch = use_signal(|| false);
-    let mut emit_push = use_signal(|| false);
-    let mut emit_pr = use_signal(|| false);
 
     // Shared context: the open rule in the detail modal (Tables 1 + 2 both write here).
     let detail_rule = use_signal(|| Option::<ProposedRuleView>::None);
@@ -148,10 +139,24 @@ pub(in crate::cockpit) fn RulesView() -> Element {
         });
     }
 
+    // The rule file a refused inspection start named (#816), opened here by its Show.
+    let rule_file_focus = try_consume_context::<RuleFileFocus>();
+    let focused_file = rule_file_focus.and_then(|RuleFileFocus(f)| f());
+
     rsx! {
         div { class: "page page-wide",
             p { class: "eyebrow", "Project" }
             h1 { class: "h1", "Rules" }
+            if let Some(file) = focused_file {
+                RuleFileProblemBand {
+                    file,
+                    on_close: move |()| {
+                        if let Some(RuleFileFocus(mut f)) = rule_file_focus {
+                            f.set(None);
+                        }
+                    },
+                }
+            }
             p { class: "lede", "Manage the active project's ruleset: repo-local rules, the cross-repo (API contract) rules, the process (commit/PR) rules, and your custom rules. The cross-repo and process rules live at the project level (no repo owns them); the engine's gates read them here. Editing produces one emit that upserts the repo files and the project config — custom rules are preserved." }
 
             div { class: "proj-bar",
@@ -305,71 +310,9 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                             rules: ci_rule_items_from_selections(&p_owned.ruleset.selections, &corpus),
                         }
 
-                        // Emit: write this project's ruleset (base selections + custom) into each
-                        // repo's LOCAL working copy. Rules ONLY ever emit locally; the cascade
-                        // toggles below escalate from there (each requires the previous):
-                        // commit onto a managed branch → push it → open a PR.
-                        div { class: "rules-emit",
-                            button {
-                                class: "btn-run",
-                                disabled: emitting_local() || source_block.is_some(),
-                                onclick: move |_| {
-                                    let id = pid_emit_local.clone();
-                                    let (b, pu, pr) = (emit_branch(), emit_push(), emit_pr());
-                                    emitting_local.set(true);
-                                    spawn(async move {
-                                        let (ok, msg) = emit_project_local(&id, b, pu, pr).await;
-                                        crate::toast::push_toast(
-                                            toasts,
-                                            if ok { crate::toast::ToastKind::Info } else { crate::toast::ToastKind::Error },
-                                            msg,
-                                        );
-                                        emitting_local.set(false);
-                                    });
-                                },
-                                if emitting_local() { "Emitting…" } else { "Emit rules locally" }
-                            }
-                            if let Some(block) = source_block.clone() {
-                                crate::source_ui::ScanBlockNotice { block }
-                            }
-                            // Cascading toggles. Unchecking a level clears the deeper ones so a
-                            // request can never be branch=false but push=true.
-                            label { class: "emit-toggle",
-                                input {
-                                    r#type: "checkbox",
-                                    checked: emit_branch(),
-                                    onchange: move |e| {
-                                        let on = e.checked();
-                                        emit_branch.set(on);
-                                        if !on { emit_push.set(false); emit_pr.set(false); }
-                                    },
-                                }
-                                "Save emits on a new branch"
-                            }
-                            label { class: if emit_branch() { "emit-toggle" } else { "emit-toggle disabled" },
-                                input {
-                                    r#type: "checkbox",
-                                    checked: emit_push(),
-                                    disabled: !emit_branch(),
-                                    onchange: move |e| {
-                                        let on = e.checked();
-                                        emit_push.set(on);
-                                        if !on { emit_pr.set(false); }
-                                    },
-                                }
-                                "Push to GitHub"
-                            }
-                            label { class: if emit_push() { "emit-toggle" } else { "emit-toggle disabled" },
-                                input {
-                                    r#type: "checkbox",
-                                    checked: emit_pr(),
-                                    disabled: !emit_push(),
-                                    onchange: move |e| emit_pr.set(e.checked()),
-                                }
-                                "Open a PR"
-                            }
-                            span { class: "rules-emit-hint", "Rebuilds each repo's AGENTS.md / CONVENTIONS.md / gate config from this project's ruleset into the local checkout. Custom rules are always carried through. Push and Open-a-PR require a connected GitHub token." }
-                        }
+                        // Emit: write this project's ruleset into each repo's LOCAL working copy,
+                        // with the cascade toggles (branch, push, PR) beside it.
+                        EmitControl { project_id: pid_emit_local }
 
                         // Reconcile: read what's ACTUALLY in the repos and rehydrate
                         // each rule's source (alternatives + context) from the rule-bank.
@@ -448,7 +391,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                             let pid_add = p_owned.id.clone();
                             let custom_rules = p_owned.ruleset.custom.clone();
                             let project_id_cr = p_owned.id.clone();
-                            let cr_repo_opts = p_owned.repos.clone();
+                            let cr_repo_opts = &p_owned.repos;
                             rsx! {
                                 // Adopts the same .custom-rule-editor/-actions structure the
                                 // scan-side editor uses (rules.rs ~4596), instead of the
@@ -550,7 +493,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                         // Repo scoping for the import: which repos the imported rules target.
                         // None checked = keep the scoping that's in the imported JSON.
                         {
-                            let import_repo_opts = p_owned.repos.clone();
+                            let import_repo_opts = p_owned.repos;
                             rsx! {
                                 div { class: "repo-multiselect",
                                     span { class: "repo-multiselect-label", "Apply imported rules to:" }
@@ -617,6 +560,51 @@ pub(in crate::cockpit) fn RuleCount(label: String, n: usize) -> Element {
         div { class: "rule-count",
             span { class: "rule-count-n", "{n}" }
             span { class: "rule-count-l", "{label}" }
+        }
+    }
+}
+
+/// The html id of the rule file band on the Rules screen (#816).
+pub(in crate::cockpit) const RULE_FILE_BAND_ID: &str = "rules-file-problem";
+
+/// The `data-control` mark of the band's **Close** (a const, so the click tests can find it).
+pub(in crate::cockpit) const CTRL_CLOSE_RULE_FILE: &str = "close-rule-file";
+
+/// The Rules screen at one rule file that did not load (#816): where the Start inspection error
+/// band's **Show** lands. The file did not load, so it is not in the rule tables below; the band
+/// names it, says what is wrong and what to do, and stays until it is closed.
+#[component]
+pub(in crate::cockpit) fn RuleFileProblemBand(
+    file: RuleFileProblemView,
+    on_close: EventHandler<()>,
+) -> Element {
+    rsx! {
+        div {
+            id: "{RULE_FILE_BAND_ID}",
+            class: "onboard-gate rules-file-problem",
+            role: "alert",
+            "data-file": "{file.path}",
+            // Brought into view as it opens: Show lands on the file, not the top of a long page.
+            onmounted: move |e| {
+                spawn(async move {
+                    let _ = e.scroll_to(dioxus::html::ScrollBehavior::Instant).await;
+                });
+            },
+            span { class: "onboard-gate-dot" }
+            div {
+                p { class: "onboard-gate-h", "This rule file did not load" }
+                p { class: "onboard-gate-b rules-file-path", "{file.path}" }
+                p { class: "onboard-gate-b rules-file-why", "{file.problem}." }
+                p { class: "onboard-gate-hint",
+                    "No inspection starts until every rule file loads. Fix this file, then start the inspection again."
+                }
+                button {
+                    class: "btn-secondary",
+                    "data-control": CTRL_CLOSE_RULE_FILE,
+                    onclick: move |_| on_close.call(()),
+                    "Close"
+                }
+            }
         }
     }
 }

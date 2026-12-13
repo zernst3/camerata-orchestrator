@@ -891,12 +891,18 @@ fn merge_rescanned_alternatives_adds_a_brand_new_recommendation() {
 
 #[test]
 fn rescan_button_label_is_singular_for_one() {
-    assert_eq!(super::rescan_button_label(1), "Rescan 1 overridden rule");
+    assert_eq!(
+        super::rescan_button_label(1),
+        "Re-run inspection for 1 changed rule"
+    );
 }
 
 #[test]
 fn rescan_button_label_is_plural_for_many() {
-    assert_eq!(super::rescan_button_label(3), "Rescan 3 overridden rules");
+    assert_eq!(
+        super::rescan_button_label(3),
+        "Re-run inspection for 3 changed rules"
+    );
 }
 
 // ── stage_or_clear_override (pure core of the Change dropdown's onchange) ──────────────
@@ -1005,6 +1011,10 @@ fn the_audit_request_carries_no_thorough_option() {
     assert!(body.get("model").is_none(), "{body}");
     assert!(body.get("calibration_model").is_none(), "{body}");
     assert_eq!(body["rules"][0]["id"], "ARCH-1");
+    // What the removed synchronous call's test also pinned (#829): an incremental pick and the
+    // rule's repo binding reach the body the job start sends.
+    assert_eq!(body["incremental"], true, "{body}");
+    assert_eq!(body["rules"][0]["repos"][0], "owner/repo", "{body}");
 }
 
 // ── resolve_gf_directive ──────────────────────────────────────────────────
@@ -1101,9 +1111,9 @@ async fn set_repo_path_posts_repo_and_path() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::set_repo_path("owner/a", "/local/a").await;
+    let out = super::repo_picker::save_repo_path("owner/a", "/local/a", None, false).await;
 
-    assert!(ok, "set_repo_path succeeds on a 2xx");
+    assert_eq!(out, super::repo_picker::SaveOutcome::Saved);
 }
 
 #[tokio::test]
@@ -1308,55 +1318,6 @@ async fn complete_onboarding_reads_ok_flag() {
     let ok = super::complete_onboarding().await;
 
     assert!(ok, "ok:true means onboarding completed");
-}
-
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn audit_against_posts_full_request_body() {
-    use wiremock::matchers::{body_json, method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/onboard/audit"))
-        .and(body_json(serde_json::json!({
-            "repos": ["owner/a"],
-            "rules": [ { "id": "R1", "directive": "do it", "repos": ["owner/a"] } ],
-            "mode": "parallel",
-            "incremental": true,
-            "deep": false,
-            "run_ai_review": true,
-            "run_deterministic": true,
-            "max_cost_usd": null,
-        })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "files_scanned": 4, "findings": [], "proposed_rules": [], "gated": false
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let rules = vec![super::SelectedAuditRule {
-        id: "R1".to_string(),
-        directive: "do it".to_string(),
-        repos: vec!["owner/a".to_string()],
-    }];
-
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let report = super::audit_against(
-        &["owner/a".to_string()],
-        &rules,
-        "parallel",
-        true,
-        false,
-        true,
-        true,
-        None,
-    )
-    .await;
-
-    let report = report.expect("audit report parses");
-    assert_eq!(report.files_scanned, 4);
 }
 
 #[tokio::test]
@@ -1602,7 +1563,7 @@ async fn fetch_deep_report_returns_markdown_on_2xx() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let md = super::fetch_deep_report("proj-1").await;
+    let md = super::fetch_deep_report("proj-1", None).await;
 
     let md = md.expect("markdown returned on success");
     assert!(md.contains("# Deep Report"), "markdown body returned: {md}");
@@ -1610,7 +1571,7 @@ async fn fetch_deep_report_returns_markdown_on_2xx() {
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn fetch_deep_report_none_on_error_status() {
+async fn fetch_deep_report_gives_a_fixed_sentence_on_an_error_with_no_message() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1622,11 +1583,12 @@ async fn fetch_deep_report_none_on_error_status() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let md = super::fetch_deep_report("proj-1").await;
+    let md = super::fetch_deep_report("proj-1", None).await;
 
-    assert!(
-        md.is_none(),
-        "a non-2xx must yield None, not the error body"
+    // A non-2xx with no `message` never shows the raw error body, only the fixed sentence.
+    assert_eq!(
+        md.expect_err("a non-2xx is an error"),
+        "The deep report could not be exported. Run an audit with the deep tier first."
     );
 }
 

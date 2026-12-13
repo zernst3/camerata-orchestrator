@@ -784,7 +784,7 @@ pub(super) async fn recommend_alternatives_in(
                 Ok(resp) => resp,
                 Err(e) if is_second => {
                     return Err(match first_failures.remove(&digest_idx) {
-                        Some(first) => error_with_both_tries(&first, e),
+                        Some(first) => error_with_both_tries(&first, &e),
                         None => e,
                     });
                 }

@@ -52,7 +52,75 @@ pub(crate) fn redact_string(text: &mut String) -> usize {
     if count > 0 {
         *text = redacted.text;
     }
+    // Text a model wrote may quote a line of a raw file whose wallet word was on the line above
+    // (#856 story 3, review round 4).
+    if let Cow::Owned(masked) = mask_model_written(text) {
+        *text = masked;
+    }
     count
+}
+
+/// Whether a run this process works on, or has worked on, carries the raw model input mark (see
+/// [`note_run_model_redaction`]). Set once and never cleared. In a test the mark is per thread.
+#[cfg(not(test))]
+static RUN_MARKED_RAW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    static RUN_MARKED_RAW_ON_THIS_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn set_run_marked_raw() {
+    #[cfg(not(test))]
+    RUN_MARKED_RAW.store(true, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    RUN_MARKED_RAW_ON_THIS_THREAD.with(|m| m.set(true));
+}
+
+/// A new process: forgets the mark (test only).
+#[cfg(test)]
+pub(crate) fn forget_run_mark_for_test() {
+    RUN_MARKED_RAW_ON_THIS_THREAD.with(|m| m.set(false));
+}
+
+fn run_marked_raw() -> bool {
+    #[cfg(not(test))]
+    return RUN_MARKED_RAW.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    return RUN_MARKED_RAW_ON_THIS_THREAD.with(std::cell::Cell::get);
+}
+
+/// Called on every start, resume, recheck and import of a run with what its record holds
+/// (`recorded`: `Some(true)` a stage ran with model redaction off, `Some(false)` none did, `None`
+/// a run saved before this was recorded). Returns what the record must hold from now on: the mark
+/// is set when the switch is off now and never cleared, and a run with no record keeps no record
+/// (it is treated as marked). While the process works on a run that carries the mark, or on a
+/// run with no record, or while the switch is off, model-written text is masked
+/// ([`mask_model_written`]): a stored model reply replays in a process whose switch differs from
+/// the one the model ran under (#856 story 3, review round 5).
+pub(crate) fn note_run_model_redaction(recorded: Option<bool>) -> Option<bool> {
+    let off_now = !files_for_model_redaction_on();
+    if off_now || recorded != Some(false) {
+        set_run_marked_raw();
+    }
+    if off_now || recorded == Some(true) {
+        Some(true)
+    } else {
+        recorded
+    }
+}
+
+/// `text` written by a model, with every 64-hex run that could be a key and every run of 12 or
+/// more recovery phrase words masked as a fragment ([`camerata_secrets::redact_fragment_for_client`])
+/// when model redaction is off now or a run this process works on carries the raw model input
+/// mark ([`note_run_model_redaction`]): the only cases in which a model can have read such a key
+/// and quoted it. Borrows when neither holds (nothing changes) or nothing is masked. A masked
+/// row may lose an unnamed digest.
+pub(crate) fn mask_model_written(text: &str) -> Cow<'_, str> {
+    if files_for_model_redaction_on() && !run_marked_raw() {
+        return Cow::Borrowed(text);
+    }
+    camerata_secrets::redact_fragment_for_client(text)
 }
 
 fn redact_option(text: &mut Option<String>) -> usize {
@@ -129,6 +197,43 @@ pub(crate) fn snippet_around_secret(line: &str, max: usize) -> String {
         ((max - form) / 2).min(at)
     };
     redacted.text.chars().skip(at - lead).take(max).collect()
+}
+
+/// [`snippet_around_secret`] for a line whose file was redacted as a whole (#856 story 3):
+/// `masked` is that line cut from the redacted file, `raw` the same line as read. A value whose
+/// shape needs context (a wallet key whose wallet word is on the line above) is already masked in
+/// `masked` and cannot be found again in it, so the window centres on the first character where
+/// the two lines differ, which is where the first masked form starts. The text shown still comes
+/// only from `masked`, redacted once more on its own, so nothing raw is ever cut into the window.
+/// When the lines do not differ, this is [`snippet_around_secret`] of `masked`.
+pub(crate) fn snippet_around_masked(raw: &str, masked: &str, max: usize) -> String {
+    let clean = strip_zero_width(masked.trim());
+    if clean.chars().count() <= max {
+        return snippet_from_line(masked, max);
+    }
+    let shown: Vec<char> = redact_visible_for_client(&clean).chars().collect();
+    let read: Vec<char> = strip_zero_width(raw.trim()).chars().collect();
+    let at = shown
+        .iter()
+        .zip(&read)
+        .take_while(|(shown, read)| shown == read)
+        .count();
+    if at == shown.len() && shown.len() == read.len() {
+        return snippet_around_secret(masked, max);
+    }
+    let tail = shown[at..]
+        .iter()
+        .rev()
+        .zip(read[at..].iter().rev())
+        .take_while(|(shown, read)| shown == read)
+        .count();
+    let form = shown.len() - at - tail;
+    let lead = if form >= max {
+        0
+    } else {
+        ((max - form) / 2).min(at)
+    };
+    shown.iter().skip(at - lead).take(max).collect()
 }
 
 /// Redact every model-written string of a deep-tier report: the lens prose and error, the SOC-2
@@ -290,6 +395,25 @@ pub(crate) fn files_for_model_with(
         .iter()
         .map(|(path, content)| (path.clone(), redact_visible(content).into_owned()))
         .collect()
+}
+
+/// The model-side file set ([`files_for_model`]) for text a CLIENT is shown cut from it: the set
+/// itself while the switch is on (every file is already redacted as a whole), and the set
+/// redacted as a whole here when the operator switched model redaction off (the model set is raw
+/// then). A line cut from it is redacted again for the client; a key known only by its context
+/// (a wallet word on the line above) is masked only by the whole-file pass (#856 story 3).
+pub(crate) fn model_files_for_display(
+    model_files: &[(String, String)],
+) -> Cow<'_, [(String, String)]> {
+    if files_for_model_redaction_on() {
+        return Cow::Borrowed(model_files);
+    }
+    Cow::Owned(
+        model_files
+            .iter()
+            .map(|(path, content)| (path.clone(), redact_visible(content).into_owned()))
+            .collect(),
+    )
 }
 
 #[cfg(test)]

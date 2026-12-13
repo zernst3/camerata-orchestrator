@@ -341,7 +341,7 @@ async fn config_gated_rule_with_no_architecture_config_gets_an_accurate_note_and
     };
     let json = report_export::build_report_json(
         &camerata_server::report_export::ReviewedReport::unreviewed(
-            &report.clone().seal(),
+            &report.seal(),
             &HashMap::new(),
         ),
         Some(&corpus),

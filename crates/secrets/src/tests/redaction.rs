@@ -54,6 +54,15 @@ fn expected_form(shape: SecretShape, value: &str) -> String {
         | SecretShape::AzureStorageConnectionString
         | SecretShape::SecretInUrlQuery => with_prefix(""),
         SecretShape::PemPrivateKey => "[RSA private key material: 3 lines redacted]".to_string(),
+        // Key material keeps no tail: not one character of the value.
+        SecretShape::WalletPrivateKeyHex => {
+            "0x… (64 hex chars, private signing material)".to_string()
+        }
+        SecretShape::Bip39RecoveryPhrase => "… (12-word recovery phrase)".to_string(),
+        SecretShape::SolanaKeypairBytes => "… (64-byte Solana signing material)".to_string(),
+        SecretShape::EncryptedKeystore => {
+            "… (64 hex chars, encrypted signing material)".to_string()
+        }
     }
 }
 

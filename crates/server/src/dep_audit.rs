@@ -113,6 +113,18 @@ pub const UNREAD_FILES: &str = "Dependency files not read";
 /// reaches a client file.
 pub const DID_NOT_RUN_FIXED: &str = "dependency audit (osv-scanner) did not run on this repo";
 
+/// The words of [`DID_NOT_RUN_FIXED`] before the repository it names: the client text puts the
+/// repository the note is about after them (#591).
+const DID_NOT_RUN_ON: &str = "dependency audit (osv-scanner) did not run on ";
+
+/// Where a note stored before notes carried their repository stands in for it, in an inspection
+/// of several repositories: it cannot say which one, so it says it was one of them (#591).
+const ONE_OF_SEVERAL_REPOS: &str = "one of the repos in this inspection";
+
+/// What a note that does not name its repository is given before it in an inspection of several
+/// repositories (#893): "In acme/api: Dependency manifests not audited ...".
+const IN_REPO_PREFIX: &str = "In ";
+
 /// The start of every "did not run" note that carries a reason of the tool's or the system's.
 const DID_NOT_RUN_PREFIX: &str = "dependency audit (osv-scanner) did not run: ";
 
@@ -176,6 +188,75 @@ pub fn client_note_message(message: &str) -> String {
         return DID_NOT_RUN_FIXED.to_string();
     }
     message.to_string()
+}
+
+/// The client text of an osv-scanner coverage note (#591): [`client_note_message`], with every
+/// "did not run" form naming the repository the note is about, so a package of several
+/// repositories says which one's dependency audit did not run. The fixed wording becomes "did not
+/// run on acme/api", and an engine reason keeps its words after the repository ("did not run on
+/// acme/api: no network"). A one-repo package names its repository too, as the "found no
+/// lockfiles in" and "timed out after N s for" notes already do.
+///
+/// The other notes osv-scanner leaves on a run that did happen do not say which repository they
+/// mean: the manifests with no lockfile, the files it could not read and the files not copied into
+/// the private copy ([`opens_without_its_repo`]). In an inspection of several repositories such a
+/// note starts with "In acme/api: ", once (#893). A one-repo inspection keeps their words: the
+/// note can only mean that repository.
+///
+/// A note stored before notes carried their repository (`repo` is `None`) keeps "this repo" when
+/// the inspection has one repository (`repo_count`), and says "one of the repos in this
+/// inspection" when it has several: it never names a repository it cannot know. Every other note
+/// is [`client_note_message`] unchanged.
+pub fn client_note_text(note: &CoverageNote, repo_count: usize) -> String {
+    let message = client_note_message(&note.message);
+    let repo = match note.repo.as_deref() {
+        Some(repo) if !repo.trim().is_empty() => repo,
+        _ if repo_count > 1 => ONE_OF_SEVERAL_REPOS,
+        _ => return message,
+    };
+    if let Some(at) = message.find(DID_NOT_RUN_FIXED) {
+        let rest = &message[at + DID_NOT_RUN_FIXED.len()..];
+        return format!("{}{DID_NOT_RUN_ON}{repo}{rest}", &message[..at]);
+    }
+    if let Some(at) = message.find(DID_NOT_RUN_PREFIX) {
+        let reason = &message[at + DID_NOT_RUN_PREFIX.len()..];
+        return format!("{}{DID_NOT_RUN_ON}{repo}: {reason}", &message[..at]);
+    }
+    if repo_count > 1 && opens_without_its_repo(&message) {
+        return in_repo(Some(repo), &message);
+    }
+    message
+}
+
+/// `message` as a note about `repo` in an inspection of several repositories (#893, #992): "In
+/// acme/api: <message>". A note stored without its repository (`None` or blank) names none it
+/// cannot know: "In one of the repos in this inspection: <message>". The one prefix the
+/// osv-scanner notes and the private-copy notes share.
+pub(crate) fn in_repo(repo: Option<&str>, message: &str) -> String {
+    let repo = match repo {
+        Some(repo) if !repo.trim().is_empty() => repo,
+        _ => ONE_OF_SEVERAL_REPOS,
+    };
+    format!("{IN_REPO_PREFIX}{repo}: {}", message.trim_start())
+}
+
+/// True when `message` opens with one of the osv-scanner notes that do not name their repository
+/// (#893): "Dependency manifests not audited ...", "Dependency files not read ..." or "N file(s)
+/// could not be copied into the private copy of the repository ...". Only the opening counts: a
+/// note that starts by naming its repository ("found no lockfiles in acme/api") and goes on to a
+/// not-copied sentence already says which repository it means.
+fn opens_without_its_repo(message: &str) -> bool {
+    let message = message.trim_start();
+    if message.starts_with(MANIFESTS_UNAUDITED) || message.starts_with(UNREAD_FILES) {
+        return true;
+    }
+    let digits = message
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(message.len());
+    digits > 0
+        && message[digits..]
+            .strip_prefix(" file(s) ")
+            .is_some_and(|rest| rest.starts_with(crate::scan_mirror::NOT_COPIED_PHRASE))
 }
 
 /// The `Finding::captures` key every dependency row carries: the advisory id (for example
@@ -1173,6 +1254,53 @@ pub fn record_audited_files(
     }
 }
 
+/// What the live view's deterministic panel shows for one repository's dependency audit (#198).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DepAuditProgress {
+    /// The audit checked dependency files: its findings count is a result, zero included.
+    Checked(usize),
+    /// The audit checked nothing: it did not run, or it found no dependency file it could check.
+    /// The reason is the coverage note the run records, so the panel says what the record says.
+    NotChecked(String),
+}
+
+/// The panel's state for one repository's dependency audit, from what the audit returned: its
+/// findings, its coverage note and how many dependency files osv-scanner was given. A count of
+/// zero is shown as zero findings only when files were checked; an audit that did not run or had
+/// nothing to check never reads as zero findings (#198).
+pub fn dep_audit_progress(
+    findings: usize,
+    note: Option<&CoverageNote>,
+    files_checked: usize,
+) -> DepAuditProgress {
+    if findings > 0 {
+        return DepAuditProgress::Checked(findings);
+    }
+    if let Some(note) = note.filter(|n| !note_means_scanned(n)) {
+        return DepAuditProgress::NotChecked(note.message.clone());
+    }
+    if files_checked == 0 {
+        return DepAuditProgress::NotChecked(note.map_or_else(
+            || "no dependency file was given to the dependency audit".to_string(),
+            |n| n.message.clone(),
+        ));
+    }
+    DepAuditProgress::Checked(0)
+}
+
+/// Show one repository's dependency audit on the job's deterministic panel under `key`.
+pub fn show_dep_audit_progress(
+    jobs: &crate::jobs::JobStore,
+    job: &str,
+    key: &str,
+    progress: &DepAuditProgress,
+) {
+    match progress {
+        DepAuditProgress::Checked(n) => jobs.det_tool_done(job, key, *n),
+        DepAuditProgress::NotChecked(why) => jobs.det_tool_not_checked(job, key, why.as_str()),
+    }
+}
+
 /// [`run_dep_audit_listed`] under a time limit for the SCAN (the app's 60 s bound).
 ///
 /// osv-scanner is provisioned FIRST, outside the limit: a slow first download is never cut short
@@ -1303,8 +1431,8 @@ pub async fn run_dep_audit_listed(
 
 /// The repositories the dependency audit runs over: all of `sources`, or none once the run's
 /// outage stop fired (#582: nothing after the stop runs; a resume audits every repository). The
-/// skipped audit is noted once for the operator. The command line, the app's job and the
-/// synchronous endpoint all loop over this.
+/// skipped audit is noted once for the operator. The command line and the app's job both loop
+/// over this.
 pub fn sources_to_audit<'a>(
     report: &mut crate::onboard::ScanReport,
     sources: &'a [(String, std::path::PathBuf)],

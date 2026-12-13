@@ -613,6 +613,7 @@ mod tests {
 
     fn decided(state: DecisionState) -> DecisionView {
         DecisionView {
+            replaces: None,
             id: "d".to_string(),
             state,
             reason: "r".to_string(),

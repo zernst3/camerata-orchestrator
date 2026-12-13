@@ -1186,7 +1186,7 @@ fn the_rule_fit_model_is_pinned_at_the_start_and_held_on_a_resume() {
         "{note}"
     );
     // The same model: nothing to say.
-    let mut same = started.clone();
+    let mut same = started;
     assert_eq!(pin.hold_rule_fit_model(&mut same), None);
     // A run that named none started on the default, and holds it against a later setting.
     let default_pin = EnginePin::for_run(None, &crate::cost_cap::RunControls::default());

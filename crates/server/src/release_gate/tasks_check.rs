@@ -23,6 +23,12 @@
 //! 6. The PDF's Tasks section: its sentence is the one rebuilt from the counts, it lists the
 //!    critical and high Tasks (each a ticket, at the severity and the order its Fixes give) and
 //!    its roll-up counts the medium and low Tasks, all of them.
+//! 7. The lead lines of each ticket (#742): a ticket opens with one "Needs a decision" line for
+//!    each of its Fixes that waits for a decision (the gate's own reading of the Fix's places)
+//!    and has none for a Fix that does not. A ticket of several Fixes names the Fix in each.
+//! 8. A Task has one title on every surface, its ticket's (#1024): the `tasks` list of
+//!    `json/inspection.json`, the Tasks sheet, the Fix plan's Task column and the PDF's line all
+//!    state the title of the ticket with the same Task id, and no title reads "All" or nothing.
 
 use camerata_api_types::package_paths::{
     ALL_FINDINGS_JSON, DEPENDENCIES_JSON, INSPECTION_JSON, TICKETS_CSV,
@@ -58,14 +64,22 @@ fn ids_of(cell: &str) -> Vec<String> {
 const SEVERITIES: [&str; 4] = ["critical", "high", "medium", "low"];
 const PRIORITIES: [&str; 4] = ["Highest", "High", "Medium", "Low"];
 
+/// The header of the tickets' title column.
+const TICKET_TITLE: &str = "Title";
+
 /// The Priority of each ticket, in the file's order.
 fn ticket_priorities(bytes: &[u8]) -> Result<Vec<String>, String> {
+    ticket_column(bytes, "Priority")
+}
+
+/// The cells of the tickets' column `name`, in the file's order.
+fn ticket_column(bytes: &[u8], name: &str) -> Result<Vec<String>, String> {
     let mut reader = csv::ReaderBuilder::new().from_reader(bytes);
     let headers = reader.headers().map_err(|e| e.to_string())?.clone();
     let col = headers
         .iter()
-        .position(|h| h == "Priority")
-        .ok_or_else(|| "the tickets file has no \"Priority\" column".to_string())?;
+        .position(|h| h == name)
+        .ok_or_else(|| format!("the tickets file has no {name:?} column"))?;
     reader
         .records()
         .map(|r| {
@@ -95,6 +109,105 @@ fn tickets_of(bytes: &[u8]) -> Result<Listed, String> {
         ));
     }
     Ok(out)
+}
+
+/// The Description of each ticket, in the file's order.
+fn ticket_descriptions(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let mut reader = csv::ReaderBuilder::new().from_reader(bytes);
+    let headers = reader.headers().map_err(|e| e.to_string())?.clone();
+    let col = headers
+        .iter()
+        .position(|h| h == "Description")
+        .ok_or_else(|| "the tickets file has no \"Description\" column".to_string())?;
+    reader
+        .records()
+        .map(|r| {
+            r.map(|r| r.get(col).unwrap_or("").to_string())
+                .map_err(|e| e.to_string())
+        })
+        .collect()
+}
+
+/// Check 7 for one ticket: its lead lines are exactly those of its Fixes that wait for a decision
+/// (rank 3 in `ranks`, the gate's own reading of their places), at the top of its Description.
+fn lead_line_problems(
+    id: &str,
+    fixes: &[String],
+    description: &str,
+    ranks: &BTreeMap<String, usize>,
+) -> Vec<Problem> {
+    let lead = v::NEEDS_A_DECISION_LEAD;
+    let words = lead.trim();
+    let at = format!("ticket {id}");
+    let mut out = Vec::new();
+    let waiting: Vec<&String> = fixes.iter().filter(|f| ranks.get(*f) == Some(&3)).collect();
+    let paragraphs: Vec<&str> = description.split("\n\n").collect();
+    let leads: Vec<&str> = paragraphs
+        .iter()
+        .take_while(|p| p.starts_with(lead))
+        .copied()
+        .collect();
+    if paragraphs
+        .iter()
+        .skip(leads.len())
+        .any(|p| p.contains(words))
+    {
+        out.push(problem(
+            TICKETS_CSV,
+            &at,
+            format!("a line \"{words}\" is below the top of the ticket, where its lead lines are"),
+        ));
+    }
+    if let [fix] = fixes {
+        let want = usize::from(!waiting.is_empty());
+        if leads.len() != want {
+            let state = if want == 1 {
+                "waits for a decision"
+            } else {
+                "does not wait for a decision"
+            };
+            out.push(problem(
+                TICKETS_CSV,
+                &at,
+                format!(
+                    "the ticket opens with {} lead lines \"{words}\" and its Fix {fix} {state}",
+                    leads.len()
+                ),
+            ));
+        }
+        return out;
+    }
+    // A ticket of several Fixes names the Fix in each lead line.
+    let named = |line: &str, fix: &str| line.contains(&format!("({fix}): "));
+    for fix in &waiting {
+        let n = leads.iter().filter(|l| named(l, fix)).count();
+        if n != 1 {
+            out.push(problem(
+                TICKETS_CSV,
+                &at,
+                format!(
+                    "the Fix {fix} waits for a decision and {n} lead lines \"{words}\" name it; it needs one"
+                ),
+            ));
+        }
+    }
+    for line in &leads {
+        let of_ticket: Vec<&String> = fixes.iter().filter(|f| named(line, f)).collect();
+        match of_ticket.as_slice() {
+            [fix] if waiting.contains(fix) => {}
+            [fix] => out.push(problem(
+                TICKETS_CSV,
+                &at,
+                format!("a lead line \"{words}\" names the Fix {fix}, which does not wait for a decision"),
+            )),
+            _ => out.push(problem(
+                TICKETS_CSV,
+                &at,
+                format!("a lead line \"{words}\" names no one Fix of the ticket"),
+            )),
+        }
+    }
+    out
 }
 
 /// The rows of a sheet as `(first column's cell, second column's cell)`, for the rows whose first
@@ -203,6 +316,10 @@ pub(super) fn problems(
         }
     }
 
+    // 8. One title for each Task, its ticket's. Read before the rows, so a package whose rows the
+    // recount refuses still has its titles checked.
+    out.extend(title_problems(entries, report, csv, &listed));
+
     // 2. Every Fix to do is on exactly one ticket. The Fixes to do are the gate's own reading of
     // the rows: a problem row not accepted, or an advisory not suppressed.
     let (Ok(live), Ok(deps)) = (
@@ -212,18 +329,18 @@ pub(super) fn problems(
         // The recount has already refused a package it cannot read.
         return out;
     };
-    let is_open = |r: &&Value| {
+    let is_to_do = |r: &&Value| {
         crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
             && !matches!(
                 text(r, "disposition_kind").as_str(),
                 "Ignored" | "BaselineAccepted" | "WaivedInline"
             )
     };
-    let open_rows: Vec<&Value> = live.iter().filter(is_open).collect();
-    let open_deps: Vec<&Value> = deps.iter().filter(|d| !is_suppressed_row(d)).collect();
-    let to_do: BTreeSet<String> = open_rows
+    let to_do_rows: Vec<&Value> = live.iter().filter(is_to_do).collect();
+    let to_do_deps: Vec<&Value> = deps.iter().filter(|d| !is_suppressed_row(d)).collect();
+    let to_do: BTreeSet<String> = to_do_rows
         .iter()
-        .chain(open_deps.iter())
+        .chain(to_do_deps.iter())
         .map(|r| text(r, "fix_id"))
         .filter(|id| !id.is_empty())
         .collect();
@@ -317,7 +434,7 @@ pub(super) fn problems(
     // 5. A Task is as severe as its worst Fix. The rank of a Fix is the gate's own reading of its
     // rows still to change (0 critical to 3 low); a Task's is the worst among its Fixes.
     let mut rank_of_fix: BTreeMap<String, usize> = BTreeMap::new();
-    for r in open_rows.iter().chain(open_deps.iter()) {
+    for r in to_do_rows.iter().chain(to_do_deps.iter()) {
         let rank = SEVERITIES
             .iter()
             .position(|s| *s == text(r, "severity").to_ascii_lowercase())
@@ -385,13 +502,13 @@ pub(super) fn problems(
     }
 
     // 4. A Task is what its kind says, from the rows.
-    let dependency_fixes: BTreeMap<String, String> = open_deps
+    let dependency_fixes: BTreeMap<String, String> = to_do_deps
         .iter()
         .map(|d| (text(d, "fix_id"), text(d, "repo")))
         .filter(|(id, _)| !id.is_empty())
         .collect();
     let mut rows_of_fix: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
-    for r in &open_rows {
+    for r in &to_do_rows {
         rows_of_fix.entry(text(r, "fix_id")).or_default().push(r);
     }
     let mut dependency_task_of_repo: BTreeMap<String, String> = BTreeMap::new();
@@ -669,6 +786,148 @@ pub(super) fn problems(
                 section.rollup_intro
             ),
         ));
+    }
+
+    // 7. The lead lines of each ticket.
+    match ticket_descriptions(csv) {
+        Ok(descriptions) => {
+            for ((id, fixes), description) in tickets.iter().zip(&descriptions) {
+                out.extend(lead_line_problems(id, fixes, description, &ranks));
+            }
+        }
+        Err(e) => out.push(problem(TICKETS_CSV, "rows", e)),
+    }
+    out
+}
+
+/// The titles a Task can never carry: they name nothing a developer can act on. A group reviewer
+/// can label a sub-group that holds every place "All" (#1024), and a Task of one Fix once took
+/// that label as its title.
+const NAMES_NOTHING: [&str; 1] = ["All"];
+
+/// Whether `title` names nothing: empty, or one of [`NAMES_NOTHING`] in any case.
+fn names_nothing(title: &str) -> bool {
+    let title = title.trim();
+    title.is_empty() || NAMES_NOTHING.iter().any(|n| title.eq_ignore_ascii_case(n))
+}
+
+/// One title a surface states: the file, where in it, the Task id and the title.
+struct Stated {
+    file: String,
+    at: String,
+    id: String,
+    title: String,
+}
+
+/// Check 8: a Task has one title on every surface, the one its ticket carries, and that title names
+/// what the Task fixes (#1024). `json/inspection.json`, the Tasks sheet, the Fix plan's Task
+/// column and the PDF's line each state the title of the ticket with the same Task id (the
+/// ticket's cell is the title with a formula leader neutralized, `csv_cell`). A title that reads
+/// "All", or nothing, is refused wherever it appears, even where every surface agrees. A sheet
+/// whose titles cannot be read cannot be checked, so it is refused, never passed.
+fn title_problems(
+    entries: &Entries,
+    report: &AuditReportJson,
+    csv: &[u8],
+    listed: &[Value],
+) -> Vec<Problem> {
+    let (ids, titles) = match (
+        ticket_column(csv, v::H_TASK_ID),
+        ticket_column(csv, TICKET_TITLE),
+    ) {
+        (Ok(ids), Ok(titles)) => (ids, titles),
+        (Err(e), _) | (_, Err(e)) => return vec![problem(TICKETS_CSV, "rows", e)],
+    };
+    let mut out = Vec::new();
+    let mut ticket_title: BTreeMap<&str, &str> = BTreeMap::new();
+    for (id, title) in ids.iter().zip(&titles) {
+        if names_nothing(title) {
+            out.push(problem(
+                TICKETS_CSV,
+                &format!("ticket {id}"),
+                format!(
+                    "the ticket's title is {title:?}, which names nothing: a {} is titled by what it fixes",
+                    v::TASK
+                ),
+            ));
+        }
+        ticket_title.insert(id.as_str(), title.as_str());
+    }
+
+    let mut stated: Vec<Stated> = listed
+        .iter()
+        .map(|t| Stated {
+            file: INSPECTION_JSON.to_string(),
+            at: format!("tasks, {}", text(t, "id")),
+            id: text(t, "id"),
+            title: text(t, "title"),
+        })
+        .collect();
+    if let Some(stem) = super::consistency::package_stem(entries) {
+        let xlsx_name = camerata_api_types::package_paths::workbook_name(&stem);
+        if let Some(xlsx) = entries.get(&xlsx_name) {
+            for sheet in [v::TASKS, v::FIX_PLAN] {
+                match two_columns(xlsx, sheet, v::H_TASK_ID, v::H_TASK) {
+                    Ok(rows) => stated.extend(rows.into_iter().map(|(id, title)| Stated {
+                        file: xlsx_name.clone(),
+                        at: format!("sheet \"{sheet}\", {id}"),
+                        id,
+                        title,
+                    })),
+                    Err(e) => out.push(problem(
+                        &xlsx_name,
+                        &format!("sheet \"{sheet}\""),
+                        format!(
+                            "the sheet cannot be read to check each {} title against its ticket: {e}",
+                            v::TASK
+                        ),
+                    )),
+                }
+            }
+        }
+    }
+    stated.extend(
+        report
+            .tasks
+            .groups
+            .iter()
+            .flat_map(|g| &g.lines)
+            .map(|line| Stated {
+                file: "PDF data".to_string(),
+                at: format!("tasks, {}", line.task_id),
+                id: line.task_id.clone(),
+                title: line.title.clone(),
+            }),
+    );
+
+    for s in stated {
+        if names_nothing(&s.title) {
+            out.push(problem(
+                &s.file,
+                &s.at,
+                format!(
+                    "the {} title is {:?}, which names nothing: a {} is titled by what it fixes, as its ticket is",
+                    v::TASK,
+                    s.title,
+                    v::TASK
+                ),
+            ));
+        }
+        // A Task with no ticket is refused by checks 1 and 3; here only the title is compared.
+        if let Some(ticket) = ticket_title.get(s.id.as_str()) {
+            if crate::csv_cell::neutralize(&s.title) != *ticket {
+                out.push(problem(
+                    &s.file,
+                    &s.at,
+                    format!(
+                        "the {} title reads {:?} and its ticket's title is {ticket:?}: a {} has one title on every surface",
+                        v::TASK,
+                        s.title,
+                        v::TASK
+                    ),
+                ));
+            }
+        }
     }
     out
 }

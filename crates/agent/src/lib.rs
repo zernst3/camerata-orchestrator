@@ -375,6 +375,12 @@ pub struct ClaudeCliDriver {
     /// Callers that track run activity (e.g. the server's RunStore) wire this to update
     /// `last_activity_ms`. `None` = no callback (all existing callers that don't set it).
     pub on_activity: Option<HeartbeatFn>,
+    /// The project's CLI turns limit (#673), passed as `--max-turns`. `None` (a driver no run
+    /// built, such as a test) leaves the flag off and the CLI on its own default.
+    pub max_turns: Option<usize>,
+    /// The project's CLI time limit (#673): the hard ceiling on this subprocess's wall clock.
+    /// `None` falls back to [`agent_total_timeout`].
+    pub total_timeout: Option<std::time::Duration>,
 }
 
 impl ClaudeCliDriver {
@@ -393,7 +399,24 @@ impl ClaudeCliDriver {
             clarification: false,
             escalation: false,
             on_activity: None,
+            max_turns: None,
+            total_timeout: None,
         }
+    }
+
+    /// Hold this driver to the limits its run read from the project at its start (#673): the
+    /// CLI turns become `--max-turns` and the CLI time becomes the subprocess's hard ceiling.
+    /// Builder.
+    pub fn with_agent_limits(mut self, limits: camerata_api_types::limits::AgentLimits) -> Self {
+        self.max_turns = Some(limits.cli_turns());
+        self.total_timeout = Some(limits.cli_time());
+        self
+    }
+
+    /// The hard ceiling this driver's subprocess runs under: the run's CLI time when the run
+    /// set one, else [`agent_total_timeout`].
+    pub fn total_timeout(&self) -> std::time::Duration {
+        self.total_timeout.unwrap_or_else(agent_total_timeout)
     }
 
     /// Set the heartbeat callback fired once per stdout line from the subprocess.
@@ -545,6 +568,12 @@ impl ClaudeCliDriver {
             args.push(session.clone());
         }
 
+        // The run's CLI turns limit, when a run set one.
+        if let Some(turns) = self.max_turns {
+            args.push("--max-turns".to_string());
+            args.push(turns.to_string());
+        }
+
         args
     }
 
@@ -594,7 +623,7 @@ impl AgentDriver for ClaudeCliDriver {
             Some(self.stdin_prompt(task)),
             self.on_activity.clone(),
             agent_inactivity_window(),
-            agent_total_timeout(),
+            self.total_timeout(),
         )
         .await?;
 
@@ -988,6 +1017,47 @@ mod tests {
             .position(|a| a == "--add-dir")
             .expect("--add-dir present");
         assert_eq!(args[idx + 1], "/tmp/wt/backend");
+    }
+
+    /// #673: a driver its run built carries the project's CLI turns as `--max-turns` and its CLI
+    /// time as the subprocess ceiling; a driver no run built leaves both as they were.
+    #[test]
+    fn the_run_cli_limits_become_max_turns_and_the_hard_ceiling() {
+        let mut req = camerata_api_types::limits::SaveLimitsReq::defaults();
+        req.run
+            .insert(camerata_api_types::limits::LimitKey::CliTurns, Some(7));
+        req.run.insert(
+            camerata_api_types::limits::LimitKey::CliTimeMinutes,
+            Some(30),
+        );
+        let limits = req.resolve().expect("in range");
+        let driver = ClaudeCliDriver::new("/tmp/mcp.json").with_agent_limits(limits.agent_limits());
+        let args = driver.build_args(&role());
+        let i = args
+            .iter()
+            .position(|a| a == "--max-turns")
+            .expect("--max-turns present");
+        assert_eq!(args[i + 1], "7");
+        assert_eq!(
+            driver.total_timeout(),
+            std::time::Duration::from_secs(30 * 60)
+        );
+
+        let bare = ClaudeCliDriver::new("/tmp/mcp.json");
+        assert!(!bare.build_args(&role()).iter().any(|a| a == "--max-turns"));
+    }
+
+    /// The CLI time setting's default is the hard ceiling the CLI ran under before it was a
+    /// setting, so a project that saves nothing sees no change.
+    #[test]
+    fn the_cli_time_default_is_the_old_hard_ceiling() {
+        let limits = camerata_api_types::limits::SaveLimitsReq::defaults()
+            .resolve()
+            .expect("defaults resolve");
+        assert_eq!(
+            limits.agent_limits().cli_time(),
+            std::time::Duration::from_secs(DEFAULT_AGENT_TOTAL_TIMEOUT_SECS)
+        );
     }
 
     #[test]

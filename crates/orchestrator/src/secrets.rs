@@ -143,6 +143,10 @@ impl From<SecretShape> for SecretKind {
             | SecretShape::NpmrcAuthToken
             | SecretShape::DockerAuthEntry
             | SecretShape::PgPassPassword
+            | SecretShape::WalletPrivateKeyHex
+            | SecretShape::Bip39RecoveryPhrase
+            | SecretShape::SolanaKeypairBytes
+            | SecretShape::EncryptedKeystore
             | SecretShape::BasicAuthCredential => SecretKind::HardcodedCredential,
             SecretShape::BearerToken => SecretKind::BearerToken,
             SecretShape::ConnectionStringPassword => SecretKind::ConnectionStringPassword,

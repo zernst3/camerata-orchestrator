@@ -49,6 +49,9 @@ pub enum RepoSourceStatus {
         /// here so the one formatter ([`super::records::format_bytes`]) serves the record, the
         /// card and the API.
         summary: String,
+        /// The deletion left a Claude Code session file, session list or saved run behind, so
+        /// deleting again finishes it (#889). The card offers "Finish deleting".
+        sessions_left: bool,
     },
     /// Nothing on disk and no record: the pre-existing "not cloned / not linked" state (also what
     /// a freshly imported project's repos are).
@@ -229,6 +232,7 @@ pub async fn source_status(state: &AppState, project_id: &str, repo: &str) -> Re
                 group_thousands(deletion.total_files),
                 format_bytes(deletion.total_bytes)
             ),
+            sessions_left: super::delete::left_session_items(&deletion),
         };
     }
 

@@ -138,7 +138,6 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
         }
     });
     {
-        let default_model = default_model.clone();
         use_effect(move || {
             let project_role = if project_open_sig() {
                 ctx_res
@@ -455,7 +454,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                 // ── transcript ──────────────────────────────────────────────
                 div {
                     class: "chat-log",
-                    if let Some(why) = focus_failed.clone() {
+                    if let Some(why) = focus_failed {
                         div { class: "chat-turn ai chat-focus-failed",
                             div { class: "chat-turn-text", "{why}" }
                         }
@@ -525,9 +524,8 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                         placeholder: "Ask anything about Camerata… (Enter to send, Shift+Enter for newline)",
                         value: "{draft}",
                         onkeydown: {
-                            let catalog_kd2 = catalog_kd.clone();
+                            let catalog_kd2 = catalog_kd;
                             let finding_kd = finding_now.clone();
-                            let block_kd = block_kd.clone();
                             move |e: Event<KeyboardData>| {
                                 if e.key() == Key::Enter && !e.modifiers().shift() {
                                     e.prevent_default();
@@ -580,12 +578,11 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                             // was never valid CSS and the button never visibly dimmed.
                             class: "chat-send",
                             disabled: sending() || draft().trim().is_empty() || send_block.is_some(),
-                            title: send_block.clone().unwrap_or_default(),
+                            title: send_block.unwrap_or_default(),
                             "data-test": send_mark,
                             onclick: {
-                                let catalog_btn2 = catalog_btn.clone();
-                                let finding_btn = finding_now.clone();
-                                let block_btn = block_btn.clone();
+                                let catalog_btn2 = catalog_btn;
+                                let finding_btn = finding_now;
                                 move |_| {
                                     let prompt = draft().trim().to_string();
                                     if prompt.is_empty() || sending() || block_btn.is_some() {

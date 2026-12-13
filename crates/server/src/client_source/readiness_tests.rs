@@ -187,7 +187,6 @@ async fn scan_and_apply_endpoints_answer_409_source_deleted_before_reading_anyth
     });
     for (uri, body) in [
         ("/api/onboard/scan".to_string(), named.clone()),
-        ("/api/onboard/audit".to_string(), named.clone()),
         ("/api/onboard/audit/start".to_string(), named.clone()),
         ("/api/onboard/open-pr".to_string(), named.clone()),
         ("/api/onboard/apply".to_string(), project_level.clone()),

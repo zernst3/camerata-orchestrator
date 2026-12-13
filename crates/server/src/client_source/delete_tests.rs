@@ -1239,8 +1239,9 @@ async fn a_genuinely_unrecorded_entry_is_still_disclosed_on_the_second_repos_rec
     assert!(has(&second, UNRECORDED), "{:?}", second.residuals);
 }
 
-/// Owner decision (b): sessions of the chat assistant and of governed-dev agents are not
-/// tracked, so a Cli project's record says what it cannot cover.
+/// Owner decision (b): sessions of governed-dev agents and of the chat assistant on the projects
+/// home are not tracked (a project's chat and console steps are, since #902), so a Cli project's
+/// record says what it cannot cover.
 #[tokio::test]
 async fn a_cli_record_discloses_untracked_assistant_and_governed_dev_sessions() {
     let fx = fixture();

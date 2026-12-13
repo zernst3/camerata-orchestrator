@@ -388,28 +388,6 @@ async fn fetch_projects_parses_the_list() {
     assert_eq!(projects[1].max_iterations, 1);
 }
 
-/// `set_max_iterations` POSTs {max_iterations} to the loop-guard endpoint.
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn set_max_iterations_posts_value() {
-    use wiremock::matchers::{body_json, method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/projects/p-1/max-iterations"))
-        .and(body_json(serde_json::json!({ "max_iterations": 5 })))
-        .respond_with(ResponseTemplate::new(200))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::set_max_iterations("p-1", 5).await;
-
-    assert!(ok);
-}
-
 /// `set_product_brief` POSTs {product_brief}.
 #[tokio::test]
 #[serial_test::serial(process_env)]
@@ -1314,7 +1292,7 @@ async fn import_project_payload_imported() {
     let res = super::super::import_project_payload(r#"{"name":"Imp"}"#, true).await;
 
     match res {
-        ImportResult::Imported(p) => assert_eq!(p.id, "p-imp"),
+        ImportResult::Imported(p, _) => assert_eq!(p.id, "p-imp"),
         _ => panic!("expected Imported"),
     }
 }

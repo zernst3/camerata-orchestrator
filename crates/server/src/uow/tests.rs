@@ -759,7 +759,7 @@ fn make_evidence_record(
 fn attach_evidence_stores_record_and_appends_history() {
     let store = UowStore::new();
     let evidence = make_evidence_record("S-ev-1", "run-1", false);
-    let uow = store.attach_evidence("S-ev-1", evidence.clone());
+    let uow = store.attach_evidence("S-ev-1", evidence);
 
     // Evidence is stored on the UoW.
     let stored = uow.evidence.expect("evidence must be stored");

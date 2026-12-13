@@ -108,7 +108,13 @@ fn a_flag_that_was_cleared_is_no_longer_an_outlier_on_a_rebuild() {
     rows[0]
         .captures
         .remove(crate::review_flags::REVIEW_FLAGS_CAPTURE);
-    let again = build_tree(&mut rows, &mut [], Some(tree), &ToolMap::builtin(), "run-1");
+    let again = build_tree(
+        &mut rows,
+        &mut [],
+        Some(&tree),
+        &ToolMap::builtin(),
+        "run-1",
+    );
     assert!(outliers_of(&again, &rows[0].site_key).is_empty());
 }
 

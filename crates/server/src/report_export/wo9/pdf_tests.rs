@@ -213,8 +213,11 @@ fn the_compiled_pdf_prints_the_escalations_and_the_patterns() {
     let reviewed = apply_overlay(&sealed, &[], &[], &[]);
     let json = build_report_json(&reviewed, None, &client_options());
     let data = render_data_json(&json).unwrap();
-    let pdf = futures_lite_block_on(crate::report_export::compile_pdf_from_data(&data))
-        .expect("the PDF compiles");
+    let pdf = futures_lite_block_on(crate::report_export::compile_pdf_from_data(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
+        &data,
+    ))
+    .expect("the PDF compiles");
     let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
     let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     for want in [

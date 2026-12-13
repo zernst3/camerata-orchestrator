@@ -818,7 +818,7 @@ mod tests {
     fn versioned_wraps_artifact_and_exposes_version() {
         let t = Utc::now();
         let note = InvestigationArtifact::ai_authored("CAM-5", "Note at v3.", t);
-        let v = Versioned::new(3, note.clone());
+        let v = Versioned::new(3, note);
         assert_eq!(v.version, 3);
         assert_eq!(v.artifact.story_id, "CAM-5");
     }

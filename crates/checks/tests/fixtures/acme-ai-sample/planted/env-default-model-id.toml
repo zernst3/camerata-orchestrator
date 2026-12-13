@@ -1,0 +1,6 @@
+# #458: the map holds an entry for this call, with its model id determined.
+id = "env-default-model-id"
+issue = 458
+file = "js-service/src/env-default.js"
+marker = "planted: env-default-model-id"
+expect = "entry"

@@ -80,7 +80,6 @@ pub(in crate::cockpit) fn IssueManagementPanel(
                     class: "btn-run",
                     disabled: pulling(),
                     onclick: {
-                        let proj_id = proj_id.clone();
                         move |_| {
                             let proj_id = proj_id.clone();
                             let toasts = toasts;
@@ -131,7 +130,7 @@ pub(in crate::cockpit) fn IssueManagementPanel(
             if let Some(it) = open_item {
                 WorkItemDetail {
                     item: it,
-                    uows: uows.clone(),
+                    uows,
                     on_close: EventHandler::new(move |_| detail_id.set(None)),
                     uows_refresh,
                     sel,
@@ -253,7 +252,7 @@ pub(in crate::cockpit) fn WorkItemTable(
     // Build rows and derive max_depth from the same item list so the column set
     // and the grouping call are always in sync.
     let (rows, max_depth, repo_options, state_options): WorkItemTableData = use_hook({
-        let items = items.clone();
+        let items = items;
         move || {
             let built = build_work_item_rows(&items);
             let max_depth = built

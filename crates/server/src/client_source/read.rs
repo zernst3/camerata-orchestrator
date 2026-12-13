@@ -307,6 +307,7 @@ pub fn check_sha(sha: Option<&str>) -> Result<(), Refusal> {
             status: StatusCode::BAD_REQUEST,
             code: "invalid_sha",
             message: "sha must be a full 40-character commit id.".to_string(),
+            rule_file: None,
         }),
         _ => Ok(()),
     }

@@ -1,0 +1,50 @@
+name: Script tests
+
+# The shell tests of the repository's own scripts (#1022). Each scripts/test-*.sh tests one
+# script (today the disk guard, the weekly sweep and its installer, the kept scan build and this
+# job's own runner) in a temp folder, with outside tools stubbed. Before this job no CI step ran
+# them, so a change to a script could break its test unseen.
+#
+# scripts/ci-script-tests.sh finds the tests by the glob scripts/test-*.sh, so a new script test
+# runs here with no edit to this file. It runs every test even after one fails, and it fails
+# when any test fails or when the glob finds none.
+#
+# Guard area: this job downloads and runs nothing. Its one action is pinned to a full commit
+# SHA, the version in the trailing comment (a tag can be moved, a SHA cannot), and the checkout
+# keeps no credentials. Nothing here writes to the repository.
+#
+# macOS runner: most of the scripts under test are the owner's Mac tooling (launchd jobs, the
+# disk guard reads free space with the BSD `df -g`), and each test runs them as they run there.
+# A test of a Linux-only CI script stubs that script's Linux tools on PATH, so it runs here too.
+#
+# This workflow is separate from ci.yml and is not one of the jobs `govern` needs, so the gate
+# jobs and their required checks are unchanged.
+
+on:
+  pull_request:
+    branches: [main, feat/audit-report-export]
+  # The integration branch and main are checked again after each merge.
+  push:
+    branches: [main, feat/audit-report-export]
+
+# A new push to a pull request cancels its older run; the integration branch and main keep
+# every run.
+concurrency:
+  group: script-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/feat/audit-report-export' && github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  script-tests:
+    name: Script tests (scripts/test-*.sh)
+    runs-on: macos-latest
+    # The tests take seconds; a hung test is stopped long before the six hour default.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Script tests
+        run: ./scripts/ci-gate.sh "Script tests" ./scripts/ci-script-tests.sh

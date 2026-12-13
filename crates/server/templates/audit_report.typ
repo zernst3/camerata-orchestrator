@@ -383,9 +383,10 @@
   ..code_volume_rows.flatten(),
   // #720: the report version with the date it was sealed, and the inspection date on its own
   // row. The README and the manifest read both from the same source, and the release gate holds
-  // them equal.
-  [*Report version*], [#d.cover.report_version, dated #d.cover.version_dated],
-  [*Inspection date*], [#d.cover.generated_at],
+  // them equal. #780: each label says which date it shows (version 1 is sealed when the
+  // inspection finishes, the inspection date is when it started).
+  [*Report version*], [#d.cover.report_version, sealed #d.cover.version_dated],
+  [*Inspection started*], [#d.cover.generated_at],
   // P6: `d.cover.prepared_by` is resolved server-side (`resolve_prepared_by`) with a real
   // default name as the final fallback — it is NEVER blank, so this must NEVER render "N/A"
   // (promise 1: "one person reads every finding and signs the report").

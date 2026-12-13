@@ -40,6 +40,10 @@ pub struct DeleteAllPlan {
     /// takes uncommitted work along, so the dialog says so before the name is typed.
     #[serde(default)]
     pub loss_sentences: Vec<String>,
+    /// "This also removes N command line runs of the same checkout ...": the saved runs that
+    /// belong to no project but cover this project's checkouts go with it (#889).
+    #[serde(default)]
+    pub extra_run_sentences: Vec<String>,
 }
 
 /// What a finished deletion hands back.
@@ -149,7 +153,7 @@ pub fn DeleteProjectModalView(
                         }
                     }
                 }
-                if let Some(done) = result.clone() {
+                if let Some(done) = result {
                     if let Some(note) = done.partial_message.clone() {
                         p { class: "rule-modal-detail",
                             "Some items could not be removed; the project is kept so you can retry. This record lists what was and was not removed."
@@ -176,7 +180,7 @@ pub fn DeleteProjectModalView(
                     p { class: "src-method",
                         "To remove only the code and keep the findings, use \u{201c}Delete source code from this machine\u{201d} instead."
                     }
-                    match plan.clone() {
+                    match plan {
                         None => rsx! {
                             if refusal.is_none() {
                                 p { class: "rule-modal-detail", "Checking what will be removed\u{2026}" }
@@ -199,6 +203,9 @@ pub fn DeleteProjectModalView(
                             for l in plan.loss_sentences.iter() {
                                 p { key: "{l}", class: "src-warning", "{l}" }
                             }
+                            for e in plan.extra_run_sentences.iter() {
+                                p { key: "{e}", class: "src-warning dp-extra-runs", "{e}" }
+                            }
                             for w in plan.warnings.iter() {
                                 p { key: "{w}", class: "src-warning", "{w}" }
                             }
@@ -217,7 +224,7 @@ pub fn DeleteProjectModalView(
                             }
                         },
                     }
-                    if let Some(message) = refusal.clone() {
+                    if let Some(message) = refusal {
                         p { class: "src-refusal", "{message}" }
                     }
                     div { class: "src-modal-foot",
@@ -275,7 +282,7 @@ pub fn ProjectDangerZone(
         }
     };
     let confirm = {
-        let (pid, name) = (project_id.clone(), project_name.clone());
+        let (pid, name) = (project_id, project_name.clone());
         move |()| {
             // The button is disabled until the name matches; the handler holds the same line.
             if !confirm_enabled(&typed(), &name, false, false) {
@@ -305,7 +312,7 @@ pub fn ProjectDangerZone(
         }
         if open() {
             DeleteProjectModalView {
-                project_name: project_name.clone(),
+                project_name,
                 plan: plan(),
                 typed: typed(),
                 busy: busy(),
@@ -353,6 +360,8 @@ mod tests {
     }
 
     fn render(case: Case) -> String {
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: Case) -> Element {
             rsx! {
                 DeleteProjectModalView {
@@ -366,7 +375,7 @@ mod tests {
                         total_summary: "1 files, 1 B".into(),
                         ..DeleteAllPlan::default()
                     }),
-                    typed: case.typed.clone(),
+                    typed: case.typed,
                     busy: false,
                     refusal: None,
                     result: None,
@@ -746,5 +755,48 @@ mod tests {
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
         let err = preview_delete_all("p1").await.expect_err("refused");
         assert!(err.contains("A scan is running"), "{err}");
+    }
+
+    /// The confirmation names the command line runs of the same checkout it will also remove,
+    /// read off the preview, before the name is typed (#889).
+    #[test]
+    fn the_dialog_names_the_command_line_runs_it_will_also_remove() {
+        #[allow(clippy::needless_pass_by_value)]
+        fn harness(plan: DeleteAllPlan) -> Element {
+            rsx! {
+                DeleteProjectModalView {
+                    project_name: "Acme".to_string(),
+                    plan: Some(plan),
+                    typed: String::new(),
+                    busy: false,
+                    refusal: None,
+                    result: None,
+                    on_typed: move |_| {},
+                    on_confirm: move |_| {},
+                    on_cancel: move |_| {},
+                    on_done: move |_| {},
+                }
+            }
+        }
+        let body = serde_json::json!({
+            "item_view": [], "total_summary": "0 files, 0 B",
+            "extra_run_sentences": [
+                "This also removes 2 command line runs of the same checkout (run-a, run-b), with their Claude Code session files."
+            ],
+        });
+        let plan: DeleteAllPlan = serde_json::from_value(body).unwrap();
+        let mut vdom = VirtualDom::new_with_props(harness, plan);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(
+            html.contains(
+                "This also removes 2 command line runs of the same checkout (run-a, run-b)"
+            ),
+            "{html}"
+        );
+        // Without any such run, the line is not there.
+        let mut vdom = VirtualDom::new_with_props(harness, DeleteAllPlan::default());
+        vdom.rebuild_in_place();
+        assert!(!dioxus_ssr::render(&vdom).contains("This also removes"));
     }
 }

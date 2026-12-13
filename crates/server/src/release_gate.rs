@@ -8,7 +8,25 @@
 //! call to obtain zip bytes. [`release`] zips the package, then runs every check over the
 //! archive it just built, so what is checked is the exact bytes that would ship, and refuses it
 //! if any check finds a problem. A source-grep test pins that no other production code calls
-//! `build_product_zip(` or `compile_pdf_from_data(`.
+//! `build_product_zip(`.
+//!
+//! Only this module can compile the client's PDF (#281). What is guarded, and how:
+//! - **By the compiler.** Every function that runs Typst over the report template
+//!   (`report_export::compile_pdf_from_data`, and below it `run_typst` and `run_typst_within`)
+//!   asks for a [`ReleaseAssembly`], whose one field is private to this module, so no code
+//!   outside `release_gate`, a submodule of `report_export` included, can compile. Forging the
+//!   proof without the field needs `unsafe`, which the crate forbids (`#![forbid(unsafe_code)]`
+//!   in `lib.rs` and the workspace lint table). The ungated test wrapper
+//!   `report_export::compile_pdf` (and [`compile_without_the_gate`] behind it) exists only in
+//!   test builds (`cfg(test)` or the `test-support` feature), so a production build does not
+//!   have it.
+//! - **By source scans, where privacy cannot reach** (`release_gate/pdf_guard_tests.rs`): this
+//!   module's own submodules see its private field, so a scan holds that only the assembly and
+//!   the test wrapper build the proof; CI builds with `--all-targets`, where `test-support` is
+//!   on, so a scan refuses a production call to `compile_pdf` or [`compile_without_the_gate`];
+//!   and a scan of `report_export/` refuses a submodule that resolves Typst or embeds the
+//!   template on its own. Each scan filters test files on the path inside the crate and proves
+//!   it read production files.
 //!
 //! The checks, in order: secrets, dataset set, dataset parity, row parity, severity and kind
 //! counts, finding content, reviewer decision on unverified evidence, reviewer decision on every
@@ -26,12 +44,15 @@ mod consistency;
 mod counts_check;
 pub mod engine_check;
 pub mod evidence;
+mod grid_places;
 pub mod held;
 pub mod holds;
 pub mod junk;
+mod key_values;
 pub mod needs_decision;
 mod operator_only;
-mod operator_paths;
+// Public so a test can check the operator roots the gate builds (#592), not a copy of them.
+pub mod operator_paths;
 mod report;
 mod secrets;
 pub mod split_rules;
@@ -118,6 +139,65 @@ pub struct ProductPackage {
     /// The package is for the operator's own review. Only an internal package may record an
     /// incomplete run, and only [`release_internal`] releases it.
     pub internal: bool,
+    /// The key values the run's secret search found (#924), from the report's ledger: no file of
+    /// the package, nor the PDF's data, may hold one ([`key_values`]).
+    pub key_values: crate::key_values::KeyValueRecord,
+}
+
+/// Proof that the caller is the release module, and the only way to compile the client's PDF:
+/// [`crate::report_export::compile_pdf_from_data`] takes one, and so do the two functions below
+/// it that run Typst. Its one field is private, so only code inside `release_gate` can build it,
+/// and the compiler (not a list of files) refuses a PDF compiled anywhere else (#281). It is
+/// neither `Clone` nor `Default` and nothing hands one out. It is built in exactly two places:
+/// the assembly, on its own stack after the gate's checks, and the test-build wrapper
+/// [`compile_without_the_gate`]. Unit tests use `ReleaseAssembly::for_tests`, which is
+/// `cfg(test)`.
+///
+/// Inside the release module the compiler cannot tell the assembly from its submodules; the
+/// test `inside_the_release_module_only_the_assembly_compiles_the_pdf` holds that remainder.
+///
+/// An exporter outside the release module cannot call the compile, even holding a proof. The
+/// example passes the arguments the compile asks for, so the only error it can hit is the
+/// function's privacy (E0603); were the function made public again, the example would compile
+/// and this test would fail:
+///
+/// ```compile_fail,E0603
+/// use camerata_server::release_gate::ReleaseAssembly;
+///
+/// async fn an_exporter_outside_the_release_module(release: &ReleaseAssembly, data_json: &str) {
+///     let _pdf = camerata_server::report_export::compile_pdf_from_data(release, data_json).await;
+/// }
+/// ```
+///
+/// Nor can it make the proof the compile asks for (field privacy is the same rule for a sibling
+/// module of the crate as for another crate):
+///
+/// ```compile_fail,E0451
+/// let _proof = camerata_server::release_gate::ReleaseAssembly { _sealed: () };
+/// ```
+pub struct ReleaseAssembly {
+    _sealed: (),
+}
+
+impl ReleaseAssembly {
+    /// A proof for a unit test that compiles a PDF on its own (a planted or hand-built
+    /// `data.json`). `cfg(test)`: it exists only in this crate's own test build, so no production
+    /// build, and no other crate, can call it.
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        Self { _sealed: () }
+    }
+}
+
+/// The PDF of a `data.json` with no release gate, for the test wrapper
+/// `report_export::compile_pdf` only. It exists in test builds only (`cfg(test)` or the
+/// `test-support` feature), so no production build has it, and it builds its proof here, where
+/// the field is visible, rather than handing a proof out. A source scan pins that only
+/// `compile_pdf` calls it.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) async fn compile_without_the_gate(data_json: &str) -> anyhow::Result<Vec<u8>> {
+    let proof = ReleaseAssembly { _sealed: () };
+    crate::report_export::compile_pdf_from_data(&proof, data_json).await
 }
 
 /// THE assembly: `build_report_json`, `render_data_json`, `compile_pdf_from_data`,
@@ -163,6 +243,9 @@ pub async fn build_product_package_with_stem(
     crate::report_export::require_all_repos(report, options)?;
     // And no client package for a run that did not run to completion.
     crate::report_export::require_complete_run(report, options)?;
+    // And no package that cannot be dated (#780): the inspection date is read from the report,
+    // never from the clock at export time.
+    require_inspection_date(report)?;
     // The counts are worked out ONCE here and handed to the report builder by reference.
     let counts = crate::report_export::report_counts(reviewed, corpus, options);
     let report_json =
@@ -184,8 +267,47 @@ pub async fn build_product_package_with_stem(
     if let Some(failure) = held_refusal(&package)? {
         return Err(ReleaseError::Blocked(failure).into());
     }
-    package.pdf = crate::report_export::compile_pdf_from_data(&package.data_json).await?;
+    // Only this module can build the proof the compile asks for ([`ReleaseAssembly`]).
+    let release = ReleaseAssembly { _sealed: () };
+    package.pdf = crate::report_export::compile_pdf_from_data(&release, &package.data_json).await?;
     Ok(package)
+}
+
+/// Why a package could not be dated (#780). Its `Display` is the plain sentence the operator
+/// sees (the 422 body's `message`, the command line's error).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectionDateUnreadable(pub String);
+
+impl std::fmt::Display for InspectionDateUnreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for InspectionDateUnreadable {}
+
+/// The export-time check of the inspection date (#780): every surface of the package dates the
+/// inspection by [`crate::report_export::scan_instant`], the start saved with the run (or, for a
+/// report saved before that, the time the report always stated). A report it cannot date is
+/// refused with a plain sentence that names the problem, so no package is ever dated by the clock
+/// at export time.
+pub fn require_inspection_date(
+    report: &crate::onboard::ScanReport,
+) -> Result<(), InspectionDateUnreadable> {
+    if crate::report_export::scan_instant(&report.provenance).is_some() {
+        return Ok(());
+    }
+    Err(InspectionDateUnreadable(
+        match &report.provenance.inspection_started_at {
+            Some(saved) => format!(
+                "The inspection date saved with this run ({saved:?}) is not a date and time this \
+                 build can read, so the package cannot be dated. No package was written."
+            ),
+            None => "This inspection recorded no start or finish time, so the package cannot be \
+                     dated. Run the inspection again. No package was written."
+                .to_string(),
+        },
+    ))
 }
 
 /// A stand-in for the PDF while the real one is not compiled yet: it starts the way a PDF does,
@@ -328,6 +450,7 @@ pub(crate) fn assemble_package(
         critical_or_unsure_without_decision,
         operator_roots: operator_paths::roots(&options.operator_roots),
         internal: options.internal,
+        key_values: report.ledger.key_values().clone(),
     })
 }
 
@@ -839,7 +962,27 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
     // The archive pass above held the workbook and the CSV to the JSON rows, and the sheet
     // footers to each other; this pass also holds the PDF's rows, cover summary and
     // confidentiality line to them.
-    if let Ok(entries) = read_zip_entries(bytes) {
+    let entries = read_zip_entries(bytes);
+    if let Err(e) = &entries {
+        // The value-aware seal sweep cannot read the package, so it refuses on its own account
+        // (the dataset set check refuses too; the sweep does not lean on it).
+        report.record(
+            CheckId::Secrets,
+            vec![Problem::new(
+                "(package)",
+                "key values",
+                format!("the package cannot be read, so it cannot be checked for the key values the secret search found: {e}"),
+                None,
+            )],
+        );
+    }
+    if let Ok(entries) = entries {
+        // The value-aware seal sweep (#924): every member and the PDF's data, held to the key
+        // values the run's secret search found. Internal packages too: a key is a key.
+        report.record(
+            CheckId::Secrets,
+            key_values::package_problems(&package.key_values, &entries, &package.data_json),
+        );
         report.record(
             CheckId::Counts,
             pdf_count_reconciliation_problems(&entries, &package.report_json),
@@ -973,6 +1116,9 @@ mod panel_names_tests;
 mod triage_log_tests;
 
 #[cfg(test)]
+mod key_values_tests;
+
+#[cfg(test)]
 mod run_complete_tests;
 
 #[cfg(test)]
@@ -983,6 +1129,9 @@ mod unsynced_tests;
 
 #[cfg(test)]
 mod pdf_route_tests;
+
+#[cfg(test)]
+mod own_grouping_tests;
 
 /// A clean report, for other modules' tests.
 #[cfg(test)]
@@ -1007,6 +1156,17 @@ mod rule_fit_tests;
 
 #[cfg(test)]
 mod tasks_tests;
+
+#[cfg(test)]
+mod task_minors_tests;
+
+#[cfg(test)]
+mod rule_id_minors_tests;
+#[cfg(test)]
+mod rule_id_round1_tests;
+
+#[cfg(test)]
+mod task_title_tests;
 
 #[cfg(test)]
 mod patterns_tests;
@@ -1056,6 +1216,14 @@ mod held_tests;
 #[cfg(test)]
 mod internal_held_tests;
 
+// The PDF smoke tests that compile a hand-built `data.json` (#281: only this module can).
+#[cfg(test)]
+mod pdf_text_bypass_tests;
+
+// The guards that keep the PDF compile inside this module (#281): what privacy cannot hold.
+#[cfg(test)]
+mod pdf_guard_tests;
+
 #[cfg(test)]
 mod discarded_tests;
 
@@ -1068,6 +1236,17 @@ mod operator_only_tests;
 
 #[cfg(test)]
 mod operator_path_tests;
+
+// A dependency audit that did not run names its repository in every client file (#591).
+#[cfg(test)]
+mod dep_note_repo_tests;
+
+// The other osv-scanner notes name their repository in a package of several (#893).
+#[cfg(test)]
+mod other_osv_note_repo_tests;
+// The private-copy note names its repository in a package of several (#992).
+#[cfg(test)]
+mod private_copy_note_repo_tests;
 
 #[cfg(test)]
 mod published_example_tests;

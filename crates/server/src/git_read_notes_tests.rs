@@ -85,7 +85,12 @@ async fn a_repository_git_cannot_read_is_named_in_the_report_never_silent() {
         "run_deterministic": true,
     }))
     .unwrap();
-    let Json(report) = onboard_audit(State(fx.state.clone()), Json(req)).await;
+    // The app's scan job, its only scan start since #829 removed the synchronous route.
+    let id = start_audit_job(&fx.state, req, AuditJobOptions::default()).await;
+    let job = crate::cockpit_resume_tests::finished(&fx.state, &id).await;
+    let report = job
+        .report
+        .unwrap_or_else(|| panic!("the job made a report: {} {:?}", job.status, job.message));
     let notes: Vec<&crate::onboard::CoverageNote> = report
         .coverage_notes
         .iter()

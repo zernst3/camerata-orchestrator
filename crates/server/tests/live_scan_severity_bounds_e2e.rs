@@ -147,6 +147,7 @@ fn report_with(findings: Vec<Finding>) -> ScanReport {
             finished_at: "2026-10-10T00:05:00Z".to_string(),
             model_sessions: Vec::new(),
             scanned_with: None,
+            inspection_started_at: None,
         },
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),

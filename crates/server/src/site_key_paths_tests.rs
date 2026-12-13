@@ -5,7 +5,6 @@
 //!
 //! * the last-scan store (`AppState::set_last_scan_in_memory`),
 //! * `POST /api/onboard/scan` (`onboard_scan`), which returns no findings at all (see its test),
-//! * `POST /api/onboard/audit` (`onboard_audit`),
 //! * the async audit job (`start_audit_job`).
 //!
 //! The audit paths run on a real git folder with the same line twice in one file (two sites with
@@ -254,14 +253,6 @@ async fn onboard_scan_reports_no_findings_so_there_is_nothing_to_key() {
         "the floor scan now returns findings; key them before they leave the route: {:?}",
         report.findings.len()
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(process_env)]
-async fn onboard_audit_returns_a_keyed_report() {
-    let fx = fixture(true);
-    let Json(report) = onboard_audit(State(fx.state.clone()), Json(audit_request())).await;
-    assert_keyed(&report, true);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

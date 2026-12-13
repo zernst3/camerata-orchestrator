@@ -161,7 +161,7 @@ pub fn AgentActivity(run_id: String) -> Element {
                                             }
                                         }
                                     } else {
-                                        AgentOutput { output: a.output.clone() }
+                                        AgentOutput { output: a.output }
                                     }
                                 }
                             }

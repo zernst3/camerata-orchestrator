@@ -175,23 +175,50 @@ fn a_repo_with_no_ai_library_reads_counts_and_detects_exactly_what_it_did_before
     // The inspection reads and bills the same files: none of the manifests is read.
     let read: Vec<&str> = extracted.files.iter().map(|(p, _)| p.as_str()).collect();
     assert_eq!(read, ["src/main.ts"]);
-    // Coverage lists them as before.
+    // Coverage lists them as before, and `go.mod` too since #862 (it was a type not recognized
+    // before; it is now a listed type the runtime audit reads for its `go` directive), and
+    // `build.sbt` since #996 (stack detection reads it for Spring, so it is a known type).
     assert_eq!(
         extracted.not_inspected,
         [
             "Directory.Packages.props",
             "Gemfile",
             "Pipfile",
+            "build.sbt",
+            "go.mod",
             "src/Api/Api.csproj",
             "src/Legacy/Legacy.vbproj",
             "src/Lib/Lib.fsproj",
         ]
     );
     // The stack is the one the inspected files alone give: no AI app and no framework the
-    // manifests name (they are handed to AI detection only).
+    // manifests name (they are handed to AI detection only). The exceptions are the manifests in
+    // `READ_FOR_FRAMEWORK_DETECTION` (`go.mod`, #862; the .NET project files and `Pipfile`, #996
+    // item 2), which add exactly the frameworks they name and no language: Gin and Go modules
+    // from `go.mod`, .NET and ASP.NET from the `.csproj` and `.fsproj`, Flask from the
+    // `Pipfile`. The `build.sbt` here names Akka, which no detector knows.
     let before = super::detect_stack("acme/app", &extracted.files);
     let after = scanned_stack(&files);
-    assert_eq!(after, before);
+    assert_eq!(after.languages, before.languages);
+    let added: Vec<&str> = after
+        .frameworks
+        .iter()
+        .filter(|f| !before.frameworks.contains(f))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        added,
+        [".NET", "ASP.NET", "Flask", "Gin", "Go modules"],
+        "{after:?}"
+    );
+    assert!(
+        before
+            .frameworks
+            .iter()
+            .all(|f| after.frameworks.contains(f)),
+        "{after:?}"
+    );
+    assert_eq!(after.chain_libraries, before.chain_libraries);
     assert!(after.ai_signals.is_empty());
     assert!(!after.frameworks.iter().any(|f| f == "AI app"), "{after:?}");
 }

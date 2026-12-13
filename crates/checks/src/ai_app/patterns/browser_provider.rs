@@ -1,10 +1,10 @@
 //! `BrowserProviderChecker`: deterministic detection of `AI-APP-NO-BROWSER-PROVIDER-CALLS-1`
 //! (#371), a model provider key that ships to the browser because client code calls the provider
 //! itself. Grounded in the OpenAI and Anthropic TypeScript SDK docs (the `dangerouslyAllowBrowser`
-//! option), OWASP LLM02:2025, OWASP LLM10:2025 and CWE-522; see
-//! `crates/rules/principles/ai-app/ai-app-no-browser-provider-calls-1.toml`.
+//! option), the Gemini JavaScript SDKs (#810), OWASP LLM02:2025, OWASP LLM10:2025 and CWE-522;
+//! see `crates/rules/principles/ai-app/ai-app-no-browser-provider-calls-1.toml`.
 //!
-//! # The two cases
+//! # The three cases
 //!
 //! 1. **The SDK switch.** `dangerouslyAllowBrowser: true` (or `= true`, or the option name
 //!    quoted) in code. The SDKs refuse to run in a browser unless told to, so the switch is the
@@ -16,20 +16,36 @@
 //!    reviewed provider table (`camerata_ai_detect::provider_host_in`, the table stack detection
 //!    arms on) and whose arguments hold an auth header: an `Authorization` key, or a string
 //!    `Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`. The destination is the first
-//!    argument (unless it is an options object) or a `url` or `baseURL` option, so a provider
-//!    URL in the body of a call to the app's own endpoint is not a host. An identifier among the
-//!    arguments is followed one step to its same-file `const`, `let` or `var` initializer, so
-//!    `fetch(URL, { headers })` with both bound above counts. The finding is at the host
+//!    argument (unless it is an options object) or a `url` or `baseURL` key at the top level of
+//!    one of the call's options objects ([`option_parts`], #839), so a provider URL in the
+//!    body of a call to the app's own endpoint is not a host, nor is a key of the same name
+//!    nested in that body. An options argument is read through parentheses, casts, fallbacks,
+//!    ternaries and `Object.assign` ([`shapes`], #1001); one with a part the file does not show
+//!    is a `NotAssessed` row at the call when no shown part names a host. An identifier among the arguments is followed one step to its
+//!    same-file `const`, `let` or `var` initializer, so `fetch(URL, { headers })` with both
+//!    bound above counts. The finding is at the host
 //!    literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`,
 //!    `getStaticProps` or `getStaticPaths` (typed, `satisfies` or wrapped in a call too) is
 //!    server code and is skipped. The same call in a file whose runtime is not determined is
 //!    never a Defect, since a plain call says nothing about where it runs, but it is not
 //!    silent either: it is one `NotAssessed` row at the host line, with the reason the runtime
 //!    is not determined.
+//! 3. **A Gemini SDK client built with a key** (#810, [`gemini`]). The Gemini SDKs run in a
+//!    browser with no switch, so the client itself is read: a Defect in browser code, nothing in
+//!    server code, `NotAssessed` where the runtime is not determined and nothing for a client
+//!    with no key. See that module for the import forms and the key.
 //!
-//! A file worth reading (it names the switch or a provider host) that the highlighter cannot
-//! read within its limits (time, line length and nesting depth) is one `NotAssessed` row at
-//! line 1, unless it is server code.
+//! A file worth reading (it names the switch, a provider host or a Gemini SDK) that the
+//! highlighter cannot read within its limits (time, line length and nesting depth) is one
+//! `NotAssessed` row at line 1, unless it is server code.
+//!
+//! # Files read beyond the globs (#945)
+//!
+//! The runtime decision reads each package's `package.json` and HTML entry, which are not
+//! JavaScript or TypeScript. The full scan hands the checker every file; `camerata-check` and the
+//! write-time gate collect files by [`JS_TS_GLOBS`], so [`ArchChecker::extra_interest_paths`] asks
+//! for those files in every folder above each file the rule reads
+//! ([`decision_paths_above`]), and the three read a Vite app's `src/` alike.
 //!
 //! # Not reported here
 //!
@@ -37,8 +53,8 @@
 //!   (`NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`, `VUE_APP_`, `GATSBY_`, `PUBLIC_`) belongs to
 //!   `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`; when the switch's constructor passes one as its
 //!   `apiKey` (directly or through a same-file binding), the switch's finding points to that
-//!   rule instead of repeating it, and this checker reports nothing for the key. Hard-coded key literals stay
-//!   with the secret rules.
+//!   rule instead of repeating it, and this checker reports nothing for the key. Hard-coded key
+//!   literals stay with the secret rules.
 //! - Comments and strings that only mention the switch or a host ([`CodeView`]), test code and
 //!   vendored or built code.
 //! - A key in a URL query (`?key=`), a call through a wrapper the file does not show, an axios
@@ -51,8 +67,8 @@ use std::ops::Range;
 
 use camerata_ai_detect::provider_host_in;
 
-use super::code::{word_boundary, CodeView};
-use super::runtime::{RepoRuntimes, NOT_SHOWN};
+use super::code::{is_ident_char, word_boundary, CodeView};
+use super::runtime::{decision_paths_above, RepoRuntimes, NOT_SHOWN};
 use super::{skipped_path, JS_TS_GLOBS};
 use crate::ai_app::inventory::Runtime;
 use crate::arch_checker::{
@@ -103,6 +119,28 @@ impl ArchChecker for BrowserProviderChecker {
         JS_TS_GLOBS
     }
 
+    /// The `package.json` and the HTML entries above each JavaScript or TypeScript file the rule
+    /// reads (#945), which the runtime decision reads to tell a single-page app (#786). Nothing
+    /// when no file is worth reading, since `check` then reads nothing.
+    fn extra_interest_paths(&self, files: &[(String, String)]) -> Vec<String> {
+        let read: Vec<&(String, String)> = files
+            .iter()
+            .filter(|(path, _)| matches_any_glob(JS_TS_GLOBS, path))
+            .filter(|(path, _)| !skipped_path(path) && !is_test_path(path))
+            .collect();
+        if !read.iter().any(|(_, content)| worth_reading(content)) {
+            return Vec::new();
+        }
+        let have: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+        let dirs = read
+            .iter()
+            .map(|(path, _)| path.rsplit_once('/').map_or("", |(dir, _)| dir));
+        decision_paths_above(dirs)
+            .into_iter()
+            .filter(|path| !have.contains(path.as_str()))
+            .collect()
+    }
+
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
         let candidates: Vec<&(String, String)> = repo
             .files
@@ -120,7 +158,7 @@ impl ArchChecker for BrowserProviderChecker {
         for (path, content) in candidates {
             let fact = runtimes.runtime_of(path);
             let runtime = fact.value();
-            let server_code = matches!(runtime, Some(Runtime::Server | Runtime::EdgeFunction));
+            let server_code = runtime.is_some_and(|r| r.is_server_side());
             let Some(view) = CodeView::new(path, content) else {
                 // Worth reading but unreadable: what it holds is not known, so say so once.
                 if !server_code {
@@ -131,24 +169,30 @@ impl ArchChecker for BrowserProviderChecker {
             if !server_code {
                 out.extend(switch_findings(&view));
             }
+            let reason = fact.reason().map_or(NOT_SHOWN, |r| r.as_str());
             match runtime {
                 Some(Runtime::Browser) => out.extend(call_findings(&view)),
                 Some(_) => {}
                 None => {
-                    let reason = fact.reason().map_or(NOT_SHOWN, |r| r.as_str());
-                    out.extend(call_hits(&view).into_iter().map(|(line, host)| {
+                    let hits = call_hits(&view);
+                    out.extend(hits.hosts.into_iter().map(|(line, host)| {
                         not_assessed(path, line, undetermined_message(&host, reason))
                     }));
+                    out.extend(unshown_rows(&view, hits.unshown));
                 }
             }
+            out.extend(gemini::rows(&view, runtime.copied(), reason));
         }
         out
     }
 }
 
-/// The cheap pre-check before any parse: the switch's name, or a provider host, anywhere.
+/// The cheap pre-check before any parse: the switch's name, a provider host or a Gemini SDK
+/// package or client class, anywhere.
 fn worth_reading(content: &str) -> bool {
-    content.contains(BROWSER_SWITCH) || provider_host_in(content).is_some()
+    content.contains(BROWSER_SWITCH)
+        || provider_host_in(content).is_some()
+        || gemini::names_a_gemini_sdk(content)
 }
 
 // ── Case 1: the SDK switch ──────────────────────────────────────────────────────────────────
@@ -207,23 +251,27 @@ fn enclosing_call(view: &CodeView<'_>, at: usize) -> Option<Range<usize>> {
 /// binding the call names, directly or through a same-file binding one step away. Any other
 /// option (a proxy URL, a model name) is not the key, so it never decides the pointer.
 fn reads_public_env(view: &CodeView<'_>, range: Range<usize>) -> bool {
+    with_bindings(view, range)
+        .into_iter()
+        .flat_map(|scope| option_values(view, scope, &["apiKey"]))
+        .any(|value| key_reads_public_env(view, value))
+}
+
+/// Whether a key's value reads a public-prefixed environment variable, directly or through a
+/// same-file binding one step away.
+fn key_reads_public_env(view: &CodeView<'_>, value: Range<usize>) -> bool {
     let direct = |r: Range<usize>| {
         view.identifiers_in(r.clone())
             .iter()
             .any(|w| public_name(w))
             || view.strings_in(r).any(|s| public_name(&s.text))
     };
-    with_bindings(view, range)
-        .into_iter()
-        .flat_map(|scope| option_values(view, scope, &["apiKey"]))
-        .any(|value| {
-            direct(value.clone())
-                || view
-                    .identifiers_in(value)
-                    .iter()
-                    .filter_map(|w| view.initializer_of(w))
-                    .any(direct)
-        })
+    direct(value.clone())
+        || view
+            .identifiers_in(value)
+            .iter()
+            .filter_map(|w| view.initializer_of(w))
+            .any(direct)
 }
 
 /// `range` and the initializer of every same-file binding an identifier in it names, one step.
@@ -304,19 +352,32 @@ fn switch_message(public_key: bool) -> String {
 // ── Case 2: a direct call to a model host ───────────────────────────────────────────────────
 
 fn call_findings(view: &CodeView<'_>) -> Vec<ArchViolation> {
-    call_hits(view)
+    let hits = call_hits(view);
+    hits.hosts
         .into_iter()
         .map(|(line, host)| violation(view.path, line, call_message(&host)))
+        .chain(unshown_rows(view, hits.unshown))
         .collect()
 }
 
-/// Each model host line a fetch or axios call with an auth header names, once per line, with
-/// the host. The host is read only where the request goes ([`destinations`]); the auth header
-/// anywhere in the call or a binding it names. A call inside a `pages/` file's server data
-/// function is server code and skipped.
-fn call_hits(view: &CodeView<'_>) -> Vec<(usize, String)> {
+/// What the fetch and axios calls of a file show.
+struct CallHits {
+    /// Each model host line a call with an auth header names, once per line, with the host.
+    hosts: Vec<(usize, String)>,
+    /// Each call line (once per line, none with a host hit) whose call carries an auth header
+    /// and names no model host, but takes options through a fallback, a ternary or a merge with
+    /// a part this file does not show (#1001), with that shape.
+    unshown: Vec<(usize, shapes::Shape)>,
+}
+
+/// The model host lines a fetch or axios call with an auth header names, and the calls whose
+/// options this file does not show in full ([`CallHits`]). The host is read only where the
+/// request goes ([`destinations`]); the auth header anywhere in the call or a binding it names.
+/// A call inside a `pages/` file's server data function is server code and skipped.
+fn call_hits(view: &CodeView<'_>) -> CallHits {
     let server_bodies = server_data_bodies(view);
     let mut hits: BTreeSet<(usize, String)> = BTreeSet::new();
+    let mut unshown: BTreeSet<(usize, shapes::Shape)> = BTreeSet::new();
     for args in call_arguments(view) {
         if server_bodies.iter().any(|body| body.contains(&args.start)) {
             continue;
@@ -325,28 +386,53 @@ fn call_hits(view: &CodeView<'_>) -> Vec<(usize, String)> {
         if !scopes.iter().any(|r| carries_auth_header(view, r.clone())) {
             continue;
         }
-        let host = destinations(view, args, &scopes).into_iter().find_map(|r| {
-            view.strings_in(r)
-                .find_map(|s| provider_host_in(&s.text).map(|h| (view.line_of(s.range.start), h)))
-        });
-        if let Some(hit) = host {
-            hits.insert(hit);
+        let parts = option_parts(view, args.clone());
+        let host = destinations(view, args.clone(), &parts.objects)
+            .into_iter()
+            .find_map(|r| {
+                view.strings_in(r).find_map(|s| {
+                    provider_host_in(&s.text).map(|h| (view.line_of(s.range.start), h))
+                })
+            });
+        match (host, parts.unshown) {
+            (Some(hit), _) => {
+                hits.insert(hit);
+            }
+            (None, Some(shape)) => {
+                unshown.insert((view.line_of(args.start), shape));
+            }
+            (None, None) => {}
         }
     }
     let mut lines = BTreeSet::new();
-    hits.into_iter()
+    let hosts: Vec<(usize, String)> = hits
+        .into_iter()
         .filter(|(line, _)| lines.insert(*line))
+        .collect();
+    let unshown = unshown
+        .into_iter()
+        .filter(|(line, _)| lines.insert(*line))
+        .collect();
+    CallHits { hosts, unshown }
+}
+
+/// One Not assessed row per call whose options this file does not show in full (#1001).
+fn unshown_rows(view: &CodeView<'_>, unshown: Vec<(usize, shapes::Shape)>) -> Vec<ArchViolation> {
+    unshown
+        .into_iter()
+        .map(|(line, shape)| not_assessed(view.path, line, unshown_message(shape)))
         .collect()
 }
 
 /// Where a call's request goes: its first argument unless that is an options object (and a
 /// same-file binding it names, one step, unless that is an object), and the value of a `url` or
-/// `baseURL` option in the call or a binding it names (and the binding that value names, one
-/// step). A provider URL anywhere else (a request body) is data, not the destination.
+/// `baseURL` key at the top level of one of the call's options objects ([`options_objects`]),
+/// with the binding that value names, one step. A provider URL anywhere else (a request body, a
+/// key of the same name nested in it) is data, not the destination (#839).
 fn destinations(
     view: &CodeView<'_>,
     args: Range<usize>,
-    scopes: &[Range<usize>],
+    options: &[Range<usize>],
 ) -> Vec<Range<usize>> {
     let code = view.code.as_str();
     let is_object = |r: &Range<usize>| code[r.clone()].trim_start().starts_with('{');
@@ -361,8 +447,8 @@ fn destinations(
         );
         out.insert(0, first);
     }
-    for scope in scopes {
-        for value in option_values(view, scope.clone(), &["url", "baseURL"]) {
+    for object in options.iter().cloned() {
+        for value in top_level_values(view, object, &["url", "baseURL"]) {
             out.extend(
                 view.identifiers_in(value.clone())
                     .iter()
@@ -372,6 +458,171 @@ fn destinations(
         }
     }
     out
+}
+
+/// The options objects of the call whose argument range (parentheses included) is `args`, each
+/// as the range of its braces ([`option_parts`]).
+#[cfg(test)]
+fn options_objects(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
+    option_parts(view, args).objects
+}
+
+/// The options objects of the call whose argument range (parentheses included) is `args`, each
+/// as the range of its braces, and whether a part of them is not shown in this file. An options
+/// object is an argument that is an object literal or that names a same-file binding whose
+/// initializer is one (one step, the name bare or cast: [`bound_name`]), read through
+/// parentheses, an angle-bracket cast, a fallback, a ternary and an `Object.assign` merge
+/// ([`shapes`], #1001); the object of each binding spread at the top level of one of those
+/// (`{ ...defaults, headers }`, one step) is one too. An object inside an argument (a body built
+/// with `JSON.stringify({ .. })`, a helper's own options) is not the call's.
+///
+/// Only an axios argument where the call takes its destination options ([`options_positions`])
+/// can leave them unshown: a request body, a URL or a `fetch` init built from a value the file
+/// does not show says nothing about where the request goes.
+fn option_parts(view: &CodeView<'_>, args: Range<usize>) -> shapes::OptionParts {
+    let positions = options_positions(view, args.start);
+    let mut parts = shapes::OptionParts::default();
+    for (index, arg) in arguments(view, args).into_iter().enumerate() {
+        let mut own = shapes::OptionParts::default();
+        shapes::read(view, arg, &mut own);
+        parts.objects.extend(own.objects);
+        if positions.contains(&index) && parts.unshown.is_none() {
+            parts.unshown = own.unshown;
+        }
+    }
+    let spread: Vec<Range<usize>> = parts
+        .objects
+        .iter()
+        .flat_map(|object| top_level_spreads(view, object.clone()))
+        .filter_map(|name| view.initializer_of(name))
+        .filter_map(|init| object_of(view, init))
+        .collect();
+    parts.objects.extend(spread);
+    parts
+}
+
+/// The arguments where the call whose `(` is at `open` may take its destination from options
+/// (a `url` or `baseURL` key), by the documented signatures: `axios(config)` or
+/// `axios(url, config)`, `axios.get|delete|head|options(url, config)`,
+/// `axios.post|put|patch(url, data, config)` and `axios.request|create(config)`. None for
+/// `fetch(input, init)`: `init` never carries the destination, only headers and a body, so an
+/// `init` the file does not show cannot hide where the request goes (round 1 review of PR 1020).
+fn options_positions(view: &CodeView<'_>, open: usize) -> &'static [usize] {
+    let before = view.code[..open].trim_end();
+    let name_start = before
+        .rfind(|c: char| !is_ident_char(c))
+        .map_or(0, |i| i + 1);
+    match &before[name_start..] {
+        "fetch" => &[],
+        "axios" => &[0, 1],
+        "get" | "delete" | "head" | "options" => &[1],
+        "post" | "put" | "patch" => &[2],
+        "request" | "create" => &[0],
+        _ => &[],
+    }
+}
+
+/// The binding an argument names: the argument is a bare identifier, or an identifier followed
+/// by a type assertion (`request as AxiosRequestConfig`, `request satisfies AxiosRequestConfig`,
+/// `request!`, `request! as AxiosRequestConfig`). Anything else after it (a property, a call, an
+/// operator) makes the argument a value built from the binding, not the binding.
+fn bound_name(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let starts = text
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$');
+    if !starts {
+        return None;
+    }
+    let end = text.find(|c: char| !is_ident_char(c)).unwrap_or(text.len());
+    let (name, rest) = text.split_at(end);
+    let rest = rest.trim_start_matches('!').trim_start();
+    let cast = ["as", "satisfies"].iter().any(|kw| {
+        rest.strip_prefix(kw)
+            .is_some_and(|after| after.starts_with(char::is_whitespace))
+    });
+    (rest.is_empty() || cast).then_some(name)
+}
+
+/// The argument ranges inside a call's parentheses, split at the commas outside any bracket.
+fn arguments(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
+    let bytes = view.code.as_bytes();
+    let last = args.end.saturating_sub(1);
+    let mut out = Vec::new();
+    let mut start = args.start + 1;
+    while start < last {
+        let end = value_end(bytes, start).min(last);
+        out.push(start..end);
+        if bytes.get(end) != Some(&b',') {
+            break;
+        }
+        start = end + 1;
+    }
+    out
+}
+
+/// The object literal an initializer holds (`{ .. }`, with any `as` or `satisfies` after it).
+fn object_of(view: &CodeView<'_>, init: Range<usize>) -> Option<Range<usize>> {
+    let text = &view.code[init.clone()];
+    let trimmed = text.trim_start();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    object_at(view, init.start + text.len() - trimmed.len())
+}
+
+/// The range of the object literal whose `{` is at `open`, up to the `}` that balances it (or
+/// the end of the code when it never closes).
+fn object_at(view: &CodeView<'_>, open: usize) -> Option<Range<usize>> {
+    let bytes = view.code.as_bytes();
+    (bytes.get(open) == Some(&b'{'))
+        .then(|| open..closing(bytes, open, b'{', b'}').map_or(bytes.len(), |close| close + 1))
+}
+
+/// The bracket depth of `at` inside the object whose `{` starts `object`: 1 directly inside it.
+fn depth_in(view: &CodeView<'_>, object: &Range<usize>, at: usize) -> usize {
+    let mut depth = 0usize;
+    for b in &view.code.as_bytes()[object.start..at] {
+        match b {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    depth
+}
+
+/// The values of the keys named `names` directly inside the object `object` ([`option_values`]
+/// at bracket depth 1): a key of the same name in a nested object, array or call is not one.
+fn top_level_values(
+    view: &CodeView<'_>,
+    object: Range<usize>,
+    names: &[&str],
+) -> Vec<Range<usize>> {
+    // A value starts right after its key's `:` (or is the key, for `{ name }`), so its depth at
+    // its start is its key's.
+    option_values(view, object.clone(), names)
+        .into_iter()
+        .filter(|value| depth_in(view, &object, value.start) == 1)
+        .collect()
+}
+
+/// The identifiers spread at the top level of the object `object` (`...name`).
+fn top_level_spreads<'v>(view: &'v CodeView<'_>, object: Range<usize>) -> Vec<&'v str> {
+    let code = view.code.as_str();
+    code[object.clone()]
+        .match_indices("...")
+        .map(|(at, _)| object.start + at)
+        .filter(|at| depth_in(view, &object, *at) == 1)
+        .filter_map(|at| {
+            let rest = &code[at + 3..];
+            let name = rest.trim_start();
+            let end = name.find(|c: char| !is_ident_char(c)).unwrap_or(name.len());
+            let name = &name[..end];
+            (!name.is_empty()).then_some(name)
+        })
+        .collect()
 }
 
 /// The Next.js pages-router functions that run only on the server and are removed from the
@@ -535,10 +786,22 @@ fn undetermined_message(host: &str, reason: &str) -> String {
     )
 }
 
+fn unshown_message(shape: shapes::Shape) -> String {
+    format!(
+        "Not assessed: this request carries an auth header, but its options come through {}, \
+         and a part of them is a value this file does not show, so whether the request goes to \
+         a model API is not known. If it does and this code runs in the browser, move the call \
+         behind the app's own server endpoint, rotate any key that shipped and re-run the \
+         inspection.",
+        shape.phrase()
+    )
+}
+
 fn unreadable_message() -> String {
     "Not assessed: this file could not be read within the highlighter's limits on time, line \
-     length and nesting depth, so whether it switches an AI SDK client on for the browser or \
-     calls a model API with an auth header is not known. \
+     length and nesting depth, so whether it switches an AI SDK client on for the browser, \
+     builds a Gemini SDK client with a key or calls a model API with an auth header is not \
+     known. \
      Check it by hand, move any such call behind the app's own server endpoint, rotate any key \
      that shipped and re-run the inspection."
         .to_string()
@@ -570,5 +833,12 @@ fn violation(path: &str, line: usize, message: String) -> ArchViolation {
     }
 }
 
+mod gemini;
+mod shapes;
+
+#[cfg(test)]
+mod destination_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod walk_tests;

@@ -72,7 +72,7 @@ pub fn apply_inbound(
     // title
     if policy.title == AuthoritativeSide::Tracker {
         if let Some(new_title) = &event.title {
-            story.title = new_title.clone();
+            story.title.clone_from(new_title);
             applied.push("title");
         }
     }
@@ -80,7 +80,7 @@ pub fn apply_inbound(
     // description
     if policy.description == AuthoritativeSide::Tracker {
         if let Some(new_desc) = &event.description {
-            story.description = new_desc.clone();
+            story.description.clone_from(new_desc);
             applied.push("description");
         }
     }

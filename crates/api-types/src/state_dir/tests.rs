@@ -139,21 +139,49 @@ fn the_default_resolves_to_the_new_folder_with_the_cache_folder_to_migrate_from(
     );
 }
 
-/// The test guard: a process under a test (a cargo test binary, or one the harness started)
-/// never touches a default folder outside the temp dir; inside the temp dir it may.
+/// The test guard: a test binary is redirected to a temp folder and a binary a test started
+/// refuses (#632), whenever a default folder is outside the temp dir; inside the temp dir both
+/// may use it, and a process that is not under a test is never guarded.
 #[test]
-fn the_test_guard_applies_under_a_test_unless_both_folders_are_in_temp() {
+fn the_test_guard_redirects_a_test_binary_and_refuses_a_binary_a_test_started() {
     let temp = Path::new("/var/tmp-x");
     let (real_new, real_old) = (
         Path::new("/Users/auditor/Library/Application Support/camerata"),
         Path::new("/Users/auditor/Library/Caches/camerata"),
     );
     let (tmp_new, tmp_old) = (temp.join("a/data/camerata"), temp.join("a/cache/camerata"));
-    assert!(guard_applies(true, real_new, real_old, temp));
-    assert!(guard_applies(true, &tmp_new, real_old, temp));
-    assert!(guard_applies(true, real_new, &tmp_old, temp));
-    assert!(!guard_applies(true, &tmp_new, &tmp_old, temp));
-    assert!(!guard_applies(false, real_new, real_old, temp));
+    for (new, old) in [
+        (real_new, real_old),
+        (tmp_new.as_path(), real_old),
+        (real_new, tmp_old.as_path()),
+    ] {
+        assert_eq!(test_guard(true, false, new, old, temp), TestGuard::Redirect);
+        // A copy of the test binary the test re-runs inherits the harness variable or the mark:
+        // it is still the test's own process.
+        assert_eq!(test_guard(true, true, new, old, temp), TestGuard::Redirect);
+        assert_eq!(test_guard(false, true, new, old, temp), TestGuard::Refuse);
+        assert_eq!(test_guard(false, false, new, old, temp), TestGuard::Off);
+    }
+    for (test_binary, started) in [(true, false), (true, true), (false, true)] {
+        assert_eq!(
+            test_guard(test_binary, started, &tmp_new, &tmp_old, temp),
+            TestGuard::Off
+        );
+    }
+}
+
+/// The refusal names the variable to set and both real folders, in one line.
+#[test]
+fn the_refusal_names_the_variable_and_both_folders() {
+    let line = refusal(
+        Path::new("/home/u/.local/share/camerata"),
+        Path::new("/home/u/.cache/camerata"),
+    );
+    assert!(line.starts_with("[camerata] Refused: a test started this Camerata binary"));
+    assert!(line.contains("without CAMERATA_STATE_DIR"), "{line}");
+    assert!(line.contains("/home/u/.local/share/camerata"), "{line}");
+    assert!(line.contains("/home/u/.cache/camerata"), "{line}");
+    assert!(!line.contains('\n'), "{line}");
 }
 
 /// This test process resolves no real folder: `dir` and `cache_dir` give a temp folder.

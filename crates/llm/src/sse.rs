@@ -286,14 +286,14 @@ pub(crate) mod fixtures {
         }
     }
 
-    pub(crate) fn event(kind: &str, data: Value) -> String {
+    pub(crate) fn event(kind: &str, data: &Value) -> String {
         format!("event: {kind}\ndata: {data}\n\n")
     }
 
     pub(crate) fn start(input: u64) -> String {
         event(
             "message_start",
-            json!({"type":"message_start","message":{"model":"claude-sonnet-5-5","usage":{
+            &json!({"type":"message_start","message":{"model":"claude-sonnet-5-5","usage":{
                 "input_tokens": input, "cache_read_input_tokens": 7,
                 "cache_creation_input_tokens": 3, "output_tokens": 1}}}),
         )
@@ -302,23 +302,23 @@ pub(crate) mod fixtures {
     pub(crate) fn text(t: &str) -> String {
         event(
             "content_block_delta",
-            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":t}}),
+            &json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":t}}),
         )
     }
 
     pub(crate) fn thinking(t: &str) -> String {
         event(
             "content_block_delta",
-            json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":t}}),
+            &json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":t}}),
         )
     }
 
     pub(crate) fn finish(reason: &str, output: u64) -> String {
         let mut s = event(
             "message_delta",
-            json!({"type":"message_delta","delta":{"stop_reason":reason},"usage":{"output_tokens":output}}),
+            &json!({"type":"message_delta","delta":{"stop_reason":reason},"usage":{"output_tokens":output}}),
         );
-        s.push_str(&event("message_stop", json!({"type":"message_stop"})));
+        s.push_str(&event("message_stop", &json!({"type":"message_stop"})));
         s
     }
 }
@@ -334,7 +334,7 @@ mod tests {
         let body = format!(
             "{}{}{}{}{}{}",
             start(100),
-            event("ping", json!({"type":"ping"})),
+            event("ping", &json!({"type":"ping"})),
             thinking("hmm, let me think"),
             text("{\"findings\":"),
             text("[]}"),
@@ -384,7 +384,7 @@ mod tests {
         acc.feed(
             event(
                 "error",
-                json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}),
+                &json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}),
             )
             .as_bytes(),
         );
@@ -470,7 +470,7 @@ mod tests {
 
         let err = event(
             "error",
-            json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}),
+            &json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}),
         );
         let mut src = Scripted::new(vec![start(1), err], Ending::Clean);
         let mut acc = SseAccumulator::default();

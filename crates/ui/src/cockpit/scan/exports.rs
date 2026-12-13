@@ -2,26 +2,64 @@
 
 use super::*;
 
+/// The `inspection` query of an export request: the opened inspection's id (#790), or nothing
+/// for the latest.
+fn inspection_query(inspection: Option<&str>) -> Vec<(&'static str, String)> {
+    inspection
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| vec![("inspection", id.to_string())])
+        .unwrap_or_default()
+}
+
+/// The inspection the page has open (#790): `None` is the latest, and so is a page with no
+/// [`OpenInspection`](crate::cockpit::review_shell::OpenInspection) (the desktop app's own).
+pub(in crate::cockpit) fn opened_inspection() -> Option<String> {
+    try_use_context::<crate::cockpit::review_shell::OpenInspection>()
+        .and_then(|opened| opened.0.read().clone())
+}
+
 /// Fetch and return the Markdown deep report for the active project from
-/// `GET /api/projects/:id/deep-report`. Returns the Markdown string on success.
+/// `GET /api/projects/:id/deep-report`: the Markdown on success, else the server's own sentence
+/// (`message`), so a refusal reaches the operator. #924: the route refuses with 422
+/// `{ok:false, gate:"key_values", message, problems}` when the report holds a key value the run's
+/// secret search found, and the message names the file and the line, never the value.
 ///
 /// BUG 3 fix: SOC-2 inclusion is decided SERVER-SIDE via the `soc2` feature flag
 /// (`export_deep_report` drives it off `state.feature_flags.soc2`). The client used
 /// to send `?include_soc2=<bool>`, but the server ignored it — the query param was a
 /// dead lever giving false control. It is dropped; the server owns the decision.
-pub(in crate::cockpit) async fn fetch_deep_report(project_id: &str) -> Option<String> {
+pub(in crate::cockpit) async fn fetch_deep_report(
+    project_id: &str,
+    inspection: Option<&str>,
+) -> Result<String, String> {
     let url = format!(
         "{}/api/projects/{}/deep-report",
         crate::bff_base(),
         project_id,
     );
-    let resp = reqwest::get(url).await.ok()?;
+    let resp = reqwest::Client::new()
+        .get(url)
+        .query(&inspection_query(inspection))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
     if resp.status().is_success() {
-        resp.text().await.ok()
-    } else {
-        None
+        return resp.text().await.map_err(|e| e.to_string());
     }
+    Err(resp
+        .json::<serde_json::Value>()
+        .await
+        .ok()
+        .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(String::from))
+        .unwrap_or_else(|| {
+            "The deep report could not be exported. Run an audit with the deep tier first."
+                .to_string()
+        }))
 }
+
+/// The `data-control` mark of the deep report export button (the click tests find it by it).
+pub(in crate::cockpit) const EXPORT_DEEP_REPORT_MARK: &str = "export-deep-report";
 
 /// The deep-report export panel: a single button that calls the export endpoint and
 /// shows the resulting Markdown in a scrollable modal. The SOC-2 section is only
@@ -33,6 +71,8 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut loading = use_signal(|| false);
     let mut report_md: Signal<Option<String>> = use_signal(|| None);
+    // An earlier inspection's deep report is refused by the server: only the latest one is kept.
+    let opened = opened_inspection();
 
     rsx! {
         div { class: "deep-export-panel",
@@ -50,19 +90,21 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
             }
             button {
                 class: "btn-run",
+                "data-control": EXPORT_DEEP_REPORT_MARK,
                 disabled: loading(),
                 onclick: move |_| {
                     let pid = project_id.clone();
+                    let inspection = opened.clone();
                     loading.set(true);
                     spawn(async move {
                         let _guard = crate::loading::LoadingGuard::new();
                         // SOC-2 inclusion is feature-flag-driven server-side; no client param.
-                        match fetch_deep_report(&pid).await {
-                            Some(md) => report_md.set(Some(md)),
-                            None => crate::toast::push_toast(
+                        match fetch_deep_report(&pid, inspection.as_deref()).await {
+                            Ok(md) => report_md.set(Some(md)),
+                            Err(msg) => crate::toast::push_toast(
                                 toasts,
                                 crate::toast::ToastKind::Error,
-                                "Deep report export failed — run an audit with deep tier enabled first.",
+                                msg,
                             ),
                         }
                         loading.set(false);
@@ -120,6 +162,7 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
 /// but this panel's button no longer targets it.
 pub(in crate::cockpit) async fn export_product_zip(
     project_id: &str,
+    inspection: Option<&str>,
     dispositions: &std::collections::HashMap<String, Disposition>,
     options: &camerata_ui_core::product_export::ProductExportOptions,
 ) -> Result<(Vec<u8>, String), String> {
@@ -130,6 +173,8 @@ pub(in crate::cockpit) async fn export_product_zip(
     );
     let resp = reqwest::Client::new()
         .post(url)
+        // The inspection the page shows (#790): an earlier one is refused by the server, read only.
+        .query(&inspection_query(inspection))
         // The client name is not sent: the server reads it from the project's inspection setup
         // (`Project::client_name`), so every export names the same client.
         .json(&camerata_ui_core::product_export::request_body(
@@ -237,14 +282,22 @@ pub(super) fn ClientNameField(
 
 /// Fetch the operator's triage log from `GET /api/projects/:id/triage-log.csv`: the CSV text on
 /// success, else the server's message for a toast.
-pub(in crate::cockpit) async fn fetch_triage_log(project_id: &str) -> Result<String, String> {
+pub(in crate::cockpit) async fn fetch_triage_log(
+    project_id: &str,
+    inspection: Option<&str>,
+) -> Result<String, String> {
     let url = format!(
         "{}/api/projects/{}/{}",
         crate::bff_base(),
         project_id,
         camerata_api_types::package_paths::TRIAGE_LOG_FILE,
     );
-    let resp = reqwest::get(url).await.map_err(|e| e.to_string())?;
+    let resp = reqwest::Client::new()
+        .get(url)
+        .query(&inspection_query(inspection))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
     if resp.status().is_success() {
         return resp.text().await.map_err(|e| e.to_string());
     }
@@ -260,7 +313,7 @@ pub(in crate::cockpit) async fn fetch_triage_log(project_id: &str) -> Result<Str
 /// client package. Today that is the triage log (per rule, what the AI pass proposed, what review
 /// kept, held or threw out, and why). Internal working notes, not reviewed, not for the client.
 #[component]
-fn OperatorFiles(project_id: String) -> Element {
+fn OperatorFiles(project_id: String, inspection: Option<String>) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut loading = use_signal(|| false);
     rsx! {
@@ -271,10 +324,11 @@ fn OperatorFiles(project_id: String) -> Element {
                 disabled: loading(),
                 onclick: move |_| {
                     let pid = project_id.clone();
+                    let inspection = inspection.clone();
                     loading.set(true);
                     spawn(async move {
                         let _guard = crate::loading::LoadingGuard::new();
-                        match fetch_triage_log(&pid).await {
+                        match fetch_triage_log(&pid, inspection.as_deref()).await {
                             Ok(csv) => {
                                 if save_csv("camerata-triage-log-INTERNAL.csv", csv).await {
                                     crate::toast::push_toast(
@@ -299,6 +353,9 @@ fn OperatorFiles(project_id: String) -> Element {
     }
 }
 
+/// The export button's `data-control` mark, for a test to press it.
+pub(in crate::cockpit) const EXPORT_CONTROL: &str = "export-package";
+
 /// The product-export panel: client-editable report framing (all optional) + a single export
 /// button. The export reads the decisions stored for the project and the release gate refuses it
 /// while any row needs a decision; the panel then shows one line and a button instead (see
@@ -317,6 +374,10 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let heading = camerata_ui_core::export_panel::HEADING;
     let operator_project = project_id.clone();
+    // The inspection the page shows (#790): the export, the gate and the triage log act on it.
+    let opened = opened_inspection();
+    let operator_inspection = opened.clone();
+    let gate_inspection = opened.clone();
     let mut loading = use_signal(|| false);
     let mut project_title = use_signal(String::new);
     let mut prepared_by = use_signal(String::new);
@@ -362,13 +423,17 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
             }
             // The release gate refuses a package while a row needs a decision. When it does, the
             // button gives way to one line and a button; the rows are marked in the triage table.
-            crate::cockpit::export_gate::ExportGateHost { project_id: project_id.clone(),
+            crate::cockpit::export_gate::ExportGateHost {
+                project_id: project_id.clone(),
+                inspection: gate_inspection,
                 button {
                     class: "btn-run",
                     "data-tour": camerata_ui_core::walkthrough::target::EXPORT_PACKAGE,
+                    "data-control": EXPORT_CONTROL,
                     disabled: loading(),
                     onclick: move |_| {
                         let pid = project_id.clone();
+                        let inspection = opened.clone();
                         let disp_snapshot = dispositions.read().clone();
                         let sync = try_consume_context::<DecisionSync>();
                         let pt = project_title();
@@ -404,7 +469,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                                 executive_summary_override: override_opt,
                                 unsynced_changes: unsynced,
                             };
-                            match export_product_zip(&pid, &disp_snapshot, &options).await {
+                            match export_product_zip(&pid, inspection.as_deref(), &disp_snapshot, &options).await {
                                 Ok((bytes, filename)) => {
                                     if save_bytes(&filename, bytes).await {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Product export saved.");
@@ -418,7 +483,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                     if loading() { "Exporting\u{2026}" } else { "{heading}" }
                 }
             }
-            OperatorFiles { project_id: operator_project }
+            OperatorFiles { project_id: operator_project, inspection: operator_inspection }
         }
     }
 }

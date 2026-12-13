@@ -368,7 +368,7 @@ impl<'a, 's> StreamWalker<'a, 's> {
                 TokenTree::Punct(punct) => {
                     let last = stack.len() - 1;
                     let level = &mut stack[last];
-                    self.handle_punct(punct, level);
+                    self.handle_punct(&punct, level);
                 }
             }
         }
@@ -515,7 +515,7 @@ impl<'a, 's> StreamWalker<'a, 's> {
     }
 
     /// One run of joint punctuation, split into operators.
-    fn handle_punct(&mut self, first: proc_macro2::Punct, level: &mut Level) {
+    fn handle_punct(&mut self, first: &proc_macro2::Punct, level: &mut Level) {
         // Skip a doc comment or doc attribute: `#[doc = "..."]` / `#![doc = "..."]`.
         if first.as_char() == '#' && is_doc_attribute(&level.trees, level.next) {
             level.next += if matches!(level.trees.get(level.next), Some(TokenTree::Punct(p)) if p.as_char() == '!')

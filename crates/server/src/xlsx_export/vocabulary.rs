@@ -276,8 +276,8 @@ pub fn fix_class_label(class: crate::review_tree::FixClass) -> &'static str {
 }
 
 /// The word a place prints in the Fix order column: its own class.
-pub fn place_class_label(class: crate::review_tree::PlaceClass) -> &'static str {
-    fix_class_label(crate::review_tree::FixClass::from(class))
+pub fn place_class_label(class: crate::review_tree::FixClass) -> &'static str {
+    fix_class_label(class)
 }
 
 // ── Column headers ──────────────────────────────────────────────────────────────────────
@@ -560,7 +560,9 @@ pub const P_REPOS_INSPECTED: &str = "Repos inspected";
 pub const P_FILES_SCANNED: &str = "Files scanned";
 pub const P_FILE_TYPES: &str = "File types inspected";
 pub const P_CODE_VOLUME: &str = "Code volume";
-pub const P_GENERATED: &str = "Generated";
+/// The Index row with the inspection date (#780): the day the inspection started, labelled as the
+/// PDF cover labels it, never "Generated" (the workbook is written at export time).
+pub const P_GENERATED: &str = "Inspection started";
 /// The Start here line over the model stages, one row per stage below it (#584). The PDF's
 /// "How this was done" prints the same heading.
 pub const P_MODELS_BY_STAGE: &str = "Inspection models by stage";
@@ -673,9 +675,13 @@ fn decision_why(why: &str) -> &str {
     }
 }
 
+/// The words that open the lead line of a ticket for each Fix that waits for a decision. The
+/// release gate finds the lead lines by them.
+pub const NEEDS_A_DECISION_LEAD: &str = "Needs a decision before work starts: ";
+
 /// The first line of the ticket of a Fix that waits for a decision.
 pub fn needs_a_decision_line(why: &str) -> String {
-    format!("Needs a decision before work starts: {}", decision_why(why))
+    format!("{NEEDS_A_DECISION_LEAD}{}", decision_why(why))
 }
 
 /// The lead line of a Fix that waits for a decision, on the ticket of a Task of several Fixes: the
@@ -2431,6 +2437,11 @@ mod tests {
         // The PDF's section titles and the phrases it prints, every one built here.
         strings.extend(PDF_SECTIONS.iter().map(ToString::to_string));
         let words = crate::report_export::PdfWordsJson::new();
+        strings.extend(
+            camerata_api_types::not_checked::PassNotRunWhy::ALL
+                .iter()
+                .map(|w| w.phrase().to_string()),
+        );
         strings.extend([
             words.details_intro.clone(),
             words.skipped_files_more.clone(),
@@ -2443,8 +2454,13 @@ mod tests {
             crate::scan_ledger::SkipReason::NotInspectedVersionsOnly.label(),
             crate::scan_ledger::SkipReason::Symlink.label(),
             crate::scan_ledger::SkipReason::NameNotText.label(),
+            crate::scan_ledger::SkipReason::TooDeeplyNested.label(),
             crate::scan_ledger::SkipReason::SmartContract.label(),
             crate::scan_ledger::SkipReason::UnrecognizedType.label(),
+            crate::scan_ledger::SkipReason::BinaryFile.label(),
+            crate::onboard::files::binary_in_a_list(),
+            crate::scan_ledger::SkipReason::CompiledBuild.label(),
+            crate::onboard::files::compiled_in_a_list(),
             crate::onboard::files::smart_contract_in_a_list(),
             crate::onboard::files::unrecognized_type_in_a_list(),
             crate::onboard::files::not_inspected_versions_in_a_list(),

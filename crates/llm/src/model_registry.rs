@@ -1004,7 +1004,7 @@ impl ModelRegistry {
 async fn fetch_openrouter_models(api_key: &str) -> anyhow::Result<Vec<RegistryEntry>> {
     let client = bounded_client();
     let resp = client
-        .get("https://openrouter.ai/api/v1/models")
+        .get(crate::api_base::openrouter_url("/api/v1/models"))
         .header("Authorization", format!("Bearer {api_key}"))
         .header("HTTP-Referer", "https://camerata.ai")
         .header("X-Title", "Camerata")
@@ -1032,7 +1032,11 @@ async fn fetch_openrouter_models(api_key: &str) -> anyhow::Result<Vec<RegistryEn
 // without Camerata hand-maintaining an id list, while pricing still comes from the
 // hardcoded [`CLAUDE_REGISTRY_MODELS`] table via [`price_join_for_claude_id`].
 
-const ANTHROPIC_MODELS_URL: &str = "https://api.anthropic.com/v1/models";
+/// The models endpoint: production's, or the test rig's dead address while a test holds
+/// [`crate::api_base::DeadApiGuard`].
+fn anthropic_models_url() -> String {
+    crate::api_base::anthropic_url("/v1/models")
+}
 
 /// Anthropic API version header. Pinned (not "latest") so a future breaking API version
 /// bump doesn't silently change this endpoint's shape out from under us — mirrors every
@@ -1133,12 +1137,12 @@ impl AnthropicModelRaw {
 /// `reqwest::Client` from `crate::llm` (never an unbounded ad-hoc client — a stalled
 /// connection to Anthropic must not hang the registry refresh forever).
 async fn fetch_anthropic_models(api_key: &str) -> anyhow::Result<Vec<RegistryEntry>> {
-    fetch_anthropic_models_from(ANTHROPIC_MODELS_URL, api_key).await
+    fetch_anthropic_models_from(&anthropic_models_url(), api_key).await
 }
 
 /// [`fetch_anthropic_models`] against an explicit endpoint URL. The split exists so the
 /// pagination loop can be exercised against a local mock server; production always passes
-/// [`ANTHROPIC_MODELS_URL`].
+/// [`anthropic_models_url`].
 async fn fetch_anthropic_models_from(
     models_url: &str,
     api_key: &str,
@@ -1376,7 +1380,9 @@ async fn fetch_provider_policies(
 ) -> anyhow::Result<HashMap<String, ProviderPolicyRecord>> {
     let client = bounded_client();
     let mut req = client
-        .get("https://openrouter.ai/api/frontend/v1/all-providers")
+        .get(crate::api_base::openrouter_url(
+            "/api/frontend/v1/all-providers",
+        ))
         .header("HTTP-Referer", "https://camerata.ai")
         .header("X-Title", "Camerata");
     if let Some(key) = api_key {
@@ -1416,9 +1422,9 @@ async fn fetch_model_endpoints(
 ) -> anyhow::Result<Vec<OpenRouterEndpointRaw>> {
     let client = bounded_client();
     let mut req = client
-        .get(format!(
-            "https://openrouter.ai/api/v1/models/{model_id}/endpoints"
-        ))
+        .get(crate::api_base::openrouter_url(&format!(
+            "/api/v1/models/{model_id}/endpoints"
+        )))
         .header("HTTP-Referer", "https://camerata.ai")
         .header("X-Title", "Camerata");
     if let Some(key) = api_key {

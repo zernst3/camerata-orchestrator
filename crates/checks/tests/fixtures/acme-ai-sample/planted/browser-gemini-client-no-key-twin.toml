@@ -1,0 +1,7 @@
+# The twin: a client component whose Gemini client holds no key and calls the app's own endpoint.
+id = "browser-gemini-client-no-key-twin"
+issue = 810
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/src/components/GeminiProxyHelper.tsx"
+marker = "planted: browser-gemini-client-no-key-twin"
+expect = "no finding"

@@ -325,13 +325,8 @@ async fn stub_for_a_scan_run(server: &MockServer) {
         .respond_with(ResponseTemplate::new(404))
         .mount(server)
         .await;
-    // The plain request path: if the screen ever goes here again, it gets a report with NO saved
-    // run, exactly what the server's plain handler returns.
-    Mock::given(method("POST"))
-        .and(path("/api/onboard/audit"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(incomplete_scan(None)))
-        .mount(server)
-        .await;
+    // The removed synchronous route (#829) is not mounted: a request to it would get the mock
+    // server's 404, as the real server answers, and is still recorded for the check below.
     Mock::given(method("POST"))
         .and(path("/api/onboard/audit/start"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -342,7 +337,7 @@ async fn stub_for_a_scan_run(server: &MockServer) {
     super::preflight_start_tests::mount_open_plan(server).await;
 }
 
-fn job_poll(status: &str, report: serde_json::Value, message: Option<&str>) -> serde_json::Value {
+fn job_poll(status: &str, report: &serde_json::Value, message: Option<&str>) -> serde_json::Value {
     serde_json::json!({
         "job": {
             "status": status, "done": 1, "total": 1, "findings": [],
@@ -382,7 +377,7 @@ async fn the_audit_button_in_default_mode_starts_a_saved_job_and_run_what_remain
         .and(path("/api/onboard/audit/job/job-9"))
         .respond_with(ResponseTemplate::new(200).set_body_json(job_poll(
             "done",
-            incomplete_scan(Some("20261118T101500Z-ab12cd")),
+            &incomplete_scan(Some("20261118T101500Z-ab12cd")),
             None,
         )))
         .mount(&server)
@@ -416,7 +411,7 @@ async fn the_audit_button_in_default_mode_starts_a_saved_job_and_run_what_remain
     assert_eq!(
         posts_to(&server, "/api/onboard/audit").await,
         0,
-        "the plain request path (which saves no run) was not used"
+        "the removed synchronous route (#829) was not asked"
     );
     let button = button_html(&dioxus_ssr::render(&vdom));
     assert!(
@@ -439,7 +434,7 @@ async fn a_client_lock_refusal_is_shown_as_the_servers_own_refusal_not_a_backend
         .and(path("/api/onboard/audit/job/job-9"))
         .respond_with(ResponseTemplate::new(200).set_body_json(job_poll(
             "failed",
-            serde_json::Value::Null,
+            &serde_json::Value::Null,
             Some(lock),
         )))
         .mount(&server)
@@ -467,6 +462,46 @@ async fn a_client_lock_refusal_is_shown_as_the_servers_own_refusal_not_a_backend
         !html.contains("Check your project"),
         "no backend-setup hint: {html}"
     );
+}
+
+/// #885: the operator clicks Run inspection and Start, the job polls as failed with the rule index
+/// refusal, and the banner shows the server's whole text under the refusal heading with no backend
+/// and models hint (that advice is wrong for this refusal).
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_rule_index_refusal_is_shown_as_the_servers_own_refusal_with_no_backend_hint() {
+    let refusal = camerata_server::client_lock::RULE_INDEX_REFUSAL;
+    let server = MockServer::start().await;
+    stub_for_a_scan_run(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/onboard/audit/job/job-9"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(job_poll(
+            "failed",
+            &serde_json::Value::Null,
+            Some(refusal),
+        )))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+
+    let mut vdom = VirtualDom::new(results_with_a_selected_rule);
+    let mut wired = Wired::default();
+    wired.take(&vdom.rebuild_to_vec());
+    pump_wired(&mut vdom, &mut wired, 800).await;
+    wired.click_tour(&vdom, "run-inspection");
+    pump_wired(&mut vdom, &mut wired, 1_500).await;
+    wired.click_preflight_start(&vdom);
+    pump_wired(&mut vdom, &mut wired, 3_000).await;
+
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains("Refused for a client engagement"), "{html}");
+    assert!(
+        html.contains(&crate::delivery_notice::click_support::escaped(refusal)),
+        "{html}"
+    );
+    assert!(!html.contains("Scan failed"), "{html}");
+    assert!(!html.contains("onboard-gate-hint"), "{html}");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -537,6 +572,7 @@ fn poll_harness() -> Element {
     let active = use_signal(|| Some("job-9".to_string()));
     let idle = use_signal(|| Option::<u128>::None);
     let failed = use_signal(|| Option::<String>::None);
+    let failed_file = use_signal(|| Option::<RuleFileProblemView>::None);
     POLL_SIGNALS.with(|p| {
         *p.borrow_mut() = Some(PollSignals {
             active,
@@ -555,6 +591,7 @@ fn poll_harness() -> Element {
             active,
             idle,
             failed,
+            failed_file,
             count,
         )
         .await;
@@ -709,7 +746,7 @@ async fn a_partial_run_refusal_shows_the_servers_text_and_no_backend_setup_hint(
         .and(path("/api/onboard/audit/job/job-9"))
         .respond_with(ResponseTemplate::new(200).set_body_json(job_poll(
             "failed",
-            serde_json::Value::Null,
+            &serde_json::Value::Null,
             Some(refusal),
         )))
         .mount(&server)
@@ -735,4 +772,96 @@ async fn a_partial_run_refusal_shows_the_servers_text_and_no_backend_setup_hint(
         !html.contains("Check your project"),
         "no setup hint for a partial run: {html}"
     );
+}
+
+// ── a refused plan on the banner (#892) ────────────────────────────────────────────
+
+thread_local! {
+    static BANNER_RESUMED: std::cell::RefCell<usize> = const { std::cell::RefCell::new(0) };
+}
+
+/// The real banner with a plan the server refused, its Start wired to count a resume.
+fn banner_with_a_refused_plan() -> Element {
+    rsx! {
+        IncompletePassesBanner {
+            failed_passes: vec![FailedPassView {
+                repo: "me/api".to_string(),
+                pass: "calibration".to_string(),
+                ..FailedPassView::default()
+            }],
+            compact: false,
+            run_id: Some("run-77".to_string()),
+            plan: Some(ResumePlanView {
+                text: "Resume: what remains".to_string(),
+                refusal: Some("the limit cannot count what the run already spent".to_string()),
+                saved_limit_usd: Some(5.0),
+            }),
+            on_resume: EventHandler::new(|_: (String, Option<f64>)| {
+                BANNER_RESUMED.with(|n| *n.borrow_mut() += 1);
+            }),
+        }
+    }
+}
+
+/// The banner draws a refused plan as the saved inspections panel does: the refusal line, and
+/// Start switched off with `aria-disabled`, its title and its description the line. The live
+/// Start and the limit field are not there, and Start has no handler: pressing every control the
+/// banner has but the diagnostic bundle (which asks the server) resumes nothing.
+#[tokio::test(flavor = "current_thread")]
+async fn a_refused_plan_on_the_banner_shows_start_switched_off_with_the_reason() {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(banner_with_a_refused_plan);
+    let mut seen = Listeners::default();
+    seen.take(&vdom.rebuild_to_vec());
+    let html = dioxus_ssr::render(&vdom);
+    let line = "Cannot resume now: the limit cannot count what the run already spent";
+    assert!(
+        html.contains(&format!(
+            "<p id=\"scan-resume-refusal-run-77\" class=\"onboard-gate-b scan-resume-refusal\" \
+             role=\"alert\">{line}</p>"
+        )),
+        "{html}"
+    );
+    let start = html
+        .split("<button class=\"scan-resume-start-refused\"")
+        .nth(1)
+        .and_then(|rest| rest.split("</button>").next())
+        .unwrap_or_else(|| panic!("no switched-off Start: {html}"));
+    assert!(start.contains("aria-disabled=\"true\""), "{start}");
+    assert!(
+        start.contains("aria-describedby=\"scan-resume-refusal-run-77\""),
+        "{start}"
+    );
+    assert!(start.contains(&format!("title=\"{line}\"")), "{start}");
+    assert!(start.ends_with(">Start: run only these parts"), "{start}");
+    assert!(!html.contains("scan-resume-confirm"), "{html}");
+    assert!(!html.contains("scan-resume-limit"), "{html}");
+
+    // Every control with a handler, but the diagnostic bundle's: the copy button and Run what
+    // remains. The bundle is the third click listener, after those two.
+    let clicks: Vec<ElementId> = seen
+        .0
+        .iter()
+        .filter(|(n, _)| n == "click")
+        .map(|(_, id)| *id)
+        .collect();
+    assert_eq!(
+        clicks.len(),
+        3,
+        "copy, Run what remains, bundle: {:?}",
+        seen.0
+    );
+    for id in &clicks[..2] {
+        use std::any::Any;
+        use std::rc::Rc;
+        let data: Box<dyn Any> = Box::new(dioxus::html::SerializedMouseData::default());
+        let platform: Rc<dyn Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
+        vdom.runtime().handle_event(
+            "click",
+            dioxus::dioxus_core::Event::new(platform, true),
+            *id,
+        );
+    }
+    pump(&mut vdom, 100).await;
+    assert_eq!(BANNER_RESUMED.with(|n| *n.borrow()), 0);
 }

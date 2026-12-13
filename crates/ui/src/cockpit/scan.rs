@@ -44,7 +44,7 @@ pub(super) use camerata_ui_core::triage::RuleHubView;
 
 // Pass 2 step 2: the MANUAL column sort over the curated default. `severity_sort_value` is the
 // Severity column's cell value — the authored severity carrying its calibrated ladder position,
-// because chorale sorts a column by exactly that value and 0.2.3 offers no sort-key hook. See
+// because chorale sorts a column by exactly that value and chorale offers no sort-key hook. See
 // the function's docs in core for why that is not a second calibration layer.
 pub(super) use camerata_ui_core::triage::{severity_sort_value, severity_sort_values};
 
@@ -66,10 +66,10 @@ use camerata_ui_core::decision_memory::{
 
 use camerata_ui_core::progress::{progress_text, FP_MEANING};
 
-// Pass 2 step 2: the DEVIATION GROUP HEADER. `rule_group_label` is the Queue's group-by value
-// (rule id, plus the structured sentence when the row is a deviation), so chorale renders the
-// sentence as the group header's own label; `deviation_groups` is the same partition lifted out
-// for the rule-level bulk actions. Both are pure and structured-fields-only — there is no prose
+// Pass 2 step 2: the DEVIATION GROUP HEADER. `rule_group_label` is the header line the stacked
+// view and the viewer name a group by (rule id, plus the structured sentence when the row is a
+// deviation); `deviation_groups` is the same partition lifted out for the rule-level bulk
+// actions on the Queue's rule headers. Both are pure and structured-fields-only — there is no prose
 // path in either, and there must never be one.
 pub(super) use camerata_ui_core::triage::{deviation_groups, rule_group_label, DeviationGroup};
 
@@ -110,7 +110,9 @@ mod onboard;
 mod preflight_panel;
 mod queue_table;
 mod repo_health;
+pub(crate) mod repo_picker;
 mod rescan;
+mod rule_options;
 mod run_figures_panel;
 mod scan_results;
 mod wire;
@@ -126,6 +128,7 @@ pub(crate) use preflight_panel::*;
 pub use queue_table::*;
 pub use repo_health::*;
 pub use rescan::*;
+pub(crate) use rule_options::*;
 pub(crate) use run_figures_panel::*;
 pub use scan_results::*;
 pub(super) use wire::*;
@@ -135,9 +138,15 @@ pub(super) use wire::*;
 #[cfg(test)]
 mod export_dialog_triage_log_box;
 
+#[cfg(test)]
+mod export_panel_inspection_tests;
 /// Held rows live in the triage table; the export panel keeps one line (work order E).
 #[cfg(test)]
 mod held_rows_tests;
+
+/// #1007: the Queue table's bulk decisions say how many rows replaced an earlier decision.
+#[cfg(test)]
+mod replaced_note_tests;
 
 /// The inspection setup's client-name field follows the project it is shown for. The field keeps
 /// its own text while it is on screen, so without a key a switch from one project to another
@@ -171,9 +180,19 @@ mod pane_render_tests;
 #[cfg(test)]
 mod convention_click_tests;
 #[cfg(test)]
+mod deep_report_refusal_tests;
+#[cfg(test)]
 mod delivery_triage_click_tests;
 #[cfg(test)]
+mod repo_picker_tests;
+#[cfg(test)]
 mod rule_hub_tests;
+// #816: a start refused on a short rule library, its Show and the Rules screen it opens.
+#[cfg(test)]
+mod rule_library_refusal_click_tests;
+// #885: a rule index refusal shows its own fix and no backend and models hint.
+#[cfg(test)]
+mod rule_index_refusal_banner_tests;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // req_pass2_14 — THE GATED CONVENTION COMMIT, rendered (design §3; Q3 + Q4)
@@ -181,7 +200,7 @@ mod rule_hub_tests;
 //
 // SSR cannot type into an input or press a button, so everything here is a props-only
 // component rendered in a state and read back out of the HTML — the same discipline the detail
-// pane, the process gate and the bulk bar were built on.
+// pane, the process gate and the group header were built on.
 //
 // What the pure half already proves, in `camerata_ui_core::adopt`'s own suite: that the gate
 // refuses twelve near-misses, that the unopened count follows the open gesture one at a time,
@@ -246,3 +265,7 @@ mod draft_load_tests;
 /// of a temp repo.
 #[cfg(test)]
 mod ai_app_stack_tests;
+
+/// The scan results panel names the repository on each coverage note (#894).
+#[cfg(test)]
+mod coverage_note_repo_tests;

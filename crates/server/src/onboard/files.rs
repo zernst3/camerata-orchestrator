@@ -30,9 +30,26 @@ pub fn long_line_label() -> String {
     )
 }
 
+/// The reason a TOML file nested too deep to parse safely is not read (#990): "nested more than
+/// 32 levels deep, too deep to read safely", from the guard's own limit so the two never differ.
+pub fn too_deep_label() -> String {
+    camerata_ai_detect::toml_guard::too_deep_label()
+}
+
+/// Whether the engine parses this file as TOML (`Cargo.toml`, `pyproject.toml`,
+/// `supabase/config.toml`, `.camerata/*.toml`, any other `.toml`), so the walk measures its
+/// nesting before admitting it.
+pub(crate) fn is_toml_path(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .and_then(|name| name.rsplit_once('.'))
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("toml"))
+}
+
 /// The file types the inspection reads, as the method text and the workbook's About sheet state
 /// them. Built from the lists that admit them ([`MARKUP_EXTS`], [`BUILD_BASENAMES`], [`DOCS_EXTS`],
-/// [`STYLES_EXTS`]), so the sentence names exactly what is admitted and no more.
+/// [`DOCS_BASENAMES`], [`STYLES_EXTS`]), so the sentence names exactly what is admitted and no
+/// more.
 pub fn inspected_types() -> String {
     let exts = |list: &[&str]| {
         join_with_and(
@@ -48,12 +65,15 @@ pub fn inspected_types() -> String {
             runners.push((*name).to_string());
         }
     }
+    let docs_names: Vec<String> = DOCS_BASENAMES.iter().map(|n| n.to_string()).collect();
     format!(
         "code and configuration, HTML and server-side templates ({}), build-runner files ({}), \
-         Markdown documentation ({}) and stylesheets ({})",
+         Markdown documentation ({}), documentation files with no extension ({}) and stylesheets \
+         ({})",
         exts(MARKUP_EXTS),
         join_with_and(&runners),
         exts(DOCS_EXTS),
+        join_with_and(&docs_names),
         exts(STYLES_EXTS),
     )
 }
@@ -447,6 +467,23 @@ const NOISE_FILES: &[&str] = &[
     "flake.lock",
 ];
 
+/// The TOML dependency files the walk does not read for the inspection but a later stage parses
+/// from disk (#990): the dependency scope's `Cargo.lock` (`dep_scope`), the runtime audit's
+/// `poetry.lock` and `uv.lock` (`runtime_audit::detect`), and the `Pipfile` it opens beside a
+/// Python lockfile. Two are lockfile noise, `uv.lock` is a type nothing recognizes and `Pipfile`
+/// a type not inspected yet, so none is admitted, and a text nested past the depth limit would be
+/// refused there without a name. The walk checks each such file outside noise folders and names
+/// it ([`ExtractedRepo::too_deep_on_disk`]); the stages name the rest themselves
+/// (`ScanLedger::record_too_deep_read`). The admitted `.toml` files (`Cargo.toml`,
+/// `pyproject.toml`) are checked where they are admitted.
+pub(crate) const DISK_READ_TOML_FILES: &[&str] =
+    &["Cargo.lock", "poetry.lock", "uv.lock", "Pipfile"];
+
+/// The largest [`DISK_READ_TOML_FILES`] file the walk checks: the largest the runtime audit reads
+/// (`runtime_audit::detect::MAX_FILE_BYTES`). The dependency scope reads up to
+/// `dep_upgrade_groups::MAX_LOCKFILE_BYTES`; it names a larger one itself.
+const MAX_DISK_TOML_CHECK_BYTES: u64 = 24 * 1024 * 1024;
+
 /// Whether `basename` is a lockfile (one of [`NOISE_FILES`]).
 pub(crate) fn is_lockfile_name(basename: &str) -> bool {
     NOISE_FILES.contains(&basename)
@@ -581,6 +618,20 @@ const MARKUP_EXTS: &[&str] = &[
 ];
 /// Extensions of Markdown documentation.
 const DOCS_EXTS: &[&str] = &["md", "mdx"];
+/// Well-known text files with no extension that count as docs (#996 item 3, owner ruling): the
+/// one fixed list, matched on the file name with case ignored, so `LICENSE`, `License` and
+/// `license` are all docs. A name with an extension is judged by its extension, and any other
+/// extensionless name keeps its treatment (a script named `run` stays a type not recognized).
+const DOCS_BASENAMES: &[&str] = &[
+    "LICENSE",
+    "LICENCE",
+    "COPYING",
+    "NOTICE",
+    "AUTHORS",
+    "CONTRIBUTORS",
+    "CHANGELOG",
+    "README",
+];
 /// Extensions of stylesheets.
 const STYLES_EXTS: &[&str] = &["css", "scss", "less"];
 
@@ -670,6 +721,10 @@ pub(crate) const NOT_INSPECTED_TYPES: &[&str] = &[
     ".handlebars",
     ".phtml",
     ".cmd",
+    // The Go module file (#862): read for stack detection only (`propose::
+    // READ_FOR_FRAMEWORK_DETECTION`) and by the runtime audit for its `go` directive, so it is
+    // listed with the versions-only reason, never as a file type not recognized.
+    "go.mod",
     // Ruby and iOS build files.
     ".rake",
     ".gemspec",
@@ -679,6 +734,9 @@ pub(crate) const NOT_INSPECTED_TYPES: &[&str] = &[
     "Vagrantfile",
     "Brewfile",
     "Pipfile",
+    // An sbt build definition: stack detection reads it for Spring (#996 item 2), so it is a
+    // known type, listed as not inspected yet, never as a file type not recognized.
+    "build.sbt",
     // Smart contract source (#855, #856): Solidity, Vyper, Move and Cairo. Listed under their own
     // reason, "Smart contract code (outside this inspection)" ([`SMART_CONTRACT_TYPES`]), never
     // as a type not inspected yet: smart contract auditing is outside this inspection.
@@ -721,14 +779,171 @@ pub fn unrecognized_type_in_a_list() -> String {
     camerata_api_types::audit::UNRECOGNIZED_TYPE_IN_A_LIST.to_string()
 }
 
-/// One type of file nothing reads or lists, as Coverage and the pre-start check name it:
-/// "File type not recognized (.zzz, 2 files)".
-pub fn unrecognized_type_line(extension: &str, files: usize) -> String {
+/// Images, fonts, media, archives, office documents and binary data (#861): file types that are
+/// not code, named under their own Not read group ([`binary_label`]) so "File type not
+/// recognized" is left for types nobody has listed. Compiled code and packaged builds are code,
+/// so they are not here: they are their own group ([`COMPILED_TYPES`], #996). Extensions with a
+/// dot, matched without case
+/// on the file's [`type_key`]. Consulted only for a file nothing else claims: the exclusion list,
+/// the noise filter, every admission list and [`NOT_INSPECTED_TYPES`] win, and none of them holds
+/// one of these (`no_binary_type_is_admitted_listed_or_noise`), so a binary key store (`.p12`,
+/// `.jks`) stays admitted for the secret search. A text format that only looks like an asset
+/// (`.svg`, which can carry script) is deliberately not here: it stays a type not recognized.
+pub(crate) const BINARY_TYPES: &[&str] = &[
+    // Images.
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".icns", ".webp", ".tif", ".tiff", ".psd",
+    ".heic", ".heif", ".avif", // Fonts.
+    ".woff", ".woff2", ".ttf", ".otf", ".eot", // Audio and video.
+    ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".mp4", ".webm", ".mov", ".avi", ".mkv",
+    // Archives.
+    ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", // Office documents.
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp",
+    // Binary data.
+    ".sqlite", ".sqlite3",
+];
+
+/// Compiled code and packaged builds (#996 item 1): code, so never in the "(not code)" group of
+/// [`BINARY_TYPES`], and named under their own Not read group ([`compiled_label`]) so "File type
+/// not recognized" is left for types nobody has listed. Never opened: their source is not in the
+/// repository as text, so they are not read, billed or searched for secrets. Extensions with a
+/// dot, matched without case on the file's [`type_key`], consulted only for a file nothing else
+/// claims (`no_compiled_type_is_admitted_listed_noise_or_binary`).
+pub(crate) const COMPILED_TYPES: &[&str] = &[
+    ".exe", ".dll", ".so", ".dylib", ".class", ".pyc", ".wasm", ".bin", ".jar", ".war", ".ear",
+];
+
+/// Whether a file of type `type_key` (as [`type_key`] gives it) is one of [`COMPILED_TYPES`].
+pub(crate) fn is_compiled_type_key(type_key: &str) -> bool {
+    COMPILED_TYPES.contains(&type_key)
+}
+
+/// Whether `path` is compiled code or a packaged build ([`COMPILED_TYPES`]).
+#[cfg(test)]
+pub(crate) fn is_compiled_type(path: &str) -> bool {
+    is_compiled_type_key(&type_key(path))
+}
+
+/// The reason compiled code or a packaged build is not read (#996), as Coverage, `camerata count`
+/// and the pre-start check state it.
+pub fn compiled_label() -> String {
+    camerata_api_types::audit::COMPILED_BUILD_LABEL.to_string()
+}
+
+/// [`compiled_label`] worded for a count in a list ("2 of compiled code and packaged builds (not
+/// source code)").
+pub fn compiled_in_a_list() -> String {
+    camerata_api_types::audit::COMPILED_BUILD_IN_A_LIST.to_string()
+}
+
+/// The Not read group a type of file nothing reads or lists is named under, in the order the
+/// groups are listed: images, fonts and other binary files (#861), compiled code and packaged
+/// builds (#996), then the types nobody has listed (#855).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NotReadTypeGroup {
+    /// [`BINARY_TYPES`].
+    Binary,
+    /// [`COMPILED_TYPES`].
+    Compiled,
+    /// Every other type nothing reads or lists.
+    Unrecognized,
+}
+
+impl NotReadTypeGroup {
+    /// The group of a type, as [`type_key`] gives it.
+    pub fn of_type_key(type_key: &str) -> Self {
+        if is_binary_type_key(type_key) {
+            NotReadTypeGroup::Binary
+        } else if is_compiled_type_key(type_key) {
+            NotReadTypeGroup::Compiled
+        } else {
+            NotReadTypeGroup::Unrecognized
+        }
+    }
+
+    /// The group's label, as Coverage, `camerata count` and the pre-start check state it.
+    pub fn label(self) -> String {
+        match self {
+            NotReadTypeGroup::Binary => binary_label(),
+            NotReadTypeGroup::Compiled => compiled_label(),
+            NotReadTypeGroup::Unrecognized => unrecognized_type_label(),
+        }
+    }
+}
+
+/// Whether a file of type `type_key` (as [`type_key`] gives it) is one of [`BINARY_TYPES`].
+pub(crate) fn is_binary_type_key(type_key: &str) -> bool {
+    BINARY_TYPES.contains(&type_key)
+}
+
+/// Whether `path` is an image, a font or another binary file ([`BINARY_TYPES`]).
+#[cfg(test)]
+pub(crate) fn is_binary_type(path: &str) -> bool {
+    is_binary_type_key(&type_key(path))
+}
+
+/// The reason an image, a font or another binary file is not read (#861), as Coverage, `camerata
+/// count` and the pre-start check state it.
+pub fn binary_label() -> String {
+    camerata_api_types::audit::BINARY_FILE_LABEL.to_string()
+}
+
+/// [`binary_label`] worded for a count in a list ("2 of images, fonts and other binary files (not
+/// code)").
+pub fn binary_in_a_list() -> String {
+    camerata_api_types::audit::BINARY_FILE_IN_A_LIST.to_string()
+}
+
+/// The files nothing reads or admits (`ExtractedRepo::unrecognized`), split by the Not read group
+/// each is listed under ([`NotReadTypeGroup`]). Each in the order given.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct UnrecognizedSplit {
+    /// Images, fonts and other binary files ([`BINARY_TYPES`], #861).
+    pub binary: Vec<String>,
+    /// Compiled code and packaged builds ([`COMPILED_TYPES`], #996).
+    pub compiled: Vec<String>,
+    /// The types nobody has listed (#855).
+    pub unrecognized: Vec<String>,
+}
+
+/// `paths` (all files nothing reads or admits, `ExtractedRepo::unrecognized`) split by the group
+/// each is listed under ([`UnrecognizedSplit`]). The one split every surface uses, as
+/// [`split_not_inspected`] is for the listed types.
+pub(crate) fn split_unrecognized(paths: &[String]) -> UnrecognizedSplit {
+    let mut split = UnrecognizedSplit::default();
+    for path in paths {
+        let group = match NotReadTypeGroup::of_type_key(&type_key(path)) {
+            NotReadTypeGroup::Binary => &mut split.binary,
+            NotReadTypeGroup::Compiled => &mut split.compiled,
+            NotReadTypeGroup::Unrecognized => &mut split.unrecognized,
+        };
+        group.push(path.clone());
+    }
+    split
+}
+
+/// One type of file nothing reads, as Coverage and the pre-start check name it, under its group:
+/// "Images, fonts and other binary files (not code) (.png, 2 files)" for a [`BINARY_TYPES`] entry
+/// (#861), "Compiled code and packaged builds (not source code) (.dll, 1 file)" for a
+/// [`COMPILED_TYPES`] entry (#996), else "File type not recognized (.zzz, 2 files)".
+pub fn not_read_type_line(extension: &str, files: usize) -> String {
+    type_line_in_group(NotReadTypeGroup::of_type_key(extension), extension, files)
+}
+
+/// [`not_read_type_line`] for a type whose group was recorded, as a saved ledger holds it
+/// (`scan_ledger::UnrecognizedTypeCount::group`).
+pub fn type_line_in_group(group: NotReadTypeGroup, extension: &str, files: usize) -> String {
     format!(
         "{} ({extension}, {files} {})",
-        unrecognized_type_label(),
+        group.label(),
         if files == 1 { "file" } else { "files" }
     )
+}
+
+/// `types` (type and count, as the walk tallies them) in group order ([`NotReadTypeGroup`]):
+/// binary types first, then compiled types, then the types nobody has listed, each group keeping
+/// the order given (#861, #996): the lines of one group are never split by another's.
+pub(crate) fn types_in_group_order<T>(types: &mut [T], type_of: impl Fn(&T) -> &str) {
+    types.sort_by_key(|t| NotReadTypeGroup::of_type_key(type_of(t)));
 }
 
 /// Whether `path` is a hand-written file of a type the inspection does not read yet
@@ -820,6 +1035,12 @@ pub fn text_kind(path: &str) -> Option<TextKind> {
     let basename = path.rsplit('/').next().unwrap_or(path);
     if BUILD_BASENAMES.contains(&basename) {
         return Some(TextKind::Build);
+    }
+    if DOCS_BASENAMES
+        .iter()
+        .any(|name| basename.eq_ignore_ascii_case(name))
+    {
+        return Some(TextKind::Docs);
     }
     let (stem, ext) = basename.rsplit_once('.')?;
     if stem.is_empty() {
@@ -1032,6 +1253,21 @@ pub struct ExtractedRepo {
     /// floor's secret-shaped rules only (`audit::audit_long_line_secrets`): the file is not read,
     /// billed or counted, but a token or key inside it must still be found. Never persisted.
     pub long_line_contents: Vec<(String, String)>,
+    /// Admissible TOML files NOT read because they nest deeper than the parsers can read on a
+    /// runtime worker's stack ([`too_deep_label`], #990). Refused by name before any parser
+    /// (stack detection, the dead code checker, the architecture config) sees the text, so a
+    /// hostile manifest cannot abort the inspection; listed under Coverage.
+    pub skipped_too_deep: Vec<String>,
+    /// The text of each file in `skipped_too_deep`, by path, for the deterministic floor's
+    /// secret-shaped rules only (pattern checks, no parser): never read for the inspection,
+    /// billed, counted or persisted.
+    pub too_deep_contents: Vec<(String, String)>,
+    /// [`DISK_READ_TOML_FILES`] files outside noise folders nested past the TOML depth limit
+    /// (#990): a later stage would refuse to parse them, so the walk names them as not read with
+    /// the same reason as `skipped_too_deep` (and in the pre-start warning). Not admitted: a
+    /// lockfile is still searched for secrets with the other lockfiles, a `Pipfile` or `uv.lock`
+    /// no more than before. A `Pipfile` here is not also listed as a type not inspected yet.
+    pub too_deep_on_disk: Vec<String>,
     /// The size in bytes of each file named in the three `skipped_*` lists, by path, so Coverage
     /// states how big the file was. Every skipped file the walk could measure is here.
     pub skipped_sizes: std::collections::HashMap<String, u64>,
@@ -1063,8 +1299,9 @@ pub struct ExtractedRepo {
     /// only: stack detection opens each with [`read_for_ai_detection`] and hands it to AI
     /// detection alone. Never inspected, billed, counted, searched for secrets or sent to a
     /// model. It stays listed where the walk lists it (`not_inspected` or the unclassified
-    /// tally), so what an inspection reads and bills is unchanged. Never a noise path, a file
-    /// excluded by agreement or one over [`MAX_FILE_BYTES`].
+    /// tally), so what an inspection reads and bills is unchanged, except a `Pipfile` nested past
+    /// the TOML depth limit, which is listed in [`ExtractedRepo::too_deep_on_disk`] instead
+    /// (#990). Never a noise path, a file excluded by agreement or one over [`MAX_FILE_BYTES`].
     pub ai_detection_only: Vec<String>,
     /// Symbolic links the walk met (a tracked one included), by path: never followed, so neither
     /// the file nor the folder a link points to is read, sized or counted through it. Listed under
@@ -1107,7 +1344,8 @@ pub struct ExtractedRepo {
 pub struct OverLimitFile {
     pub path: String,
     pub bytes: u64,
-    /// Why it cannot be read: empty for the 1 MB file size limit, else [`long_line_label`].
+    /// Why it cannot be read: empty for the 1 MB file size limit, else [`long_line_label`] or
+    /// [`too_deep_label`].
     #[serde(default)]
     pub reason: String,
     /// The path as an Excluded by agreement pattern writes it (`repo/path`, or `owner/repo/path`
@@ -1137,6 +1375,17 @@ impl ExtractedRepo {
             display: String::new(),
             reason: long_line_label(),
         }));
+        out.extend(
+            self.skipped_too_deep
+                .iter()
+                .chain(&self.too_deep_on_disk)
+                .map(|path| OverLimitFile {
+                    path: path.clone(),
+                    bytes: self.skipped_sizes.get(path).copied().unwrap_or(0),
+                    display: String::new(),
+                    reason: too_deep_label(),
+                }),
+        );
         out.sort_by(|a, b| a.path.cmp(&b.path));
         out
     }
@@ -1154,6 +1403,7 @@ impl ExtractedRepo {
         self.generated.sort();
         self.not_inspected.sort();
         self.unrecognized.sort();
+        self.too_deep_on_disk.sort();
         self.ai_detection_only.sort();
         self.symlinks.sort();
         self.names_not_text.sort();
@@ -1245,6 +1495,10 @@ struct AdmittedSink {
     long_line: Vec<String>,
     /// The decoded text of each `long_line` file, kept for the secrets floor only.
     long_line_contents: Vec<(String, String)>,
+    /// TOML files nested past `camerata_ai_detect::toml_guard::MAX_TOML_NESTING` (#990).
+    too_deep: Vec<String>,
+    /// The decoded text of each `too_deep` file, kept for the secrets floor only.
+    too_deep_contents: Vec<(String, String)>,
     /// Sizes of the files in `oversize`, `beyond_cap` and `unreadable`, by path.
     sizes: std::collections::HashMap<String, u64>,
 }
@@ -1260,6 +1514,8 @@ impl AdmittedSink {
             unreadable: Vec::new(),
             long_line: Vec::new(),
             long_line_contents: Vec::new(),
+            too_deep: Vec::new(),
+            too_deep_contents: Vec::new(),
             sizes: std::collections::HashMap::new(),
         }
     }
@@ -1301,6 +1557,15 @@ impl AdmittedSink {
             self.long_line_contents.push((rel, content));
             return false;
         }
+        // A TOML file nested deeper than its parsers can read on a runtime worker's stack is
+        // refused by name before any of them sees it (#990): the parse would abort the process.
+        // Named, not read for the inspection; the secret checks still search its text.
+        if is_toml_path(&rel) && !camerata_ai_detect::toml_guard::within_limit(&content) {
+            self.sizes.insert(rel.clone(), len);
+            self.too_deep.push(rel.clone());
+            self.too_deep_contents.push((rel, content));
+            return false;
+        }
         self.files.push((rel, content));
         true
     }
@@ -1339,6 +1604,7 @@ struct WalkSink {
     names_not_text: Vec<String>,
     unclassified: std::collections::BTreeMap<String, usize>,
     unrecognized: Vec<String>,
+    too_deep_on_disk: Vec<String>,
     secret_only: Vec<super::secret_only::SecretOnlyFile>,
     secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals,
     git_read_failure: Option<String>,
@@ -1361,10 +1627,40 @@ impl WalkSink {
             names_not_text: Vec::new(),
             unclassified: std::collections::BTreeMap::new(),
             unrecognized: Vec::new(),
+            too_deep_on_disk: Vec::new(),
             secret_only: Vec::new(),
             secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals::default(),
             git_read_failure: None,
         }
+    }
+
+    /// Name `rel` (at `full`) as too deep to read when it is a [`DISK_READ_TOML_FILES`] file
+    /// nested past the TOML depth limit (#990), and say whether it was. Only a file outside noise
+    /// folders: a stage that reads one inside names it itself. One that cannot be read as text,
+    /// or is larger than any stage reads, is left as it was.
+    fn too_deep_on_disk(&mut self, rel: &str, full: &std::path::Path) -> bool {
+        let basename = rel.rsplit('/').next().unwrap_or(rel);
+        let in_noise_folder = rel
+            .rsplit_once('/')
+            .is_some_and(|(folder, _)| is_noise_path(folder, &self.extra_dirs));
+        if in_noise_folder || !DISK_READ_TOML_FILES.contains(&basename) {
+            return false;
+        }
+        let Ok(meta) = std::fs::metadata(full) else {
+            return false;
+        };
+        if !meta.is_file() || meta.len() > MAX_DISK_TOML_CHECK_BYTES {
+            return false;
+        }
+        let Ok(text) = std::fs::read_to_string(full) else {
+            return false;
+        };
+        if camerata_ai_detect::toml_guard::within_limit(&text) {
+            return false;
+        }
+        self.admitted.sizes.insert(rel.to_string(), meta.len());
+        self.too_deep_on_disk.push(rel.to_string());
+        true
     }
 
     /// Name a noise file for the secret search ([`super::secret_only`]) when it is one the search
@@ -1488,6 +1784,10 @@ impl WalkSink {
             self.reference.accept(&rel, full);
         }
         if noise {
+            // A lockfile a later stage parses is named when it is too deep to parse (#990).
+            if !name_only {
+                self.too_deep_on_disk(&rel, full);
+            }
             // Never read, billed or counted, but the secret checks still search it.
             self.secret_only(&rel, len);
             return;
@@ -1499,13 +1799,19 @@ impl WalkSink {
             // generated one is skipped.
             let size = len();
             // A dependency file AI detection parses is named for it (#370): stack detection opens
-            // it for AI detection alone. It keeps its listing below, so what the inspection
-            // reads, bills and counts is unchanged.
+            // it for AI detection alone. It keeps its listing below (or the too-deep one just
+            // after, for a `Pipfile` past the depth limit), so what the inspection reads, bills
+            // and counts is unchanged.
             if !name_only
                 && size.is_some_and(|n| n as usize <= MAX_FILE_BYTES)
-                && super::propose::is_ai_dependency_file(&rel)
+                && super::propose::is_read_for_detection(&rel)
             {
                 self.ai_detection_only.push(rel.clone());
+            }
+            // A dependency file a later stage parses (`Pipfile`, `uv.lock`) is named as too deep
+            // to read instead of under its type when it is nested past the limit (#990).
+            if !name_only && size.is_some() && self.too_deep_on_disk(&rel, full) {
+                return;
             }
             if is_not_inspected_type(&rel) {
                 if name_only {
@@ -1560,6 +1866,8 @@ impl WalkSink {
             skipped_unreadable: self.admitted.unreadable,
             skipped_long_line: self.admitted.long_line,
             long_line_contents: self.admitted.long_line_contents,
+            skipped_too_deep: self.admitted.too_deep,
+            too_deep_contents: self.admitted.too_deep_contents,
             generated: self.generated,
             not_inspected: self.not_inspected,
             ai_detection_only: self.ai_detection_only,
@@ -1571,6 +1879,7 @@ impl WalkSink {
                 tally
             },
             unrecognized: self.unrecognized,
+            too_deep_on_disk: self.too_deep_on_disk,
             skipped_sizes: self.admitted.sizes,
             file_cap: self.admitted.cap,
             excluded_noise: self.excluded_noise_paths.len(),
@@ -3046,7 +3355,7 @@ mod tests {
         assert_eq!(extracted.files.len(), 3);
         assert_eq!(extracted.skipped_beyond_cap.len(), 2);
         let mut all: Vec<String> = extracted.files.iter().map(|(p, _)| p.clone()).collect();
-        all.extend(extracted.skipped_beyond_cap.clone());
+        all.extend(extracted.skipped_beyond_cap);
         assert_eq!(
             sorted(all),
             [
@@ -3075,7 +3384,7 @@ mod tests {
         assert!(extracted.truncated);
         assert_eq!(extracted.files.len(), 3);
         let mut all: Vec<String> = extracted.files.iter().map(|(p, _)| p.clone()).collect();
-        all.extend(extracted.skipped_beyond_cap.clone());
+        all.extend(extracted.skipped_beyond_cap);
         assert_eq!(
             sorted(all),
             [
@@ -3131,8 +3440,10 @@ mod tests {
         ] {
             assert!(is_admissible_text(yes), "{yes} must be audited");
         }
+        // `README` counts as docs since #996 item 3 (owner ruling); `notes` and `run` are
+        // extensionless names not on the list.
         for no in [
-            "README",
+            "run",
             "notes",
             "keys/id_rsa.pub",
             "logo.png",
@@ -3536,6 +3847,92 @@ mod tests {
         assert!(agreed.over_limit_files().is_empty());
     }
 
+    /// #990: a TOML file nested deeper than its parsers can read on a runtime worker's stack is
+    /// refused by name before any parser sees it: not read for the inspection, listed with the
+    /// reason, warned about at the start, its text kept for the secret checks only. A real
+    /// manifest and a deep file of another type are read as before.
+    #[test]
+    fn a_toml_file_nested_past_the_depth_limit_is_not_read_and_is_listed() {
+        let limit = camerata_ai_detect::toml_guard::MAX_TOML_NESTING;
+        let arrays = |n: usize| format!("x = {}1{}\n", "[".repeat(n), "]".repeat(n));
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "Cargo.toml",
+            "[package]\nname = \"acme\"\n\n[dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\n",
+        );
+        write(dir.path(), "config/at_limit.toml", &arrays(limit));
+        write(dir.path(), "config/Deep.TOML", &arrays(limit + 1));
+        write(dir.path(), "data/deep.json", &arrays(limit + 1));
+        // A byte order mark first (the parser drops it) must not hide the header after it.
+        let parts: Vec<String> = (0..=limit).map(|i| format!("k{i}")).collect();
+        let bom_header = format!("\u{FEFF}[{}]\nz = 1\n", parts.join("."));
+        write(dir.path(), "config/marked.toml", &bom_header);
+        let extracted = scan(dir.path());
+        assert_eq!(
+            paths(&extracted),
+            ["Cargo.toml", "config/at_limit.toml", "data/deep.json"]
+        );
+        assert_eq!(
+            extracted.skipped_too_deep,
+            ["config/Deep.TOML", "config/marked.toml"]
+        );
+        assert_eq!(
+            extracted.too_deep_contents,
+            [
+                ("config/Deep.TOML".to_string(), arrays(limit + 1)),
+                ("config/marked.toml".to_string(), bom_header.clone()),
+            ]
+        );
+        let listed = extracted.over_limit_files();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].path, "config/Deep.TOML");
+        assert_eq!(listed[0].reason, too_deep_label());
+        assert_eq!(listed[1].path, "config/marked.toml");
+        assert_eq!(listed[1].reason, too_deep_label());
+        assert_eq!(
+            too_deep_label(),
+            "nested more than 32 levels deep, too deep to read safely"
+        );
+    }
+
+    /// #990 review: the TOML dependency files the walk does not read itself but later stages parse
+    /// from disk (`Cargo.lock` and `poetry.lock` are lockfile noise, `uv.lock` a type nothing
+    /// recognizes, `Pipfile` a type not inspected yet) are named by the walk when nested past the
+    /// depth limit, in the pre-start warning as well as the not-read list; one at the limit keeps
+    /// its old place. A lockfile inside a noise folder is left to the stage that reads it.
+    #[test]
+    fn a_dependency_file_read_from_disk_and_nested_past_the_limit_is_named_by_the_walk() {
+        let limit = camerata_ai_detect::toml_guard::MAX_TOML_NESTING;
+        let arrays = |n: usize| format!("deep = {}1{}\n", "[".repeat(n), "]".repeat(n));
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "src/a.rs", "fn a() {}\n");
+        for name in ["Pipfile", "poetry.lock", "uv.lock", "Cargo.lock"] {
+            write(dir.path(), name, &arrays(limit + 1));
+            write(dir.path(), &format!("ok/{name}"), &arrays(limit));
+        }
+        write(dir.path(), "vendor/acme-dep/Cargo.lock", &arrays(limit + 1));
+        let extracted = scan(dir.path());
+        assert_eq!(paths(&extracted), ["src/a.rs"]);
+        let warned: Vec<(String, String)> = extracted
+            .over_limit_files()
+            .into_iter()
+            .map(|f| (f.path, f.reason))
+            .collect();
+        let too_deep = |p: &str| (p.to_string(), too_deep_label());
+        assert_eq!(
+            warned,
+            [
+                too_deep("Cargo.lock"),
+                too_deep("Pipfile"),
+                too_deep("poetry.lock"),
+                too_deep("uv.lock"),
+            ]
+        );
+        assert_eq!(extracted.not_inspected, ["ok/Pipfile"]);
+        assert_eq!(extracted.unrecognized, ["ok/uv.lock"]);
+    }
+
     /// GitHub #338: every entry of the not-inspected list is a type no admission list reads, so a
     /// file is never both read and listed as not read; and the walk lists such a file only when
     /// nothing prunes or excludes it first.
@@ -3606,6 +4003,7 @@ mod tests {
         list.record_repo(
             "acme/app",
             crate::scan_ledger::RepoSkips {
+                too_deeply_nested: Vec::new(),
                 oversize: Vec::new(),
                 beyond_cap: Vec::new(),
                 not_text: Vec::new(),
@@ -3664,7 +4062,7 @@ mod tests {
         assert_eq!(totals.smart_contract, 1);
         assert_eq!(totals.unrecognized_type, 1);
         assert_eq!(
-            unrecognized_type_line(".zzz", 1),
+            not_read_type_line(".zzz", 1),
             "File type not recognized (.zzz, 1 file)"
         );
     }
@@ -3680,6 +4078,7 @@ mod tests {
             "Directory.Build.props",
             "Gemfile",
             "Pipfile",
+            "svc/go.mod",
             "mix.exs",
         ] {
             assert!(is_not_inspected_type(opened), "{opened} is listed");
@@ -3715,7 +4114,7 @@ mod tests {
             .collect();
         assert_eq!(
             opened,
-            [".csproj", ".vbproj", ".fsproj", "Gemfile", "Pipfile"]
+            [".csproj", ".vbproj", ".fsproj", "go.mod", "Gemfile", "Pipfile"]
         );
         let (plain, versions, smart) = split_not_inspected(&[
             "a/Index.cshtml".to_string(),
@@ -3829,6 +4228,7 @@ mod tests {
         list.record_repo(
             "acme/app",
             crate::scan_ledger::RepoSkips {
+                too_deeply_nested: Vec::new(),
                 oversize: extracted.skipped_oversize.clone(),
                 beyond_cap: extracted.skipped_beyond_cap.clone(),
                 not_text: extracted.skipped_unreadable.clone(),
@@ -4033,6 +4433,7 @@ mod tests {
         list.record_repo(
             "acme/app",
             crate::scan_ledger::RepoSkips {
+                too_deeply_nested: Vec::new(),
                 oversize: extracted.skipped_oversize.clone(),
                 beyond_cap: extracted.skipped_beyond_cap.clone(),
                 not_text: extracted.skipped_unreadable.clone(),

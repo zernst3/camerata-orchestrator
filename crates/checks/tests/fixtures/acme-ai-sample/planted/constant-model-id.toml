@@ -1,0 +1,6 @@
+# #458: the map holds an entry for this call, with its model id determined.
+id = "constant-model-id"
+issue = 458
+file = "js-service/src/constant.ts"
+marker = "planted: constant-model-id"
+expect = "entry"

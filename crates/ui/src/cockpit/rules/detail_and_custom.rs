@@ -186,7 +186,7 @@ pub(in crate::cockpit) fn CustomRulesPanel(all_repos: Vec<String>) -> Element {
             }
             if let Some((orig, name, body, global)) = editor() {
                 {
-                    let all_repos = all_repos.clone();
+                    let all_repos = all_repos;
                     let cur_repo = viewed_repo();
                     let scope_text = if global { "applies to all repos".to_string() } else { format!("applies to {cur_repo}") };
                     rsx! {
@@ -216,7 +216,7 @@ pub(in crate::cockpit) fn CustomRulesPanel(all_repos: Vec<String>) -> Element {
                                             return;
                                         }
                                         let domain = if global { "*".to_string() } else { cur_repo.clone() };
-                                        let rule = CustomRuleView { name: name.clone(), body: body.clone(), domain };
+                                        let rule = CustomRuleView { name, body: body.clone(), domain };
                                         let id = rule.rule_id();
                                         {
                                             let mut list = custom_rules.write();

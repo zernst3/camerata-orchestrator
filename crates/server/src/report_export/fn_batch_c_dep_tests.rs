@@ -349,7 +349,7 @@ fn a_not_copied_note_reaches_the_client_with_the_file_names() {
         &["src/acme-a.js".to_string(), "src/acme-b.js".to_string()],
     )
     .expect("note");
-    let lines = super::marking::tool_coverage_disclosures(&[note]);
+    let lines = super::marking::tool_coverage_disclosures(&[note], 1);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
         lines[0].contains("src/acme-a.js") && lines[0].contains("src/acme-b.js"),

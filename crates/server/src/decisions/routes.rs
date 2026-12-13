@@ -12,17 +12,18 @@
 
 use std::collections::BTreeMap;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
 use super::{
-    apply_to, disposition_state, translate_draft, Decision, DecisionCtx, DecisionError,
-    DecisionRecorded, DecisionState, DecisionStoreError, DecisionsResp, DraftDisposition,
-    MigrateDraftReq, MigrationOutcome, NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp,
-    Scope, MIGRATED_BY,
+    disposition_state, translate_draft, Decision, DecisionCtx, DecisionError, DecisionRecorded,
+    DecisionState, DecisionStoreError, DecisionsResp, DraftDisposition, MigrateDraftReq,
+    MigrationOutcome, NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp, Scope, MIGRATED_BY,
+    REPLACES_CHANGED_CODE, REPLACES_CHANGED_MESSAGE,
 };
+use crate::served_inspection::{served, writable, InspectionQuery};
 use crate::AppState;
 
 fn now() -> String {
@@ -90,6 +91,7 @@ fn no_inspection() -> Response {
 pub(crate) async fn get_decisions(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
@@ -97,15 +99,18 @@ pub(crate) async fn get_decisions(
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
     }
+    // What the decisions say about the sites of the inspection served (the latest without an id).
+    let shown = match served(&state, &id, q.id()) {
+        Ok(shown) => shown.map(|s| s.entry),
+        Err(r) => return r,
+    };
     let decisions = state.decisions.list(&id);
-    let standings = match state.inspections.latest(&id) {
-        Some(latest) => match latest.report.tree.as_ref() {
-            Some(tree) => {
-                let links = moved_links(&state, &id, &latest);
-                apply_to(tree, &state.decisions.active(&id), &links).sites
-            }
-            None => Vec::new(),
-        },
+    // The stale standing the review screens show (#1012): one source for every reader.
+    let standings = match shown {
+        Some(shown) => {
+            let (_, reviewed) = crate::edits::routes::review_of(&state, &id, &shown);
+            super::stale::standings(&state, &id, &shown, &reviewed).sites
+        }
         None => Vec::new(),
     };
     Json(DecisionsResp {
@@ -121,55 +126,24 @@ pub(crate) async fn get_decisions(
     .into_response()
 }
 
-/// The moved sites between each earlier run a live decision was made on and the latest run.
-fn moved_links(
-    state: &AppState,
-    project_id: &str,
-    latest: &crate::inspections::InspectionEntry,
-) -> Vec<crate::review_tree::KeyLink> {
-    let mut runs: Vec<String> = state
-        .decisions
-        .active(project_id)
-        .into_iter()
-        .map(|d| d.run_id)
-        .filter(|r| !r.is_empty() && *r != latest.id)
-        .collect();
-    runs.sort();
-    runs.dedup();
-    if runs.is_empty() {
-        return Vec::new();
-    }
-    let entries = state.inspections.list(project_id);
-    let mut links: Vec<crate::review_tree::KeyLink> = Vec::new();
-    for run in runs {
-        let Some(prev) = entries.iter().find(|e| e.id == run) else {
-            continue;
-        };
-        for link in
-            crate::review_tree::match_runs(&prev.report.findings, &latest.report.findings).moved
-        {
-            if !links.iter().any(|l| l.old_key == link.old_key) {
-                links.push(link);
-            }
-        }
-    }
-    links
-}
-
 /// `POST /api/projects/:id/decisions`.
 pub(crate) async fn post_decisions(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<PostDecisionsReq>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
     }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
+    }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
     }
     match req {
-        PostDecisionsReq::Migrate(m) => migrate(&state, &id, m),
+        PostDecisionsReq::Migrate(m) => migrate(&state, &id, &m),
         PostDecisionsReq::Decide(d) => decide(&state, &id, &d).await,
     }
 }
@@ -238,14 +212,45 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
         engine_version: env!("CARGO_PKG_VERSION"),
         now: &when,
     };
+    // The reviewed report the screens show: the stale list below and a group decision's holds
+    // are both read from it.
+    let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
+    // The stale decisions waiting on moved rows of the latest run (#798), from the one source the
+    // screens read (#1012). A new decision on such a row replaces the stale one and says so in its
+    // record; it never retires it silently.
+    let stale = super::stale::pending_stale(state, id, &latest, &reviewed);
     let recorded = match &req.scope {
-        Scope::Site => state
-            .decisions
-            .record_site(id, req, ctx)
-            .map(|decision| DecisionRecorded {
-                decision,
-                inherited_count: 0,
-            }),
+        Scope::Site => {
+            let pending = stale.get(req.key.trim()).cloned();
+            let sent = req
+                .replaces
+                .as_deref()
+                .map(str::trim)
+                .filter(|r| !r.is_empty());
+            // The screen named the stale decision it showed: it must still be the one waiting,
+            // or the reviewer decided against a screen that is out of date (fail closed).
+            if let Some(sent) = sent {
+                if pending.as_deref() != Some(sent) {
+                    return refusal(
+                        StatusCode::CONFLICT,
+                        REPLACES_CHANGED_CODE,
+                        REPLACES_CHANGED_MESSAGE,
+                    );
+                }
+            }
+            let with_link = NewDecisionReq {
+                replaces: pending,
+                ..req.clone()
+            };
+            state
+                .decisions
+                .record_site(id, &with_link, ctx)
+                .map(|decision| DecisionRecorded {
+                    replaced: usize::from(decision.replaces.is_some()),
+                    decision,
+                    inherited_count: 0,
+                })
+        }
         Scope::Node(node_id) => {
             let Some(tree) = latest.report.tree.as_ref() else {
                 return store_refusal(&DecisionStoreError::UnknownNode(node_id.clone()));
@@ -270,7 +275,6 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             // merges only exist there), and a row the reviewer merged stays out too: a merge is
             // never overwritten by a batch.
             let mut with_held = req.clone();
-            let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
             // The rule corpus the review screens and the gate read, so a row critical only at
             // export is left out of the group decision as the gate would hold it.
             let corpus = match crate::routes::load_review_corpus_strict(
@@ -346,10 +350,11 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             }
             state
                 .decisions
-                .record_node_keeping(id, node_id, &members, &kept_own, &with_held, ctx)
-                .map(|(decision, inherited_count)| DecisionRecorded {
+                .record_node_replacing(id, node_id, &members, &kept_own, &stale, &with_held, ctx)
+                .map(|(decision, inherited_count, replaced)| DecisionRecorded {
                     decision,
                     inherited_count,
+                    replaced,
                 })
         }
     };
@@ -457,7 +462,7 @@ fn severity_word(severity: &str) -> String {
     }
 }
 
-fn migrate(state: &AppState, id: &str, req: MigrateDraftReq) -> Response {
+fn migrate(state: &AppState, id: &str, req: &MigrateDraftReq) -> Response {
     if !req.migrated_from_draft {
         return refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -579,10 +584,14 @@ fn blank_draft_dispositions(state: &AppState, project_id: &str) {
 pub(crate) async fn revoke_decision(
     State(state): State<AppState>,
     Path((id, decision_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     body: axum::body::Bytes,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -622,10 +631,14 @@ pub(crate) struct ApplyKeptReq {
 pub(crate) async fn apply_to_kept(
     State(state): State<AppState>,
     Path((id, decision_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     body: Option<Json<ApplyKeptReq>>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -715,6 +728,8 @@ pub(crate) async fn apply_to_kept(
         Ok((decision, inherited_count)) => Json(DecisionRecorded {
             decision,
             inherited_count,
+            // Each row the apply wrote replaces the row's own record.
+            replaced: inherited_count,
         })
         .into_response(),
         Err(e) => store_refusal(&e),
@@ -726,10 +741,14 @@ pub(crate) async fn apply_to_kept(
 pub(crate) async fn set_needed_me(
     State(state): State<AppState>,
     Path((id, decision_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<camerata_api_types::decisions::NeededMeReq>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -750,11 +769,15 @@ pub(crate) async fn set_needed_me(
 pub(crate) async fn post_standard(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<camerata_api_types::decisions::PostStandardReq>,
 ) -> Response {
     use camerata_api_types::decisions::StandardChoice;
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -815,6 +838,7 @@ pub(crate) async fn post_standard(
 pub(crate) async fn get_standards(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
@@ -822,12 +846,14 @@ pub(crate) async fn get_standards(
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
     }
-    let Some(latest) = state.inspections.latest(&id) else {
-        return no_inspection();
+    let shown = match served(&state, &id, q.id()) {
+        Ok(Some(shown)) => shown.entry,
+        Ok(None) => return no_inspection(),
+        Err(r) => return r,
     };
     Json(crate::conventions::rulings_for_run(
         &state.decisions.standards(&id),
-        &latest.id,
+        &shown.id,
     ))
     .into_response()
 }
@@ -836,9 +862,13 @@ pub(crate) async fn get_standards(
 pub(crate) async fn revoke_standard(
     State(state): State<AppState>,
     Path((id, ruling_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();

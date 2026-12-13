@@ -377,6 +377,12 @@ pub struct Project {
     /// autonomous auto-cancel default, LIFECYCLE-6).
     #[serde(default)]
     pub stall_thresholds: StallThresholds,
+    /// Every limit the console uses (#673), saved raw: read them through [`Project::limits`],
+    /// which checks them. Absent from a project saved before limits existed (every limit at its
+    /// default). The per-unit budget is not kept here: it is
+    /// [`Self::dev_run_spend_limit_cents`].
+    #[serde(default)]
+    pub limits: camerata_api_types::limits::SavedLimits,
     /// Layer-3 agentic code-review gate (R7). Opt-in per project. When off, the human
     /// is the reviewer. Serde default fills in [`L3ReviewConfig::default()`] (disabled)
     /// for projects persisted before this field existed — no migration required.
@@ -639,6 +645,16 @@ pub fn default_max_iterations() -> usize {
 }
 
 impl Project {
+    /// This project's limits, checked, as a run reads them at its start (#673). Refused with a
+    /// sentence naming the setting when a saved value cannot be read or is out of range: the
+    /// caller starts nothing then, and never falls back to a default.
+    pub fn limits(
+        &self,
+    ) -> Result<camerata_api_types::limits::Limits, camerata_api_types::limits::LimitError> {
+        self.limits
+            .resolve_for_project(self.dev_run_spend_limit_cents, self.max_iterations)
+    }
+
     /// The dev run spend limit in dollars, or `None` when it is not set or is zero.
     pub fn dev_run_spend_limit(&self) -> Option<f64> {
         self.dev_run_spend_limit_cents
@@ -888,6 +904,9 @@ pub struct ProjectImport {
     pub onboarded: Vec<String>,
     /// Loop-guard iteration cap.
     pub max_iterations: usize,
+    /// The Run limits rows that travel (#877), checked, by limit id
+    /// (`camerata_api_types::limits::check_import`). The Loop guard is `max_iterations`.
+    pub run_limits: std::collections::BTreeMap<String, serde_json::Value>,
     /// Per-capability-band model mapping (ORCH-MODEL-TIERING-1).
     pub tier_map: TierMap,
     /// VCS-action gate configuration.
@@ -913,13 +932,24 @@ pub struct ProjectImport {
     pub hierarchy_schema: HierarchySchema,
 }
 
+/// The limits a project held just before an import overwrote it (#877).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LimitsBefore {
+    /// The Loop guard, stored as the project's `max_iterations`.
+    pub max_iterations: usize,
+    /// Every saved run limit and effort setting.
+    pub limits: camerata_api_types::limits::SavedLimits,
+}
+
 /// Outcome of a `ProjectStore::import_or_overwrite` call.
 #[derive(Debug)]
 pub enum ImportOutcome {
     /// No project with the same name existed; a new one was created.
     Created(Project),
-    /// A project with the same name existed and was overwritten in place (same id).
-    Overwritten(Project),
+    /// A project with the same name existed and was overwritten in place (same id). Carries the
+    /// limits the project held just before, taken under the same lock as the write, so the
+    /// import summary can name every limit the overwrite changed (#877).
+    Overwritten(Project, LimitsBefore),
     /// A project with the same name existed and `overwrite=false`; nothing was changed.
     Conflict,
 }
@@ -928,7 +958,7 @@ impl ImportOutcome {
     /// Unwrap the project from `Created` or `Overwritten`; panics on `Conflict`.
     pub fn into_project(self) -> Project {
         match self {
-            ImportOutcome::Created(p) | ImportOutcome::Overwritten(p) => p,
+            ImportOutcome::Created(p) | ImportOutcome::Overwritten(p, _) => p,
             ImportOutcome::Conflict => panic!("ImportOutcome::Conflict has no project"),
         }
     }
@@ -936,7 +966,7 @@ impl ImportOutcome {
     /// Whether this outcome produced a project (i.e. not `Conflict`).
     pub fn project(&self) -> Option<&Project> {
         match self {
-            ImportOutcome::Created(p) | ImportOutcome::Overwritten(p) => Some(p),
+            ImportOutcome::Created(p) | ImportOutcome::Overwritten(p, _) => Some(p),
             ImportOutcome::Conflict => None,
         }
     }
@@ -1021,6 +1051,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1067,6 +1098,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1168,6 +1200,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::Balanced,
             vision_enabled: false,
@@ -1279,6 +1312,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1327,6 +1361,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1368,6 +1403,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1541,6 +1577,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1614,6 +1651,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1709,6 +1747,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,

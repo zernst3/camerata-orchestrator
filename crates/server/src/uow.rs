@@ -342,7 +342,7 @@ impl UnitOfWork {
             return;
         };
         if self.repo.is_none() {
-            self.repo = link.container.clone();
+            self.repo.clone_from(&link.container);
         }
         self.external_ref = Some(link);
     }

@@ -90,7 +90,6 @@ pub(super) fn AppUpdateBanner() -> Element {
     });
     let release = updates
         .app
-        .clone()
         .filter(|rel| rel.update_available && !dismissed());
     let release_strip = release.map(|rel| {
         let latest = rel.latest_version.clone();
@@ -98,7 +97,7 @@ pub(super) fn AppUpdateBanner() -> Element {
         let release_url = if rel.release_url.is_empty() {
             "https://github.com/zernst3/camerata-orchestrator/releases".to_string()
         } else {
-            rel.release_url.clone()
+            rel.release_url
         };
         rsx! {
             div { class: "app-update-banner",

@@ -138,6 +138,72 @@ pub fn reachable_from_all<'s>(
     visited
 }
 
+/// The edges [`build_import_graph`] leaves out because the imported NAME is itself a module
+/// file: Rust `use crate::billing;` or `use super::{billing, tax};` (the specifier is the
+/// prefix, `billing` is a name) and Python `from app import money` or `from .pkg import money`
+/// (the specifier is the package, `money` is a name). Each name is joined to its specifier and
+/// resolved by the same per-language rules the graph uses; a name that is not a module file (an
+/// item such as `Invoice`, a function such as `money_total`) resolves to nothing and adds no
+/// edge. The graph itself is left as it is, so the checkers built on it see no new edge.
+/// Read by the re-inspection's importer search (#791), which unions the two.
+pub fn module_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
+    let path_set: HashSet<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+    let mut out = Vec::new();
+    for (path, content) in files {
+        let Some(lang) = super::lang_for_path(path) else {
+            continue;
+        };
+        if !matches!(lang, SourceLang::Rust | SourceLang::Python) {
+            continue;
+        }
+        for imp in super::imports(lang, content) {
+            if imp.kind != ImportKind::Named {
+                continue;
+            }
+            for name in &imp.names {
+                let resolved = match lang {
+                    SourceLang::Rust => {
+                        resolve_rust(path, &format!("{}::{name}", imp.specifier), &path_set)
+                    }
+                    // `from . import x` is already the graph's own edge (its specifier is dots
+                    // alone); every other form joins the name to the package.
+                    _ if imp.specifier.chars().all(|c| c == '.') => None,
+                    _ => {
+                        let joined = Import {
+                            specifier: format!("{}.{name}", imp.specifier),
+                            ..imp.clone()
+                        };
+                        resolve_python(path, &joined, &path_set)
+                    }
+                };
+                if let Some(to_file) = resolved {
+                    if to_file == *path {
+                        continue;
+                    }
+                    out.push(ResolvedImport {
+                        from_file: path.clone(),
+                        to_file,
+                        specifier: imp.specifier.clone(),
+                        kind: imp.kind,
+                        line: imp.line,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+mod cargo_crates;
+mod npm_packages;
+mod ts_extends;
+mod workspace;
+
+pub use workspace::{
+    workspace_name_edges, UnreadManifest, WorkspaceEdges, COMMENTS_NOT_READ, DOES_NOT_PARSE,
+    PACKAGES_LIST_NOT_READ, TOO_DEEP_TO_READ,
+};
+
 // ─── shared path helpers ────────────────────────────────────────────────────────────────
 
 pub(crate) fn directory_of(path: &str) -> &str {
@@ -243,12 +309,12 @@ fn resolve_rust(importer: &str, specifier: &str, path_set: &HashSet<&str>) -> Op
     let target_segments: Vec<String> = if let Some(rest) = specifier.strip_prefix("crate::") {
         rest.split("::").map(|s| s.to_string()).collect()
     } else if let Some(rest) = specifier.strip_prefix("self::") {
-        let mut v = importer_module.clone();
+        let mut v = importer_module;
         v.extend(rest.split("::").map(|s| s.to_string()));
         v
     } else if specifier.starts_with("super::") {
         let mut rest = specifier;
-        let mut base = importer_module.clone();
+        let mut base = importer_module;
         while let Some(r) = rest.strip_prefix("super::") {
             base.pop();
             rest = r;
@@ -268,6 +334,11 @@ fn resolve_rust(importer: &str, specifier: &str, path_set: &HashSet<&str>) -> Op
 struct TsConfigFile {
     #[serde(rename = "compilerOptions", default)]
     compiler_options: TsCompilerOptions,
+    /// The configs this one extends, as written (a string or a list). Read as any JSON value so
+    /// that an `extends` of an unexpected shape never makes the whole file unreadable; only the
+    /// importer search follows it ([`workspace_name_edges`]).
+    #[serde(default)]
+    extends: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -280,8 +351,9 @@ struct TsCompilerOptions {
 
 /// Every parseable `tsconfig.json` in the file set, with the directory it governs. An importer
 /// is governed by the NEAREST ancestor tsconfig, and that tsconfig's `baseUrl` / `paths` are
-/// relative to ITS directory, as `tsc` reads them. (`extends` is not followed: a nested config
-/// that inherits its `paths` resolves nothing, a false negative.) An absent or malformed file
+/// relative to ITS directory, as `tsc` reads them. (`extends` is not followed here: a nested
+/// config that inherits its `paths` resolves nothing in the graph, a false negative. The
+/// importer search alone follows it, in [`workspace_name_edges`].) An absent or malformed file
 /// (including the common JSONC-with-comments case, which `serde_json` rejects) is simply not an
 /// entry: never a panic, never a hard error that would abort the whole resolver.
 #[derive(Debug, Default)]
@@ -394,15 +466,27 @@ fn resolve_ecma(
         ts_dir,
         ts.compiler_options.base_url.as_deref().unwrap_or("."),
     );
-    let (templates, captured) = best_paths_match(&ts.compiler_options.paths, specifier)?;
+    // `None`: an external package (or an unaliased bare specifier), correctly dropped.
+    resolve_paths_alias(&base_url, &ts.compiler_options.paths, specifier, path_set)
+}
+
+/// The file a bare `specifier` names through a `paths` map whose templates are relative to
+/// `base_url`: the best matching pattern's templates are tried in order, first file found wins.
+fn resolve_paths_alias(
+    base_url: &str,
+    paths: &HashMap<String, Vec<String>>,
+    specifier: &str,
+    path_set: &HashSet<&str>,
+) -> Option<String> {
+    let (templates, captured) = best_paths_match(paths, specifier)?;
     for template in templates {
         let templ_resolved = template.replace('*', &captured);
-        let joined = normalize_join(&base_url, &templ_resolved);
+        let joined = normalize_join(base_url, &templ_resolved);
         if let Some(found) = try_ecma_extensions(&joined, path_set) {
             return Some(found);
         }
     }
-    None // external package (or an unaliased bare specifier) — correctly dropped
+    None
 }
 
 /// A TS/TSX/JS specifier resolver built ONCE from the repo's file set, for a checker that
@@ -532,6 +616,44 @@ mod tests {
             .into_iter()
             .map(|(p, c)| (p.to_string(), c.to_string()))
             .collect()
+    }
+
+    // ── module_name_edges: a module imported by name (#791) ───────────────────
+
+    #[test]
+    fn module_name_edges_resolve_a_module_imported_by_name_and_nothing_else() {
+        let f = files(vec![
+            ("src/billing.rs", "pub struct Invoice;\n"),
+            ("src/billing/tax.rs", "pub fn rate() {}\n"),
+            (
+                "src/report.rs",
+                "use crate::billing;\nuse crate::billing::Invoice;\n",
+            ),
+            ("src/billing/credit.rs", "use super::{tax, Total};\n"),
+            ("shop/__init__.py", ""),
+            ("shop/money.py", "def total(): pass\n"),
+            ("jobs/monthly.py", "from shop import money, total\n"),
+        ]);
+        let mut edges: Vec<(String, String)> = module_name_edges(&f)
+            .into_iter()
+            .map(|e| (e.from_file, e.to_file))
+            .collect();
+        edges.sort();
+        assert_eq!(
+            edges,
+            [
+                ("jobs/monthly.py".to_string(), "shop/money.py".to_string()),
+                (
+                    "src/billing/credit.rs".to_string(),
+                    "src/billing/tax.rs".to_string()
+                ),
+                ("src/report.rs".to_string(), "src/billing.rs".to_string()),
+            ]
+        );
+        // The graph itself is unchanged: `use crate::billing;` is still not one of its edges.
+        assert!(!build_import_graph(&f)
+            .iter()
+            .any(|e| e.from_file == "src/report.rs" && e.specifier == "crate"));
     }
 
     // ── EcmaResolver: the public single-specifier entry point ──────────────────

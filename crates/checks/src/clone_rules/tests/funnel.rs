@@ -251,11 +251,7 @@ fn a_candidate_wholly_inside_a_kept_candidates_sites_is_dropped_whatever_its_own
         300,
         &[site("a.ts", 1, 34), site("b.ts", 1, 34)],
     );
-    let (kept, over) = rank_and_cap(
-        CloneRule::SingleSourceLogic,
-        vec![sub.clone(), whole.clone()],
-        160,
-    );
+    let (kept, over) = rank_and_cap(CloneRule::SingleSourceLogic, vec![sub, whole], 160);
     assert_eq!(over, 0, "a dominated candidate is not 'over the cap'");
     assert_eq!(
         kept.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),

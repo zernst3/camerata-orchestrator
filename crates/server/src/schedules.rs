@@ -15,8 +15,11 @@
 //! project's file, so a crash leaves the old schedule or the new one, never half of each. The
 //! temp name carries the process id and a counter, because the app and the command line may
 //! both write a schedule: with one shared temp name one writer could rename the other's
-//! half-written file into place. Within one process a lock serializes read-modify-write
-//! changes (pause, resume and a save that keeps the paused flag).
+//! half-written file into place. Every read-modify-write change (pause, resume and a save that
+//! keeps the paused flag) holds a lock: an in-process mutex, then an OS file lock (`flock`, via
+//! `fs2`) on `schedules.lock` beside the folder, so the app and any number of command-line runs
+//! never lose one another's change (PO ruling on #491, 2026-12-07). The lock file holds nothing
+//! and is left in place.
 //!
 //! # Reads
 //!
@@ -28,11 +31,12 @@
 //! left in place, not moved aside, so it keeps being reported until the operator sets the
 //! schedule again, which replaces it.
 //!
-//! # Not here yet
+//! # Who uses it
 //!
-//! Not wired into the app state and no route serves it: the panel (#500) and
-//! `camerata schedule` (after #673 and #505) come later. When it is wired, project deletion
-//! must remove the project's schedule file too.
+//! `camerata schedule set | show | pause | resume` (#491) writes and reads it; the live facts a
+//! save needs are gathered by [`crate::schedule_facts`]. It is not wired into the app state and
+//! no route serves it yet: the Schedule panel (#500) comes later. When it is wired, project
+//! deletion must remove the project's schedule file too.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -140,6 +144,12 @@ impl ScheduleStore {
         &self.dir
     }
 
+    /// The OS lock file every change holds: `schedules.lock` beside the schedule folder, so the
+    /// folder holds only schedule files.
+    pub fn lock_file(&self) -> PathBuf {
+        self.dir.with_extension("lock")
+    }
+
     /// The file one project's schedule is stored in. The project id is encoded with
     /// [`crate::inspections::file_stem`], so any id is one safe path component and two ids
     /// never share a file.
@@ -205,17 +215,37 @@ impl ScheduleStore {
     {
         let dir = Arc::clone(&self.dir);
         let path = self.file_for(project_id);
+        let lock_path = self.lock_file();
         let lock = Arc::clone(&self.write_lock);
         blocking(move || {
             let _guard = lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _os_lock = os_lock(&lock_path).map_err(ScheduleError::Io)?;
             let record = decide(&read_file(&path))?;
             write_atomically(&dir, &path, &record).map_err(ScheduleError::Io)?;
             Ok(record)
         })
         .await
     }
+}
+
+/// Take the OS file lock at `lock_path`, waiting while another process holds it. The lock is
+/// released when the returned file is dropped (or the process ends). The wait runs on the
+/// blocking pool, never on an async worker.
+fn os_lock(lock_path: &Path) -> std::io::Result<std::fs::File> {
+    use fs2::FileExt;
+
+    if let Some(parent) = lock_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path)?;
+    file.lock_exclusive()?;
+    Ok(file)
 }
 
 /// The schedule a pause or resume acts on.

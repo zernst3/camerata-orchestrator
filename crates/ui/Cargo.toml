@@ -45,6 +45,56 @@ name = "clickthrough_pack"
 path = "tests/clickthrough_pack.rs"
 required-features = ["liveview-review"]
 
+# The Fix tier click-through (#789): the same harness, its own binary, so the Fix stories add
+# their steps there and never edit tests/clickthrough.rs.
+[[test]]
+name = "clickthrough_fix_tier"
+path = "tests/clickthrough_fix_tier.rs"
+required-features = ["liveview-review"]
+
+# #816: an inspection start refused on a rule library that did not load in full. Its own binary,
+# because the library is read from the process environment (`CAMERATA_CORPUS_PATH`), which this
+# test points at a broken copy for its whole run: no other click-through may share the process.
+[[test]]
+name = "clickthrough_rule_library"
+path = "tests/clickthrough_rule_library.rs"
+required-features = ["liveview-review"]
+
+# #889: "Delete source" on the row of a saved run no project owns. Its own binary, because the
+# server in this process is given a Claude Code session folder through the environment.
+[[test]]
+name = "clickthrough_run_delete_source"
+path = "tests/clickthrough_run_delete_source.rs"
+required-features = ["liveview-review"]
+
+# #906: the Projects home's list of command line runs outside every project, and Delete source
+# from it. Its own binary, for the same reason.
+[[test]]
+name = "clickthrough_outside_runs"
+path = "tests/clickthrough_outside_runs.rs"
+required-features = ["liveview-review"]
+
+# #889: "Finish deleting" on the card of a repo whose deletion left a session file. Its own binary,
+# for the same reason.
+[[test]]
+name = "clickthrough_finish_deleting"
+path = "tests/clickthrough_finish_deleting.rs"
+required-features = ["liveview-review"]
+
+# #195, #197 and #198: the live scan view while an inspection started by a click runs. Its own
+# binary, so it adds no lines to tests/clickthrough.rs.
+[[test]]
+name = "clickthrough_live_scan_view"
+path = "tests/clickthrough_live_scan_view.rs"
+required-features = ["liveview-review"]
+
+# #892: a resume the spend limit cannot count is refused in the cockpit and starts nothing. Its own
+# binary, so the story adds its file here and never edits tests/clickthrough.rs.
+[[test]]
+name = "clickthrough_resume_refusal"
+path = "tests/clickthrough_resume_refusal.rs"
+required-features = ["liveview-review"]
+
 [[test]]
 name = "visual"
 path = "tests/visual.rs"
@@ -65,8 +115,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # data genuinely scales — the brownfield audit-findings + proposed-rules tables —
 # with the small fixed lists riding the same primitive for consistency (see
 # docs/UI_BACKLOG.md for the right-sizing decision).
-chorale-core = "0.2.3"
-chorale-dioxus = "0.2.3"
+chorale-core = "0.3.0"
+chorale-dioxus = "0.3.0"
 
 # Framework-agnostic UI logic + state (RUST-HEADLESS-CORE-1). This crate is the thin Dioxus ADAPTER;
 # pure logic, data shapes, and state transitions live in camerata-ui-core (no dioxus dep), unit-tested
@@ -115,11 +165,18 @@ wiremock = "0.6"
 # workspace (CAMERATA_SERVER_BIN too), because two keys would not exclude each other.
 serial_test = "3"
 camerata-test-env = { path = "../test-env" }
+# The Fix tier click-through (#789) plans its sample's Families with the real Fix family planner
+# (#668), so its stub script and the app agree on every Family.
+camerata-app-core = { path = "../app-core" }
 # The click-through tests (tests/clickthrough.rs, feature `liveview-review`) drive Google Chrome
 # over its DevTools protocol. `headless_chrome` is synchronous (no second async runtime in the
 # test), maintained (1.0.22, June 2026), and its default `offline` feature bundles the protocol
 # definitions, so building it needs no network and it never downloads a browser (`fetch` is off).
 headless_chrome = { version = "1.0", default-features = false, features = ["offline"] }
+# The visual gate's capture (tests/visual/capture.rs) makes a browser context per shot, a
+# browser-level DevTools call `headless_chrome` keeps private, over a second connection. The same
+# version `dioxus-desktop` already builds, so it adds no crate.
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 # Fresh data folders for each seeded server, and the unzip that reads the export back.
 tempfile = "3"
 # The click-through's server runs offline over a tooling folder seeded with the pinned tools

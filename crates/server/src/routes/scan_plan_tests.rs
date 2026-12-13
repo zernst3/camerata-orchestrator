@@ -106,30 +106,6 @@ async fn a_limit_under_the_projection_does_not_start() {
     assert!(!why.contains(NEEDS_LIMIT), "{why}");
 }
 
-/// The synchronous route is a start too: the same refusal, as its refusal report.
-#[tokio::test]
-async fn the_synchronous_start_refuses_a_blank_limit_and_a_limit_under_the_projection() {
-    let fx = client_project();
-    let report = post(&fx, "/api/onboard/audit", request(None)).await;
-    assert_eq!(report["blocked"], true, "{report}");
-    assert!(
-        report["message"]
-            .as_str()
-            .unwrap_or("")
-            .contains(NEEDS_LIMIT),
-        "{report}"
-    );
-    let report = post(&fx, "/api/onboard/audit", request(Some(0.0001))).await;
-    assert_eq!(report["blocked"], true, "{report}");
-    assert!(
-        report["message"]
-            .as_str()
-            .unwrap_or("")
-            .contains("under the projection"),
-        "{report}"
-    );
-}
-
 /// Not a client engagement: no limit is needed (the switch is what asks for one).
 #[tokio::test]
 async fn an_internal_inspection_needs_no_spend_limit() {

@@ -1,0 +1,12 @@
+{
+  "name": "acme-ai-kiosk",
+  "private": true,
+  "description": "Made-up Vite single-page app of the acme-ai-sample monorepo (#786).",
+  "dependencies": {
+    "openai": "4.0.0",
+    "react": "19.0.0"
+  },
+  "devDependencies": {
+    "vite": "5.0.0"
+  }
+}

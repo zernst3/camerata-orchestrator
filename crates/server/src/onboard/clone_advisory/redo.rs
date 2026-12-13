@@ -430,7 +430,8 @@ pub struct RedoInput<'a> {
     /// When the saved report was sealed (`provenance.finished_at`, RFC 3339). A stored call
     /// recorded after it was made by something later than the original build (a recheck's
     /// re-ask) and is never what the original build applied. `None` or unparseable: no call is
-    /// told apart that way.
+    /// told apart that way, so the recheck refuses before it plans a part without a readable one
+    /// (#617).
     pub sealed_at: Option<&'a str>,
 }
 

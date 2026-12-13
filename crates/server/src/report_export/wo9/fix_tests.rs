@@ -62,6 +62,8 @@ fn secret_report() -> SealedReport {
         r.review.escalation_state = EscalationState::Escalated;
     }
     report.findings = rows;
+    // A finished run's rule fit stage leaves a decision for every made-up id (#742).
+    crate::rule_fit::judge_every_id_no_fit(&mut report);
     report.seal()
 }
 
@@ -314,6 +316,7 @@ fn a_fix_decision_writes_one_record_per_member_and_the_merge_gate_accepts_it() {
 
     let store = DecisionStore::new();
     let req = NewDecisionReq {
+        replaces: None,
         ruling_scope: None,
         key: node_id.clone(),
         scope: Scope::Node(node_id.clone()),

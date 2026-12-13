@@ -255,6 +255,14 @@ impl ReviewedReport {
                 }
             });
         }
+        // #937: these rulings are the decisions now, so the Not reviewed rows about findings from
+        // another check count the rows they leave. Copied only when the report has such a row.
+        if carries_not_reviewed_rows(&self.report) {
+            let dispositions = &self.dispositions;
+            self.report = self
+                .report
+                .overlaid(|r| restate_not_reviewed_rows(r, dispositions));
+        }
         // The levels are worked out again here, in this module, with the older client's decisions
         // among the evidence of who looked at what.
         self.levels = compute_levels(
@@ -367,6 +375,7 @@ pub fn apply_overlay_with_standards(
     let mut stale: Vec<StaleEditNote> = Vec::new();
     let mut merges: Vec<MergeNote> = Vec::new();
     let mut superseded: Vec<SupersededNote> = Vec::new();
+    let dispositions = crate::decisions::wire_dispositions(&records);
 
     let report = sealed.overlaid(|r| {
         let reinstated = r.reinstate_restored(&restored);
@@ -474,12 +483,15 @@ pub fn apply_overlay_with_standards(
             let derived = block.derived_from_tree(tree, &r.findings);
             r.ledger.record_escalation(derived);
         }
+        // #937: last, once every row is in its final place, the Not reviewed rows about findings
+        // from another check count the rows the export reads.
+        restate_not_reviewed_rows(r, &dispositions);
     });
 
     let levels = compute_levels(report.as_scan_report(), &records, &applied, None);
     ReviewedReport {
         report,
-        dispositions: crate::decisions::wire_dispositions(&records),
+        dispositions,
         decided: StoreDecisions::from_records(&records),
         records,
         history: decisions.to_vec(),
@@ -496,6 +508,40 @@ pub fn apply_overlay_with_standards(
             .collect(),
         engine_check: crate::engine_check::EngineCheckEvidence::default(),
     }
+}
+
+// ── the Not reviewed rows (#937) ──────────────────────────────────────────────────────────
+
+/// Write the Not reviewed rows about findings from another check again from the rows `r` holds,
+/// leaving out every row `dispositions` rules out (False positive: the rows the counts call ruled
+/// out). See [`crate::onboard::ScanReport::restate_not_reviewed_rows`].
+fn restate_not_reviewed_rows(
+    r: &mut crate::onboard::ScanReport,
+    dispositions: &HashMap<String, DispositionWire>,
+) {
+    r.restate_not_reviewed_rows(&|f| !is_ruled_out(dispositions, f));
+}
+
+/// Whether `dispositions` rule `f` out: the same reading as the export's rows (`is_fp`).
+fn is_ruled_out(dispositions: &HashMap<String, DispositionWire>, f: &Finding) -> bool {
+    dispositions
+        .get(&super::finding_key(f))
+        .is_some_and(|d| d.state == "FalsePositive")
+}
+
+/// Whether any Not reviewed row about findings from another check is on `report`, in the ledger
+/// or in a pass disclosure.
+fn carries_not_reviewed_rows(report: &SealedReport) -> bool {
+    use camerata_api_types::not_checked::is_not_reviewed_row;
+    report
+        .ledger
+        .rules()
+        .any(|e| e.skip_reason.as_deref().is_some_and(is_not_reviewed_row))
+        || report.failed_passes.iter().any(|f| {
+            f.reason
+                .split_once(": ")
+                .is_some_and(|(_, text)| is_not_reviewed_row(text))
+        })
 }
 
 // ── how closely each row was reviewed ─────────────────────────────────────────────────────

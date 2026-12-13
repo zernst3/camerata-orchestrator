@@ -1,0 +1,7 @@
+# A keyed Gemini client (@google/generative-ai, require) in a file whose runtime is not determined: one Not assessed row.
+id = "browser-gemini-client-undetermined"
+issue = 810
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/src/lib/acmeGemini.ts"
+marker = "planted: browser-gemini-client-undetermined"
+expect = "not determined"

@@ -1,5 +1,5 @@
 id = "SEC-NO-KNOWN-VULNERABLE-RUNTIME-1"
-version = 3
+version = 4
 title = "The runtime version the code declares has no publicly known vulnerabilities"
 domain = "universal"
 layer = "universal"
@@ -45,7 +45,7 @@ id = "patched-runtime-releases"
 label = "Declared runtime versions are current patch releases with no known open vulnerabilities"
 directive = "The runtime version the repository declares (a Docker base image tag or a version file) is a patch release with no publicly known vulnerability that a newer patch release in the same line fixes. Runtime patch releases are taken as they ship, and a declared version is moved forward when the NVD lists a vulnerability against it."
 remediation = """
-Upgrade <runtime> to the latest patch release of its line, or to a supported release line, and update `<path>` and every other place the version is declared (the Dockerfile, the version file and the CI configuration). Rebuild the images and run the test suite. Verify by rescanning: the version no longer appears under this rule.
+Upgrade <runtime> to the latest patch release of its line, or to a supported release line, and update `<path>` and every other place the version is declared (the Dockerfile, the version file and the CI configuration). Rebuild the images and run the test suite. Verify by running the inspection again: the version no longer appears under this rule.
 """
 effort = "low"
 why = "Patch releases carry the fixes for published vulnerabilities and rarely change behavior, so taking them promptly closes known holes for little work."

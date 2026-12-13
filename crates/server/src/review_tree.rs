@@ -35,9 +35,10 @@ pub use mapping::{
     UNCATEGORISED,
 };
 pub use places::{
-    class_of_fix, class_of_place, is_place_row, merge_places, merge_places_where, place_id_of,
-    place_key, place_subject, place_subject_of, places_for, places_of, FixClass, FixOrder, Place,
-    PlaceClass, PlaceMergeBlock, PlaceNode, PlaceRow, PLACE_MERGE_STAGE, PLACE_PREFIX,
+    class_of_fix, class_of_place, group_by_place, is_place_row, merge_places, merge_places_where,
+    place_id_of, place_key, place_subject, place_subject_of, places_for, places_of, FixClass,
+    FixOrder, Place, PlaceKey, PlaceMergeBlock, PlaceNode, PlaceRow, PLACE_MERGE_STAGE,
+    PLACE_PREFIX,
 };
 pub use types::{
     DuplicateLink, FlaggedBy, GroupRole, NodeCounts, NodeEscalation, NodeKind, NodeLevel, Outlier,
@@ -624,6 +625,8 @@ mod fix_per_repo_tests;
 mod fixes_tests;
 #[cfg(test)]
 mod head_tests;
+#[cfg(test)]
+mod one_grouping_tests;
 #[cfg(test)]
 mod outlier_tests;
 #[cfg(test)]

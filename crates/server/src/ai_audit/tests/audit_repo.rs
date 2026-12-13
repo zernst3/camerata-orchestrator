@@ -2750,7 +2750,7 @@ async fn req_a5_6_audit_repo_emits_not_assessed_for_armed_rule_with_no_matching_
 #[test]
 fn merge_location_group_singleton_whose_primary_is_removed_still_emits_a_row() {
     let f = site_finding("AI-LONE-FINDING", "a.rs", 7, "high", "only member");
-    let merged = head_row(vec![f]);
+    let merged = head_row(&[f]);
     assert_eq!(
         merged.rule_id, "AI-LONE-FINDING",
         "the only member IS the primary — removing it from the group must still yield it \
@@ -2768,7 +2768,7 @@ fn head_row_is_the_deterministic_member_among_three_at_one_site() {
     let sec = site_finding("SEC-NO-RAW-SQL-CONCAT-1", "db.rs", 20, "high", "sec");
     let ai_a = site_finding("AI-RAW-QUERY-BUILDING", "db.rs", 20, "medium", "sec");
     let ai_b = site_finding("AI-UNSAFE-QUERY", "db.rs", 20, "medium", "sec");
-    let head = head_row(vec![sec, ai_a, ai_b]);
+    let head = head_row(&[sec, ai_a, ai_b]);
     assert_eq!(
         head.rule_id, "SEC-NO-RAW-SQL-CONCAT-1",
         "the deterministic member heads the group"

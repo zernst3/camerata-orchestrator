@@ -60,12 +60,13 @@ fn the_switch_name_is_the_one_the_engine_reads() {
 const NOT_CAMERATA: &[(&str, &str)] = &[
     // The fake `claude` the kill-and-resume test warms before the run.
     ("inspect_kill_resume_e2e.rs", r#"bin_dir.join("claude")"#),
+    ("inspect_session_list_e2e.rs", r#"bin_dir.join("claude")"#),
     // `cargo` itself (it builds the binaries; it never runs a scan).
     ("build_watch_list.rs", r#"env!("CARGO")"#),
     ("support.rs", "cargo"),
-    // The browser the visual tests drive.
+    // The browser the visual tests drive (its version check, and its launch for the screenshots).
     ("visual.rs", "&chrome"),
-    ("visual.rs", "chrome"),
+    ("capture.rs", "chrome"),
     // Inside a fixture string continued over lines (the scan cannot see the opening quote).
     ("anthropic_key_resolution.rs", "p"),
 ];

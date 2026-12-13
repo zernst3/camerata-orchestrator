@@ -585,7 +585,8 @@ fn apply_verdict(mut f: Finding, verdict: &Stage1Verdict) -> Finding {
     // Cross-finding pointers ("same as [6]") the model still volunteers are batch-local and wrong;
     // the reason is redacted before it goes anywhere.
     let reason = strip_dedup_pointers(raw_reason.trim());
-    let reason = camerata_secrets::redact_str(&reason).into_owned();
+    let reason = crate::onboard::redact::mask_model_written(&camerata_secrets::redact_str(&reason))
+        .into_owned();
     let reason = reason.trim().to_string();
     f.captures.insert(
         STAGE1_CAPTURE.to_string(),
@@ -678,7 +679,7 @@ pub(crate) fn calibration_max_tokens(n_findings: usize) -> u32 {
     staged_max_tokens(
         n_findings,
         VERIFY_TOKENS_PER_FINDING,
-        camerata_ui_core::scan::CALIBRATION_EFFORT,
+        super::run_stage_effort(camerata_api_types::limits::InspectionStage::Calibration),
     )
 }
 

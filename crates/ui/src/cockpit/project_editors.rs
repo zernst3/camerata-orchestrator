@@ -9,7 +9,7 @@ pub(super) fn ProductBriefEditor(project: ProjectView, refresh: Signal<u32>) -> 
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut brief = use_signal(|| project.product_brief.clone());
     let mut saving = use_signal(|| false);
-    let pid = project.id.clone();
+    let pid = project.id;
     rsx! {
         div { class: "soft-ctx-card",
             p { class: "soft-ctx-title", "Product brief" }
@@ -59,7 +59,7 @@ pub(super) fn OperatingPrinciplesEditor(project: ProjectView, refresh: Signal<u3
     let mut principles = use_signal(|| project.operating_principles.clone());
     let mut new_text = use_signal(String::new);
     let mut saving = use_signal(|| false);
-    let pid = project.id.clone();
+    let pid = project.id;
     rsx! {
         div { class: "soft-ctx-card",
             p { class: "soft-ctx-title", "Operating principles" }
@@ -146,7 +146,7 @@ pub(super) fn HierarchySchemaEditor(project: ProjectView, refresh: Signal<u32>) 
     let mut dragged = use_signal(String::new);
     let mut new_type = use_signal(String::new);
     let mut saving = use_signal(|| false);
-    let pid = project.id.clone();
+    let pid = project.id;
 
     rsx! {
         div { class: "soft-ctx-card",
@@ -339,7 +339,7 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
     let pid_modal = project.id.clone();
 
     // Proposed (review me) first, then approved, then archived.
-    let mut entries = project.memory.clone();
+    let mut entries = project.memory;
     let rank = |s: &str| match s {
         "proposed" => 0,
         "approved" => 1,

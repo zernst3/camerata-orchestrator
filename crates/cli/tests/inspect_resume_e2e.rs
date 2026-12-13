@@ -1548,6 +1548,7 @@ async fn a_cockpit_run_is_refused_by_the_command_line_with_words_naming_the_cock
                 finder: String::new(),
                 finder_model: String::new(),
                 scan_exclusions: Vec::new(),
+                finder_rule_index: false,
             },
             ai_scan_key: camerata_server::scan_cache::AiScanKey::new("m", Some("m"), &[]),
             // The cockpit's scan request, not the command line's flags.
@@ -2026,6 +2027,8 @@ async fn a_client_inspection_is_refused_at_start_on_a_dirty_or_commitless_build(
     }
     // A made-up key, so the key check (which comes first) passes and the build check is reached.
     let _key = camerata_test_env::EnvGuard::set("ANTHROPIC_API_KEY", "sk-ant-test-not-a-real-key");
+    // The API is a local address that refuses every call at once, naming it (#887).
+    let _dead_api = camerata_server::api_base::DeadApiGuard::set();
     let err = camerata::inspect_cmd::run_inspect_with_store(
         args(&[repo.path()], &["acme/one"], &out.path().join("x.zip")),
         &store(),

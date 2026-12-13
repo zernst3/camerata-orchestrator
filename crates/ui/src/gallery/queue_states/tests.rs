@@ -537,7 +537,7 @@ struct DoubtQueueProps {
 fn DoubtQueue(props: DoubtQueueProps) -> Element {
     rsx! {
         QueueScreen {
-            view: Some(props.view.clone()),
+            view: Some(props.view),
             status: QueueStatus::Ready,
             state: QueueState { shown: 10_000, ..QueueState::default() },
             focus: PaneFocus::Cursor,

@@ -6,7 +6,7 @@
 //!
 //! Both rules regressed the same way, for the same reason, previously (this is the C3-3 bug —
 //! see `camerata_server::split_scannable_rules`'s doc comment): every real caller
-//! (`onboard_audit`/`onboard_audit_start`/`camerata inspect`) fed `audit_repos` the OUTPUT of
+//! (the app's scan paths and `camerata inspect`) fed `audit_repos` the OUTPUT of
 //! `split_scannable_rules` — a rule list with every CI-tier (mechanical/architectural) id
 //! already stripped out, because that's what the AI code-audit prompt used to need (that
 //! exclusion is gone now — see W4 / `crate::mechanical_gate`'s module doc — but the arming

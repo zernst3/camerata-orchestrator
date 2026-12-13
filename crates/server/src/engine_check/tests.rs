@@ -426,7 +426,7 @@ fn the_store_survives_a_restart_and_moves_a_damaged_file_aside() {
     // A file that does not parse is moved aside and never written over.
     let path = store.file_for("p").unwrap();
     std::fs::write(&path, b"{ not json").unwrap();
-    let damaged = EngineCheckStore::at(dir.clone());
+    let damaged = EngineCheckStore::at(dir);
     assert!(damaged.is_corrupt("p"));
     assert_eq!(
         damaged

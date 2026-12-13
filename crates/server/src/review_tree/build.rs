@@ -193,7 +193,7 @@ fn sub_ordinal(sub: &str) -> u32 {
 pub fn build_tree(
     findings: &mut [Finding],
     discarded: &mut [Finding],
-    prev: Option<ReviewTree>,
+    prev: Option<&ReviewTree>,
     tools: &ToolMap,
     run_id: &str,
 ) -> ReviewTree {
@@ -246,16 +246,14 @@ pub fn build_tree(
     }
 
     let prev_nodes: HashMap<String, TreeNode> = prev
-        .as_ref()
         .map(|t| t.nodes.iter().map(|n| (n.id.clone(), n.clone())).collect())
         .unwrap_or_default();
-    let group_reviewed = prev.as_ref().is_some_and(|t| t.group_reviewed);
-    let mut budget = prev.as_ref().map(|t| t.budget).unwrap_or_default();
+    let group_reviewed = prev.is_some_and(|t| t.group_reviewed);
+    let mut budget = prev.map(|t| t.budget).unwrap_or_default();
     // The candidates the group reviewer chose, for the rows that are still kept rows: a row the
     // seal threw out since is in a thrown-out node and is no longer asked about.
     let kept_keys: BTreeSet<&str> = findings.iter().map(|f| f.site_key.as_str()).collect();
     let candidates: Vec<camerata_api_types::review::EscalationCandidate> = prev
-        .as_ref()
         .map(|t| {
             t.candidates
                 .iter()
@@ -264,10 +262,7 @@ pub fn build_tree(
                 .collect()
         })
         .unwrap_or_default();
-    if prev
-        .as_ref()
-        .is_some_and(|t| t.candidates.len() != candidates.len())
-    {
+    if prev.is_some_and(|t| t.candidates.len() != candidates.len()) {
         budget.candidates = candidates.len();
         budget.escalated = candidates.iter().filter(|c| c.escalated).count();
         budget.over_budget = budget.escalated.saturating_sub(budget.budget);

@@ -261,7 +261,7 @@ fn a_floor_raised_row_the_reviewer_then_rated_carries_the_floor_quietly() {
     let edits = vec![severity_edit(&probe, "high", "high")];
     let reviewed = apply_overlay(&sealed, &[], &edits, &[]);
     let stores = Stores {
-        corpus: Some(set.clone()),
+        corpus: Some(set),
         ..Stores::default()
     };
     let rows = compose(&reviewed, &stores, |c| {

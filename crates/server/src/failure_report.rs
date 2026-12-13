@@ -261,6 +261,14 @@ impl FailureReport {
                 stop.at,
                 stop.canceled.len()
             ));
+            if let Some(forced) = &stop.forced_exit {
+                out.push_str(&format!(
+                    "\nThe {} stop did not finish ({}), so the command line exited by itself. \
+                     Before it did, it canceled every live batch it could reach in the time left \
+                     and wrote this note.\n",
+                    forced.signal, forced.reason
+                ));
+            }
             if !stop.not_canceled.is_empty() {
                 out.push_str(
                     "\nThese batches could NOT be canceled and may still run and be billed. \
@@ -479,9 +487,30 @@ pub fn write_operator_stop(
     }
     let (json_path, md_path) = paths_next_to(ledger_file);
     let json = serde_json::to_string_pretty(&current).map_err(std::io::Error::other)?;
-    std::fs::write(&json_path, json)?;
-    std::fs::write(&md_path, current.render_md())?;
+    // Whole files or none: the command line's forced exit (#697) may end the process while this
+    // runs, and a torn `failures.json` would lose the history the next attempt reads.
+    write_whole(&json_path, json.as_bytes())?;
+    write_whole(&md_path, current.render_md().as_bytes())?;
     Ok(Some((json_path, md_path)))
+}
+
+/// Write `bytes` to `path` through a temporary file beside it and a rename, so a reader (or a
+/// process that ends mid-write) sees the old file or the new one, never a torn one. Each write has
+/// a temporary file of its own (the process id and a counter): the forced exit's note and the
+/// run's own end-of-run write may write the same file from two threads at once (#697), and a shared
+/// temporary file would let one truncate what the other is renaming. A temporary file whose write
+/// or rename failed is removed.
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.{n}.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let written = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// Write `failures.json` and `failures.md` next to `ledger_file`. Returns the two paths, or
@@ -504,8 +533,8 @@ pub fn write(
         return Ok(None);
     }
     let json = serde_json::to_string_pretty(&merged).map_err(std::io::Error::other)?;
-    std::fs::write(&json_path, json)?;
-    std::fs::write(&md_path, merged.render_md())?;
+    write_whole(&json_path, json.as_bytes())?;
+    write_whole(&md_path, merged.render_md().as_bytes())?;
     Ok(Some((json_path, md_path)))
 }
 
@@ -558,6 +587,7 @@ mod tests {
                 batch_id: "msgbatch_acme_0".to_string(),
                 error: "Message Batches API HTTP 500".to_string(),
             }],
+            forced_exit: None,
         });
         fr
     }
@@ -798,6 +828,68 @@ mod tests {
             entries.keys().all(|k| !k.contains("failures")),
             "{:?}",
             entries.keys().collect::<Vec<_>>()
+        );
+    }
+
+    /// Review of #697 (must-fix 1): the forced exit's note and the run's own end-of-run write may
+    /// write the same file from two threads at once. Each write goes through a temp file of its
+    /// own: the file is always one whole write, no write's rename is lost and no temp file is left
+    /// behind.
+    #[test]
+    fn two_threads_writing_one_file_at_once_always_leave_a_whole_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("failures.json");
+        // Big enough that a write is not one syscall, so a shared temp file tears.
+        let body = |who: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "who": who,
+                "pad": "x".repeat(256 * 1024),
+            }))
+            .unwrap()
+        };
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let reader = s.spawn(|| {
+                let mut torn = 0usize;
+                while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    if let Ok(bytes) = std::fs::read(&path) {
+                        if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
+                            torn += 1;
+                        }
+                    }
+                }
+                torn
+            });
+            let writers: Vec<_> = ["note", "run"]
+                .into_iter()
+                .map(|who| {
+                    let bytes = body(who);
+                    let path = &path;
+                    s.spawn(move || {
+                        (0..200)
+                            .map(|_| write_whole(path, &bytes))
+                            .filter(Result::is_err)
+                            .count()
+                    })
+                })
+                .collect();
+            let failed: Vec<usize> = writers.into_iter().map(|w| w.join().unwrap()).collect();
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            let torn = reader.join().unwrap();
+            assert_eq!(failed, vec![0, 0], "a write was lost (its rename failed)");
+            assert_eq!(torn, 0, "a reader saw a torn failures.json");
+        });
+        let left: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, vec!["failures.json".to_string()], "no temp file left");
+        let last: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).expect("the file is whole");
+        assert!(
+            last["who"] == "note" || last["who"] == "run",
+            "{}",
+            last["who"]
         );
     }
 }

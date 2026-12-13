@@ -434,7 +434,14 @@ pub(crate) fn citation_for_finding(
     finding: &Finding,
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> CitationJson {
-    let base = resolve_citation(&finding.rule_id, finding.preview_tool.as_deref(), corpus);
+    // A row fitted to a library rule is cited by that rule (#742), as it counts under it: the
+    // uncited hold reads the same rule the Fix plan does. Only when that rule has no source does
+    // the class of the finding's own words stand in, as for any other made-up id.
+    let base = resolve_citation(
+        crate::rule_fit::grouping_rule_id(finding),
+        finding.preview_tool.as_deref(),
+        corpus,
+    );
     if base.kind != "advisory" || !is_ai_tier(finding) {
         return base;
     }

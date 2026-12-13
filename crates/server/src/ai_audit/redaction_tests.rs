@@ -79,7 +79,7 @@ fn violating_option_and_convention_rows_redact_evidence_and_reasoning() {
     };
     let alternatives = vec![RuleAlternatives {
         rule_id: "ARCH-X-1".to_string(),
-        options: vec![good.clone()],
+        options: vec![good],
         selected_option_id: Some("good".to_string()),
         kind: None,
     }];
@@ -88,7 +88,7 @@ fn violating_option_and_convention_rows_redact_evidence_and_reasoning() {
         rule_id: "ARCH-X-1".to_string(),
         recommended_option_id: "good".to_string(),
         recommendation_reasoning: reasoning.clone(),
-        evidence: Some(evidence.clone()),
+        evidence: Some(evidence),
         currently_followed: Some(true),
         ..RuleRecommendation::default()
     };
@@ -576,7 +576,7 @@ fn a_published_example_key_in_an_example_file_keeps_its_placeholder_cap() {
         path: ".env.example".to_string(),
         rule_id: "SEC-NO-VENDOR-TOKEN-1".to_string(),
         severity: "high".to_string(),
-        snippet: real.text.clone(),
+        snippet: real.text,
         ..Finding::default()
     };
     crate::onboard::redact::redact_finding(&mut leak);
@@ -594,4 +594,26 @@ fn a_published_example_key_survives_the_model_side_redaction() {
     )];
     let out = crate::onboard::redact::files_for_model_with(&files, true);
     assert!(out[0].1.contains(&key), "{}", out[0].1);
+}
+
+#[tokio::test]
+async fn a_fix_text_quoting_a_key_known_by_its_context_is_masked_with_model_redaction_off() {
+    let p = secret();
+    let key = camerata_secrets::fixtures::wallet_hex_key(543);
+    let mut finding = raw_finding(&p, 3);
+    crate::onboard::redact::redact_finding(&mut finding);
+    finding.fix_specific = None;
+    let reply = serde_json::json!({"fixes": [{
+        "index": 0,
+        "fix": format!("Move `const k = \"{key}\";` on line 3 of `.env` into your secrets manager."),
+    }]})
+    .to_string();
+    let stub = Stub::new(&reply);
+    let files = vec![(".env".to_string(), format!("# top\n\n{}\n", p.text))];
+    let _off = crate::onboard::redact::RedactionOffOnThisThread::hold();
+    let (out, _) =
+        generate_fix_specifics(&stub, "acme/app", vec![finding], &files, None, None, None).await;
+    let fix = out[0].fix_specific.as_deref().expect("a fix was assigned");
+    assert!(!fix.contains(&key[2..]), "the key is in the fix");
+    assert!(fix.contains("private signing material"));
 }

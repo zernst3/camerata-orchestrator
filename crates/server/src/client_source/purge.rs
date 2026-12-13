@@ -14,17 +14,21 @@
 //! | CLI cache, ledger and folder list of a multi-repo run | every `project-*.repos.json` that lists the checkout | `remove_file` |
 //! | scan mirrors (issue 717) | every `scan-mirrors/scan-*/` whose `source-path` names the checkout or a worktree (or names nothing: an earlier version's), in every state folder and in a `scan-mirrors` old copy waiting for removal | `remove_dir_all`; never through a link, never outside the state folder, never a mirror whose scan is alive |
 //! | old copies the state folder move was removing (issue 342) | every `.state-removing-*` in every state folder: each was verified in the new folder before it was renamed, and a part of one cannot be told apart by client, so all go; with the unnamed mirrors they are one count in the record | `remove_dir_all` / `remove_file` |
-//! | Claude Code session files | the ids recorded on the project's inspection entries | `remove_file` / `remove_dir_all` on `<claude dir>/*/<id>.jsonl` and `<id>/` |
+//! | Claude Code session files (removed BEFORE the saved runs below, #889) | the ids recorded on the project's inspection entries, on the list in each saved run that covered the checkout and on the project's own list of calls with no run folder | `remove_file` / `remove_dir_all` on `<claude dir>/*/<id>.jsonl` and `<id>/` |
 //! | in-memory copies | scan transcripts, finished jobs of the project | cleared |
 //!
 //! Every removal first passes [`ensure_not_real_location_in_test`], and every path is derived
 //! from the injected [`StorageRoots`], so no test can reach a real location.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use camerata_llm::session_sink::{list_hooks, ListLock, ListPoint};
+
 use super::guard::GuardedTarget;
-use super::records::{PurgeOutcome, PurgedItem, PurgedKind};
+use super::records::{DeletionRecord, PurgeOutcome, PurgedItem, PurgedKind};
 use super::storage::ensure_not_real_location_in_test;
+use crate::run_store::{lock_for_delete, DeleteLock, RunLock, RunStoreError, DELETING_RECORD_FILE};
 use crate::scan_cache::state_dir::{project_files_covering, repo_state_files_in};
 use crate::scan_mirror::{mirror_runs_of, owner_is_alive, MIRRORS_DIR};
 use crate::workspace;
@@ -41,6 +45,21 @@ enum Action {
     ServerScanCache,
     /// A single file (a CLI cache or ledger).
     File(PathBuf),
+    /// A saved run folder or a session list, removed only when every Claude Code session it
+    /// names is gone (#889): the list is what lets a retry find a session file a failed removal
+    /// left, so it stays until none is left. `unreadable` is why the list could not be read.
+    AfterSessions {
+        path: PathBuf,
+        ids: Vec<String>,
+        unreadable: Option<String>,
+    },
+    /// A saved run folder (`runs/<id>/`): removed like [`Action::AfterSessions`], and only under
+    /// the run's lock, taken before anything was removed ([`HeldRuns`], #815).
+    SavedRun {
+        path: PathBuf,
+        ids: Vec<String>,
+        unreadable: Option<String>,
+    },
     /// A Claude Code session file.
     Session(PathBuf),
     /// Claude Code's sidecar directory for a session.
@@ -124,13 +143,16 @@ fn worktrees_inside(checkout: &Path, worktrees: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// Session files recorded for deletion: for each id, every `<claude dir>/*/<id>.jsonl` file and
-/// `<claude dir>/*/<id>/` directory that exists. Blocking.
+/// `<claude dir>/*/<id>/` directory that exists, in the order of their folder names (so a record
+/// lists them the same way on every machine and every attempt). Blocking.
 pub(super) fn find_session_paths(claude_dir: &Path, id: &str) -> Vec<(PathBuf, bool)> {
     let mut out = Vec::new();
     let Ok(read) = std::fs::read_dir(claude_dir) else {
         return out;
     };
-    for project_dir in read.filter_map(Result::ok).map(|e| e.path()) {
+    let mut project_dirs: Vec<PathBuf> = read.filter_map(Result::ok).map(|e| e.path()).collect();
+    project_dirs.sort();
+    for project_dir in project_dirs {
         let Ok(meta) = std::fs::symlink_metadata(&project_dir) else {
             continue;
         };
@@ -148,6 +170,111 @@ pub(super) fn find_session_paths(claude_dir: &Path, id: &str) -> Vec<(PathBuf, b
         }
     }
     out
+}
+
+/// The plan for finishing a deletion that left Claude Code session files, session lists or saved
+/// runs behind (#889), built from the STANDING RECORD alone: its uncleared saved-run, list and
+/// session items, plus the ids on the project's own inspections. Nothing is keyed on the repo's
+/// folder setting of today, so a folder that now stands at the old path, a changed path or an
+/// unresolvable one changes nothing, and no checkout, worktree, cache, mirror or old copy is
+/// planned. Each run folder or list is rechecked as inside a state folder; it is removed only once
+/// every session it names is clear.
+pub async fn plan_leftovers(
+    state: &AppState,
+    target: &GuardedTarget,
+    record: &DeletionRecord,
+) -> PurgePlan {
+    struct Guarded {
+        kind: PurgedKind,
+        removes: PathBuf,
+        state_dir: PathBuf,
+        ids: Vec<String>,
+        unreadable: Option<String>,
+    }
+    let mut steps = Vec::new();
+    let state_dirs = checked_state_dirs(state.storage_roots.state_dirs(), &mut steps);
+    let mut ids: Vec<String> = state
+        .inspections
+        .list(&target.project_id)
+        .into_iter()
+        .flat_map(|e| e.model_sessions)
+        .map(|s| s.session_id)
+        .collect();
+    let mut guards: Vec<Guarded> = Vec::new();
+    for item in record.items.iter().filter(|i| !i.outcome.is_clear()) {
+        let path = PathBuf::from(&item.path);
+        match item.kind {
+            PurgedKind::ModelSessionFile => {
+                // A session file the first attempt could not remove: its id is the file's name.
+                // (An unreadable list is a refused item of this kind too; its saved run or list
+                // item is what retries it.)
+                if let Some(id) = path
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| is_session_id(n))
+                {
+                    ids.push(id.to_string());
+                }
+            }
+            PurgedKind::SavedRun | PurgedKind::ModelSessionList => {
+                let list = if item.kind == PurgedKind::SavedRun {
+                    crate::session_lists::run_list_path(&path)
+                } else {
+                    path.clone()
+                };
+                let Some(state_dir) = state_dirs.iter().find(|d| path.starts_with(d)) else {
+                    steps.push(refused_step(
+                        item.kind,
+                        &path,
+                        "it is not inside a Camerata state folder".to_string(),
+                    ));
+                    continue;
+                };
+                match crate::session_lists::read_list(&list) {
+                    Ok(sessions) => {
+                        let named: Vec<String> =
+                            sessions.into_iter().map(|s| s.session_id).collect();
+                        ids.extend(named.iter().cloned());
+                        guards.push(Guarded {
+                            kind: item.kind,
+                            removes: path,
+                            state_dir: state_dir.clone(),
+                            ids: named,
+                            unreadable: None,
+                        });
+                    }
+                    Err(why) => {
+                        steps.push(refused_step(
+                            PurgedKind::ModelSessionFile,
+                            &list,
+                            why.clone(),
+                        ));
+                        guards.push(Guarded {
+                            kind: item.kind,
+                            removes: path,
+                            state_dir: state_dir.clone(),
+                            ids: Vec::new(),
+                            unreadable: Some(why),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(claude_dir) = &state.storage_roots.claude_projects_dir {
+        session_steps(claude_dir, ids, &mut steps).await;
+    }
+    for g in guards {
+        steps.push(guarded_file_step(
+            g.kind,
+            g.removes,
+            &g.state_dir,
+            g.ids,
+            g.unreadable,
+        ));
+    }
+    PurgePlan { steps }
 }
 
 /// Build the plan for a guarded target. Reads the disk and the stores; removes nothing.
@@ -246,11 +373,88 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
         }
     }
 
-    // Saved runs (`runs/<id>/`): the model answers of every run that inspected this checkout.
-    for cli_dir in &state_dirs {
-        for path in crate::run_store::runs_covering(&cli_dir.join("runs"), &checkout) {
-            steps.push(file_step(PurgedKind::SavedRun, path, cli_dir));
+    // Claude Code session files (#889): every session on a saved inspection of the project AND
+    // every session on the list of a run that covered this checkout or of a call the project
+    // made with no run folder. The lists are what reaches a run that failed, was killed or never
+    // saved an inspection, and the earlier attempt of a resumed run. The session files go
+    // FIRST; a run folder or list is removed only when every session it names is clear, so a
+    // failed removal leaves the ids a retry needs.
+    struct Guarded {
+        kind: PurgedKind,
+        removes: PathBuf,
+        state_dir: PathBuf,
+        ids: Vec<String>,
+        unreadable: Option<String>,
+    }
+    let mut guards: Vec<Guarded> = Vec::new();
+    {
+        let mut ids: Vec<String> = state
+            .inspections
+            .list(&target.project_id)
+            .into_iter()
+            .flat_map(|e| e.model_sessions)
+            .map(|s| s.session_id)
+            .collect();
+        for cli_dir in &state_dirs {
+            let mut lists: Vec<(PurgedKind, PathBuf, PathBuf)> = Vec::new();
+            for run in crate::run_store::runs_covering(&cli_dir.join("runs"), &checkout) {
+                lists.push((
+                    PurgedKind::SavedRun,
+                    run.clone(),
+                    crate::session_lists::run_list_path(&run),
+                ));
+            }
+            for list in crate::session_lists::loose_lists_for(cli_dir, &target.project_id) {
+                lists.push((PurgedKind::ModelSessionList, list.clone(), list));
+            }
+            for (kind, removes, list) in lists {
+                match crate::session_lists::read_list(&list) {
+                    Ok(sessions) => {
+                        let named: Vec<String> =
+                            sessions.into_iter().map(|s| s.session_id).collect();
+                        ids.extend(named.iter().cloned());
+                        guards.push(Guarded {
+                            kind,
+                            removes,
+                            state_dir: cli_dir.clone(),
+                            ids: named,
+                            unreadable: None,
+                        });
+                    }
+                    // Never read as empty: an unreadable list is a refused step, so the record
+                    // says sessions may remain, and the run folder that holds it stays.
+                    Err(why) => {
+                        steps.push(refused_step(
+                            PurgedKind::ModelSessionFile,
+                            &list,
+                            why.clone(),
+                        ));
+                        guards.push(Guarded {
+                            kind,
+                            removes,
+                            state_dir: cli_dir.clone(),
+                            ids: Vec::new(),
+                            unreadable: Some(why),
+                        });
+                    }
+                }
+            }
         }
+        if let Some(claude_dir) = &state.storage_roots.claude_projects_dir {
+            session_steps(claude_dir, ids, &mut steps).await;
+        }
+    }
+
+    // Saved runs (`runs/<id>/`): the model answers of every run that inspected this checkout, and
+    // the lists of calls that had no run folder, each once its sessions are removed.
+    for g in guards {
+        steps.push(guarded_file_step(
+            g.kind,
+            g.removes,
+            &g.state_dir,
+            g.ids,
+            g.unreadable,
+        ));
     }
 
     // Scan mirrors (issue 717): the private copies a killed scan left. Each run folder names the
@@ -282,7 +486,7 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 if let Some(why) = run.refused {
-                    steps.push(refused_step(PurgedKind::ScanMirror, run.path, why));
+                    steps.push(refused_step(PurgedKind::ScanMirror, &run.path, why));
                 } else if owner_is_alive(&name) {
                     let totals = walk_totals(&run.path, &[]);
                     steps.push(PurgeStep {
@@ -308,63 +512,6 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
                 path.clone(),
                 cli_dir,
             ));
-        }
-    }
-
-    // Claude Code session files for every session recorded on any of the project's inspections.
-    if let Some(claude_dir) = &state.storage_roots.claude_projects_dir {
-        let mut ids: Vec<String> = state
-            .inspections
-            .list(&target.project_id)
-            .into_iter()
-            .flat_map(|e| e.model_sessions)
-            .map(|s| s.session_id)
-            .collect();
-        ids.sort();
-        ids.dedup();
-        for id in ids.into_iter().filter(|id| is_session_id(id)) {
-            let claude_dir = claude_dir.clone();
-            let id_for_walk = id.clone();
-            let dir_for_walk = claude_dir.clone();
-            let found = tokio::task::spawn_blocking(move || {
-                find_session_paths(&dir_for_walk, &id_for_walk)
-            })
-            .await
-            .unwrap_or_default();
-            if found.is_empty() {
-                steps.push(PurgeStep {
-                    item: PurgedItem {
-                        kind: PurgedKind::ModelSessionFile,
-                        path: claude_dir
-                            .join("*")
-                            .join(format!("{id}.jsonl"))
-                            .to_string_lossy()
-                            .into_owned(),
-                        files: 0,
-                        bytes: 0,
-                        outcome: PurgeOutcome::Planned,
-                    },
-                    action: Action::SessionAbsent,
-                });
-                continue;
-            }
-            for (path, is_dir) in found {
-                let totals = walk_totals(&path, &[]);
-                steps.push(PurgeStep {
-                    item: PurgedItem {
-                        kind: PurgedKind::ModelSessionFile,
-                        path: path.to_string_lossy().into_owned(),
-                        files: totals.0,
-                        bytes: totals.1,
-                        outcome: PurgeOutcome::Planned,
-                    },
-                    action: if is_dir {
-                        Action::SessionDir(path)
-                    } else {
-                        Action::Session(path)
-                    },
-                });
-            }
         }
     }
 
@@ -397,9 +544,397 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
 /// the real location of its parent must be inside the real state folder, so a link in the way
 /// (a linked `runs` or `scan-mirrors` folder) can never carry the removal outside. A path that
 /// fails the check becomes a refused step, recorded as failed with nothing removed.
+/// The steps that remove the Claude Code session files of `ids` (each id once, malformed ids
+/// skipped), or note that a recorded session is already gone.
+pub(super) async fn session_steps(
+    claude_dir: &Path,
+    mut ids: Vec<String>,
+    steps: &mut Vec<PurgeStep>,
+) {
+    ids.sort();
+    ids.dedup();
+    for id in ids.into_iter().filter(|id| is_session_id(id)) {
+        let claude_dir = claude_dir.to_path_buf();
+        let id_for_walk = id.clone();
+        let dir_for_walk = claude_dir.clone();
+        let found =
+            tokio::task::spawn_blocking(move || find_session_paths(&dir_for_walk, &id_for_walk))
+                .await
+                .unwrap_or_default();
+        if found.is_empty() {
+            steps.push(PurgeStep {
+                item: PurgedItem {
+                    kind: PurgedKind::ModelSessionFile,
+                    path: claude_dir
+                        .join("*")
+                        .join(format!("{id}.jsonl"))
+                        .to_string_lossy()
+                        .into_owned(),
+                    files: 0,
+                    bytes: 0,
+                    outcome: PurgeOutcome::Planned,
+                },
+                action: Action::SessionAbsent,
+            });
+            continue;
+        }
+        for (path, is_dir) in found {
+            let totals = walk_totals(&path, &[]);
+            steps.push(PurgeStep {
+                item: PurgedItem {
+                    kind: PurgedKind::ModelSessionFile,
+                    path: path.to_string_lossy().into_owned(),
+                    files: totals.0,
+                    bytes: totals.1,
+                    outcome: PurgeOutcome::Planned,
+                },
+                action: if is_dir {
+                    Action::SessionDir(path)
+                } else {
+                    Action::Session(path)
+                },
+            });
+        }
+    }
+}
+
+/// Why a saved run or a session list must stay for now (#889): the list could not be read, or a
+/// session it names still has a file under the Claude Code folder (or there is no folder to
+/// check). `None` when every session it names is clear, so the list may go.
+pub(super) fn sessions_still_named(
+    claude_dir: Option<&Path>,
+    ids: &[String],
+    unreadable: Option<&str>,
+) -> Option<String> {
+    if let Some(why) = unreadable {
+        return Some(format!(
+            "the session list {why}, so it is kept; fix it or check the Claude Code sessions by \
+             hand"
+        ));
+    }
+    let ids: Vec<&String> = ids.iter().filter(|id| is_session_id(id)).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let Some(claude_dir) = claude_dir else {
+        return Some(
+            "it names Claude Code sessions and there is no Claude Code session folder to check \
+             them in, so it is kept"
+                .to_string(),
+        );
+    };
+    let left = ids
+        .iter()
+        .filter(|id| !find_session_paths(claude_dir, id).is_empty())
+        .count();
+    (left > 0).then(|| {
+        format!(
+            "{left} Claude Code session file(s) it names could not be removed, so it is kept; \
+             delete again to retry"
+        )
+    })
+}
+
+/// Why the saved run folder or session list at `path` must stay, checked just before it is removed
+/// (EM ruling on PR 930): [`sessions_still_named`] for the ids the plan read, and first the list
+/// read again. Since #902 a project's own list has live writers (the project chat, development
+/// console steps) that a delete does not stop, so a session can be listed after the plan read the
+/// list; removing the list then would lose its id while its file remains. A list that now names an
+/// id the plan did not read, or that can no longer be read, is kept and the item reads failed, so
+/// deleting again finds the id. `path` is the list itself, or a run folder holding one.
+pub(super) fn list_still_needed(
+    claude_dir: Option<&Path>,
+    path: &Path,
+    ids: &[String],
+    unreadable: Option<&str>,
+) -> Option<String> {
+    if unreadable.is_none() {
+        let list = if path.is_dir() {
+            crate::session_lists::run_list_path(path)
+        } else {
+            path.to_path_buf()
+        };
+        match crate::session_lists::read_list(&list) {
+            Ok(now) => {
+                let new = now
+                    .iter()
+                    .filter(|s| is_session_id(&s.session_id) && !ids.contains(&s.session_id))
+                    .count();
+                if new > 0 {
+                    return Some(format!(
+                        "it names {new} Claude Code session(s) started after this delete was \
+                         planned, so it is kept; delete again to remove them"
+                    ));
+                }
+            }
+            Err(why) => {
+                return Some(format!(
+                    "the session list {why} just before it was to be removed, so it is kept; fix \
+                     it or check the Claude Code sessions by hand"
+                ))
+            }
+        }
+    }
+    sessions_still_named(claude_dir, ids, unreadable)
+}
+
+/// Remove the saved run folder or session list at `path` unless it must stay ([`list_still_needed`]),
+/// all under the list's lock (#940). Every writer of the list takes the same lock, so no write
+/// lands between the re-read and the removal: a write that was under way when the deletion reached
+/// this step finishes first and the re-read sees its id (the list is kept, the item reads failed),
+/// and a write that starts while the deletion holds the lock waits and then starts a new list. The
+/// lock file goes with the list. A list whose lock cannot be taken is kept. Blocking.
+pub(super) fn remove_after_sessions(
+    claude_dir: Option<&Path>,
+    path: &Path,
+    ids: &[String],
+    unreadable: Option<&str>,
+) -> PurgeOutcome {
+    remove_after_sessions_with(claude_dir, path, ids, unreadable, remove_path)
+}
+
+/// [`remove_after_sessions`] with the removal itself given: the saved-run cleanup removes a run's
+/// record before its folder.
+pub(crate) fn remove_after_sessions_with(
+    claude_dir: Option<&Path>,
+    path: &Path,
+    ids: &[String],
+    unreadable: Option<&str>,
+    remove: impl FnOnce(&Path) -> PurgeOutcome,
+) -> PurgeOutcome {
+    let list = if path.is_dir() {
+        crate::session_lists::run_list_path(path)
+    } else {
+        path.to_path_buf()
+    };
+    let held = match ListLock::for_delete(&list) {
+        Ok(held) => held,
+        Err(e) => {
+            return PurgeOutcome::Failed {
+                error: format!(
+                    "{}: the lock of its session list could not be taken ({e}), so it is kept; \
+                     delete again to retry",
+                    path.display()
+                ),
+            }
+        }
+    };
+    if let Some(why) = list_still_needed(claude_dir, path, ids, unreadable) {
+        return PurgeOutcome::Failed {
+            error: format!("{}: {why}", path.display()),
+        };
+    }
+    list_hooks::fire(&list, ListPoint::Removing);
+    let outcome = remove(path);
+    if outcome.is_clear() {
+        if let Some(held) = &held {
+            // Nothing of the list is left; a writer waiting on the lock file takes a new one.
+            let _ = held.remove_file();
+        }
+    }
+    outcome
+}
+
+/// The step that removes `path` (a saved run folder or a session list) once the sessions it names
+/// are clear, in place of a plain [`file_step`].
+pub(super) fn guarded_file_step(
+    kind: PurgedKind,
+    path: PathBuf,
+    root: &Path,
+    ids: Vec<String>,
+    unreadable: Option<String>,
+) -> PurgeStep {
+    let mut step = file_step(kind, path, root);
+    if let Action::File(path) = step.action {
+        step.action = if kind == PurgedKind::SavedRun {
+            Action::SavedRun {
+                path,
+                ids,
+                unreadable,
+            }
+        } else {
+            Action::AfterSessions {
+                path,
+                ids,
+                unreadable,
+            }
+        };
+    }
+    step
+}
+
+/// The saved run folders `plan` removes: the folders whose locks [`HeldRuns::take`] must hold
+/// before the plan is executed.
+pub fn saved_runs(plan: &PurgePlan) -> Vec<PathBuf> {
+    plan.steps
+        .iter()
+        .filter_map(|s| match &s.action {
+            Action::SavedRun { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The locks of the saved runs a delete removes (#815): taken after the plan and before anything
+/// is removed, and held until each run's folder is gone, so no run can start, resume or be
+/// rechecked on a folder the delete is removing. A run folder is never removed without its lock
+/// ([`remove_saved_run`]).
+#[derive(Default)]
+pub struct HeldRuns {
+    locks: HashMap<PathBuf, RunLock>,
+    /// Folders whose lock could not be taken for a reason other than a live run, with the reason:
+    /// kept by the delete, their items read failed.
+    not_locked: HashMap<PathBuf, String>,
+}
+
+impl HeldRuns {
+    /// Take the lock of every run folder in `dirs` ([`lock_for_delete`]). When a live process
+    /// holds any of them, every lock taken is let go and the live runs are returned, each named
+    /// (`<run id> (process <pid>)`): the caller refuses the whole delete before anything is
+    /// removed. A folder that is not there needs no lock.
+    pub fn take(dirs: impl IntoIterator<Item = PathBuf>) -> Result<Self, Vec<String>> {
+        let mut held = Self::default();
+        let mut live = Vec::new();
+        for dir in dirs {
+            if held.locks.contains_key(&dir) || held.not_locked.contains_key(&dir) {
+                continue;
+            }
+            match lock_for_delete(&dir) {
+                Ok(DeleteLock::Held(lock)) => {
+                    held.locks.insert(dir, lock);
+                }
+                Ok(DeleteLock::Absent) => {}
+                Err(RunStoreError::Busy(run)) => live.push(run),
+                Err(e) => {
+                    held.not_locked.insert(dir, e.to_string());
+                }
+            }
+        }
+        if live.is_empty() {
+            Ok(held)
+        } else {
+            Err(live)
+        }
+    }
+
+    /// The outcome for the run folder at `path` when no lock for it is held: kept, unless there
+    /// is nothing there.
+    fn unlocked(&mut self, path: &Path) -> PurgeOutcome {
+        if let Some(why) = self.not_locked.remove(path) {
+            return PurgeOutcome::Failed {
+                error: format!(
+                    "{}: the run's lock could not be taken ({why}), so it is kept; delete again \
+                     to retry",
+                    path.display()
+                ),
+            };
+        }
+        match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => PurgeOutcome::AlreadyAbsent,
+            _ => PurgeOutcome::Failed {
+                error: format!(
+                    "{}: the run's lock was not taken, so it is kept; delete again to retry",
+                    path.display()
+                ),
+            },
+        }
+    }
+}
+
+/// The refusal of a whole delete while saved runs it would remove are live (#815): `live` names
+/// each run, `of` is what the runs belong to ("repository", "project").
+pub(super) fn live_runs_refusal(of: &str, live: &[String]) -> super::Refusal {
+    super::Refusal::conflict(
+        "scan_in_progress",
+        format!(
+            "A saved run of this {of} is being worked on right now: {}. Wait for it to finish or \
+             stop it, then delete again. Nothing was deleted.",
+            live.join(", ")
+        ),
+    )
+}
+
+/// Remove the saved run folder at `path` under the lock `held` holds for it (#815) and its session
+/// list's lock ([`remove_after_sessions_with`], #940), once every session it names is clear
+/// ([`list_still_needed`]): `run.json` marked first and then the folder. The run lock is let go
+/// only after. A folder whose lock is not held is kept.
+pub(super) async fn remove_saved_run(
+    held: &mut HeldRuns,
+    claude_dir: Option<PathBuf>,
+    path: PathBuf,
+    ids: Vec<String>,
+    unreadable: Option<String>,
+) -> PurgeOutcome {
+    let Some(lock) = held.locks.remove(&path) else {
+        return held.unlocked(&path);
+    };
+    // The session list's lock too (#940), taken after the run's own lock as the saved-run cleanup
+    // takes them, so no session id listed since the plan is lost with the folder.
+    let outcome = run_blocking(move || {
+        remove_after_sessions_with(
+            claude_dir.as_deref(),
+            &path,
+            &ids,
+            unreadable.as_deref(),
+            remove_run_folder,
+        )
+    })
+    .await;
+    // Let go only now: the folder is gone, or kept as it was.
+    drop(lock);
+    outcome
+}
+
+/// Remove a run folder: `run.json` is first renamed to [`DELETING_RECORD_FILE`], so from then on
+/// nothing can open or list the run even if the rest cannot be removed, while the next delete
+/// still finds the folder by its marked record and removes the rest; then the folder with
+/// `lock.json`. A link is removed as a link: what it points to is not followed.
+fn remove_run_folder(path: &Path) -> PurgeOutcome {
+    let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    if !is_link {
+        let record = path.join("run.json");
+        // Already marked by an earlier delete, or never written: nothing to rename.
+        if std::fs::symlink_metadata(&record).is_ok() {
+            if let Err(e) = std::fs::rename(&record, path.join(DELETING_RECORD_FILE)) {
+                return PurgeOutcome::Failed {
+                    error: format!("{}: {e}", record.display()),
+                };
+            }
+        }
+    }
+    if folder_removal_fails(path) {
+        return PurgeOutcome::Failed {
+            error: format!("{}: the folder could not be removed", path.display()),
+        };
+    }
+    remove_path(path)
+}
+
+/// Run folders whose removal a test makes fail once, after the record step: a folder that cannot
+/// be removed part way, for every user, root included.
+#[cfg(test)]
+pub(super) static FAIL_FOLDER_REMOVAL: std::sync::Mutex<Vec<PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Whether a test made the removal of the folder at `path` fail (once). Outside tests, never.
+fn folder_removal_fails(path: &Path) -> bool {
+    #[cfg(test)]
+    {
+        let mut fail = FAIL_FOLDER_REMOVAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(at) = fail.iter().position(|p| p == path) {
+            fail.remove(at);
+            return true;
+        }
+    }
+    let _ = path;
+    false
+}
+
 fn file_step(kind: PurgedKind, path: PathBuf, root: &Path) -> PurgeStep {
     if let Some(why) = outside_state_folder(&path, root) {
-        return refused_step(kind, path, why);
+        return refused_step(kind, &path, why);
     }
     let totals = walk_totals(&path, &[]);
     PurgeStep {
@@ -438,7 +973,7 @@ fn checked_state_dirs(dirs: Vec<PathBuf>, steps: &mut Vec<PurgeStep>) -> Vec<Pat
                 } else {
                     "resolves outside the state folder: not removed"
                 };
-                steps.push(refused_step(PurgedKind::ScanMirror, dir, why.to_string()));
+                steps.push(refused_step(PurgedKind::ScanMirror, &dir, why.to_string()));
                 continue;
             }
         }
@@ -447,7 +982,7 @@ fn checked_state_dirs(dirs: Vec<PathBuf>, steps: &mut Vec<PurgeStep>) -> Vec<Pat
     kept
 }
 
-fn refused_step(kind: PurgedKind, path: PathBuf, why: String) -> PurgeStep {
+fn refused_step(kind: PurgedKind, path: &Path, why: String) -> PurgeStep {
     PurgeStep {
         item: PurgedItem {
             kind,
@@ -506,8 +1041,15 @@ pub(super) fn remove_path(path: &Path) -> PurgeOutcome {
 }
 
 /// Execute `plan` against `target`, returning every item with its real outcome. Every step runs
-/// even after a failure (the record must be the truth about what remains), in plan order.
-pub async fn execute(state: &AppState, target: &GuardedTarget, plan: PurgePlan) -> Vec<PurgedItem> {
+/// even after a failure (the record must be the truth about what remains), in plan order. `held`
+/// holds the locks of the plan's saved runs ([`HeldRuns::take`] of [`saved_runs`]): a run folder
+/// whose lock it does not hold is kept.
+pub async fn execute(
+    state: &AppState,
+    target: &GuardedTarget,
+    plan: PurgePlan,
+    held: &mut HeldRuns,
+) -> Vec<PurgedItem> {
     let mut done = Vec::with_capacity(plan.steps.len());
     for PurgeStep { mut item, action } in plan.steps {
         item.outcome = match action {
@@ -556,6 +1098,25 @@ pub async fn execute(state: &AppState, target: &GuardedTarget, plan: PurgePlan) 
             }
             Action::File(path) | Action::Session(path) | Action::SessionDir(path) => {
                 run_blocking(move || remove_path(&path)).await
+            }
+            Action::AfterSessions {
+                path,
+                ids,
+                unreadable,
+            } => {
+                let claude = state.storage_roots.claude_projects_dir.clone();
+                run_blocking(move || {
+                    remove_after_sessions(claude.as_deref(), &path, &ids, unreadable.as_deref())
+                })
+                .await
+            }
+            Action::SavedRun {
+                path,
+                ids,
+                unreadable,
+            } => {
+                let claude = state.storage_roots.claude_projects_dir.clone();
+                remove_saved_run(held, claude, path, ids, unreadable).await
             }
             Action::SessionAbsent => PurgeOutcome::AlreadyAbsent,
             Action::Refused(why) => PurgeOutcome::Failed {

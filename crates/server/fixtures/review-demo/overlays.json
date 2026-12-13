@@ -103,6 +103,7 @@
       { "site": "sec-01", "reason": "critical_without_decision" },
       { "site": "sec-02", "reason": "critical_without_decision" }
     ],
-    "clean": []
+    "clean": [],
+    "moved_clean": []
   }
 }

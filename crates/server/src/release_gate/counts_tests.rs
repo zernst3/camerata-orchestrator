@@ -488,7 +488,7 @@ fn the_gate_recount_counts_a_place_a_ruled_out_row_carries_as_a_problem_to_decid
     let honest = counts_problems(&entries, &report);
     assert!(at_counts(&honest).is_empty(), "{}", messages(&honest));
     // Remove the key: the recount sees no problem and the object says one.
-    let mut tampered = entries.clone();
+    let mut tampered = entries;
     edit_json(&mut tampered, "json/inspection.json", |v| {
         v.as_object_mut().unwrap().remove("open_beside_ruled_out");
     });
@@ -628,7 +628,7 @@ fn set_start_here_count(xlsx: &[u8], sheet: &str, to: usize) -> Vec<u8> {
 fn the_gate_refuses_a_row_removed_from_all_problems() {
     let (entries, report) = mixed_entries();
     let baseline = located(&counts_problems(&entries, &report));
-    let mut tampered = entries.clone();
+    let mut tampered = entries;
     let name = xlsx_name();
     tampered.insert(
         name.clone(),
@@ -642,7 +642,7 @@ fn the_gate_refuses_a_row_removed_from_all_problems() {
 fn the_gate_refuses_a_row_removed_from_needs_a_decision() {
     let (entries, report) = mixed_entries();
     let baseline = located(&counts_problems(&entries, &report));
-    let mut tampered = entries.clone();
+    let mut tampered = entries;
     let name = xlsx_name();
     tampered.insert(
         name.clone(),
@@ -659,7 +659,7 @@ fn the_gate_refuses_a_row_removed_from_needs_a_decision() {
 fn the_gate_refuses_a_start_here_count_that_was_changed() {
     let (entries, report) = mixed_entries();
     let baseline = located(&counts_problems(&entries, &report));
-    let mut tampered = entries.clone();
+    let mut tampered = entries;
     let name = xlsx_name();
     tampered.insert(
         name.clone(),
@@ -942,7 +942,7 @@ fn set_start_here_cell(xlsx: &[u8], label: &str, column: char, to: usize) -> Vec
 fn the_gate_refuses_a_scorecard_total_that_was_changed() {
     let (entries, report) = mixed_entries();
     let baseline = located(&counts_problems(&entries, &report));
-    let mut tampered = entries.clone();
+    let mut tampered = entries;
     let name = xlsx_name();
     tampered.insert(
         name.clone(),
@@ -960,7 +960,7 @@ fn the_gate_refuses_a_not_checked_sheet_that_lost_the_row_of_a_rule_that_could_n
     let (entries, report) = mixed_entries();
     assert_eq!(report.counts.rows.not_checked, 1, "anti-vacuity");
     let baseline = located(&counts_problems(&entries, &report));
-    let mut tampered = entries.clone();
+    let mut tampered = entries;
     let name = xlsx_name();
     tampered.insert(
         name.clone(),
@@ -1189,7 +1189,7 @@ fn the_gate_refuses_an_and_n_more_line_that_disagrees_with_the_counts() {
     let text = messages(&counts_problems(&entries, &wrong));
     assert!(text.contains("escalations.more_line"), "{text}");
 
-    let mut wrong = report.clone();
+    let mut wrong = report;
     wrong.conventions.more_line = crate::xlsx_export::vocabulary::more_in_sheet(
         2,
         crate::xlsx_export::vocabulary::DEPARTURES,
@@ -1341,7 +1341,7 @@ fn the_gate_refuses_a_forged_fix_plan_order_and_a_forged_fix_line() {
         "{new:?}"
     );
     // A box of three things that is empty while a problem is First.
-    let mut empty_box = report.clone();
+    let mut empty_box = report;
     empty_box.three_things.items.clear();
     let new = new_problems(&entries, &empty_box, &baseline);
     assert!(has(&new, "PDF data", "three_things"), "{new:?}");
@@ -2587,7 +2587,7 @@ fn the_gate_refuses_fix_counts_that_were_changed_in_the_object_or_on_start_here(
         ),
         "{new:?}"
     );
-    let mut tampered = entries.clone();
+    let mut tampered = entries;
     let name = xlsx_name();
     let grid = super::archive::xlsx_sheet_grid(&tampered[&name], "Start here").unwrap();
     let row = grid

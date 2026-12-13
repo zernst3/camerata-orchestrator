@@ -54,6 +54,9 @@ pub(super) enum StartRunOutcome {
     Started(String),
     /// The development gate blocked the start; carries the server's reason.
     Blocked(String),
+    /// A client engagement refused the run (#913); carries the server's sentence, shown under
+    /// the control that was clicked (`run_hold_notice::RunHoldNotice`).
+    Refused(String),
     /// Transport / decode failure.
     Failed,
 }
@@ -169,6 +172,8 @@ pub(super) async fn start_dev_run(
 pub(crate) enum BeginInvestigationOutcome {
     Started(String),
     Blocked(String),
+    /// A client engagement refused the investigation (#913); carries the server's sentence.
+    Refused(String),
     Failed,
 }
 
@@ -196,12 +201,15 @@ async fn post_investigation_run(url: String, model: &str) -> BeginInvestigationO
         Err(_) => return BeginInvestigationOutcome::Failed,
     };
     if resp.status().as_u16() == 409 {
+        let body = resp.json::<serde_json::Value>().await.unwrap_or_default();
+        // #913: a client engagement refuses the run; its sentence goes under the control.
+        if let Some(notice) = crate::run_hold_notice::refusal_notice(&body) {
+            return BeginInvestigationOutcome::Refused(notice);
+        }
         // The server returns { "reason": "<why>" } for a blocked transition.
-        let reason = resp
-            .json::<serde_json::Value>()
-            .await
-            .ok()
-            .and_then(|v| v.get("reason").and_then(|r| r.as_str().map(String::from)))
+        let reason = body
+            .get("reason")
+            .and_then(|r| r.as_str().map(String::from))
             .unwrap_or_else(|| {
                 "The investigation could not begin from the current stage.".to_string()
             });

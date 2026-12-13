@@ -32,11 +32,12 @@ pub(super) async fn run_loop(
     let mut bust_cache_this_turn = driver.bust_cache;
 
     loop {
-        if iteration >= MAX_ITERATIONS {
+        if iteration >= driver.max_turns {
             // Cap hit: return what we have, mark INCOMPLETE.
             if final_result.trim().is_empty() {
                 final_result = format!(
-                    "INCOMPLETE: hit the {MAX_ITERATIONS}-turn iteration cap without a final response."
+                    "INCOMPLETE: hit the {}-turn iteration cap without a final response.",
+                    driver.max_turns
                 );
             }
             break;

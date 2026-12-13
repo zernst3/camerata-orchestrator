@@ -9,7 +9,7 @@ fn suppressed_baseline_with_no_wire_disposition_is_baseline_accepted() {
     f.status = "suppressed-baseline".to_string();
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -36,7 +36,7 @@ fn a_preview_finding_with_suppressed_baseline_status_is_never_baseline_accepted(
     f.preview_tool = Some("semgrep".to_string());
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -65,7 +65,7 @@ fn suppressed_baseline_with_explicit_wire_disposition_defers_to_client() {
     dispositions.insert(finding_key(&f), wire("TechDebt", "", "Now"));
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -82,7 +82,7 @@ fn suppressed_inline_with_no_wire_disposition_is_waived_in_code() {
     f.status = "suppressed-inline".to_string();
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -102,7 +102,7 @@ fn suppressed_inline_with_explicit_wire_disposition_defers_to_client() {
     dispositions.insert(finding_key(&f), wire("TechDebt", "", "Now"));
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -122,7 +122,7 @@ async fn citation_join_resolves_a_real_corpus_rule_id() {
     let f = finding("SEC-NO-UNSAFE-DESERIALIZATION-1", "a.py", 1, "critical");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -325,7 +325,7 @@ async fn curated_finding_site_carries_the_fix_line_populated_from_authored_remed
         .insert("table".to_string(), "profiles".to_string());
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -346,7 +346,7 @@ fn curated_finding_site_fix_is_none_not_fabricated_without_a_corpus() {
     let f = finding("CUSTOM-ARCH-RULE-1", "a.rs", 1, "medium");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -379,7 +379,7 @@ fn curated_finding_site_fix_is_none_when_remediation_is_unauthored() {
     f.effort = Some("medium".to_string());
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -405,7 +405,7 @@ fn curated_row_with_neither_fix_half_and_a_known_unauthored_rule_is_held_not_cur
     );
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -491,7 +491,7 @@ async fn curated_row_with_a_fix_stays_in_its_action_bucket() {
         .insert("table".to_string(), "profiles".to_string());
     let report2 = report_with(vec![rls], vec!["SUPABASE-RLS-ENABLED-1"]);
     let json2 = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report2.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report2.seal(), &HashMap::new()),
         Some(&real_corpus),
         &empty_opts(),
     );
@@ -559,7 +559,7 @@ async fn no_client_facing_string_begins_with_deny_for_any_floor_rule_that_fires(
 
     let report = report_with(findings, Vec::new());
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -613,7 +613,7 @@ async fn every_curated_finding_has_a_non_empty_est_hours() {
     assert!(!findings.is_empty());
     let report = report_with(findings, Vec::new());
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -666,7 +666,7 @@ async fn deterministic_finding_with_real_location_exports_high_confidence_and_an
     assert_eq!(f.confidence, None, "fixture must simulate never-calibrated");
     assert_eq!(f.effort, None, "fixture must simulate never-calibrated");
 
-    let report = report_with(vec![f.clone()], vec!["SUPABASE-FUNC-SEARCH-PATH-1"]);
+    let report = report_with(vec![f], vec!["SUPABASE-FUNC-SEARCH-PATH-1"]);
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
         Some(&corpus),
@@ -699,7 +699,7 @@ async fn deterministic_finding_with_real_location_exports_high_confidence_and_an
     // sibling module inspects it the same way an external consumer of `json/inspection.json`
     // would: through its serialized shape.
     let findings_export = crate::xlsx_export::build_findings_export(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &json,
         &HashMap::new(),
@@ -734,7 +734,7 @@ fn deterministic_finding_downgraded_to_informational_is_not_high() {
     assert_eq!(unlocated.confidence, None, "never calibrated");
     let report = report_with(vec![unlocated], vec!["SUPABASE-RLS-POLICY-DISABLED-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -784,7 +784,7 @@ async fn ai_tier_needs_review_row_keeps_its_confidence_and_still_carries_an_esti
     f.effort = Some("medium".to_string());
     let report = report_with(vec![f], vec!["SUPABASE-RLS-ENABLED-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -827,7 +827,7 @@ fn a_row_with_no_calibration_and_no_corpus_still_exports_unrefused() {
     assert_eq!(f.effort, None);
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -878,7 +878,7 @@ async fn committed_secret_finding_renders_a_specific_headline_and_a_context_fact
     let findings = crate::onboard::audit_files("owner/repo", &files);
     let report = report_with(findings, Vec::new());
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -942,7 +942,7 @@ async fn sec_no_raw_sql_concat_1_resolves_to_a_grounded_citation() {
     let f = finding("SEC-NO-RAW-SQL-CONCAT-1", "a.py", 1, "critical");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -1013,7 +1013,7 @@ async fn taint_sqli_tool_rule_id_resolves_through_the_grounding_map() {
     // End-to-end: the curated-set builder renders it grounded too, not advisory.
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -1161,7 +1161,7 @@ async fn react_hooks_exhaustive_deps_tool_rule_id_resolves_through_the_grounding
     // End-to-end: the curated-set builder renders it grounded too, not advisory.
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -1216,7 +1216,7 @@ async fn a_clean_repo_with_no_floor_findings_still_renders_fine() {
     assert!(findings.is_empty(), "fixture must genuinely be clean");
     let report = report_with(findings, Vec::new());
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -1238,7 +1238,7 @@ fn curated_finding_site_shows_fix_specific_as_fix_for_this_finding() {
     );
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1256,7 +1256,7 @@ fn curated_finding_site_fix_for_this_finding_is_none_when_never_generated() {
     let f = finding("ARCH-1", "a.rs", 1, "high");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1305,7 +1305,7 @@ async fn fix_generation_failure_exports_unhedged_with_the_rule_level_fix_in_do_n
 
     let report = report_with(vec![f], vec!["SUPABASE-RLS-ENABLED-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -1379,7 +1379,7 @@ async fn calibrator_flagged_doubt_still_exports_hedged() {
     f.needs_review = true;
     let report = report_with(vec![f], vec!["SUPABASE-RLS-ENABLED-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -1403,7 +1403,7 @@ fn a_critical_finding_with_a_valid_fix_still_lands_in_do_now() {
     let f = finding("ARCH-1", "a.rs", 1, "critical");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1827,7 +1827,7 @@ fn citation_join_still_labels_a_non_ai_tier_unknown_rule_id_as_ai_advisory() {
     let f = finding("CUSTOM-ARCH-RULE-1", "a.rs", 1, "medium");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1851,7 +1851,7 @@ fn citation_gate_holds_an_unclassifiable_ai_finding_out_of_curated_as_uncited() 
     let f = finding("AI-CUSTOM-ARCH-RULE-1", "a.rs", 1, "low");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1914,7 +1914,7 @@ fn citation_gate_routes_a_critical_uncited_ai_finding_to_held_not_informational(
     let f = finding("AI-SOME-NOVEL-DEFECT", "a.rs", 1, "critical");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1953,7 +1953,7 @@ fn a1_medium_uncited_ai_row_routes_to_held_never_informational() {
     let f = finding("AI-AUTH-RATE-LIMIT", "src/routes/auth.js", 33, "medium");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1993,7 +1993,7 @@ fn a1_capped_test_path_ai_row_lands_in_held_at_low() {
     assert_eq!(f.severity, "low");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -2030,7 +2030,7 @@ async fn uncited_ai_row_provenance_and_citation_are_never_borrowed_from_a_siblin
         &empty_opts(),
     );
     let findings_export = crate::xlsx_export::build_findings_export(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &json,
         &HashMap::new(),
@@ -2094,7 +2094,7 @@ async fn a_grounded_ai_row_with_a_real_citation_is_unaffected_by_the_held_route(
     rls.detail = "Row Level Security is disabled on the payments table.".to_string();
     let report = report_with(vec![rls], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -2364,7 +2364,7 @@ async fn zero_curated_findings_carry_a_model_inferred_or_empty_citation() {
         vec![],
     );
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -2417,7 +2417,7 @@ fn citation_join_labels_preview_finding_by_its_real_tool() {
     f.preview_tool = Some("ruff".to_string());
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );

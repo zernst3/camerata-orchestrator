@@ -64,21 +64,21 @@ fn report() -> ScanReport {
 }
 
 fn package_for(corpus: &camerata_rules::RuleSet) -> ProductPackage {
-    package_with_options(corpus, client_options())
+    package_with_options(corpus, &client_options())
 }
 
 fn package_with_options(
     corpus: &camerata_rules::RuleSet,
-    options: crate::report_export::ReportOptions,
+    options: &crate::report_export::ReportOptions,
 ) -> ProductPackage {
     let sealed = report().seal();
     let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
-    let json = build_report_json(&reviewed, Some(corpus), &options);
+    let json = build_report_json(&reviewed, Some(corpus), options);
     let data = render_data_json(&json).expect("data.json renders");
     assemble_package(
         &reviewed,
         Some(corpus),
-        &options,
+        options,
         "acme-inspection",
         (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
     )
@@ -166,7 +166,7 @@ fn a_merged_rule_gets_the_text_of_the_option_the_project_selected() {
     options
         .chosen_options
         .insert(MERGED.to_string(), "other".to_string());
-    let package = package_with_options(&library, options);
+    let package = package_with_options(&library, &options);
     let doc: Value = serde_json::from_slice(&package.findings_json).expect("parses");
     let fix = doc["findings"][0]["fix"].as_str().expect("a fix");
     assert!(fix.contains(CHOSEN_TEXT), "{fix}");
@@ -239,7 +239,7 @@ fn a_merged_rule_whose_selected_option_has_no_text_falls_back_to_the_default_opt
     options
         .chosen_options
         .insert(MERGED.to_string(), "bare".to_string());
-    let package = package_with_options(&library, options);
+    let package = package_with_options(&library, &options);
     let doc: Value = serde_json::from_slice(&package.findings_json).expect("parses");
     let fix = doc["findings"][0]["fix"].as_str().expect("a fix");
     assert!(fix.contains(MERGED_TEXT), "{fix}");
@@ -274,7 +274,7 @@ fn the_missing_fix_bucket_reads_the_chosen_option_of_the_merged_rule() {
     options
         .chosen_options
         .insert(MERGED.to_string(), "texted".to_string());
-    let package = package_with_options(&library, options);
+    let package = package_with_options(&library, &options);
     let doc: Value = serde_json::from_slice(&package.findings_json).expect("parses");
     let row = &doc["findings"][0];
     assert!(

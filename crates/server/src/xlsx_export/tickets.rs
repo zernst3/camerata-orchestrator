@@ -118,7 +118,7 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
         .iter()
         .map(|r| {
             // A rule the corpus lacks already carries its id beside its name.
-            let mut line = format!("- {}", r.line(g.open_site_total));
+            let mut line = format!("- {}", r.line(g.to_do_places));
             if r.known {
                 line.push_str(&format!(" ({})", r.rule_id));
             }
@@ -148,12 +148,12 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
     description.push(v::ticket_covers_line(
         g.is_dependency,
         g.covers_advisories,
-        g.open_site_total,
+        g.to_do_places,
     ));
     description.push(format!(
         "{} {}, listed as rows below and on the {} sheet (filter {} = {}).",
-        g.open_site_total,
-        v::places_word(g.open_site_total),
+        g.to_do_places,
+        v::places_word(g.to_do_places),
         v::ALL_PROBLEMS,
         v::H_FIX_ID,
         g.id
@@ -172,7 +172,7 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
         }
     }
     let shown: Vec<String> = g
-        .open
+        .to_do
         .iter()
         .take(INLINE_SITES)
         .map(|s| {
@@ -184,10 +184,10 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
         })
         .collect();
     let mut sites = shown.join("\n");
-    if g.open.len() > INLINE_SITES {
+    if g.to_do.len() > INLINE_SITES {
         sites.push_str(&format!(
             "\nand {} more rows, see the {} sheet, filter {} = {}",
-            g.open.len() - INLINE_SITES,
+            g.to_do.len() - INLINE_SITES,
             v::ALL_PROBLEMS,
             v::H_FIX_ID,
             g.id
@@ -198,10 +198,10 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
         description.join("\n\n"),
         priority_of(&g.severity).to_string(),
         labels.join(","),
-        estimate_of(&g.effort, g.open_site_total),
+        estimate_of(&g.effort, g.to_do_places),
         g.id.clone(),
         g.id.clone(),
-        g.open_site_total.to_string(),
+        g.to_do_places.to_string(),
         sites,
     ]
 }
@@ -221,7 +221,7 @@ fn total_estimate(fixes: &[&FixFacts]) -> String {
     let (mut low, mut high, mut estimated, mut places) = (0u32, 0u32, 0, 0);
     for g in fixes {
         if let (Some((lo, hi)), _) = crate::report_export::effort_hours_bounds(Some(&g.effort)) {
-            let n = g.open_site_total.max(1);
+            let n = g.to_do_places.max(1);
             low += lo * n as u32;
             high += hi * n as u32;
             places += n;
@@ -268,7 +268,7 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
             };
             let mut line = format!(
                 "- {}, {}",
-                v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.open_site_total),
+                v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.to_do_places),
                 v::fix_class_label(g.class)
             );
             // The Fix's own instruction, under the Fix: it is this Fix's, not the Task's.
@@ -326,7 +326,7 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
     let all: Vec<String> = fixes
         .iter()
         .flat_map(|g| {
-            g.open.iter().map(move |s| {
+            g.to_do.iter().map(move |s| {
                 if several_repos && !s.repo.is_empty() {
                     format!("{}/{}", s.repo, site_line(s))
                 } else {

@@ -31,6 +31,7 @@ fn build(call_sites: Vec<CallSite>) -> AiInventory {
     AiInventory::build(Found {
         call_sites,
         vector_stores: Vec::new(),
+        unread: Vec::new(),
     })
 }
 
@@ -150,6 +151,7 @@ fn a_filled_map_survives_the_json_round_trip_unchanged() {
     let mut map = AiInventory::build(Found {
         call_sites: vec![filled_call()],
         vector_stores: vec![store],
+        unread: Vec::new(),
     });
     let store_id = map.vector_stores()[0].id().clone();
     map.call_sites_mut()[0].vector_stores = Traced::complete(vec![store_id]);
@@ -594,6 +596,7 @@ fn a_call_and_a_store_at_the_same_place_have_different_ids() {
             loc("src/rag.ts", 5, 1, &["ask"]),
             "chromadb",
         )],
+        unread: Vec::new(),
     });
     let call_id = map.call_sites()[0].id().as_str();
     let store_id = map.vector_stores()[0].id().as_str();
@@ -776,6 +779,7 @@ fn a_map_from_a_newer_build_or_with_an_unassigned_id_is_refused() {
     let map = AiInventory::build(Found {
         call_sites: vec![call("src/a.ts", 1, 1, &["f"])],
         vector_stores: vec![VectorStore::new(loc("src/a.ts", 2, 1, &["f"]), "chromadb")],
+        unread: Vec::new(),
     });
     let value: serde_json::Value = serde_json::from_str(&map.to_json().unwrap()).unwrap();
     let edited = |pointer: &str, to: serde_json::Value| {

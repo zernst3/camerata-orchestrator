@@ -281,19 +281,26 @@ enum Command {
         /// joints step runs on small code too. Needs `--internal` and `--finder agent`.
         #[arg(long = "finder-force-pieces", value_name = "K")]
         finder_force_pieces: Option<usize>,
+        /// Experimental, off by default: the agent finder's checklist becomes an index (one line
+        /// per rule) and each rule's full text is a file the agent opens when the rule is
+        /// relevant. An answer that needs a rule's text counts only once its file was read. The
+        /// same switch as the Rule index row of a project's Inspection settings.
+        #[arg(long = "finder-rule-index")]
+        finder_rule_index: bool,
         /// After the run, compare its problems with the ones an earlier agent finder run left in
         /// this state folder (the folder `CAMERATA_STATE_DIR` named for that run) and write the
         /// difference as an operator note beside the ledger. Never in the export.
         #[arg(long = "compare-with", value_name = "STATE-FOLDER")]
         compare_with: Option<PathBuf>,
         /// Run only what remains of a saved run: `--resume <RUN-ID>` or `--resume latest` (the
-        /// newest run with work left; with `--repo`, the newest of those repos). Every inspection
-        /// is saved part by part, so a part that failed (the AI service was down) or a run that
-        /// was interrupted (a crash, a closed laptop) costs only that part. A resume prints what
-        /// remains and what it should cost, refuses in plain words if a repo's commit or files,
-        /// the models, the rules or this version of Camerata differ from the saved run, sends
-        /// again only the model calls that are not stored as good, then merges, ranks and
-        /// exports everything. `--export` and `--max-cost-usd` may be given again; everything
+        /// newest run with work left that a resume can take, passing over a held run and one a
+        /// client package was released from; with `--repo`, the newest of those repos). Every
+        /// inspection is saved part by part, so a part that failed (the AI service was down) or a
+        /// run that was interrupted (a crash, a closed laptop) costs only that part. A resume
+        /// prints what remains and what it should cost, refuses in plain words if a repo's commit
+        /// or files, the models, the rules or this version of Camerata differ from the saved
+        /// run, sends again only the model calls that are not stored as good, then merges, ranks
+        /// and exports everything. `--export` and `--max-cost-usd` may be given again; everything
         /// else is the saved run's. A run that is already complete says so and does nothing.
         #[arg(long, value_name = "RUN-ID|latest")]
         resume: Option<String>,
@@ -389,7 +396,9 @@ enum Command {
     /// Measure run-to-run drift: run the full AI pass twice over `--repo` with every answer
     /// cache bypassed and print the difference (counts by tier, rule and severity, plus the
     /// findings one run reported and the other did not, matched by fingerprint). Prints the
-    /// pre-flight estimate first and refuses without `--max-cost-usd`. Writes nothing. Exit 0
+    /// pre-flight estimate first and refuses without `--max-cost-usd`. Writes no report. On the
+    /// `cli` backend each run is saved to keep the list of its Claude Code sessions, which
+    /// `camerata run delete-source --run <id>` removes. Exit 0
     /// when both runs completed, 4 when either was incomplete. See
     /// `camerata::repeatability_cmd`'s module doc comment.
     Repeatability {
@@ -479,8 +488,9 @@ enum Command {
     /// plus what the noise filter excluded. No model, no network. This is the number a quote is
     /// priced on. See `camerata::count_cmd`'s module doc comment.
     Count {
-        /// The repo (or folder) to count; give several paths for a project of several repos
-        /// (with --estimate: a line per repo and the total).
+        /// The repo to count (its root, or a folder in no repository; a folder inside a
+        /// repository is refused, naming the root); give several paths for a project of several
+        /// repos (with --estimate: a line per repo and the total).
         #[arg(required = true)]
         repo: Vec<PathBuf>,
         /// Print JSON instead of the plain-text table.
@@ -553,6 +563,61 @@ enum ScheduleAction {
         /// The project id.
         project: String,
     },
+    /// Set a project's schedule (#491): monthly on a day from 1 to 28 at a local time. Refused,
+    /// with one sentence and nothing written, when the project has no released inspection, the
+    /// day is outside 1 to 28, the "Scheduled inspection spend limit" is not set (Settings, This
+    /// project, Limits; there is no limit flag) or the API key cannot be read without a prompt.
+    /// Setting a paused schedule again keeps it paused.
+    Set {
+        /// The project id.
+        project: String,
+        /// Day of the month, 1 to 28.
+        #[arg(long)]
+        day: u32,
+        /// Local time of day, HH:MM.
+        #[arg(long, value_name = "HH:MM")]
+        time: String,
+        /// When to run. Only `monthly` can be saved until the release trigger (#498) lands.
+        #[arg(long, value_enum, default_value_t = ScheduleRunArg::Monthly)]
+        run: ScheduleRunArg,
+        /// Git tag pattern for the release run kinds (#498).
+        #[arg(long, value_name = "PATTERN")]
+        release_tag_pattern: Option<String>,
+    },
+    /// Print a project's schedule, its next due time (or "paused") and its spend limit.
+    /// A schedule file that cannot be read is reported and treated as no schedule.
+    Show {
+        /// The project id.
+        project: String,
+    },
+    /// Pause a project's schedule: nothing runs and nothing is recorded as missed.
+    Pause {
+        /// The project id.
+        project: String,
+    },
+    /// Resume a paused schedule, after the same API key check as a save.
+    Resume {
+        /// The project id.
+        project: String,
+    },
+}
+
+/// `camerata schedule set --run`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum ScheduleRunArg {
+    Monthly,
+    AfterEachRelease,
+    Both,
+}
+
+impl From<ScheduleRunArg> for camerata_app_core::inspection_schedule::RunKind {
+    fn from(arg: ScheduleRunArg) -> Self {
+        match arg {
+            ScheduleRunArg::Monthly => Self::Monthly,
+            ScheduleRunArg::AfterEachRelease => Self::AfterEachRelease,
+            ScheduleRunArg::Both => Self::Both,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -588,6 +653,29 @@ enum RunAction {
         /// run's.
         #[arg(long, value_name = "PROJECT-ID")]
         project: Option<String>,
+    },
+    /// "Delete source" for one saved run no project owns (#889): remove the Claude Code sessions
+    /// the run's own list names (their prompts hold the client's source), then the list. The
+    /// run's findings and reports stay, and no other run's sessions are touched. Refused with the
+    /// reason when the run belongs to a project or was imported into one (that project's own
+    /// "Delete source" reaches its sessions), when a process is working on it or when its list
+    /// cannot be read. When a session file cannot be removed the list is kept: run it again.
+    DeleteSource {
+        /// The run's id, as `camerata inspect` printed it.
+        #[arg(long, value_name = "ID")]
+        run: String,
+    },
+    /// List the saved command line runs that sit outside every project (#906): runs of
+    /// `camerata inspect` over folders no app project holds and passes of `camerata
+    /// repeatability`, none of them imported. Each line gives the run's id, when it started, its
+    /// repositories, its backend and whether its Claude Code session files remain on this
+    /// machine; below the list, the commands that remove a run's sessions (`camerata run
+    /// delete-source`) and import it (`camerata run import`). Reads only; changes nothing. The
+    /// app lists the same runs on its Projects home.
+    Outside {
+        /// Print the list as JSON instead of text.
+        #[arg(long)]
+        json: bool,
     },
     /// Print a saved run's rule candidates (#616): the findings the finder named itself that no
     /// library rule fits, each with its name, how many findings carry it, their repositories, one
@@ -785,6 +873,45 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Command::Run {
+            action: Some(RunAction::DeleteSource { run }),
+            ..
+        } => {
+            match camerata_server::client_source::run_sessions::delete_run_sessions_here(&run).await
+            {
+                Ok(done) => {
+                    println!("{}", done.message());
+                    Ok(())
+                }
+                Err(refusal) => {
+                    eprintln!("camerata run delete-source: {}", refusal.message);
+                    std::process::exit(1);
+                }
+            }
+        }
+        Command::Run {
+            action: Some(RunAction::Outside { json }),
+            ..
+        } => match camerata_server::client_source::outside_runs::list_outside_runs_here().await {
+            Ok(runs) => {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&runs).unwrap_or_default()
+                    );
+                } else {
+                    print!(
+                        "{}",
+                        camerata_server::client_source::outside_runs::render_text(&runs)
+                    );
+                }
+                Ok(())
+            }
+            Err(refusal) => {
+                eprintln!("camerata run outside: {}", refusal.message);
+                std::process::exit(1);
+            }
+        },
+        Command::Run {
             action: Some(RunAction::RuleCandidates { run, json }),
             ..
         } => match camerata_server::rule_fit::candidates_of_saved_run(&run) {
@@ -879,6 +1006,7 @@ async fn main() -> anyhow::Result<()> {
             finder,
             finder_model,
             finder_force_pieces,
+            finder_rule_index,
             compare_with,
             resume,
             rerun_deterministic,
@@ -958,6 +1086,7 @@ async fn main() -> anyhow::Result<()> {
                     model: finder_model,
                     force_pieces: finder_force_pieces,
                     compare_with,
+                    rule_index: finder_rule_index,
                 },
                 exclude,
             };
@@ -1114,15 +1243,63 @@ async fn main() -> anyhow::Result<()> {
                 .await
             }
         },
-        Command::Schedule { action } => match action {
-            ScheduleAction::History { project } => {
-                let rendered = camerata::schedule_cmd::run_history(&project).await?;
-                print!("{}", rendered.stdout);
-                eprint!("{}", rendered.stderr);
-                Ok(())
-            }
-        },
+        Command::Schedule { action } => run_schedule(action).await,
     }
+}
+
+/// `schedule`'s handler. `history` (#493) prints its table and notes. `set | show | pause |
+/// resume` (#491) print what the command printed, and a refusal exits 1.
+async fn run_schedule(action: ScheduleAction) -> anyhow::Result<()> {
+    use camerata::schedule_cmd::record;
+    use camerata_server::schedule_facts::live_key_check;
+
+    let now = chrono::Local::now().naive_local();
+    let outcome = match action {
+        ScheduleAction::History { project } => {
+            let rendered = camerata::schedule_cmd::run_history(&project).await?;
+            print!("{}", rendered.stdout);
+            eprint!("{}", rendered.stderr);
+            return Ok(());
+        }
+        ScheduleAction::Set {
+            project,
+            day,
+            time,
+            run,
+            release_tag_pattern,
+        } => {
+            let args = record::SetArgs {
+                project,
+                run: run.into(),
+                day,
+                time,
+                release_tag_pattern,
+            };
+            record::set(
+                &record::ScheduleDirs::in_data_dir()?,
+                args,
+                now,
+                live_key_check,
+            )
+            .await
+        }
+        ScheduleAction::Show { project } => {
+            record::show(&record::ScheduleDirs::in_data_dir()?, &project, now).await
+        }
+        ScheduleAction::Pause { project } => {
+            record::pause(&record::ScheduleDirs::in_data_dir()?, &project, now).await
+        }
+        ScheduleAction::Resume { project } => {
+            let dirs = record::ScheduleDirs::in_data_dir()?;
+            record::resume(&dirs, &project, now, live_key_check).await
+        }
+    };
+    print!("{}", outcome.stdout);
+    eprint!("{}", outcome.stderr);
+    if outcome.refused {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 /// `release-gate`'s handler: the verdict to stdout (a refusal is the gate's own block, redacted),
@@ -1944,6 +2121,7 @@ mod cli_parse_tests {
                 finder,
                 finder_model,
                 finder_force_pieces,
+                finder_rule_index,
                 compare_with,
                 resume,
                 rerun_deterministic,
@@ -1965,6 +2143,7 @@ mod cli_parse_tests {
                     "the agent finder unless the engine is asked for"
                 );
                 assert!(finder_model.is_none() && finder_force_pieces.is_none());
+                assert!(!finder_rule_index, "the rule index is off unless asked for");
                 assert!(compare_with.is_none());
                 assert!(
                     group_review_model.is_none(),
@@ -2079,6 +2258,7 @@ mod cli_parse_tests {
             "4",
             "--compare-with",
             "/tmp/earlier",
+            "--finder-rule-index",
         ])
         .expect("must parse");
         match cli.command {
@@ -2086,6 +2266,7 @@ mod cli_parse_tests {
                 finder,
                 finder_model,
                 finder_force_pieces,
+                finder_rule_index,
                 compare_with,
                 ..
             } => {
@@ -2096,6 +2277,10 @@ mod cli_parse_tests {
                 assert_eq!(finder_model.as_deref(), Some("claude-fable-5-2"));
                 assert_eq!(finder_force_pieces, Some(4));
                 assert_eq!(compare_with, Some(PathBuf::from("/tmp/earlier")));
+                assert!(
+                    finder_rule_index,
+                    "--finder-rule-index turns the rule index on"
+                );
             }
             other => panic!("expected Command::Inspect: {other:?}"),
         }

@@ -71,7 +71,7 @@ fn layer2_runner_with_activity(
         return Box::new(NoopChecks);
     }
     match on_activity {
-        Some(cb) => runner_for_worktree_with_heartbeat(worktree, cb.clone()),
+        Some(cb) => runner_for_worktree_with_heartbeat(worktree, cb),
         None => runner_for_worktree(worktree),
     }
 }
@@ -1318,6 +1318,8 @@ mod tests {
     // ── BuildEvent / BuildOutcome smoke tests ─────────────────────────────────
 
     #[test]
+    // The test exercises the Clone derive, so the clone is the point.
+    #[allow(clippy::redundant_clone)]
     fn build_event_is_clone_and_debug() {
         let e = BuildEvent::StageStarted {
             index: 0,
@@ -1373,6 +1375,8 @@ mod tests {
     }
 
     #[test]
+    // The test exercises the Clone derive, so the clone is the point.
+    #[allow(clippy::redundant_clone)]
     fn build_outcome_is_clone_and_debug() {
         let o = BuildOutcome {
             compiled: true,

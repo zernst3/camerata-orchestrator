@@ -1,0 +1,7 @@
+# The twin: a Gemini client with no key in a file whose runtime is not determined: no row.
+id = "browser-gemini-client-undetermined-twin"
+issue = 810
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/src/lib/acmeGeminiProxy.ts"
+marker = "planted: browser-gemini-client-undetermined-twin"
+expect = "no finding"

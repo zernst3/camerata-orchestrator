@@ -488,7 +488,7 @@ pub(crate) fn record_severity_adjustment(f: &mut Finding, from: &str, to: &str, 
     } else {
         format!("severity {verb} from {from} to {to}: {why}")
     };
-    crate::severity_bounds::record_adjustment(f, sentence);
+    crate::severity_bounds::record_adjustment(f, &sentence);
 }
 
 /// The one-line headline of a finding: its title (the text before the first `HEADLINE_SEP` in

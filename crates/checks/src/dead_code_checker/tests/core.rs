@@ -721,7 +721,7 @@ fn twin_plugin_registry_that_lists_the_files_keeps_them_live() {
         "{}",
         vs[0].message
     );
-    let mut live = f.clone();
+    let mut live = f;
     live.push(("src/app.ts".into(), "import './registry';\n".into()));
     assert_silent(&live);
 }

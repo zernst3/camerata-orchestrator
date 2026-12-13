@@ -187,8 +187,16 @@ async fn plant_history() -> Planted {
         data_dir.path().join("camerata").join(DIR_NAME),
         "the history sits where production reads it"
     );
-    for line in history() {
-        store.append(PROJECT, &line).await.unwrap();
+    // The first two lines are one catch-up decision (October missed, November claimed), written
+    // through the claim; the run's lines after them through the plain append.
+    let planted = history();
+    let (decision, run_lines) = planted.split_at(2);
+    assert_eq!(
+        store.claim(PROJECT, decision).await.unwrap(),
+        crate::schedule_history::ClaimOutcome::Claimed
+    );
+    for line in run_lines {
+        store.append(PROJECT, line).await.unwrap();
     }
     let file = std::fs::read(store.file_for(PROJECT)).unwrap();
     let lines: Vec<String> = String::from_utf8_lossy(&file)

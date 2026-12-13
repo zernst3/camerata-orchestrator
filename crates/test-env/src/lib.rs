@@ -149,6 +149,24 @@ pub fn typst_on_path_for(test: &str) -> bool {
     typst_gate(typst_installed(), std::env::var_os("CI").is_some(), test)
 }
 
+/// The decision behind [`require_typst`], with whether typst runs passed in so it can be tested
+/// without touching the machine's `PATH`: a missing typst fails the test with a sentence naming
+/// typst, under CI or not.
+pub fn typst_required_gate(present: bool, test: &str) {
+    assert!(
+        present,
+        "{test}: typst is not on PATH, and this test cannot run without it. It never skips: \
+         install typst (scripts/ci-install-typst.sh installs the pinned version) and run it again."
+    );
+}
+
+/// For a typst-dependent test that must never skip, on any machine (a release gate check such
+/// as the compiled-PDF key check, #832): a missing typst FAILS the test, naming typst, rather
+/// than returning early as [`typst_on_path`] lets a local run do.
+pub fn require_typst(test: &str) {
+    typst_required_gate(typst_installed(), test);
+}
+
 /// The same gate for `python3`, which the fake `claude` of the end-to-end tests is written in:
 /// present, the test runs; missing under CI, PANIC (a quiet skip would hide a broken resume
 /// path); missing elsewhere, a visible banner and `false`.
@@ -190,14 +208,23 @@ pub const OFFLINE_ENV: &str = "CAMERATA_OFFLINE";
 /// (`credentials::NO_KEYCHAIN_ENV` in `camerata-llm`; this crate depends on nothing of Camerata's).
 pub const NO_KEYCHAIN_ENV: &str = "CAMERATA_NO_KEYCHAIN";
 
+/// The variable that marks a Camerata binary as started by a test
+/// (`camerata_api_types::state_dir::TEST_SPAWN_ENV`; a test holds the two names equal). With it
+/// and no `CAMERATA_STATE_DIR`, the binary refuses this machine's real state folders and exits,
+/// so the test fails instead of touching them (#632).
+pub const TEST_SPAWN_ENV: &str = "CAMERATA_TEST_SPAWN";
+
 /// A command for a Camerata binary that runs offline: a tool it is missing is a refusal, never a
 /// download (#587). It also never reads the OS keychain, so a fresh build cannot block on a macOS
-/// Keychain prompt. The one shared helper for a test that starts a Camerata binary and builds
-/// the command over several statements; a single builder chain may instead set the switch itself.
+/// Keychain prompt. It is marked as started by a test ([`TEST_SPAWN_ENV`]), so a binary
+/// given no `CAMERATA_STATE_DIR` refuses the real state folders under any runner (#632). The one
+/// shared helper for a test that starts a Camerata binary and builds the command over several
+/// statements; a single builder chain may instead set the switch itself.
 pub fn offline_command(program: impl AsRef<OsStr>) -> std::process::Command {
     let mut cmd = std::process::Command::new(program);
     cmd.env(OFFLINE_ENV, "1");
     cmd.env(NO_KEYCHAIN_ENV, "1");
+    cmd.env(TEST_SPAWN_ENV, "1");
     cmd
 }
 
@@ -241,6 +268,17 @@ mod tests {
     #[should_panic(expected = "typst is not on PATH")]
     fn typst_missing_under_ci_fails_the_test_instead_of_skipping() {
         typst_gate(false, true, "the_test_that_needs_it");
+    }
+
+    #[test]
+    fn typst_required_and_present_runs_the_test() {
+        typst_required_gate(true, "t");
+    }
+
+    #[test]
+    #[should_panic(expected = "the_release_gate_test: typst is not on PATH")]
+    fn typst_required_and_missing_fails_the_test_even_outside_ci() {
+        typst_required_gate(false, "the_release_gate_test");
     }
 
     // Each test uses a variable name private to it, so these tests cannot race with each
@@ -310,5 +348,27 @@ mod tests {
             std::env::var_os(K).is_none(),
             "the unwinding guard must restore the variable"
         );
+    }
+
+    // ---- the spawn helper: offline, no keychain and marked as started by a test (#632) ----
+
+    #[test]
+    fn the_spawn_helper_marks_the_command_as_started_by_a_test() {
+        let cmd = offline_command("camerata");
+        let envs: Vec<(String, Option<String>)> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        for name in [OFFLINE_ENV, NO_KEYCHAIN_ENV, TEST_SPAWN_ENV] {
+            assert!(
+                envs.contains(&(name.to_string(), Some("1".to_string()))),
+                "{name} is set on the command: {envs:?}"
+            );
+        }
     }
 }

@@ -178,6 +178,7 @@
             "inherited_from": "string",
             "needed_me": "null",
             "reason": "string",
+            "replaces": "null",
             "scope": "string",
             "state": "string"
           },
@@ -314,6 +315,7 @@
             "inherited_from": "null",
             "needed_me": "null",
             "reason": "string",
+            "replaces": "null",
             "scope": "string",
             "state": "string"
           },
@@ -774,12 +776,20 @@
       "flat_rows": "number",
       "tree_undecided": "number"
     },
+    "read_only": "bool",
     "run_id": "string",
     "stale": {
       "moved": "number",
       "new_since_decision": "number",
       "stale_decisions": "number",
       "stale_edits": "number"
+    },
+    "tasks": {
+      "critical": "number",
+      "high": "number",
+      "low": "number",
+      "medium": "number",
+      "total": "number"
     }
   },
   "sites": {
@@ -807,6 +817,7 @@
           "inherited_from": "null",
           "needed_me": "null",
           "reason": "string",
+          "replaces": "null",
           "scope": "string",
           "state": "string"
         },
@@ -934,6 +945,7 @@
           "inherited_from": "null",
           "needed_me": "null",
           "reason": "string",
+          "replaces": "null",
           "scope": "string",
           "state": "string"
         },

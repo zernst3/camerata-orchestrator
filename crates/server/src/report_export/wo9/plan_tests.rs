@@ -298,7 +298,7 @@ fn plan_ticket_and_pdf_print_the_same_site_count_sites_not_rows() {
         .iter()
         .find(|p| p["group"] == group.as_str())
         .expect("the pattern");
-    let pdf_sites = pattern["open_sites"].to_string();
+    let pdf_sites = pattern["to_do_places"].to_string();
 
     // Three rows, five sites: all three files say five.
     assert_eq!(pdf_sites, "5", "the PDF counts sites");

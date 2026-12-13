@@ -129,7 +129,7 @@ fn the_identity_check_names_each_identity_that_does_not_hold() {
     let mut bad = ok.clone();
     bad.problems.by_severity.low += 1;
     assert_eq!(bad.identity_failures().len(), 1, "identity 5");
-    let mut bad = ok.clone();
+    let mut bad = ok;
     bad.problems.by_severity.high -= 1;
     assert_eq!(
         bad.identity_failures().len(),

@@ -57,10 +57,20 @@ pub trait DecisionTransport {
     async fn fetch(&self) -> Option<DecisionsResp>;
     /// `POST .../decisions` with the old draft's dispositions.
     async fn migrate(&self, req: &MigrateDraftReq) -> Result<(), OpError>;
-    /// `POST .../decisions` with one site decision; returns the new record's id.
-    async fn post(&self, req: &NewDecisionReq) -> Result<String, OpError>;
+    /// `POST .../decisions` with one site decision; returns what the store recorded.
+    async fn post(&self, req: &NewDecisionReq) -> Result<Stored, OpError>;
     /// `POST .../decisions/:id/revoke`.
     async fn revoke(&self, decision_id: &str) -> Result<(), OpError>;
+}
+
+/// What the store answered for one site decision it recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stored {
+    /// The new record's id.
+    pub id: String,
+    /// The record replaces a stale decision that was waiting on the row (#798): the store links
+    /// it whether or not the request named one. The screen says so beside the decision (#1007).
+    pub replaced: bool,
 }
 
 /// What a load made of the store.
@@ -174,6 +184,9 @@ pub struct SyncOutcome {
     pub unreachable: Option<String>,
     /// Changes the store has refused that the screen still asks for, one per key.
     pub refused: Vec<Refusal>,
+    /// Every site decision the store recorded in this run, by key, in order, with whether it
+    /// replaced a stale decision (#1007). A key decided twice is here twice.
+    pub posted: Vec<(String, bool)>,
 }
 
 /// Make the requests the bridge plans until the store equals the screen, re-reading the screen
@@ -223,12 +236,15 @@ where
             };
             match (result, &op) {
                 (
-                    Ok(Some(id)),
+                    Ok(Some(stored)),
                     BridgeOp::Post {
                         key, disposition, ..
                     },
                 ) => {
-                    bridge.borrow_mut().ack_post(key, disposition.clone(), id);
+                    bridge
+                        .borrow_mut()
+                        .ack_post(key, disposition.clone(), stored.id);
+                    out.posted.push((key.clone(), stored.replaced));
                     out.stored_any = true;
                 }
                 (Ok(_), BridgeOp::Revoke { key, .. }) => {

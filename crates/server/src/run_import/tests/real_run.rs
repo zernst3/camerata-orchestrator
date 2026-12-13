@@ -417,3 +417,53 @@ async fn a_run_whose_live_library_has_since_gained_a_rule_imports_without_a_reru
         "the run imports with the rules it kept: {done:?}"
     );
 }
+
+/// #889: the sessions a command line run listed in its folder as it made its calls go onto the
+/// project's inspection when the run is imported, so deleting the project's source removes them
+/// even when the report itself never named them (stage 2's, an earlier attempt's).
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial(process_env)]
+async fn an_import_carries_the_runs_session_list_onto_the_inspection() {
+    let _dep = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+    let (_state, _guard) = state_dir();
+    let repo = fixture_repo();
+    let selected = fixture_selection();
+    let run_dir = inspected_run(&repo, &selected, &selected).await;
+    let listed = [
+        "5b0e1c52-9d3a-4c1e-8f60-0a1b2c3d4e5f",
+        "6c1f2d63-ae4b-4d2f-9071-1b2c3d4e5f60",
+    ];
+    // What the sink wrote, one line per spawned call.
+    let lines: Vec<String> = listed
+        .iter()
+        .map(|id| {
+            serde_json::to_string(&camerata_llm::session_sink::ModelSession {
+                session_id: (*id).to_string(),
+                cwd: "/Users/auditor/clients/acme-app".to_string(),
+                created_at: "2026-12-08T10:00:00Z".to_string(),
+            })
+            .unwrap()
+        })
+        .collect();
+    std::fs::write(
+        crate::session_lists::run_list_path(&run_dir),
+        lines.join("\n") + "\n",
+    )
+    .unwrap();
+    let app = app();
+
+    import_cli_run(&app.state, &request(&run_dir)).expect("the run imports");
+
+    let entry = app.state.inspections.latest(&app.project_id).unwrap();
+    let on_entry: Vec<&str> = entry
+        .model_sessions
+        .iter()
+        .map(|s| s.session_id.as_str())
+        .collect();
+    for id in listed {
+        assert!(
+            on_entry.contains(&id),
+            "the listed session {id} is on the inspection: {on_entry:?}"
+        );
+    }
+}

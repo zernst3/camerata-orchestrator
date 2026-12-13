@@ -218,6 +218,48 @@ pub struct RuleLedgerEntry {
     /// look at, not that it found nothing ([`Self::cell_state`]).
     #[serde(default)]
     pub repo_level: bool,
+    /// #999: the pass of an external tool rule that did not run, and why, as the engine decided it
+    /// ([`PassNotRun`]). The Not reviewed text of a rule with no finding left names the reason
+    /// ("Not reviewed: <pass> did not run because <reason>."), and a rule with no finding at the
+    /// preview pass that later gets one (a rule fit row) moves to the #911 text through it. Set
+    /// via [`ScanLedger::note_pass_not_run`]. Additive: absent on a ledger saved before #999, which
+    /// still loads and reads "did not run." as before; left out of the JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_not_run: Option<PassNotRun>,
+}
+
+/// The pass of a rule that did not run and the engine's own reason (#999). Never the tool's own
+/// words: they can carry a path or a value, and the reason reaches the client package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassNotRun {
+    /// The pass as the client reads it ("commodity taint pass").
+    pub pass: String,
+    /// Why it did not run.
+    pub why: camerata_api_types::not_checked::PassNotRunWhy,
+}
+
+/// The reason every one of `entries` saved for `pass` (#999), or `None` when one saved none, one
+/// saved another pass or two differ: a row, an entry or a line that joins several repositories
+/// names a reason only when it is true of all of them (PR 1029 round 1). Decided by the saved
+/// [`PassNotRun`] of every entry passed in, never by the form of its row's text: an entry that
+/// had no finding at the preview pass keeps "<pass> did not run: <reason>" and is still joined.
+fn shared_why(
+    entries: &[&RuleLedgerEntry],
+    pass: &str,
+) -> Option<camerata_api_types::not_checked::PassNotRunWhy> {
+    shared_pass_not_run(entries.iter().copied())
+        .filter(|saved| saved.pass == pass)
+        .map(|saved| saved.why)
+}
+
+/// The [`PassNotRun`] every one of `entries` saved, the same pass and the same reason, or `None`
+/// when there is no entry, one saved none or two differ.
+fn shared_pass_not_run<'a>(
+    entries: impl IntoIterator<Item = &'a RuleLedgerEntry>,
+) -> Option<&'a PassNotRun> {
+    let mut saved = entries.into_iter().map(|e| e.pass_not_run.as_ref());
+    let first = saved.next()??;
+    saved.all(|s| s == Some(first)).then_some(first)
 }
 
 /// The files a scoped rule was checked against, over every repo of the scan.
@@ -283,6 +325,12 @@ impl RuleLedgerEntry {
             return if is_out_of_scope_skip(self.skip_reason.as_deref()) {
                 CellState::NotApplicable { reason }
             } else {
+                // A reason that already says "Not reviewed: " (#911) loses it here: the state
+                // says it, and the cell's label adds it back once.
+                let reason = reason
+                    .strip_prefix(camerata_api_types::not_checked::NOT_REVIEWED_PREFIX)
+                    .map(str::to_string)
+                    .unwrap_or(reason);
                 CellState::NotReviewed { reason }
             };
         }
@@ -511,7 +559,23 @@ pub struct ScanLedger {
     /// the old, project-wide shape ([`Self::rule`], [`Self::healthy_rule_ids`], ...) borrow it.
     #[serde(skip)]
     merged: OnceLock<BTreeMap<String, RuleLedgerEntry>>,
+    /// #937: for each (rule id, repo) entry whose Not reviewed row says its findings came from
+    /// another check, how many findings sit under the rule in the final rows, as
+    /// [`Self::restate_not_reviewed_rows`] last counted them. The merged rows read it to write
+    /// their text from the same count. Worked out at the seal and again at every export, so it is
+    /// never persisted; an entry not counted yet reads its `findings_emitted`.
+    #[serde(skip)]
+    final_findings_under_rule: BTreeMap<(String, String), usize>,
     stages: Vec<StageLedgerEntry>,
+    /// The keyed digests of every key value the secret search found (#924,
+    /// [`crate::key_values`]): every export is checked against them. A ledger saved before they
+    /// were recorded loads as `SavedBeforeRecording`, and a record that does not load as
+    /// `Unreadable`; both refuse every export.
+    #[serde(
+        default = "crate::key_values::KeyValueRecord::saved_before_recording",
+        deserialize_with = "crate::key_values::lenient"
+    )]
+    key_values: crate::key_values::KeyValueRecord,
     /// Rule ids queued for [`RuleLedgerEntry::coverage_note`] via
     /// [`Self::note_config_gated_rule`], consumed by every subsequent [`Self::record_rule`]
     /// call for the same id. Transient scan-time plumbing only — a rule's settled
@@ -672,6 +736,13 @@ pub struct ScanLedger {
     /// tool trace, never from what it said). Empty for a run of the other finder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     finder_coverage: Vec<FinderRepoCoverage>,
+    /// The agent finder's rule index figures (#787, #885), one record for each repository: the
+    /// rules asked, the answers that stood as not applicable and those given from the index line
+    /// alone.
+    /// Operator only, like the coverage block. Empty with the rule index off, for a run of the
+    /// other finder and for a ledger written before the field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    finder_rule_index: Vec<FinderRuleIndexRecord>,
     /// What the possible-duplicate check's model said about each candidate pair of rows at one
     /// place, and why there is none when the check did not run. Operator-only: the review view and
     /// the internal exports read it, no client package carries it, and no gate reads it. Empty for
@@ -695,6 +766,20 @@ pub struct ScanLedger {
 pub struct FinderRepoCoverage {
     pub repo: String,
     pub pieces: Vec<FinderPieceCoverage>,
+}
+
+/// How one repository's pieces answered their rules with the agent finder's rule index on
+/// (#787). The share of `not_applicable` answers given from the index line alone is what graded
+/// runs judge the index on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FinderRuleIndexRecord {
+    pub repo: String,
+    /// Rules on the pieces' checklists, one for each piece that owed the rule an answer.
+    pub rules_asked: usize,
+    /// Of those, the answers that stood as `not_applicable`.
+    pub not_applicable: usize,
+    /// Of those, the ones given without a whole read of the rule's file.
+    pub not_applicable_from_index: usize,
 }
 
 /// One piece's coverage, taken from the tool trace only.
@@ -991,6 +1076,10 @@ pub struct IncrementalCarry {
     /// The commit of the earlier inspection the carried findings came from, when known.
     #[serde(default)]
     pub prior_sha: Option<String>,
+    /// #791: of the files re-audited, how many did not change and were read because they import
+    /// a changed file (**Also read files that import a changed file**). 0 when not ticked.
+    #[serde(default)]
+    pub importers_read: usize,
 }
 
 /// One rule's convention accounting: the finder rows citing it, split into three parts that add
@@ -1213,8 +1302,10 @@ pub struct ScanInputFacts {
     #[serde(default)]
     pub file_cap_hits: Vec<FileCapHit>,
     /// Each type of file nothing reads or lists, per repo, with how many files of it the walk met
-    /// (#855): Coverage names each as "File type not recognized (.zzz, 2 files)", counted over
-    /// every file, named in `skipped_files` or not. `serde(default)` for older ledgers.
+    /// (#855): Coverage names each as "File type not recognized (.zzz, 2 files)", or an image,
+    /// font or other binary type under its own group, "Images, fonts and other binary files (not
+    /// code) (.png, 2 files)" (#861, binary types first in each repo), counted over every file,
+    /// named in `skipped_files` or not. `serde(default)` for older ledgers.
     #[serde(default)]
     pub unrecognized_types: Vec<UnrecognizedTypeCount>,
 }
@@ -1227,6 +1318,32 @@ pub struct UnrecognizedTypeCount {
     /// The extension with a dot (".zzz"), or the whole name of a file with none.
     pub extension: String,
     pub files: usize,
+    /// Whether the type is an image, a font or another binary file (#861), named under that
+    /// group in Coverage. Recorded when the run is saved, never derived again from the extension,
+    /// so an inspection saved before #861 (where it is absent, and so false) still names its types
+    /// as its rows do: "File type not recognized". Left out of the JSON when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+    /// Whether the type is compiled code or a packaged build (#996), named under that group in
+    /// Coverage. Recorded when the run is saved, as `binary` is, so an inspection saved before
+    /// #996 (where it is absent, and so false) still names its types as its rows do. Left out of
+    /// the JSON when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compiled: bool,
+}
+
+impl UnrecognizedTypeCount {
+    /// The Not read group the type was recorded under.
+    pub fn group(&self) -> crate::onboard::files::NotReadTypeGroup {
+        use crate::onboard::files::NotReadTypeGroup;
+        if self.binary {
+            NotReadTypeGroup::Binary
+        } else if self.compiled {
+            NotReadTypeGroup::Compiled
+        } else {
+            NotReadTypeGroup::Unrecognized
+        }
+    }
 }
 
 /// Files skipped, counted per [`SkipReason`] over every file, named or not.
@@ -1244,6 +1361,9 @@ pub struct SkippedTotals {
     /// Files with a line longer than the room's read page: not read.
     #[serde(default)]
     pub long_line: usize,
+    /// TOML files nested deeper than the parsers can read safely (#990): not read.
+    #[serde(default)]
+    pub too_deeply_nested: usize,
     /// Files that declare themselves generated: not read, billed or counted; the secret checks
     /// searched each. The one stated exception to read equals billed.
     #[serde(default)]
@@ -1268,6 +1388,14 @@ pub struct SkippedTotals {
     /// billed or searched for secrets.
     #[serde(default)]
     pub unrecognized_type: usize,
+    /// Images, fonts and other binary files ([`SkipReason::BinaryFile`], #861): not read, billed
+    /// or searched for secrets.
+    #[serde(default)]
+    pub binary_file: usize,
+    /// Compiled code and packaged builds ([`SkipReason::CompiledBuild`], #996): not read, billed
+    /// or searched for secrets.
+    #[serde(default)]
+    pub compiled_build: usize,
     /// Symbolic links: never followed, so what one points to is not read through it.
     #[serde(default)]
     pub symlink: usize,
@@ -1402,12 +1530,15 @@ impl SkippedTotals {
             SkipReason::NotText => self.not_text,
             SkipReason::ExcludedByAgreement => self.excluded_by_agreement,
             SkipReason::LongLine => self.long_line,
+            SkipReason::TooDeeplyNested => self.too_deeply_nested,
             SkipReason::Generated => self.generated,
             SkipReason::GeneratedUnsearched => self.generated_unsearched,
             SkipReason::NotInspectedType => self.not_inspected_type,
             SkipReason::NotInspectedVersionsOnly => self.not_inspected_versions_only,
             SkipReason::SmartContract => self.smart_contract,
             SkipReason::UnrecognizedType => self.unrecognized_type,
+            SkipReason::BinaryFile => self.binary_file,
+            SkipReason::CompiledBuild => self.compiled_build,
             SkipReason::ExcludedNeverRead => self.excluded_never_read,
             SkipReason::Symlink => self.symlink,
             SkipReason::NameNotText => self.name_not_text,
@@ -1422,32 +1553,49 @@ impl SkippedTotals {
             + self.not_text
             + self.excluded_by_agreement
             + self.long_line
+            + self.too_deeply_nested
             + self.generated
             + self.generated_unsearched
             + self.not_inspected_type
             + self.not_inspected_versions_only
             + self.smart_contract
             + self.unrecognized_type
+            + self.binary_file
+            + self.compiled_build
             + self.symlink
             + self.name_not_text
     }
 
     fn add(&mut self, reason: SkipReason) {
+        *self.count_of(reason) += 1;
+    }
+
+    /// Take one file off `reason`'s count (a file a later stage names under another reason).
+    fn remove(&mut self, reason: SkipReason) {
+        let count = self.count_of(reason);
+        *count = count.saturating_sub(1);
+    }
+
+    /// The count `reason` adds to.
+    fn count_of(&mut self, reason: SkipReason) -> &mut usize {
         match reason {
-            SkipReason::Oversize => self.oversize += 1,
-            SkipReason::BeyondFileCap => self.beyond_file_cap += 1,
-            SkipReason::NotText => self.not_text += 1,
-            SkipReason::ExcludedByAgreement => self.excluded_by_agreement += 1,
-            SkipReason::LongLine => self.long_line += 1,
-            SkipReason::Generated => self.generated += 1,
-            SkipReason::GeneratedUnsearched => self.generated_unsearched += 1,
-            SkipReason::NotInspectedType => self.not_inspected_type += 1,
-            SkipReason::NotInspectedVersionsOnly => self.not_inspected_versions_only += 1,
-            SkipReason::SmartContract => self.smart_contract += 1,
-            SkipReason::UnrecognizedType => self.unrecognized_type += 1,
-            SkipReason::ExcludedNeverRead => self.excluded_never_read += 1,
-            SkipReason::Symlink => self.symlink += 1,
-            SkipReason::NameNotText => self.name_not_text += 1,
+            SkipReason::Oversize => &mut self.oversize,
+            SkipReason::BeyondFileCap => &mut self.beyond_file_cap,
+            SkipReason::NotText => &mut self.not_text,
+            SkipReason::ExcludedByAgreement => &mut self.excluded_by_agreement,
+            SkipReason::LongLine => &mut self.long_line,
+            SkipReason::TooDeeplyNested => &mut self.too_deeply_nested,
+            SkipReason::Generated => &mut self.generated,
+            SkipReason::GeneratedUnsearched => &mut self.generated_unsearched,
+            SkipReason::NotInspectedType => &mut self.not_inspected_type,
+            SkipReason::NotInspectedVersionsOnly => &mut self.not_inspected_versions_only,
+            SkipReason::SmartContract => &mut self.smart_contract,
+            SkipReason::UnrecognizedType => &mut self.unrecognized_type,
+            SkipReason::BinaryFile => &mut self.binary_file,
+            SkipReason::CompiledBuild => &mut self.compiled_build,
+            SkipReason::ExcludedNeverRead => &mut self.excluded_never_read,
+            SkipReason::Symlink => &mut self.symlink,
+            SkipReason::NameNotText => &mut self.name_not_text,
         }
     }
 }
@@ -1605,6 +1753,9 @@ pub struct RepoSkips<'a> {
     pub excluded_by_agreement: Vec<String>,
     /// Files with a line longer than the room's read page.
     pub long_line: Vec<String>,
+    /// TOML files nested deeper than the parsers can read safely
+    /// (`onboard::files::too_deep_label`, #990).
+    pub too_deeply_nested: Vec<String>,
     /// Files that declare themselves generated (`onboard::files::declares_generated`) and whose
     /// contents the secret checks searched.
     pub generated: Vec<String>,
@@ -1614,7 +1765,8 @@ pub struct RepoSkips<'a> {
     /// Hand-written files of a type the inspection does not read yet
     /// (`onboard::files::NOT_INSPECTED_TYPES`), smart contract files among them.
     pub not_inspected_type: Vec<String>,
-    /// Files of a type nothing reads or lists (`onboard::files::ExtractedRepo::unrecognized`).
+    /// Files of a type nothing reads or lists (`onboard::files::ExtractedRepo::unrecognized`),
+    /// images, fonts and other binary files among them (split off here, #861).
     pub unrecognized: Vec<String>,
     /// The same files counted by type, as the walk tallied them
     /// (`ExtractedRepo::unclassified_types`).
@@ -1666,13 +1818,20 @@ impl SkippedFileList {
         // versions carry their own reason: never plainly "not read".
         let (not_inspected_plain, not_inspected_versions, smart_contract) =
             crate::onboard::files::split_not_inspected(&skips.not_inspected_type);
+        // Images, fonts and other binary files (#861) and compiled code and packaged builds
+        // (#996) are their own groups, and their types come in group order in this repo's lines
+        // so no group's lines are split by another's.
+        let split = crate::onboard::files::split_unrecognized(&skips.unrecognized);
+        let mut types = skips.unrecognized_types;
+        crate::onboard::files::types_in_group_order(&mut types, |(extension, _)| extension);
         self.unrecognized_types
             .extend(
-                skips
-                    .unrecognized_types
+                types
                     .into_iter()
                     .map(|(extension, files)| UnrecognizedTypeCount {
                         repo: repo.to_string(),
+                        binary: crate::onboard::files::is_binary_type_key(&extension),
+                        compiled: crate::onboard::files::is_compiled_type_key(&extension),
                         extension,
                         files,
                     }),
@@ -1683,6 +1842,7 @@ impl SkippedFileList {
             (skips.not_text, SkipReason::NotText),
             (skips.excluded_by_agreement, SkipReason::ExcludedByAgreement),
             (skips.long_line, SkipReason::LongLine),
+            (skips.too_deeply_nested, SkipReason::TooDeeplyNested),
             (skips.generated, SkipReason::Generated),
             (skips.generated_unsearched, SkipReason::GeneratedUnsearched),
             (not_inspected_plain, SkipReason::NotInspectedType),
@@ -1692,7 +1852,9 @@ impl SkippedFileList {
             (skips.symlink, SkipReason::Symlink),
             (skips.name_not_text, SkipReason::NameNotText),
             // Last in the repo; `finish` also moves these rows after every other repo's rows.
-            (skips.unrecognized, SkipReason::UnrecognizedType),
+            (split.binary, SkipReason::BinaryFile),
+            (split.compiled, SkipReason::CompiledBuild),
+            (split.unrecognized, SkipReason::UnrecognizedType),
         ] {
             for path in paths {
                 if reason == SkipReason::ExcludedNeverRead
@@ -1755,14 +1917,31 @@ impl SkippedFileList {
 
     /// The named files and the count of those not named.
     pub fn finish(self) -> (Vec<SkippedFile>, usize) {
-        // Files of a type nothing recognizes come after every other row of every repo (#855
-        // review round 2), so one repo full of images never pushes another repo's skipped files
-        // out of the PDF's capped list. Every other row keeps its order.
-        let (mut listed, unrecognized): (Vec<SkippedFile>, Vec<SkippedFile>) = self
-            .listed
-            .into_iter()
-            .partition(|f| f.reason != SkipReason::UnrecognizedType);
-        listed.extend(unrecognized);
+        // Binary files (#861), compiled code and packaged builds (#996) and files of a type
+        // nothing recognizes come after every other row of every repo (#855 review round 2), so
+        // one repo full of images never pushes another repo's skipped files out of the PDF's
+        // capped list. The types nobody has listed come first (they may be hand-written code),
+        // then the compiled rows (code, but never readable here), then the binary rows last, so
+        // images never push either out of the list (#861 review round 1). Every other row keeps
+        // its order.
+        let (mut listed, last): (Vec<SkippedFile>, Vec<SkippedFile>) =
+            self.listed.into_iter().partition(|f| {
+                !matches!(
+                    f.reason,
+                    SkipReason::BinaryFile
+                        | SkipReason::CompiledBuild
+                        | SkipReason::UnrecognizedType
+                )
+            });
+        let rank = |reason: SkipReason| match reason {
+            SkipReason::UnrecognizedType => 0,
+            SkipReason::CompiledBuild => 1,
+            _ => 2,
+        };
+        let mut last = last;
+        // A stable sort: each group keeps its order.
+        last.sort_by_key(|f| rank(f.reason));
+        listed.extend(last);
         (listed, self.beyond_cap_total)
     }
 }
@@ -1797,6 +1976,11 @@ pub enum SkipReason {
     ExcludedByAgreement,
     /// A line longer than the room's read page: the file cannot be read in full.
     LongLine,
+    /// A TOML file nested deeper than its parser can read on a runtime worker's stack
+    /// (`camerata_ai_detect::toml_guard::MAX_TOML_NESTING`, #990): refused before any parser
+    /// reads it, so a hostile manifest cannot abort the inspection. The secret checks still
+    /// search its text.
+    TooDeeplyNested,
     /// The file declares itself generated in a comment near its top (a tool's own marker): it is
     /// not read for the inspection, billed or counted, but the secret checks searched it.
     Generated,
@@ -1818,6 +2002,15 @@ pub enum SkipReason {
     /// A file of a type nothing reads or lists (#855): never opened, so not read, billed or
     /// searched for secrets. Listed so no type is only the operator's tally.
     UnrecognizedType,
+    /// An image, a font or another binary file (`onboard::files::BINARY_TYPES`, #861): never
+    /// opened, so not read, billed or searched for secrets. Its own group, so
+    /// [`SkipReason::UnrecognizedType`] is left for types nobody has listed.
+    BinaryFile,
+    /// Compiled code or a packaged build (`onboard::files::COMPILED_TYPES`, #996): never opened,
+    /// so not read, billed or searched for secrets. Code, so never under
+    /// [`SkipReason::BinaryFile`]; its own group, so [`SkipReason::UnrecognizedType`] is left for
+    /// types nobody has listed.
+    CompiledBuild,
     /// An Excluded by agreement pattern that matches only files Camerata never reads anyway: the
     /// exclusion removed nothing that would have been read or billed.
     ExcludedNeverRead,
@@ -1841,6 +2034,7 @@ impl SkipReason {
             SkipReason::NotText => "not UTF-8 text".to_string(),
             SkipReason::ExcludedByAgreement => "excluded by agreement".to_string(),
             SkipReason::LongLine => crate::onboard::files::long_line_label(),
+            SkipReason::TooDeeplyNested => crate::onboard::files::too_deep_label(),
             SkipReason::Generated => crate::onboard::files::generated_label(),
             SkipReason::GeneratedUnsearched => crate::onboard::files::generated_unsearched_label(),
             SkipReason::NotInspectedType => crate::onboard::files::not_inspected_label(),
@@ -1849,6 +2043,8 @@ impl SkipReason {
             }
             SkipReason::SmartContract => crate::onboard::files::smart_contract_label(),
             SkipReason::UnrecognizedType => crate::onboard::files::unrecognized_type_label(),
+            SkipReason::BinaryFile => crate::onboard::files::binary_label(),
+            SkipReason::CompiledBuild => crate::onboard::files::compiled_label(),
             SkipReason::ExcludedNeverRead => {
                 "excluded by agreement; nothing here is read by default".to_string()
             }
@@ -1983,6 +2179,16 @@ impl ScanLedger {
         Self::default()
     }
 
+    /// The key values the run's secret search found (#924).
+    pub fn key_values(&self) -> &crate::key_values::KeyValueRecord {
+        &self.key_values
+    }
+
+    /// Record the key values the run's secret search found (#924).
+    pub fn record_key_values(&mut self, record: crate::key_values::KeyValueRecord) {
+        self.key_values = record;
+    }
+
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty() && self.stages.is_empty()
     }
@@ -2000,14 +2206,14 @@ impl ScanLedger {
             let mut group: Vec<&RuleLedgerEntry> = Vec::new();
             for entry in self.rules.values() {
                 if group.first().is_some_and(|g| g.rule_id != entry.rule_id) {
-                    let merged = merge_rule_entries(&group);
+                    let merged = merge_rule_entries(&group, &self.final_findings_under_rule);
                     out.insert(merged.rule_id.clone(), merged);
                     group.clear();
                 }
                 group.push(entry);
             }
             if !group.is_empty() {
-                let merged = merge_rule_entries(&group);
+                let merged = merge_rule_entries(&group, &self.final_findings_under_rule);
                 out.insert(merged.rule_id.clone(), merged);
             }
             out
@@ -2113,6 +2319,19 @@ impl ScanLedger {
         &self.finder_coverage
     }
 
+    /// Record the agent finder's rule index figures for one repository (replacing an earlier
+    /// record of the same repository).
+    pub fn record_finder_rule_index(&mut self, record: FinderRuleIndexRecord) {
+        self.finder_rule_index.retain(|r| r.repo != record.repo);
+        self.finder_rule_index.push(record);
+    }
+
+    /// The agent finder's rule index figures, one entry for each repository. Empty with the
+    /// rule index off.
+    pub fn finder_rule_index(&self) -> &[FinderRuleIndexRecord] {
+        &self.finder_rule_index
+    }
+
     /// Record that the run stopped on an outage. Overwrites: one scan, one record.
     pub fn record_outage(&mut self, record: crate::run_health::OutageRecord) {
         self.outage = Some(record);
@@ -2169,6 +2388,14 @@ impl ScanLedger {
     }
 
     /// What this run carried forward from an earlier inspection, when it was incremental.
+    /// #791: how many of the re-audited files were read because they import a changed file. A
+    /// run that carried nothing (a full scan) read every file and records nothing.
+    pub fn note_importers_read(&mut self, files: usize) {
+        if let Some(carry) = self.incremental.as_mut() {
+            carry.importers_read = files;
+        }
+    }
+
     pub fn incremental(&self) -> Option<&IncrementalCarry> {
         self.incremental.as_ref()
     }
@@ -2211,6 +2438,67 @@ impl ScanLedger {
     /// read cannot be shown to have read the right thing.
     pub fn input(&self) -> &ScanInputFacts {
         &self.input
+    }
+
+    /// Name a file a stage after the walk read from disk and refused for its TOML depth
+    /// (`camerata_ai_detect::toml_guard`, #990): the runtime audit's version files and the
+    /// dependency scope's Cargo files, which can sit where the walk never names a file (a
+    /// lockfile, a vendored or build folder). Never silent, and never twice:
+    ///
+    /// - a file already named keeps its row, except one named as a file whose declared versions
+    ///   are checked, which is then not true: its row moves to [`SkipReason::TooDeeplyNested`];
+    /// - a new file is counted, and named while the reason is under
+    ///   [`SKIPPED_FILES_LISTED_PER_REASON`] (after the rows of every repo, before the
+    ///   unrecognized-type, compiled-build and binary rows, as `SkippedFileList::finish` orders
+    ///   them), counted as one more not named after.
+    ///
+    /// A file past the list's bound under another reason is not visible here, so it could be
+    /// counted twice; the bound is a thousand files per reason.
+    pub fn record_too_deep_read(&mut self, repo: &str, path: &str, bytes: Option<u64>) {
+        let input = &mut self.input;
+        if let Some(row) = input
+            .skipped_files
+            .iter_mut()
+            .find(|s| s.repo == repo && s.path == path)
+        {
+            if row.reason == SkipReason::NotInspectedVersionsOnly {
+                input.skipped_totals.remove(row.reason);
+                input.skipped_totals.add(SkipReason::TooDeeplyNested);
+                row.reason = SkipReason::TooDeeplyNested;
+            }
+            return;
+        }
+        input.skipped_totals.add(SkipReason::TooDeeplyNested);
+        let named = input
+            .skipped_files
+            .iter()
+            .filter(|s| s.reason == SkipReason::TooDeeplyNested)
+            .count();
+        if named >= SKIPPED_FILES_LISTED_PER_REASON {
+            input.skipped_beyond_cap_total += 1;
+            return;
+        }
+        let at = input
+            .skipped_files
+            .iter()
+            .position(|s| {
+                matches!(
+                    s.reason,
+                    SkipReason::BinaryFile
+                        | SkipReason::CompiledBuild
+                        | SkipReason::UnrecognizedType
+                )
+            })
+            .unwrap_or(input.skipped_files.len());
+        input.skipped_files.insert(
+            at,
+            SkippedFile {
+                repo: repo.to_string(),
+                path: path.to_string(),
+                reason: SkipReason::TooDeeplyNested,
+                bytes,
+            },
+        );
     }
 
     /// Record the sealed row set's path hygiene. Called from
@@ -2521,18 +2809,18 @@ impl ScanLedger {
                 if e.ran {
                     e.skip_reason = None;
                 } else if e.skip_reason.is_none() {
-                    e.skip_reason = skip_reason.clone();
+                    e.skip_reason.clone_from(&skip_reason);
                 }
                 e.files_evaluated += files_evaluated;
                 e.findings_emitted += findings_emitted;
                 if coverage_note.is_some() {
-                    e.coverage_note = coverage_note.clone();
+                    e.coverage_note.clone_from(&coverage_note);
                 }
                 e.not_applicable = e.not_applicable || not_applicable;
                 e.judged_not_a_problem = e.judged_not_a_problem || judged_not_a_problem;
             })
             .or_insert(RuleLedgerEntry {
-                rule_id: rule_id.clone(),
+                rule_id,
                 repo: repo.to_string(),
                 tier,
                 ran,
@@ -2547,6 +2835,7 @@ impl ScanLedger {
                 not_run_reason: None,
                 scope_coverage: None,
                 repo_level: false,
+                pass_not_run: None,
             });
         self.invalidate_merged();
         self.rules.get(&key).expect("just inserted")
@@ -2713,6 +3002,7 @@ impl ScanLedger {
                     not_run_reason: None,
                     scope_coverage: None,
                     repo_level: false,
+                    pass_not_run: None,
                 },
             );
         }
@@ -2779,6 +3069,57 @@ impl ScanLedger {
     /// appears three times. Readers that want one entry per rule use [`Self::rules_merged`].
     pub fn rules(&self) -> impl Iterator<Item = &RuleLedgerEntry> {
         self.rules.values()
+    }
+
+    /// #937: write every Not reviewed row that says its findings came from another check again
+    /// from the final rows. `findings_under` gives, for a rule id and a repo (empty for a row of
+    /// no single repo, which covers every repo), how many findings sit under the rule in the rows
+    /// an export reads. Each such entry's `skip_reason` is written again by
+    /// [`camerata_api_types::not_checked::not_reviewed_row_for_final_rows`] with that count, and
+    /// the count is kept for the merged rows. Every other entry is left as it is. Returns how many
+    /// entries carry the text.
+    pub(crate) fn restate_not_reviewed_rows(
+        &mut self,
+        findings_under: impl Fn(&str, &str) -> usize,
+    ) -> usize {
+        use camerata_api_types::not_checked as nc;
+        self.invalidate_merged();
+        self.final_findings_under_rule.clear();
+        for (key, entry) in &mut self.rules {
+            let written = entry
+                .skip_reason
+                .as_deref()
+                .and_then(nc::pass_of_not_reviewed_row)
+                .map(str::to_string);
+            let findings = match (&written, &entry.pass_not_run) {
+                (Some(_), _) => findings_under(&entry.rule_id, &entry.repo),
+                // #999, the mirror case: a rule that did not run with no finding at the preview
+                // pass keeps its not run reason until a finding is filed under it (a rule fit
+                // row), then reads the #911 text as a rule with findings at the preview pass does.
+                (None, Some(_)) if !entry.ran => {
+                    let findings = findings_under(&entry.rule_id, &entry.repo);
+                    if findings == 0 {
+                        continue;
+                    }
+                    findings
+                }
+                _ => continue,
+            };
+            let why = entry.pass_not_run.as_ref().map(|p| p.why);
+            let pass = match written {
+                Some(pass) => pass,
+                None => entry
+                    .pass_not_run
+                    .as_ref()
+                    .map(|p| p.pass.clone())
+                    .unwrap_or_default(),
+            };
+            entry.skip_reason = Some(nc::not_reviewed_row_for_final_rows_because(
+                &pass, findings, why,
+            ));
+            self.final_findings_under_rule.insert(key.clone(), findings);
+        }
+        self.final_findings_under_rule.len()
     }
 
     /// One entry per rule id, merged over its repos, ordered by rule id: the project-wide shape
@@ -2889,7 +3230,7 @@ impl ScanLedger {
         self.rules.insert(
             key.clone(),
             RuleLedgerEntry {
-                rule_id: rule_id.clone(),
+                rule_id,
                 repo: repo.to_string(),
                 tier,
                 ran,
@@ -2904,10 +3245,39 @@ impl ScanLedger {
                 not_run_reason: None,
                 scope_coverage: None,
                 repo_level: false,
+                pass_not_run: None,
             },
         );
         self.invalidate_merged();
         self.rules.get(&key).expect("just inserted")
+    }
+
+    /// Save the pass of a rule that did not run on `repo` and why (#999, [`PassNotRun`]). Called
+    /// by the preview pass's reconciliation after it corrects the row; a rule with no row for the
+    /// repo is left alone.
+    pub(crate) fn note_pass_not_run(&mut self, repo: &str, rule_id: &str, not_run: PassNotRun) {
+        if let Some(entry) = self.rules.get_mut(&(rule_id.to_string(), repo.to_string())) {
+            entry.pass_not_run = Some(not_run);
+            self.invalidate_merged();
+        }
+    }
+
+    /// The saved pass and reason (#999) of `rule_id` on `repo`, or, when `repo` names no single
+    /// entry (a disclosure that names several repos), the one every repo the rule did not run on
+    /// saved alike, `None` when they differ.
+    pub(crate) fn pass_not_run(&self, rule_id: &str, repo: &str) -> Option<&PassNotRun> {
+        self.rules
+            .get(&(rule_id.to_string(), repo.to_string()))
+            .and_then(|e| e.pass_not_run.as_ref())
+            .or_else(|| {
+                // Joined over several repositories: only a reason true of every repository the
+                // rule did not run on (PR 1029 round 1).
+                shared_pass_not_run(
+                    self.rules
+                        .values()
+                        .filter(|e| e.rule_id == rule_id && !e.ran),
+                )
+            })
     }
 
     /// The rule as one entry merged over its repos (see [`Self::rules_merged`]), or `None` when
@@ -3390,6 +3760,92 @@ fn repo_label(repo: &str) -> &str {
     }
 }
 
+/// #911 across repositories (PR 933 round 2): when a rule ran on no repository and any of its
+/// rows says its findings came from another check, the merged row says so for the findings of
+/// every not reviewed repository added up, written again by the shared builder. The first row's
+/// own text would miss it (that repository had none) or give the wrong count.
+///
+/// #937: the count is the final rows' ([`other_check_findings`]), so the form is chosen from the
+/// rows an export reads, and zero reads the row that claims no finding.
+fn merged_findings_from_other_checks(
+    entries: &[&RuleLedgerEntry],
+    final_counts: &BTreeMap<(String, String), usize>,
+) -> Option<String> {
+    use camerata_api_types::not_checked as nc;
+    let not_reviewed: Vec<&RuleLedgerEntry> = entries
+        .iter()
+        .copied()
+        .filter(|e| !e.ran && matches!(e.cell_state(), CellState::NotReviewed { .. }))
+        .collect();
+    let pass = not_reviewed.iter().find_map(|e| {
+        e.skip_reason
+            .as_deref()
+            .and_then(nc::pass_of_not_reviewed_row)
+    })?;
+    Some(nc::not_reviewed_row_for_final_rows_because(
+        pass,
+        other_check_findings(&not_reviewed, pass, final_counts),
+        shared_why(&not_reviewed, pass),
+    ))
+}
+
+/// How many findings from another check sit under the rule across `entries` (#937): the entries
+/// whose Not reviewed row names `pass`, each counted from the final rows when the export has
+/// counted them, else from its `findings_emitted`. A row of no single repo covers the findings of
+/// every repo, so when one is among them it is the count, never added to the repos' own rows
+/// beside it (PR 933 round 2: a ledger with both would count twice).
+fn other_check_findings(
+    entries: &[&RuleLedgerEntry],
+    pass: &str,
+    final_counts: &BTreeMap<(String, String), usize>,
+) -> usize {
+    use camerata_api_types::not_checked as nc;
+    let named: Vec<&RuleLedgerEntry> = entries
+        .iter()
+        .copied()
+        .filter(|e| {
+            e.skip_reason
+                .as_deref()
+                .and_then(nc::pass_of_not_reviewed_row)
+                == Some(pass)
+        })
+        .collect();
+    let count = |e: &RuleLedgerEntry| {
+        final_counts
+            .get(&(e.rule_id.clone(), e.repo.clone()))
+            .copied()
+            .unwrap_or(e.findings_emitted)
+    };
+    match named.iter().find(|e| e.repo.is_empty()) {
+        Some(project) => count(project),
+        None => named.iter().map(|e| count(e)).sum(),
+    }
+}
+
+/// Why `gap`, one of the repos a partly checked rule did not run for (`gaps`), missed it, as the
+/// merged row writes it: its own skip reason, `None` when it has none. A Not reviewed row about
+/// findings from another check is written again with the findings of every gap that names the
+/// same pass (#937), so the repos it is listed with are counted together.
+fn gap_reason(
+    gap: &RuleLedgerEntry,
+    gaps: &[&&RuleLedgerEntry],
+    final_counts: &BTreeMap<(String, String), usize>,
+) -> Option<String> {
+    use camerata_api_types::not_checked as nc;
+    let reason = gap.skip_reason.as_deref()?;
+    Some(match nc::pass_of_not_reviewed_row(reason) {
+        Some(pass) => {
+            let gaps: Vec<&RuleLedgerEntry> = gaps.iter().map(|e| **e).collect();
+            nc::not_reviewed_row_for_final_rows_because(
+                pass,
+                other_check_findings(&gaps, pass, final_counts),
+                shared_why(&gaps, pass),
+            )
+        }
+        None => reason.to_string(),
+    })
+}
+
 /// Merge one rule's per-repo entries into the entry the project-wide readers see.
 ///
 /// This is where "ran on one repo" stops reading as "ran". The merged entry is `ran` when any
@@ -3400,7 +3856,10 @@ fn repo_label(repo: &str) -> &str {
 /// repos it missed. A repo the rule ran in and that found nothing, beside a repo with
 /// nothing the rule covers, is still clean. Counters sum; a coverage note, a not-applicable
 /// finding or a partial reason from any repo is kept.
-fn merge_rule_entries(entries: &[&RuleLedgerEntry]) -> RuleLedgerEntry {
+fn merge_rule_entries(
+    entries: &[&RuleLedgerEntry],
+    final_counts: &BTreeMap<(String, String), usize>,
+) -> RuleLedgerEntry {
     let first = entries[0];
     let any_ran = entries.iter().any(|e| e.ran);
     let named_repos: BTreeSet<&str> = entries
@@ -3426,11 +3885,13 @@ fn merge_rule_entries(entries: &[&RuleLedgerEntry]) -> RuleLedgerEntry {
     let skip_reason = if any_ran {
         None
     } else {
-        entries
-            .iter()
-            .find(|e| matches!(e.cell_state(), CellState::NotReviewed { .. }) && !e.ran)
-            .or_else(|| entries.iter().find(|e| e.skip_reason.is_some()))
-            .and_then(|e| e.skip_reason.clone())
+        merged_findings_from_other_checks(entries, final_counts).or_else(|| {
+            entries
+                .iter()
+                .find(|e| matches!(e.cell_state(), CellState::NotReviewed { .. }) && !e.ran)
+                .or_else(|| entries.iter().find(|e| e.skip_reason.is_some()))
+                .and_then(|e| e.skip_reason.clone())
+        })
     };
 
     let mut parts: Vec<String> = Vec::new();
@@ -3452,12 +3913,12 @@ fn merge_rule_entries(entries: &[&RuleLedgerEntry]) -> RuleLedgerEntry {
             .filter(|e| e.ran)
             .map(|e| repo_label(&e.repo))
             .collect();
-        // Repos that missed the rule for the same reason are listed together.
+        // Repos that missed the rule for the same reason are listed together. Repos whose
+        // findings came from another check share one text with the findings of all of them
+        // (#937: two repos with one finding each read the plural, never "The finding").
         let mut by_reason: Vec<(String, Vec<&str>)> = Vec::new();
         for e in &gaps {
-            let reason = e
-                .skip_reason
-                .clone()
+            let reason = gap_reason(e, &gaps, final_counts)
                 .unwrap_or_else(|| "did not run this scan".to_string());
             match by_reason.iter_mut().find(|(r, _)| *r == reason) {
                 Some((_, repos)) => repos.push(repo_label(&e.repo)),
@@ -3513,15 +3974,26 @@ fn merge_rule_entries(entries: &[&RuleLedgerEntry]) -> RuleLedgerEntry {
             .filter(|e| !e.repo.is_empty())
             .map(|e| e.repo.clone())
             .collect(),
-        not_run_reason: gaps.first().and_then(|e| e.skip_reason.clone()),
+        not_run_reason: gaps
+            .first()
+            .and_then(|e| gap_reason(e, &gaps, final_counts)),
         scope_coverage,
         // A merged entry is read by rule id, never for a cell.
         repo_level: entries.iter().all(|e| e.repo_level),
+        // The reason every repo the rule did not run on saved alike, none when they differ (PR
+        // 1029 round 1): the merged entry speaks for all of them.
+        pass_not_run: shared_pass_not_run(entries.iter().copied().filter(|e| !e.ran)).cloned(),
     }
 }
 
 #[cfg(test)]
 mod scope_tests;
+
+#[cfg(test)]
+mod too_deep_read_tests;
+
+#[cfg(test)]
+mod finder_rule_index_tests;
 
 #[cfg(test)]
 mod tests {
@@ -5077,6 +5549,7 @@ mod tests {
             not_text: Vec::new(),
             excluded_by_agreement: Vec::new(),
             long_line: Vec::new(),
+            too_deeply_nested: Vec::new(),
             generated: Vec::new(),
             generated_unsearched: Vec::new(),
             not_inspected_type: Vec::new(),
@@ -5126,6 +5599,7 @@ mod tests {
                 not_text: Vec::new(),
                 excluded_by_agreement: vec!["seeds/data.js".to_string()],
                 long_line: Vec::new(),
+                too_deeply_nested: Vec::new(),
                 generated: Vec::new(),
                 generated_unsearched: Vec::new(),
                 not_inspected_type: Vec::new(),

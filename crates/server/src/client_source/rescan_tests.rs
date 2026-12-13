@@ -784,42 +784,6 @@ async fn the_job_path_drops_a_linter_result_in_an_excluded_file() {
     assert_eq!(preview_paths(&entry.report.findings), ["src/a.py"]);
 }
 
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn the_synchronous_path_drops_a_linter_result_in_an_excluded_file() {
-    use axum::body::Body;
-    use axum::http::{header, Request};
-    use http_body_util::BodyExt;
-    use tower::ServiceExt;
-    let mut rig = rig();
-    let _ruff = install_stub_ruff(&mut rig);
-    rig.fx
-        .state
-        .projects
-        .set_scan_exclusions(&rig.fx.project_id, &["app/seeds/**".to_string()])
-        .unwrap();
-    let req = serde_json::to_value(scan_request(&rig.fx).await).unwrap();
-    let resp = crate::router(rig.fx.state.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/onboard/audit")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(req.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let report: crate::onboard::ScanReport = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(
-        preview_paths(&report.findings),
-        ["src/a.py"],
-        "{:?}",
-        report.message
-    );
-}
-
 /// #587, the PO's ruling: the changed-file list comes from gitoxide, and when it cannot be made
 /// (here: a damaged index, so the uncommitted changes cannot be listed) the delta becomes a full
 /// rescan of that repository and says so in the run's record. Never a partial rescan.
@@ -896,5 +860,68 @@ async fn a_diff_that_cannot_be_made_rescans_the_repository_in_full_and_says_so()
             .contains("rescanned in full"),
         "the run's record says so: {:?}",
         latest.report.message
+    );
+}
+
+/// #816: a rescan on a rule library that did not load in full refuses before it claims the
+/// repository or reads a file, so a refused start changes nothing: no job, no claim left behind,
+/// and the project's inspection is the one it had. Without the check first, a changed file
+/// started a job that failed at its own start.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn rescan_changes_refuses_a_short_rule_library_and_changes_nothing() {
+    let fx = fixture();
+    fx.inspect_at(&fx.head);
+    write_file(&fx.checkout, "src/main.rs", "fn main() {}\n");
+    commit_all(&fx.checkout, "edit main");
+    let library = TempDir::new().unwrap();
+    let broken = library.path().join("principles");
+    std::fs::create_dir_all(broken.join("made-up")).unwrap();
+    std::fs::write(
+        broken.join("made-up/made-up-raised-1.toml"),
+        "id = \"MADE-UP-RAISED-1\"\ntitle = \"T\nenforcement = \"prose\"\n",
+    )
+    .unwrap();
+    let _env = EnvGuard::set("CAMERATA_CORPUS_PATH", &broken);
+    let before = fx.state.inspections.latest(&fx.project_id).unwrap().id;
+
+    let refused = rescan_changes(&fx.state, &fx.project_id, REPO)
+        .await
+        .unwrap_err();
+
+    assert_eq!(refused.code, "rule_library_not_loaded");
+    assert!(
+        refused
+            .message
+            .starts_with("Not started: the rule library could not be fully loaded. "),
+        "{}",
+        refused.message
+    );
+    assert!(refused.message.contains("made-up-raised-1.toml"));
+    // The refusal names the file for the app's Show, in the body the route sends.
+    let file = broken
+        .join("made-up/made-up-raised-1.toml")
+        .display()
+        .to_string();
+    assert_eq!(
+        refused.rule_file.as_ref().map(|f| f.path.clone()),
+        Some(file.clone())
+    );
+    assert_eq!(refused.body()["rule_file"]["path"], file);
+    assert!(
+        !fx.state.jobs.has_running_for_project(&fx.project_id),
+        "no job was started"
+    );
+    assert!(
+        fx.state
+            .source_ops
+            .try_begin(&fx.project_id, REPO)
+            .is_some(),
+        "no claim on the repository was left"
+    );
+    assert_eq!(
+        fx.state.inspections.latest(&fx.project_id).unwrap().id,
+        before,
+        "the project's inspection is unchanged"
     );
 }

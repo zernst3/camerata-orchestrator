@@ -196,12 +196,17 @@ async fn an_old_client_engagement_saved_on_the_cli_is_still_refused_before_any_f
         repos: vec!["acme/billing".to_string()],
         ..serde_json::from_value(serde_json::json!({ "repos": [] })).unwrap()
     };
-    let Json(report) = onboard_audit(State(state.clone()), Json(req)).await;
-    assert!(report.blocked, "{:?}", report.message);
+    // The app's scan job refuses before anything is spawned: the job fails at once, no report.
+    let job_id = start_audit_job(&state, req, AuditJobOptions::default()).await;
+    let job = state.jobs.get(&job_id).expect("the job exists");
+    assert_eq!(job.status, "failed", "{:?}", job.message);
     assert!(
-        report.message.as_deref().unwrap().contains("`cli` backend"),
+        job.message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("`cli` backend"),
         "{:?}",
-        report.message
+        job.message
     );
-    assert_eq!(report.files_scanned, 0);
+    assert!(job.report.is_none(), "nothing was scanned");
 }

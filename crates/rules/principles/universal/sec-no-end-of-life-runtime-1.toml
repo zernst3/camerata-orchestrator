@@ -1,5 +1,5 @@
 id = "SEC-NO-END-OF-LIFE-RUNTIME-1"
-version = 2
+version = 3
 title = "Runtimes and frameworks the code declares are on a release line that still receives security fixes"
 domain = "universal"
 layer = "universal"
@@ -41,7 +41,7 @@ id = "supported-release-lines-only"
 label = "Declared runtimes and frameworks are on release lines that still receive security fixes"
 directive = "Every runtime and major framework the repository declares (a Docker base image, a version file, a manifest field or a lockfile entry) is on a release line its maintainers still support with security fixes. A release line is replaced before its end-of-life date, and a declaration that cannot name one release line (a range or a moving tag) is replaced by one that can."
 remediation = """
-Move `<path>` from <runtime> to a release line that still receives security fixes, and update every other place the version is declared (the Dockerfile, the version file, the manifest and the CI configuration). Run the test suite on the new line and fix what the upgrade breaks before deploying it. Verify by rescanning: the declaration no longer appears under this rule.
+Move `<path>` from <runtime> to a release line that still receives security fixes, and update every other place the version is declared (the Dockerfile, the version file, the manifest and the CI configuration). Run the test suite on the new line and fix what the upgrade breaks before deploying it. Verify by running the inspection again: the declaration no longer appears under this rule.
 """
 effort = "medium"
 why = "A supported release line keeps receiving fixes for newly found vulnerabilities, so staying on one turns each disclosure into a routine patch instead of a migration project."

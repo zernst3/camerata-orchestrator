@@ -36,6 +36,7 @@ pub mod git_requirement;
 pub mod guard;
 pub mod handlers;
 pub mod ops;
+pub mod outside_runs;
 pub mod purge;
 pub mod read;
 pub mod records;
@@ -43,6 +44,7 @@ pub mod refetch;
 pub mod remote;
 pub mod rescan;
 pub mod resolution;
+pub mod run_sessions;
 pub mod status;
 pub mod storage;
 
@@ -51,6 +53,8 @@ mod current_folder_tests;
 #[cfg(test)]
 mod delete_tests;
 #[cfg(test)]
+mod dev_console_sessions_tests;
+#[cfg(test)]
 mod e2e_tests;
 #[cfg(test)]
 mod exclusion_tests;
@@ -58,6 +62,12 @@ mod exclusion_tests;
 mod finding_context_batch_tests;
 #[cfg(test)]
 mod guard_tests;
+#[cfg(test)]
+mod list_lock_race_tests;
+#[cfg(test)]
+mod list_reread_tests;
+#[cfg(test)]
+mod outside_runs_tests;
 #[cfg(test)]
 mod read_tests;
 #[cfg(test)]
@@ -69,11 +79,23 @@ mod refetch_tests;
 #[cfg(test)]
 mod rescan_diff_tests;
 #[cfg(test)]
+mod rescan_importers_tests;
+#[cfg(test)]
 mod rescan_tests;
 #[cfg(test)]
 mod resurrection_tests;
 #[cfg(test)]
+mod run_lock_delete_tests;
+#[cfg(test)]
+mod session_id_fallback_tests;
+#[cfg(test)]
+mod session_list_round2_tests;
+#[cfg(test)]
+mod session_list_tests;
+#[cfg(test)]
 mod source_file_tests;
+#[cfg(test)]
+mod stage2_sessions_tests;
 #[cfg(test)]
 mod status_tests;
 #[cfg(test)]
@@ -92,6 +114,9 @@ pub struct Refusal {
     pub status: StatusCode,
     pub code: &'static str,
     pub message: String,
+    /// The rule file a refusal on a rule library that did not load in full stopped on (#816), for
+    /// the app's **Show**. `None` for every other refusal and when only the folder is the problem.
+    pub rule_file: Option<crate::RuleFileProblem>,
 }
 
 impl Refusal {
@@ -101,6 +126,7 @@ impl Refusal {
             status: StatusCode::CONFLICT,
             code,
             message: message.into(),
+            rule_file: None,
         }
     }
 
@@ -110,6 +136,7 @@ impl Refusal {
             status: StatusCode::NOT_FOUND,
             code,
             message: message.into(),
+            rule_file: None,
         }
     }
 
@@ -119,12 +146,25 @@ impl Refusal {
             status: StatusCode::BAD_REQUEST,
             code,
             message: message.into(),
+            rule_file: None,
         }
+    }
+
+    /// The refusal names `file` as the one to show (#816).
+    #[must_use]
+    pub fn with_rule_file(mut self, file: Option<crate::RuleFileProblem>) -> Self {
+        self.rule_file = file;
+        self
     }
 
     /// The JSON body every error response carries.
     pub fn body(&self) -> serde_json::Value {
-        serde_json::json!({ "ok": false, "code": self.code, "message": self.message })
+        let mut body =
+            serde_json::json!({ "ok": false, "code": self.code, "message": self.message });
+        if let Some(file) = &self.rule_file {
+            body["rule_file"] = serde_json::json!(file);
+        }
+        body
     }
 }
 

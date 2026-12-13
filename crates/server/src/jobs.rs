@@ -36,7 +36,15 @@ pub struct JobMeta {
     /// [`JobStore::set_preview_corpus`]) so the live preview can apply the same severity
     /// bounds the final report will. Released when the job ends.
     pub preview_corpus: Option<Arc<RuleSet>>,
+    /// While set, the job's body is still running: [`JobStore::finish`] and [`JobStore::fail`]
+    /// keep the end in `held_end` instead of applying it (#942, see [`JobStore::hold_end`]).
+    end_held: bool,
+    /// The end the body asked for while `end_held` was set, applied by
+    /// [`JobStore::release_end`].
+    held_end: Option<end_hold::HeldEnd>,
 }
+
+mod end_hold;
 
 /// The lifecycle status of one deterministic scan tool, mirroring how the AI passes stream
 /// `running` → `done` into the transcript. Stable wire strings so the UI can style each state.
@@ -47,6 +55,10 @@ pub mod det_status {
     pub const RUNNING: &str = "running";
     /// The tool finished (findings counted).
     pub const DONE: &str = "done";
+    /// The tool ended without checking anything (#198): it did not run, failed or found nothing
+    /// it could check. Its findings count is not a result, so the panel never reads it as zero
+    /// findings; [`super::DetToolProgress::reason`] says why, in the run record's own words.
+    pub const NOT_CHECKED: &str = "not_checked";
 }
 
 /// One deterministic-scan tool's live progress: which tool, its lifecycle status, and how
@@ -57,10 +69,13 @@ pub mod det_status {
 pub struct DetToolProgress {
     /// The tool name (`floor`, `clippy`, `ruff`, `eslint`, `semgrep`, …).
     pub tool: String,
-    /// `starting` | `running` | `done` (see [`det_status`]).
+    /// `starting` | `running` | `done` | `not_checked` (see [`det_status`]).
     pub status: String,
     /// Findings this tool has produced so far.
     pub findings: usize,
+    /// Why a `not_checked` tool checked nothing: the coverage note the run records for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// The deterministic pass's overall progress: every tool's per-row state plus an aggregate
@@ -144,6 +159,12 @@ pub struct JobState {
     /// piece finishes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_checkpoint: Option<crate::cost_checkpoint::CostCheckpoint>,
+    /// The rule file a start refused on (#816): the job failed before it began because the rule
+    /// library did not load in full, and this is the first rule file the refusal names, for the
+    /// app's Show button. `None` for every other failure, and when the refusal names only the
+    /// library folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_file: Option<crate::RuleFileProblem>,
 }
 
 /// In-memory job store, shared into handlers + the background worker.
@@ -152,6 +173,9 @@ pub struct JobStore {
     inner: Arc<Mutex<HashMap<String, JobState>>>,
     counter: Arc<AtomicU64>,
     job_meta: Arc<Mutex<HashMap<String, JobMeta>>>,
+    /// The app's usage ledger (the usage meter in the nav), when these are the app's jobs: a
+    /// job's meter passes it the paid calls that skip the shared model client (#197).
+    usage_ledger: Option<Arc<crate::usage_ledger::UsageLedger>>,
 }
 
 /// The key a deterministic tool is tracked under in a job's progress. A one-repo scan keeps the
@@ -173,7 +197,20 @@ impl JobStore {
             inner: Arc::new(Mutex::new(HashMap::new())),
             counter: Arc::new(AtomicU64::new(0)),
             job_meta: Arc::new(Mutex::new(HashMap::new())),
+            usage_ledger: None,
         }
+    }
+
+    /// These jobs are the app's: each job's meter reports to `ledger` too (#197).
+    #[must_use]
+    pub fn with_usage_ledger(mut self, ledger: Arc<crate::usage_ledger::UsageLedger>) -> Self {
+        self.usage_ledger = Some(ledger);
+        self
+    }
+
+    /// The app's usage ledger, when these are the app's jobs.
+    pub(crate) fn usage_ledger(&self) -> Option<Arc<crate::usage_ledger::UsageLedger>> {
+        self.usage_ledger.clone()
     }
 
     /// Create a fresh `running` job and return its id.
@@ -198,6 +235,8 @@ impl JobStore {
             tracker: LivenessTracker::new(),
             cancel_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             preview_corpus: None,
+            end_held: false,
+            held_end: None,
         };
         if let Ok(mut m) = self.job_meta.lock() {
             m.insert(id.clone(), meta);
@@ -238,9 +277,20 @@ impl JobStore {
         self.with(id, |j| j.done += n);
     }
 
-    /// Keep the run's latest cost checkpoint on the job, for the UI that polls it.
-    pub fn set_cost_checkpoint(&self, id: &str, cp: crate::cost_checkpoint::CostCheckpoint) {
-        self.with(id, |j| j.cost_checkpoint = Some(cp));
+    /// Keep the run's latest cost checkpoint on the job, for the UI that polls it. Its spent
+    /// figure never goes below what the job already heard ([`Self::note_spent`]): a checkpoint
+    /// built before another piece's call and published after it would otherwise take the panel
+    /// back (#197).
+    pub fn set_cost_checkpoint(&self, id: &str, mut cp: crate::cost_checkpoint::CostCheckpoint) {
+        self.with(id, |j| {
+            if let Some(heard) = j.cost_checkpoint.as_ref().map(|c| c.spent_usd) {
+                if heard > cp.spent_usd {
+                    cp.spent_usd = heard;
+                    cp.projected_usd = cp.projected_usd.max(heard);
+                }
+            }
+            j.cost_checkpoint = Some(cp);
+        });
     }
 
     /// Record `n` passes that were refused and did not run. NOT counted in `done`.
@@ -305,6 +355,7 @@ impl JobStore {
                 tool: tool.to_string(),
                 status: det_status::STARTING.to_string(),
                 findings: 0,
+                reason: None,
             });
             j.deterministic.total += 1;
         });
@@ -329,10 +380,32 @@ impl JobStore {
         self.det_register_tool(id, tool);
         self.with(id, |j| {
             if let Some(t) = j.deterministic.tools.iter_mut().find(|t| t.tool == tool) {
-                let was_done = t.status == det_status::DONE;
+                let was_done = t.status == det_status::DONE || t.status == det_status::NOT_CHECKED;
                 t.status = det_status::DONE.to_string();
                 t.findings = findings;
+                t.reason = None;
                 if !was_done {
+                    j.deterministic.done += 1;
+                }
+            }
+        });
+        self.touch_activity(id);
+    }
+
+    /// Mark a deterministic tool as ended without checking anything (#198), with `reason` in the
+    /// run record's own words. It counts toward the deterministic `done` aggregate once, like a
+    /// finished tool (it will not run again in this job), but it never reads as zero findings.
+    /// Registers the tool first if unseen.
+    pub fn det_tool_not_checked(&self, id: &str, tool: &str, reason: impl Into<String>) {
+        self.det_register_tool(id, tool);
+        let reason = reason.into();
+        self.with(id, |j| {
+            if let Some(t) = j.deterministic.tools.iter_mut().find(|t| t.tool == tool) {
+                let was_ended = t.status == det_status::DONE || t.status == det_status::NOT_CHECKED;
+                t.status = det_status::NOT_CHECKED.to_string();
+                t.findings = 0;
+                t.reason = Some(reason);
+                if !was_ended {
                     j.deterministic.done += 1;
                 }
             }
@@ -459,6 +532,22 @@ impl JobStore {
         self.with(id, |j| j.stage_progress = None);
     }
 
+    /// The run behind the job has spent `spent_usd` in all (the figure its spend limit is checked
+    /// against): the cost panel's "Spent" is brought up to it (#197). The panel otherwise hears
+    /// the spend only when a piece ends or a pause is recorded, so it fell behind every call made
+    /// after that. Only ever raised: a later stage's meter starts from the run's figure, and a
+    /// reading never goes back. Nothing without a cost checkpoint (a run with no spend limit).
+    pub fn note_spent(&self, id: &str, spent_usd: f64) {
+        self.with(id, |j| {
+            if let Some(cp) = j.cost_checkpoint.as_mut() {
+                if spent_usd > cp.spent_usd {
+                    cp.spent_usd = spent_usd;
+                    cp.projected_usd = cp.projected_usd.max(spent_usd);
+                }
+            }
+        });
+    }
+
     /// Request cancellation of a job by setting its cancel flag. The background worker is
     /// expected to check `is_cancel_requested` periodically and stop early.
     pub fn request_cancel(&self, id: &str) {
@@ -511,6 +600,12 @@ impl JobStore {
     /// No-op if the job was already `cancelled`: cancellation is terminal, so a late completion
     /// from a worker that hadn't yet observed the cancel flag must not resurrect it to `done`.
     pub fn finish(&self, id: &str, report: ScanReport) {
+        let Some(end_hold::HeldEnd::Finish(report)) =
+            self.keep_if_held(id, end_hold::HeldEnd::Finish(Box::new(report)))
+        else {
+            return;
+        };
+        let report = *report;
         let now_ms = now_epoch_ms();
         self.with(id, |j| {
             if j.status == "cancelled" {
@@ -525,6 +620,7 @@ impl JobStore {
             j.completed_at_ms = Some(now_ms);
         });
         self.release_preview_corpus(id);
+        self.ended(id);
     }
 
     /// Fail the job with a reason.
@@ -532,14 +628,32 @@ impl JobStore {
     /// No-op if the job was already `cancelled` (see [`Self::finish`]): a cancelled job stays
     /// cancelled even if the worker later reports an error on its way out.
     pub fn fail(&self, id: &str, message: impl Into<String>) {
+        let Some(end_hold::HeldEnd::Fail(message)) =
+            self.keep_if_held(id, end_hold::HeldEnd::Fail(message.into()))
+        else {
+            return;
+        };
         self.with(id, |j| {
             if j.status == "cancelled" {
                 return;
             }
             j.status = "failed".to_string();
-            j.message = Some(message.into());
+            j.message = Some(message);
         });
         self.release_preview_corpus(id);
+        self.ended(id);
+    }
+
+    /// Fail the job because its start was refused on a rule library that did not load in full
+    /// (#816): the refusal's sentence is the job's message, and the rule file it names (if any) is
+    /// kept for the app's Show button.
+    pub fn fail_on_rule_library(&self, id: &str, refusal: crate::RuleLibraryRefusal) {
+        self.fail(id, refusal.message);
+        self.with(id, |j| {
+            if j.status == "failed" {
+                j.rule_file = refusal.rule_file;
+            }
+        });
     }
 
     /// Snapshot a job's state (None for an unknown id).
@@ -560,18 +674,35 @@ impl JobStore {
     /// deep report yet.
     #[must_use]
     pub fn latest_deep_report(&self, project_id: &str) -> Option<crate::ai_audit::DeepReport> {
+        self.latest_deep_report_with_key_values(project_id)
+            .map(|(deep, _)| deep)
+    }
+
+    /// [`Self::latest_deep_report`] with the key values its run's secret search found (#924), so
+    /// the export can refuse a deep report that holds one.
+    pub fn latest_deep_report_with_key_values(
+        &self,
+        project_id: &str,
+    ) -> Option<(
+        crate::ai_audit::DeepReport,
+        crate::key_values::KeyValueRecord,
+    )> {
         let guard = self.inner.lock().ok()?;
         guard
             .values()
             .filter(|j| j.project_id.as_deref() == Some(project_id))
             .filter_map(|j| {
-                let deep = j.report.as_ref()?.deep.clone()?;
+                let report = j.report.as_ref()?;
+                let deep = report.deep.clone()?;
                 // Order by completion time; a completed deep job always has completed_at_ms,
                 // but default to 0 defensively so a stamped job never loses to an unstamped one.
-                Some((j.completed_at_ms.unwrap_or(0), deep))
+                Some((
+                    j.completed_at_ms.unwrap_or(0),
+                    (deep, report.ledger.key_values().clone()),
+                ))
             })
             .max_by_key(|(ts, _)| *ts)
-            .map(|(_, deep)| deep)
+            .map(|(_, found)| found)
     }
 
     /// Whether a scan job that could be touching `project_id`'s repos is still `running`. A job

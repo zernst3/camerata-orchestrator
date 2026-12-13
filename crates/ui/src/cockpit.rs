@@ -56,6 +56,7 @@ pub mod live_run;
 #[cfg(feature = "liveview-review")]
 #[path = "liveview.rs"]
 pub(crate) mod liveview;
+mod outside_runs;
 mod palette;
 mod pane_context;
 mod place_viewer;
@@ -69,6 +70,7 @@ pub mod rules;
 mod saved_inspections;
 pub mod scan;
 pub(crate) mod scan_exclusions;
+pub(crate) mod schedule;
 pub(crate) mod site_detail;
 mod stack;
 pub mod table;
@@ -95,6 +97,7 @@ mod project_editors;
 mod project_views;
 mod projects_home;
 mod runs;
+mod settings;
 mod settings_view;
 
 use app::*;
@@ -125,6 +128,9 @@ mod tests;
 
 #[cfg(test)]
 mod project_home_tests;
+
+#[cfg(test)]
+mod import_toast_tests;
 
 #[cfg(test)]
 mod continue_restore_tests;

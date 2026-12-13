@@ -671,7 +671,7 @@ impl MergedSeverity {
             if self.kept {
                 crate::severity_bounds::record_adjustment(
                     row,
-                    format!("severity kept at {}: {why}", self.severity),
+                    &format!("severity kept at {}: {why}", self.severity),
                 );
             } else {
                 crate::ai_audit::record_severity_adjustment(row, &self.from, &self.severity, &why);
@@ -835,7 +835,7 @@ pub(crate) fn staged_for_scan(
 /// no corpus loaded.
 ///
 /// `pub`: also called directly by `camerata inspect` (the headless CLI), so the SAME
-/// preview-linter pass the interactive `onboard_audit` handler runs also runs headlessly —
+/// preview-linter pass the app's scan job (`start_audit_job`) runs also runs headlessly:
 /// see `crates/cli/src/inspect_cmd.rs`.
 #[allow(clippy::too_many_arguments)] // one preview pass's inputs, in the order the pass uses them
 pub async fn merge_scan_preview(
@@ -844,8 +844,8 @@ pub async fn merge_scan_preview(
     preview_rules: &[crate::onboard::SelectedRule],
     corpus: Option<&camerata_rules::RuleSet>,
     // The async job to report per-tool deterministic progress into (`(store, id)`), or `None`
-    // on the synchronous path. When set, each preview tool registers + streams running → done
-    // with its findings count, mirroring the floor's progress.
+    // with no job (the command line). When set, each preview tool registers + streams
+    // running → done with its findings count, mirroring the floor's progress.
     job: Option<(&crate::jobs::JobStore, &str)>,
     // Whether a preview tool that executes the repository's code (`cargo clippy`) may run: the
     // engagement's client-tooling decision (see `crate::client_lock`).
@@ -874,6 +874,17 @@ pub async fn merge_scan_preview(
     // already does).
     if let Some(note) = report.scan_merges_refusal("preview checks") {
         report.note_once(note);
+        // #849: the CI-tier rule loop of `onboard::audit_repos` already recorded every
+        // external-tool rule as "ran, 0 findings" before this pass, and only the reconciliation
+        // below corrects those rows. After the outage stop no tool was attempted, so it runs with
+        // an empty attempted set: every such row then reads "did not run", in the saved report,
+        // the integrity gate and every export. Without it the stopped attempt claimed a tool run
+        // that never happened.
+        let nothing_attempted: std::collections::HashMap<
+            String,
+            std::collections::HashSet<&'static str>,
+        > = std::collections::HashMap::new();
+        reconcile_external_tool_ledger(report, &nothing_attempted, corpus);
         return Ok(());
     }
     let rows_in = report.findings.len();
@@ -883,7 +894,7 @@ pub async fn merge_scan_preview(
             // The tool rule ids the corpus's native rules are enforced by, so a preview row of
             // such a tool rule collapses into the native rule's row on the same line.
             let selectors = native_tool_selectors(set);
-            for (spec, dir) in sources {
+            for (index, (spec, dir)) in sources.iter().enumerate() {
                 // Only the rules bound to this repo (or project-level) preview against it.
                 let for_repo: Vec<crate::onboard::SelectedRule> = preview_rules
                     .iter()
@@ -947,11 +958,32 @@ pub async fn merge_scan_preview(
                 )
                 .await;
                 // A tool that could not be provisioned mid-run stops the run (#587, #582): the
-                // mirror is removed, nothing more is merged, and the caller ends the run.
+                // mirror is removed, nothing more is merged and the caller ends the run. The
+                // ledger is reconciled first (#910): a caller may still hand this report on, and
+                // the CI-tier loop's "ran, 0 findings" placeholders must not survive
+                // for a tool that never ran. This repo is not in `tools_attempted` (none of its
+                // results were merged, whatever it started), so its rules read "did not run", as
+                // do those of every repo after it.
                 let (previews, mut notes, attempted) = match ran {
                     Ok(outcome) => outcome,
                     Err(stop) => {
                         mirror.finish().await;
+                        // The stop is named on every row it left unchecked (PR 933 round 2): this
+                        // repo and every repo after it, never the repos that finished before.
+                        let stopped = PreviewStopped {
+                            stop: &stop,
+                            unfinished: sources[index..]
+                                .iter()
+                                .map(|(spec, _)| spec.clone())
+                                .collect(),
+                        };
+                        finish_preview_pass(
+                            report,
+                            rows_in,
+                            &tools_attempted,
+                            corpus,
+                            Some(&stopped),
+                        );
                         return Err(stop);
                     }
                 };
@@ -991,9 +1023,37 @@ pub async fn merge_scan_preview(
             }
         }
     }
+    finish_preview_pass(report, rows_in, &tools_attempted, corpus, None);
+    Ok(())
+}
+
+/// A preview pass a provisioning stop ended (#910): the stop and the repos it left unfinished
+/// (the one it stopped on and every one after it).
+pub(crate) struct PreviewStopped<'a> {
+    pub stop: &'a crate::scan_tools::ToolProvisioningStop,
+    pub unfinished: Vec<String>,
+}
+
+impl PreviewStopped<'_> {
+    /// Whether the stop is why a tool was not invoked for `repo`: a repo it left unfinished, or
+    /// an entry that names no repo (the pass did not finish, so no repo can speak for it).
+    fn explains(&self, repo: &str) -> bool {
+        repo.is_empty() || self.unfinished.iter().any(|r| r == repo)
+    }
+}
+
+/// The end of the preview pass, on every way out of it that has run the loop: the run that
+/// finished and the run a provisioning stop ended (#910), which passes the stop in `stopped`.
+fn finish_preview_pass(
+    report: &mut crate::onboard::ScanReport,
+    rows_in: usize,
+    tools_attempted: &std::collections::HashMap<String, std::collections::HashSet<&'static str>>,
+    corpus: Option<&camerata_rules::RuleSet>,
+    stopped: Option<&PreviewStopped<'_>>,
+) {
     // Pass-1 W1 seal fix: one ledger stage entry for every row this pass ADDED (net of its own
     // internal `dedup_scan_previews` collapsing), a no-op when nothing was added this run. See
-    // the `rows_in` snapshot at the top of this function and
+    // the `rows_in` snapshot at the top of `merge_scan_preview` and
     // `crate::scan_ledger::record_addition_stage`'s doc comment.
     let rows_out = report.findings.len();
     crate::scan_ledger::record_addition_stage(
@@ -1010,8 +1070,7 @@ pub async fn merge_scan_preview(
     // on the strength of "a semgrep rule maps to this corpus rule" — BEFORE this pass (the one
     // that actually runs the tool) executed at all. See `reconcile_external_tool_ledger`'s doc
     // comment for why this correction can't happen earlier.
-    reconcile_external_tool_ledger(report, &tools_attempted, corpus);
-    Ok(())
+    reconcile_tool_ledger_after(report, tools_attempted, corpus, stopped);
 }
 
 /// Join one repo's external-tool preview rows to the report: collapse those that overlap rows
@@ -1051,11 +1110,13 @@ pub(crate) fn join_repo_previews(
 ///
 /// Three outcomes, decided per rule id:
 ///
-/// 1. **The tool ran (or wasn't needed) for every repo this scan touched** — no hard-failure
-///    `CoverageNote` names it. The entry is corrected to `ran = true` with the REAL emitted
-///    count (from `report.findings`, post-dedup, via [`finding_grounds_to`]) — never the
-///    hardcoded `0` the pre-pass loop guessed. A genuinely clean pass (tool ran, zero findings)
-///    is still honestly `verified_clean()` here.
+/// 1. **The tool ran for the repo**: it was invoked (`tools_attempted`) and either found
+///    something or no hard-failure `CoverageNote` names it. The entry is corrected to
+///    `ran = true` with the REAL emitted count (from `report.findings`, post-dedup, via
+///    [`finding_grounds_to`]), never the hardcoded `0` the pre-pass loop guessed. A genuinely
+///    clean pass (tool ran, zero findings) is still honestly `verified_clean()` here. A finding
+///    under the rule's id is never on its own evidence the tool ran (#888): without an
+///    invocation the entry takes outcome 2 or 3, keeping its finding count.
 /// 2. **The tool is absent or failed for every repo this scan touched** (a `CoverageNote` whose
 ///    `tool` matches names a hard failure, not merely "unrouted"). The entry is corrected to
 ///    `ran = false` with a disclosed reason ("commodity taint pass did not run: <reason>"), and
@@ -1076,10 +1137,12 @@ pub(crate) fn join_repo_previews(
 ///    as outcome 2 — the pass-level outcome is what's authoritative here, not the absence of a
 ///    per-finding failure note.
 ///
-/// A tool that failed for SOME repos but produced real findings for others is treated as
-/// outcome 1 (a nonzero `emitted` count wins) — the honest statement in that case is "ran, N
-/// findings", not "did not run", and the per-repo failure is still visible in
-/// `report.coverage_notes` either way (this function never removes a `CoverageNote`).
+/// A tool that was invoked, failed for SOME repos and produced real findings for others is
+/// treated as outcome 1 (a nonzero `emitted` count wins): the honest statement in that case
+/// is "ran, N findings", not "did not run", and the per-repo failure is still visible in
+/// `report.coverage_notes` either way (this function never removes a `CoverageNote`). The
+/// count wins only for an invoked tool: an outage-stopped attempt (#849), where no tool
+/// started, reads "did not run" for every rule, whatever findings carry its id (#888).
 /// Which external tool backs `rule_id`'s detector, for [`reconcile_external_tool_ledger`]'s
 /// per-rule disclosure text. Reuses `scan_tools::tool_for_rule` verbatim (the SAME function
 /// `group_by_tool`/`run_scan_tools` use to decide which tool actually drives a rule at scan
@@ -1147,10 +1210,34 @@ pub(crate) fn repo_for_disclosure(report: &crate::onboard::ScanReport, repo: &st
     }
 }
 
+/// Add a "did not run" disclosure unless the very same one is already on the report. The
+/// reconciliation can run more than once over one report (an outage-stopped attempt reaches the
+/// preview pass's stop on every call, #849), and the same rule must not be disclosed twice.
+fn push_disclosure_once(
+    report: &mut crate::onboard::ScanReport,
+    disclosure: crate::ai_audit::FailedPass,
+) {
+    if !report.failed_passes.contains(&disclosure) {
+        report.failed_passes.push(disclosure);
+    }
+}
+
 pub(crate) fn reconcile_external_tool_ledger(
     report: &mut crate::onboard::ScanReport,
     tools_attempted: &impl ToolsAttempted,
     corpus: Option<&camerata_rules::RuleSet>,
+) {
+    reconcile_tool_ledger_after(report, tools_attempted, corpus, None);
+}
+
+/// [`reconcile_external_tool_ledger`], told when a provisioning stop ended the pass: a tool not
+/// invoked for a repo the stop left unfinished did not run because the inspection stopped, and
+/// the row says so in the stop's own words (PR 933 round 2).
+fn reconcile_tool_ledger_after(
+    report: &mut crate::onboard::ScanReport,
+    tools_attempted: &impl ToolsAttempted,
+    corpus: Option<&camerata_rules::RuleSet>,
+    stopped: Option<&PreviewStopped<'_>>,
 ) {
     // Decided per (rule, repo): a tool that failed or was never invoked on one repo says nothing
     // about the rule on another repo, and a finding on one repo is no evidence for another.
@@ -1168,17 +1255,38 @@ pub(crate) fn reconcile_external_tool_ledger(
             .filter(|f| (repo.is_empty() || f.repo == repo) && finding_grounds_to(f, &rule_id))
             .count();
 
-        if emitted > 0 {
+        // Which tool backs THIS rule id: "semgrep" unless the corpus says otherwise (see
+        // `external_tool_name_for_ledger_rule`'s doc comment for why that default is safe).
+        let tool_name = external_tool_name_for_ledger_rule(&rule_id, corpus);
+        let pass_label = pass_label_for_tool(tool_name);
+
+        // #888: a finding under the rule's id credits the rule as run only when its tool was
+        // invoked. A finding that reached the report another way (a deterministic row under the
+        // same id, or an attempt the outage stop ended before any tool started) is kept, and
+        // its count stays on the row, but the row falls through to "did not run" below.
+        if emitted > 0 && tools_attempted.invoked(&repo, tool_name) {
             report
                 .ledger
                 .correct_rule_after_external_pass(&repo, rule_id, true, None, emitted);
             continue;
         }
 
-        // Which tool backs THIS rule id — "semgrep" unless the corpus says otherwise (see
-        // `external_tool_name_for_ledger_rule`'s doc comment for why that default is safe).
-        let tool_name = external_tool_name_for_ledger_rule(&rule_id, corpus);
-        let pass_label = pass_label_for_tool(tool_name);
+        // #911 (the PO ruling on PR 899): from here on the rule did not run. With findings under
+        // its id from another check, it is in the findings and in the Not checked list, and its
+        // row says the findings do not mean the rule was checked, in the one shared text. The
+        // reason a tool did not run stays on the rules of it with no such finding and on the
+        // tool's own note.
+        let other_checks = (emitted > 0).then(|| {
+            camerata_api_types::not_checked::not_reviewed_with_findings_from_other_checks(
+                &pass_label,
+                emitted,
+            )
+        });
+        let row_reason = |reason: &str| {
+            other_checks
+                .clone()
+                .unwrap_or_else(|| format!("{pass_label} did not run: {reason}"))
+        };
 
         // A note for this tool that names this repo, or names no repo at all. "unrouted" is a
         // ROUTING gap (a selected rule with no tool to drive it), never a tool-execution failure.
@@ -1190,15 +1298,37 @@ pub(crate) fn reconcile_external_tool_ledger(
                 Some(note_repo) => repo.is_empty() || note_repo == repo,
                 None => true,
             })
-            .map(|n| (n.message.clone(), n.tool_failed));
+            .map(|n| {
+                (
+                    n.message.clone(),
+                    n.tool_failed,
+                    crate::scan_tools::is_client_tooling_skip(n),
+                )
+            });
 
-        if let Some((reason, invoked_and_failed)) = failure {
+        if let Some((reason, invoked_and_failed, withheld)) = failure {
             report.ledger.correct_rule_after_external_pass(
                 &repo,
                 rule_id.clone(),
                 false,
-                Some(format!("{pass_label} did not run: {reason}")),
-                0,
+                Some(row_reason(&reason)),
+                emitted,
+            );
+            // #999: the engine's own reason, never the note's words.
+            let why = if withheld {
+                camerata_api_types::not_checked::PassNotRunWhy::TurnedOffBySetting
+            } else if invoked_and_failed {
+                camerata_api_types::not_checked::PassNotRunWhy::ToolFailed
+            } else {
+                camerata_api_types::not_checked::PassNotRunWhy::ToolCouldNotRun
+            };
+            report.ledger.note_pass_not_run(
+                &repo,
+                &rule_id,
+                crate::scan_ledger::PassNotRun {
+                    pass: pass_label.clone(),
+                    why,
+                },
             );
             if invoked_and_failed {
                 // The tool was started and then crashed or wrote nothing usable: a failed part.
@@ -1221,11 +1351,26 @@ pub(crate) fn reconcile_external_tool_ledger(
                         scope_note: false,
                     });
                 }
+                // The failed part is one entry per pass; a rule with findings from another check
+                // also gets its own line, so every surface carries the row's text (#911).
+                if let Some(text) = &other_checks {
+                    let disclosure = crate::ai_audit::FailedPass {
+                        repo: repo_for_disclosure(report, &repo),
+                        pass: pass_label.clone(),
+                        reason: format!("{rule_id}: {text}"),
+                        files_not_reviewed: 0,
+                        class: crate::ai_audit::FailureClass::Content,
+                        files: Vec::new(),
+                        attempts: Vec::new(),
+                        scope_note: true,
+                    };
+                    push_disclosure_once(report, disclosure);
+                }
             } else {
-                report.failed_passes.push(crate::ai_audit::FailedPass {
+                let disclosure = crate::ai_audit::FailedPass {
                     repo: repo_for_disclosure(report, &repo),
                     pass: pass_label.clone(),
-                    reason: format!("{rule_id}: {pass_label} did not run: {reason}"),
+                    reason: format!("{rule_id}: {}", row_reason(&reason)),
                     files_not_reviewed: 0,
                     class: crate::ai_audit::FailureClass::Content,
                     files: Vec::new(),
@@ -1234,7 +1379,8 @@ pub(crate) fn reconcile_external_tool_ledger(
                     // stack, or no rule routed to it) is a disclosed limit of the scope, not a
                     // failed part.
                     scope_note: true,
-                });
+                };
+                push_disclosure_once(report, disclosure);
             }
             continue;
         }
@@ -1246,21 +1392,44 @@ pub(crate) fn reconcile_external_tool_ledger(
             } else {
                 repo.clone()
             };
-            let reason = format!(
-                "{tool_name} was never invoked for {scope} this scan (no selected rule routed to \
-                 it, no supported language was present, or the preview pass did not run at all)"
-            );
+            // #999: the inspection stopped first (a provisioning stop, or an outage that ended the
+            // attempt before the pass), or the tool was never started for the repo.
+            let why =
+                if stopped.is_some_and(|s| s.explains(&repo)) || report.ledger.outage().is_some() {
+                    camerata_api_types::not_checked::PassNotRunWhy::InspectionStopped
+                } else {
+                    camerata_api_types::not_checked::PassNotRunWhy::NotStarted
+                };
+            let reason = match stopped.filter(|s| s.explains(&repo)) {
+                // "the inspection stopped: <tool> could not be provisioned while inspecting
+                // <repo>: <why>". The row reads "<pass> did not run: <that>", so the integrity
+                // gate still reads a tool that did not run.
+                Some(s) => s.stop.to_string(),
+                None => format!(
+                    "{tool_name} was never invoked for {scope} this scan (no selected rule routed \
+                     to it, no supported language was present or the preview pass did not run at \
+                     all)"
+                ),
+            };
             report.ledger.correct_rule_after_external_pass(
                 &repo,
                 rule_id.clone(),
                 false,
-                Some(format!("{pass_label} did not run: {reason}")),
-                0,
+                Some(row_reason(&reason)),
+                emitted,
             );
-            report.failed_passes.push(crate::ai_audit::FailedPass {
+            report.ledger.note_pass_not_run(
+                &repo,
+                &rule_id,
+                crate::scan_ledger::PassNotRun {
+                    pass: pass_label.clone(),
+                    why,
+                },
+            );
+            let disclosure = crate::ai_audit::FailedPass {
                 repo: repo_for_disclosure(report, &repo),
                 pass: pass_label.clone(),
-                reason: format!("{rule_id}: {pass_label} did not run: {reason}"),
+                reason: format!("{rule_id}: {}", row_reason(&reason)),
                 files_not_reviewed: 0,
                 class: crate::ai_audit::FailureClass::Content,
                 files: Vec::new(),
@@ -1268,7 +1437,8 @@ pub(crate) fn reconcile_external_tool_ledger(
                 // A mechanical tool that was not run (by policy, not installed for this stack, or
                 // no rule routed to it) is a disclosed limit of the scope, not a failed part.
                 scope_note: true,
-            });
+            };
+            push_disclosure_once(report, disclosure);
             continue;
         }
 
@@ -1377,29 +1547,6 @@ pub(crate) fn scan_mode_for_run(
     choice.mode
 }
 
-/// The note a synchronous scan carries when it ran in real time although the resolved mode was
-/// Message Batch.
-pub const SYNCHRONOUS_SCAN_REALTIME_NOTICE: &str = "This scan ran in real time (parallel), not \
-     as a Message Batch: a batch can run for hours, and this request has no job to record its \
-     batch id on, so a dropped connection would leave a running, billed batch nobody can find. \
-     Start the scan as a background job to use batches.";
-
-/// The mode the SYNCHRONOUS desktop endpoint (`onboard_audit`, no job) actually runs. A Message
-/// Batch there would have no persisted batch id, so a resolved `Batch` runs in real time instead
-/// and says so once in the report notes; every other mode is unchanged. Batch runs only on the
-/// job path ([`start_audit_job`]), where the batch id is recorded on the job.
-pub(crate) fn synchronous_scan_mode(
-    mode: crate::ai_audit::ScanMode,
-    notes: &mut Vec<String>,
-) -> crate::ai_audit::ScanMode {
-    if mode != crate::ai_audit::ScanMode::Batch {
-        return mode;
-    }
-    eprintln!("[camerata-server] {SYNCHRONOUS_SCAN_REALTIME_NOTICE}");
-    notes.push(SYNCHRONOUS_SCAN_REALTIME_NOTICE.to_string());
-    crate::ai_audit::ScanMode::Parallel
-}
-
 /// Mode 3 — START an async audit JOB. Spawns the same audit in the background and returns a
 /// job id IMMEDIATELY, so the request never blocks for the (possibly many-minute) run. The
 /// UI polls `GET /api/onboard/audit/job/:id` for progress + incremental findings, then the
@@ -1468,6 +1615,9 @@ pub(crate) fn run_belongs_to_project(
         (RunOrigin::Cli, _) => sets
             .iter()
             .any(|set| set.id == project_id && set.holds_all_repos_of(record)),
+        // A repeatability pass is no inspection (#907): no project lists or resumes it. The
+        // project's "Delete source" still reaches its sessions through the checkouts it covers.
+        (RunOrigin::Repeatability, _) => false,
     }
 }
 
@@ -1545,9 +1695,47 @@ pub(crate) async fn list_saved_inspections(
     })
     .await
     .unwrap_or_default();
+    // A run imported into a project has its sessions on that project's inspection: the project's
+    // own "Delete source" reaches them, so the run offers no action of its own (#889), and there
+    // is nothing left to import (#906).
+    let listed: Vec<_> = listed
+        .into_iter()
+        .map(|mut row| {
+            if (row.can_delete_source || row.can_import)
+                && state.inspections.find_run(&row.id).is_some()
+            {
+                row.can_delete_source = false;
+                row.can_import = false;
+            }
+            row
+        })
+        .collect();
     Json(serde_json::json!({
         "project_id": project_id, "inspections": listed, "state_folder": state_folder
     }))
+}
+
+/// `POST /api/inspections/:id/delete-source`: "Delete source" for one saved run no project owns
+/// (#889). Removes the Claude Code sessions the run's list names, then the list; the run's
+/// findings, reports and exports stay. The words in `message` are the ones the app shows.
+pub(crate) async fn delete_run_source(
+    State(state): State<AppState>,
+    axum::extract::Path(run_id): axum::extract::Path<String>,
+) -> axum::response::Response {
+    match crate::client_source::run_sessions::delete_run_sessions(&state, &run_id).await {
+        Ok(done) => Json(serde_json::json!({
+            "ok": true,
+            "code": "deleted",
+            "message": done.message(),
+            "run_id": done.run_id,
+            "sessions": done.removed.sessions,
+            "files_removed": done.removed.files_removed,
+            "bytes_removed": done.removed.bytes_removed,
+            "already_gone": done.removed.already_gone,
+        }))
+        .into_response(),
+        Err(refusal) => refusal.into_response(),
+    }
 }
 
 /// How long the scan screen says how many saved runs the move brought over.
@@ -1764,7 +1952,9 @@ pub(crate) async fn run_resume_start(
 /// started). The same job the scan button starts, with the request the inspection was saved with,
 /// as a NEW run that records `restarted_from`. It reuses no stored reply: the new run has its own
 /// journal, and the project's incremental cache is not read (its replies may come from the other
-/// build). Refused, with no job, for a run of another project or one not started from the app.
+/// build). Refused, with no job, for a run of another project or one not started from the app. It
+/// makes the spend checks of a fresh start (#634): the job fails with Start's sentence when a
+/// client inspection's saved request has no spend limit or its limit is under the projection.
 pub(crate) async fn run_restart_start(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -1816,6 +2006,8 @@ pub(crate) async fn run_restart_start(
         req,
         AuditJobOptions {
             restarted_from: Some(id),
+            // A restart is a fresh start: the same spend checks as Start (#564, #634).
+            spend_checks: true,
             ..AuditJobOptions::default()
         },
     )
@@ -1866,16 +2058,18 @@ impl AuditReq {
         }
     }
 
-    /// [`Self::run_controls`] for the app's active project: its fix step model (unset unless the
-    /// operator picked one) is what the run's fix stage is told. The one place the project's
-    /// fix setting becomes run controls; both audit entry points come through it.
+    /// [`Self::run_controls_for_project`] for the app's active project. Test support only: the
+    /// synchronous route that read the active project here is gone (#829) and the job names its
+    /// own project.
+    #[cfg(test)]
     pub(crate) fn run_controls_for(&self, state: &AppState) -> crate::cost_cap::RunControls {
         self.run_controls_for_project(state.projects.active().as_ref())
     }
 
     /// [`Self::run_controls`] for `project` (the job's own project, which is not always the
-    /// active one): its fix model, its clone judge (its setting, else its fast band) and its
-    /// review settings (group review, duplicate check, finder and finder model).
+    /// active one): its fix model (unset unless the operator picked one), its clone judge (its
+    /// setting, else its fast band) and its review settings (group review, duplicate check,
+    /// finder and finder model). The one place the project's settings become run controls.
     pub(crate) fn run_controls_for_project(
         &self,
         project: Option<&crate::project::Project>,
@@ -1928,7 +2122,8 @@ pub(crate) struct AuditJobOptions {
     pub resume_run: Option<String>,
     /// Make the spend checks of a fresh start (#564): a client inspection needs a spend limit,
     /// and a limit under the projection refuses ([`start_spend_refusal`]). Checked right after
-    /// the client lock, before any repository is located. Set by [`onboard_audit_start`] only.
+    /// the client lock, before any repository is located. Set by [`onboard_audit_start`] and by
+    /// the restart ([`run_restart_start`], #634).
     pub spend_checks: bool,
     /// The saved run this job starts again from scratch ("Start again on this build"), recorded
     /// on the new run ([`crate::run_store::RunRecord::restarted_from`]). Never set with
@@ -1942,6 +2137,9 @@ pub(crate) struct DeltaRetest {
     pub base_inspection_id: String,
     pub from_sha: String,
     pub to_sha: String,
+    /// #791: files that did not change and were read because they import a changed file (0 when
+    /// **Also read files that import a changed file** was not ticked). Stated on the cover.
+    pub importers_read: usize,
 }
 
 #[cfg(test)]

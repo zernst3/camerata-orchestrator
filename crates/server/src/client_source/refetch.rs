@@ -69,6 +69,7 @@ pub fn refusal_for(error: RefetchError, repo: &str) -> Refusal {
             status: axum::http::StatusCode::BAD_GATEWAY,
             code: "network",
             message,
+            rule_file: None,
         },
     }
 }

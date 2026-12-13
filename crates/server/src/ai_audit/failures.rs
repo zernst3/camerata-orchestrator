@@ -291,11 +291,14 @@ pub(crate) fn bounded_rejections(reasons: Vec<String>) -> Vec<String> {
 
 /// The error a stage returns when both its tries failed: the second failure with the whole
 /// trail (the first try's records first, the second's marked).
-pub(crate) fn error_with_both_tries(first: &anyhow::Error, second: anyhow::Error) -> anyhow::Error {
+pub(crate) fn error_with_both_tries(
+    first: &anyhow::Error,
+    second: &anyhow::Error,
+) -> anyhow::Error {
     let mut trail = StageTrail::default();
     trail.note_error(first, false);
-    trail.note_error(&second, true);
-    let class = classify_pass_error(&second);
+    trail.note_error(second, true);
+    let class = classify_pass_error(second);
     let mut failure = camerata_llm::failure::LlmCallFailure::new(class, second.to_string());
     failure.attempts = trail.attempts;
     anyhow::Error::new(failure)

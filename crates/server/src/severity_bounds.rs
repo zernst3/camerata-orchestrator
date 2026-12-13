@@ -71,7 +71,7 @@ impl BoundedFinding for Finding {
     }
 
     fn note_severity_adjustment(&mut self, note: String) {
-        record_adjustment(self, note);
+        record_adjustment(self, &note);
     }
 
     fn rule_minimum_is_guidance(&self) -> bool {
@@ -109,7 +109,7 @@ const MAX_RECORDED_ADJUSTMENTS: usize = 8;
 /// [`MAX_RECORDED_ADJUSTMENTS`]). The ONE writer: the corpus bounds and the AI tier's ceilings
 /// both record through it. A note that a row is held for a decision is always kept: when the row
 /// already has the most notes, it replaces the oldest note that is not a held note.
-pub(crate) fn record_adjustment(f: &mut Finding, note: String) {
+pub(crate) fn record_adjustment(f: &mut Finding, note: &str) {
     let entry = f
         .captures
         .entry(SEVERITY_ADJUSTMENTS_CAPTURE.to_string())
@@ -127,7 +127,7 @@ pub(crate) fn record_adjustment(f: &mut Finding, note: String) {
         return;
     }
     if entry.lines().count() >= MAX_RECORDED_ADJUSTMENTS {
-        if !crate::follow_reviewers::is_hold_note(&note) {
+        if !crate::follow_reviewers::is_hold_note(note) {
             return;
         }
         let mut lines: Vec<&str> = entry.lines().collect();
@@ -143,7 +143,7 @@ pub(crate) fn record_adjustment(f: &mut Finding, note: String) {
     if !entry.is_empty() {
         entry.push('\n');
     }
-    entry.push_str(&note);
+    entry.push_str(note);
 }
 
 /// The adjustments recorded on `f` so far, oldest first.

@@ -35,6 +35,14 @@ const SEND_MARKERS: &[&str] = &[
     "/v1/messages",
     "/chat/completions",
     "v1beta/models",
+    // The one builder of Anthropic URLs and its base (#887): a caller names no host literal.
+    "anthropic_url(",
+    "ANTHROPIC_API_BASE",
+    // The same builders for OpenRouter and OpenAI (#914).
+    "openrouter_url(",
+    "OPENROUTER_API_BASE",
+    "openai_url(",
+    "OPENAI_API_BASE",
 ];
 
 /// Whether `code` (a file's source without its comment lines) holds a send marker, and which.
@@ -160,6 +168,17 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new"],
     ),
     (
+        "crates/llm/src/llm/refusal_ledger_tests.rs",
+        "tests that a refused call reaches the usage ledger, against a local mock Messages endpoint",
+        &["reqwest::", "Command::new", "api.anthropic.com"],
+    ),
+    (
+        "crates/server/src/ai_audit/usage_meter/app_signals_tests.rs",
+        "the meter's signals to the app's job; one test serves a local Messages endpoint that the \
+         request reaches through the shared client",
+        &["reqwest::", "Command::new", ".spawn(", "api.anthropic.com"],
+    ),
+    (
         "crates/llm/src/llm/model_input_tests.rs",
         "the chokepoint's own tests: they read the wire bodies and argv the builders make",
         &["reqwest::", ".spawn(", ".output("],
@@ -192,6 +211,19 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "test module: runs its own recording fake `claude` script once to warm it; the request \
          itself goes through the chat handler and the transports",
         &["reqwest::", "api."],
+    ),
+    (
+        "crates/llm/src/api_base.rs",
+        "builds the Anthropic, OpenRouter and OpenAI URLs from the production hosts, and in test \
+         builds runs the test rig's local listener that refuses every request (#887, #914); it \
+         sends nothing itself",
+        &["reqwest::", ".post(", "Command::new", ".output(", "x-api-key"],
+    ),
+    (
+        "crates/llm/src/api_base_tests.rs",
+        "the dead API address's tests: one model call through the transports, to the local \
+         listener that refuses it",
+        &["reqwest::", ".post(", "Command::new", ".spawn(", ".output("],
     ),
     (
         "crates/llm/src/claude_version.rs",
@@ -239,12 +271,142 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
          calls (`.post(` appears only inside fixture strings; the crate has no HTTP dependency)",
         &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
+    // The model call-site extractor (#458): names model SDKs, their client classes and their
+    // methods as DATA, to recognize calls in a client's code. It reads syntax trees and opens no
+    // connection or process.
+    (
+        "crates/checks/src/model_calls/table.rs",
+        "the model call-site extractor's SDK table: lists model SDK modules, client classes and \
+         methods to find them in a client's source; it reads text and opens no connection or \
+         process",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/acceptance.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/ecma_sdks.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/python_sdks.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/edges.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text (`.post(` appears only inside a fixture string)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/mutation_kills.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/review_clients.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/review_values.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/mutation_kills_round2.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/silent_drops.rs",
+        "the model call-site extractor's tests (#872): read client-source fixture files that call \
+         model SDKs, as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/endpoint_kinds.rs",
+        "the model call-site extractor's tests (#836): read client-source fixture files that call \
+         model SDKs' image, audio, embedding and moderation endpoints, as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/registry_wiring.rs",
+        "the model call-site extractor's wire-up tests (#835): client-source fixtures that call \
+         model SDKs, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/unlisted_functions.rs",
+        "the model call-site extractor's tests (#1025): client-source fixtures that call \
+         functions of model SDK modules the table does not list, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/rsc_package.rs",
+        "the model call-site extractor's tests (#1069): client-source fixtures that call the \
+         Vercel AI SDK's `@ai-sdk/rsc` package, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
     (
         "crates/checks/src/ai_app/patterns/browser_provider/tests.rs",
         "the browser rule's tests (#371): client-source fixtures that name model API hosts and \
          fetch and axios calls (`.post(` appears only inside fixture strings; the checks crate \
          has no HTTP dependency)",
         &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/call_context/tests.rs",
+        "the call context extractor's tests (#786): client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/patterns/runtime/tests.rs",
+        "the runtime decision's tests (#786): client-source fixtures that import model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/patterns/browser_provider/gemini.rs",
+        "the browser rule's Gemini case (#810): names the Gemini SDK packages and client classes \
+         as data, to find them in client source; the checks crate has no HTTP dependency",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/patterns/browser_provider/gemini/tests.rs",
+        "the browser rule's Gemini tests (#810): client-source fixtures that build Gemini SDK \
+         clients",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/patterns/browser_provider/destination_tests.rs",
+        "the browser rule's destination tests (#839): client-source fixtures with fetch and axios \
+         calls that name model API hosts (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/patterns/browser_provider/walk_tests.rs",
+        "the browser rule's file walk tests (#945): a made-up Vite app whose fetch names a model \
+         API host, written to a temp folder and read by the rule",
+        &["reqwest::", "Command::new", ".spawn(", ".output(", ".post("],
+    ),
+    (
+        "crates/camerata-check/tests/browser_runtime_walk.rs",
+        "the browser rule through `camerata-check` (#945): a made-up Vite app whose fetch names a \
+         model API host; it runs the `camerata-check` binary on it, which makes no model call",
+        &["reqwest::", "Command::new", ".spawn(", ".post("],
     ),
     (
         "crates/server/src/onboard/propose/ai_detect_tests.rs",
@@ -509,6 +671,32 @@ fn every_kind_of_send_marker_is_caught_in_an_unlisted_file() {
         let found = violations(&files);
         assert_eq!(found.len(), 1, "{what}: {found:?}");
         assert!(found[0].contains("new_sender.rs"), "{what}: {found:?}");
+    }
+}
+
+/// The one builder of Anthropic URLs (`camerata_llm::api_base`, #887) gives the host with no
+/// literal in the caller, so calling it, or reading its base, is itself a send marker: a new file
+/// that sends to any Anthropic path through it is a new model send site.
+#[test]
+fn a_new_send_through_the_anthropic_url_builder_is_caught() {
+    for planted in [
+        "async fn go(c: &Client, body: &Value) { c.post(anthropic_url(\"/v1/files\")).json(body).send().await; }",
+        "fn url(kind: &str) -> String { camerata_server::api_base::anthropic_url(&format!(\"/v1/{kind}\")) }",
+        "fn url() -> String { format!(\"{}/v1/complete\", camerata_llm::api_base::ANTHROPIC_API_BASE) }",
+        "use camerata_llm::api_base::ANTHROPIC_API_BASE as HOST;\nfn url() -> String { format!(\"{HOST}/v1/complete\") }",
+        "async fn go(c: &Client) { c.get(openrouter_url(\"/api/v1/credits\")).send().await; }",
+        "fn url() -> String { format!(\"{}/api/v1/credits\", camerata_llm::api_base::OPENROUTER_API_BASE) }",
+        "async fn go(c: &Client) { c.get(camerata_llm::api_base::openai_url(\"/v1/models\")).send().await; }",
+        "use camerata_llm::api_base::OPENAI_API_BASE as HOST;\nfn url() -> String { format!(\"{HOST}/v1/models\") }",
+    ] {
+        let mut files = workspace_sources();
+        files.push((
+            "crates/somewhere/src/url_builder_send.rs".to_string(),
+            planted.to_string(),
+        ));
+        let found = violations(&files);
+        assert_eq!(found.len(), 1, "{planted}: {found:?}");
+        assert!(found[0].contains("url_builder_send.rs"), "{planted}: {found:?}");
     }
 }
 

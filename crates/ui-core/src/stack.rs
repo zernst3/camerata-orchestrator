@@ -404,7 +404,7 @@ mod tests {
     use super::*;
     use crate::triage::deviation_groups;
 
-    fn finding(path: &str, line: usize, kind: serde_json::Value) -> FindingView {
+    fn finding(path: &str, line: usize, kind: &serde_json::Value) -> FindingView {
         let mut v = serde_json::json!({
             "repo": "me/api", "path": path, "line": line, "rule_id": "R-1",
             "severity": "high", "snippet": format!("line {line}"), "detail": "d",
@@ -417,14 +417,14 @@ mod tests {
     }
 
     fn defect(path: &str, line: usize) -> FindingView {
-        finding(path, line, serde_json::json!({"kind": "defect"}))
+        finding(path, line, &serde_json::json!({"kind": "defect"}))
     }
 
     fn deviation(path: &str, line: usize) -> FindingView {
         finding(
             path,
             line,
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "deviation", "deviating_sites": 3, "assessed_sites": 40,
                 "convention_label": "URI versioning"
             }),

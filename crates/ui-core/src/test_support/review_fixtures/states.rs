@@ -709,8 +709,8 @@ pub fn fixture(id: &str) -> Option<StateFixture> {
             };
             for r in &mut queue.escalated {
                 if r.site.site_key == b {
-                    r.site.path = path.clone();
-                    r.site.repo = repo.clone();
+                    r.site.path.clone_from(&path);
+                    r.site.repo.clone_from(&repo);
                     let was = r.site.line;
                     r.site.line = line + 2;
                     // The headline names its line ("... at line 321"): it follows the move.
@@ -895,6 +895,7 @@ pub fn fixture(id: &str) -> Option<StateFixture> {
             let card = &mut ds.engine.cards[0];
             card.stratum = SampleStratum::RuledOutFlagged;
             card.site.decision = Some(camerata_api_types::review_view::DecisionView {
+                replaces: None,
                 id: "dec-second-look".to_string(),
                 state: camerata_api_types::decisions::DecisionState::FalsePositive,
                 reason: "Test code, not production.".to_string(),
@@ -1259,7 +1260,7 @@ pub fn fixture(id: &str) -> Option<StateFixture> {
             gate.merged_without_decision.clear();
             gate.node_decisions_missing_members.clear();
             // The shell's strip counts the same rows the line does.
-            let mut shell = ds.shell.clone();
+            let mut shell = ds.shell;
             shell.counts.held = gate.rows_needing_a_decision();
             shell.export_gate = gate.clone();
             StateFixture {

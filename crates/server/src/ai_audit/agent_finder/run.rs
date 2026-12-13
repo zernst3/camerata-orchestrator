@@ -58,6 +58,10 @@ pub struct FinderOptions {
     pub chosen_options: HashMap<String, String>,
     /// `api` or `cli`: the label the turns are metered under.
     pub backend: String,
+    /// The rule index (#787, experimental, off by default): `checklist.md` is an index and each
+    /// rule's text is its own file in the room, opened on demand. From the project's review
+    /// settings (or `--finder-rule-index`).
+    pub rule_index: bool,
 }
 
 impl FinderOptions {
@@ -70,6 +74,7 @@ impl FinderOptions {
             pieces_in_flight: 1,
             chosen_options: HashMap::new(),
             backend: "api".to_string(),
+            rule_index: false,
         }
     }
 }
@@ -108,6 +113,33 @@ pub struct FinderExtras {
     pub rules_with_problems: Vec<String>,
     /// One convention record for each rule with options the finder judged for this repo.
     pub conventions: Vec<RuleConvention>,
+    /// With the rule index on (#787): the figures the index is judged on. `None` with it off.
+    pub rule_index_answers: Option<RuleIndexAnswers>,
+}
+
+/// How a repository's pieces answered their rules with the rule index on (#787): the rate of
+/// `not_applicable` answers given from the index line alone is what the graded runs judge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RuleIndexAnswers {
+    /// Rules on the pieces' checklists, one for each piece that owed the rule an answer.
+    pub rules_asked: usize,
+    /// Of those, the answers that stood as `not_applicable`.
+    pub not_applicable: usize,
+    /// Of those, the ones given without a whole read of the rule's file.
+    pub not_applicable_from_index: usize,
+}
+
+impl RuleIndexAnswers {
+    /// The ledger's record of these figures for `repo` (#885): a field of its own beside the
+    /// finder's coverage, operator only.
+    pub fn ledger_record(&self, repo: &str) -> crate::scan_ledger::FinderRuleIndexRecord {
+        crate::scan_ledger::FinderRuleIndexRecord {
+            repo: repo.to_string(),
+            rules_asked: self.rules_asked,
+            not_applicable: self.not_applicable,
+            not_applicable_from_index: self.not_applicable_from_index,
+        }
+    }
 }
 
 impl FinderExtras {
@@ -139,6 +171,9 @@ impl FinderExtras {
     /// repository are recorded (a partial mark needs the rule's entry).
     pub fn note_after_rules(&self, ledger: &mut ScanLedger, repo: &str) {
         ledger.record_finder_coverage(repo, self.coverage.iter().map(finder_coverage_record));
+        if let Some(answers) = &self.rule_index_answers {
+            ledger.record_finder_rule_index(answers.ledger_record(repo));
+        }
         for p in &self.partial_rules {
             ledger.note_partial_rule(&p.rule_id, repo, p.reason.clone());
         }
@@ -219,33 +254,6 @@ pub fn refuse_unsupported_finder_settings(
         );
     }
     Ok(())
-}
-
-/// Outside review Part 1 item 4: a rule file that did not parse never reaches the agent finder's
-/// checklist, so an agent finder run, client or internal, stops before any spend when one failed
-/// to load (a run with a rule silently missing would read as clean for that rule, and graded
-/// evidence must not come from a broken rule set). The message names each rule id and the file
-/// with the parser's reason, for the operator. The same failures are also recorded in the run's
-/// ledger, coverage notes and integrity gate by `record_corpus_load_failures`. `ai_review` is
-/// whether the AI review (and so the finder) runs at all: a deterministic-only scan is not stopped.
-pub fn refuse_unloadable_rules(
-    controls: &RunControls,
-    ai_review: bool,
-    failures: &[crate::CorpusLoadFailure],
-) -> Result<(), String> {
-    if controls.finder != super::FinderChoice::Agent || !ai_review || failures.is_empty() {
-        return Ok(());
-    }
-    let lines: Vec<String> = failures
-        .iter()
-        .map(|f| format!("{} ({}: {})", f.rule_id, f.path.display(), f.error))
-        .collect();
-    Err(format!(
-        "{} rule file(s) did not load, so the agent finder would run without those rules and \
-         report nothing for them: {}. Fix the rule files and run again. Nothing was spent.",
-        failures.len(),
-        lines.join("; ")
-    ))
 }
 
 /// One unit of work: a piece to run, a piece to replay or a piece that cannot be tried again.
@@ -404,10 +412,32 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
         shared.corpus,
         &pairs,
         shared.options.applies_to_routing,
-    );
+    )
+    .with_rule_index(shared.options.rule_index);
     let built = Room::build(&piece, shared.files, &list.render());
-    let room = built.room;
     let not_served = built.not_served;
+    // With the rule index on, each rule's text is its own file. The paths come from the
+    // checklist (one file per rule, under the rules folder, never the same file twice), so the
+    // room accepts them. If it ever refused one, this piece is reviewed the old way instead: the
+    // whole checklist in the room and the check without the read rule, both from the same list,
+    // so the piece is neither left partial nor checked against files it was never given.
+    let (list, room) = match built.room.with_rule_files(&list.rule_files()) {
+        Ok(room) => (list, room),
+        Err(e) => {
+            let note = format!(
+                "The agent finder could not add the rule files to the review room of {} ({e}), \
+                 so that part was reviewed with the whole checklist instead of the rule index.",
+                piece.key
+            );
+            match shared.meter {
+                Some(m) => m.record_note(note),
+                None => tracing::warn!("{note}"),
+            }
+            let list = list.with_rule_index(false);
+            let room = Room::build(&piece, shared.files, &list.render()).room;
+            (list, room)
+        }
+    };
     match work {
         Work::Stored(_, stored) => {
             if let Some(m) = shared.meter {
@@ -1003,11 +1033,14 @@ pub async fn find_repo(
                 .map(move |n: u32| (at, n))
         })
         .collect();
+    // The census and the further places quote a client's lines: cut them from a set redacted as
+    // a whole even when the operator switched model redaction off (#856 story 3).
+    let shown_files = crate::onboard::redact::model_files_for_display(&model_files);
     let conv = conventions::conventions_from_answers(
         repo,
         &alternatives,
         &piece_answers,
-        &model_files,
+        &shown_files,
         &selected,
         corpus,
         &problem_rows,
@@ -1036,13 +1069,13 @@ pub async fn find_repo(
     // in the same sub-group, so the places share one fix.
     let mut siblings: Vec<Finding> = Vec::new();
     for r in &reports {
-        places_as_rows(repo, &r.findings, &r.problems, &model_files, &mut siblings);
+        places_as_rows(repo, &r.findings, &r.problems, &shown_files, &mut siblings);
     }
     places_as_rows(
         repo,
         &joints_findings,
         &joints_problems,
-        &model_files,
+        &shown_files,
         &mut siblings,
     );
 
@@ -1253,6 +1286,15 @@ pub async fn find_repo(
                 entry.2 += 1;
             }
         }
+    }
+    if options.rule_index {
+        let mut answers = RuleIndexAnswers::default();
+        for r in &reports {
+            answers.rules_asked += r.checklist_rules.len();
+            answers.not_applicable += r.not_applicable.len();
+            answers.not_applicable_from_index += r.not_applicable_from_index.len();
+        }
+        extras.rule_index_answers = Some(answers);
     }
     for r in &mut reports {
         if let Some(c) = r.coverage.take() {
@@ -1622,6 +1664,7 @@ pub(crate) async fn find_repo_for_run_with(
             crate::llm::Backend::Api => "api".to_string(),
             crate::llm::Backend::Cli => "cli".to_string(),
         },
+        rule_index: controls.review.finder_rule_index,
     };
     let empty = camerata_rules::RuleSet::default();
     let corpus = corpus.unwrap_or(&empty);

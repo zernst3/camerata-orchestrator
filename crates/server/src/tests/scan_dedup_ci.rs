@@ -2605,7 +2605,7 @@ fn reconcile_marks_rule_not_run_when_tool_never_attempted_this_scan() {
 
 /// W3 wiring-gap fix, full pipeline: over a REAL synthetic repo, with the REAL loaded
 /// corpus, through `audit_repos` -> `merge_scan_preview` -> `report_export::build_report_json`
-/// (the exact sequence both `onboard_audit` and `camerata inspect` run), with
+/// (the exact sequence both the app's scan job and `camerata inspect` run), with
 /// `CAMERATA_DISABLE_SEMGREP` forcing a deterministic "tool unavailable" outcome:
 /// `SEC-NO-COMMAND-INJECTION-1` must NEVER appear in `whats_healthy.rules` (the report's
 /// literal "verified clean" list), MUST appear in `rules_not_run` ("excluded from this

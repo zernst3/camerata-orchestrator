@@ -65,7 +65,7 @@ impl LlmPort for Stub {
             elapsed_ms: None,
             text: r#"{"findings":[],"proposed_rules":[],"needs_files":[],"verdicts":[],"fixes":[],"recommendations":[]}"#
                 .to_string(),
-            model: req.model.clone(),
+            model: req.model,
             backend: "stub".to_string(),
             cost_usd: Some(self.cost),
             input_tokens: Some(1_000),

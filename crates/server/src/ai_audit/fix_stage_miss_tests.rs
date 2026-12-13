@@ -40,3 +40,45 @@ fn a_batch_the_outage_stop_refused_says_so_and_not_the_spend_limit() {
     assert_eq!(tally.cap_stopped, 2);
     assert_eq!(tally.transport_failed, 0);
 }
+
+// ── the authored fallback, with model redaction off (#856 story 3, review round 6) ─────────────
+
+#[test]
+fn an_authored_fallback_quoting_a_key_known_by_its_context_is_masked_with_model_redaction_off() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(570);
+    let mut rule = camerata_rules::bare_rule("ARCH-X-1", "universal");
+    rule.options = vec![camerata_rules::RuleOption {
+        id: "only".to_string(),
+        label: "only".to_string(),
+        directive: "d".to_string(),
+        why: String::new(),
+        remediation: Some(format!(
+            "Move `const k = \"{key}\";` into your secrets manager and rotate it."
+        )),
+        finding_headline: None,
+        finding_detail: None,
+        escalation: None,
+        effort: None,
+        violates: false,
+    }];
+    rule.default_option = Some("only".to_string());
+    let mut corpus = camerata_rules::RuleSet::default();
+    corpus.push(rule);
+    let mut findings = vec![Finding {
+        rule_id: "ARCH-X-1".to_string(),
+        ..finding("src/a.rs", 1)
+    }];
+    // A reply that tells the client to redo what is done is worse than the authored fix.
+    let worse = FixReply {
+        text: "Redo it.".to_string(),
+        failures: vec![FixFailure::MethodologyLeak("a scan".to_string())],
+    };
+    let _off = crate::onboard::redact::RedactionOffOnThisThread::hold();
+    settle_fix_wording(&mut findings, 0, &[worse], Some(&corpus));
+    let fix = findings[0]
+        .fix_specific
+        .as_deref()
+        .expect("the authored fix");
+    assert!(!fix.contains(&key[2..]), "the key is in the fix");
+    assert!(fix.contains("private signing material"));
+}

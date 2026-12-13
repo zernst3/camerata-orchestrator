@@ -12,9 +12,11 @@ use crate::onboard::{Finding, ScanReport};
 use crate::report_export::{build_report_json, finding_key, render_data_json, DispositionWire};
 
 fn package_with(
-    report: ScanReport,
+    mut report: ScanReport,
     dispositions: &HashMap<String, DispositionWire>,
 ) -> ProductPackage {
+    // A finished run's rule fit stage leaves a decision for every made-up id (#742).
+    crate::rule_fit::judge_every_id_no_fit(&mut report);
     let sealed = report.seal();
     let options = client_options();
     let json = build_report_json(

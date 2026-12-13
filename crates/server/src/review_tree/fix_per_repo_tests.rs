@@ -93,7 +93,7 @@ fn a_fix_with_places_in_three_repos_is_three_fixes_each_in_one_repo() {
 fn the_split_is_deterministic_and_each_fix_names_the_others() {
     let rows = same_change_in_three_repos();
     let first = tree_of(&rows).fixes;
-    let mut reversed = rows.clone();
+    let mut reversed = rows;
     reversed.reverse();
     let second = tree_of(&reversed).fixes;
     assert_eq!(first, second, "same ids, order and text on every run");

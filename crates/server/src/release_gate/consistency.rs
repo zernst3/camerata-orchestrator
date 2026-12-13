@@ -1280,28 +1280,64 @@ pub fn pdf_count_reconciliation_problems(
     // The grid counts the problems (places) of the All problems sheet, minus those whose bucket
     // the grid leaves out (accepted, informational, held): its total by severity equals the
     // problems', less those. The cover counts Fixes, so it is not the reference here.
-    let heads = crate::report_export::problem_places(&report.matrix);
+    // The gate groups the package's rows with its own code (#850), never with the producer's
+    // `report_export::problem_places`: a gate that borrows the producer's grouping agrees with a
+    // grid built from a grouping bug, so it cannot catch one.
+    let rows = entries
+        .get(ALL_FINDINGS_JSON)
+        .and_then(|bytes| rows_of(bytes).ok())
+        .unwrap_or_default();
+    let places = super::grid_places::grid_places(&rows);
     for severity in ["critical", "high", "medium", "low"] {
         let printed = cover_places(severity);
-        let left_out = heads
+        let left_out = places
             .iter()
-            .filter(|p| severity_bucket(&p.head.severity) == severity)
-            .filter(|p| !matches!(p.class, crate::review_tree::PlaceClass::ForAction(_)))
+            .filter(|p| p.severity == severity && !p.for_action)
             .count();
-        let grid: usize = report
+        let tags: Vec<&crate::report_export::GridTagJson> = report
             .priority_grid
             .rows
             .iter()
             .filter(|r| severity_bucket(&r.severity) == severity)
             .flat_map(|r| &r.cells)
-            .map(|c| c.findings.len())
-            .sum();
+            .flat_map(|c| &c.findings)
+            .collect();
+        let grid = tags.len();
         if grid + left_out != printed {
             problems.push(problem(
                 "PDF data",
                 &format!("priority_grid.{severity}"),
                 format!(
                     "the severity by effort matrix counts {grid} problems here ({left_out} more are left out of it) and the problems count {printed}"
+                ),
+            ));
+            continue;
+        }
+        // The counts agree; the places must too: the grid holds exactly the places for action
+        // the package's rows give at this severity, each once.
+        let mut differ: BTreeMap<super::grid_places::TagKey, isize> = BTreeMap::new();
+        for p in places
+            .iter()
+            .filter(|p| p.severity == severity && p.for_action)
+        {
+            *differ.entry(p.tag_key.clone()).or_insert(0) += 1;
+        }
+        for tag in &tags {
+            *differ.entry(super::grid_places::tag_key(tag)).or_insert(0) -= 1;
+        }
+        differ.retain(|_, n| *n != 0);
+        if let Some((repo, path, line, _)) = differ.keys().next() {
+            let at = if line == "0" {
+                "whole file".to_string()
+            } else {
+                format!("line {line}")
+            };
+            problems.push(problem(
+                "PDF data",
+                &format!("priority_grid.{severity}"),
+                format!(
+                    "the severity by effort matrix does not hold the places for action the package's rows give here: {} places differ, the first {repo} / {path}, {at}",
+                    differ.len()
                 ),
             ));
         }
@@ -1544,7 +1580,11 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
             p.excluded_noise = parse_excluded_noise(v);
         } else if let Some(v) = line.strip_prefix("Repos inspected: ") {
             p.repos = Some(v.to_string());
-        } else if let Some(v) = line.strip_prefix("Generated: ") {
+        } else if let Some(v) = line
+            .strip_prefix("Inspection started: ")
+            // A package written before the label was renamed (#780) still says "Generated: ".
+            .or_else(|| line.strip_prefix("Generated: "))
+        {
             p.generated = Some(v.to_string());
         } else if line.starts_with("Report version: ") {
             p.report_version = Some(line.to_string());
@@ -1607,9 +1647,11 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
 /// The README lines of a provenance block, by their opening words. A client README names none of
 /// them: it says what each file is and how to import the tickets, and nothing about how the
 /// inspection was run.
-const PROVENANCE_LINE_OPENINGS: [&str; 20] = [
+const PROVENANCE_LINE_OPENINGS: [&str; 21] = [
     "Prepared for: ",
     "Repos inspected: ",
+    "Inspection started: ",
+    // The label of a package written before the rename (#780): still a provenance line.
     "Generated: ",
     "Report version: ",
     "Inspection date: ",
@@ -1747,7 +1789,7 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
         mismatch("Repos inspected");
     }
     if parsed.generated != manifest["generated_at"].as_str().map(str::to_string) {
-        mismatch("Generated");
+        mismatch("Inspection started");
     }
     // The report version and its dates (#720), rendered from the manifest by the README's own
     // function.

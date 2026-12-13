@@ -8,8 +8,8 @@
 //! functions —
 //! - [`camerata_server::onboard::scan_repos`] (stack detection + rule proposal),
 //! - [`camerata_server::split_scannable_rules`] / [`camerata_server::merge_scan_preview`] (the
-//!   same rule-tiering + scan-time mechanical-preview pass `onboard_audit`'s HTTP handler
-//!   runs),
+//!   same rule-tiering + scan-time mechanical-preview pass the app's scan job
+//!   (`start_audit_job`) runs),
 //! - [`camerata_server::onboard::audit_repos`] (the two-tier scan: the deterministic floor +
 //!   the AI review, calibration, and per-rule alternative recommendation whenever a corpus is
 //!   supplied — see that function's own doc comment on `corpus`/`chosen_options`),
@@ -43,6 +43,7 @@ pub mod operator_stop;
 pub mod plan_only;
 pub use operator_stop::{StopSignal, EXIT_INTERRUPTED, EXIT_TERMINATED};
 pub mod recheck;
+pub mod repo_folders;
 pub use recheck::{
     plan_saved_inspect, recheck_saved_inspect, run_recheck_saved, run_recheck_saved_with_store,
 };
@@ -193,6 +194,43 @@ pub fn source_name(dir: &std::path::Path, repo_name: Option<&str>) -> Result<Str
     }
 }
 
+/// #995 (PO ruling): a `--repo` folder inside a repository whose root is elsewhere is refused,
+/// naming the root, so the person can run again on it. git reads such a folder as the whole
+/// repository, so a run of it would read and bill files outside the folder named. The app pauses a
+/// project whose saved folder is a subfolder (#834); this is the same check
+/// ([`camerata_server::repo_path_rule::enclosing_root_blocking`]), so the two agree. A folder the
+/// check cannot read is refused with the reason (fail closed). Nothing lets a subfolder through:
+/// inspecting one package of a larger repository on purpose is a separate future story.
+fn refuse_subfolder(dir: &Path) -> Result<(), String> {
+    refuse_subfolder_named(dir, "--repo ", "--repo")
+}
+
+/// [`refuse_subfolder`] for every folder in `dirs` that exists (one that does not is refused by
+/// [`InspectArgs::resolve_sources`] with its own sentence). The entries call it before the key
+/// lookup (EM ruling, review round 1 of #995), so a refused command never reads the Keychain:
+/// `camerata inspect`, its resume and `camerata repeatability`.
+pub fn refuse_subfolders(dirs: &[PathBuf]) -> Result<(), String> {
+    dirs.iter()
+        .filter(|dir| dir.is_dir())
+        .try_for_each(|dir| refuse_subfolder(dir))
+}
+
+/// The refusal for a folder inside a repository, as each command words it: `named` goes before the
+/// folder (`"--repo "` for a flag, empty for a plain path) and `rerun` before the root in the fix
+/// (`"--repo"`, or `"camerata count"`). `Ok` for a repository's root and a folder in no repository.
+pub fn refuse_subfolder_named(dir: &Path, named: &str, rerun: &str) -> Result<(), String> {
+    match camerata_server::repo_path_rule::enclosing_root_blocking(dir) {
+        Ok(None) => Ok(()),
+        Ok(Some(root)) => Err(format!(
+            "{named}{} is inside the repository at {}, not its root. Run again with {rerun} {}",
+            dir.display(),
+            root.display(),
+            root.display()
+        )),
+        Err(why) => Err(format!("{named}{} cannot be checked: {why}", dir.display())),
+    }
+}
+
 impl InspectArgs {
     /// Every repo folder of the run, in the order given.
     pub fn repo_dirs(&self) -> Vec<PathBuf> {
@@ -216,6 +254,7 @@ impl InspectArgs {
                     dir.display()
                 ));
             }
+            refuse_subfolder(dir)?;
         }
         if !self.repo_names.is_empty() && self.repo_names.len() != dirs.len() {
             return Err(format!(
@@ -323,6 +362,7 @@ impl InspectArgs {
                 sample_size_per_run: defaults.sample_size_per_run,
                 finder: defaults.finder,
                 finder_moved_to_agent: false,
+                finder_rule_index: self.finder.checked_rule_index(self.client_engagement)?,
             },
             efficiency,
             max_cost_usd,
@@ -1139,6 +1179,9 @@ async fn run_inspect_pipeline_as(
     rerun: bool,
     control: Arc<camerata_server::operator_stop::RunControl>,
 ) -> Result<InspectOutcome, InspectError> {
+    // #592: every repo folder is absolute before anything reads or saves it, so a resume from
+    // another folder reads (and the release gate checks) the folder this run read.
+    let args = repo_folders::pinned(args, seams.resume.as_deref())?;
     validate_args(&args, has_api_key)?;
     let mut controls = args.run_controls()?;
     // A rerun makes no model call, so no spend gate may stop a stage of it: the run's limit is
@@ -1166,26 +1209,14 @@ async fn run_inspect_pipeline_as(
     let (refusal, warnings) =
         camerata_server::onboard::scope::start_checks(&sources, &controls.scope).await;
     if let Some(why) = refusal {
+        let patterns = controls.scope.patterns();
+        let why = repo_folders::with_rename_advice(why, &args, &names, patterns);
         return Err(InspectError::Failed(why));
     }
     write_start_warnings(&mut std::io::stderr(), &warnings);
     let (manifest_path, ledger_file) = args.state_paths();
     // The operator's stop records itself in the failure report beside this ledger.
     control.set_ledger_file(ledger_file.clone());
-    // A multi-repo run's one cache and one ledger cover several folders; record which, so that
-    // deleting any one of them can find and remove the files (see `project_files_covering`).
-    // Written before anything is spent: a cache that deletion could not find must not exist.
-    if args.repo_dirs().len() > 1 {
-        camerata_server::scan_cache::state_dir::write_project_repos(&args.repo_dirs()).map_err(
-            |e| {
-                InspectError::Failed(format!(
-                    "could not record which folders this run covers in {}: {e}",
-                    camerata_state_dir().display()
-                ))
-            },
-        )?;
-    }
-
     // ── Phase 1: stack detection + rule proposal ────────────────────────────────────────
     let scan = camerata_server::onboard::scan_repos(&sources, Vec::new(), &controls.scope).await;
     let selected = curated_rule_selection(&scan.proposed_rules);
@@ -1197,13 +1228,26 @@ async fn run_inspect_pipeline_as(
     // the FULL curated `selected` — it needs every id both to arm the deterministic
     // architectural engine (`repo_selected_ids`) and to build its own semantic/AI prompt,
     // which now includes every selected, code-auditable rule (CI-tier or not).
-    // W13: the fifth element is the corpus-load failure list this function used to discard.
-    // It MUST be consumed — see `record_corpus_load_failures` below. This matters most here
-    // of all three scan entry points, because `camerata inspect` is what WRITES the ledger
-    // `camerata integrity-gate` later evaluates: dropping it here would leave the gate
-    // evaluating a ledger from which the unloadable rules are absent.
     let (_ai_scannable_only, excluded_mechanical, preview_rules, corpus, corpus_load_failures) =
         camerata_server::split_scannable_rules(selected.clone()).await;
+    // #816: a rule library that did not load in full starts nothing: no estimate, no model call
+    // and no run folder. The same sentence as the app's, naming each file or folder; exit 1.
+    camerata_server::refuse_short_rule_library(&corpus_load_failures)
+        .map_err(|refusal| InspectError::Failed(refusal.message))?;
+    // A multi-repo run's one cache and one ledger cover several folders; record which, so that
+    // deleting any one of them can find and remove the files (see `project_files_covering`).
+    // Written after the rule library check (a refused start saves nothing) and before anything
+    // is spent: a cache that deletion could not find must not exist.
+    if args.repo_dirs().len() > 1 {
+        camerata_server::scan_cache::state_dir::write_project_repos(&args.repo_dirs()).map_err(
+            |e| {
+                InspectError::Failed(format!(
+                    "could not record which folders this run covers in {}: {e}",
+                    camerata_state_dir().display()
+                ))
+            },
+        )?;
+    }
 
     // ── Backend resolution + the process-local usage ledger ────────────────────────────
     // A rerun asks no model, so it needs no key: the backend resolves as the run's own did.
@@ -1294,6 +1338,7 @@ async fn run_inspect_pipeline_as(
             &ai_scan_key,
             &models_record,
             &engine_pin,
+            controls.max_cost_usd,
         )?),
         None => None,
     };
@@ -1302,11 +1347,18 @@ async fn run_inspect_pipeline_as(
         .as_ref()
         .and_then(|(store, _)| store.rerun_misses().cloned());
     // A resumed run is held to the whole run's spend: what its stored replies cost counts toward
-    // `--max-cost-usd`, every stored dollar of it. The meter takes off again whatever a
-    // checkpoint replays onto it, so a stored dollar is counted once, at every moment.
+    // `--max-cost-usd`, every stored dollar of it, the finder's stored pieces included. The meter
+    // takes off again whatever a checkpoint replays onto it, so a stored dollar is counted once,
+    // at every moment. A stored reply that cannot be priced refuses a resume under a limit (#576).
     let mut group_review_notice: Option<String> = None;
     if let Some((store, _)) = &resumed {
-        controls.stored_spend_usd = if rerun { 0.0 } else { store.stored_usd() };
+        controls.stored_spend_usd = if rerun {
+            0.0
+        } else {
+            store
+                .stored_usd_for_limit(controls.max_cost_usd)
+                .map_err(InspectError::Failed)?
+        };
         // The group reviewer stays on the model the run started with, whatever the default is now.
         let notice = store
             .hold_group_review_model(&mut controls, args.group_review_model.as_deref())
@@ -1330,20 +1382,15 @@ async fn run_inspect_pipeline_as(
         // The kept model was not part of the pick the client lock checked at the top of this
         // run, so it is checked here, on every model the resumed run will call, before any call.
         let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
-        if let Some(why) = camerata_server::client_lock::refusal_for_run_models(
+        if let Some(why) = resume_client_lock_refusal(
             args.client_engagement,
             args.backend,
             model,
             calibration_model,
-            false,
             &ids,
             &controls,
         ) {
-            return Err(InspectError::Failed(format!(
-                "{why} The run being resumed keeps the group review model it started on. Start \
-                 a new run with `--backend api` and Anthropic models, or pass `--internal` if \
-                 this is your own development and not client work."
-            )));
+            return Err(InspectError::Failed(why));
         }
     }
     let incremental_prior = match &resumed {
@@ -1359,16 +1406,6 @@ async fn run_inspect_pipeline_as(
         &controls,
         incremental_prior.is_some(),
         !args.client_engagement,
-    )
-    .map_err(InspectError::Failed)?;
-
-    // A rule file that did not load is a rule the agent finder would silently not check. An agent
-    // finder run stops here, before the estimate and before anything is spent (an engine run
-    // goes on and records the failure, see `record_corpus_load_failures` below).
-    camerata_server::ai_audit::agent_finder::run::refuse_unloadable_rules(
-        &controls,
-        !matches!(backend_resolution, BackendResolution::Blocked { .. }),
-        &corpus_load_failures,
     )
     .map_err(InspectError::Failed)?;
 
@@ -1517,6 +1554,8 @@ async fn run_inspect_pipeline_as(
             exact,
             terse_output: controls.efficiency.terse_output,
             consensus: controls.consensus,
+            // `camerata inspect` has no project: every stage at its default effort, as it runs.
+            efforts: camerata_api_types::limits::StageEfforts::default(),
         };
         // The agent finder is priced by its own formula, never by the engine's scan passes, for
         // the model its finder runs.
@@ -1533,16 +1572,13 @@ async fn run_inspect_pipeline_as(
         };
         (seams.preflight_sink)(&pf.text);
         controls.estimate_hint_usd = pf.estimate_usd;
-        // The cost checkpoint's pre-flight figures for the agent finder (`--plan-only` builds the
-        // same plan with the same function).
-        if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent {
-            if let Some(plan) = preflight::agent_finder_checkpoint_plan(
-                &facts,
-                controls.finder_force_pieces,
-                &finder_model,
-            ) {
-                controls.checkpoint.plan = Some(plan);
-            }
+        // The cost checkpoint's pre-flight plan, from the one producer `--plan-only` and the app's
+        // scan job also call (#635). A repo that could not be read was refused above.
+        if let Some(plan) =
+            camerata_server::preflight::checkpoint_plan_for_run(&controls, &preflight_inputs)
+                .map_err(InspectError::Failed)?
+        {
+            controls.checkpoint.plan = Some(plan);
         }
         preflight_text = Some(pf.text);
     }
@@ -1550,7 +1586,7 @@ async fn run_inspect_pipeline_as(
     // ── Phase 3: the two-tier scan (deterministic floor + AI review), calibration, and
     // per-rule alternative recommendation (when the corpus resolves a rule's alternatives —
     // the "investigation" of which option actually applies) — ALL inside `audit_repos`, the
-    // exact function `onboard_audit`'s HTTP handler calls. `chosen_options` stays empty: no
+    // function the app's scan job (`start_audit_job`) calls. `chosen_options` stays empty: no
     // project-level override exists headlessly, so the model recommends fully automatically —
     // the curation-default state. ──
     // The run is saved from here on: every model reply is stored as it returns, so an
@@ -1579,6 +1615,9 @@ async fn run_inspect_pipeline_as(
                     let _ = camerata_server::run_store::prune_runs(
                         &project_key,
                         camerata_server::run_store::DEFAULT_KEEP_RUNS,
+                        camerata_server::client_source::storage::StorageRoots::from_environment()
+                            .claude_projects_dir
+                            .as_deref(),
                     );
                     Some(store)
                 }
@@ -1595,9 +1634,19 @@ async fn run_inspect_pipeline_as(
                     )));
                 }
                 Err(e) => {
+                    // On the Claude Code backend a run with no folder has no place for the list
+                    // of its sessions (#889): it does not start.
+                    if let Some(why) = camerata_server::session_lists::refusal_without_run_folder(
+                        matches!(backend_resolution, BackendResolution::Cli),
+                        seams.llm.is_some(),
+                        false,
+                        "make the state folder writable, then start again",
+                    ) {
+                        return Err(InspectError::Failed(format!("{why} ({e})")));
+                    }
                     eprintln!(
-                        "camerata inspect: this run cannot be saved ({e}); it will run, but it \
-                         cannot be resumed if it is interrupted or a part fails"
+                        "camerata inspect: this run cannot be saved ({e}); on the API backend it \
+                         will run, but it cannot be resumed if it is interrupted or a part fails"
                     );
                     None
                 }
@@ -1622,7 +1671,10 @@ async fn run_inspect_pipeline_as(
     // builds it; every `claude -p` it spawns is remembered so source deletion can find the
     // session files). Held for the whole run: the audit uses it, and so does the group reviewer
     // once every row-adding pass is done.
-    let sessions = camerata_server::llm::SessionSink::new();
+    // Each session goes on the run's list in its folder before its call is made (#889), so a run
+    // that fails, is killed or is never imported still leaves the ids "Delete source" reads. A run
+    // that could not be saved has no list: its Claude Code calls are refused.
+    let sessions = camerata_server::session_lists::sink_for_run(store.as_deref());
     let ai_review_blocked = matches!(&backend_resolution, BackendResolution::Blocked { .. });
     let llm_backend = match &backend_resolution {
         BackendResolution::Api => camerata_server::llm::Backend::Api,
@@ -1737,17 +1789,14 @@ async fn run_inspect_pipeline_as(
         (report, manifest)
     };
     report.excluded_mechanical_rules = excluded_mechanical;
-    // W13: mirrors `onboard_audit`/`onboard_audit_start`'s own call site in
-    // `camerata_server::lib` exactly — every corpus file that would not parse is disclosed
-    // into `report.ledger` (and so into the ledger `save_ledger` persists below, which is
-    // what `camerata integrity-gate` reads), into one concise client-facing coverage line,
-    // and into the operator log with its full path and parser message.
-    camerata_server::record_corpus_load_failures(&mut report, &corpus_load_failures);
 
-    // ── Phase 4: the SAME scan-time preview-linter + dep-audit passes `onboard_audit` runs ──
+    // ── Phase 4: the SAME scan-time preview-linter + dep-audit passes the app's scan job runs
     // A tool that could not be provisioned mid-run stops the run (#587, the run-integrity rule
     // of #582): no report is written, and the stop is never a coverage note.
-    camerata_server::merge_scan_preview(
+    // Each deterministic stage below is boxed, as in the app's scan job (#738): awaited by value,
+    // a stage's state would sit in this function's future and in every poll frame that holds it,
+    // and the two paths would spend their stack differently (`stage_boxing_parity` pins it).
+    Box::pin(camerata_server::merge_scan_preview(
         &mut report,
         &sources,
         &preview_rules,
@@ -1756,27 +1805,33 @@ async fn run_inspect_pipeline_as(
         args.client_tooling(),
         &controls.scope,
         tools,
-    )
+    ))
     .await
     .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
     // Pass-1 W1 seal fix: one ledger stage entry for this loop's net additions — mirrors
-    // `onboard_audit`'s synchronous path in `camerata_server::lib` exactly (see
+    // the app's scan job (`start_audit_job` in `camerata_server::lib`) exactly (see
     // `camerata_server::scan_ledger::record_addition_stage`'s doc comment).
     // Runtime and framework end of life and known runtime vulnerabilities, before the dependency
     // pass so that the KEV / EPSS enrichment below covers these rows too.
     let runtime_rows_in = report.findings.len();
-    camerata_server::runtime_audit::run_runtime_audit(&mut report, &sources, &controls.scope).await;
+    Box::pin(camerata_server::runtime_audit::run_runtime_audit(
+        &mut report,
+        &sources,
+        &controls.scope,
+    ))
+    .await;
     let dep_audit_rows_in = report.findings.len();
     let mut osv_runs: Vec<camerata_server::vuln_intel::OsvRun> = Vec::new();
     for (spec, dir) in camerata_server::dep_audit::sources_to_audit(&mut report, &sources) {
-        let (dep_findings, dep_note, dep_files) = camerata_server::dep_audit::run_dep_audit_listed(
-            spec,
-            dir,
-            &controls.scope.for_repo(spec),
-            tools,
-        )
-        .await
-        .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
+        let (dep_findings, dep_note, dep_files) =
+            Box::pin(camerata_server::dep_audit::run_dep_audit_listed(
+                spec,
+                dir,
+                &controls.scope.for_repo(spec),
+                tools,
+            ))
+            .await
+            .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
         osv_runs.push(camerata_server::vuln_intel::OsvRun::from_note(
             spec,
             dep_note.as_ref(),
@@ -1790,13 +1845,13 @@ async fn run_inspect_pipeline_as(
         }
     }
     // KEV / EPSS enrichment and the "vulnerability data as of" stamp: the SAME single
-    // implementation `onboard_audit` calls, once per run over the rows the loop above added.
+    // implementation the app's scan job calls, once per run over the rows the loop above added.
     // ORDER: before `apply_scan_severity_bounds` below, never after (see `vuln_intel::apply`).
-    camerata_server::vuln_intel::enrich_dependency_findings(
+    Box::pin(camerata_server::vuln_intel::enrich_dependency_findings(
         &mut report,
         runtime_rows_in,
         &osv_runs,
-    )
+    ))
     .await;
     camerata_server::scan_ledger::record_addition_stage(
         &mut report.ledger,
@@ -1807,13 +1862,13 @@ async fn run_inspect_pipeline_as(
     );
 
     // ── Pass-1 W1 seal fix: evidence-of-violation gate — LAST row-adding pass ──────────
-    // Mirrors `onboard_audit`/`onboard_audit_start`'s own call site in `camerata_server::lib`
+    // Mirrors the call site in `start_audit_job` (`camerata_server::lib`)
     // exactly — see `camerata_server::report_export::apply_evidence_gate`'s doc comment. Must
     // run before the ledger summary below (so a fired gate's stage shows up in it) and before
     // `report` is sealed.
     camerata_server::report_export::apply_evidence_gate(&mut report);
     // Corpus severity bounds over the FINAL row set (preview, dep-audit and evidence-gate rows
-    // are appended after `audit_repos`' own bounding) — mirrors `onboard_audit`'s call site.
+    // are appended after `audit_repos`' own bounding), as the app's scan job does.
     camerata_server::severity_bounds::apply_scan_severity_bounds(
         &mut report.findings,
         corpus.as_ref(),
@@ -1885,6 +1940,13 @@ async fn run_inspect_pipeline_as(
             ),
         )
         .await;
+    }
+    // Every Claude Code session the run created, stage 2's included (#890): the snapshot after
+    // stage 1 misses the rule fit judge, the group reviewer and the duplicate check, whose prompts
+    // carry the client's paths, findings and code excerpts. Taken again after the last model call
+    // and before the report is sealed and saved, as the app's paths do (#831).
+    if seams.llm.is_none() {
+        report.provenance.model_sessions = sessions.snapshot();
     }
     // The group reviewer and the duplicate check were the last model stages. A rerun that needed
     // a reply the run does not hold is refused here as a whole, naming every missing reply of
@@ -1975,6 +2037,12 @@ async fn run_inspect_pipeline_as(
         || camerata_server::run_store::engine_pin::ScanBuild::from_pin(&engine_pin),
         |pin| camerata_server::run_store::engine_pin::ScanBuild::from_pin(&pin),
     ));
+    // The inspection date (#780): the saved run's start, which a resume keeps, so a run resumed
+    // after midnight still prints the day it started.
+    camerata_server::run_store::stamp_inspection_date(
+        &mut report,
+        store.as_ref().map(|s| s.record()).as_ref(),
+    );
     let report = report.seal();
 
     // The sealed report, saved in the run's own folder (never in the export) so the app can
@@ -2127,6 +2195,10 @@ async fn run_inspect_pipeline_as(
     // it back the same verified way; a client run never gets here without a run folder. A run
     // whose rule corpus did not load in full is refused first, naming the file (#628): its
     // snapshot is that short corpus, and a run with no corpus folder kept none at all.
+    // Since #816 no run starts on a short library, so a report here never carries the record
+    // (`unloaded_rule_files`); the check stays as defense for the one writer that still can
+    // (`record_corpus_load_failures`). The refusal itself is proven where an export meets such a
+    // saved report: `corpus_fail_closed_e2e` in the server crate.
     let rules = match camerata_server::run_store::rule_snapshot::refuse_unloaded_rules(&report)
         .and_then(|()| {
             store.as_ref().map_or_else(
@@ -2277,22 +2349,25 @@ fn refuse_rerun_with_misses(
 }
 
 /// Open the saved run `run_id` to resume it (the one implementation lives in
-/// [`camerata_server::run_store::open_for_resume`]; the cockpit's button uses it too).
+/// [`camerata_server::run_store::open_for_resume`]; the cockpit's button uses it too), and the
+/// text of its estimate under `max_cost_usd`: the limit this run's spend guard holds it to, so an
+/// estimate that is not known says the run stops there (#576).
 fn open_for_resume(
     run_id: &str,
     sources: &[(String, PathBuf)],
     ai_scan_key: &camerata_server::scan_cache::AiScanKey,
     models: &camerata_server::run_store::ModelsRecord,
     pin: &camerata_server::run_store::engine_pin::EnginePin,
+    max_cost_usd: Option<f64>,
 ) -> Result<(Arc<camerata_server::run_store::RunStore>, String), InspectError> {
-    camerata_server::run_store::open_for_resume(run_id, sources, ai_scan_key, models, pin).map_err(
-        |e| match e {
+    camerata_server::run_store::open_for_resume(run_id, sources, ai_scan_key, models, pin)
+        .map(|(store, estimate)| (store, estimate.under_limit(max_cost_usd).render()))
+        .map_err(|e| match e {
             camerata_server::run_store::RunStoreError::AlreadyComplete(m) => {
                 InspectError::AlreadyComplete(m)
             }
             other => InspectError::Failed(other.to_string()),
-        },
-    )
+        })
 }
 
 /// The rule snapshot of an internal run with no run folder: written beside the ledger
@@ -2486,7 +2561,8 @@ pub async fn run_resume(
     max_cost_usd: Option<f64>,
 ) -> Result<InspectOutcome, InspectError> {
     let store = &camerata_server::credentials::KeyringCredentialStore;
-    let has_api_key = api_key_present(store);
+    // Looked up only once the resume's folders pass the root check (#995).
+    let has_api_key = || api_key_present(store);
     // Ctrl+C and SIGTERM stop the resume as they stop a run (#583).
     operator_stop::run_stoppable(operator_stop::spawn_stop_listener(), |control| {
         resume_inspect_controlled(
@@ -2494,7 +2570,7 @@ pub async fn run_resume(
             repos,
             export,
             max_cost_usd,
-            has_api_key,
+            &has_api_key,
             store,
             Seams {
                 resume: None,
@@ -2525,7 +2601,7 @@ pub async fn resume_inspect(
         repos,
         export,
         max_cost_usd,
-        has_api_key,
+        &|| has_api_key,
         creds,
         seams,
         Arc::new(camerata_server::operator_stop::RunControl::new()),
@@ -2534,18 +2610,22 @@ pub async fn resume_inspect(
 }
 
 /// [`resume_inspect`] on the run control `control` (see [`run_inspect_pipeline_controlled`]).
+/// `has_api_key` is asked only after the folders typed and the run's saved folders pass the root
+/// check (#995), so a resume of a subfolder never looks the key up.
 #[allow(clippy::too_many_arguments)]
 pub async fn resume_inspect_controlled(
     run: &str,
     repos: &[PathBuf],
     export: Option<PathBuf>,
     max_cost_usd: Option<f64>,
-    has_api_key: bool,
+    has_api_key: &(dyn Fn() -> bool + Sync),
     creds: &dyn camerata_server::credentials::CredentialStore,
     seams: Seams<'_>,
     control: Arc<camerata_server::operator_stop::RunControl>,
 ) -> Result<InspectOutcome, InspectError> {
     use camerata_server::run_store as rs;
+    // #995: a subfolder typed with `--resume` is refused before anything is looked up.
+    refuse_subfolders(repos)?;
     let project_key = match repos {
         [] => None,
         [one] => Some(camerata_server::scan_cache::state_dir::repo_state_key(one)),
@@ -2553,7 +2633,7 @@ pub async fn resume_inspect_controlled(
             many,
         )),
     };
-    let run_id = rs::resolve_run(run, project_key.as_deref(), rs::RunOrigin::Cli)
+    let run_id = rs::resolve_run_to_resume(run, project_key.as_deref(), rs::RunOrigin::Cli)
         .map_err(|e| InspectError::Failed(e.to_string()))?;
     let record = rs::read_record(&run_id).map_err(|e| InspectError::Failed(e.to_string()))?;
     // A run the cockpit started saved the cockpit's scan request, not these flags, and it needs
@@ -2565,17 +2645,23 @@ pub async fn resume_inspect_controlled(
              resumes runs started from the command line"
         )));
     }
-    let mut args: InspectArgs = serde_json::from_value(record.args.clone()).map_err(|e| {
-        InspectError::Failed(format!(
-            "run {run_id} did not save the arguments it was started with ({e}); start a new run"
-        ))
-    })?;
+    repo_folders::refuse_repeatability_pass(&run_id, record.origin, "--resume")?;
+    let mut args = repo_folders::saved_args(&run_id, &record.args)?;
+    // #995: a run saved on a subfolder (before the rule) is refused, naming the root, before the
+    // key lookup below.
+    refuse_subfolders(&args.repo_dirs())?;
     if let Some(export) = export {
         args.export = export;
     }
     if max_cost_usd.is_some() {
         args.max_cost_usd = max_cost_usd;
     }
+    // A resume keeps its build, but its finish (the date version 1 is sealed by) would read a
+    // test clock: a client run refuses while one is set (#780), before any key lookup.
+    if let Some(why) = camerata_server::run_clock::client_refusal(args.client_engagement) {
+        return Err(InspectError::Failed(why));
+    }
+    let has_api_key = has_api_key();
     if seams.llm.is_none() {
         require_api_key_for_client_inspection(args.backend, has_api_key)?;
     }
@@ -2591,6 +2677,43 @@ pub async fn resume_inspect_controlled(
     )
     .await
 }
+
+/// The client lock on every model a resumed run will call, checked on the controls it will run
+/// with (the kept models included), before any call: the refusal as the command line words it,
+/// or `None` when the resume may run. A model refusal gets [`RESUME_MODEL_LOCK_FIX`] and a rule
+/// index refusal gets [`RESUME_RULE_INDEX_FIX`] (#885).
+pub(crate) fn resume_client_lock_refusal(
+    client_engagement: bool,
+    backend: ProjectBackend,
+    model: Option<&str>,
+    calibration_model: Option<&str>,
+    selected_rule_ids: &[&str],
+    controls: &camerata_server::cost_cap::RunControls,
+) -> Option<String> {
+    camerata_server::client_lock::refusal_for_run_models(
+        client_engagement,
+        backend,
+        model,
+        calibration_model,
+        false,
+        selected_rule_ids,
+        controls,
+    )
+    .map(|why| why.worded(RESUME_MODEL_LOCK_FIX, RESUME_RULE_INDEX_FIX))
+}
+
+/// What the command line tells the operator to change when the client lock refuses a model a
+/// resumed run keeps.
+pub(crate) const RESUME_MODEL_LOCK_FIX: &str = "The run being resumed keeps the group review \
+     model it started on. Start a new run with `--backend api` and Anthropic models, or pass \
+     `--internal` if this is your own development and not client work.";
+
+/// What the command line tells the operator to change when a resume is refused for the rule
+/// index (#885). A resume reloads the arguments the run was saved with, so leaving the flag out
+/// of the resume changes nothing: only a new run does.
+pub(crate) const RESUME_RULE_INDEX_FIX: &str = "The run being resumed keeps the rule index it \
+     started with (on). Start a new run without `--finder-rule-index`, or with `--internal` if \
+     this is your own development and not client work.";
 
 /// Production entry point for `camerata inspect --rerun-deterministic <RUN>` (#588): rerun the
 /// deterministic stages of a saved run on this build with no model calls. No key is read and none
@@ -2634,7 +2757,7 @@ pub async fn rerun_deterministic_inspect(
             many,
         )),
     };
-    let run_id = rs::resolve_run(run, project_key.as_deref(), rs::RunOrigin::Cli)
+    let run_id = rs::resolve_run_to_resume(run, project_key.as_deref(), rs::RunOrigin::Cli)
         .map_err(|e| InspectError::Failed(e.to_string()))?;
     let record = rs::read_record(&run_id).map_err(|e| InspectError::Failed(e.to_string()))?;
     if record.origin == rs::RunOrigin::Cockpit {
@@ -2643,11 +2766,8 @@ pub async fn rerun_deterministic_inspect(
              reruns runs started from the command line"
         )));
     }
-    let mut args: InspectArgs = serde_json::from_value(record.args.clone()).map_err(|e| {
-        InspectError::Failed(format!(
-            "run {run_id} did not save the arguments it was started with ({e}); start a new run"
-        ))
-    })?;
+    repo_folders::refuse_repeatability_pass(&run_id, record.origin, "--rerun-deterministic")?;
+    let mut args = repo_folders::saved_args(&run_id, &record.args)?;
     if let Some(export) = export {
         args.export = export;
     }
@@ -3007,6 +3127,13 @@ async fn run_inspect_with_store_controlled(
     store: &dyn camerata_server::credentials::CredentialStore,
     control: Arc<camerata_server::operator_stop::RunControl>,
 ) -> Result<InspectOutcome, InspectError> {
+    // A test clock refuses a client run before anything else is looked up (#780).
+    if let Some(why) = camerata_server::run_clock::client_refusal(args.client_engagement) {
+        return Err(InspectError::Failed(why));
+    }
+    // #995: a subfolder is refused before the key lookup, so the refusal names the root and a
+    // refused command never reads the Keychain.
+    refuse_subfolders(&args.repo_dirs())?;
     let has_api_key = api_key_present(store);
     require_api_key_for_client_inspection(args.backend, has_api_key)?;
     refuse_unfit_build_for_client(
@@ -3184,6 +3311,9 @@ pub(crate) fn cli_version_refusal(
 
 #[cfg(test)]
 mod finder_tests;
+
+#[cfg(test)]
+mod resume_lock_tests;
 
 #[cfg(test)]
 mod tests {
@@ -4020,6 +4150,8 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn run_inspect_with_store_uses_the_store_key_not_env() {
         let _env = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
+        // The API is a local address that refuses every call at once, naming it (#887).
+        let _dead_api = camerata_server::api_base::DeadApiGuard::set();
         let dir = tempfile::tempdir().unwrap();
         // A --repo that does not exist: validation fails AFTER the key check passes.
         let mut args = base_args(dir.path().join("nope"), dir.path().to_path_buf());

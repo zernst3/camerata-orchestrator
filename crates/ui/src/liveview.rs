@@ -26,6 +26,10 @@
 //! Only these routes exist: `/` (the page), `/ws` (the live connection), the two above and
 //! `/__health`. Anything else is a 404.
 //!
+//! The review mount's page takes `?inspection=<id>` (#790): the lanes open on that inspection, as
+//! #419's **Open** opens it in the desktop app, so an earlier one shows read only with **Open
+//! latest**. Without it they show the latest.
+//!
 //! # The whole app (`--app`)
 //!
 //! `camerata-ui liveview --app` serves the whole desktop app instead, for the click-through tests
@@ -46,7 +50,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
@@ -58,7 +62,7 @@ use dioxus::prelude::*;
 use dioxus_liveview::{axum_socket, interpreter_glue, LiveViewPool};
 
 use super::palette::{PaletteRoot, PaletteSlot};
-use super::review_shell::ReviewShellHost;
+use super::review_shell::{OpenInspection, ReviewShellHost};
 use super::scan::{AuditReportExportPanel, RuleHubRequest};
 use super::stack::{StackRoot, StackSlot};
 use super::tree::{DoorRequest, ShellRefresh};
@@ -188,8 +192,36 @@ pub(crate) fn router(mount: Mount, platform: Arc<RecordingPlatform>) -> Router {
         .with_state(served)
 }
 
+/// The page's query: the inspection the review lanes open on (#790); none is the latest.
+#[derive(Debug, Default, serde::Deserialize)]
+struct PageQuery {
+    #[serde(default)]
+    inspection: Option<String>,
+}
+
+/// The live connection's path, carrying the page's inspection. The id is percent-encoded, so
+/// whatever the address held, only letters, digits and `%` reach the page's script.
+fn ws_path(inspection: Option<&str>) -> String {
+    match inspection.map(str::trim).filter(|i| !i.is_empty()) {
+        None => WS_PATH.to_string(),
+        Some(id) => {
+            let encoded: String = id
+                .bytes()
+                .map(|b| {
+                    if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' {
+                        (b as char).to_string()
+                    } else {
+                        format!("%{b:02X}")
+                    }
+                })
+                .collect();
+            format!("{WS_PATH}?inspection={encoded}")
+        }
+    }
+}
+
 /// The page: an empty mount point and the script that connects to `/ws`.
-async fn page(State(served): State<Served>) -> Html<String> {
+async fn page(State(served): State<Served>, Query(q): Query<PageQuery>) -> Html<String> {
     let title = match served.mount {
         Mount::Review { .. } => "Camerata review (liveview)",
         Mount::App => "Camerata (liveview, whole app)",
@@ -199,15 +231,25 @@ async fn page(State(served): State<Served>) -> Html<String> {
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>{title}</title></head>\
          <body><div id=\"main\"></div>{}</body></html>",
-        interpreter_glue(WS_PATH)
+        interpreter_glue(&ws_path(q.inspection.as_deref()))
     ))
 }
 
-async fn live(ws: WebSocketUpgrade, State(served): State<Served>) -> impl IntoResponse {
+async fn live(
+    ws: WebSocketUpgrade,
+    State(served): State<Served>,
+    Query(q): Query<PageQuery>,
+) -> impl IntoResponse {
+    let inspection = q.inspection.filter(|i| !i.trim().is_empty());
     ws.on_upgrade(move |socket| async move {
         let socket = axum_socket(socket);
         let _ = match served.mount {
-            Mount::Review { project } => served.pool.launch_with_props(socket, root, project).await,
+            Mount::Review { project } => {
+                served
+                    .pool
+                    .launch_with_props(socket, root, (project, inspection))
+                    .await
+            }
             Mount::App => served.pool.launch(socket, app_root).await,
         };
     })
@@ -222,9 +264,9 @@ async fn calls(State(served): State<Served>) -> Json<Vec<Call>> {
     Json(served.platform.calls())
 }
 
-/// The root the pool launches for each connection.
-fn root(project_id: String) -> Element {
-    rsx! { LiveviewApp { project_id } }
+/// The root the pool launches for each connection: the project, and the inspection opened.
+fn root((project_id, inspection): (String, Option<String>)) -> Element {
+    rsx! { LiveviewApp { project_id, inspection } }
 }
 
 /// The root of the whole-app mount: the desktop window's own content.
@@ -234,8 +276,11 @@ fn app_root() -> Element {
 
 /// The review lanes and what they share, and nothing from the rest of the cockpit.
 #[component]
-fn LiveviewApp(project_id: String) -> Element {
+fn LiveviewApp(project_id: String, inspection: Option<String>) -> Element {
     crate::loading::provide_loading_context();
+    // The inspection the lanes show (#790), as #419's Open sets it; Open latest clears it.
+    let opened = use_signal(|| inspection.clone());
+    use_context_provider(|| OpenInspection(opened));
     // The toast stack the lanes push into ("Budget is now ...", "Copied the permalink").
     let toasts = use_signal(Vec::<Toast>::new);
     use_context_provider(|| toasts);
@@ -277,7 +322,15 @@ fn LiveviewApp(project_id: String) -> Element {
                     "The flat view is the Queue of the desktop app. This build serves the review lanes only."
                 }
             }
-            AuditReportExportPanel { project_id: project_id.clone(), dispositions }
+            // The export panel acts on the inspection the lanes show (#790): drawn afresh when
+            // **Open latest** changes it, so its gate and its export never hold the other one's.
+            for shown in std::iter::once(opened.read().clone()) {
+                AuditReportExportPanel {
+                    key: "{shown.as_deref().unwrap_or(\"latest\")}",
+                    project_id: project_id.clone(),
+                    dispositions,
+                }
+            }
         }
         StackRoot {}
         PaletteRoot {}
@@ -321,5 +374,20 @@ mod tests {
             })
         );
         assert!(parse_args(&args(&["--app", "--project", "p"])).is_err());
+    }
+
+    #[test]
+    fn the_page_hands_the_inspection_to_the_live_connection_and_nothing_else() {
+        assert_eq!(ws_path(None), "/ws");
+        assert_eq!(ws_path(Some("  ")), "/ws");
+        assert_eq!(
+            ws_path(Some("insp-proj-1-20261101-e174")),
+            "/ws?inspection=insp-proj-1-20261101-e174"
+        );
+        // Whatever the address held, only letters, digits, `-`, `_` and `%` reach the script.
+        assert_eq!(
+            ws_path(Some("a\"+x</script>")),
+            "/ws?inspection=a%22%2Bx%3C%2Fscript%3E"
+        );
     }
 }

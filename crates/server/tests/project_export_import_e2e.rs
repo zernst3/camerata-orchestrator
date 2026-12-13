@@ -131,6 +131,12 @@ fn import_via_handler_path(
             }
             _ => default_max_iterations(),
         },
+        // The travelling Run limits, checked the way the handler checks them (#877).
+        run_limits: camerata_api_types::limits::check_import(
+            &field_or_default::<camerata_api_types::limits::SavedLimits>(export, "limits").run,
+        )
+        .expect("an export's own limits import")
+        .run,
         tier_map: field_or_default(export, "tier_map"),
         process_rule_config: field_or_default(export, "process_rule_config"),
         step_models: field_or_default(export, "step_models"),
@@ -260,7 +266,7 @@ fn scope2_export_document_carries_no_uow_or_settings_or_drafts() {
 fn scope3_same_name_import_overwrites_in_place_keeping_id() {
     let store = ProjectStore::new();
     let original = store.create("Twin", vec!["me/old".to_string()]).unwrap();
-    let original_id = original.id.clone();
+    let original_id = original.id;
 
     // A second project (export from "elsewhere") with the SAME name but new config.
     let source_store = ProjectStore::new();
@@ -490,7 +496,7 @@ fn scope5_full_config_round_trips_through_import_new_and_overwrite() {
     let stub = ow_store
         .create("RichProj", vec!["stale/repo".to_string()])
         .unwrap();
-    let stub_id = stub.id.clone();
+    let stub_id = stub.id;
     let imported_ow = import_via_handler_path(&ow_store, &export, true);
     assert_eq!(imported_ow.id, stub_id, "overwrite keeps the same id");
     assert_eq!(

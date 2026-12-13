@@ -78,7 +78,7 @@ impl LlmPort for CapturingCompleter {
             cli_cost_usd: None,
             elapsed_ms: None,
             text: self.reply.clone(),
-            model: req.model.clone(),
+            model: req.model,
             backend: "capture".to_string(),
             cost_usd: Some(0.0),
             input_tokens: None,

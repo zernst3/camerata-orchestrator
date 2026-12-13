@@ -632,13 +632,10 @@ fn the_cors_clamp_still_lowers_a_doubted_row() {
 fn the_held_note_is_kept_when_the_row_already_has_the_most_notes() {
     let mut f = reviewed_row("SYN-NOTES-1", "low", "no");
     for n in 0..8 {
-        crate::severity_bounds::record_adjustment(&mut f, format!("severity raised, step {n}"));
+        crate::severity_bounds::record_adjustment(&mut f, &format!("severity raised, step {n}"));
     }
     assert_eq!(recorded_adjustments(&f).len(), 8);
-    crate::severity_bounds::record_adjustment(
-        &mut f,
-        "severity held at low pending a decision".to_string(),
-    );
+    crate::severity_bounds::record_adjustment(&mut f, "severity held at low pending a decision");
     let all = recorded_adjustments(&f);
     assert_eq!(all.len(), 8, "{all:?}");
     assert!(
@@ -650,7 +647,7 @@ fn the_held_note_is_kept_when_the_row_already_has_the_most_notes() {
         "the oldest note made room: {all:?}"
     );
     // A note that is not a held note is still dropped when the row is full.
-    crate::severity_bounds::record_adjustment(&mut f, "severity raised, step 9".to_string());
+    crate::severity_bounds::record_adjustment(&mut f, "severity raised, step 9");
     assert!(!recorded_adjustments(&f).contains(&"severity raised, step 9".to_string()));
 }
 

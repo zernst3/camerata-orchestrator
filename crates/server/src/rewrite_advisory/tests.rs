@@ -731,7 +731,7 @@ fn the_same_run_gives_byte_identical_json() {
         assert_eq!(advisory(&report.clone()).to_json(), first);
     }
     // And the row order does not change it.
-    let mut reversed = report.clone();
+    let mut reversed = report;
     reversed.findings.reverse();
     assert_eq!(advisory(&reversed).to_json(), first);
 }

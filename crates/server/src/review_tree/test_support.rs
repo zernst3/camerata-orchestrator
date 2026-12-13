@@ -53,8 +53,8 @@ pub(crate) fn head_of(group: &[Finding]) -> &Finding {
 }
 
 /// The row that heads a group of rows, as an owned row (the sub-group primary).
-pub(crate) fn head_row(group: Vec<Finding>) -> Finding {
-    head_of(&group).clone()
+pub(crate) fn head_row(group: &[Finding]) -> Finding {
+    head_of(group).clone()
 }
 
 /// One row per cluster: the row that heads it, untouched.

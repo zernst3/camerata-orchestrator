@@ -128,7 +128,40 @@ pub(crate) async fn export_project(
     // stored project keeps it) and the operator sets it again for the engagement on import.
     let mut project = project;
     project.client_name.clear();
+    // The Run limits that stay on each machine (the budgets, #877) are not written into the file.
+    // The per-unit budget is kept as `dev_run_spend_limit_cents`, outside the limits map.
+    project.limits = project.limits.for_export();
+    project.dev_run_spend_limit_cents = None;
     Ok(Json(ProjectExportDoc { project, routines }))
+}
+
+fn default_import_max_iterations() -> serde_json::Value {
+    serde_json::Value::from(crate::project::default_max_iterations())
+}
+
+/// Check the Run limits an import file carries (#877), one rule for every row: each row that
+/// travels is checked against its bounds like a save, and a value outside them refuses the
+/// whole import with the field, the value and the range (never clamped). A row that stays on
+/// each machine is not read. The Loop guard travels as `max_iterations` and the per-unit budget
+/// as `dev_run_spend_limit_cents`, so both are put under their limit ids first.
+pub(crate) fn check_import_limits(
+    req: &ImportProjectReq,
+) -> Result<camerata_api_types::limits::CheckedImport, String> {
+    use camerata_api_types::limits::LimitKey;
+    let mut run = req.limits.run.clone();
+    run.insert(
+        LimitKey::LoopGuard.id().to_string(),
+        req.max_iterations.clone(),
+    );
+    if let Some(cents) = req
+        .dev_run_spend_limit_cents
+        .as_ref()
+        .filter(|v| !v.is_null())
+    {
+        run.entry(LimitKey::PerUnitBudgetDollars.id().to_string())
+            .or_insert_with(|| cents.clone());
+    }
+    camerata_api_types::limits::check_import(&run)
 }
 
 /// A project import document (a prior export). `id` in the JSON is ignored — the import
@@ -146,8 +179,19 @@ pub(crate) struct ImportProjectReq {
     pub(crate) onboarded: Vec<String>,
     /// Loop-guard iteration cap (#111). `#[serde(default)]` (via the project's helper) keeps
     /// back-compat with older exports that omit it.
-    #[serde(default = "crate::project::default_max_iterations")]
-    pub(crate) max_iterations: usize,
+    /// Read raw so a negative number or one that is not a whole number is refused by name, not
+    /// by the parser (#877).
+    #[serde(default = "default_import_max_iterations")]
+    pub(crate) max_iterations: serde_json::Value,
+    /// The source project's saved limits (#673). Only the Run limits rows that travel are read
+    /// (#877); the effort settings and the rows that stay on each machine are not. An export no
+    /// longer writes effort (#993); an older file that does is only named in the summary.
+    #[serde(default)]
+    pub(crate) limits: camerata_api_types::limits::SavedLimits,
+    /// The source project's per-unit budget, in an export made before #877. Read only to name it
+    /// in the import summary as left out: it stays on each machine.
+    #[serde(default)]
+    pub(crate) dev_run_spend_limit_cents: Option<serde_json::Value>,
     /// Per-capability-band model mapping (ORCH-MODEL-TIERING-1). Transferable config (#111);
     /// `#[serde(default)]` for back-compat with older exports.
     #[serde(default)]
@@ -269,13 +313,29 @@ pub(crate) async fn import_project(
     Json(req): Json<ImportProjectReq>,
 ) -> Json<serde_json::Value> {
     use crate::project::{ImportOutcome, ProjectImport};
+    // Every Run limits row that travels is checked like a save: out of its bounds, the import is
+    // refused before anything is created or overwritten (#877).
+    let mut limits = match check_import_limits(&req) {
+        Ok(limits) => limits,
+        Err(why) => return Json(serde_json::json!({ "ok": false, "message": why })),
+    };
+    // An export made before #993 still carries effort settings. They are never read: the import
+    // goes on normally and its summary says this machine's effort settings apply.
+    limits.summary.effort_left_out = req.limits.carries_effort();
+    let loop_guard = limits
+        .run
+        .get(camerata_api_types::limits::LimitKey::LoopGuard.id())
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or_else(crate::project::default_max_iterations);
     let name = req.name.clone();
     let imported_routines = req.routines;
     let import = ProjectImport {
         repos: req.repos,
         ruleset: req.ruleset,
         onboarded: req.onboarded,
-        max_iterations: req.max_iterations,
+        max_iterations: loop_guard,
+        run_limits: limits.run.clone(),
         tier_map: req.tier_map,
         process_rule_config: req.process_rule_config,
         step_models: req.step_models,
@@ -294,11 +354,27 @@ pub(crate) async fn import_project(
     {
         Some(ImportOutcome::Created(p)) => {
             import_project_routines(&state, &p.id, &imported_routines);
-            Json(serde_json::json!({ "ok": true, "project": p, "overwritten": false }))
+            Json(serde_json::json!({
+                "ok": true, "project": p, "overwritten": false, "limits": limits.summary
+            }))
         }
-        Some(ImportOutcome::Overwritten(p)) => {
+        Some(ImportOutcome::Overwritten(p, before)) => {
             import_project_routines(&state, &p.id, &imported_routines);
-            Json(serde_json::json!({ "ok": true, "project": p, "overwritten": true }))
+            // Name every limit the overwrite changed on this machine, a row the file leaves out
+            // and so sends back to its default included (#877).
+            let mut before_run = before.limits.run;
+            before_run.insert(
+                camerata_api_types::limits::LimitKey::LoopGuard
+                    .id()
+                    .to_string(),
+                serde_json::Value::from(before.max_iterations),
+            );
+            Json(serde_json::json!({
+                "ok": true,
+                "project": p,
+                "overwritten": true,
+                "limits": limits.overwrite_summary(&before_run)
+            }))
         }
         Some(ImportOutcome::Conflict) => Json(serde_json::json!({
             "ok": false,
@@ -412,30 +488,6 @@ pub(crate) async fn add_custom_rule(
     match state
         .projects
         .update(&id, |p| p.merge_custom(std::slice::from_ref(&rule)))
-    {
-        Some(p) => Json(serde_json::json!({ "ok": true, "project": p })),
-        None => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
-    }
-}
-
-/// Update a project's loop-guard ceiling (#29): the max developer→checker
-/// bounce-and-revise iterations a stage may take before the fleet stops and
-/// raises the outstanding violations for human review. Clamped to at least `1`
-/// (a found violation always earns one bounce; the guard caps the loop, it never
-/// disables it).
-#[derive(serde::Deserialize)]
-pub(crate) struct MaxIterationsReq {
-    pub(crate) max_iterations: usize,
-}
-
-pub(crate) async fn set_max_iterations(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(req): Json<MaxIterationsReq>,
-) -> Json<serde_json::Value> {
-    match state
-        .projects
-        .update(&id, |p| p.set_max_iterations(req.max_iterations))
     {
         Some(p) => Json(serde_json::json!({ "ok": true, "project": p })),
         None => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
@@ -865,6 +917,11 @@ pub(crate) async fn set_step_model(
     if req.step.trim().eq_ignore_ascii_case("finder") {
         return set_project_finder(&state, &id, req.model.trim());
     }
+    // The agent finder's rule index (#787) is a switch (`on` or `off`), not a model; it lives
+    // with the review settings beside the finder and rides the same route.
+    if req.step.trim().eq_ignore_ascii_case("finder_rule_index") {
+        return set_finder_rule_index(&state, &id, req.model.trim());
+    }
     let Some(step) = parse_step_kind(&req.step) else {
         return Json(serde_json::json!({ "ok": false, "message": "unknown step" }));
     };
@@ -973,6 +1030,41 @@ fn set_project_finder(state: &AppState, id: &str, word: &str) -> Json<serde_json
     }
 }
 
+/// Set the agent finder's rule index (`step: "finder_rule_index"` on the step-models route,
+/// #787): `on` or `off`, any letter case. The other review settings are kept as they are.
+/// Anything else is refused and changes nothing.
+fn set_finder_rule_index(state: &AppState, id: &str, word: &str) -> Json<serde_json::Value> {
+    let on = match word.to_ascii_lowercase().as_str() {
+        "on" => true,
+        "off" => false,
+        _ => {
+            return Json(
+                serde_json::json!({ "ok": false, "message": "the rule index must be on or off" }),
+            )
+        }
+    };
+    let Some(project) = state.projects.get(id) else {
+        return Json(serde_json::json!({ "ok": false, "message": "no such project" }));
+    };
+    // A client engagement refuses the experimental index until it is graded (the client lock).
+    // Turning it off is always allowed.
+    if on && project.client_engagement {
+        return Json(serde_json::json!({
+            "ok": false,
+            "message": crate::client_lock::RULE_INDEX_REFUSAL,
+        }));
+    }
+    let settings = camerata_api_types::project::ReviewSettings {
+        finder_rule_index: on,
+        ..project.review
+    };
+    match state.projects.set_review_settings(id, settings) {
+        Some(Ok(p)) => Json(serde_json::json!({ "ok": true, "project": p })),
+        Some(Err(message)) => Json(serde_json::json!({ "ok": false, "message": message })),
+        None => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
+    }
+}
+
 /// Body for `POST /api/projects/:id/backend`: the project's new backend setting
 /// (`docs/design/2026-09-22_per-project-backend.md`). `backend` must be `"cli"` or `"api"`
 /// (case-insensitive, trimmed); anything else is rejected with `{ ok: false, message }`.
@@ -1032,31 +1124,6 @@ pub(crate) async fn set_client_engagement_handler(
     ) {
         Some(p) => Json(serde_json::json!({ "ok": true, "project": p })),
         None => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
-    }
-}
-
-/// Body for `POST /api/projects/:id/dev-run-spend-limit`.
-#[derive(serde::Deserialize)]
-pub(crate) struct SetDevRunSpendLimitReq {
-    /// Whole US cents; `null` clears the limit.
-    pub(crate) dev_run_spend_limit_cents: Option<u64>,
-}
-
-/// `POST /api/projects/:id/dev-run-spend-limit` - set (or clear) the most one governed dev run
-/// of the project may spend. A client engagement's dev run is refused without one. Same
-/// `{ ok, project }` / `{ ok: false, message }` shape as `set_client_engagement_handler`.
-pub(crate) async fn set_dev_run_spend_limit_handler(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(req): Json<SetDevRunSpendLimitReq>,
-) -> Json<serde_json::Value> {
-    match state
-        .projects
-        .set_dev_run_spend_limit(&id, req.dev_run_spend_limit_cents)
-    {
-        Ok(Some(p)) => Json(serde_json::json!({ "ok": true, "project": p })),
-        Ok(None) => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
-        Err(message) => Json(serde_json::json!({ "ok": false, "message": message })),
     }
 }
 
@@ -1381,7 +1448,8 @@ pub(crate) async fn rescan_alternatives_handler(
 
     // Same session bookkeeping as `audit_repos`: this rescan re-reads client source into model
     // prompts, so the Claude Code sessions it spawns belong on the inspection entry too.
-    let model_sessions = crate::llm::SessionSink::new();
+    // Each session goes on the project's list on disk before its call is made (#889).
+    let model_sessions = crate::session_lists::sink_for_loose(Some(&project.id));
     let llm = crate::onboard::build_llm(
         state.credential_store.as_ref(),
         llm_backend,

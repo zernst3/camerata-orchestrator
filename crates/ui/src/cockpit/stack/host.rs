@@ -30,7 +30,7 @@ fn StackHost(link: StackLink, open: StackOpen) -> Element {
     let on_open_viewer = link.on_open_viewer;
     let on_close_cb = link.on_close;
     let mut state = use_signal({
-        let open = open.clone();
+        let open = open;
         move || {
             StackState::new(
                 open.label.clone(),

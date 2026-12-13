@@ -243,7 +243,7 @@ impl Default for TriageModel {
 // A note on chorale, because the design document is wrong about it and the wrong version is
 // what a future reader will find first. Design §13's dependency check recorded
 // `detail_renderer` / `set_detail_column_enabled` / `detail_column_enabled` as "the docked
-// pane" in chorale 0.2.3. They are not. `detail_renderer` is an EXPANDABLE INLINE ROW DETAIL:
+// pane" in chorale. They are not. `detail_renderer` is an EXPANDABLE INLINE ROW DETAIL:
 // `chorale-dioxus` renders it as `<tr class="chorale-detail-panel"><td colspan=N>…</td></tr>`
 // directly beneath its parent row (`detail_panel_tr`, components.rs:1998), with a chevron
 // column to expand it. That is a different thing from a pane docked beside the table, and it

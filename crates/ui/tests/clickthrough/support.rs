@@ -21,16 +21,24 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use headless_chrome::browser::tab::ModifierKey;
+use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::{Browser, LaunchOptionsBuilder, Tab};
 use serde_json::{json, Value};
 
 use crate::app_server::AppServer;
+
+#[path = "../common/watchdog.rs"]
+mod watchdog;
+use watchdog::{watchdog, Killed};
+#[path = "press.rs"]
+mod press;
+use press::{Unpressed, PRESS_JS};
 
 /// The fixture the seed command loads.
 pub fn fixture_dir() -> PathBuf {
@@ -51,6 +59,19 @@ const LOADING_MARKERS: &str = ".review-loading, .sites-loading";
 /// How many times a click is tried again when the app re-drew its target under it, or the press
 /// landed on something else.
 const CLICK_RETRIES: usize = 3;
+
+/// `CAMERATA_CLICK_CPU_SLOWDOWN=<N>`: run every page N times slower than this machine can (Chrome's
+/// own CPU throttling, over the DevTools protocol), as a loaded machine does (#917). Unset, or
+/// below 2, the page runs at full speed. A value that is not a number fails the test: a slowdown
+/// asked for and silently not applied would prove nothing.
+fn cpu_slowdown() -> Option<f64> {
+    let raw = std::env::var("CAMERATA_CLICK_CPU_SLOWDOWN").ok()?;
+    let rate: f64 = raw
+        .trim()
+        .parse()
+        .unwrap_or_else(|_| panic!("CAMERATA_CLICK_CPU_SLOWDOWN is {raw:?}, not a number (try 6)"));
+    (rate >= 2.0).then_some(rate)
+}
 
 /// How long a press has to reach its target once Chrome has sent it. Chrome dispatches the press
 /// before it answers, so the target has it at once; this only covers a busy machine.
@@ -438,12 +459,23 @@ pub struct SeededProject<'a> {
     pub data: &'a Path,
     /// The git clone of the project's repository the seed wrote and linked.
     pub clone: &'a Path,
+    /// Whether the server is this process (the whole-app mount) rather than `camerata-server` as a
+    /// process. Only this process has the test rig's dead API address (#887): the server binary is
+    /// a plain build, without the `test-support` feature.
+    pub in_process: bool,
 }
 
 #[allow(dead_code)]
 impl SeededProject<'_> {
     /// POST `body` to `path` (`/api/...`) on the server, which must answer 200. Its JSON body.
     pub fn post(&self, path: &str, body: &Value) -> Value {
+        // #887: a made-up Anthropic key is safe only where a call that got past the recorded
+        // judgments goes to the dead API address, which the server as a process does not have.
+        assert!(
+            self.in_process || !path.starts_with("/api/credentials/anthropic"),
+            "a seed saves an Anthropic key ({path}) on the review mount, whose server is a plain \
+             build that would send it to the real API: open this seed with `Stack::open_app`"
+        );
         let (status, text) = post_json(&format!("{}{path}", self.server), body);
         assert_eq!(status, 200, "the seed's POST {path} failed: {text}");
         serde_json::from_str(&text).unwrap_or(Value::Null)
@@ -543,47 +575,10 @@ enum Server {
 }
 
 /// Tests share one machine and one Chrome install: run them one at a time.
-fn serial() -> MutexGuard<'static, ()> {
+pub(crate) fn serial() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-struct Killed(Child);
-
-impl Drop for Killed {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-/// A shell that outlives this process only to kill what it started (#775): it waits while this
-/// process is alive, then kills `pids` and every process started with `profile` (Chrome's helpers
-/// carry its profile folder on their command line). It runs in its own process group, so a Ctrl-C
-/// or a test runner's kill of this process's group does not take it down first. In the normal case
-/// the stack's drop stops every process itself and then kills this shell, which has done nothing.
-fn watchdog(pids: &[u32], profile: &Path) -> Killed {
-    use std::os::unix::process::CommandExt;
-    let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
-    let script = format!(
-        "while kill -0 {parent} 2>/dev/null; do sleep 1; done; kill -9 {pids} 2>/dev/null; \
-         pkill -9 -f -- \"$1\"",
-        parent = std::process::id(),
-        pids = pids.join(" ")
-    );
-    let child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(script)
-        .arg("click-through-watchdog")
-        .arg(profile)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .expect("the watchdog starts");
-    Killed(child)
 }
 
 /// A fresh seeded server, the liveview build in front of it and a Chrome tab on the page.
@@ -640,6 +635,14 @@ impl Stack {
     /// Chrome. Waits until the Projects home has drawn and its first reads have landed.
     pub fn open_app(seed: Seed) -> Self {
         Self::open_with(seed, None, |_| {}, Mount::App)
+    }
+
+    /// [`Self::open_app`], with `prepare` run over the seeded data folder before the server starts:
+    /// for a store state the app's own routes refuse to make now, such as a local folder saved
+    /// before a rule existed (#834).
+    #[allow(dead_code)]
+    pub fn open_app_with(seed: Seed, prepare: impl FnOnce(&Path)) -> Self {
+        Self::open_with(seed, None, prepare, Mount::App)
     }
 
     /// The same as [`Self::open`], with the proxy holding every read whose path ends with
@@ -770,6 +773,7 @@ impl Stack {
                 project: &project,
                 data: data.path(),
                 clone: &clone,
+                in_process: matches!(mount, Mount::App),
             });
         }
 
@@ -854,13 +858,17 @@ impl Stack {
         if let Server::Process(child) = &server_guard {
             pids.push(child.0.id());
         }
-        let early_watch = watchdog(&pids, &profile);
+        let early_watch = watchdog("click-through-watchdog", &pids, &profile);
         let browser = Browser::new(options).expect("Chrome starts");
         pids.extend(browser.get_process_id());
-        let watch = watchdog(&pids, &profile);
+        let watch = watchdog("click-through-watchdog", &pids, &profile);
         drop(early_watch);
         let tab = browser.new_tab().expect("a tab");
         tab.set_default_timeout(PATIENCE);
+        if let Some(rate) = cpu_slowdown() {
+            tab.call_method(Emulation::SetCPUThrottlingRate { rate })
+                .expect("Chrome slows the page's CPU");
+        }
 
         let stack = Self {
             api,
@@ -1006,11 +1014,24 @@ impl Stack {
         self.load_page();
     }
 
+    /// Load the page with `query` after its path (`inspection=<id>`, #790), the way a link that
+    /// opens one inspection would, and install the helpers. The page's first reads are not
+    /// awaited: the test waits on what it expects the page to show.
+    pub fn load_page_with(&self, query: &str) {
+        let url = format!("{}/?{query}", self.page.trim_end_matches('/'));
+        self.tab.navigate_to(&url).expect("the page loads");
+        self.tab.wait_until_navigated().expect("the page loaded");
+        self.install_helpers();
+    }
+
     /// The page's own helper functions (`T.*`), installed after every navigation.
     fn install_helpers(&self) {
         self.tab
             .evaluate(HELPERS_JS, false)
             .expect("the helpers install");
+        self.tab
+            .evaluate(PRESS_JS, false)
+            .expect("the press helpers install");
     }
 
     // ── What the page says ──
@@ -1107,13 +1128,22 @@ impl Stack {
         );
     }
 
-    /// Mark the target with `mark_expr` (waiting for it to exist), find the marked node and press
-    /// it. The app can re-draw the target between the find and the press, and Chrome then says
-    /// the node is detached; or the page can move under the pointer between Chrome's reading of
-    /// where the target is and the press, and the press lands on something inert (the target's own
-    /// click listener, set by the mark, says whether it had it). Either way: mark again and retry,
-    /// at most [`CLICK_RETRIES`] times, then panic with the first message and the last. A press
-    /// on something else that acts, and any other failure, panics at once.
+    /// Mark the target with `mark_expr` (waiting for it to exist), aim at it and press it
+    /// ([`Self::aim_and_press`], in `press.rs`).
+    ///
+    /// The press is never blind (#917). Before the pointer moves, and again once it is on the
+    /// target, the page must hold still: the target's box, the point to press and what is on top
+    /// there the same for three animation frames running, with the target on top. The press then
+    /// goes out at that very point, and the page's guard stops any part of it that would still
+    /// reach something else that acts before the app's listeners see it. A target something else
+    /// covers is not pressed: once [`PATIENCE`] runs out the test fails, naming what covers it.
+    ///
+    /// The app can re-draw the target between the find and the press: Chrome then says the node is
+    /// detached, or the page says neither it nor a copy of it in its place is there. Either way:
+    /// mark again and retry, at most [`CLICK_RETRIES`] times, then panic with the first message and
+    /// the last. A press that landed on something inert (the page moved between the press and its
+    /// release) is pressed again the same way. A press that would reach something else that acts,
+    /// and any other failure, panics at once.
     fn click_marked(&self, what: &str, mark_expr: &str, between: impl FnOnce(&Self)) {
         let mut between = Some(between);
         let mut first_failure: Option<String> = None;
@@ -1128,30 +1158,35 @@ impl Stack {
                     let retry = text.contains("detached") || text.contains("No node");
                     (format!("the marked element is gone: {text}"), retry)
                 }
-                Ok(el) => {
+                Ok(_) => {
                     if let Some(hook) = between.take() {
                         hook(self);
                     }
-                    match el.click().map(|_| self.press_verdict()) {
-                        // The press is real mouse input at the target's middle: whatever is under
-                        // the pointer then gets it. The target had it (or the copy the app re-drew
-                        // in its place, the same control in the same row, or a control holding
-                        // the target): done, and never pressed again (a second press would export
-                        // or start twice).
+                    match self.aim_and_press(what) {
+                        // The target had it (or the copy the app re-drew in its place, the same
+                        // control in the same row, or a control holding the target): done, and
+                        // never pressed again (a second press would export or start twice).
                         Ok(verdict) if verdict == "landed" => {
                             self.js("T.unmark()");
                             return;
                         }
-                        // Something else that acts had it (another control, a twin in another
-                        // row, a row or overlay with a click handler): the app may have acted on
-                        // it, so the test is no longer where it thinks it is.
+                        // The guard stopped a part of the press that would have reached something
+                        // else that acts: the app never saw it, but the page moved after the last
+                        // check, so the test is no longer where it thinks it is.
+                        Ok(verdict) if verdict.starts_with("blocked:") => panic!(
+                            "the press on {what} would have landed on {}: the page moved under it \
+                             after the last check, and the press was stopped before the app saw \
+                             it, so the test cannot go on",
+                            &verdict["blocked:".len()..]
+                        ),
+                        // Something else that acts had it: the app may have acted on it.
                         Ok(verdict) if verdict.starts_with("stray:") => panic!(
                             "the press on {what} landed on {}: the app may have acted on it, so \
                              the test cannot go on",
                             &verdict["stray:".len()..]
                         ),
-                        // The page moved between the find and the press and something inert had
-                        // it (or nothing did): the target never had it, so press again.
+                        // The page moved between the press and its release and something inert
+                        // had the click (or nothing did): the target never had it, so press again.
                         Ok(verdict) => (
                             format!(
                                 "the press on {what} landed on {} instead",
@@ -1161,11 +1196,8 @@ impl Stack {
                             ),
                             true,
                         ),
-                        Err(e) => {
-                            let text = e.to_string();
-                            let retry = text.contains("detached") || text.contains("No node");
-                            (format!("clicking {what} failed: {text}"), retry)
-                        }
+                        Err(Unpressed::Gone(text)) => (text, true),
+                        Err(Unpressed::Refused(text)) => panic!("{text}"),
                     }
                 }
             };
@@ -1198,6 +1230,16 @@ impl Stack {
         self.tab
             .press_key(key)
             .unwrap_or_else(|e| panic!("pressing {key} failed: {e}"));
+    }
+
+    /// A real mouse press at the page point (`x`, `y`), with no scroll-into-view wait and no
+    /// target check. After a real Esc key press headless Chrome stops producing frames, so the
+    /// wait inside [`Self::click`] (which resolves on a frame) never returns; a bare press still
+    /// lands. The caller says what is under the point (`elementFromPoint`) and what the press did.
+    pub fn press_at(&self, x: f64, y: f64) {
+        self.tab
+            .click_point(headless_chrome::browser::tab::point::Point { x, y })
+            .unwrap_or_else(|e| panic!("pressing at ({x}, {y}) failed: {e}"));
     }
 
     /// Press a key with Control held.
@@ -1331,13 +1373,34 @@ impl Stack {
     /// around the recorded judgments is refused at the harness's proxy, so it never reaches the
     /// meter, and the proxy is where it shows.
     pub fn assert_no_model_calls(&self) {
+        // The usage meter counts the replies of the finder and of the batch rows (#197), and in a
+        // whole-app stack the recorded judgments give those. Each recorded answer is exactly one
+        // call on the meter, so the count stays exact: one more is a real call.
+        let recorded = match &self._server {
+            Server::InProcess(s) => {
+                s.finder.turns.load(std::sync::atomic::Ordering::SeqCst)
+                    + s.batches
+                        .accepted
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .len()
+            }
+            Server::Process(_) => 0,
+        };
         let usage = get_json(&format!("{}/api/usage", self.server));
-        assert_eq!(usage["calls"], json!(0), "a model was called: {usage}");
         assert_eq!(
-            usage["input_tokens"],
-            json!(0),
-            "tokens were spent: {usage}"
+            usage["calls"],
+            json!(recorded),
+            "the usage meter counts a call that no recorded answer gave, so a model was called \
+             ({recorded} recorded answers): {usage}"
         );
+        if recorded == 0 {
+            assert_eq!(
+                usage["input_tokens"],
+                json!(0),
+                "tokens were spent: {usage}"
+            );
+        }
         if let Server::InProcess(server) = &self._server {
             let (after_open, during_seed) = server.provider_connections();
             assert!(
@@ -1631,8 +1694,13 @@ window.T = {
     const T = window.T;
     T.pressed = false;
     T.lastVerdict = null;
-    T.target = e;
+    T.pressing = false;
+    T.blocked = null;
+    T.aimRuns = 0;
+    T.aimKey = null;
+    T.aimOn = null;
     T.targetIdent = T.ident(e);
+    T.targetTag = e.tagName;
     // Twins with the same identity (rows with no id): the child of the lowest element that also
     // holds a twin is the target's row, and a re-drawn copy must sit in a row with its text.
     const twins = [...document.getElementsByTagName(e.tagName)]
@@ -1644,21 +1712,33 @@ window.T = {
       }
     }
     T.targetRow = row === e ? '' : T.row(row);
+    T.armed = new AbortController();
+    T.bind(e);
+    if (!T.watching) {
+      T.watching = true;
+      document.addEventListener('click', (ev) => { T.lastVerdict = T.judge(ev); },
+        { capture: true });
+      // #917: while a press is out, any part of it (down, up or click) that would reach something
+      // that acts other than the target is stopped here, before the app's own listeners, and
+      // named. A window listener in the capture phase runs before every listener of the page.
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        window.addEventListener(type, (ev) => T.guard(ev), { capture: true });
+      }
+    }
+  },
+  // Make `e` the element the press is for: the mark, its own listener and what holds it.
+  bind: (e) => {
+    const T = window.T;
+    T.target = e;
     T.targetAncestors = [];
     T.targetAncestorIds = [];
     for (let a = e.parentElement; a; a = a.parentElement) {
       T.targetAncestors.push(a);
       if (a.id) T.targetAncestorIds.push(a.id);
     }
-    T.armed = new AbortController();
     e.setAttribute('data-t-click', '1');
     e.addEventListener('click', () => { T.pressed = true; },
       { capture: true, signal: T.armed.signal });
-    if (!T.watching) {
-      T.watching = true;
-      document.addEventListener('click', (ev) => { T.lastVerdict = T.judge(ev); },
-        { capture: true });
-    }
   },
   // Where a press landed, judged as it lands (the app may re-draw the page right after):
   // - `landed`: the target, the copy the app re-drew in its place (the same control in the same
@@ -1677,6 +1757,12 @@ window.T = {
         return 'landed';
       }
     }
+    return T.classify(path);
+  },
+  // `judge` for a press that did not reach the target: what in `path` (innermost first) acts.
+  classify: (path) => {
+    const T = window.T;
+    if (T.target && path.includes(T.target)) return 'landed';
     for (const n of path) {
       // An element holding the target (or the copy the app re-drew of one, by its id).
       if (T.targetAncestors.includes(n) || (n.id && T.targetAncestorIds.includes(n.id))) {
@@ -1692,9 +1778,11 @@ window.T = {
     }
     return 'inert:' + T.describe(path[0]);
   },
-  // Where the last press went: `landed`, `stray:<what>`, `inert:<what>` (see `judge`) or `none`
-  // (no press reached the page yet).
-  verdict: () => window.T.pressed ? 'landed' : (window.T.lastVerdict || 'none'),
+  // Where the last press went: `landed`, `blocked:<what>` (`guard` stopped it before the app saw
+  // it), `stray:<what>`, `inert:<what>` (see `judge`) or `none` (no press reached the page yet).
+  verdict: () => window.T.pressed ? 'landed'
+    : window.T.blocked ? 'blocked:' + window.T.blocked
+    : (window.T.lastVerdict || 'none'),
   mark: (sel, text) => {
     window.T.unmark();
     const e = window.T.find(sel, text);
@@ -1733,6 +1821,7 @@ window.T = {
     return true;
   },
   unmark: () => {
+    window.T.pressing = false;
     if (window.T.armed) { window.T.armed.abort(); window.T.armed = null; }
     document.querySelectorAll('[data-t-click]').forEach((e) => e.removeAttribute('data-t-click'));
   },
@@ -1747,3 +1836,23 @@ window.T = {
 };
 true
 "#;
+
+/// #887: the review mount's server is a plain build with no dead API address, so a seed there may
+/// not save an Anthropic key; the refusal comes before any request is made.
+#[test]
+#[should_panic(expected = "open this seed with `Stack::open_app`")]
+fn a_seed_cannot_save_an_anthropic_key_on_the_review_mount() {
+    let dir = std::env::temp_dir();
+    let project = SeededProject {
+        server: "http://127.0.0.1:1",
+        api: "http://127.0.0.1:1/api/projects/p",
+        project: "p",
+        data: &dir,
+        clone: &dir,
+        in_process: false,
+    };
+    project.post(
+        "/api/credentials/anthropic_api_key",
+        &json!({ "value": made_up_secret(&["sk", "ant", "test"]) }),
+    );
+}

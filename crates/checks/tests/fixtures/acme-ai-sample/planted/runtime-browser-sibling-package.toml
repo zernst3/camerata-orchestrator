@@ -1,0 +1,7 @@
+# #786: a Vite package's src/components/ call is browser code even though a sibling package has an app router (#807).
+id = "runtime-browser-sibling-package"
+issue = 786
+file = "vite-app/src/components/AskBox.tsx"
+marker = "planted: runtime-browser-sibling-package"
+expect = "entry"
+runtime = "browser"

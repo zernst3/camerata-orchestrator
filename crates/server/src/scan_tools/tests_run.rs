@@ -1443,3 +1443,98 @@ fn tool_progress_is_keyed_by_repo_when_there_is_more_than_one() {
         "eslint"
     );
 }
+
+/// #198: a preview tool that failed checked nothing, so the live view's deterministic panel shows
+/// it as not checked, with the run's own coverage note as the reason, never as a finished tool
+/// with zero findings. `CAMERATA_DISABLE_SEMGREP` forces the failure without the network.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_failed_preview_tool_reads_as_not_checked_on_the_panel() {
+    let _env = camerata_test_env::EnvGuard::set(DISABLE_SEMGREP_ENV_VAR, "1");
+    let rules = vec![rule_with(
+        "SEC-NO-RAW-SQL-CONCAT-1",
+        EnforcementKind::Mechanical,
+        false,
+        &[],
+    )];
+    let lookup = lookup_over(&rules);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let tools = crate::pinned_tools::fixtures::FakeTools::new();
+    let jobs = crate::jobs::JobStore::new();
+    let job = jobs.create("scan", None);
+    let (_findings, notes, _attempted) = run_scan_tools(
+        "me/api",
+        dir.path(),
+        &[selected("SEC-NO-RAW-SQL-CONCAT-1")],
+        &lookup,
+        None,
+        Some((&jobs, &job)),
+        crate::client_lock::ClientTooling::INTERNAL,
+        false,
+        &tools.env,
+    )
+    .await
+    .expect("no provisioning stop");
+    let note = notes
+        .iter()
+        .find(|n| n.tool == "semgrep")
+        .expect("the failure is disclosed");
+    let progress = jobs.det_progress(&job).expect("the job has a panel");
+    let row = progress
+        .tools
+        .iter()
+        .find(|t| t.tool == "semgrep")
+        .expect("semgrep has a row");
+    assert_eq!(
+        row.status,
+        crate::jobs::det_status::NOT_CHECKED,
+        "a failed tool is not a finished tool with zero findings: {row:?}"
+    );
+    assert_eq!(row.reason.as_deref(), Some(note.message.as_str()));
+    assert_eq!(progress.done, progress.total, "it is not still pending");
+}
+
+/// #198: selected rules no tool here checks are a count of rules, and the panel must never read
+/// that count as findings.
+#[tokio::test]
+async fn rules_with_no_tool_read_as_not_checked_on_the_panel() {
+    let rules = vec![rule_with(
+        "ACME-NO-TOOL-1",
+        EnforcementKind::Mechanical,
+        false,
+        &[],
+    )];
+    let lookup = lookup_over(&rules);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let tools = crate::pinned_tools::fixtures::FakeTools::new();
+    let jobs = crate::jobs::JobStore::new();
+    let job = jobs.create("scan", None);
+    let (_findings, _notes, _attempted) = run_scan_tools(
+        "me/api",
+        dir.path(),
+        &[selected("ACME-NO-TOOL-1")],
+        &lookup,
+        None,
+        Some((&jobs, &job)),
+        crate::client_lock::ClientTooling::INTERNAL,
+        false,
+        &tools.env,
+    )
+    .await
+    .expect("no provisioning stop");
+    let progress = jobs.det_progress(&job).expect("the job has a panel");
+    let row = progress
+        .tools
+        .iter()
+        .find(|t| t.tool == "unrouted")
+        .expect("the unrouted rules have a row");
+    assert_eq!(row.status, crate::jobs::det_status::NOT_CHECKED, "{row:?}");
+    assert_eq!(
+        row.findings, 0,
+        "a count of rules is not a count of findings"
+    );
+    assert_eq!(
+        row.reason.as_deref(),
+        Some("1 selected rule with no tool here to check it; each enforces once wired into CI")
+    );
+}

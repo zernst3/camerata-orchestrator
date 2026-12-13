@@ -44,7 +44,7 @@ pub(in crate::cockpit) struct PaneSiteRow {
 /// THE FOCUSED FINDING, flattened into exactly what the pane renders.
 ///
 /// Flat, owned, `PartialEq` data rather than the `FindingView` itself — the same shape (and
-/// the same reason) as `DeviationBulkRow`: the pane is then a props-only component that
+/// the same reason) as the group header: the pane is then a props-only component that
 /// renders, and is therefore testable, without a chorale table, a disposition map, a network
 /// resource or a VirtualDom-minted handle. SSR cannot press a key; what it CAN do is read
 /// what the pane says about the row it is describing and about whether the keys are armed,
@@ -209,6 +209,26 @@ pub(in crate::cockpit) fn undo_banner_of(
     })
 }
 
+/// `banner` with the note that says how many of the rows `entry` decided replaced a stale
+/// decision, by the store's answers in `replaced` (#1007): "Confirmed 3 findings. 2 of them
+/// replace an earlier decision."
+pub(in crate::cockpit) fn with_replaced_note(
+    mut banner: UndoBanner,
+    entry: &Option<UndoEntry>,
+    replaced: Option<ReplacedKeys>,
+) -> UndoBanner {
+    let (Some(entry), Some(replaced)) = (entry.as_ref(), replaced) else {
+        return banner;
+    };
+    let keys = replaced.0.read();
+    let decided = entry.decided_keys().count();
+    let count = entry.decided_keys().filter(|k| keys.contains(*k)).count();
+    if let Some(note) = camerata_ui_core::edits::replaces::undo_bar_note(decided, count) {
+        banner.message = format!("{} {note}", banner.message);
+    }
+    banner
+}
+
 /// The live five-second undo, as the pane renders it.
 #[derive(Clone, PartialEq)]
 pub(in crate::cockpit) struct UndoBanner {
@@ -227,9 +247,9 @@ pub(in crate::cockpit) struct UndoBanner {
 /// ## chorale does not have this, and the design document says it does
 ///
 /// Design §13's 2026-10-12 dependency check recorded `detail_renderer` /
-/// `set_detail_column_enabled` / `detail_column_enabled` as "the docked pane" in chorale
-/// 0.2.3. Reading the installed source, they are not: `detail_renderer` is an EXPANDABLE
-/// INLINE ROW DETAIL, rendered by `detail_panel_tr` (chorale-dioxus 0.2.3
+/// `set_detail_column_enabled` / `detail_column_enabled` as "the docked pane" in chorale.
+/// Reading the installed source, they are not: `detail_renderer` is an EXPANDABLE
+/// INLINE ROW DETAIL, rendered by `detail_panel_tr` (chorale-dioxus
 /// `components.rs:1998`) as `<tr class="chorale-detail-panel"><td colspan=N>…</td></tr>`
 /// immediately beneath its parent row, with a chevron column to expand it. That is a
 /// different thing, and it would defeat the gesture this pane exists for: an inline panel
@@ -247,7 +267,7 @@ pub(in crate::cockpit) struct UndoBanner {
 /// Every judgment is made in `camerata_ui_core::triage` and arrives here as data: whether the
 /// keys are armed ([`pane_keys_armed`]), which disposition a key means ([`pane_command`]),
 /// what the undo will reverse. This component chooses words and pixels, nothing else — the
-/// same discipline `ProcessGate` and `DeviationBulkBar` are built on, and the reason SSR can
+/// same discipline `ProcessGate` and `QueueRuleHeader` are built on, and the reason SSR can
 /// verify the scoping at all.
 #[component]
 pub(in crate::cockpit) fn FindingDetailPane(
@@ -409,7 +429,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
                 }
                 // DECISION MEMORY (B.5). Information only: nothing here decides anything, and the
                 // chip is absent for a shape the draft has only confirmed or saved as tech debt.
-                if let Some(prev) = previously.clone() {
+                if let Some(prev) = previously {
                     p {
                         class: "pane-previously",
                         "data-prior-decision": "true",
@@ -419,7 +439,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
                 p { class: "rule-modal-label", "Evidence" }
                 pre { class: "pane-snippet", "{r.snippet}" }
                 // The surrounding code fills in beneath the snippet once it arrives.
-                if let Some(c) = context.clone() {
+                if let Some(c) = context {
                     pre { class: "finding-ctx-pre pane-ctx", "data-pane-context": "ok",
                         {context_rows(&c)}
                     }
@@ -505,7 +525,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
             // app-wide toast stack because that stack's cards are purely informational and
             // auto-dismiss on their own timer; this one carries an action whose window must
             // be the model's, and it must sit where the curator's eyes already are.
-            if let Some(u) = undo.clone() {
+            if let Some(u) = undo {
                 div { class: "pane-undo",
                     span { class: "pane-undo-msg", "{u.message}" }
                     button {
@@ -697,7 +717,7 @@ pub(in crate::cockpit) fn FindingsTable(
     order_preset: Signal<OrderPreset>,
     /// Open the RULE HUB (design §8). Raised from the two surfaces inside this table that
     /// carry a rule id and CAN carry a click: the docked detail pane (which is how a Queue row
-    /// reaches it) and the deviation bulk bar (which is how a deviation group header does).
+    /// reaches it) and the rule group header's rule-level buttons (which is how a deviation group header does).
     #[props(default)]
     on_open_hub: Callback<RuleHubRequest>,
     /// THE HUB'S QUEUE JUMP, arriving as state rather than as a call: "show me this rule in
@@ -865,7 +885,7 @@ pub(in crate::cockpit) fn FindingsTable(
                 .into_iter()
                 .collect();
         if let Ok(mut store) = held_for_filter.write() {
-            *store = gate_keys.clone();
+            (*store).clone_from(&gate_keys);
         }
         // chorale keeps the view it derived (filter and sort) until the table's data changes, and
         // the held column's cells just did. Writing the first row back unchanged bumps the data
@@ -983,8 +1003,8 @@ pub(in crate::cockpit) fn FindingsTable(
     // Counts come free on every header. This is a PRESENTATION view of the flat finding
     // list; the CSV export stays flat + lossless (one row per finding), unchanged.
     // Grouping + collapse-by-default (rule → file → lines, all collapsed on mount) is
-    // owned by `CamerataTable` via `group_by` below; it applies the load-all-then-collapse
-    // order that works around chorale's paginated `collapse_all_groups`.
+    // owned by `CamerataTable` via `group_by` below; it loads every row into one view,
+    // then collapses every group.
     // ── THE ON-DEMAND REASON PROMPT (design §3, §9.2) ───────────────────────────────────
     //
     // REMOVED: `ignore_reason` and `fp_reason`, the two `use_signal(String)`s behind the two
@@ -1003,7 +1023,7 @@ pub(in crate::cockpit) fn FindingsTable(
     //
     // The groups are derived from THIS table's visible row set, so a group's count is exactly
     // the number of rows its button will move. `bulk_groups` keeps the full rows (for the
-    // disposition write); `bulk_rows` is the flat props the bar renders.
+    // disposition write); each rule's group header reads its own entry.
     //
     // Unresolved only. Both of the bar's actions are decisions ABOUT an undecided group: a
     // deviation already moved to Confirmed, Ignored or Tech debt has had its rule-level
@@ -1012,15 +1032,14 @@ pub(in crate::cockpit) fn FindingsTable(
     // the button raises its own prompt, so the Unresolved-only scoping now rests entirely on
     // the first reason, which was always the real one.) Rendering a dead bar in the other
     // four tables would be the 403-button shape the standing rule forbids.
+    // The deviation groups of this view. Their SENTENCES ride the header in every table (the
+    // claim is true wherever the row sits); the DECISIONS exist for Unresolved only.
+    let sentence_groups = std::rc::Rc::new(deviation_groups(&findings));
     let bulk_groups = std::rc::Rc::new(if triage_view == TriageState::Unresolved {
-        deviation_groups(&findings)
+        sentence_groups.to_vec()
     } else {
         Vec::new()
     });
-    let bulk_rows: Vec<DeviationBulkRow> = bulk_groups
-        .iter()
-        .map(DeviationBulkRow::from_group)
-        .collect();
     // `finding_key` -> `RowId`, so a bulk action can drop exactly its own group's rows from
     // the table. Built from the same `id_map` the per-row buttons use, so the two paths
     // resolve rows identically.
@@ -1182,7 +1201,11 @@ pub(in crate::cockpit) fn FindingsTable(
             visible_keys().len(),
         )
     });
-    let undo_banner = undo_banner_of(&undo_entry.read(), now_ms());
+    // The bar says how many of the rows it decided replaced a stale decision, once the store has
+    // recorded them (#1007), in the group decision bar's words.
+    let replaced_keys = try_use_context::<ReplacedKeys>();
+    let undo_banner = undo_banner_of(&undo_entry.read(), now_ms())
+        .map(|b| with_replaced_note(b, &undo_entry.peek(), replaced_keys));
     // DECISION MEMORY (B.5): what the draft already decided about the focused finding's shape,
     // derived from the disposition map on every render (so a decision shows up at once and an
     // undo removes it with no bookkeeping). The chip shows it; `I` and `F` start their reason
@@ -1220,7 +1243,7 @@ pub(in crate::cockpit) fn FindingsTable(
     // where each came from is remembered so ONE undo puts all of them back on screen, not merely
     // in the map.
     // `group` is true for every door that decides rows the reviewer has not each opened (the
-    // toolbar, the group bars, the stacked view) and false for the focused row. A group action
+    // toolbar, the group headers, the stacked view) and false for the focused row. A group action
     // reads the release gate first: it leaves every row the gate lists as needing a decision of
     // its own, and with no gate read it decides nothing (#615).
     let apply_rows_for = use_callback(
@@ -1491,7 +1514,7 @@ pub(in crate::cockpit) fn FindingsTable(
 
     // ── COMMITTING A RAISED TOOLBAR REASON (design §3, §9.2) ───────────────────────────
     //
-    // ONE commit path for every raiser: the toolbar's per-selection buttons, the bulk bar's
+    // ONE commit path for every raiser: the toolbar's per-selection buttons, the group header's
     // `False positive all N`, and (by its own prompt) the stacked view. It is `apply_rows`, the
     // same function behind the pane's keys, so a prompted decision gets the same five-second
     // undo and the same single refusal wording as every other, and the rows leave the table by
@@ -1550,7 +1573,6 @@ pub(in crate::cockpit) fn FindingsTable(
     // The tech-debt bucket flag. Not a decision (the row stays Tech debt and in this table), so
     // it is the one toolbar write that does not go through `apply_rows`.
     let toolbar_bucket = use_callback({
-        let id_map = id_map.clone();
         move |bucket: TechDebtBucket| {
             let picked: Vec<FindingView> = handle
                 .selected_ids()
@@ -1581,7 +1603,6 @@ pub(in crate::cockpit) fn FindingsTable(
     // A request from another surface (the finding modal's "Open in viewer"): aim the cursor at
     // that finding and open the viewer. The request is consumed as it is read, so it fires once.
     {
-        let key_to_row_id = key_to_row_id.clone();
         use_effect(move || {
             let Some(req) = viewer_request else { return };
             let Some(want) = req.0.read().clone() else {
@@ -1668,12 +1689,11 @@ pub(in crate::cockpit) fn FindingsTable(
 
     // ── THE STACKED GROUP VIEW's doors and link (work order B.2) ───────────────────────────
     //
-    // Two doors, one function: the pane's `B` and the bulk bar's "Review all N stacked" button
+    // Two doors, one function: the pane's `B` and the group header's "Review all N stacked" button
     // both ask for a rule by its header line. The rows are every row of that group in
     // THIS table, in the table's current order preset; the stack takes them as a snapshot, so a
     // card stays on screen after its row has been decided and has left the table.
     let open_stack = use_callback({
-        let findings = findings.clone();
         move |(label, origin, anchor): (String, StackOrigin, Option<String>)| {
             let ordered = order_findings(*order_preset.peek(), &findings);
             let rows = rows_of_group(&ordered, &label);
@@ -1700,7 +1720,7 @@ pub(in crate::cockpit) fn FindingsTable(
             }));
         }
     });
-    let focused_for_stack = focused_finding.clone();
+    let focused_for_stack = focused_finding;
     let open_stack_from_pane = use_callback(move |()| match focused_for_stack.clone() {
         Some(f) if is_stackable(&f) => {
             open_stack.call((
@@ -1755,7 +1775,7 @@ pub(in crate::cockpit) fn FindingsTable(
         if let Some(f) = focused_for_hub.clone() {
             on_open_hub.call(RuleHubRequest {
                 repo: f.repo.clone(),
-                rule_id: f.rule_id.clone(),
+                rule_id: f.rule_id,
             });
         }
     });
@@ -1973,7 +1993,7 @@ pub(in crate::cockpit) fn FindingsTable(
 
     // SECURITY findings (the deterministic floor — the only tier ranked "critical") get a
     // red full-row highlight so they're unmistakable beyond the badge text. This now uses
-    // chorale 0.2.3's `row_class` hook on the Table (below), not a per-cell stripe renderer.
+    // chorale's `row_class` hook on the Table (below), not a per-cell stripe renderer.
     let row_renderers = {
         let mut m: std::collections::HashMap<ColumnId, RowCellRenderer<FindingView>> =
             std::collections::HashMap::new();
@@ -1981,7 +2001,7 @@ pub(in crate::cockpit) fn FindingsTable(
         // a "+N" chip when the server merged N other rules at this same location into the row
         // (the also_matches set). Row-aware so it can read both the description map and the
         // also_matches off the FindingView. Tooltip lists the demoted rule ids too.
-        let desc = descriptions.clone();
+        let desc = descriptions;
         m.insert(
             ColumnId("type"),
             std::sync::Arc::new(move |f: &FindingView, val: &CellValue| {
@@ -2016,7 +2036,7 @@ pub(in crate::cockpit) fn FindingsTable(
         // The held column (work order E): a red status cell reading "Held: decide before export"
         // with the gate's reason as its title. The words carry the meaning, so the red does not.
         if has_held {
-            let reasons = held_reasons.clone();
+            let reasons = held_reasons;
             m.insert(
                 HELD_COLUMN,
                 std::sync::Arc::new(move |f: &FindingView, val: &CellValue| {
@@ -2048,7 +2068,7 @@ pub(in crate::cockpit) fn FindingsTable(
         // Tech-debt bucket flag: reads the live disposition snapshot for this finding and
         // renders a "Later" / "Now" badge. Present only in the tech-debt view.
         if in_techdebt {
-            let snap = bucket_snapshot.clone();
+            let snap = bucket_snapshot;
             m.insert(
                 ColumnId("bucket"),
                 std::sync::Arc::new(move |f: &FindingView, _val: &CellValue| {
@@ -2066,6 +2086,123 @@ pub(in crate::cockpit) fn FindingsTable(
         }
         RowCellRenderers::new(m)
     };
+
+    // ── THE GROUP HEADER (#800) ──────────────────────────────────────────────────────────
+    //
+    // chorale draws the chevron and the group checkbox; this draws the rest of each header, on
+    // one line: for a rule, its id (the hub link), the deviation sentence, the row count, the
+    // rule-level decisions of a deviation group and the Option popover; for a file, its path and
+    // count. Bulk rows are recomputed from the Queue's own data, because chorale exposes a
+    // group's label and row count and not its member rows.
+    //
+    // The rule-level decisions belong to the rule as a whole, so they sit on the rule's header
+    // only when the rule is the OUTER group (Curated and By rule). Under By file a rule header is
+    // one file's share of the rule, and a button there would claim "all N" and move more than
+    // the header's own count.
+    let header_columns = group_columns(order_preset());
+    let rule_is_outer = header_columns.first() == Some(&RULE_COLUMN);
+    let group_header_renderer = {
+        let bulk_groups = std::rc::Rc::clone(&bulk_groups);
+        let sentence_groups = std::rc::Rc::clone(&sentence_groups);
+        let all_rows = std::sync::Arc::clone(&all_rows);
+        Callback::new(move |ctx: chorale_dioxus::GroupHeaderContext| -> Element {
+            if header_columns.get(ctx.depth) != Some(&RULE_COLUMN) {
+                return rsx! {
+                    QueueLabelHeader { label: ctx.label.clone(), row_count: ctx.row_count }
+                };
+            }
+            let mut info = RuleHeaderInfo::for_rule(&ctx.label, &sentence_groups, &bulk_groups);
+            if !rule_is_outer {
+                info.bulk = None;
+            }
+            let rule_id = info.rule_id.clone();
+            let bulk = info.bulk;
+            let repo = all_rows
+                .iter()
+                .find(|f| f.rule_id == rule_id)
+                .map(|f| f.repo.clone())
+                .unwrap_or_default();
+            // The group's rows and its stacked-view door, when this is a deviation group.
+            let group_of = {
+                let bulk_groups = std::rc::Rc::clone(&bulk_groups);
+                move || bulk.and_then(|(i, _)| bulk_groups.get(i).map(|g| (i, g.clone())))
+            };
+            let mut toolbar_reason = toolbar_reason;
+            let mut toolbar_prompt = toolbar_prompt;
+            let all_rows = std::sync::Arc::clone(&all_rows);
+            let key = ctx.key.clone();
+            rsx! {
+                QueueRuleHeader {
+                    key: "{key}",
+                    info,
+                    group_slug: super::rule_options::group_slug(&key),
+                    row_count: ctx.row_count,
+                    on_open_hub: Callback::new({
+                        let rule_id = rule_id.clone();
+                        move |()| {
+                            on_open_hub.call(RuleHubRequest {
+                                repo: repo.clone(),
+                                rule_id: rule_id.clone(),
+                            })
+                        }
+                    }),
+                    // The stacked view, over the same path as the pane's B.
+                    on_review_stacked: Callback::new({
+                        let group_of = group_of.clone();
+                        move |()| {
+                            if let Some((i, g)) = group_of() {
+                                open_stack.call((g.label.clone(), StackOrigin::BulkBar(i), None));
+                            }
+                        }
+                    }),
+                    // The same write path as every other door (`apply_rows`): the group's rows,
+                    // Confirmed, with the five-second undo that names the count.
+                    on_confirm_all: Callback::new({
+                        let group_of = group_of.clone();
+                        move |()| {
+                            if let Some((_, g)) = group_of() {
+                                apply_rows.call((g.rows.clone(), TriageState::Confirmed, String::new()));
+                            }
+                        }
+                    }),
+                    // Raises the SAME on-demand prompt the per-selection button raises, carrying
+                    // this group's rows and its advertised count. The require-reason invariant
+                    // is still `TriageModel::dispose_with_undo`'s refusal, enforced at commit.
+                    on_false_positive_all: Callback::new({
+                        let group_of = group_of.clone();
+                        move |()| {
+                            if let Some((_, g)) = group_of() {
+                                toolbar_reason.set(shared_prefill(
+                                    &g.rows,
+                                    &all_rows,
+                                    &dispositions.peek(),
+                                    TriageState::FalsePositive,
+                                ));
+                                toolbar_prompt.set(Some(ToolbarReasonPrompt {
+                                    state: TriageState::FalsePositive,
+                                    rows: g.rows.clone(),
+                                }));
+                            }
+                        }
+                    }),
+                    on_leave: Callback::new(move |()| leave_group_header(handle, &key)),
+                }
+            }
+        })
+    };
+    // **G** goes to the header of the cursor's rule (the bridge hears it at the document,
+    // because chorale's own grid handler stops every key that reaches it).
+    use_future(move || async move {
+        loop {
+            let mut listener = dioxus::document::eval(QUEUE_KEYS_JS);
+            while let Ok(msg) = listener.recv::<serde_json::Value>().await {
+                if msg.get("k").and_then(serde_json::Value::as_str) == Some("g") {
+                    go_to_group_header(handle, *order_preset.peek());
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+    });
 
     rsx! {
         // Everything the reviewer works in (strip, toolbar, table, pane) is one review surface:
@@ -2093,7 +2230,7 @@ pub(in crate::cockpit) fn FindingsTable(
         // taken from `TriageModel::counts` over every Queue row. `dispositions.read()` is what
         // re-renders it on a decision and on an undo.
         if let Some(counts) = counts {
-            if let Some(review) = review.clone() {
+            if let Some(review) = review {
                 super::review::LiveProgressStrip {
                     counts,
                     review,
@@ -2239,65 +2376,6 @@ pub(in crate::cockpit) fn FindingsTable(
             preset: order_preset(),
             on_preset: set_order,
         }
-        // The rule-level deviation decisions, one row per group. Renders nothing when the
-        // view holds no deviations.
-        DeviationBulkBar {
-            groups: bulk_rows,
-            // The same write path as every other door (`apply_rows`): the group's rows, Confirmed,
-            // with the five-second undo that names the count.
-            on_confirm_all: Callback::new({
-                let bulk_groups = std::rc::Rc::clone(&bulk_groups);
-                move |i: usize| {
-                    let Some(group) = bulk_groups.get(i) else { return };
-                    apply_rows.call((group.rows.clone(), TriageState::Confirmed, String::new()));
-                }
-            }),
-            on_review_stacked: Callback::new({
-                let bulk_groups = std::rc::Rc::clone(&bulk_groups);
-                move |i: usize| {
-                    let Some(group) = bulk_groups.get(i) else { return };
-                    open_stack.call((group.label.clone(), StackOrigin::BulkBar(i), None));
-                }
-            }),
-            // The rule id on a bulk row opens the hub. The repo comes off the group's own
-            // first row rather than from a table-level guess: `rule_hub` is scoped per
-            // (repo, rule) and a wrong repo would silently describe a different assessment.
-            on_open_hub: Callback::new({
-                let bulk_groups = std::rc::Rc::clone(&bulk_groups);
-                move |i: usize| {
-                    let Some(group) = bulk_groups.get(i) else { return };
-                    let Some(first) = group.rows.first() else { return };
-                    on_open_hub.call(RuleHubRequest {
-                        repo: first.repo.clone(),
-                        rule_id: group.rule_id.clone(),
-                    });
-                }
-            }),
-            // §9.2 CHANGED THIS BUTTON'S REASON SOURCE, deliberately and visibly. It used to
-            // read `fp_reason()` — the always-visible toolbar textarea — which meant a
-            // rule-level act with a possibly stale reason typed for something else, and no
-            // statement anywhere of how many rows it was about to move. It now raises the
-            // SAME on-demand prompt the per-selection button raises, carrying this group's
-            // index and its advertised count. The require-reason invariant does not move: it
-            // is still `TriageModel::dispose_with_undo`'s refusal, enforced at commit.
-            on_false_positive_all: Callback::new({
-                let bulk_groups = std::rc::Rc::clone(&bulk_groups);
-                let all_rows = std::sync::Arc::clone(&all_rows);
-                move |i: usize| {
-                    let Some(group) = bulk_groups.get(i) else { return };
-                    toolbar_reason.set(shared_prefill(
-                        &group.rows,
-                        &all_rows,
-                        &dispositions.peek(),
-                        TriageState::FalsePositive,
-                    ));
-                    toolbar_prompt.set(Some(ToolbarReasonPrompt {
-                        state: TriageState::FalsePositive,
-                        rows: group.rows.clone(),
-                    }));
-                }
-            }),
-        }
         // The raised prompt, mounted once for both sources. Rendering nothing when closed is
         // the point of §9.2: the Queue's resting state has no reason box in it at all.
         if let Some(p) = toolbar_prompt() {
@@ -2313,7 +2391,7 @@ pub(in crate::cockpit) fn FindingsTable(
             }
         }
         // THE SPLIT: the Queue table and its docked detail pane, side by side. The pane is a
-        // SIBLING of the table rather than content inside it — chorale 0.2.3's
+        // SIBLING of the table rather than content inside it — chorale's
         // `detail_renderer` is an expandable inline row-detail `<tr>` beneath its parent row,
         // not a docked panel, so an inline detail would reflow the table under the cursor on
         // every cursor-down. See `FindingDetailPane`'s doc comment.
@@ -2328,19 +2406,17 @@ pub(in crate::cockpit) fn FindingsTable(
             // Grouped by RULE -> file; the wrapper collapses every group on mount so a
             // long audit opens collapsed and the architect drills in deliberately.
             //
-            // The outer key is `RULE_GROUP_COLUMN`, not the visible "type" column, because the
-            // group header's text IS that column's cell value in chorale — so grouping on
-            // `rule_group_label` is what puts the deviation sentence on the header (design
-            // §2/§4). It partitions identically to the rule id: the sentence's numbers are
-            // group-level and repeat verbatim on every row of a rule.
+            // The outer key is the rule id (`type`); the header renderer below draws the
+            // rule's sentence and controls on it.
             group_by: group_columns(initial_preset),
+            group_header_renderer,
             // A flat cut has no groups, but the cursor must still walk every row.
             load_all: true,
-            // 0.2.3: an expand-all / collapse-all control in the grouped header (the
+            // chorale: an expand-all / collapse-all control in the grouped header (the
             // findings table groups by rule -> file), so a long audit collapses at once.
             group_expand_toggle: true,
             row_cell_renderers: row_renderers,
-            // Critical rows get a red full-row highlight via the 0.2.3 conditional
+            // Critical rows get a red full-row highlight via the conditional
             // row-styling hook. §9.5 removed the legend above the table and kept THIS, so the
             // predicate is a named pure function rather than an inline closure: "the
             // highlight stays" is then an assertion a test can make, instead of a claim about

@@ -65,6 +65,7 @@ fn the_opus_recipe_shows_in_the_designed_row_order_with_its_values_selected() {
         [
             "Finder",
             "Finder model",
+            "Rule index",
             "Group review model",
             "Fix model",
             "Rule fit model",
@@ -123,7 +124,7 @@ fn the_engine_finder_shows_scan_and_calibration_and_not_the_finder_model() {
         ]
     );
     assert!(
-        html.contains("Show the 1 row the Agent finder uses"),
+        html.contains("Show the 2 rows the Agent finder uses"),
         "{html}"
     );
     assert!(
@@ -173,8 +174,8 @@ fn the_words_are_the_new_ones_and_the_old_labels_are_gone() {
 #[test]
 fn the_hidden_rows_show_marked_as_not_used_after_the_reveal() {
     let html = page("hidden-rows-shown");
-    // Ten rows: the Chat model row (#454) joined the nine.
-    assert_eq!(row_order(&html).len(), 10, "{html}");
+    // Eleven rows: the Chat model row (#454) joined the nine, and the Rule index row (#787).
+    assert_eq!(row_order(&html).len(), 11, "{html}");
     assert!(html.contains("not used by the Agent finder"), "{html}");
     assert!(
         !html.contains("Show the 2 rows"),
@@ -305,6 +306,10 @@ fn apply_step(project: &mut Value, step: &str, model: &str) {
     let (section, key) = match step {
         "finder" => ("review", "finder"),
         "finder_model" => ("review", "finder_model"),
+        "finder_rule_index" => {
+            project["review"]["finder_rule_index"] = json!(model == "on");
+            return;
+        }
         "group_review" => ("review", "group_review_model"),
         "rule_fit" => ("review", "rule_fit_model"),
         "duplicate_check" => ("review", "dup_check_model"),
@@ -534,6 +539,7 @@ async fn a_new_project_shows_the_recipe_with_no_run_and_no_inspection_result() {
         [
             "Finder",
             "Finder model",
+            "Rule index",
             "Group review model",
             "Fix model",
             "Rule fit model",
@@ -621,6 +627,36 @@ async fn changing_the_finder_sends_one_write_and_redraws_the_rows_from_the_retur
     );
     assert!(html.contains("Saved"), "{html}");
     assert!(select_of(&html, "is-model-finder").contains("value=\"engine\" selected"));
+}
+
+/// #787: the Rule index row shows Off for a new project, with its help text; picking On sends one
+/// write under the rule index step and the row then shows On.
+#[tokio::test(flavor = "current_thread")]
+async fn the_rule_index_row_starts_off_and_turning_it_on_sends_one_write() {
+    let fake = Fake::new();
+    let mut screen = mounted(&fake, false).await;
+    let html = screen.html();
+    assert!(
+        select_of(&html, "is-model-finder_rule_index").contains("value=\"off\" selected"),
+        "{html}"
+    );
+    assert!(html.contains("Experimental, off by default."), "{html}");
+    screen.pick("is-model-finder_rule_index", "on");
+    screen.pump(300).await;
+    assert_eq!(
+        *fake.writes.borrow(),
+        [(
+            "p-1".to_string(),
+            "finder_rule_index".to_string(),
+            "on".to_string()
+        )],
+        "exactly one write, under the rule index step"
+    );
+    let html = screen.html();
+    assert!(
+        select_of(&html, "is-model-finder_rule_index").contains("value=\"on\" selected"),
+        "{html}"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -119,7 +119,7 @@ fn the_gate_accepts_the_new_layout_and_refuses_a_file_missing_from_the_manifest(
     );
 
     // The inspection file is in the ZIP but the manifest does not list it.
-    let mut edited = entries.clone();
+    let mut edited = entries;
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&edited[MANIFEST_JSON]).expect("manifest");
     manifest["files"]

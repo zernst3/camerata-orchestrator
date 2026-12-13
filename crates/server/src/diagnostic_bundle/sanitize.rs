@@ -155,6 +155,7 @@ pub const CAMERATA_CRATES: &[&str] = &[
     "scaffold",
     "secrets",
     "server",
+    "sighup-probe",
     "source-check",
     "test-env",
     "ui",

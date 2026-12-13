@@ -87,8 +87,11 @@ pub(crate) fn shared_http_client() -> &'static reqwest::Client {
     })
 }
 
-/// The Messages endpoint the API leg posts to.
-pub(super) const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
+/// The Messages endpoint the API leg posts to: production's, or the test rig's dead address
+/// while a test holds [`crate::api_base::DeadApiGuard`].
+pub(super) fn messages_url() -> String {
+    crate::api_base::anthropic_url("/v1/messages")
+}
 
 /// The shared client for STREAMED calls. Unlike [`shared_http_client`] it has no total timeout:
 /// a healthy streamed reply may run for minutes, and the idle window
@@ -311,7 +314,7 @@ impl Llm {
         req: &LlmRequest,
         model: &str,
     ) -> anyhow::Result<LlmResponse> {
-        self.complete_api_streaming(self.messages_url(), req, model, &mut |_| {})
+        self.complete_api_streaming(&self.messages_url(), req, model, &mut |_| {})
             .await
     }
 
@@ -655,7 +658,7 @@ impl Llm {
         let body = count_tokens_body(req, model);
         let make_request = || {
             shared_http_client()
-                .post("https://api.anthropic.com/v1/messages/count_tokens")
+                .post(crate::api_base::anthropic_url("/v1/messages/count_tokens"))
                 .header("x-api-key", key)
                 .header("anthropic-version", "2023-06-01")
                 .header("content-type", "application/json")

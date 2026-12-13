@@ -2409,6 +2409,7 @@ async fn a_detail_reply_that_left_a_finding_out_says_so_and_the_clean_reply_stay
                 finder: String::new(),
                 finder_model: String::new(),
                 scan_exclusions: Vec::new(),
+                finder_rule_index: false,
             },
             ai_scan_key: crate::scan_cache::AiScanKey {
                 audit_model: "claude-a".to_string(),
@@ -3755,4 +3756,36 @@ mod resume_by_member {
             "the usage is not zero"
         );
     }
+}
+
+// ── regenerated text that quotes a key, with model redaction off (#856 story 3, round 5) ───────
+
+#[test]
+fn a_regenerated_detail_quoting_a_key_known_by_its_context_is_masked_with_model_redaction_off() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(541);
+    let f = statement(SHORT);
+    let text = format!("{FULL} The model quoted `const k = \"{key}\";`.");
+    let _off = crate::onboard::redact::RedactionOffOnThisThread::hold();
+    let written = accept_entry(&f, &entry(&f, &text), "", &[]).expect("the entry is accepted");
+    assert!(!written.contains(&key[2..]), "the key is in the detail");
+    assert!(written.contains("private signing material"));
+}
+
+#[test]
+fn a_fix_direction_quoting_a_key_known_by_its_context_is_masked_with_model_redaction_off() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(542);
+    let why = "The handler trusts a flag.";
+    let entry = Entry {
+        id: "x".to_string(),
+        detail: format!("{why} Move `const k = \"{key}\";` into your secrets manager."),
+        why: Some(why.to_string()),
+    };
+    let _off = crate::onboard::redact::RedactionOffOnThisThread::hold();
+    let direction =
+        super::detail_regen::checked_fix_direction(&entry, "").expect("a usable direction");
+    assert!(
+        !direction.contains(&key[2..]),
+        "the key is in the direction"
+    );
+    assert!(direction.contains("private signing material"));
 }

@@ -75,17 +75,18 @@ producer is not small and certain, so none was added:
 Revisit when a real scan reports a finding inside such a path: the producer should then read a
 detector-set capture (as `platform_schema` does), not guess from the path.
 
-## C5-6: the generic "the affected table" fix filler (2026-10-28, OPEN, product polish)
+## C5-6: the generic "the affected table" fix filler (2026-10-28, ACCEPTED 2026-11-25, product polish)
 
-Until now tracked only in the `#[ignore]` reason on
-`fix_fields_can_fall_back_to_the_generic_affected_noun_phrase` (`crates/server/src/report_export.rs`).
 When a detector captured no concrete object name for a rule's `<table>`-style remediation token,
 `generic_placeholder_filler` renders "the affected table". That is filled text, never a raw or
 dangling placeholder, so it is not a correctness bug, but it reads as boilerplate next to an
-otherwise specific Fix line. Decision needed: omit the sentence when the token has no capture, or
-require every AUDIT_RULES floor checker to populate its own `captures` (several already do, see
-`onboard::audit::enrich_secret_context`). Once decided, the ignored test is the gate: un-ignore it
-with the chosen behaviour.
+otherwise specific Fix line. The owner accepted the generic wording as is (2026-11-25, #345
+option 3), and #345 tracks the later polish (omit the sentence when the token has no capture, or
+have every AUDIT_RULES floor checker populate its own `captures`).
+`fix_fields_can_fall_back_to_the_generic_affected_noun_phrase`
+(`crates/server/src/report_export/export_invariants_gate.rs`) is no longer ignored: it runs in
+the normal suite and pins the accepted behavior, generic wording with no capture and the
+captured value when there is one.
 
 ## `camerata-check` reads the corpus from disk for its severity bounds (2026-10-28, OPEN)
 
@@ -341,7 +342,8 @@ These are the parts the ADR `two_domain_audit_and_two_phase_flow` explicitly lef
 
 - **Per-row selection drives the audit.** Phase 2 currently parameterizes the AI with ALL
   proposed rules' directives, not the per-row picked subset. Lift the rules-table /
-  modal selection into the `/api/onboard/audit` call.
+  modal selection into the audit job's start (`/api/onboard/audit/start`; the synchronous
+  `/api/onboard/audit` was removed in #829).
 - **Advisory AI in the DEVELOPMENT path.** The two-domain split (deterministic enforces /
   AI advises, non-blocking) should also run during a governed dev run: after the fleet
   produces a diff, run `ai_audit` over it as advisory warnings, never blocking the build.
@@ -357,7 +359,8 @@ These are the parts the ADR `two_domain_audit_and_two_phase_flow` explicitly lef
 ## Two-phase audit workflow — BUILT 2026-06-16
 
 Detect (Phase 1, `/api/onboard/scan`) → pick rules → audit against selected (Phase 2,
-`/api/onboard/audit`, AI parameterized). See the per-row-selection staged item above for
+`/api/onboard/audit` then, the job route `/api/onboard/audit/start` since #829, AI
+parameterized). See the per-row-selection staged item above for
 the one remaining gap.
 
 ## Local checkout used in place of cloning (deferred 2026-06-16)

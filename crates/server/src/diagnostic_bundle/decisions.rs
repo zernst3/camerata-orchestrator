@@ -22,7 +22,7 @@ use super::sanitize::{
 /// pins each list to its type.
 pub mod enums {
     pub const RUN_STATUS: &[&str] = &["running", "complete", "incomplete"];
-    pub const RUN_ORIGIN: &[&str] = &["cli", "cockpit"];
+    pub const RUN_ORIGIN: &[&str] = &["cli", "cockpit", "repeatability"];
     pub const PART_KIND: &[&str] = &[
         "tools",
         "scan",
@@ -49,6 +49,7 @@ pub mod enums {
         "not_text",
         "excluded_by_agreement",
         "long_line",
+        "too_deeply_nested",
         "excluded_never_read",
         "generated",
         "generated_unsearched",
@@ -58,6 +59,16 @@ pub mod enums {
         "name_not_text",
         "smart_contract",
         "unrecognized_type",
+        "binary_file",
+        "compiled_build",
+    ];
+    /// `scan_ledger::PassNotRun::why` (#999).
+    pub const PASS_NOT_RUN_WHY: &[&str] = &[
+        "turned_off_by_setting",
+        "tool_failed",
+        "tool_could_not_run",
+        "not_started",
+        "inspection_stopped",
     ];
     pub const STAGE: &[&str] = &[
         "scan_pass",
@@ -111,6 +122,16 @@ pub mod enums {
         "consensus",
     ];
 
+    /// `KeyValueRecord`'s `state` tag (#924).
+    pub const KEY_VALUES_STATE: &[&str] = &[
+        "not_searched",
+        "recorded",
+        "saved_before_recording",
+        "unreadable",
+    ];
+    /// `camerata_secrets::ValueForm` (#924).
+    pub const KEY_VALUE_FORM: &[&str] = &["hex", "words", "bytes"];
+
     /// Every list, for the leak check's set of engine words.
     pub const ALL: &[&[&str]] = &[
         RUN_STATUS,
@@ -129,6 +150,8 @@ pub mod enums {
         FINDER,
         LINE_ENDING,
         LEDGER_STAGE,
+        KEY_VALUES_STATE,
+        KEY_VALUE_FORM,
     ];
 }
 

@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use crate::release_gate::held::merged_without_decision_in_archive;
 use camerata_api_types::package_paths::{DECISIONS_JSON, FALSE_POSITIVES_JSON, INSPECTION_JSON};
 
-fn entries(rows: Value, false_positives: Value, decisions: Value) -> BTreeMap<String, Vec<u8>> {
+fn entries(rows: &Value, false_positives: &Value, decisions: &Value) -> BTreeMap<String, Vec<u8>> {
     BTreeMap::from([
         (
             INSPECTION_JSON.to_string(),
@@ -79,9 +79,9 @@ fn a_whole_place_ruling_that_closed_a_carried_high_rule_is_refused() {
         row("site-b", "SEC-2", "high")
     ]);
     let e = entries(
-        json!([]),
-        fps,
-        place_ruling("false_positive", "whole_place", &["site-a", "site-b"]),
+        &json!([]),
+        &fps,
+        &place_ruling("false_positive", "whole_place", &["site-a", "site-b"]),
     );
     let problems = ruling_problems(&e);
     assert_eq!(problems.len(), 1, "{problems:?}");
@@ -96,9 +96,9 @@ fn a_ruling_on_one_rule_that_closed_several_is_refused() {
         row("site-b", "SEC-2", "low")
     ]);
     let e = entries(
-        rows,
-        json!([]),
-        place_ruling("ignored", "this_rule", &["site-a", "site-b"]),
+        &rows,
+        &json!([]),
+        &place_ruling("ignored", "this_rule", &["site-a", "site-b"]),
     );
     let problems = ruling_problems(&e);
     assert_eq!(problems.len(), 1, "{problems:?}");
@@ -118,7 +118,7 @@ fn without_a_named_carrier_two_closed_high_rules_are_refused() {
     ]);
     let mut records = place_ruling("false_positive", "whole_place", &["site-a", "site-b"]);
     records[0].as_object_mut().unwrap().remove("carrier");
-    let e = entries(json!([]), fps, records);
+    let e = entries(&json!([]), &fps, &records);
     assert_eq!(ruling_problems(&e).len(), 1, "{:?}", ruling_problems(&e));
 }
 
@@ -130,9 +130,9 @@ fn the_rulings_the_design_allows_pass() {
         row("site-b", "SEC-2", "low")
     ]);
     let whole = entries(
-        json!([]),
-        fps,
-        place_ruling("false_positive", "whole_place", &["site-a", "site-b"]),
+        &json!([]),
+        &fps,
+        &place_ruling("false_positive", "whole_place", &["site-a", "site-b"]),
     );
     assert!(
         ruling_problems(&whole).is_empty(),
@@ -141,9 +141,9 @@ fn the_rulings_the_design_allows_pass() {
     );
     // One rule by name.
     let one = entries(
-        json!([row("site-b", "SEC-2", "high")]),
-        json!([row("site-a", "SEC-1", "high")]),
-        place_ruling("false_positive", "this_rule", &["site-a"]),
+        &json!([row("site-b", "SEC-2", "high")]),
+        &json!([row("site-a", "SEC-1", "high")]),
+        &place_ruling("false_positive", "this_rule", &["site-a"]),
     );
     assert!(
         ruling_problems(&one).is_empty(),
@@ -152,12 +152,12 @@ fn the_rulings_the_design_allows_pass() {
     );
     // A confirm covers every rule at the place, and a legacy record says nothing.
     let confirm = entries(
-        json!([
+        &json!([
             row("site-a", "SEC-1", "high"),
             row("site-b", "SEC-2", "high")
         ]),
-        json!([]),
-        place_ruling("confirmed", "", &["site-a", "site-b"]),
+        &json!([]),
+        &place_ruling("confirmed", "", &["site-a", "site-b"]),
     );
     assert!(ruling_problems(&confirm).is_empty());
 }
@@ -172,9 +172,9 @@ fn a_whole_place_ruling_at_a_high_or_critical_carrier_is_refused() {
             row("site-b", "SEC-2", "low")
         ]);
         let e = entries(
-            json!([]),
-            fps,
-            place_ruling("ignored", "whole_place", &["site-a", "site-b"]),
+            &json!([]),
+            &fps,
+            &place_ruling("ignored", "whole_place", &["site-a", "site-b"]),
         );
         let problems = ruling_problems(&e);
         assert_eq!(problems.len(), 1, "{carrier}: {problems:?}");

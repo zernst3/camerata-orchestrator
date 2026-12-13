@@ -602,7 +602,7 @@ fn req_pass2_11_disposing_nothing_arms_no_undo() {
 // These tests pin the DERIVATION: what the hub knows about one rule in one scan, and —
 // just as load-bearing — what it refuses to claim.
 
-fn hub_row(repo: &str, rule_id: &str, path: &str, kind: serde_json::Value) -> FindingView {
+fn hub_row(repo: &str, rule_id: &str, path: &str, kind: &serde_json::Value) -> FindingView {
     let mut v = serde_json::json!({
         "repo": repo, "path": path, "line": 3, "rule_id": rule_id,
         "severity": "medium", "snippet": "x", "detail": "d"
@@ -624,7 +624,7 @@ fn req_pass2_12_hub_states_the_kind_outcome_and_counts_for_a_deviation() {
             "o/r",
             "API-VERSIONING-1",
             "src/routes.rs",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "deviation", "deviating_sites": 2, "assessed_sites": 47,
                 "convention_label": "URI-versioned endpoints",
                 "evaluated_option_id": "uri-versioned"
@@ -634,7 +634,7 @@ fn req_pass2_12_hub_states_the_kind_outcome_and_counts_for_a_deviation() {
             "o/r",
             "API-VERSIONING-1",
             "src/other.rs",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "deviation", "deviating_sites": 2, "assessed_sites": 47,
                 "convention_label": "URI-versioned endpoints",
                 "evaluated_option_id": "uri-versioned"
@@ -667,7 +667,7 @@ fn req_pass2_12_hub_counts_conforming_sites_but_offers_no_way_to_list_them() {
         "o/r",
         "API-VERSIONING-1",
         "src/routes.rs",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "deviation", "deviating_sites": 2, "assessed_sites": 47,
             "convention_label": "URI-versioned endpoints"
         }),
@@ -688,7 +688,7 @@ fn req_pass2_12_hub_claims_no_conforming_count_without_a_denominator() {
         "o/r",
         "API-VERSIONING-1",
         "src/routes.rs",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "deviation", "deviating_sites": 2, "assessed_sites": null,
             "convention_label": "URI-versioned endpoints"
         }),
@@ -711,7 +711,7 @@ fn req_pass2_12_hub_describes_each_informational_surface() {
         "o/r",
         "SQL-STYLE-1",
         "-",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "convention_observed", "convention_option_id": "opt-a",
             "convention_label": "Parameterized queries"
         }),
@@ -729,7 +729,7 @@ fn req_pass2_12_hub_describes_each_informational_surface() {
         "o/r",
         "SPLIT-1",
         "-",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "no_convention",
             "observed_options": [
                 {"option_id": "a", "label": "A", "sites": 3},
@@ -745,7 +745,7 @@ fn req_pass2_12_hub_describes_each_informational_surface() {
         "o/r",
         "NA-1",
         "-",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "not_assessed", "reason": "tool_failed",
             "reason_detail": "eslint exited 2"
         }),
@@ -763,7 +763,7 @@ fn the_hub_outcome_for_an_unsure_answer_reads_not_settled() {
         "o/r",
         "CLONE-1",
         "-",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "not_assessed", "reason": "model_declined",
             "reason_detail": "the model was unsure about 1 of 3 candidates; 2 judged"
         }),
@@ -784,13 +784,13 @@ fn req_pass2_12_hub_surfaces_the_cross_surface_conflict_it_does_not_redecide_it(
             "o/r",
             "DUP-1",
             "src/a.rs",
-            serde_json::json!({"kind": "defect"}),
+            &serde_json::json!({"kind": "defect"}),
         ),
         hub_row(
             "o/r",
             "DUP-1",
             "-",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "convention_observed", "convention_option_id": "o",
                 "convention_label": "L"
             }),
@@ -808,7 +808,7 @@ fn req_pass2_12_hub_surfaces_the_cross_surface_conflict_it_does_not_redecide_it(
         "o/r",
         "OK-1",
         "src/a.rs",
-        serde_json::json!({"kind": "defect"}),
+        &serde_json::json!({"kind": "defect"}),
     )];
     assert!(rule_hub(&clean, "o/r", "OK-1")
         .expect("present")
@@ -826,19 +826,19 @@ fn req_pass2_12_hub_is_scoped_per_repo_like_the_invariant() {
             "o/a",
             "R-1",
             "src/a.rs",
-            serde_json::json!({"kind": "defect"}),
+            &serde_json::json!({"kind": "defect"}),
         ),
         hub_row(
             "o/b",
             "R-1",
             "src/b.rs",
-            serde_json::json!({"kind": "defect"}),
+            &serde_json::json!({"kind": "defect"}),
         ),
         hub_row(
             "o/b",
             "R-1",
             "src/c.rs",
-            serde_json::json!({"kind": "defect"}),
+            &serde_json::json!({"kind": "defect"}),
         ),
     ];
     assert_eq!(rule_hub(&rows, "o/a", "R-1").expect("present").row_count, 1);
@@ -854,7 +854,7 @@ fn req_pass2_12_hub_counts_absorbed_sites_without_doubling_rows() {
         "o/r",
         "R-1",
         "src/a.rs",
-        serde_json::json!({"kind": "defect"}),
+        &serde_json::json!({"kind": "defect"}),
     );
     f.also_locations = vec![
         MergedSiteView {
@@ -885,7 +885,7 @@ fn req_pass2_12_hub_counts_absorbed_sites_without_doubling_rows() {
 // carried. A removal whose replacement falls short is a capability loss dressed as
 // cleanup, which is the specific risk of a sweep like this.
 
-fn conf_row(json: serde_json::Value) -> FindingView {
+fn conf_row(json: &serde_json::Value) -> FindingView {
     let mut v = serde_json::json!({
         "repo": "o/r", "path": "src/a.rs", "line": 1, "rule_id": "R-1",
         "severity": "medium", "snippet": "s", "detail": "d"
@@ -902,23 +902,25 @@ fn conf_row(json: serde_json::Value) -> FindingView {
 #[test]
 fn req_pass2_13_confidence_reads_structured_fields_and_keeps_every_old_state() {
     assert_eq!(
-        confidence_tag(&conf_row(serde_json::json!({"in_test": true}))),
+        confidence_tag(&conf_row(&serde_json::json!({"in_test": true}))),
         "test"
     );
     assert_eq!(
-        confidence_tag(&conf_row(serde_json::json!({"needs_review": true}))),
+        confidence_tag(&conf_row(&serde_json::json!({"needs_review": true}))),
         "needs-review"
     );
     assert_eq!(
-        confidence_tag(&conf_row(serde_json::json!({"confidence": "needs-review"}))),
+        confidence_tag(&conf_row(
+            &serde_json::json!({"confidence": "needs-review"})
+        )),
         "needs-review"
     );
     assert_eq!(
-        confidence_tag(&conf_row(serde_json::json!({"confidence": "high"}))),
+        confidence_tag(&conf_row(&serde_json::json!({"confidence": "high"}))),
         "high"
     );
     // The deterministic floor: calibration never saw it. Distinct from "high" on purpose.
-    assert_eq!(confidence_tag(&conf_row(serde_json::json!({}))), "unrated");
+    assert_eq!(confidence_tag(&conf_row(&serde_json::json!({}))), "unrated");
 }
 
 /// req_pass2_13 (§9.3): the chip never parses prose. A row whose `detail` carries the
@@ -929,7 +931,7 @@ fn req_pass2_13_confidence_reads_structured_fields_and_keeps_every_old_state() {
 /// authority of a sentence the calibration pass itself has since contradicted.
 #[test]
 fn req_pass2_13_confidence_never_parses_the_prose_marker() {
-    let contradicted = conf_row(serde_json::json!({
+    let contradicted = conf_row(&serde_json::json!({
         "detail": "Debatable on a small app. [needs review: premature for a mini app]",
         "confidence": "high",
         "needs_review": false
@@ -937,7 +939,7 @@ fn req_pass2_13_confidence_never_parses_the_prose_marker() {
     assert_eq!(confidence_tag(&contradicted), "high");
     // A row carrying BOTH, as the current pipeline emits them, reads the same either way
     // — the regex was reading a shadow of the field beside it.
-    let agreeing = conf_row(serde_json::json!({
+    let agreeing = conf_row(&serde_json::json!({
         "detail": "Hedged. [needs review: premature for a mini app]",
         "confidence": "needs-review",
         "needs_review": true
@@ -947,7 +949,7 @@ fn req_pass2_13_confidence_never_parses_the_prose_marker() {
     // `needs-review`, and the hedge still reaches the curator through the detail pane's
     // own `split_needs_review` rendering of the body — §9.3's "the reason text lives in
     // the detail pane".
-    let legacy = conf_row(serde_json::json!({
+    let legacy = conf_row(&serde_json::json!({
         "detail": "Old report. [needs review: no structured verdict here]"
     }));
     assert_eq!(confidence_tag(&legacy), "unrated");
@@ -963,10 +965,10 @@ fn req_pass2_13_confidence_never_parses_the_prose_marker() {
 #[test]
 fn req_pass2_13_confidence_filter_vocabulary_matches_the_cell_it_filters() {
     let rows = [
-        conf_row(serde_json::json!({"in_test": true})),
-        conf_row(serde_json::json!({"needs_review": true})),
-        conf_row(serde_json::json!({"confidence": "high"})),
-        conf_row(serde_json::json!({})),
+        conf_row(&serde_json::json!({"in_test": true})),
+        conf_row(&serde_json::json!({"needs_review": true})),
+        conf_row(&serde_json::json!({"confidence": "high"})),
+        conf_row(&serde_json::json!({})),
     ];
     let vocab = confidence_tags();
     for r in &rows {
@@ -1009,7 +1011,7 @@ fn req_pass2_13_the_reason_prompt_names_the_disposition_and_the_count() {
 /// quietly described as a defect.
 #[test]
 fn req_pass2_12_hub_keeps_the_unspecified_alarm_an_alarm() {
-    let rows = vec![hub_row("o/r", "R-1", "src/a.rs", serde_json::json!({}))];
+    let rows = vec![hub_row("o/r", "R-1", "src/a.rs", &serde_json::json!({}))];
     let hub = rule_hub(&rows, "o/r", "R-1").expect("present");
     assert_eq!(hub.kind_tag, "unspecified");
     assert_eq!(hub.surface, KindSurface::Queue);

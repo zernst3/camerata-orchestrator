@@ -323,6 +323,25 @@ mod tests {
         Some(app_dir)
     }
 
+    /// The app folder for the ignored `dx serve` harness, which runs only when asked for with
+    /// `--ignored`: an unset variable there is a mistake, not a skip, so it fails loudly
+    /// instead of passing with nothing run.
+    fn required_app_dir(fixtures: Option<std::ffi::OsString>) -> PathBuf {
+        itinerary_app_dir(fixtures).unwrap_or_else(|| {
+            panic!(
+                "CAMERATA_FIXTURES_DIR is not set, so the dx serve harness has no app to serve. \
+                 Set it to the folder holding the local fixtures (with the Dioxus app at \
+                 itinerary-app/ inside it) before running this test with --ignored."
+            )
+        })
+    }
+
+    #[test]
+    #[should_panic(expected = "CAMERATA_FIXTURES_DIR is not set")]
+    fn the_dx_serve_harness_fails_when_the_fixtures_variable_is_unset() {
+        let _ = required_app_dir(None);
+    }
+
     #[test]
     fn unset_fixtures_variable_is_a_visible_skip() {
         assert_eq!(itinerary_app_dir(None), None);
@@ -347,23 +366,18 @@ mod tests {
 
     /// Real-process integration smoke check: spawns an ACTUAL `dx serve` against a real
     /// Dioxus app directory (see `itinerary-app`, listed as a working directory for this
-    /// session) and asserts a URL/pid come back and Drop cleans it up. Deliberately
-    /// `#[ignore]`d -- too slow/flaky/environment-dependent for the normal `cargo test`
-    /// suite (needs the `dx` CLI installed, a real Dioxus app on disk, network access for
-    /// wasm-bindgen-cli on a cold machine, and 5-20s of real compile time per the spike).
-    /// Run manually with `cargo test -p camerata-preview -- --ignored spawns_a_real_dx_serve`.
+    /// session) and asserts a URL/pid come back and Drop cleans it up. `#[ignore]`d as an
+    /// external tool harness (see `.config/test-ignore-allowlist.txt`): it needs the `dx` CLI
+    /// installed, a real Dioxus app on disk, network access for wasm-bindgen-cli on a cold
+    /// machine and 5-20s of real compile time per the spike. Run it by hand with
+    /// `cargo test -p camerata-preview -- --ignored spawns_a_real_dx_serve`; with
+    /// `CAMERATA_FIXTURES_DIR` unset it fails rather than passing with nothing run.
     #[tokio::test]
     #[serial_test::serial(process_env)]
     #[ignore]
     async fn spawns_a_real_dx_serve_and_reports_a_url() {
         // The Dioxus app lives with the other local fixtures, outside this public repository.
-        let Some(app_dir) = itinerary_app_dir(std::env::var_os("CAMERATA_FIXTURES_DIR")) else {
-            eprintln!(
-                "skipping: set CAMERATA_FIXTURES_DIR to the folder holding the local fixtures \
-                 (this test serves the Dioxus app at itinerary-app/ inside it)"
-            );
-            return;
-        };
+        let app_dir = required_app_dir(std::env::var_os("CAMERATA_FIXTURES_DIR"));
         let cfg = PreviewLaunchConfig::new(app_dir, 8099);
         let server = PreviewServer::spawn(cfg).expect("dx serve should spawn");
         assert_eq!(server.url(), "http://127.0.0.1:8099/");

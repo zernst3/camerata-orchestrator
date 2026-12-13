@@ -342,6 +342,9 @@ pub(crate) use calibration::{is_verdict_reply, mentions_exploit_precondition};
 mod redaction_tests;
 
 #[cfg(test)]
+mod routing_evidence_tests;
+
+#[cfg(test)]
 mod dash_tests;
 
 #[cfg(test)]
@@ -430,6 +433,12 @@ mod drift_tests;
 
 #[cfg(test)]
 mod output_caps_tests;
+
+#[cfg(test)]
+mod stage_effort_setting_tests;
+
+#[cfg(test)]
+mod stage_effort_kept_stages_tests;
 
 #[cfg(test)]
 mod structured_output_tests;

@@ -269,19 +269,19 @@ fn a_fitted_row_is_named_by_its_counted_rule() {
     g.fitted_rules.insert("k7".to_string(), "SEC-1".to_string());
     let t = held_tree(&g, &tree());
     let mut rows = Vec::new();
-    fn walk<'a>(n: &'a HeldNode, path: Vec<&'a str>, out: &mut Vec<(Vec<&'a str>, &'a HeldNode)>) {
-        let mut here = path.clone();
+    fn walk<'a>(n: &'a HeldNode, path: &[&'a str], out: &mut Vec<(Vec<&'a str>, &'a HeldNode)>) {
+        let mut here = path.to_vec();
         here.push(n.label.as_str());
         if n.level == HeldLevel::Row {
             out.push((here, n));
             return;
         }
         for c in &n.children {
-            walk(c, here.clone(), out);
+            walk(c, &here, out);
         }
     }
     for n in &t {
-        walk(n, Vec::new(), &mut rows);
+        walk(n, &[], &mut rows);
     }
     let (path, k7) = rows
         .iter()

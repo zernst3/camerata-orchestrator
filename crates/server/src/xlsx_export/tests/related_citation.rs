@@ -110,7 +110,7 @@ async fn keyword_matched_ai_finding_cites_a_related_standard_in_every_artifact()
 
     // xlsx: the Citation column (P) and the Provenance column carry the same honest words.
     let xlsx = build_workbook(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     )

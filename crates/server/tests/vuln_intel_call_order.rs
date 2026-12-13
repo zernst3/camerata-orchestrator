@@ -56,11 +56,12 @@ fn assert_each_enrichment_precedes_its_bounds(name: &str, source: &str, enrichme
 
 #[test]
 fn the_desktop_scan_paths_enrich_before_the_corpus_bounds() {
-    // `onboard_audit` and `onboard_audit_start`.
+    // `start_audit_job` (the body of `onboard_audit_start`), the app's only scan path since #829
+    // removed the synchronous `onboard_audit`.
     assert_each_enrichment_precedes_its_bounds(
         "server/src/lib.rs",
         include_str!("../src/lib.rs"),
-        2,
+        1,
     );
 }
 

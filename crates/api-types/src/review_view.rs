@@ -47,6 +47,10 @@ pub const SMALL_CATEGORY_DRAWN: usize = 10;
 /// A2). The lane says so when this floor puts the sample above the setting.
 pub const SAMPLE_CATEGORY_FLOOR: usize = 3;
 
+/// What the review says of an earlier inspection opened by its id (#790), and the refusal the
+/// server gives a write to one. The server and the screen share the one sentence.
+pub const EARLIER_INSPECTION_READ_ONLY: &str = "This is an earlier inspection. It is read only.";
+
 // ── Shared pieces ─────────────────────────────────────────────────────────────────────────
 
 /// A chip on a site row (spec section 2). A row lists every marker it has, in the precedence the
@@ -216,6 +220,22 @@ pub struct DecisionView {
     pub needed_me: Option<bool>,
     /// The client's acknowledgement of an Ignored row, once delivered.
     pub confirmed_by_client: Option<ClientAck>,
+    /// The earlier decision this one replaced (#798): a stale decision that was waiting on the
+    /// moved row, or the row's own decision a group decision was applied over. The detail reads
+    /// "Replaces the earlier ...". `None` when it replaced nothing.
+    #[serde(default)]
+    pub replaces: Option<ReplacedDecisionView>,
+}
+
+/// An earlier decision another one replaced, as the detail names it: its state, when, and the
+/// reason in full (blank when none was given).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplacedDecisionView {
+    pub id: String,
+    pub state: DecisionState,
+    pub reason: String,
+    pub decided_at: String,
 }
 
 /// An edit as a screen shows it (spec section 8: edited fields, stale edits).
@@ -544,6 +564,22 @@ pub struct FixHeadline {
     pub accepted: usize,
 }
 
+/// The Tasks of the run as the client report counts them (#703, #690): every Task to do by the
+/// severity the report prints for it (once, at the highest severity among its Fixes). A Task is one
+/// thing a developer needs to do and covers one or more Fixes, so the app's headline states the
+/// same top level as the PDF, the Start here sheet and `csv/tickets.csv`. From the report's own
+/// counts object, so the app and the report agree.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskHeadline {
+    /// Every Task: the tickets.
+    pub total: usize,
+    pub critical: usize,
+    pub high: usize,
+    pub medium: usize,
+    pub low: usize,
+}
+
 /// The numbers on the lane switcher (spec section 4).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -578,9 +614,13 @@ pub struct ReviewShellView {
     pub run_id: String,
     pub engine_version: String,
     pub counts: ReviewCounts,
-    /// The Fixes by severity, as the report states them.
+    /// The Fixes by severity, as the report states them. The headline counts Tasks; it states
+    /// the Fixes they cover from here.
     #[serde(default)]
     pub fixes: FixHeadline,
+    /// The Tasks by severity, as the report's headline states them (#703).
+    #[serde(default)]
+    pub tasks: TaskHeadline,
     pub budget: EscalationBudget,
     pub lanes: LaneCounts,
     pub export_gate: ExportGateView,
@@ -593,6 +633,10 @@ pub struct ReviewShellView {
     /// view read the files at these commits and say which one the reviewer is judging.
     #[serde(default)]
     pub audited_shas: std::collections::BTreeMap<String, String>,
+    /// True when this is an earlier inspection of the project, opened by its id (#790): the
+    /// screen shows [`EARLIER_INSPECTION_READ_ONLY`] and the server refuses every write to it.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 // ── Section 5: the tree and its sites ─────────────────────────────────────────────────────

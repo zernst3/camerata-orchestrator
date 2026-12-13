@@ -149,12 +149,49 @@ fn version_one_states_its_version_and_both_dates_even_on_the_same_day() {
     assert_eq!(json.cover.report_version, 1);
     assert_eq!(json.cover.version_dated, inspection);
     let template = include_str!("../../templates/audit_report.typ");
+    // #780 round 2: each row's label says which date it shows, the version's seal and the
+    // inspection's start.
     assert!(
         template.contains(
-            "[*Report version*], [#d.cover.report_version, dated #d.cover.version_dated]"
-        ) && template.contains("[*Inspection date*], [#d.cover.generated_at]"),
-        "the cover prints both rows for every version"
+            "[*Report version*], [#d.cover.report_version, sealed #d.cover.version_dated]"
+        ) && template.contains("[*Inspection started*], [#d.cover.generated_at]"),
+        "the cover prints both rows for every version, each naming its date"
     );
+}
+
+/// #780 round 2 ruling: version 1 is dated by its finish, when it was sealed, as every version
+/// date is; the inspection date stays the start saved with the run. A run started before
+/// midnight and finished after it states both days, each under its own label.
+#[test]
+fn version_one_is_dated_by_its_finish_while_the_inspection_date_stays_the_start() {
+    let mut report = report(None);
+    report.provenance.inspection_started_at = Some("2026-12-04T23:59:30Z".to_string());
+    report.provenance.started_at = "2026-12-05T00:00:30Z".to_string();
+    report.provenance.finished_at = "2026-12-05T00:05:30Z".to_string();
+    let sealed = report.seal();
+    assert_eq!(
+        version_dates(&sealed),
+        VersionDates {
+            number: 1,
+            dated: "2026-12-05 00:05 UTC".to_string(),
+            inspection_date: "2026-12-04 23:59 UTC".to_string(),
+        }
+    );
+    let json = build_report_json(
+        &ReviewedReport::unreviewed(&sealed, &HashMap::new()),
+        None,
+        &empty_opts(),
+    );
+    assert_eq!(json.cover.version_dated, "2026-12-05 00:05 UTC");
+    assert_eq!(json.cover.generated_at, "2026-12-04 23:59 UTC");
+    // A finish that does not read leaves version 1 dated by the inspection date, never by today.
+    let mut unfinished = report_with(
+        vec![finding("SEC-NO-HARDCODED-SECRETS-1", "src/a.rs", 1, "high")],
+        vec!["SEC-NO-HARDCODED-SECRETS-1"],
+    );
+    unfinished.provenance.inspection_started_at = Some("2026-12-04T23:59:30Z".to_string());
+    unfinished.provenance.finished_at = "late".to_string();
+    assert_eq!(version_dates(&unfinished).dated, "2026-12-04 23:59 UTC");
 }
 
 /// #720: the release gate refuses a cover whose version or dates disagree with the manifest, a

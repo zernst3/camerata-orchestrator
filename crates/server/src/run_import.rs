@@ -244,7 +244,7 @@ impl ImportRefusal {
 }
 
 /// `a and b`, `a, b and c`: a plain list with no serial comma.
-fn plain_list(items: &[String]) -> String {
+pub(crate) fn plain_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -492,6 +492,9 @@ pub fn import_cli_run(
         return Err(ImportRefusal::RunBusy { run_id });
     }
     let record = read_record_at(request.run_dir)?;
+    // The run's model may have read raw code; the process masks model-written text from now on
+    // when it did, or when the run does not say (#856 story 3).
+    let _ = crate::onboard::redact::note_run_model_redaction(record.raw_model_input);
     let run_id = record.run_id.clone();
     let rule_digest = request
         .rules
@@ -536,6 +539,15 @@ pub fn import_cli_run(
         return Err(ImportRefusal::RunBusy { run_id });
     }
     check_report_is_the_runs(&record, pin, &snapshot.rules, &report)?;
+    // The sessions the run listed on disk as it made its calls (#889) go onto the inspection, so
+    // stage 2's, an earlier attempt's and those of a run that had no project are all deleted
+    // with the project's source. An unreadable list refuses the import: ids are never dropped.
+    crate::session_lists::merge_run_sessions(&mut report, request.run_dir).map_err(|why| {
+        ImportRefusal::RunUnreadable {
+            run_id: run_id.clone(),
+            why,
+        }
+    })?;
     // #616: a run saved before rule fit existed has finder-named ids nobody judged. That is
     // recorded on the report as it comes in, so the run reads as unfinished (below, and at every
     // export from the app) until a recheck with `--judge-rule-fits` has had them judged.

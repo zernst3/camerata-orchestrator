@@ -52,7 +52,7 @@ impl LlmPort for Drifting {
             cli_cost_usd: None,
             elapsed_ms: None,
             text,
-            model: req.model.clone(),
+            model: req.model,
             backend: "stub".to_string(),
             cost_usd: Some(0.001),
             input_tokens: Some(1_000),
@@ -318,6 +318,55 @@ async fn a_run_whose_scan_passes_failed_is_flagged_incomplete_and_exits_non_zero
             .contains("at least one run is incomplete"),
         "{}",
         outcome.render_text()
+    );
+}
+
+/// A real cli run keeps a saved run per pass, whose folder holds the list of that pass's Claude
+/// Code sessions (#907). When the state folder cannot hold a run folder there is no list, so the
+/// command is refused before any model call, in plain words (fail closed, #889).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_real_cli_run_whose_run_folder_cannot_be_made_is_refused_before_any_model_call() {
+    let blocked = tempfile::tempdir().unwrap();
+    let file = blocked.path().join("state-is-a-file");
+    std::fs::write(&file, "not a folder").unwrap();
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", &file);
+    let repo = tempfile::tempdir().unwrap();
+    stage_fixture(repo.path());
+    let result = run_repeatability_with(
+        RepeatabilityArgs {
+            repo: repo.path().to_path_buf(),
+            backend: ProjectBackend::Cli,
+            // A model no Claude Code version check applies to, so the run reaches the refusal.
+            model: Some("claude-sonnet-5-5".to_string()),
+            calibration_model: None,
+            max_cost_usd: Some(100.0),
+            client_engagement: false,
+            efficiency: vec![
+                "warm_schedule=off".to_string(),
+                "terse_output=off".to_string(),
+            ],
+            format: OutputFormat::Text,
+        },
+        false,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        Seams {
+            llm: None,
+            preflight_sink: &|_| {},
+            on_run_start: &|n| panic!("run {n} started before the refusal"),
+            tools: None,
+        },
+    )
+    .await;
+    let err = result.expect_err("a cli run with no run folder is refused");
+    assert!(
+        err.contains("cannot start on the Claude Code backend"),
+        "{err}"
+    );
+    assert!(err.contains("Nothing was sent to the model"), "{err}");
+    assert!(
+        err.contains("make the state folder writable, then start again"),
+        "{err}"
     );
 }
 

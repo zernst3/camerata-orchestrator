@@ -405,14 +405,14 @@ mod tests {
     fn project_level_insert_process_adds_with_project_repos() {
         let repos = vec!["me/api".to_string(), "me/web".to_string()];
         let got = project_level_insert(SelectionBucket::Process, &repos);
-        assert_eq!(got, Some((SelectionBucket::Process, repos.clone())));
+        assert_eq!(got, Some((SelectionBucket::Process, repos)));
     }
 
     #[test]
     fn project_level_insert_cross_repo_adds_with_project_repos() {
         let repos = vec!["me/api".to_string()];
         let got = project_level_insert(SelectionBucket::CrossRepo, &repos);
-        assert_eq!(got, Some((SelectionBucket::CrossRepo, repos.clone())));
+        assert_eq!(got, Some((SelectionBucket::CrossRepo, repos)));
     }
 
     #[test]

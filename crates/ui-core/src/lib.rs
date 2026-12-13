@@ -26,6 +26,7 @@ pub mod inspection_settings;
 pub mod lenient;
 pub mod models;
 pub mod order_preset;
+pub mod outside_runs;
 pub mod palette;
 pub mod pane_context;
 pub mod patterns;
@@ -57,3 +58,6 @@ pub mod walkthrough;
 
 #[cfg(test)]
 mod person_words_tests;
+
+#[cfg(test)]
+mod limits_effort_tests;

@@ -52,6 +52,7 @@ hold (the rule-kind classification notes, private working notes). The `kind` dis
   - [3.21 `last_reviewed`](#321-last_reviewed)
   - [3.22 `superseded_since` and `current_recommendation`](#322-superseded_since-and-current_recommendation)
   - [3.23 The rule content hash and `CORPUS_LOCK.toml`](#323-the-rule-content-hash-and-corpus_locktoml)
+  - [3.24 `[[frameworks]]` and the framework registry](#324-frameworks-and-the-framework-registry)
 - [4. The `[decision]` block](#4-the-decision-block)
 - [5. `[[option]]` fields](#5-option-fields)
   - [5.1 `id`](#51-id)
@@ -145,23 +146,26 @@ fastest way to predict what changing it does.
   (`lib.rs:1474-1487`); `load_corpus_lenient` skips bad files and returns `(RuleSet,
   Vec<(PathBuf, RulesError)>)` (`lib.rs:1489-1507`).
 
-- **A parse error is no longer always thrown away (W13), but only on the SCAN path.** This is
-  the single most important correction to the first edition of this document, which said flatly
-  that production discards the error list. Precisely:
-  - **The scan path routes it.** `load_corpus_for_scan` (`server/src/routes/scan.rs`) replaces
-    the old `load_corpus_lenient(..).await.0` idiom; `split_scannable_rules` /
-    `split_scannable_rules_from` (`server/src/routes/scan.rs`) now return a 5-tuple whose
-    fifth element is `Vec<CorpusLoadFailure>` (struct in the same file). Since #628 a corpus
-    folder that does not exist, that holds no rule files or that cannot be walked (the path
-    names a file) is one failure naming the folder, under the `RULE-CORPUS` sentinel rule id.
-    `record_corpus_load_failures` (`server/src/routes/scan.rs`) sends each failure to four
-    places: a ledger entry via `ScanLedger::record_corpus_load_failure`
-    (`scan_ledger.rs:494-520`) under the new `RuleTier::Unloaded` (`scan_ledger.rs:73`, label
-    `"Rule files that failed to load"` at `scan_ledger.rs:106`); the integrity gate; ONE
-    client-facing coverage note; and a `tracing::error!` carrying the path and the parser
-    message. Wired at all three scan entry points: the sync `onboard_audit` and
-    `onboard_audit_start` in `server/src/lib.rs` and the headless `camerata inspect`
-    (`crates/cli/src/inspect_cmd.rs`).
+- **A parse error stops an inspection at its start (#816), but only on the SCAN path.** This
+  is the single most important correction to the first edition of this document, which said
+  flatly that production discards the error list. Precisely:
+  - **No run starts on a library that did not load in full.** `load_corpus_for_scan`
+    (`server/src/routes/scan.rs`) loads the library leniently so it can name every problem;
+    `split_scannable_rules` / `split_scannable_rules_from` return a 5-tuple whose fifth
+    element is `Vec<CorpusLoadFailure>` (struct in the same file). A library folder that does
+    not exist, that holds no rule files or that cannot be walked (the path names a file) is
+    one failure naming the folder, under the `RULE-CORPUS` sentinel rule id. Every start path
+    (the plan, the app's two start routes, which the resume, restart and rescan share,
+    `camerata inspect`, `--recheck-saved` and `camerata repeatability`) asks
+    `refuse_short_rule_library` on that list and stops on any failure, before any model call
+    and before a run record exists: "Not started: the rule library could not be fully loaded.
+    <file or folder>: <problem>. Fix it and start again." The app's error band offers Show,
+    which opens the Rules screen at the rule file.
+  - **What an inspection saved before #816 carries.** Such a run went on and
+    `record_corpus_load_failures` (`server/src/routes/scan.rs`, no production caller now) sent
+    each failure to a ledger entry via `ScanLedger::record_corpus_load_failure` under
+    `RuleTier::Unloaded` (label `"Rule files that failed to load"`), the integrity gate, one
+    coverage note per file and a `tracing::error!` carrying the path and the parser message.
   - **The integrity gate fails on it.** `SkipClass::CorpusLoadFailed`
     (`integrity_gate.rs:95`) is deliberately NOT in `is_justified()`
     (`integrity_gate.rs:102-104`) - it can never be excused under any profile. Two trigger
@@ -177,13 +181,9 @@ fastest way to predict what changing it does.
     route (PDF, package, triage log; internal exports included), the export panel, the group
     decision routes, the release gate's assembly and `camerata inspect --export`. The
     operator's remedy is to fix the corpus and run the inspection again.
-  - **The client line no longer reaches a client.** `tool_coverage_disclosures`
-    (`server/src/report_export/marking.rs`) still renders "N rules in the rule library could
-    not be loaded this scan and did not run; anything they would have reported is not
-    reflected in this report." (one line per scan, carrying neither the file path nor the
-    parser's message), but since #628 a package of such an inspection is refused before it is
-    built, so that line can no longer reach a released package. Whether to remove it, and
-    whether an engine inspection should stop at its start on a short corpus, is #816.
+  - **No client line.** `tool_coverage_disclosures` (`server/src/report_export/marking.rs`)
+    renders nothing for a corpus load note (#816): such an inspection is refused before its
+    package is built, so a line could never reach a client.
   - **The proposal and alternatives paths only log it.** `propose_corpus_rules`
     (`server/src/onboard/propose.rs`), the rerun with overrides
     (`rescan_alternatives_handler`, `server/src/routes/projects.rs`) and the other non-scan
@@ -326,7 +326,18 @@ fastest way to predict what changing it does.
     AI library in a dependency file, a Deno import of a model SDK or a string literal naming a
     model provider host (see TECHNICAL.md, "AI detection"). It has a witness and no corpus folder
     yet; `DOMAINS_AWAITING_FIRST_RULE` in the `propose.rs` tests carries it until the first rule
-    lands.
+    lands. When the domain is armed, the model call-site extractor (#458) lists each call to a model
+    SDK in JavaScript, TypeScript and Python with its model id, or "not determined" with the
+    reason (TECHNICAL.md, "Model call sites and model ids"); a repo the domain is not armed on
+    has no AI inventory at all. The map is built through the AI map registry behind that gate
+    (#835), and a file the extractor could not read is listed with the reason, never dropped.
+    The inspection does not build it yet: no rule reads the map until its checks register.
+  - The `ai-app` spend rules (epic #385) read the capability band of a call's model
+    (`strongest`, `balanced` or `fast`) from the reviewed table `crates/rules/MODEL_BANDS.toml`
+    (#469; TECHNICAL.md, "Capability bands of client models"). The table, not the rule, says
+    which band an id is in, each with its provider page and confirmed date. An id the table does
+    not list is unknown, and no spend rule fires on it. The product owner session re-confirms the
+    table monthly, with the corpus freshness review.
 - **Downstream consumers of the domain string.** The stance-layer informational demotion
   (`report_export.rs:2871-2872`); `role_from_corpus` / `select_for_domains` for fleet role
   construction (`lib.rs:2721-2767, 2663-2719`, used by `crates/fleet/src/lib.rs:88` and
@@ -512,9 +523,9 @@ the `FindingKind::NoConvention` row it produces.
     reached a scan - the gate is what prevents that.
   - A typo'd kind VALUE (`kind = "defct"`) is a different failure: the enum deserialization
     fails, the whole file fails to parse, and the lenient production loader drops the rule
-    entirely (gotcha 10) - `rules_missing_kind` cannot catch a rule that never loaded. On the
-    SCAN path W13 now records that file as a corpus-load failure (section 2); on the proposal
-    path the `errors.is_empty()` assertions in the test suite are still the only net.
+    entirely (gotcha 10) - `rules_missing_kind` cannot catch a rule that never loaded. An
+    inspection now refuses to start on that file, naming it (section 2); on the proposal path
+    the `errors.is_empty()` assertions in the test suite are still the only net.
 
 ### 3.6a `inspectable`
 
@@ -1042,8 +1053,9 @@ that mechanical.
 **`Rule::content_hash()`** (`crates/rules/src/lock.rs`) is `sha256:<64 lowercase hex>` over a
 canonical serialization of the WHOLE rule: every field, every option (including `directive`,
 `why`, `remediation`, `violates`, `escalation`), every source, `[verified]`, every
-`[[stack_exception]]`, the severity bounds, and the supersession fields. It EXCLUDES `version`
-and `last_reviewed`, so bumping a version or recording a review does not move it. The
+`[[stack_exception]]`, every `[[frameworks]]` mapping, the severity bounds and the supersession
+fields. It EXCLUDES `version`, `last_reviewed` and each mapping's `confirmed` date, so bumping a
+version or recording a review does not move it. The
 serialization is canonical JSON with keys sorted at every level by the module's own renderer,
 no insignificant whitespace, hand-written string escaping (identical to `json.dumps(...,
 ensure_ascii=False)`), and every `None`/empty/`false` field omitted. The preimage is prefixed
@@ -1085,6 +1097,104 @@ prefix was written by an older build (a non-cryptographic fingerprint over id, t
 enforcement only, which could not see an option change and was not stable across builds), is not
 comparable, and is reported as `changed: null` + `legacy_baseline: true` until the next accept
 re-baselines it. Each entry also carries `applied_version` and `current_version` when known.
+
+### 3.24 `[[frameworks]]` and the framework registry
+
+A framework mapping says which published framework item a finding under the rule is evidence
+for: an EU AI Act article, a NIST AI RMF subcategory, an OWASP Top 10 entry (#479, epic #386).
+
+```toml
+[[frameworks]]
+framework = "eu-ai-act"            # an id in crates/rules/FRAMEWORKS.toml
+reference = "Article 15(1)"        # the item as published; must match one of the id's forms
+title = "Accuracy, robustness and cybersecurity"   # the item's published title
+url = "https://eur-lex.europa.eu/eli/reg/2024/1689/oj"   # https, on a publisher host
+relation = "evidence for"          # "evidence for" or "relates to"
+confirmed = "2026-12-01"           # when a person last checked it against the publisher's page
+```
+
+- **Type / default.** Array of `{ framework, reference, title, url, relation, confirmed }`
+  tables (`FrameworkRef`, `crates/rules/src/frameworks.rs`); absent -> empty, in file order on
+  `Rule::frameworks`. No corpus rule carries one yet: authoring mappings is feature B. Every
+  field parses leniently (a missing key reads as empty text) and the gates below are strict.
+- **Not a source.** `[[sources]]` grounds the rule and is the only thing a citation is built
+  from (section 3.9). A mapping changes no citation and nothing in an export reads it until
+  feature C renders it. `framework_citation_golden_tests` (`crates/server/src/report_export/`)
+  pins every rule's citation text in the PDF data, `json/inspection.json`, the workbook and every
+  `json/` and `csv/` dataset against a snapshot written before #479, checks that an export with
+  a mapping on every rule is byte identical to one without (apart from the rule library digest,
+  which moves with any rule revision) and checks that `citations_fixes.rs` and `RuleSource`
+  never name the field.
+- **`relevance` vs `relation`.** `[[sources]].relevance` is free text about why a source
+  supports the rule; `[[frameworks]].relation` is a fixed two word vocabulary
+  (`FRAMEWORK_RELATIONS`): `evidence for` (the rule checks what the item requires) or
+  `relates to` (it bears on the item without checking it in full).
+- **Field names and #389.** #389 (a source marked as an in-house practice) adds to
+  `[[sources]]`; every name here lives in its own table, so the two cannot clash. `title` and
+  `url` mean what they mean on a source.
+- **Locked.** A mapping is part of `Rule::content_hash()` (section 3.23): adding, removing,
+  reordering or editing one is a revision, so the lock gate asks for a `version` bump and `camerata
+  corpus lock` then rewrites only that rule's line. `confirmed` is left out of the hash, as
+  `last_reviewed` is: confirming a mapping again is a review. A rule with no mapping hashes
+  exactly as before (empty lists are omitted from the canonical form), so `CORPUS_LOCK.toml` did
+  not change. A rule with no mapping also serializes without the key, so a run's rule snapshot
+  of it is unchanged and an older snapshot reads back with none.
+- **The registry.** `crates/rules/FRAMEWORKS.toml` (#480), outside `principles/` so the loader
+  never reads it as a rule, lists each framework id with its `name`, `edition`, publisher
+  `hosts` and reference `forms`, `retired_by` for a retired edition and `confirmed`, the day its
+  facts were last checked against the publisher. A form is literal text
+  plus number tokens: `{n}` is a whole number from 1 with no leading zero, `{a..b}` a number in
+  that range, written with exactly `a`'s digit count when `a` has a leading zero (`{01..10}`).
+  A number may not be followed straight away by a digit or another number, so a match is one
+  left to right pass. `FrameworkRegistry::parse` refuses an unknown key, a bad id, a missing
+  name or edition, a host that is not a plain lower case name, a form that does not parse, a
+  `confirmed` that is not a real `YYYY-MM-DD` date and a `retired_by` that does not name another
+  current entry. Initial ids, checked on 2026-12-09: each against its publisher's own pages,
+  except three facts checked against published copies of the text, not the publisher's pages:
+  the ISO/IEC 42001 Annex A numbering, the NIST AI 600-1 id form and the OWASP agentic list.
+  A person's check of those three on the publisher's pages is tracked in #921:
+
+  | id | Framework | Edition | Forms |
+  |---|---|---|---|
+  | `eu-ai-act` | EU AI Act | Regulation (EU) 2024/1689 as amended by Regulation (EU) 2026/1744 | `Article {1..113}`, `Article {1..113}({n})` and the six articles the amendment inserts, `Article 4a`, `60a`, `75a`, `75b`, `75c`, `75d`, each also with `({n})` |
+  | `nist-ai-rmf` | Artificial Intelligence Risk Management Framework (AI RMF 1.0) | 1.0 (NIST AI 100-1) | one form per category up to its last subcategory: `GOVERN 1.{1..7}`, `2.{1..3}`, `3.{1..2}`, `4.{1..3}`, `5.{1..2}`, `6.{1..2}`; `MAP 1.{1..6}`, `2.{1..3}`, `3.{1..5}`, `4.{1..2}`, `5.{1..2}`; `MEASURE 1.{1..3}`, `2.{1..13}`, `3.{1..3}`, `4.{1..3}`; `MANAGE 1.{1..4}`, `2.{1..4}`, `3.{1..2}`, `4.{1..3}` |
+  | `nist-ai-600-1` | Artificial Intelligence Risk Management Framework: Generative Artificial Intelligence Profile | NIST AI 600-1 | `GV-{1..6}.{n}-{001..999}`, `MP-{1..5}.{n}-{001..999}`, `MS-{1..4}.{n}-{001..999}`, `MG-{1..4}.{n}-{001..999}` (the category is bounded, the subcategory is not: the profile skips many) |
+  | `iso-iec-42001` | ISO/IEC 42001 | 2023 | `Clause {4..10}` (and `.{n}`, `.{n}.{n}`), `A.{2..5}.{n}`, `A.6.{1..2}.{n}`, `A.{7..10}.{n}` (A.6 is the only Annex A group whose controls have four parts) |
+  | `owasp-llm-2025` | OWASP Top 10 for LLM Applications | 2025 | `LLM{01..10}:2025`; retired by `owasp-llm-2026` (the publisher archived it and 2026 renumbers the entries) |
+  | `owasp-llm-2026` | OWASP GenAI LLM Top 10 2026 | 2026 | `LLM{01..10}:2026` |
+  | `owasp-agentic-2026` | OWASP Top 10 for Agentic Applications | 2026 | `ASI{01..10}` (the publisher writes no year) |
+
+  Out of scope for now, so the gate refuses them (fail closed until a mapping needs one): the
+  lettered paragraphs Regulation (EU) 2026/1744 adds inside existing articles (in Article 6 and
+  Article 99, for example) and every annex reference of the EU AI Act.
+
+- **Gates.** `rules_with_invalid_framework_refs` (registry checks) and
+  `rules_with_stale_framework_refs` (freshness), both in `crates/rules/src/frameworks.rs` and
+  asserted on the real corpus by `the_real_corpus_passes_every_framework_gate`
+  (`crates/rules/tests/framework_registry.rs`); see section 10.6. Every problem is reported,
+  each as `"<rule id>: [[frameworks]][<i>] <problem>"`. The freshness window is the one
+  `CORPUS_FRESHNESS.toml` sets for the rule's top level domain (`warn_after_days`, 90 days
+  unless a domain override says otherwise), so a mapping must be confirmed again at least that
+  often. Confirmation stays a human step: nothing fetches the publisher's pages.
+- **Due soon report (#921).** The stale gate trips on a calendar day with no code change, on
+  every open branch at once, so `camerata corpus check` lists what is about to trip it, under
+  the domain freshness report. `framework_due_report` (`crates/rules/src/frameworks/due.rs`)
+  ages every mapping against its rule's domain window and lead (`warn_after_days` and
+  `warn_lead_days`, 90 and 14 days unless a domain override says otherwise) and every registry
+  entry's `confirmed` against the default window and lead. Each line gives the item's id (a
+  mapping as the gates name it, `"<rule id>: [[frameworks]][<i>] \"<reference>\" of
+  \"<framework>\""`, a registry entry as `FRAMEWORKS.toml [frameworks.<id>]`), its `confirmed`
+  date, its age and window, the days left and the first day past the window: for a mapping, the
+  day the build gate starts to fail (`confirmed` plus the window plus one). Three groups:
+  OVERDUE (past the window; for a mapping the gate is already failing), DUE SOON (14 days or
+  fewer left, the last day of the window included) and NOT AGED (a registry entry with no
+  `confirmed`, or a date that is not real or is in the future, so nothing unaged is ever called
+  fresh). With nothing to list it prints one line, `Framework mappings and registry: nothing due
+  for reconfirmation within 14 days.`; when a rule file did not load it says the report is
+  incomplete instead. The report uses the gate's arithmetic, so a mapping is OVERDUE exactly
+  when the gate fails (`the_report_and_the_gate_agree_on_every_day`,
+  `crates/rules/tests/framework_due_report.rs`). The gate itself is unchanged, and no gate reads
+  a registry entry's age: the report is where a stale entry shows.
 
 ---
 
@@ -1241,6 +1351,16 @@ then never engages.
 - **Never consulted for an AI-tier finding** in practice (invented rule ids never resolve in
   the corpus), but the code degrades to `None` rather than assuming that
   (`report_export.rs:2112-2118`).
+- **The secret kind (`<secret-kind>`).** The secret-shaped floor rules fill a `secret-kind`
+  capture (`onboard::audit::enrich_secret_context`, a bare noun phrase with no article; use
+  `<a:secret-kind>` for one). `SEC-NO-HARDCODED-SECRETS-1` (version 5) opens its
+  `finding_detail` with "This value is <a:secret-kind>." Its kinds: `hardcoded credential`
+  for every shape before #856, and for wallet key material (#856 story 3, set by
+  `audit_content_with` from the shape on the row's line, with "Kind found: ..." on the raw
+  `detail`): `wallet private key` (64 hex next to wallet vocabulary), `wallet recovery phrase`,
+  `Solana keypair` (a 64-byte array) and `encrypted wallet keystore` (Web3 Secret Storage). A
+  model-tier row of the rule carries no capture and reads `hardcoded credential`. The formats
+  and their sources are in `docs/TECHNICAL.md`, "Wallet key material".
 
 ### 5.7 `effort`
 
@@ -1507,7 +1627,7 @@ found while writing the first edition of this reference; 16 to 18 were added on 
 Three of the originals changed substantively in that revision and are worth re-reading even
 if you know them: **2 is RETRACTED** (it was not a contradiction), **3's figure and its
 headline example were both wrong** and are corrected, and **8, 9 and 10 are each now half
-closed** by gates or by W13's failure routing.
+closed** by gates or by the inspection's refusal to start on a short library (#816).
 
 1. **`normalize_severity` maps every unrecognized string to `"low"`**
    (`report_export.rs:468-479`). A typo'd `max_severity` becomes the HARSHEST ceiling in the
@@ -1605,13 +1725,12 @@ closed** by gates or by W13's failure routing.
    and so is a correctly-spelled key in the WRONG place - `qualifies` inside `[[sources]]` is
    in the accepted vocabulary at both levels and means nothing at one of them (section 3.9).
 
-10. **A wrong VALUE in a strict-enum field still drops the entire rule - but a SCAN now says
-    so.** `enforcement`, `kind`, and `escalation.severity` parse as strict enums; an unknown
-    value fails the FILE's parse. Since W13 the scan path records that file
-    (`record_corpus_load_failures`, `server/src/routes/scan.rs`) and fails
-    `camerata integrity-gate` under `corpus_load_failure`; since #628 the inspection cannot be
-    exported or decided in groups until the file is fixed and the inspection run again
-    (section 2). The PROPOSAL path only logs the error list (`log_corpus_load_errors`), so
+10. **A wrong VALUE in a strict-enum field still drops the entire rule - but an inspection
+    now refuses to start on it.** `enforcement`, `kind` and `escalation.severity` parse as
+    strict enums; an unknown value fails the FILE's parse. Since #816 every inspection start
+    refuses, naming the file and its problem, until it is fixed (section 2); an inspection
+    saved before that carries the failure on its ledger, fails `camerata integrity-gate` under
+    `corpus_load_failure` and cannot be exported or decided in groups (#628). The PROPOSAL path only logs the error list (`log_corpus_load_errors`), so
     the rule disappears from a proposal with only a log line. The backstop there is the test
     suite's `errors.is_empty()` assertions (`onboard.rs` and siblings) - run the tests after
     editing TOMLs.
@@ -2002,7 +2121,10 @@ gates, never runtime refusals (a scan must never refuse to run over corpus state
 | `check_lock` + `req_the_bundled_lock_matches_the_bundled_corpus` (`crates/rules/tests/corpus_lock.rs`) | a rule's content changed without a `version` bump, or `CORPUS_LOCK.toml` is stale, missing a rule, or names a removed one | a version nobody is forced to bump rots; the lock makes the bump mechanical (section 3.23) |
 | `options_with_rejected_prose_but_no_violates_flag` (`lib.rs:1916`) + `req_w14_every_rejected_option_is_flagged_violates` | an option's `why` opens with `Rejected:` but carries no `violates = true`, on any kind that permits the flag | the audit's single best-performing authoring signal, made mechanical (section 10.4) |
 | `decision_kind_rules_with_violates_flag` (`lib.rs:2007`) + `req_w14_no_decision_kind_rule_carries_a_violates_flag` | a `decision`-kind rule carries any `violates` option | the flag is live at runtime regardless of kind, so a stray one manufactures a high-severity defect on an equal-weight rule (gotcha 3) |
-| `corpus_files_with_unknown_fields` (`lib.rs:2208`) + `req_w14_no_corpus_rule_carries_an_unknown_field` | any TOML key outside the declared vocabulary, at seven nesting levels | `deny_unknown_fields` is off by design; this is the stronger replacement (gotcha 9) |
+| `corpus_files_with_unknown_fields` (`lib.rs:2208`) + `req_w14_no_corpus_rule_carries_an_unknown_field` | any TOML key outside the declared vocabulary, at eight nesting levels (a `[[frameworks]]` key is reported with the rule id and the block) | `deny_unknown_fields` is off by design; this is the stronger replacement (gotcha 9) |
+| `rules_with_invalid_framework_refs` (`frameworks.rs`) + `the_real_corpus_passes_every_framework_gate` (`crates/rules/tests/framework_registry.rs`) | a `[[frameworks]]` mapping names an unknown or retired framework (the message names the current edition), has a reference outside the framework's forms, a url that is not https on a publisher host, no title, a relation outside the vocabulary, a `confirmed` that is not a real date or is in the future or a reference repeated on the rule | buyers read exact names and numbers; a typo or an outdated edition is a credibility hit, refused before any human review (section 3.24) |
+| `rules_with_stale_framework_refs` (`frameworks.rs`) + the same test | a mapping's `confirmed` is older than the freshness window of the rule's domain | a mapping nobody has checked for a quarter may no longer match the published text (section 3.24) |
+| `framework_due_report` (`frameworks/due.rs`), printed by `camerata corpus check` + `crates/rules/tests/framework_due_report.rs` | ADVISORY, never build-failing: lists every mapping and `FRAMEWORKS.toml` entry due for reconfirmation within the warning lead (14 days by default) with its id, `confirmed` date and the day it passes its window, plus any already past it or with no usable date; one line when nothing is due | the stale gate above trips on a calendar day on every branch at once; this says which mapping or entry to confirm again before it does (section 3.24) |
 | `corpus_rules_losing_qualifies_text_to_sources` (`lib.rs:2369`) | a rule's authored `qualifies` sits inside `[[sources]]` AND the rule therefore loses its summary | ten `go/` rules shipped with a discarded summary (gotcha 17) |
 | `corpus_rules_with_qualifies_nested_in_sources` + `req_w18_no_corpus_rule_authors_qualifies_inside_a_sources_block` | ANY `[[sources]]` block authors `qualifies`, summary-losing or not | the general shape, which the two narrower gates left a gap in: 19 annotations sat in it as a passing state until W18 gave them `relevance` (gotcha 17) |
 | `req_w17_decision_with_floor_has_exactly_one_member` (`crates/rules/tests/w17_decision_with_floor_kind.rs:212`) | the `decision_with_floor` population differs from the approved roster | adding a rule to the fourth kind is a classification decision with recorded self-evidence, not a drive-by (section 3.6) |
@@ -2036,9 +2158,12 @@ Checklist when authoring or editing a rule:
    than X" -> `max_severity`; "inconsistency here is expensive" -> `deviation_ceiling`.
 7. If this is a new stack/folder, wire detection + `domains_for_stack` + `domain_to_glob`
    and add a proposed-rules test (gotcha 5).
-8. After any edit to an existing rule: bump its `version` (section 3.20), then run
+8. For a framework mapping (section 3.24): use an id from `FRAMEWORKS.toml`, copy the
+   reference and title exactly as the publisher writes them, link the publisher's own page and
+   set `confirmed` to the day you checked it. A new framework or edition is a registry edit.
+9. After any edit to an existing rule: bump its `version` (section 3.20), then run
    `camerata corpus lock` and commit the lock with the rule (section 3.23).
-9. Run the camerata-rules test suite (and the server corpus tests) before considering the
+10. Run the camerata-rules test suite (and the server corpus tests) before considering the
    edit done - the gates above are the only thing standing between a typo and a silent
    no-op.
 
@@ -2067,9 +2192,9 @@ none are fixed by this document.
 - **~~Item 3, first half: no gate for the `default = false` + `default_with_exceptions`
   contradiction.~~** WITHDRAWN, not implemented. There is no contradiction; the claim and
   the proposed gate were both retracted. See gotcha 2.
-- **Partially closed: item 9, production loads discard parse errors.** W13 routes them on the
-  SCAN path (ledger, integrity gate, one client line, structured log). The proposal and
-  alternatives paths still discard. See the item below and section 2.
+- **Partially closed: item 9, production loads discard parse errors.** On the SCAN path an
+  inspection refuses to start on them, naming each file (#816). The proposal and alternatives
+  paths still discard. See the item below and section 2.
 - **Partially closed: item 1, fields with no consumer.** `tag` is deleted; `layer` and
   `[[emits]]` are now at least DECLARED as accepted-but-unconsumed rather than invisible to
   the schema. Nothing reads them. See the item below.
@@ -2128,13 +2253,12 @@ block above so an old cross-reference still resolves.
    detector never emits silently never fires - the same silent-no-op shape as gotcha 9, one
    level down.
 
-8. **The PROPOSAL path still discards parse errors** (gotcha 10, section 2). W13 fixed the
-   scan path only, and says so in its own test-module comment
-   (`server/src/lib.rs:27363-27371`). `propose_corpus_rules` (`propose.rs:661`),
+8. **The PROPOSAL path still discards parse errors** (gotcha 10, section 2). The scan path
+   refuses to start on them (#816); the proposal path does not. `propose_corpus_rules` (`propose.rs:661`),
    `rescan_alternatives_handler` (`server/src/lib.rs:4275`) and roughly eight further server
    call sites still bind `_errs`, so a rule whose file will not parse is still silently
-   absent from a proposal with nothing recorded. The cheap hardening is the same one W13
-   applied one layer over: route the lenient loader's error list rather than dropping it.
+   absent from a proposal with nothing recorded. The cheap hardening is the one the scan path
+   has, one layer over: route the lenient loader's error list rather than dropping it.
 
 9. **The 167 to 145 drop in the "rules checked" figure is a measurement, not a derivation.** The
     mechanism is certain (section 3.6a) but the delta of 22 does not equal the 26 emit-only

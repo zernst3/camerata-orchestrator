@@ -36,11 +36,23 @@ fn agent_row() -> Finding {
     f
 }
 
+/// A finder row the convention pass tagged as a departure from the codebase's own convention.
 fn convention_agent_row(severity: &str) -> Finding {
     let mut f = agent_row();
     f.rule_id = "CONV-NAMING-1".to_string();
     f.category = Some("naming".to_string());
     f.severity = severity.to_string();
+    f.kind = Some(camerata_api_types::audit::FindingKind::Deviation(
+        camerata_api_types::audit::DeviationKind {
+            deviating_sites: 1,
+            assessed_sites: Some(12),
+            convention_option_id: Some("camel-case".to_string()),
+            convention_label: "camelCase names".to_string(),
+            standard_source: None,
+            differs_from_default: None,
+            following_sites: None,
+        },
+    ));
     f
 }
 

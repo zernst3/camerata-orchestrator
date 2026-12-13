@@ -336,9 +336,12 @@ async fn a_term_in_a_compiled_pdfs_text_is_refused_at_its_page() {
     }
     // The control: the same package with its own data compiled is released.
     let mut clean = package();
-    clean.pdf = crate::report_export::compile_pdf_from_data(&clean.data_json)
-        .await
-        .expect("the PDF compiles");
+    clean.pdf = crate::report_export::compile_pdf_from_data(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
+        &clean.data_json,
+    )
+    .await
+    .expect("the PDF compiles");
     let released = release(clean).expect("a clean compiled PDF clears the gate");
     assert!(hits(&released.bytes, "", "").is_empty());
 
@@ -347,9 +350,12 @@ async fn a_term_in_a_compiled_pdfs_text_is_refused_at_its_page() {
     data["executive_summary"]["narrative"] =
         serde_json::json!("Worth a conversation about the plan.");
     let planted = data.to_string();
-    pkg.pdf = crate::report_export::compile_pdf_from_data(&planted)
-        .await
-        .expect("the PDF compiles");
+    pkg.pdf = crate::report_export::compile_pdf_from_data(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
+        &planted,
+    )
+    .await
+    .expect("the PDF compiles");
     let failure = refused(release(pkg), "compiled PDF");
     let problems = internal_notes_problems(&failure);
     assert!(

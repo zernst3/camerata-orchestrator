@@ -244,7 +244,7 @@ fn the_preset_is_saved_in_the_draft_and_an_old_draft_reads_as_curated() {
         serde_json::from_value(serde_json::json!({ "scan": scan })).expect("old draft");
     assert_eq!(old.order_preset, OrderPreset::Curated);
 
-    let mut draft = old.clone();
+    let mut draft = old;
     draft.order_preset = OrderPreset::ByFile;
     let wire = serde_json::to_value(&draft).unwrap();
     assert_eq!(wire["order_preset"], "by_file");
@@ -266,7 +266,7 @@ fn the_review_log_is_saved_in_the_draft_and_an_old_or_unknown_one_reads_as_empty
     assert_eq!(old.review_log.log, ReviewLog::default());
     assert!(old.review_log.unreadable.is_none() && !old.review_log.just_failed);
 
-    let mut draft = old.clone();
+    let mut draft = old;
     draft.review_log.log.review_groups.insert(
         "me/api\u{1f}R-A".to_string(),
         GroupTiming {
@@ -348,6 +348,7 @@ async fn the_decision_transport_maps_refusals_and_failures_and_stamps_the_run() 
         .mount(&server)
         .await;
     let recorded = |key: &str| DecisionRecorded {
+        replaced: 0,
         decision: Decision {
             ruling_scope: None,
             id: format!("dec-{key}"),
@@ -436,6 +437,7 @@ async fn the_decision_transport_maps_refusals_and_failures_and_stamps_the_run() 
     // A server error is not a refusal: the store is unreachable and the change stays queued.
     let boom = transport
         .post(&camerata_api_types::decisions::NewDecisionReq {
+            replaces: None,
             ruling_scope: None,
             scope: Scope::Site,
             key: "k3".to_string(),
@@ -480,7 +482,7 @@ async fn the_product_export_request_carries_no_review_log() {
         prepared_by: "Me".to_string(),
         ..Default::default()
     };
-    export_product_zip("p1", &dispositions, &options)
+    export_product_zip("p1", None, &dispositions, &options)
         .await
         .expect("the export answers");
     let requests = server.received_requests().await.expect("recorded");

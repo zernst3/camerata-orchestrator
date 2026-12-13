@@ -68,3 +68,5 @@ mod tests_a;
 mod tests_b;
 #[cfg(test)]
 mod tests_c;
+#[cfg(test)]
+mod tests_header;

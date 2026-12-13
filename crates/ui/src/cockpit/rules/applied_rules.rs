@@ -320,14 +320,12 @@ pub(in crate::cockpit) fn ProjectRulesTable(
 
     // Mint RowIds ONCE per (project ruleset + filter) mount. Key the component on the
     // refresh tick so a project update remounts with fresh rows.
-    let rows: Vec<(RowId, AppliedRuleRow)> = use_hook({
-        let filtered = filtered.clone();
-        move || filtered.iter().map(|r| (RowId::new(), r.clone())).collect()
-    });
+    let rows: Vec<(RowId, AppliedRuleRow)> =
+        use_hook(move || filtered.iter().map(|r| (RowId::new(), r.clone())).collect());
     let id_map: std::collections::HashMap<RowId, AppliedRuleRow> =
         rows.iter().map(|(id, r)| (*id, r.clone())).collect();
     let id_map_click = id_map.clone();
-    let id_map_remove = id_map.clone();
+    let id_map_remove = id_map;
 
     // Collect distinct values for the Domain / Provenance / Scope multi-select filters.
     // Derived from the FULL (unfiltered) rows_data so filters stay stable regardless of
@@ -389,11 +387,11 @@ pub(in crate::cockpit) fn ProjectRulesTable(
 
     // After the user picks an option in RuleDetailModal (via chosen_ctx), persist it.
     // We watch chosen_ctx and when it changes relative to what's saved, POST the ruleset.
-    let project_for_opt = project.clone();
+    let project_for_opt = project;
     let pid_opt = project_id.clone();
     let toasts_opt = toasts;
     let mut refresh_opt = refresh;
-    let corpus_for_opt = corpus_by_id.clone();
+    let corpus_for_opt = corpus_by_id;
     use_effect(move || {
         // Build the updated ruleset with any chosen-option changes applied. This is the
         // safety-net path (the immediate on_option_picked handler is the primary one);
@@ -639,7 +637,7 @@ pub(in crate::cockpit) fn AllRulesTable(
     });
     let id_map: std::collections::HashMap<RowId, ProposedRuleView> =
         rows.iter().map(|(id, r)| (*id, r.clone())).collect();
-    let id_map_click = id_map.clone();
+    let id_map_click = id_map;
 
     let handle = use_table(move || TableState::new(rows.clone(), corpus_columns()));
     use_hook(move || {
@@ -655,7 +653,7 @@ pub(in crate::cockpit) fn AllRulesTable(
     // Signal<Option<(rule_id, repo)>>: set by the per-rule selects; use_effect acts on it.
     let mut add_pending: Signal<Option<(String, String)>> = use_signal(|| None);
     let project_for_add = project.clone();
-    let pid_add = project_id.clone();
+    let pid_add = project_id;
     let mut refresh_add = refresh;
     use_effect(move || {
         let maybe = add_pending.read().clone();
@@ -819,7 +817,6 @@ pub(in crate::cockpit) fn AllRulesTable(
                                                     select {
                                                         class: "add-to-repo-select",
                                                         onchange: {
-                                                            let rule_id = rule_id.clone();
                                                             move |e: Event<FormData>| {
                                                                 let repo = e.value();
                                                                 if repo.is_empty() { return; }

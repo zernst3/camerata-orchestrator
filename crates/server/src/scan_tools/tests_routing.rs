@@ -36,6 +36,7 @@ pub(super) fn rule_with(
         last_reviewed: None,
         applies_to: None,
         candidates: None,
+        frameworks: Vec::new(),
         verification: Verification::Grounded,
         sources: linters
             .iter()

@@ -119,7 +119,7 @@ async fn pump(vdom: &mut VirtualDom, w: &mut Wired, ms: u64) {
     }
 }
 
-fn scan_with(findings: serde_json::Value) -> serde_json::Value {
+fn scan_with(findings: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({
         "repos": ["me/api"], "files_scanned": 1, "findings": findings,
         "proposed_rules": [], "gated": false
@@ -184,8 +184,8 @@ async fn continue_on_a_draft_that_got_its_review_back_lands_on_the_restored_revi
     ]);
     // The draft the server hands back: scan, plus the review adopted from the saved inspection.
     let server = server_with_draft(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-        "scan": scan_with(serde_json::json!([])),
-        "audit": scan_with(findings),
+        "scan": scan_with(&serde_json::json!([])),
+        "audit": scan_with(&findings),
     })))
     .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
@@ -228,7 +228,7 @@ async fn continue_on_a_draft_that_got_its_review_back_lands_on_the_restored_revi
 async fn opening_a_project_whose_draft_cannot_be_read_says_so_and_does_not_pretend_nothing_is_saved(
 ) {
     let server = server_with_draft(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-        "scan": scan_with(serde_json::json!([])),
+        "scan": scan_with(&serde_json::json!([])),
         "audit": { "repos": ["me/api"], "findings": 7 },
     })))
     .await;

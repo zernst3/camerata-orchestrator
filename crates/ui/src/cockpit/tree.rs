@@ -13,12 +13,12 @@
 //! # Why the site rows are not a `CamerataTable`
 //!
 //! The spec draws the left column as one grouped `CamerataTable`. Three things in it do not fit
-//! chorale 0.2.3, which is why the site rows are a plain table here (the node headers, the
-//! prompts and the keyboard map all reuse the Queue's classes and idioms):
+//! the review tree as built, which is why the site rows are a plain table here (the node
+//! headers, the prompts and the keyboard map all reuse the Queue's classes and idioms):
 //!
-//! 1. A chorale group header carries no host content (the Queue's own comment on
-//!    `RULE_GROUP_COLUMN` says the same), so a node's chevron, check and counts line cannot sit
-//!    in it.
+//! 1. A chorale group header takes host content only through `group_header_renderer`, a plain
+//!    renderer with no hooks (the Queue draws its rule headers that way), and a node's header
+//!    keeps its own chevron, check and counts line and its paging under it, so it is not one.
 //! 2. A chorale cell renderer is `Fn + Send + Sync` and cannot hold a Dioxus `Callback`, so the
 //!    tick checkbox on an outlier row and a row's focus cannot be a cell.
 //! 3. The keyboard cursor walks the order the server returned the sites in, and a node pages by
@@ -32,6 +32,7 @@ use std::rc::Rc;
 
 use camerata_api_types::review_view::{SiteRow, TreeNodeView, TreeView, SITES_PAGE_SIZE};
 use camerata_ui_core::edits::context_for;
+use camerata_ui_core::edits::replaces::replaced_count_sentence;
 use camerata_ui_core::tree::batch::{
     batch_allowed, batch_blocked_reason, batch_heading, batch_plan, decision_request,
     decision_state_for, plan_sentence, stale_summary_note, summary_edit_request, summary_text,
@@ -246,13 +247,10 @@ pub(crate) fn TreeScreen(
     rsx! {
         // Above both columns and stuck to the top: the right column drops under the table in a
         // narrow window, and the five seconds of an undo are not worth spending on a scroll.
-        if let Some(banner) = undo {
-            div { class: "tree-undo-dock",
-                TreeUndoBar { banner, on_undo }
+        UndoDock { undo, on_undo,
+            if let Some(offer) = kept_offer {
+                KeptOfferBar { offer, on_apply: on_apply_kept, on_dismiss: on_dismiss_kept }
             }
-        }
-        if let Some(offer) = kept_offer {
-            KeptOfferBar { offer, on_apply: on_apply_kept, on_dismiss: on_dismiss_kept }
         }
         div { class: "{narrow_class}",
             div { class: "tree-left",
@@ -630,14 +628,18 @@ fn SiteTable(
                             }
                         }
                     },
-                    Load::Loading if !first_load => rsx! {
+                    // A refresh after a write keeps the rows and says nothing: a line that came
+                    // and went under the table would move the tree below it (#799).
+                    Load::Loading if !first_load && !loaded.refreshing => rsx! {
                         p { class: "sites-loading", "Loading the next sites" }
                     },
                     _ => rsx! {},
                 }
             }
             if let Some(label) = more_label {
-                if loaded.load == Load::Idle {
+                // Kept through a refresh after a write, so the tree below does not move; a press
+                // then asks for nothing until the page is in (`request_more`).
+                if loaded.load == Load::Idle || loaded.refreshing {
                     div { class: "sites-more",
                         button {
                             class: "btn-edit-sm",
@@ -973,6 +975,32 @@ pub(crate) fn kept_own_sentence(count: usize) -> String {
     }
 }
 
+/// The dock above both columns of a lane: the undo bar and, beside it, the offer a group
+/// decision leaves (`children`). Its row is always there, one bar high (#799): with no bar it
+/// holds an invisible one of the same size, and the offer sits beside the bar, not under it, so
+/// neither arriving after a round trip nor leaving moves the columns under the pointer.
+#[component]
+pub(super) fn UndoDock(
+    undo: Option<UndoBanner>,
+    on_undo: Callback<()>,
+    children: Element,
+) -> Element {
+    rsx! {
+        div { class: "tree-undo-dock",
+            if let Some(banner) = undo {
+                TreeUndoBar { banner, on_undo }
+            } else {
+                div { class: "pane-undo pane-kept", aria_hidden: "true",
+                    span { class: "pane-undo-msg", "data-label": "Undo" }
+                    button { class: "btn-edit-sm pane-undo-btn", tabindex: "-1", "data-label": "Undo" }
+                    span { class: "pane-undo-left", "data-label": "5s" }
+                }
+            }
+            {children}
+        }
+    }
+}
+
 /// The bar that says rows kept their own decision and offers the explicit action.
 #[component]
 fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callback<()>) -> Element {
@@ -980,7 +1008,7 @@ fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callba
     let id = offer.decision_id.clone();
     rsx! {
         div { class: "pane-undo tree-kept-offer", role: "status",
-            span { class: "pane-undo-msg", "{sentence} The group decision did not change them." }
+            span { class: "pane-undo-msg", title: "{sentence} The group decision did not change them.", "{sentence} The group decision did not change them." }
             button {
                 class: "btn-edit-sm",
                 id: "{OFFER_APPLY_KEPT_ID}",
@@ -1237,7 +1265,7 @@ pub(super) fn TreeUndoBar(banner: UndoBanner, on_undo: Callback<()>) -> Element 
         div { class: if live { "pane-undo" } else { "pane-undo spent" },
             // Only the words are announced; the countdown beside them is not, or a screen reader
             // would read the bar again every second.
-            span { class: "pane-undo-msg", role: "status",
+            span { class: "pane-undo-msg", role: "status", title: "{banner.message}",
                 "{banner.message}"
                 if !live && !banner.undone {
                     span { class: "visually-hidden", "Undo no longer available" }
@@ -1535,23 +1563,69 @@ pub(crate) fn TreeHost(
                 )
                 .await
                 {
-                    Ok(decision) => {
-                        undo.set(Some(TreeUndo::for_site(
-                            &decision.id,
-                            st,
-                            crate::cockpit::undo_clock::now_ms(epoch),
-                        )));
+                    Ok((decision, note)) => {
+                        undo.set(Some(
+                            TreeUndo::for_site(
+                                &decision.id,
+                                st,
+                                crate::cockpit::undo_clock::now_ms(epoch),
+                            )
+                            .with_note(note),
+                        ));
                         prompt.set(None);
                         let _ = node;
                         after_write.call(());
                     }
                     Err(message) => {
+                        // The row's stale decision changed since it was read: read the lane
+                        // again, or every press sends the same out-of-date `replaces` (#798).
+                        if camerata_ui_core::edits::replaces::read_again_after(&message) {
+                            after_write.call(());
+                        }
                         if let Some(TreePrompt::Site { error, .. }) = prompt.write().as_mut() {
                             *error = Some(message);
                         } else {
                             toast.call((crate::toast::ToastKind::Error, message));
                         }
                     }
+                }
+            });
+        }
+    });
+
+    // The stacked view's checked cards: one site decision each, in order, and one toast at the
+    // end when any of them replaced an earlier decision (#798). The undo bar is the last row's.
+    let decide_rows = use_callback({
+        let api = api.clone();
+        move |(rows, st, reason): (Vec<(String, String)>, TriageState, String)| {
+            let with_rows: Vec<(Option<SiteRow>, String)> = rows
+                .iter()
+                .map(|(node, key)| (state.peek().site(node, key).cloned(), key.clone()))
+                .collect();
+            let run = run_id();
+            let api = api.clone();
+            spawn(async move {
+                let done =
+                    super::site_detail::post_rulings(&*api.writes, &with_rows, st, &reason, &run)
+                        .await;
+                if let Some((decision, note)) = done.last.clone() {
+                    undo.set(Some(
+                        TreeUndo::for_site(
+                            &decision.id,
+                            st,
+                            crate::cockpit::undo_clock::now_ms(epoch),
+                        )
+                        .with_note(note),
+                    ));
+                    after_write.call(());
+                } else if done.reads_again() {
+                    after_write.call(());
+                }
+                if let Some(text) = done.replaced_toast(st) {
+                    toast.call((crate::toast::ToastKind::Info, text));
+                }
+                for message in done.refused {
+                    toast.call((crate::toast::ToastKind::Error, message));
                 }
             });
         }
@@ -1566,6 +1640,7 @@ pub(crate) fn TreeHost(
         audited_shas,
         project,
         decide_site,
+        decide_rows,
         use_callback(move |(node, key): (String, String)| state.write().focus_site(&node, &key)),
         TREE_REGION_ID,
     );
@@ -1713,12 +1788,15 @@ pub(crate) fn TreeHost(
                                     decision_id: decision_id.clone(),
                                     count: recorded.decision.kept_own.len(),
                                 }));
-                                undo.set(Some(TreeUndo::for_batch(
-                                    &decision_id,
-                                    plan.keys.len(),
-                                    st,
-                                    crate::cockpit::undo_clock::now_ms(epoch),
-                                )));
+                                undo.set(Some(
+                                    TreeUndo::for_batch(
+                                        &decision_id,
+                                        plan.keys.len(),
+                                        st,
+                                        crate::cockpit::undo_clock::now_ms(epoch),
+                                    )
+                                    .with_note(replaced_count_sentence(recorded.replaced)),
+                                ));
                                 state.write().ticked.retain(|k| !plan.keys.contains(k));
                                 prompt.set(None);
                                 after_write.call(());
@@ -2169,6 +2247,7 @@ pub(crate) async fn plan_batch(
 /// Record the batch decision. Returns the id of the node record (the one the undo bar revokes).
 /// A blank reason or an empty plan is refused here, before anything is posted, in the words the
 /// reviewer reads; a refusal from the server comes back as its own words.
+#[cfg(test)]
 pub(crate) async fn commit_batch(
     writes: &dyn camerata_ui::review_io::ReviewWrites,
     plan: &BatchPlan,
@@ -2242,6 +2321,8 @@ pub(crate) async fn locate_site(
     }
 }
 
+#[cfg(test)]
+mod replaces_tests;
 #[cfg(test)]
 mod ruling_tests;
 #[cfg(test)]

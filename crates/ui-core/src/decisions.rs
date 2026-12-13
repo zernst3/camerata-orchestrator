@@ -432,6 +432,7 @@ impl DecisionBridge {
                 key: key.clone(),
                 disposition: d.clone(),
                 request: Box::new(NewDecisionReq {
+                    replaces: None,
                     ruling_scope: None,
                     scope: Scope::Site,
                     key: key.clone(),

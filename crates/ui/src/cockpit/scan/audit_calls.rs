@@ -21,11 +21,11 @@ pub(in crate::cockpit) fn audit_rules_json(rules: &[SelectedAuditRule]) -> Vec<s
         .collect()
 }
 
-/// The body of an inspection request, shared by the synchronous and the background-job routes. The
-/// retired `thorough` option is not part of it: calibration runs one pass per site whatever a
-/// client sends, so nothing in the request can change that. It carries no model either: every
-/// model is the project's (Inspection settings), which the server resolves when the request names
-/// none.
+/// The body of an inspection request, sent to the background-job route (the only start route since
+/// #829 removed the synchronous one). The retired `thorough` option is not part of it:
+/// calibration runs one pass per site whatever a client sends, so nothing in the request can
+/// change that. It carries no model either: every model is the project's (Inspection settings),
+/// which the server resolves when the request names none.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::cockpit) fn audit_request_json(
     repos: &[String],
@@ -47,47 +47,6 @@ pub(in crate::cockpit) fn audit_request_json(
         "run_deterministic": run_deterministic,
         "max_cost_usd": max_cost_usd,
     })
-}
-
-/// Phase 2 — audit the repos against the selected rules (each carrying its repo binding).
-/// When `deep` is true, the server also runs the three deep-tier lenses (SOC-2 gap,
-/// deep security, threat model) and attaches the results to `report.deep`.
-///
-/// Only tests call this now: the screen runs every scan as a saved job ([`audit_job_start`]), the
-/// one path whose run can be resumed.
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(in crate::cockpit) async fn audit_against(
-    repos: &[String],
-    rules: &[SelectedAuditRule],
-    mode: &str,
-    incremental: bool,
-    deep: bool,
-    run_ai_review: bool,
-    run_deterministic: bool,
-    max_cost_usd: Option<f64>,
-) -> Option<ScanReportView> {
-    // Loading guard: the Bombe machine runs for the full audit round-trip.
-    let _guard = crate::loading::LoadingGuard::new();
-    let body = audit_request_json(
-        repos,
-        rules,
-        mode,
-        incremental,
-        deep,
-        run_ai_review,
-        run_deterministic,
-        max_cost_usd,
-    );
-    reqwest::Client::new()
-        .post(format!("{}/api/onboard/audit", crate::bff_base()))
-        .json(&body)
-        .send()
-        .await
-        .ok()?
-        .json::<ScanReportView>()
-        .await
-        .ok()
 }
 
 // ── Audit-integrated alternative recommendation: batched rescan + accept ───────────────────
@@ -123,8 +82,8 @@ pub(in crate::cockpit) struct RescanAlternativesResp {
 
 /// POST the batched rescan for exactly the given overridden rules. This is an AI call (it
 /// re-runs the audit for the given rules, forced to the operator's chosen options) — the guard
-/// here drives the background Bombe machine for the whole round trip, same as `audit_against`
-/// and `scan_repos` above. Returns `None` only on a network/transport/parse failure; a
+/// here drives the background Bombe machine for the whole round trip, same as `poll_job` and
+/// `scan_repos`. Returns `None` only on a network/transport/parse failure; a
 /// server-reported `{ ok: false, message }` still deserializes into `Some(..)` so the caller
 /// can read `message` (see this type's doc comment).
 pub(in crate::cockpit) async fn rescan_alternatives(
@@ -836,16 +795,85 @@ pub(in crate::cockpit) async fn fetch_audit_models() -> Option<AuditModelsResp> 
     })
 }
 
+/// The live deterministic panel over a moving job (#198), from the real inspection screen.
+#[cfg(test)]
+#[path = "det_panel_truth_tests.rs"]
+mod det_panel_truth_tests;
+
 /// One deterministic-scan tool's live progress (mirror of the server's `DetToolProgress`).
 #[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize, Default)]
 pub(in crate::cockpit) struct DetToolProgressView {
     #[serde(default)]
     pub tool: String,
-    /// `starting` | `running` | `done`.
+    /// `starting` (queued) | `running` | `done` | `not_checked`.
     #[serde(default)]
     pub status: String,
     #[serde(default)]
     pub findings: usize,
+    /// Why a `not_checked` tool checked nothing, in the run record's words (#198).
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// How one tool's row reads on the deterministic panel (#198): its class, its glyph and the
+/// words beside its name. A tool the server has not started is queued; a tool that ended without
+/// checking anything says so and never shows a findings count, so it cannot read as a clean
+/// zero.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::cockpit) struct DetToolRow {
+    pub class: &'static str,
+    pub glyph: &'static str,
+    pub state: String,
+    pub reason: Option<String>,
+}
+
+pub(in crate::cockpit) fn det_tool_row(t: &DetToolProgressView) -> DetToolRow {
+    match t.status.as_str() {
+        "done" => DetToolRow {
+            class: "det-tool det-tool-done",
+            glyph: "\u{2713}",
+            state: format!("{} finding(s)", t.findings),
+            reason: None,
+        },
+        "running" => DetToolRow {
+            class: "det-tool det-tool-running",
+            glyph: "\u{2026}",
+            state: "running".to_string(),
+            reason: None,
+        },
+        "not_checked" => DetToolRow {
+            class: "det-tool det-tool-not-checked",
+            glyph: "\u{25cb}",
+            state: "not checked".to_string(),
+            reason: t.reason.clone().filter(|r| !r.trim().is_empty()),
+        },
+        // `starting` is the server's word for a tool registered and not started yet; any word
+        // this build does not know is not shown as progress either.
+        _ => DetToolRow {
+            class: "det-tool det-tool-starting",
+            glyph: "\u{00b7}",
+            state: "queued".to_string(),
+            reason: None,
+        },
+    }
+}
+
+/// The panel's count: the tools that ended out of all of them, and how many of those checked
+/// nothing (#198), so "2/2 tools" never hides a tool that did not check anything.
+pub(in crate::cockpit) fn det_progress_count(progress: &DetProgressView) -> String {
+    let not_checked = progress
+        .tools
+        .iter()
+        .filter(|t| t.status == "not_checked")
+        .count();
+    if not_checked == 0 {
+        format!("{}/{} tools", progress.done, progress.total)
+    } else {
+        format!(
+            "{}/{} tools, {not_checked} not checked",
+            progress.done, progress.total
+        )
+    }
 }
 
 /// The deterministic pass's progress (mirror of the server's `DetProgress`): per-tool rows
@@ -890,6 +918,44 @@ pub(in crate::cockpit) struct JobStateView {
     /// the pause when the run stopped before going over. `None` for a run with no limit.
     #[serde(default)]
     pub cost_checkpoint: Option<camerata_api_types::cost_checkpoint::CostCheckpoint>,
+    /// The rule file a start was refused on (#816): the rule library did not load in full and
+    /// this is the first rule file the refusal names. `None` for any other failure, and when the
+    /// refusal names only the library folder.
+    #[serde(default)]
+    pub rule_file: Option<RuleFileProblemView>,
+}
+
+/// One rule file that did not load, as a refused start names it (`camerata_server::RuleFileProblem`):
+/// what the Start inspection error band's **Show** opens the Rules screen at.
+#[derive(Clone, PartialEq, Eq, Debug, Default, serde::Deserialize, serde::Serialize)]
+pub(crate) struct RuleFileProblemView {
+    /// The file's full path.
+    #[serde(default)]
+    pub path: String,
+    /// What is wrong with it, in one line.
+    #[serde(default)]
+    pub problem: String,
+}
+
+/// The rule file the Rules screen opens at (#816): set by the Start inspection error band's
+/// **Show**, read by the Rules screen, which shows the file and its problem at its top. Provided
+/// by the cockpit; `None` when nothing was shown.
+#[derive(Clone, Copy)]
+pub(crate) struct RuleFileFocus(pub Signal<Option<RuleFileProblemView>>);
+
+/// Forget the last start's failure when a new start (or a resume) begins: the failure banner's
+/// message and file, and the Rules screen's band for that file, so no band outlives the start
+/// that showed it.
+pub(crate) fn forget_job_failure(
+    mut message: Signal<Option<String>>,
+    mut file: Signal<Option<RuleFileProblemView>>,
+    focus: Option<RuleFileFocus>,
+) {
+    message.set(None);
+    file.set(None);
+    if let Some(RuleFileFocus(mut focus)) = focus {
+        focus.set(None);
+    }
 }
 
 /// Full envelope for `GET /api/onboard/audit/job/:id` — the server wraps
@@ -912,7 +978,7 @@ pub(in crate::cockpit) struct JobStatusEnvelope {
 /// The execution mode a scan job is started with for the picked scan mode. "Background job" is
 /// the server's default (`auto`); every other pick is kept, because it decides how the model is
 /// called. EVERY pick runs as a saved job (see `ScanResults`): the plain request path saved no
-/// run, so its incomplete result could not be resumed.
+/// run, so its incomplete result could not be resumed, and the server no longer has it (#829).
 pub(in crate::cockpit) fn job_exec_mode(picked: &str) -> String {
     if picked == "job" {
         "auto".to_string()
@@ -1184,6 +1250,9 @@ pub(in crate::cockpit) async fn poll_job(
     // Set on `failed` (with the server's reason) or when the job vanishes mid-poll; cleared
     // by the caller when a fresh scan starts. `None` renders nothing (`ScanJobFailedBanner`).
     mut job_failed_message: Signal<Option<String>>,
+    // The rule file a refused start names (#816), set beside the message on `failed` (and
+    // cleared on every other end), for the banner's Show.
+    mut job_failed_rule_file: Signal<Option<RuleFileProblemView>>,
     // Captured by the CALLER in its component render scope (never resolved from context in
     // here) — see the BOMBE-SILENT-MISS note above.
     loading_count: crate::loading::LoadingCount,
@@ -1200,6 +1269,7 @@ pub(in crate::cockpit) async fn poll_job(
                 // The server answered, and it does not know the job: it restarted, so the job is
                 // certainly not running. Nothing to wait for and nothing to keep.
                 job_failed_message.set(Some(JOB_GONE_MESSAGE.to_string()));
+                job_failed_rule_file.set(None);
                 auditing.set(false);
                 job_progress.set(None);
                 det_progress.set(None);
@@ -1236,6 +1306,7 @@ pub(in crate::cockpit) async fn poll_job(
                         job_failed_message.set(Some(js.job.message.clone().unwrap_or_else(|| {
                             "The scan failed for an unspecified reason.".to_string()
                         })));
+                        job_failed_rule_file.set(js.job.rule_file.clone());
                         auditing.set(false);
                         job_progress.set(None);
                         det_progress.set(None);
@@ -1260,6 +1331,7 @@ pub(in crate::cockpit) async fn poll_job(
                     // KEPT (a later mount picks the job up from it) and the message never invites
                     // a second paid run.
                     job_failed_message.set(Some(LOST_CONTACT_MESSAGE.to_string()));
+                    job_failed_rule_file.set(None);
                     auditing.set(false);
                     job_progress.set(None);
                     det_progress.set(None);
@@ -1292,7 +1364,7 @@ pub(in crate::cockpit) fn DeterministicProgress(progress: DetProgressView) -> El
         div { class: "det-progress",
             div { class: "det-progress-head",
                 span { class: "det-progress-title", "Deterministic scan" }
-                span { class: "det-progress-count", "{progress.done}/{progress.total} tools" }
+                span { class: "det-progress-count", "{det_progress_count(&progress)}" }
             }
             div { class: "det-progress-track",
                 div { class: "det-progress-fill", style: "width: {pct}%" }
@@ -1301,24 +1373,18 @@ pub(in crate::cockpit) fn DeterministicProgress(progress: DetProgressView) -> El
                 for t in progress.tools.iter() {
                     {
                         let label = det_tool_label(&t.tool);
-                        let status_class = match t.status.as_str() {
-                            "done" => "det-tool det-tool-done",
-                            "running" => "det-tool det-tool-running",
-                            _ => "det-tool det-tool-starting",
-                        };
-                        let glyph = match t.status.as_str() {
-                            "done" => "\u{2713}",   // ✓
-                            "running" => "\u{2026}", // …
-                            _ => "\u{00b7}",         // ·
-                        };
+                        let row = det_tool_row(t);
                         rsx! {
-                            div { key: "{t.tool}", class: "{status_class}",
-                                span { class: "det-tool-glyph", "{glyph}" }
+                            div { key: "{t.tool}", class: "{row.class}", "data-status": "{t.status}",
+                                span { class: "det-tool-glyph", "{row.glyph}" }
                                 span { class: "det-tool-name", "{label}" }
                                 if t.status == "done" {
-                                    span { class: "det-tool-findings", "{t.findings} finding(s)" }
+                                    span { class: "det-tool-findings", "{row.state}" }
                                 } else {
-                                    span { class: "det-tool-state", "{t.status}" }
+                                    span { class: "det-tool-state", "{row.state}" }
+                                }
+                                if let Some(reason) = row.reason {
+                                    span { class: "det-tool-reason", "{reason}" }
                                 }
                             }
                         }
@@ -1326,7 +1392,7 @@ pub(in crate::cockpit) fn DeterministicProgress(progress: DetProgressView) -> El
                 }
             }
             span { class: "det-progress-note",
-                "Deterministic scans run locally — no LLM, no tokens. The security floor is always-on; preview tools (clippy/ruff/eslint/semgrep) run for your selected mechanical rules."
+                "Deterministic scans run locally: no model call and no tokens. The security floor is always on; preview tools (clippy, ruff, eslint and semgrep) run for your selected mechanical rules. A tool that checked nothing says so, with the reason the run records."
             }
         }
     }

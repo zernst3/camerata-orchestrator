@@ -373,8 +373,8 @@ fn request_of(item: &camerata_server::llm::BatchItem) -> LlmRequest {
             .collect::<String>(),
     };
     let mut req = LlmRequest::new(prompt);
-    req.system = item.params.system.clone();
-    req.model = item.params.model.clone();
+    req.system.clone_from(&item.params.system);
+    req.model.clone_from(&item.params.model);
     req
 }
 
@@ -789,7 +789,7 @@ fn stopped_without_export(result: Result<InspectOutcome, InspectError>, export: 
     assert!(outcome.outage_stopped(), "{:?}", outcome.incomplete_reasons);
     assert_eq!(outcome.exit_code(), EXIT_INCOMPLETE_RUN);
     assert_eq!(outcome.export_zip_bytes, 0, "nothing was exported");
-    outcome.run_id.clone().expect("the run was saved")
+    outcome.run_id.expect("the run was saved")
 }
 
 async fn a_long_drop_case(from: Stage, test: &str, clones: bool) {

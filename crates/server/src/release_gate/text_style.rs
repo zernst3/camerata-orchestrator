@@ -109,10 +109,10 @@ fn hits_in(location: &str, text: &str, with_line: bool, out: &mut Vec<Hit>) {
 
 /// The problems for one member's hits: the first [`PER_FILE_CAP`] of each kind, then one line
 /// saying how many more there are.
-fn problems_of(file: &str, hits: Vec<Hit>) -> Vec<Problem> {
+fn problems_of(file: &str, hits: &[Hit]) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mut seen: BTreeMap<Kind, usize> = BTreeMap::new();
-    for hit in &hits {
+    for hit in hits {
         let n = seen.entry(hit.kind).or_insert(0);
         *n += 1;
         if *n > PER_FILE_CAP {
@@ -164,7 +164,7 @@ fn problems_of(file: &str, hits: Vec<Hit>) -> Vec<Problem> {
 pub fn text_problems(file: &str, text: &str) -> Vec<Problem> {
     let mut hits = Vec::new();
     hits_in("", text, true, &mut hits);
-    problems_of(file, hits)
+    problems_of(file, &hits)
 }
 
 fn json_hits(path: &str, value: &Value, hits: &mut Vec<Hit>) {
@@ -201,7 +201,7 @@ pub fn is_verbatim_code(name: &str) -> bool {
 pub fn json_problems(file: &str, value: &Value) -> Vec<Problem> {
     let mut hits = Vec::new();
     json_hits("$", value, &mut hits);
-    let mut problems = problems_of(file, hits);
+    let mut problems = problems_of(file, &hits);
     problems.extend(headline_problems(file, "$", value));
     problems
 }
@@ -298,7 +298,7 @@ pub fn csv_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
             }
         }
     }
-    problems_of(file, hits)
+    problems_of(file, &hits)
 }
 
 /// A workbook: every cell (located by sheet and cell reference), every shared string, every
@@ -370,7 +370,7 @@ pub fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
             hits.extend(own.into_iter().filter(|h| !located.contains(&h.context)));
         }
     }
-    let mut problems = problems_of(file, hits);
+    let mut problems = problems_of(file, &hits);
     for e in unreadable {
         problems.push(Problem::new(
             file,
@@ -446,7 +446,7 @@ pub fn pdf_problems_of(file: &str, read: &PdfText) -> Vec<Problem> {
     for (i, page) in pages.iter().enumerate() {
         hits_in(&format!("page {}", i + 1), page, false, &mut hits);
     }
-    problems_of(file, hits)
+    problems_of(file, &hits)
 }
 
 /// Every member of the archive, by kind. `pdf_text` is the PDF's text when the caller already

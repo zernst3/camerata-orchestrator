@@ -17,11 +17,13 @@
 //!
 //! The rehearsal kit is the command line's (`crates/cli/tests/rehearsal`), shared, not copied.
 //! Here it plays no fault: no 429 burst, no slow batch, no credit error. Nothing reaches a network
-//! and no keychain is read. The developer's provider keys are taken out of the environment, and
-//! every provider client finds the harness's own proxy ([`Refusals`]), which refuses each
-//! connection and keeps what it asked for. The usage meter alone cannot show a call that bypassed
-//! the seams, because a refused call never succeeds; `assert_no_model_calls` also checks that the
-//! proxy saw nothing.
+//! and no keychain is read. The developer's provider keys are taken out of the environment. Every
+//! Anthropic, OpenRouter and OpenAI URL is the test rig's dead local address
+//! (`camerata_server::api_base`, #887 and #914), which refuses each request and keeps what it
+//! asked for; every other provider client finds the harness's own proxy ([`Refusals`]), which
+//! does the same. The usage meter alone cannot show a
+//! call that bypassed the seams, because a refused call never succeeds; `assert_no_model_calls`
+//! also checks that neither the dead address nor the proxy saw anything after the stack opened.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
@@ -37,7 +39,9 @@ use axum07::response::Response;
 use camerata_server::ai_audit::agent_finder::run::{
     with_agent_factory_override, AgentFactoryOverride,
 };
-use camerata_server::ai_audit::agent_finder::PieceAgent;
+use camerata_server::ai_audit::agent_finder::{
+    AgentRun, ConversationHandle, FollowUp, PieceAgent, PieceLimits, Room,
+};
 use camerata_server::ai_audit::BatchSeam;
 use camerata_server::llm::LlmPort;
 use camerata_server::network_wait::with_app_run_model;
@@ -59,6 +63,9 @@ const NO_FAULTS: Scale = Scale {
     finder_hiccups: 0,
     ..APP_SMALL
 };
+
+/// The environment variable a lane sets to give the server a Claude Code session folder (#889).
+pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
 
 /// What stands in for the model: the two seams the job reads when it starts.
 #[derive(Clone)]
@@ -137,21 +144,210 @@ impl Refusals {
     }
 }
 
+/// Holds the finder's pieces back while a test looks at the live view of a run that is still
+/// working. Open unless a test closes it; a closed gate only delays a piece's first send, so the
+/// run itself is unchanged. The live view polls every second and a half, and the recorded run
+/// can end inside one poll, so without a hold no poll may ever see it running.
+#[derive(Default)]
+pub struct FinderGate {
+    closed: AtomicBool,
+}
+
+// Used by the live scan view lane only; the `clickthrough` binary builds this file too.
+#[allow(dead_code)]
+impl FinderGate {
+    /// Hold every piece before its first send until the returned hold is dropped. Dropping it
+    /// opens the gate, so a test that fails while it holds the run (a panicking wait) never
+    /// leaves the run stuck behind it.
+    #[must_use = "the gate opens again when the hold is dropped"]
+    pub fn hold(self: &Arc<Self>) -> GateHold {
+        self.closed.store(true, Ordering::SeqCst);
+        GateHold(self.clone())
+    }
+
+    async fn pass(&self) {
+        while self.closed.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+/// A closed [`FinderGate`]: open again when dropped. (Built by the live scan view lane only.)
+#[allow(dead_code)]
+pub struct GateHold(Arc<FinderGate>);
+
+impl Drop for GateHold {
+    fn drop(&mut self) {
+        self.0.closed.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The finder's transport, behind the gate: each call waits for the gate, then is the
+/// rehearsal's own.
+struct Gated {
+    inner: Arc<dyn PieceAgent>,
+    gate: Arc<FinderGate>,
+}
+
+#[async_trait::async_trait]
+impl PieceAgent for Gated {
+    async fn run(
+        &self,
+        room: &Room,
+        brief: &str,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        self.gate.pass().await;
+        self.inner.run(room, brief, limits).await
+    }
+
+    async fn follow_up(
+        &self,
+        room: &Room,
+        prior: &AgentRun,
+        turn: &FollowUp,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        self.gate.pass().await;
+        self.inner.follow_up(room, prior, turn, limits).await
+    }
+
+    fn release(&self, conversation: &ConversationHandle) {
+        self.inner.release(conversation);
+    }
+
+    fn meters_its_own_turns(&self) -> bool {
+        self.inner.meters_its_own_turns()
+    }
+
+    fn trace_note(&self) -> Option<String> {
+        self.inner.trace_note()
+    }
+}
+
 /// The hosts a model call goes to, as a proxied connection names them.
 const MODEL_HOSTS: [&str; 3] = ["api.anthropic.com", "openrouter.ai", "api.openai.com"];
+
+/// The scheduler entry's host for the click-throughs (#794): a temporary home folder, a made-up
+/// `camerata` program and a recording stand-in for launchd, so a test that clicks Install or
+/// Remove never reaches the real LaunchAgents folder or launchd.
+#[derive(Clone)]
+pub struct SchedulerRig {
+    inner: Arc<RigInner>,
+}
+
+struct RigInner {
+    dir: tempfile::TempDir,
+    calls: Mutex<Vec<String>>,
+    loaded: Mutex<bool>,
+    fail_bootstrap: Mutex<Option<String>>,
+}
+
+impl SchedulerRig {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("the scheduler rig's folder");
+        std::fs::create_dir_all(dir.path().join("home")).expect("the made-up home folder");
+        std::fs::write(dir.path().join("camerata"), "made-up program").expect("the program");
+        Self {
+            inner: Arc::new(RigInner {
+                dir,
+                calls: Mutex::new(Vec::new()),
+                loaded: Mutex::new(false),
+                fail_bootstrap: Mutex::new(None),
+            }),
+        }
+    }
+
+    fn host(&self) -> camerata_server::scheduler_entry::SchedulerHost {
+        use camerata_server::scheduler_entry::{HostParts, SchedulerHost};
+        SchedulerHost::with_parts(HostParts {
+            mac: true,
+            home: Some(self.inner.dir.path().join("home")),
+            program: Some(self.inner.dir.path().join("camerata")),
+            launchd: Arc::new(self.clone()),
+            probe: Arc::new(self.clone()),
+        })
+    }
+
+    /// Where the entry file lands in the made-up home folder.
+    pub fn entry_path(&self) -> std::path::PathBuf {
+        self.inner
+            .dir
+            .path()
+            .join("home/Library/LaunchAgents/com.cantusworks.camerata.scheduler.plist")
+    }
+
+    /// Every launchd call so far, oldest first.
+    pub fn calls(&self) -> Vec<String> {
+        lock(&self.inner.calls).clone()
+    }
+
+    /// launchd lets the job go outside Camerata, as `launchctl bootout` or a refusal at login
+    /// does (#1002); the entry file stays.
+    pub fn let_go_outside_camerata(&self) {
+        *lock(&self.inner.loaded) = false;
+    }
+
+    /// The next registration is refused with `why`.
+    pub fn fail_next_bootstrap(&self, why: &str) {
+        *lock(&self.inner.fail_bootstrap) = Some(why.to_string());
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl camerata_server::scheduler_entry::Launchd for SchedulerRig {
+    fn is_loaded(&self, label: &str) -> Result<bool, String> {
+        lock(&self.inner.calls).push(format!("is_loaded {label}"));
+        Ok(*lock(&self.inner.loaded))
+    }
+    fn bootstrap(&self, plist: &Path) -> Result<(), String> {
+        lock(&self.inner.calls).push(format!("bootstrap {}", plist.display()));
+        if let Some(why) = lock(&self.inner.fail_bootstrap).take() {
+            return Err(why);
+        }
+        *lock(&self.inner.loaded) = true;
+        Ok(())
+    }
+    fn bootout(&self, label: &str) -> Result<(), String> {
+        lock(&self.inner.calls).push(format!("bootout {label}"));
+        *lock(&self.inner.loaded) = false;
+        Ok(())
+    }
+}
+
+impl camerata_server::scheduler_entry::RunDueProbe for SchedulerRig {
+    fn runs_due(&self, _program: &Path) -> Result<(), String> {
+        Ok(())
+    }
+}
 
 /// The router on a free port of 127.0.0.1, on its own runtime, until dropped.
 pub struct AppServer {
     pub port: u16,
+    /// The scheduler entry's host (#794): what the server wrote and asked launchd.
+    pub scheduler: SchedulerRig,
     /// What the finder's scripted wire saw (its turns, the problems it wrote).
     pub finder: Arc<Shared>,
+    /// Holds the finder's pieces while a test looks at a run that is still working (the live scan
+    /// view lane; the `clickthrough` binary builds this file and never reads it).
+    #[allow(dead_code)]
+    pub finder_gate: Arc<FinderGate>,
     /// The fake batch API the other passes went through (its accepted items).
     pub batches: Arc<Batches>,
     /// The refusing proxy's count when this server started, and when its stack had opened.
     refused_at_start: usize,
     refused_at_open: AtomicUsize,
+    /// The same two counts for the dead API address, which the proxy never sees (#887).
+    dead_at_start: usize,
+    dead_at_open: AtomicUsize,
     runtime: Option<tokio::runtime::Runtime>,
     _tools: FakeTools,
+    /// Every Anthropic call of this process goes to a local address that refuses it at once,
+    /// naming it (#887): the seeds save a made-up key and the API backend.
+    _dead_api: camerata_server::api_base::DeadApiGuard,
     /// The zero-token environment, restored (last set, first restored) when the server goes.
     _env: Vec<EnvGuard>,
 }
@@ -180,6 +376,7 @@ impl AppServer {
             env.push(EnvGuard::remove(key));
         }
         let refused_at_start = refusals.count();
+        let dead_at_start = camerata_server::api_base::refused_calls().len();
 
         let spend = Arc::new(Spend::default());
         let finder = Arc::new(Shared {
@@ -198,15 +395,20 @@ impl AppServer {
         });
         let batches = Arc::new(Batches::new(spend, &NO_FAULTS));
         batches.credit_armed.store(false, Ordering::SeqCst);
+        let finder_gate = Arc::new(FinderGate::default());
         let judgments = Judgments {
             model: Arc::new(BatchSeam::new(batches.clone())),
             finder: {
                 let shared = finder.clone();
+                let gate = finder_gate.clone();
                 Arc::new(move |meter| {
-                    Arc::new(Rehearsal {
-                        meter,
-                        shared: shared.clone(),
-                        kept: Mutex::new(HashMap::new()),
+                    Arc::new(Gated {
+                        inner: Arc::new(Rehearsal {
+                            meter,
+                            shared: shared.clone(),
+                            kept: Mutex::new(HashMap::new()),
+                        }),
+                        gate: gate.clone(),
                     }) as Arc<dyn PieceAgent>
                 })
             },
@@ -215,8 +417,23 @@ impl AppServer {
         // The scan tools are the rehearsal's fakes, served from memory: the deterministic checks
         // run offline and report a fixed, seeded rate of findings.
         let tools = FakeTools::with_ruff_findings(TOOL_FINDING_EVERY, TOOL_FINDING_SEED);
-        let state =
-            AppState::from_data_dir(&data_dir.join("camerata")).with_tool_env(tools.env.clone());
+        let scheduler = SchedulerRig::new();
+        let state = AppState::from_data_dir(&data_dir.join("camerata"))
+            .with_tool_env(tools.env.clone())
+            .with_scheduler_host(scheduler.host());
+        // A lane that clicks "Delete source" gives the server a Claude Code session folder of its
+        // own (#889), beside the state folder the run lives in. No other lane sets it, so their
+        // server keeps no storage roots, as before.
+        let state = match std::env::var_os(CLAUDE_DIR_ENV) {
+            Some(claude) => {
+                state.with_storage_roots(camerata_server::client_source::storage::StorageRoots {
+                    cli_state_dir: Some(camerata_server::scan_cache::state_dir::dir()),
+                    claude_projects_dir: Some(claude.into()),
+                    ..Default::default()
+                })
+            }
+            None => state,
+        };
         let app = camerata_server::router(state)
             .layer(middleware::from_fn_with_state(judgments, in_scope));
 
@@ -240,12 +457,17 @@ impl AppServer {
         }
         Self {
             port,
+            scheduler,
             finder,
+            finder_gate,
             batches,
             refused_at_start,
             refused_at_open: AtomicUsize::new(refused_at_start),
+            dead_at_start,
+            dead_at_open: AtomicUsize::new(dead_at_start),
             runtime: Some(runtime),
             _tools: tools,
+            _dead_api: camerata_server::api_base::DeadApiGuard::set(),
             _env: env,
         }
     }
@@ -257,6 +479,10 @@ impl AppServer {
     pub fn opened(&self) {
         self.refused_at_open
             .store(Refusals::shared().count(), Ordering::SeqCst);
+        self.dead_at_open.store(
+            camerata_server::api_base::refused_calls().len(),
+            Ordering::SeqCst,
+        );
     }
 
     /// What model providers were asked for after the stack opened, and before it, during the
@@ -272,7 +498,21 @@ impl AppServer {
                 .filter(|line| MODEL_HOSTS.iter().any(|host| line.contains(host)))
                 .collect()
         };
-        (models(refusals.since(open)), models(seed))
+        // Model API calls go to the dead address, around the proxy: its record is read as well. Each
+        // entry already names its provider (`Anthropic API POST /v1/messages`, #914).
+        let dead = camerata_server::api_base::refused_calls();
+        let dead_open = self.dead_at_open.load(Ordering::SeqCst);
+        let dead_line = |call: &String| format!("{call} (dead address)");
+        let mut after = models(refusals.since(open));
+        after.extend(dead.iter().skip(dead_open).map(dead_line));
+        let mut during = models(seed);
+        during.extend(
+            dead.iter()
+                .skip(self.dead_at_start)
+                .take(dead_open - self.dead_at_start)
+                .map(dead_line),
+        );
+        (after, during)
     }
 }
 
@@ -287,4 +527,164 @@ impl Drop for AppServer {
             drop(guard);
         }
     }
+}
+
+/// #887: the whole-app stacks save a made-up Anthropic key and put the project on the API backend
+/// (`support::ready_to_inspect`). Their server is this process and holds the test rig's dead API
+/// address itself, not only through the offline switch the zero-token environment sets: a call
+/// that went around the recorded judgments fails at once, naming the call, and never waits on the
+/// refusing proxy's closed connection through the transport's retries.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_whole_app_server_sends_a_made_up_keys_call_to_the_dead_address() {
+    // The harness's own lock, as every `Stack` holds: this test sets process variables too.
+    let _harness = crate::support::serial();
+    let dirs = tempfile::tempdir().expect("a temp folder");
+    let (data, state) = (dirs.path().join("seed"), dirs.path().join("state"));
+    for dir in [&data, &state] {
+        std::fs::create_dir_all(dir).expect("a folder");
+    }
+    let proxy_at_start = Refusals::shared().count();
+    let server = AppServer::start(&data, &state);
+    // The server's own guard holds the address even if the offline switch goes.
+    let _online = EnvGuard::remove(camerata_server::pinned_tools::OFFLINE_ENV);
+    let url = camerata_server::api_base::anthropic_url("/v1/messages");
+    assert!(
+        url.starts_with("http://127.0.0.1:"),
+        "the whole-app server must send Anthropic calls to the dead address, not {url}"
+    );
+    let llm = camerata_server::llm::Llm::for_backend(
+        camerata_server::llm::Backend::Api,
+        Some(crate::support::made_up_secret(&["sk", "ant", "test"])),
+    );
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let started = std::time::Instant::now();
+    let outcome = runtime
+        .block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                llm.complete(
+                    camerata_server::llm::LlmRequest::new("hello").with_model("claude-sonnet-5-5"),
+                ),
+            )
+            .await
+        })
+        .expect("the call must fail at once, not wait on a closed connection");
+    let err = format!(
+        "{:#}",
+        outcome.expect_err("no model answers on the dead address")
+    );
+    assert!(err.contains("POST /v1/messages"), "names the call: {err}");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "failed after {:?}: {err}",
+        started.elapsed()
+    );
+    assert!(
+        Refusals::shared()
+            .since(proxy_at_start)
+            .iter()
+            .all(|line| !line.contains("anthropic.com")),
+        "nothing went to the refusing proxy for the Anthropic host"
+    );
+    drop(_online);
+    drop(server);
+}
+
+/// #887, round 3: a call to Anthropic after the stack opened goes to the dead address, not the
+/// refusing proxy, and the click-throughs' "no model call" proof must still see it.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_call_to_the_dead_address_after_the_stack_opened_is_reported_as_a_model_call() {
+    let _harness = crate::support::serial();
+    let dirs = tempfile::tempdir().expect("a temp folder");
+    let (data, state) = (dirs.path().join("seed"), dirs.path().join("state"));
+    for dir in [&data, &state] {
+        std::fs::create_dir_all(dir).expect("a folder");
+    }
+    let server = AppServer::start(&data, &state);
+    let call = || {
+        let llm = camerata_server::llm::Llm::for_backend(
+            camerata_server::llm::Backend::Api,
+            Some(crate::support::made_up_secret(&["sk", "ant", "test"])),
+        );
+        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let _ = runtime.block_on(llm.complete(
+            camerata_server::llm::LlmRequest::new("hello").with_model("claude-sonnet-5-5"),
+        ));
+    };
+    // A call during the seed is the seed's.
+    call();
+    server.opened();
+    let (after_open, during_seed) = server.provider_connections();
+    assert!(
+        after_open.is_empty(),
+        "nothing after open yet: {after_open:?}"
+    );
+    assert_eq!(
+        during_seed.len(),
+        1,
+        "the seed's call is counted: {during_seed:?}"
+    );
+    // A call after the stack opened is the test's.
+    call();
+    let (after_open, _) = server.provider_connections();
+    assert_eq!(
+        after_open.len(),
+        1,
+        "the call after open must be reported: {after_open:?}"
+    );
+    assert!(
+        after_open[0].contains("POST /v1/messages"),
+        "{after_open:?}"
+    );
+    drop(server);
+}
+
+/// #914: a made-up OpenRouter key saved after the stack opened starts the model registry's
+/// OpenRouter lookup (the key-save refresh). It goes to the dead address, not the real host or the
+/// refusing proxy, fails at once and is reported as a model call, so `assert_no_model_calls` sees
+/// it exactly as it sees an Anthropic call.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_made_up_openrouter_key_saved_after_the_stack_opened_is_reported_at_once_as_a_model_call() {
+    let _harness = crate::support::serial();
+    let dirs = tempfile::tempdir().expect("a temp folder");
+    let (data, state) = (dirs.path().join("seed"), dirs.path().join("state"));
+    for dir in [&data, &state] {
+        std::fs::create_dir_all(dir).expect("a folder");
+    }
+    let proxy_at_start = Refusals::shared().count();
+    let server = AppServer::start(&data, &state);
+    server.opened();
+    let (status, body) = crate::support::post_json(
+        &format!(
+            "http://127.0.0.1:{}/api/credentials/openrouter_api_key",
+            server.port
+        ),
+        &serde_json::json!({ "value": crate::support::made_up_secret(&["sk", "or", "v1"]) }),
+    );
+    assert_eq!(status, 200, "{body}");
+    // The refresh runs on a task of its own: its refusal is recorded as soon as it is made.
+    let started = std::time::Instant::now();
+    let after_open = loop {
+        let (after_open, _) = server.provider_connections();
+        if !after_open.is_empty() || started.elapsed() > Duration::from_secs(2) {
+            break after_open;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(
+        after_open,
+        vec!["OpenRouter API GET /api/v1/models (dead address)".to_string()],
+        "the OpenRouter lookup must reach the dead address at once and be reported"
+    );
+    assert!(
+        Refusals::shared()
+            .since(proxy_at_start)
+            .iter()
+            .all(|line| !line.contains("openrouter.ai")),
+        "nothing went to the refusing proxy for the OpenRouter host"
+    );
+    drop(server);
 }

@@ -23,7 +23,7 @@ pub(super) struct Recorder {
 #[async_trait::async_trait]
 impl LlmPort for Recorder {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
-        self.prompts.lock().unwrap().push(req.prompt.clone());
+        self.prompts.lock().unwrap().push(req.prompt);
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,

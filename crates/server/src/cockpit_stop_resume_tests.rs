@@ -21,8 +21,10 @@ use axum::extract::Query;
 const CREDIT: &str =
     "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing.";
 
-/// What one piece costs, and the joints call.
-const PIECE_USD: f64 = 2.0;
+/// What one piece costs, and the joints call. A piece costs more than the pre-flight estimate of
+/// one (about $3.87 for this repository), so an inspection that passes its pre-flight projection
+/// can still be paused by what its first piece cost (#635).
+const PIECE_USD: f64 = 6.0;
 const JOINTS_USD: f64 = 0.5;
 
 /// A stand-in piece agent that does a complete review of whatever room it is given: it reads
@@ -31,13 +33,13 @@ const JOINTS_USD: f64 = 0.5;
 /// call). While `credit_out_for` names a folder, a run of that folder's piece fails the way the
 /// provider refuses an account with no credit, before anything is paid.
 #[derive(Clone, Default)]
-struct StandIn {
+pub(crate) struct StandIn {
     seen: Arc<Mutex<Vec<String>>>,
     credit_out_for: Arc<Mutex<Option<String>>>,
 }
 
 impl StandIn {
-    fn seen(&self) -> Vec<String> {
+    pub(crate) fn seen(&self) -> Vec<String> {
         self.seen.lock().unwrap().clone()
     }
 
@@ -157,12 +159,12 @@ impl PieceAgent for StandIn {
 }
 
 /// An app inspection of the synthetic repository on the agent finder, ready to be started.
-struct Rig {
+pub(crate) struct Rig {
     _root: tempfile::TempDir,
     _guards: Vec<camerata_test_env::EnvGuard>,
-    state: AppState,
-    project_id: String,
-    agent: StandIn,
+    pub(crate) state: AppState,
+    pub(crate) project_id: String,
+    pub(crate) agent: StandIn,
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) {
@@ -194,7 +196,7 @@ fn stage_repo(dest: &std::path::Path) {
     git(dest, &["commit", "-q", "-m", "fixture"]);
 }
 
-fn rig() -> Rig {
+pub(crate) fn rig() -> Rig {
     let root = tempfile::tempdir().unwrap();
     let bin = root.path().join("bin");
     let state_dir = root.path().join("state");
@@ -265,7 +267,7 @@ fn rig() -> Rig {
     }
 }
 
-fn request(max_cost_usd: Option<f64>) -> AuditReq {
+pub(crate) fn request(max_cost_usd: Option<f64>) -> AuditReq {
     serde_json::from_value(serde_json::json!({
         "repos": ["acme/three"],
         "rules": [{
@@ -344,16 +346,23 @@ impl Rig {
     }
 }
 
-/// Run `fut` on a runtime whose worker threads have a large stack: the job runs the whole
-/// pipeline on a worker as one deep chain of futures, and a 2 MiB worker stack overflows in a
-/// debug build (the command line's agent finder tests run on a big stack for the same reason).
-fn on_big_stacks<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) {
+/// The stack of a tokio runtime worker (tokio's default, which the app's runtime keeps) and of a
+/// spawned Rust thread. Never raised: a test runs on what production gives the job.
+pub(crate) const WORKER_STACK: usize = 2 * 1024 * 1024;
+
+/// Run `fut` on a multi-thread runtime whose workers have the 2 MiB stack production gives them,
+/// from a waiting thread with the same stack. A job runs the whole pipeline on a worker as one
+/// chain of futures; its body and stages are boxed (#738), and the resume path starts the same
+/// job body (`start_audit_job`), so a fresh job and "Run what remains" both fit (#991). An
+/// overflow aborts the test binary, so a regression shows as a crashed run.
+pub(crate) fn on_runtime_workers<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) {
     std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
+        .name("runtime-workers".to_string())
+        .stack_size(WORKER_STACK)
         .spawn(move || {
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
-                .thread_stack_size(64 * 1024 * 1024)
+                .thread_stack_size(WORKER_STACK)
                 .enable_all()
                 .build()
                 .unwrap()
@@ -361,7 +370,7 @@ fn on_big_stacks<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) {
         })
         .unwrap()
         .join()
-        .unwrap();
+        .expect("the work finishes on 2 MiB runtime workers");
 }
 
 fn client_export_locked(report: &crate::onboard::ScanReport) -> bool {
@@ -376,8 +385,10 @@ fn pieces_of(seen: &[String], key: &str) -> usize {
     seen.iter().filter(|s| s.as_str() == key).count()
 }
 
-/// A spend-limit stop of an app inspection: the cost checkpoint pauses it before the second
-/// piece (spent $2, two pieces left at $2 each, over the $5 approved). The pause keeps the export
+/// A spend-limit stop of an app inspection: the pre-flight projection (three pieces at about $3.87
+/// and the joints, about $13.10) is under the $14 approved, so the first piece runs; it costs $6,
+/// and the cost checkpoint pauses the run before the second piece (spent $6, two pieces left,
+/// projected over the $14 approved). The pause keeps the export
 /// locked and the plan says what remains. A resume at a raised limit that is still under the
 /// projection pauses again before any new piece, as the command line does. A resume at a limit
 /// that covers it runs only the two unfinished pieces and the joints, and the lock lifts.
@@ -385,14 +396,14 @@ fn pieces_of(seen: &[String], key: &str) -> usize {
 #[serial_test::serial(process_env)]
 fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_runs_only_what_remains(
 ) {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for("an_app_inspection_paused_by_its_spend_limit") {
             return;
         }
         let rig = rig();
 
-        // ── The inspection, at a $5 limit: paused before the second piece ───────────────────
-        let job = rig.start(Some(5.0)).await;
+        // ── The inspection, at a $14 limit: paused before the second piece ──────────────────
+        let job = rig.start(Some(14.0)).await;
         assert_eq!(job.status, "done", "{:?}", job.message);
         assert_eq!(
             rig.agent.seen(),
@@ -422,7 +433,7 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
         // ── The plan: what remains and its projected cost, with no refusal ──────────────────
         let plan = rig.plan(&run_id).await;
         assert!(plan["refusal"].is_null(), "{plan}");
-        assert_eq!(plan["saved_limit_usd"], 5.0, "{plan}");
+        assert_eq!(plan["saved_limit_usd"], 14.0, "{plan}");
         let remaining = plan["estimate"]["remaining"]
             .as_array()
             .cloned()
@@ -436,9 +447,9 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
             "{plan}"
         );
 
-        // ── A raised limit under the projection ($6): paused again, no new piece ─────────────
+        // ── A raised limit under the projection ($18): paused again, no new piece ────────────
         let job = rig
-            .resume(&run_id, Some(5.5))
+            .resume(&run_id, Some(16.5))
             .await
             .unwrap_or_else(|(s, why)| {
                 panic!("a raised limit on a paused run is accepted: {s} {why}")
@@ -457,19 +468,19 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
             .clone()
             .expect("the job shows the checkpoint");
         assert!(pause.stopped, "{pause:?}");
-        // The stored $2 counts: $2 spent and two pieces at $2 make $6, and the advised limit adds
+        // The stored $6 counts: $6 spent and two pieces at $6 make $18, and the advised limit adds
         // the hard limit's reserve for the piece in flight.
         let message = pause.pause_message();
-        assert!(message.contains("spent $2.00, 2 pieces left"), "{message}");
-        assert!(message.contains("New estimate $6.00"), "{message}");
+        assert!(message.contains("spent $6.00, 2 pieces left"), "{message}");
+        assert!(message.contains("New estimate $18.00"), "{message}");
         assert!(
-            message.contains("resume with a spend limit of at least $8.00"),
+            message.contains("resume with a spend limit of at least $24.00"),
             "{message}"
         );
 
         // ── A limit that covers it: only beta, gamma and the joints run; the lock lifts ─────
         let job = rig
-            .resume(&run_id, Some(10.0))
+            .resume(&run_id, Some(30.0))
             .await
             .unwrap_or_else(|(s, why)| panic!("{s} {why}"));
         assert_eq!(job.status, "done", "{:?}", job.message);
@@ -502,7 +513,7 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
 #[test]
 #[serial_test::serial(process_env)]
 fn an_app_inspection_stopped_for_credit_resumes_only_the_unfinished_parts() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for("an_app_inspection_stopped_for_credit") {
             return;
         }
@@ -599,7 +610,7 @@ async fn post_json(app: axum::Router, uri: &str) -> (StatusCode, serde_json::Val
 #[test]
 #[serial_test::serial(process_env)]
 fn a_failed_part_of_an_app_inspection_offers_the_diagnostic_bundle() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for("a_failed_part_of_an_app_inspection_offers") {
             return;
         }
@@ -644,5 +655,87 @@ fn a_failed_part_of_an_app_inspection_offers_the_diagnostic_bundle() {
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    });
+}
+
+// ── #942: a job reads its end only once its run's lock is free ──────────────────────────────
+
+/// The runs of the state folder something is working on right now (the run's lock is held).
+fn live_runs() -> Vec<String> {
+    let mut live: Vec<String> = std::fs::read_dir(crate::run_store::runs_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| crate::run_store::liveness_of(&e.path()) == crate::run_store::Liveness::Live)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    live.sort();
+    live
+}
+
+/// #942: an app job reads done or failed only once its run's lock is let go, on the way out of a
+/// credit stop, of the "Run what remains" that follows it and of a job that fails after its run was
+/// saved. The job store's test hook looks at the run folder at the very instant the job reads its
+/// end, so nothing here waits or retries: before the fix the job read done while the job's own
+/// run store (which holds the lock) was still alive, and the plan of "Run what remains" made at
+/// that instant was refused as busy.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_app_job_reads_its_end_only_after_its_run_lock_is_let_go() {
+    on_runtime_workers(async {
+        if !camerata_test_env::python3_on_path_for("an_app_job_reads_its_end_only_after") {
+            return;
+        }
+        let rig = rig();
+        let ends: Arc<Mutex<Vec<String>>> = Arc::default();
+        let _hook = {
+            let ends = ends.clone();
+            rig.state.jobs.on_end_for_tests(Arc::new(move |id, job| {
+                ends.lock().unwrap().push(format!(
+                    "{id} read {}: runs still locked {:?}",
+                    job.status,
+                    live_runs()
+                ));
+            }))
+        };
+
+        // A credit stop.
+        *rig.agent.credit_out_for.lock().unwrap() = Some("beta".to_string());
+        let job = rig.start(None).await;
+        assert_eq!(job.status, "done", "{:?}", job.message);
+        let run_id = rig
+            .last_scan()
+            .run_id
+            .expect("the inspection was saved as a run");
+        let plan = rig.plan(&run_id).await;
+        assert!(
+            plan["refusal"].is_null(),
+            "Run what remains is planned at once: {plan}"
+        );
+
+        // "Run what remains", with the credit back.
+        *rig.agent.credit_out_for.lock().unwrap() = None;
+        let job = rig
+            .resume(&run_id, None)
+            .await
+            .unwrap_or_else(|(s, why)| panic!("{s} {why}"));
+        assert_eq!(job.status, "done", "{:?}", job.message);
+
+        // A job that fails after its run was saved (after stage 1's model calls).
+        {
+            let _fail =
+                camerata_test_env::EnvGuard::set("CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE", "1");
+            let job = rig.start(None).await;
+            assert_eq!(job.status, "failed", "{:?}", job.message);
+        }
+
+        let ends = ends.lock().unwrap().clone();
+        assert_eq!(ends.len(), 3, "one end for each job: {ends:#?}");
+        for end in &ends {
+            assert!(
+                end.ends_with("runs still locked []"),
+                "a job read its end while its run was still locked: {ends:#?}"
+            );
+        }
     });
 }

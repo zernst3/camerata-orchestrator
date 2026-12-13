@@ -22,7 +22,7 @@ fn a_held_row_keeps_a_plain_headline_and_says_why_it_is_waiting_in_its_own_field
     let f = finding("AI-CUSTOM-ARCH-RULE-1", "a.rs", 1, "low");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );

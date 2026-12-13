@@ -650,6 +650,8 @@ fn bounded_rule(id: &str, min: Option<&str>, max: Option<&str>) -> super::checkl
         min_severity: min.map(str::to_string),
         max_severity: max.map(str::to_string),
         options: Vec::new(),
+        applies_when: None,
+        stacks: Vec::new(),
     }
 }
 
@@ -669,6 +671,7 @@ fn the_strictest_cited_rule_is_first_whatever_order_the_model_cited_in() {
             bounded_rule("C-HIGHER-FLOOR-1", Some("critical"), None),
             bounded_rule("D-PLAIN-1", None, None),
         ],
+        rule_index: false,
     };
     let forward = citation_map(&checklist, &[cite(1, "A-CAPPED-1"), cite(1, "B-FLOOR-1")]);
     let backward = citation_map(&checklist, &[cite(1, "B-FLOOR-1"), cite(1, "A-CAPPED-1")]);
@@ -698,6 +701,7 @@ fn the_finding_takes_its_rule_from_the_strictest_citation() {
             bounded_rule("A-CAPPED-1", None, Some("medium")),
             bounded_rule("B-FLOOR-1", Some("high"), None),
         ],
+        rule_index: false,
     };
     let adopted: HashSet<String> = ["A-CAPPED-1".to_string(), "B-FLOOR-1".to_string()].into();
     let map = citation_map(&checklist, &[cite(1, "A-CAPPED-1"), cite(1, "B-FLOOR-1")]);

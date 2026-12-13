@@ -32,6 +32,8 @@ fn agent_figure() -> EstimateBlock {
             // The default Finder model has too few recorded inspections of its own (GitHub #715).
             less_certain: true,
             default_prices: false,
+            group_review_usd: Some(0.42),
+            fix_usd: Some(0.61),
         }],
         &[],
         "Claude Opus 5.5",
@@ -72,7 +74,7 @@ fn InspectionStatePage(props: PageProps) -> Element {
     };
     let estimate = match id {
         "inspection/start-engine" | "inspection/help-open" => engine_figure(),
-        "inspection/estimate-unavailable" => EstimateBlock::AgentUnavailable {
+        "inspection/estimate-unavailable" => EstimateBlock::Unavailable {
             sentence: agent_estimate_unavailable("The repository sizes could not be read."),
             finder_backend: (ProjectFinder::Agent, ProjectBackend::Cli),
         },

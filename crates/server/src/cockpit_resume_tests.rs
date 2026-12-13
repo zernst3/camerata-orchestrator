@@ -701,6 +701,7 @@ fn saved_cockpit_run(
             finder: String::new(),
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
+            finder_rule_index: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey::new("m", Some("m"), &[]),
         args,
@@ -739,6 +740,7 @@ fn saved_cockpit_run_in(
             finder: String::new(),
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
+            finder_rule_index: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey::new("m", Some("m"), &[]),
         args: serde_json::to_value(audit_request()).unwrap(),
@@ -1177,8 +1179,11 @@ async fn a_cockpit_scan_killed_mid_run_is_interrupted_and_run_what_remains_compl
     assert!(baseline_audit_calls > 0);
 
     // ── The job that is killed: its calibration call hangs, then its runtime goes away ────
+    // It starts just before midnight UTC on a fixed run clock (#780); the resume runs after it.
     std::fs::write(&hang_flag, "hang").unwrap();
     let _log = camerata_test_env::EnvGuard::set("FAKE_LOG", &log);
+    let mut clock =
+        camerata_test_env::EnvGuard::set(crate::run_clock::TEST_CLOCK_ENV, "2026-12-04T23:59:30Z");
     let job_runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -1269,6 +1274,9 @@ async fn a_cockpit_scan_killed_mid_run_is_interrupted_and_run_what_remains_compl
 
     // ── Run what remains ──────────────────────────────────────────────────────────────────
     std::fs::remove_file(&hang_flag).unwrap();
+    drop(clock);
+    clock =
+        camerata_test_env::EnvGuard::set(crate::run_clock::TEST_CLOCK_ENV, "2026-12-05T00:00:30Z");
     let resume = run_resume_start(
         State(state.clone()),
         Path(run_id.clone()),
@@ -1311,6 +1319,21 @@ async fn a_cockpit_scan_killed_mid_run_is_interrupted_and_run_what_remains_compl
     );
     let record = crate::run_store::read_record(&run_id).unwrap();
     assert_eq!(record.status, crate::run_store::RunStatus::Complete);
+    // The inspection date (#780): the run's start, saved with it and kept by the resume after
+    // midnight, is the one the report states.
+    assert_eq!(
+        record.inspection_started_at.as_deref(),
+        Some("2026-12-04T23:59:30Z")
+    );
+    assert_eq!(
+        resumed.provenance.inspection_started_at,
+        record.inspection_started_at
+    );
+    assert_eq!(
+        crate::report_export::generated_at_label(&resumed.provenance),
+        "2026-12-04 23:59 UTC"
+    );
+    drop(clock);
     let (_, listed) = get_json(app, "/api/inspections").await;
     let row = listed["inspections"]
         .as_array()
@@ -1330,6 +1353,7 @@ async fn a_cockpit_scan_killed_mid_run_is_interrupted_and_run_what_remains_compl
 struct InterruptedScan {
     _root: tempfile::TempDir,
     _guards: Vec<camerata_test_env::EnvGuard>,
+    _dead_api: crate::api_base::DeadApiGuard,
     state: AppState,
     project_id: String,
     run_id: String,
@@ -1369,11 +1393,15 @@ type StartedHook<'a> = &'a (dyn Fn(&AppState, &str) + Sync);
 
 /// The app of a rig before any scan: the fake `claude` on PATH, the fixture repository, one
 /// internal project on the command line backend, and the outage `mode` names (see
-/// [`interrupted_scan_with`] and [`scan_rig_hooked`]). The synchronous route's tests drive it
-/// (`audit_endpoint_seam_tests`).
+/// [`interrupted_scan_with`] and [`scan_rig_hooked`]). The brief network drop test of
+/// `audit_endpoint_seam_tests` drives it too.
 pub(crate) struct AppRig {
     pub(crate) root: tempfile::TempDir,
     pub(crate) guards: Vec<camerata_test_env::EnvGuard>,
+    /// Every Anthropic API call of the rig goes to a local address that refuses it at once,
+    /// naming the call (#887): a test that sets the API backend with a test key and whose
+    /// refusal regressed fails in a second instead of waiting on the network.
+    pub(crate) dead_api: crate::api_base::DeadApiGuard,
     pub(crate) state: AppState,
     pub(crate) project_id: String,
     /// One line per model call the fake answered (its stage), or `dropped <stage>`.
@@ -1442,6 +1470,7 @@ pub(crate) fn app_rig(mode: &str, agent_finder: bool) -> AppRig {
         camerata_test_env::EnvGuard::set("HTTPS_PROXY", "http://127.0.0.1:9"),
         camerata_test_env::EnvGuard::set("ALL_PROXY", "http://127.0.0.1:9"),
     ];
+    let dead_api = crate::api_base::DeadApiGuard::set();
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     let project = state
         .projects
@@ -1480,6 +1509,7 @@ pub(crate) fn app_rig(mode: &str, agent_finder: bool) -> AppRig {
     AppRig {
         root,
         guards,
+        dead_api,
         state,
         project_id: project.id,
         log,
@@ -1499,6 +1529,7 @@ async fn scan_rig_hooked(
     let AppRig {
         root,
         guards,
+        dead_api,
         state,
         project_id,
         log,
@@ -1522,6 +1553,7 @@ async fn scan_rig_hooked(
         return InterruptedScan {
             _root: root,
             _guards: guards,
+            _dead_api: dead_api,
             state,
             project_id,
             run_id,
@@ -1542,6 +1574,7 @@ async fn scan_rig_hooked(
     InterruptedScan {
         _root: root,
         _guards: guards,
+        _dead_api: dead_api,
         state,
         project_id,
         run_id,
@@ -1617,6 +1650,9 @@ async fn a_cockpit_resume_is_refused_when_the_kept_group_review_model_is_not_all
     let why = job.message.clone().unwrap_or_default();
     assert!(why.contains("client engagement"), "{why}");
     assert!(why.contains("vendor/x"), "{why}");
+    // #885: a model refusal still carries the app's model fix, once, at the end.
+    assert!(why.ends_with(&format!(" {APP_CLIENT_LOCK_FIX}")), "{why}");
+    assert_eq!(why.matches(APP_CLIENT_LOCK_FIX).count(), 1, "{why}");
     assert_eq!(
         stage_calls(&rig.log).len(),
         calls_before,
@@ -1626,6 +1662,134 @@ async fn a_cockpit_resume_is_refused_when_the_kept_group_review_model_is_not_all
         crate::run_store::read_record(&rig.run_id).unwrap().segments,
         segments_before,
         "a refused resume leaves no segment of its own"
+    );
+}
+
+/// The whole message a cockpit resume refused for the rule index shows (#885 round 2): the
+/// reason, then the resume's own fix. The project's Rule index is already Off, or the project is
+/// on the Engine finder, on this path (with it On the lock at the top of the job refuses first),
+/// and the run keeps the setting it started with, so "set Rule index to Off" would be the wrong
+/// advice; so would the app's model fix.
+const COCKPIT_RESUME_RULE_INDEX_REFUSAL: &str = "This is a client engagement, so the agent \
+     finder's rule index is refused: it is experimental and stays on internal runs until graded \
+     runs show it finds as much as the whole checklist. Nothing was read and no model was called. \
+     The run being resumed keeps the rule index it started with (on). Start a new inspection with \
+     Rule index Off, or turn off Client engagement if this is your own development and not client \
+     work.";
+
+/// #885: an agent finder run started internal with the rule index on, resumed in a project that
+/// is now a client engagement with Rule index Off, is refused with the rule index reason and the
+/// resume's own fix only. The models are all Anthropic API models, so the app's model fix ("set
+/// the backend to API and the audit and calibration models to Claude models") would be the wrong
+/// advice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_cockpit_resume_refused_for_the_rule_index_shows_only_that_refusals_fix() {
+    if !camerata_test_env::python3_on_path_for("a_cockpit_resume_refused_for_the_rule_index") {
+        return;
+    }
+    let rig = interrupted_scan_with_finder().await;
+    patch_saved_run(&rig.run_id, |v| {
+        v["models"]["finder_rule_index"] = serde_json::json!(true);
+        v["models"]["backend"] = serde_json::json!("api");
+    });
+    rig.state
+        .credential_store
+        .set(crate::credentials::ANTHROPIC_API_KEY, "sk-ant-test-value")
+        .unwrap();
+    rig.state
+        .projects
+        .set_backend(&rig.project_id, crate::project::ProjectBackend::Api)
+        .unwrap();
+    rig.state
+        .projects
+        .set_client_engagement(&rig.project_id, true, false)
+        .unwrap();
+    std::fs::remove_file(&rig.outage_flag).unwrap();
+    let calls_before = stage_calls(&rig.log).len();
+    let segments_before = crate::run_store::read_record(&rig.run_id).unwrap().segments;
+
+    let job = resume_job(&rig).await;
+    assert_eq!(job.status, "failed", "{:?}", job.message);
+    assert_eq!(
+        job.message.as_deref(),
+        Some(COCKPIT_RESUME_RULE_INDEX_REFUSAL),
+        "the resume's own rule index fix, and nothing else"
+    );
+    assert!(
+        !rig.state
+            .projects
+            .get(&rig.project_id)
+            .unwrap()
+            .review
+            .finder_rule_index,
+        "the project's Rule index is Off on this path"
+    );
+    assert_eq!(
+        stage_calls(&rig.log).len(),
+        calls_before,
+        "no model call was made"
+    );
+    assert_eq!(
+        crate::run_store::read_record(&rig.run_id).unwrap().segments,
+        segments_before,
+        "a refused resume leaves no segment of its own"
+    );
+}
+
+/// A client engagement run resumed from the cockpit while the test clock is set is refused: the
+/// finish (the date version 1 is sealed by) would read the test clock, not this computer's
+/// clock (#780). The job fails with the plain sentence and the saved run is not touched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_cockpit_resume_of_a_client_run_is_refused_while_the_test_clock_is_set() {
+    if !camerata_test_env::python3_on_path_for("a_cockpit_resume_of_a_client_run_is_refused") {
+        return;
+    }
+    let rig = interrupted_scan().await;
+    patch_saved_run(&rig.run_id, |v| {
+        v["models"]["backend"] = serde_json::json!("api");
+    });
+    // A client engagement on the API with a key (a test value that never leaves the machine),
+    // so the only thing left to refuse is the test clock.
+    rig.state
+        .credential_store
+        .set(crate::credentials::ANTHROPIC_API_KEY, "sk-ant-test-value")
+        .unwrap();
+    rig.state
+        .projects
+        .set_backend(&rig.project_id, crate::project::ProjectBackend::Api)
+        .unwrap();
+    rig.state
+        .projects
+        .set_client_engagement(&rig.project_id, true, false)
+        .unwrap();
+    std::fs::remove_file(&rig.group_review_down).unwrap();
+    let record_path = crate::run_store::runs_dir()
+        .join(&rig.run_id)
+        .join("run.json");
+    let before = std::fs::read(&record_path).unwrap();
+    let calls_before = stage_calls(&rig.log).len();
+
+    let _clock =
+        camerata_test_env::EnvGuard::set(crate::run_clock::TEST_CLOCK_ENV, "2026-12-05T00:00:30Z");
+    let job = resume_job(&rig).await;
+    assert_eq!(
+        job.status, "failed",
+        "a client run must not resume on a test clock: {:?}",
+        job.message
+    );
+    let why = job.message.clone().unwrap_or_default();
+    assert!(why.contains("CAMERATA_TEST_CLOCK is set"), "{why}");
+    assert_eq!(
+        std::fs::read(&record_path).unwrap(),
+        before,
+        "a refused resume leaves run.json byte for byte as it was"
+    );
+    assert_eq!(
+        stage_calls(&rig.log).len(),
+        calls_before,
+        "no model call was made"
     );
 }
 
@@ -1967,6 +2131,72 @@ async fn a_cockpit_resume_keeps_the_finder_the_run_started_with_and_says_so() {
     );
 }
 
+/// #787 round 2, must-fix 1: an agent finder run started with the rule index off resumes with
+/// it off after the project's setting was turned on. The run says so once and records off, and
+/// no room the resume builds holds rule files: its checklist is the whole list, so the pieces the
+/// run stored (answered from the whole list) are checked the way they were answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_cockpit_resume_keeps_the_rule_index_setting_the_run_started_with() {
+    if !camerata_test_env::python3_on_path_for("a_cockpit_resume_keeps_the_rule_index_setting") {
+        return;
+    }
+    let rig = interrupted_scan_with_finder().await;
+    assert!(
+        !crate::run_store::read_record(&rig.run_id)
+            .unwrap()
+            .models
+            .finder_rule_index
+    );
+    let project = rig.state.projects.get(&rig.project_id).unwrap();
+    rig.state
+        .projects
+        .set_review_settings(
+            &rig.project_id,
+            camerata_api_types::project::ReviewSettings {
+                finder_rule_index: true,
+                ..project.review
+            },
+        )
+        .expect("the project exists")
+        .expect("the setting is accepted");
+    let rooms = crate::run_store::runs_dir()
+        .join(&rig.run_id)
+        .join("finder-rooms");
+    let _ = std::fs::remove_dir_all(&rooms);
+    std::fs::remove_file(&rig.outage_flag).unwrap();
+    let _ = resume_job(&rig).await;
+    let notice = "The rule index stays off, the setting this run started with.";
+    let record = crate::run_store::read_record(&rig.run_id).unwrap();
+    assert_eq!(
+        record.notes.iter().filter(|n| n.as_str() == notice).count(),
+        1,
+        "{:?}",
+        record.notes
+    );
+    assert!(!record.models.finder_rule_index);
+    let built: Vec<std::path::PathBuf> = std::fs::read_dir(&rooms)
+        .unwrap_or_else(|e| panic!("the resume built no room in {}: {e}", rooms.display()))
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("room-"))
+        })
+        .collect();
+    assert!(!built.is_empty(), "the resume built no room");
+    for room in built {
+        assert!(
+            !room.join("_camerata/rules").exists(),
+            "{} holds rule files",
+            room.display()
+        );
+        let checklist =
+            std::fs::read_to_string(room.join("_camerata/checklist.md")).unwrap_or_default();
+        assert!(!checklist.contains("# Rule index"), "{checklist}");
+    }
+}
+
 /// The one server scan with an agent project: the agent finder runs (its rooms are built in the
 /// run's folder, with the setup the server built), not the engine's scan pass.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2000,13 +2230,14 @@ async fn a_server_scan_on_an_agent_project_runs_the_agent_finder() {
 }
 
 /// Outside review Part 1 item 4, route level: an agent finder scan, started from the app, stops
-/// before any call or run spend when a rule file did not load, on both audit routes (the job and
-/// the synchronous one). This rig is an internal project; the command line test
+/// before any call or run spend when a rule file did not load, with the #816 start refusal naming
+/// the file. The app's scan job is its only start route since #829 removed the synchronous one.
+/// This rig is an internal project; the command line test
 /// (`a_corrupt_rule_file_stops_every_agent_run_before_any_spend`) covers both kinds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
-async fn an_agent_scan_stops_on_both_audit_routes_when_a_rule_file_did_not_load() {
-    if !camerata_test_env::python3_on_path_for("an_agent_scan_stops_on_both_audit_routes") {
+async fn an_agent_scan_stops_on_the_audit_job_when_a_rule_file_did_not_load() {
+    if !camerata_test_env::python3_on_path_for("an_agent_scan_stops_on_the_audit_job") {
         return;
     }
     let corpus = tempfile::tempdir().unwrap();
@@ -2018,22 +2249,22 @@ async fn an_agent_scan_stops_on_both_audit_routes_when_a_rule_file_did_not_load(
     )
     .unwrap();
     let _corpus = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", corpus.path());
-    let rig = interrupted_scan_with_finder().await;
-    let message = rig.job.message.clone().unwrap_or_default();
-    assert_eq!(rig.job.status, "failed", "{message}");
+    let rig = app_rig("down", true);
+    let job_id = start_audit_job(&rig.state, audit_request(), AuditJobOptions::default()).await;
+    let job = finished(&rig.state, &job_id).await;
+    let message = job.message.clone().unwrap_or_default();
+    assert_eq!(job.status, "failed", "{message}");
+    // #816: the start is refused, so no run folder exists.
+    assert_eq!(
+        std::fs::read_dir(crate::run_store::runs_dir()).map_or(0, |d| d.count()),
+        0,
+        "no run record may be created"
+    );
     assert!(
-        message.contains("SEC-CORRUPT-1") && message.contains("sec-corrupt-1.toml"),
+        message.starts_with(crate::RULE_LIBRARY_REFUSAL_PREFIX)
+            && message.contains("sec-corrupt-1.toml"),
         "{message}"
     );
-    assert!(
-        stage_calls(&rig.log).is_empty(),
-        "no model call: {:?}",
-        stage_calls(&rig.log)
-    );
-    let axum::Json(report) =
-        onboard_audit(State(rig.state.clone()), axum::Json(audit_request())).await;
-    let err = report.ai_error.clone().unwrap_or_default();
-    assert!(err.contains("SEC-CORRUPT-1"), "{err}");
     assert!(
         stage_calls(&rig.log).is_empty(),
         "no model call: {:?}",
@@ -2119,7 +2350,7 @@ fn a_limit_that_is_not_a_positive_number_is_the_smallest_limit_never_no_limit() 
 
 // ---- Agent activity rows of the stages after the scan ----
 
-/// The group review shows in Agent activity on the saved background job path: its row is there
+/// The group review shows in Agent activity on the app's scan job: its row is there
 /// (blocked, with the reason, because the fake model is down for it) and nothing is left running.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
@@ -2134,28 +2365,6 @@ async fn a_job_scan_shows_its_group_review_row_in_agent_activity() {
         .find(|r| r.role.starts_with("Group review ("))
         .unwrap_or_else(|| panic!("no group review row: {rows:#?}"));
     assert_eq!(review.status, "blocked", "{review:#?}");
-    assert!(
-        rows.iter().all(|r| r.status != "running"),
-        "no row is left running when the scan ends: {rows:#?}"
-    );
-}
-
-/// The same on the plain request path (`POST /api/onboard/audit`).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(process_env)]
-async fn a_plain_request_scan_shows_its_group_review_row_in_agent_activity() {
-    if !camerata_test_env::python3_on_path_for("a_plain_request_scan_shows_its_group_review_row") {
-        return;
-    }
-    let rig = interrupted_scan().await;
-    // Start clean, so a row found afterwards is this request's own.
-    rig.state.transcripts.clear(crate::SCAN_AUDIT_KEY);
-    let _ = onboard_audit(State(rig.state.clone()), Json(audit_request())).await;
-    let rows = rig.state.transcripts.get(crate::SCAN_AUDIT_KEY);
-    assert!(
-        rows.iter().any(|r| r.role.starts_with("Group review (")),
-        "no group review row: {rows:#?}"
-    );
     assert!(
         rows.iter().all(|r| r.status != "running"),
         "no row is left running when the scan ends: {rows:#?}"
@@ -2491,46 +2700,6 @@ async fn a_cockpit_resume_keeps_the_clone_judge_the_inspection_started_on() {
     );
 }
 
-/// The synchronous scan route refuses a client inspection on a dirty build, like the job route.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(process_env)]
-async fn the_synchronous_scan_route_refuses_a_client_inspection_on_a_dirty_build() {
-    use crate::run_store::engine_pin::{test_build, BuildId};
-    struct RestoreBuild;
-    impl Drop for RestoreBuild {
-        fn drop(&mut self) {
-            test_build::set(None);
-        }
-    }
-    let _restore = RestoreBuild;
-    let state_dir = tempfile::tempdir().unwrap();
-    let _g = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state_dir.path());
-    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
-    let project = state
-        .projects
-        .create("Sync", vec!["acme/one".to_string()])
-        .unwrap();
-    state
-        .projects
-        .set_backend(&project.id, crate::project::ProjectBackend::Api)
-        .unwrap();
-    state
-        .projects
-        .set_client_engagement(&project.id, true, false)
-        .unwrap();
-    test_build::set(Some(BuildId {
-        dirty: true,
-        ..BuildId::clean_test_build()
-    }));
-    let Json(report) = onboard_audit(State(state), Json(audit_request())).await;
-    let why = report.message.clone().unwrap_or_default();
-    assert!(report.blocked, "{why}");
-    assert!(
-        why.contains("cannot start an inspection for a client"),
-        "{why}"
-    );
-}
-
 // ---- #582: the app job stops on a long outage and starts no later stage --------------------
 
 /// The app's job path, end to end: the fix stage's connections drop for good. Every call waits the
@@ -2578,23 +2747,105 @@ async fn an_app_scan_stopped_by_an_outage_starts_no_group_review_and_a_resume_ru
     assert!(group_reviews(&calls(&rig.log)) > 0, "{}", calls(&rig.log));
 }
 
-/// A sleeper for the long network wait that, at the first step, cancels the app's job the way the
-/// cockpit's Stop does (the job's cancel flag), lets a second pass, and records how many model
-/// calls had gone out by then. Every other wait is instant.
-struct CancelAtFirstWait {
-    job: std::sync::OnceLock<(crate::jobs::JobStore, String)>,
-    sent_at_cancel: std::sync::Mutex<Option<usize>>,
+/// #889: when the run's list of Claude Code sessions cannot be written, no model call is made: the
+/// stand-in `claude` is never called and the run says why in plain words. The list's path in the
+/// run folder is a folder here, so no line can be appended to it (whoever runs the test, root
+/// included), and **Run what remains** asks the group review again. Until #829 this was proven
+/// on the synchronous audit route's list; the app's scan job keeps its list in the run folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn an_app_job_whose_session_list_cannot_be_written_makes_no_model_call() {
+    if !camerata_test_env::python3_on_path_for("an_app_job_whose_session_list_cannot_be_written") {
+        return;
+    }
+    let rig = interrupted_scan().await;
+    let list = crate::session_lists::run_list_path(&crate::run_store::runs_dir().join(&rig.run_id));
+    if list.exists() {
+        std::fs::remove_file(&list).unwrap();
+    }
+    std::fs::create_dir_all(&list).unwrap();
+    // The group review would answer now: only the list stands in the way.
+    std::fs::remove_file(&rig.group_review_down).unwrap();
+    std::fs::write(&rig.log, "").unwrap();
+
+    let job = resume_job(&rig).await;
+
+    assert!(
+        stage_calls(&rig.log).is_empty(),
+        "the stand-in claude was never called: {:?}",
+        stage_calls(&rig.log)
+    );
+    let why = format!(
+        "{:?} {:?} {:?}",
+        job.message,
+        job.report.as_ref().map(|r| &r.ai_error),
+        job.report.as_ref().map(|r| &r.failed_passes)
+    );
+    assert!(
+        why.contains("could not be written") && why.contains("Nothing was sent to the model"),
+        "the run says why in plain words: {why}"
+    );
+    assert_ne!(
+        crate::run_store::read_record(&rig.run_id).unwrap().status,
+        crate::run_store::RunStatus::Complete,
+        "a part whose call was not made leaves the run incomplete"
+    );
 }
 
-impl crate::network_wait::Sleeper for CancelAtFirstWait {
+/// A step only the long network wait sleeps (one minute), for a test sleeper to key on (#830).
+/// The wait's first step, 30 seconds, is also the transport's last quick retry of a dropped
+/// connection (2, 8 and 30 seconds, `camerata_llm::retry`), so a sleeper keyed on it fires on a
+/// client with no network wait at all and its test passes without the wait ever running.
+pub(crate) const NETWORK_WAIT_ONLY_STEP: std::time::Duration =
+    crate::network_wait::NETWORK_WAIT_STEPS[1];
+
+/// How long the sleeper holds the wait's one minute step: past the count taken at the Stop (a
+/// second and a half) and the job's cancel poll (200 ms), so only the Stop waking the wait ends
+/// the step before the count. A working Stop drops it at once, so a passing run waits none of it.
+const ONE_MINUTE_STEP_HOLD: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// A sleeper for the long network wait that, at the wait's one minute step, cancels the app's job
+/// the way the cockpit's Stop does (the job's cancel flag), then holds the step for
+/// [`ONE_MINUTE_STEP_HOLD`]. Every other wait is instant.
+///
+/// Once a second and a half has let a call already on its way land, a task of its own records how
+/// many model calls had gone out: the Stop wakes the network wait mid-step and drops this sleep, as
+/// it must, so a count taken inside the sleep would never be recorded (#830). The hold outlasts
+/// the count, so a call the Stop did not wake sends again only after the count, where the test
+/// sees it. A [`MidStep`] guard records whether the step was dropped before its hold ended, which
+/// is the Stop waking the wait.
+struct CancelAtOneMinuteStep {
+    job: std::sync::OnceLock<(crate::jobs::JobStore, String)>,
+    canceled: std::sync::atomic::AtomicBool,
+    sent_at_cancel: Arc<std::sync::Mutex<Option<usize>>>,
+    woken_mid_step: std::sync::atomic::AtomicBool,
+}
+
+/// Held across the one minute step's sleep: dropped before `ended` is set, the step was cut short.
+struct MidStep<'a> {
+    woken: &'a std::sync::atomic::AtomicBool,
+    ended: bool,
+}
+
+impl Drop for MidStep<'_> {
+    fn drop(&mut self) {
+        if !self.ended {
+            self.woken.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+impl crate::network_wait::Sleeper for CancelAtOneMinuteStep {
     fn sleep<'a>(
         &'a self,
         d: std::time::Duration,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
-            let first = d == crate::network_wait::NETWORK_WAIT_STEPS[0]
-                && self.sent_at_cancel.lock().unwrap().is_none();
-            if !first {
+            let at_step = d == NETWORK_WAIT_ONLY_STEP
+                && !self
+                    .canceled
+                    .swap(true, std::sync::atomic::Ordering::SeqCst);
+            if !at_step {
                 tokio::task::yield_now().await;
                 return;
             }
@@ -2602,15 +2853,25 @@ impl crate::network_wait::Sleeper for CancelAtFirstWait {
                 tokio::task::yield_now().await;
             }
             let (jobs, id) = self.job.get().unwrap();
+            let log = std::env::var("FAKE_LOG").unwrap_or_default();
+            let sent_at_cancel = self.sent_at_cancel.clone();
             // What the cockpit's Stop does (`routes::onboarding`): the job is canceled.
             jobs.cancel(id);
-            // A call already on its way when the Stop came lands in the log meanwhile.
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-            let sent = std::fs::read_to_string(std::env::var("FAKE_LOG").unwrap_or_default())
-                .unwrap_or_default()
-                .lines()
-                .count();
-            *self.sent_at_cancel.lock().unwrap() = Some(sent);
+            tokio::spawn(async move {
+                // A call already on its way when the Stop came lands in the log meanwhile.
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                let sent = std::fs::read_to_string(log)
+                    .unwrap_or_default()
+                    .lines()
+                    .count();
+                *sent_at_cancel.lock().unwrap() = Some(sent);
+            });
+            let mut step = MidStep {
+                woken: &self.woken_mid_step,
+                ended: false,
+            };
+            tokio::time::sleep(ONE_MINUTE_STEP_HOLD).await;
+            step.ended = true;
         })
     }
 }
@@ -2623,9 +2884,11 @@ async fn the_cockpit_stop_during_a_network_wait_sends_nothing_more() {
     if !camerata_test_env::python3_on_path_for("the_cockpit_stop_during_a_network_wait") {
         return;
     }
-    let sleeper = Arc::new(CancelAtFirstWait {
+    let sleeper = Arc::new(CancelAtOneMinuteStep {
         job: std::sync::OnceLock::new(),
-        sent_at_cancel: std::sync::Mutex::new(None),
+        canceled: std::sync::atomic::AtomicBool::new(false),
+        sent_at_cancel: Arc::default(),
+        woken_mid_step: std::sync::atomic::AtomicBool::new(false),
     });
     crate::network_wait::set_process_sleeper(Some(sleeper.clone()));
     let hook = |state: &AppState, id: &str| {
@@ -2661,6 +2924,12 @@ async fn the_cockpit_stop_during_a_network_wait_sends_nothing_more() {
         sent_at_cancel,
         "a model call went out after the Stop: {sent}"
     );
+    assert!(
+        sleeper
+            .woken_mid_step
+            .load(std::sync::atomic::Ordering::SeqCst),
+        "the Stop did not wake the call waiting out the network: its one minute step ran out"
+    );
     assert_eq!(rig.job.status, "cancelled", "{:?}", rig.job.message);
 }
 
@@ -2691,8 +2960,34 @@ impl crate::ai_audit::agent_finder::api_agent::FinderWire for DroppingFinderWire
     }
 }
 
+/// How the agent finder's one minute step ended in the Stop test (#901).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FinderStepEnd {
+    /// Dropped while held: the Stop woke the network wait.
+    WokenByTheStop,
+    /// Held to its release: nothing woke the wait, and the test let it go.
+    Released,
+}
+
+/// Held across the agent finder's one minute step. Dropped before the step was released, the
+/// Stop cut it short; the first end recorded is the one that counts.
+struct FinderStep {
+    ended: Arc<std::sync::OnceLock<FinderStepEnd>>,
+}
+
+impl Drop for FinderStep {
+    fn drop(&mut self) {
+        let _ = self.ended.set(FinderStepEnd::WokenByTheStop);
+    }
+}
+
 /// The cockpit's Stop while the agent finder waits out the network (#582, #583): the agent's wait
 /// honors the run's control, so the waiting piece never sends again and no other piece sends.
+///
+/// The pause holds the one minute step until the test releases it, so only the Stop waking the
+/// wait can end it while the test watches: past the mark taken a second and a half after the
+/// Stop, and with no clock that a slow run could outlast (#901). The test asserts the Stop cut
+/// the step short, so a Stop that only refused the next send, after the step ran out, fails.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
 async fn the_cockpit_stop_during_the_agent_finders_network_wait_sends_nothing_more() {
@@ -2703,14 +2998,20 @@ async fn the_cockpit_stop_during_the_agent_finders_network_wait_sends_nothing_mo
     let job: Arc<std::sync::OnceLock<(crate::jobs::JobStore, String)>> = Arc::default();
     let wire = Arc::new(DroppingFinderWire::default());
     let canceled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let step_end: Arc<std::sync::OnceLock<FinderStepEnd>> = Arc::default();
+    let release = Arc::new(tokio::sync::Notify::new());
     let pause: crate::ai_audit::agent_finder::api_agent::PauseFn = {
         let (job, canceled, settled) = (job.clone(), canceled.clone(), wire.settled.clone());
+        let (step_end, release) = (step_end.clone(), release.clone());
         Arc::new(move |d| {
             let (job, canceled, settled) = (job.clone(), canceled.clone(), settled.clone());
+            let (step_end, release) = (step_end.clone(), release.clone());
             Box::pin(async move {
-                let first_network_step = d >= crate::network_wait::NETWORK_WAIT_STEPS[0]
-                    && !canceled.swap(true, Ordering::SeqCst);
-                if !first_network_step {
+                // Keyed on the one minute step (#830): the finder's quick retries are jittered
+                // (a 30 second retry can come out above 30 seconds), its network steps are not,
+                // and no quick retry reaches a minute.
+                let at_step = d == NETWORK_WAIT_ONLY_STEP && !canceled.swap(true, Ordering::SeqCst);
+                if !at_step {
                     tokio::task::yield_now().await;
                     return;
                 }
@@ -2727,7 +3028,14 @@ async fn the_cockpit_stop_during_the_agent_finders_network_wait_sends_nothing_mo
                 });
                 // What the cockpit's Stop does (`routes::onboarding`).
                 jobs.cancel(id);
-                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                // Held until the Stop wakes the wait (this future is dropped) or the test lets it
+                // go: never by a clock, so the step cannot end before the mark on its own.
+                let step = FinderStep {
+                    ended: step_end.clone(),
+                };
+                release.notified().await;
+                let _ = step_end.set(FinderStepEnd::Released);
+                drop(step);
             })
         })
     };
@@ -2752,8 +3060,31 @@ async fn the_cockpit_stop_during_the_agent_finders_network_wait_sends_nothing_mo
         scan_rig_hooked("down", true, Some(&hook)),
     )
     .await;
-    // The job reads "cancelled" at once; wait for the agent's sends to stay quiet.
+    // The job reads "cancelled" at once. A working Stop wakes the held step within its cancel
+    // poll; one that does not leaves it held, and the test lets it go only at the deadline.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while step_end.get().is_none() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    if step_end.get().is_none() {
+        assert!(
+            canceled.load(Ordering::SeqCst),
+            "the agent finder never reached its one minute network wait step"
+        );
+        // `notify_one` keeps its permit for a step not yet waiting, so the release is not lost.
+        release.notify_one();
+        let released_by = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while step_end.get().is_none() && std::time::Instant::now() < released_by {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+    assert_eq!(
+        step_end.get().copied(),
+        Some(FinderStepEnd::WokenByTheStop),
+        "the Stop did not wake the agent finder's network wait: its one minute step was held \
+         until the test let it go"
+    );
+    // Then wait for the agent's sends to stay quiet.
     while !wire.settled.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }

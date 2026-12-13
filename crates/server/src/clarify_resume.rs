@@ -215,7 +215,7 @@ mod tests {
         }
 
         // Reopen at the same path: the parked resume context survived the restart.
-        let reopened = ClarifyResumeStore::at(path.clone());
+        let reopened = ClarifyResumeStore::at(path);
         let got = reopened.get("clar-9").expect("survived restart");
         assert_eq!(got.run_id, "run-1");
         assert_eq!(got.asked_question, "Include archived members?");

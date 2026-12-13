@@ -1051,3 +1051,26 @@ fn an_ai_prefixed_rule_id_is_model_written_even_if_listed_as_deterministic() {
     let why = rows[0].captures.get(EVIDENCE_UNVERIFIED_CAPTURE).unwrap();
     assert!(why.contains("admitted"), "{why}");
 }
+
+/// A row whose snippet masks a wallet key named only by a line outside the evidence window (#856
+/// story 3, review round 2): the snippet was cut from the file redacted as a whole, so the window
+/// is compared against the file redacted as a whole too, and the row is not marked unverified.
+#[test]
+fn a_snippet_masked_by_the_whole_file_pass_is_found_near_its_line() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(480);
+    let content = format!("// payout wallet\nconst a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\nconst k = \"{key}\";\n");
+    let rows = crate::onboard::audit::audit_content("o/r", "src/payout.ts", &content);
+    let row = rows
+        .iter()
+        .find(|f| f.rule_id == "SEC-NO-HARDCODED-SECRETS-1")
+        .expect("the key is found");
+    assert_eq!(row.line, 6);
+    assert!(
+        !row.snippet.contains(&key[2..]),
+        "the key is in the snippet"
+    );
+    assert!(
+        snippet_near_line(&content, &row.snippet, row.line),
+        "the masked snippet is not found near line 6"
+    );
+}

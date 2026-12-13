@@ -11,7 +11,9 @@ use camerata_secrets::SecretShape;
 use super::*;
 use crate::onboard::{AuditedRef, CoverageNote, Finding, ScanReport};
 
+mod app_import;
 mod parity;
+mod raw_model_input;
 mod real_run;
 
 pub(super) const RUN: &str = "run-acme-20261126-0001";
@@ -187,7 +189,7 @@ pub(super) fn fixture_report() -> ScanReport {
         ));
     }
     let mut leaky = row("SEC-NO-VENDOR-TOKEN-1", ".env", 3, "critical");
-    leaky.snippet = secret().text.clone();
+    leaky.snippet = secret().text;
     leaky.detail = format!("The line `{}` holds a credential.", secret().text);
     report.findings.push(leaky);
     report.coverage_notes.push(CoverageNote {
@@ -1042,6 +1044,7 @@ fn decide(app: &App, key: &str, state: crate::decisions::DecisionState) {
         .record_site(
             &app.project_id,
             &crate::decisions::NewDecisionReq {
+                replaces: None,
                 ruling_scope: None,
                 scope: crate::decisions::Scope::Site,
                 key: key.to_string(),

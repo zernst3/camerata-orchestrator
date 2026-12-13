@@ -710,7 +710,7 @@ fn the_pane_waits_for_a_field_letter_and_says_which_ones() {
 }
 
 #[test]
-fn the_undo_bar_and_the_notice_are_drawn_above_the_fields() {
+fn the_undo_bar_is_drawn_above_the_fields_and_the_notice_under_the_decision_buttons() {
     let panel = DetailPanel {
         mode: DetailMode::Viewing,
         undo: Some(DetailBanner {
@@ -723,6 +723,7 @@ fn the_undo_bar_and_the_notice_are_drawn_above_the_fields() {
             warn: true,
             text: "Finding added, but the evidence check held it: not found.".into(),
         }),
+        room: None,
     };
     let html = page(plain(), panel);
     clean(&html);
@@ -733,6 +734,14 @@ fn the_undo_bar_and_the_notice_are_drawn_above_the_fields() {
     let headline = html.find("site-detail-edit").unwrap();
     assert!(bar < head, "the bar is first in the pane, above the head");
     assert!(bar < headline, "the bar sits above the first field");
+    // The notice arrives after a round trip: under the decision buttons, it moves none of them
+    // (#799).
+    let notice = html.find("site-detail-notice").unwrap();
+    let buttons = html.find("site-detail-actions").unwrap();
+    assert!(
+        notice > buttons,
+        "the notice sits under the decision buttons"
+    );
 }
 
 /// #779: the undo window closing must not move the pane under the pointer. The bar sits above the
@@ -759,6 +768,7 @@ fn a_closed_undo_bar_keeps_its_place_without_a_live_button_until_the_pane_moves_
             mode: DetailMode::Viewing,
             undo: Some(closed),
             notice: None,
+            room: None,
         },
     );
     clean(&html);
@@ -1686,6 +1696,7 @@ fn a_used_undo_is_spent_inside_its_window_and_keeps_its_role_and_hidden_words() 
             mode: DetailMode::Viewing,
             undo: Some(pressed),
             notice: None,
+            room: None,
         },
     );
     assert!(!failed_html.contains("Undone"), "{failed_html}");
@@ -1700,6 +1711,7 @@ fn a_used_undo_is_spent_inside_its_window_and_keeps_its_role_and_hidden_words() 
             mode: DetailMode::Viewing,
             undo: Some(spent),
             notice: None,
+            room: None,
         },
     );
     let at = html.find("site-detail-undo spent").expect("a spent bar");
@@ -1736,6 +1748,7 @@ fn a_bar_spent_by_its_window_keeps_its_words_and_says_undo_no_longer_available()
             mode: DetailMode::Viewing,
             undo: Some(closed),
             notice: None,
+            room: None,
         },
     );
     let bar = &html[html.find("site-detail-undo spent").unwrap()..];
@@ -1744,4 +1757,46 @@ fn a_bar_spent_by_its_window_keeps_its_words_and_says_undo_no_longer_available()
     assert!(region.contains("Edit reapplied."), "{region}");
     assert!(region.contains("Undo no longer available"), "{region}");
     assert!(!region.contains("pane-undo-left"), "{region}");
+}
+
+/// #798: the stacked view's checked cards are posted one by one, each naming the stale decision
+/// its row showed, and the toast at the end says how many replaced an earlier decision.
+#[tokio::test]
+async fn rulings_on_several_rows_say_how_many_replaced_an_earlier_decision() {
+    let stale = find(|r| {
+        r.stale_decision.is_some() && r.decision.is_none() && r.thrown_out_reason.is_none()
+    });
+    let plain = find(|r| {
+        r.stale_decision.is_none() && r.decision.is_none() && r.thrown_out_reason.is_none()
+    });
+    let writes = RecordingWrites::default();
+    let done = post_rulings(
+        &writes,
+        &[
+            (Some(stale.clone()), stale.site_key.clone()),
+            (Some(plain.clone()), plain.site_key.clone()),
+        ],
+        TriageState::Confirmed,
+        "",
+        "run-1",
+    )
+    .await;
+    assert_eq!((done.decided, done.replaced), (2, 1));
+    let log = writes.log.borrow();
+    let reqs: Vec<_> = log
+        .iter()
+        .filter_map(|w| match w {
+            Written::Decision(r) => Some(r.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reqs[0].replaces,
+        stale.stale_decision.as_ref().map(|s| s.id.clone())
+    );
+    assert_eq!(reqs[1].replaces, None);
+    assert_eq!(
+        done.replaced_toast(TriageState::Confirmed).as_deref(),
+        Some("2 rows confirmed. 1 of them replaces an earlier decision.")
+    );
 }

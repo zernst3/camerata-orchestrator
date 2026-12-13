@@ -68,25 +68,58 @@ fn shell_held_count_names_the_lanes_and_draws_held_in_red() {
 }
 
 #[test]
-fn shell_strip_states_the_fixes_the_report_states() {
+fn shell_strip_states_the_tasks_the_report_states() {
+    // #703: the client package's top level is Tasks, so the app's headline is too. It says how
+    // many Fixes they cover, as the report's headline does, and never counts Fixes alone.
     let ds = camerata_ui_core::test_support::review_fixtures::dataset_base();
     assert_eq!(ds.shell.fixes.to_do, 3, "the fixture has Fixes");
+    assert_eq!(ds.shell.tasks.total, 2, "fewer Tasks than Fixes");
     let html = page("shell/held-count");
     assert!(
-        html.contains("strip-fixes\">3 Fixes to do: 1 critical and 2 high<"),
+        html.contains("strip-tasks\">2 Tasks to do: 1 critical and 1 high, covering 3 Fixes<"),
         "{html}"
+    );
+    assert!(
+        !html.contains("Fixes to do"),
+        "the Fixes are not the headline: {html}"
     );
 }
 
 #[test]
-fn the_fixes_text_is_plain_and_absent_when_no_fix_is_to_do() {
-    use camerata_api_types::review_view::FixHeadline;
-    use camerata_ui_core::tree::shell::fixes_text;
-    assert_eq!(fixes_text(&FixHeadline::default()), None);
-    let one = FixHeadline {
+fn the_tasks_text_is_plain_and_absent_when_no_task_is_to_do() {
+    use camerata_api_types::review_view::{FixHeadline, TaskHeadline};
+    use camerata_ui_core::tree::shell::tasks_text;
+    assert_eq!(
+        tasks_text(&TaskHeadline::default(), &FixHeadline::default()),
+        None
+    );
+    let one = TaskHeadline {
+        total: 1,
+        critical: 1,
+        ..TaskHeadline::default()
+    };
+    let fixes = FixHeadline {
         to_do: 1,
         critical: 1,
         ..FixHeadline::default()
     };
-    assert_eq!(fixes_text(&one).as_deref(), Some("1 Fix to do: 1 critical"));
+    assert_eq!(
+        tasks_text(&one, &fixes).as_deref(),
+        Some("1 Task to do: 1 critical, covering 1 Fix")
+    );
+    let many = TaskHeadline {
+        total: 1_204,
+        critical: 4,
+        high: 200,
+        medium: 1_000,
+        low: 0,
+    };
+    let covered = FixHeadline {
+        to_do: 1_810,
+        ..FixHeadline::default()
+    };
+    assert_eq!(
+        tasks_text(&many, &covered).as_deref(),
+        Some("1,204 Tasks to do: 4 critical, 200 high and 1,000 medium, covering 1,810 Fixes")
+    );
 }

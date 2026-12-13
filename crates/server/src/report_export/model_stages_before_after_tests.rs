@@ -41,7 +41,7 @@ fn section_rows(stages: &ModelStagesJson) -> Vec<Value> {
 #[test]
 fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
     let saved: Value = serde_json::from_str(SAVED_RUNS).expect("saved runs");
-    let before: Value = serde_json::from_str(BEFORE_EXPORT).expect("the before export");
+    let mut before: Value = serde_json::from_str(BEFORE_EXPORT).expect("the before export");
     for name in ["older_run", "recorded_run"] {
         let report: ScanReport =
             serde_json::from_value(saved[name].clone()).expect("the saved run loads");
@@ -49,6 +49,16 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         assert!(!stages.stages.is_empty(), "{name}: the run used models");
         let list = serde_json::to_value(&stages).expect("serializes");
         let mut after = export_surfaces(&report);
+        // #850: the executive summary's legacy row tally `open`, which nothing printed or read,
+        // is gone from the PDF data. It is the one key the export before has and this one lacks.
+        let retired = before[name]["pdf"]["executive_summary"]
+            .as_object_mut()
+            .and_then(|s| s.remove("open"));
+        assert!(retired.is_some(), "{name}: the export before had the tally");
+        assert!(
+            after["pdf"]["executive_summary"].get("open").is_none(),
+            "{name}: the tally is retired"
+        );
         let was = &before[name];
 
         // The PDF data's cover gains the list; nothing else in the PDF data changes.
@@ -242,6 +252,20 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .parse()
             .expect("a number");
         count[2][1] = Value::String((n - applied.len()).to_string());
+        // #780 round 2: Start here's inspection date row is labelled "Inspection started" (it was
+        // "Generated"), the label the PDF cover uses; its value is unchanged. Exactly one row.
+        let renamed: Vec<&mut Value> = sheets
+            .iter_mut()
+            .filter_map(|s| s["rows"].as_array_mut())
+            .flatten()
+            .filter(|r| {
+                r[0] == serde_json::json!(["A", crate::xlsx_export::vocabulary::P_GENERATED])
+            })
+            .collect();
+        assert_eq!(renamed.len(), 1, "{name}: one Inspection started row");
+        for row in renamed {
+            row[0] = serde_json::json!(["A", "Generated"]);
+        }
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

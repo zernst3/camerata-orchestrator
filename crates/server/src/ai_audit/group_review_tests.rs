@@ -1882,8 +1882,8 @@ async fn stage2_prompt_size_per_node_on_the_scripted_fixture() {
 
 // ── The spend limit and the run's usage ────────────────────────────────────────────────────
 
-fn priced_reply(text: String, cost: f64) -> LlmResponse {
-    let mut r = response(&text, "claude-fable-5-1");
+fn priced_reply(text: &str, cost: f64) -> LlmResponse {
+    let mut r = response(text, "claude-fable-5-1");
     r.cost_usd = Some(cost);
     r
 }
@@ -1988,7 +1988,7 @@ async fn the_metered_review_folds_its_usage_into_the_reports_usage_and_telemetry
     impl LlmPort for Priced {
         async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
             let resp = self.0.complete(req).await?;
-            Ok(priced_reply(resp.text, 0.25))
+            Ok(priced_reply(&resp.text, 0.25))
         }
         async fn complete_streaming(
             &self,
@@ -3159,7 +3159,7 @@ async fn a_group_review_pause_reaches_the_job_state_the_ui_polls() {
 // ── The two reasons a sub-group matters, for the client ────────────────────────────────────
 
 /// A reply with one sub-group over every index of the call, with the extra fields given.
-fn reply_with_why(call: &Call, extra: serde_json::Value) -> String {
+fn reply_with_why(call: &Call, extra: &serde_json::Value) -> String {
     let mut sub = serde_json::json!({
         "label": "Same cause", "cause": "one shared cause",
         "summary": "REVIEWER-ONLY marker, src/a.rs:3 is an outlier.",
@@ -3230,7 +3230,7 @@ async fn the_two_client_reasons_are_stored_on_the_sub_group_beside_its_summary()
     let llm = Reviewer::new(|call| {
         Ok(reply_with_why(
             call,
-            serde_json::json!({
+            &serde_json::json!({
                 "why_business": "BUSINESS marker.",
                 "why_technical": "TECHNICAL marker."
             }),
@@ -3244,7 +3244,7 @@ async fn the_two_client_reasons_are_stored_on_the_sub_group_beside_its_summary()
     assert!(sub.summary.as_deref().unwrap().contains("REVIEWER-ONLY"));
 
     let mut bare = report_of(&[(SQL, 3)]);
-    let llm = Reviewer::new(|call| Ok(reply_with_why(call, serde_json::json!({}))));
+    let llm = Reviewer::new(|call| Ok(reply_with_why(call, &serde_json::json!({}))));
     let outcome = run(&mut bare, &llm).await;
     let rule = rule_node(&bare, SQL);
     let sub = subgroups_of(&bare, &rule).remove(0);
@@ -3316,7 +3316,7 @@ fn subgroup_json(with_members: bool) -> serde_json::Value {
     sg
 }
 
-fn reply_with_subgroups(sgs: Vec<serde_json::Value>) -> String {
+fn reply_with_subgroups(sgs: &[serde_json::Value]) -> String {
     serde_json::json!({
         "summary": "s", "subgroups": sgs,
         "outliers": [], "escalations": [], "disagreements": []
@@ -3326,14 +3326,14 @@ fn reply_with_subgroups(sgs: Vec<serde_json::Value>) -> String {
 
 #[test]
 fn one_sub_group_with_no_members_holds_every_index_of_the_part() {
-    let mut parsed = Stage2Reply::parse(&reply_with_subgroups(vec![subgroup_json(false)]))
+    let mut parsed = Stage2Reply::parse(&reply_with_subgroups(&[subgroup_json(false)]))
         .expect("a lone sub-group may leave members out");
     assert!(parsed.subgroups[0].members_omitted);
     // A chunked group: only this chunk's indexes.
     parsed.fill_omitted_members(&[150, 151, 152]);
     assert_eq!(parsed.subgroups[0].members, vec![150, 151, 152]);
     // A reply that wrote members is never touched.
-    let mut written = Stage2Reply::parse(&reply_with_subgroups(vec![subgroup_json(true)])).unwrap();
+    let mut written = Stage2Reply::parse(&reply_with_subgroups(&[subgroup_json(true)])).unwrap();
     assert!(!written.subgroups[0].members_omitted);
     written.fill_omitted_members(&[5, 6]);
     assert_eq!(written.subgroups[0].members, vec![0]);
@@ -3341,7 +3341,7 @@ fn one_sub_group_with_no_members_holds_every_index_of_the_part() {
 
 #[test]
 fn two_sub_groups_with_one_missing_members_is_still_refused() {
-    let why = Stage2Reply::parse(&reply_with_subgroups(vec![
+    let why = Stage2Reply::parse(&reply_with_subgroups(&[
         subgroup_json(true),
         subgroup_json(false),
     ]))
@@ -3353,7 +3353,7 @@ fn two_sub_groups_with_one_missing_members_is_still_refused() {
 fn a_members_value_of_the_wrong_kind_is_still_refused() {
     let mut wrong = subgroup_json(false);
     wrong["members"] = serde_json::json!("all");
-    assert!(Stage2Reply::parse(&reply_with_subgroups(vec![wrong])).is_err());
+    assert!(Stage2Reply::parse(&reply_with_subgroups(&[wrong])).is_err());
 }
 
 /// An empty `members` is a written value, not an omitted one: it parses, is never filled, and
@@ -3362,7 +3362,7 @@ fn a_members_value_of_the_wrong_kind_is_still_refused() {
 fn a_lone_sub_group_with_empty_members_is_not_filled() {
     let mut empty = subgroup_json(false);
     empty["members"] = serde_json::json!([]);
-    let mut parsed = Stage2Reply::parse(&reply_with_subgroups(vec![empty])).expect("parses");
+    let mut parsed = Stage2Reply::parse(&reply_with_subgroups(&[empty])).expect("parses");
     assert!(!parsed.subgroups[0].members_omitted);
     parsed.fill_omitted_members(&[1, 2, 3]);
     assert!(parsed.subgroups[0].members.is_empty());

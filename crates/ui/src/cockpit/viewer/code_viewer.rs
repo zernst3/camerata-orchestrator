@@ -126,7 +126,7 @@ pub(in crate::cockpit) fn CodeViewer(
     // finding's own file; under a reference to another file they would describe the wrong code.
     let floor = own_file.then_some(finding.snippet.as_str());
     let search_open = search.as_ref().filter(|s| s.field_open).cloned();
-    let highlights = search.clone().filter(|s| !s.needle.is_empty());
+    let highlights = search.filter(|s| !s.needle.is_empty());
 
     rsx! {
         div {
@@ -201,7 +201,7 @@ pub(in crate::cockpit) fn CodeViewer(
                 if finding.sha_conflict && shows_code {
                     div { class: "cv-banner cv-banner-amber", "{SHA_CONFLICT_NOTE}" }
                 }
-                if let Some(s) = status.clone() {
+                if let Some(s) = status {
                     div { class: "cv-status", "{s}" }
                 }
                 if let Some(s) = search_open {
@@ -258,10 +258,10 @@ pub(in crate::cockpit) fn CodeViewer(
                         },
                         _ => rsx! {},
                     }
-                    if let Some(r) = refs.clone() {
+                    if let Some(r) = refs {
                         {refs_panel(&r, on_ref_pick)}
                     }
-                    if let Some(p) = popover.clone() {
+                    if let Some(p) = popover {
                         {popover_card(&p, pinned, popover_line, on_hover, on_popover_hub, on_popover_goto)}
                     }
                 }
@@ -354,7 +354,7 @@ pub(in crate::cockpit) fn CodeViewer(
                         }
                     }
                 }
-                if let Some(text) = goto.clone() {
+                if let Some(text) = goto {
                     div { class: "cv-goto",
                         label { class: "rule-modal-label", "Go to line" }
                         input {
@@ -380,7 +380,7 @@ pub(in crate::cockpit) fn CodeViewer(
                                 }
                             },
                         }
-                        if let Some(err) = goto_error.clone() {
+                        if let Some(err) = goto_error {
                             span { class: "cv-goto-error", "{err}" }
                         }
                     }

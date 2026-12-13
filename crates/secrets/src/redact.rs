@@ -159,6 +159,7 @@ impl SecretMatch {
                 jwt_form(value, self.jwt_role.as_deref())
             }
             shape if self.twin == Some(Twin::PublishedExampleKey) => published_form(shape, value),
+            shape if shape.is_key_material() => crate::key_material::redacted_form(shape, value),
             shape => generic_form(shape, value),
         }
     }
@@ -217,4 +218,54 @@ pub fn redact_str_for_client(text: &str) -> Cow<'_, str> {
     } else {
         Cow::Owned(apply(text, &matches).text)
     }
+}
+
+/// Mask, in already redacted `text`, every 64-hex run a fragment could hold as a key
+/// ([`crate::key_material::fragment_hex_runs`]) and every run of twelve or more recovery phrase
+/// words ([`crate::key_material::fragment_phrase_runs`]).
+fn mask_fragment_hex(text: Cow<'_, str>) -> Cow<'_, str> {
+    let mut runs: Vec<(std::ops::Range<usize>, SecretShape)> =
+        crate::key_material::fragment_hex_runs(&text)
+            .into_iter()
+            .map(|r| (r, SecretShape::WalletPrivateKeyHex))
+            .collect();
+    runs.extend(
+        crate::key_material::fragment_phrase_runs(&text)
+            .into_iter()
+            .map(|r| (r, SecretShape::Bip39RecoveryPhrase)),
+    );
+    if runs.is_empty() {
+        return text;
+    }
+    runs.sort_by_key(|(r, _)| r.start);
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for (run, shape) in runs {
+        if run.start < cursor {
+            continue;
+        }
+        out.push_str(&text[cursor..run.start]);
+        out.push_str(&crate::key_material::redacted_form(
+            shape,
+            &text[run.clone()],
+        ));
+        cursor = run.end;
+    }
+    out.push_str(&text[cursor..]);
+    Cow::Owned(out)
+}
+
+/// [`redact_str`] for a FRAGMENT cut from a file whose whole text is not at hand: a grep hit, a
+/// diff hunk, a single token. A wallet key whose wallet word was on a line the fragment lost is
+/// not recognisable as one, so this also masks every 64-hex run that could be a key at all and
+/// whose own name does not say it is public (#856 story 3, review round 2). It masks
+/// some digests too: a reader loses a hash, never gains a key. Where the whole file is at hand,
+/// redact it whole and then cut instead.
+pub fn redact_fragment(text: &str) -> Cow<'_, str> {
+    mask_fragment_hex(redact_str(text))
+}
+
+/// [`redact_fragment`] for text a CLIENT receives ([`redact_str_for_client`] first).
+pub fn redact_fragment_for_client(text: &str) -> Cow<'_, str> {
+    mask_fragment_hex(redact_str_for_client(text))
 }

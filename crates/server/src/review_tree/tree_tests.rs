@@ -53,7 +53,7 @@ fn grouped(rows: Vec<Finding>) -> (Vec<Finding>, ReviewTree) {
         ..ReviewTree::default()
     };
     backfill_site_keys(&mut rows);
-    let tree = build_tree(&mut rows, &mut [], Some(prev), &tools, "run-1");
+    let tree = build_tree(&mut rows, &mut [], Some(&prev), &tools, "run-1");
     (rows, tree)
 }
 
@@ -179,7 +179,7 @@ fn pipe(input: Vec<Finding>) -> Piped {
         ..ReviewTree::default()
     };
     backfill_site_keys(&mut rows);
-    let tree = build_tree(&mut rows, &mut [], Some(prev), &tools, "run-1");
+    let tree = build_tree(&mut rows, &mut [], Some(&prev), &tools, "run-1");
     Piped {
         input_keys,
         carried_keys,
@@ -527,7 +527,7 @@ fn rebuilding_the_tree_from_the_same_rows_gives_the_same_tree() {
     let again = build_tree(
         &mut rows,
         &mut [],
-        Some(tree.clone()),
+        Some(&tree),
         &ToolMap::builtin(),
         "run-1",
     );
@@ -644,7 +644,7 @@ fn collapse_requires_same_family_same_file_and_same_place() {
 
     // The external tool that enforces the native rule IS the same family.
     let out = collapse(vec![
-        base.clone(),
+        base,
         tool_row(
             "camerata.security.sql-string-concat-python",
             "semgrep",

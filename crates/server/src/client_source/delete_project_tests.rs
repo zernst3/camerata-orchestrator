@@ -76,7 +76,7 @@ fn seed(
     let state = &fx.state;
     let roots = fx.roots();
     let cli = roots.cli_state_dir.clone().unwrap();
-    let claude = roots.claude_projects_dir.clone().unwrap();
+    let claude = roots.claude_projects_dir.unwrap();
     let mut files = Vec::new();
     let mut put = |p: PathBuf, body: String| {
         write(&p, &body);
@@ -131,6 +131,7 @@ fn seed(
         .record_site(
             pid,
             &NewDecisionReq {
+                replaces: None,
                 ruling_scope: None,
                 scope: Scope::Site,
                 key: format!("key-{tag}"),
@@ -252,6 +253,7 @@ fn seed(
             finder: String::new(),
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
+            finder_rule_index: false,
         },
         rules_fingerprint: String::new(),
         ai_scan_key: Default::default(),
@@ -264,6 +266,8 @@ fn seed(
         segments: Vec::new(),
         export_held: false,
         reopened_from: None,
+        raw_model_input: None,
+        inspection_started_at: None,
     };
     put(
         run_dir.join("run.json"),
@@ -1544,7 +1548,17 @@ async fn deleting_an_onboarding_only_project_removes_its_inspected_checkout_and_
     );
 }
 
-fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
+pub(super) fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
+    put_run_covering(fx, run_id, project_id, &fx.checkout)
+}
+
+/// A saved run that inspected the folder `dir`.
+pub(super) fn put_run_covering(
+    fx: &Fx,
+    run_id: &str,
+    project_id: Option<&str>,
+    dir: &std::path::Path,
+) -> PathBuf {
     let cli = fx.roots().cli_state_dir.unwrap();
     let run_dir = cli.join("runs").join(run_id);
     let record = RunRecord {
@@ -1564,7 +1578,7 @@ fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
         project_key: "k".to_string(),
         repos: vec![crate::run_store::RepoRecord {
             name: REPO.to_string(),
-            dir: fx.checkout.to_string_lossy().into_owned(),
+            dir: dir.to_string_lossy().into_owned(),
             commit: None,
             clean: true,
             tree_at_start: String::new(),
@@ -1581,6 +1595,7 @@ fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
             finder: String::new(),
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
+            finder_rule_index: false,
         },
         rules_fingerprint: String::new(),
         ai_scan_key: Default::default(),
@@ -1593,6 +1608,8 @@ fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
         segments: Vec::new(),
         export_held: false,
         reopened_from: None,
+        raw_model_input: None,
+        inspection_started_at: None,
     };
     let run_json = run_dir.join("run.json");
     write(&run_json, &serde_json::to_string(&record).unwrap());

@@ -16,8 +16,13 @@ pub const CAUSE_PROJECTED: &str = "the run was paused because its projected cost
 /// The file in the run folder that holds the latest checkpoint.
 pub const CHECKPOINT_FILE: &str = "cost_checkpoint.json";
 
+/// The file in the run folder that holds the plan the run's pre-flight priced, kept when the run
+/// starts so a resume can price the pieces it leaves (#576).
+pub const PREFLIGHT_PLAN_FILE: &str = "preflight_plan.json";
+
 /// The pre-flight figures the projection falls back on. All dollars.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CheckpointPlan {
     /// The pieces the whole run plans (every repository). The projection never counts fewer than
     /// this, so the repositories not begun yet are priced.
@@ -32,11 +37,63 @@ pub struct CheckpointPlan {
     /// The number of problems the estimate assumed, when it assumed one. The later stages are
     /// scaled by the problems found so far against it; without it they are not scaled.
     pub assumed_problems: Option<usize>,
+    /// What `later_stages_usd` adds up, stage by stage (#891): the group review for the whole run
+    /// and the fix stage of each repository, each with the model it was priced for. A stage whose
+    /// model has no list price is here with no figure, so a resume names it as not priced. Empty
+    /// in a plan kept before the later stages were priced: a resume then prices none of them.
+    pub later_stages: Vec<LaterStageFigure>,
+}
+
+/// One stage after the agent finder's pieces, as the pre-flight priced it (#891).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LaterStageFigure {
+    /// The run part the stage is: the group review or the fix stage.
+    pub kind: crate::run_store::PartKind,
+    /// The repository, for a stage that runs per repository (the fix stage); empty for the group
+    /// review, which reads the whole report once.
+    #[serde(default)]
+    pub repo: String,
+    /// The model the stage was priced for.
+    pub model: String,
+    /// The projected cost at API prices; `None` when the model has no list price.
+    pub usd: Option<f64>,
+}
+
+impl LaterStageFigure {
+    /// The stage in the words a resume names its parts with: "group review", "acme/api: fix text".
+    pub fn label(&self) -> String {
+        if self.repo.is_empty() {
+            self.kind.label().to_string()
+        } else {
+            format!("{}: {}", self.repo, self.kind.label())
+        }
+    }
 }
 
 type SinkFn = dyn Fn(&CostCheckpoint) + Send + Sync;
 
 impl CheckpointPlan {
+    /// Keep this plan in the run folder as the plan the run's pre-flight priced. Only the first
+    /// plan is kept: a resume, which starts from what the earlier attempt left, never replaces
+    /// it. Best effort, like the checkpoint itself: a plan that cannot be written leaves a resume
+    /// without it, and the resume then says the finder's pieces are not priced.
+    pub fn save_preflight(&self, folder: &std::path::Path) {
+        let path = folder.join(PREFLIGHT_PLAN_FILE);
+        if path.exists() {
+            return;
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(self) {
+            let _ = crate::run_store::write_atomic(&path, &bytes);
+        }
+    }
+
+    /// The plan the run in `folder` kept when its pre-flight priced it, if it kept one.
+    #[must_use]
+    pub fn preflight_of(folder: &std::path::Path) -> Option<Self> {
+        let bytes = std::fs::read(folder.join(PREFLIGHT_PLAN_FILE)).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
     /// The plan a resume starts from: the checkpoint the earlier attempt left in the run folder
     /// (pieces = done + left, per piece = spent / done). `None` when it holds nothing to go on.
     #[must_use]

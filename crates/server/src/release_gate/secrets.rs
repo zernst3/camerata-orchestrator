@@ -213,7 +213,7 @@ fn unparseable_json_problems(file: &str, text: &str) -> Vec<Problem> {
 
 /// `text` with its JSON string escapes decoded leniently: `\uXXXX` (a surrogate pair too),
 /// `\n`, `\t`, `\r`, `\b`, `\f`, `\"`, `\\` and `\/`. An escape that is not valid stays as written.
-fn decode_json_escapes(text: &str) -> String {
+pub(super) fn decode_json_escapes(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let hex4 = |at: usize| -> Option<u32> {
         let digits: String = chars.get(at..at + 4)?.iter().collect();

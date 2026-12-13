@@ -27,7 +27,7 @@ use crate::xlsx_export::vocabulary as v;
 const INSPECTION: &str = camerata_api_types::package_paths::INSPECTION_JSON;
 const TICKETS: &str = camerata_api_types::package_paths::TICKETS_CSV;
 
-fn row(repo: &str, rule: &str, path: &str, line: usize, severity: &str) -> Finding {
+pub(super) fn row(repo: &str, rule: &str, path: &str, line: usize, severity: &str) -> Finding {
     Finding {
         repo: repo.to_string(),
         path: path.to_string(),
@@ -71,7 +71,7 @@ fn advisory(repo: &str, lockfile: &str, package: &str, severity: &str) -> Findin
 /// * rule 2: three eslint rules its auto-fix rewrites in acme/web, and one ruff rule in acme/api;
 /// * rule 3: SYN-A-1 in both repositories (one Fix for each, #612);
 /// * rule 4: SYN-Z-1 in acme/api alone, and an eslint rule its auto-fix does not rewrite.
-fn every_rule_report() -> crate::onboard::ScanReport {
+pub(super) fn every_rule_report() -> crate::onboard::ScanReport {
     let mut report = scan_report();
     report.repos = vec!["acme/web".to_string(), "acme/api".to_string()];
     report.findings = vec![
@@ -96,12 +96,12 @@ fn released() -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
     entries_of(package_for(every_rule_report()))
 }
 
-fn inspection(entries: &BTreeMap<String, Vec<u8>>) -> Value {
+pub(super) fn inspection(entries: &BTreeMap<String, Vec<u8>>) -> Value {
     serde_json::from_slice(&entries[INSPECTION]).unwrap()
 }
 
 /// The tasks list of the inspection file, by kind.
-fn tasks_by_kind(entries: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<Value>> {
+pub(super) fn tasks_by_kind(entries: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<Value>> {
     let mut out: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for t in inspection(entries)["tasks"].as_array().unwrap() {
         out.entry(t["kind"].as_str().unwrap().to_string())
@@ -111,7 +111,7 @@ fn tasks_by_kind(entries: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<Va
     out
 }
 
-fn fix_ids(task: &Value) -> Vec<String> {
+pub(super) fn fix_ids(task: &Value) -> Vec<String> {
     task["fix_ids"]
         .as_array()
         .unwrap()
@@ -120,7 +120,7 @@ fn fix_ids(task: &Value) -> Vec<String> {
         .collect()
 }
 
-fn tickets(entries: &BTreeMap<String, Vec<u8>>) -> Vec<BTreeMap<String, String>> {
+pub(super) fn tickets(entries: &BTreeMap<String, Vec<u8>>) -> Vec<BTreeMap<String, String>> {
     let mut reader = csv::Reader::from_reader(entries[TICKETS].as_slice());
     let headers = reader.headers().unwrap().clone();
     reader
@@ -136,7 +136,7 @@ fn tickets(entries: &BTreeMap<String, Vec<u8>>) -> Vec<BTreeMap<String, String>>
         .collect()
 }
 
-fn column(grid: &[Vec<String>], header: &str) -> Vec<String> {
+pub(super) fn column(grid: &[Vec<String>], header: &str) -> Vec<String> {
     let at = grid[0]
         .iter()
         .position(|h| h == header)
@@ -147,7 +147,7 @@ fn column(grid: &[Vec<String>], header: &str) -> Vec<String> {
         .collect()
 }
 
-fn sheet(entries: &BTreeMap<String, Vec<u8>>, name: &str) -> Vec<Vec<String>> {
+pub(super) fn sheet(entries: &BTreeMap<String, Vec<u8>>, name: &str) -> Vec<Vec<String>> {
     super::archive::xlsx_sheet_grid(&entries[&xlsx_name()], name).unwrap()
 }
 
@@ -542,13 +542,8 @@ fn the_tickets_are_one_for_each_task_and_list_the_fix_ids() {
     let tasks = inspection(&entries)["tasks"].as_array().unwrap().clone();
     for (ticket, task) in tickets.iter().zip(&tasks) {
         assert_eq!(ticket[v::H_TASK_ID], task["id"].as_str().unwrap());
-        // A Task of one Fix is that Fix's own ticket, titled with its rule and its name.
-        let title = task["title"].as_str().unwrap();
-        if task["kind"] == "one_fix" {
-            assert!(ticket["Title"].ends_with(title), "{}", ticket["Title"]);
-        } else {
-            assert_eq!(ticket["Title"], title);
-        }
+        // Every Task, a Task of one Fix included, is titled as its ticket is (#1024).
+        assert_eq!(ticket["Title"], task["title"].as_str().unwrap());
         assert_eq!(
             ticket[v::H_FIX_IDS]
                 .lines()
@@ -647,7 +642,7 @@ fn the_counts_check_balances_and_covers_the_tasks() {
 }
 
 /// The tickets file with one cell of one row changed.
-fn edit_ticket(
+pub(super) fn edit_ticket(
     entries: &mut BTreeMap<String, Vec<u8>>,
     pick: impl Fn(&csv::StringRecord, &csv::StringRecord) -> bool,
     header: &str,
@@ -843,9 +838,11 @@ fn the_gate_refuses_a_pdf_roll_up_that_drops_a_task() {
 /// The entries of a package whose rows wait for a decision. The release gate refuses an unsure row
 /// nobody has decided, so these packages are zipped without it: the checks under test are the
 /// counts check's.
-fn ungated_entries_of(package: ProductPackage) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
+pub(super) fn ungated_entries_of(
+    package: &ProductPackage,
+) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
     let report = package.report_json.clone();
-    let bytes = super::zip_package(&package, b"%PDF-1.7 stand-in for the gate tests").unwrap();
+    let bytes = super::zip_package(package, b"%PDF-1.7 stand-in for the gate tests").unwrap();
     (read_zip_entries(&bytes).unwrap(), report)
 }
 
@@ -907,7 +904,7 @@ fn a_task_holding_a_fix_that_needs_a_decision_says_so_and_is_never_first() {
     let mut held = row("acme/api", "SYN-A-1", "src/q.rs", 9, "low");
     held.needs_review = true;
     report.findings = vec![row("acme/web", "SYN-A-1", "src/a.rs", 5, "high"), held];
-    let (entries, report) = ungated_entries_of(package_for(report));
+    let (entries, report) = ungated_entries_of(&package_for(report));
     assert_eq!(
         report.counts.tasks.total, 1,
         "anti-vacuity: one Task of two Fixes"
@@ -986,7 +983,7 @@ fn a_multi_fix_ticket_keeps_the_lead_line_and_the_reason_of_each_fix_that_needs_
     let mut held = row("acme/api", "SYN-A-1", "src/q.rs", 9, "low");
     held.needs_review = true;
     report.findings = vec![row("acme/web", "SYN-A-1", "src/a.rs", 5, "high"), held];
-    let (entries, _) = ungated_entries_of(package_for(report));
+    let (entries, _) = ungated_entries_of(&package_for(report));
     let description = tickets(&entries)[0]["Description"].clone();
     let lead = description.split("\n\n").next().unwrap();
     assert!(

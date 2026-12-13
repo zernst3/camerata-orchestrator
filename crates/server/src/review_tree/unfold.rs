@@ -58,6 +58,7 @@ pub fn sibling_row(
 }
 
 /// The place a copied row takes.
+#[derive(Clone, Copy)]
 struct Place<'a> {
     repo: &'a str,
     path: &'a str,

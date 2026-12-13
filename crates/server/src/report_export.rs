@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::{Finding, ScanReport};
+use crate::release_gate::ReleaseAssembly;
 
 // ── Client-supplied inputs ──────────────────────────────────────────────────────
 
@@ -1389,33 +1390,42 @@ pub fn build_report_json_with_counts(
         String,
         std::collections::HashSet<String>,
     > = std::collections::BTreeMap::new();
+    // A made-up id merged into another row counts under the library rule it was fitted to
+    // (#742), as its own rows do.
+    let fits = crate::rule_fit::fits_of(report.ledger.rule_fit());
+    let counted = |id: &str| -> String { fits.get(id).map_or(id, |lib| *lib).to_string() };
     for (f, _, _, _) in &code_findings {
+        let rule = crate::rule_fit::grouping_rule_id(f);
         matched_rule_ids_by_category
             .entry(category_for_finding(f, corpus))
             .or_default()
-            .insert(crate::rule_fit::grouping_rule_id(f).to_string());
-        // A row fitted to a library rule counts that rule in the rule's OWN area too, which is
-        // not the area of the finder's made-up name: the rule's clean count reads that area.
-        if let Some(lib) = crate::rule_fit::fitted_rule(f) {
+            .insert(rule.to_string());
+        // A library rule with a finding is counted in the rule's OWN area too, so its clean count
+        // there never says clean while Rules checked says it found a place. A fitted row already
+        // lives in that area (#742); a row whose category a reviewer edited lives in the edited
+        // area, and its rule is still found in its own (#742).
+        if corpus.is_some_and(|c| c.get_by_id(rule).is_some()) {
             matched_rule_ids_by_category
-                .entry(category_for(lib, corpus))
+                .entry(category_for(rule, corpus))
                 .or_default()
-                .insert(lib.to_string());
+                .insert(rule.to_string());
         }
         for also_id in &f.also_matches {
+            let also_id = counted(also_id);
             matched_rule_ids_by_category
-                .entry(category_for(also_id, corpus))
+                .entry(category_for(&also_id, corpus))
                 .or_default()
-                .insert(also_id.clone());
+                .insert(also_id);
         }
         // H6: a rule that survived only as an absorbed site (`also_locations`) fired just as
         // genuinely as one demoted into `also_matches`; counting it clean in its own category
         // was the same false statement one channel over.
         for site in &f.also_locations {
+            let site_rule = counted(&site.rule_id);
             matched_rule_ids_by_category
-                .entry(category_for(&site.rule_id, corpus))
+                .entry(category_for(&site_rule, corpus))
                 .or_default()
-                .insert(site.rule_id.clone());
+                .insert(site_rule);
         }
     }
     // The Fixes, the escalated places, the conventions and the problems by area of the reviewed
@@ -1552,14 +1562,15 @@ pub fn build_report_json_with_counts(
     let rule_ids_with_any_finding: std::collections::HashSet<String> = code_findings
         .iter()
         .flat_map(|(f, _, _, _)| {
+            // A made-up id merged into the row counts under the rule it was fitted to (#742).
             std::iter::once(crate::rule_fit::grouping_rule_id(f).to_string())
-                .chain(f.also_matches.iter().cloned())
-                .chain(f.also_locations.iter().map(|l| l.rule_id.clone()))
+                .chain(f.also_matches.iter().map(|id| counted(id)))
+                .chain(f.also_locations.iter().map(|l| counted(&l.rule_id)))
                 // A source collapsed into the row fired under its own rule at this place, and a
                 // row the review tree files under a rule's node is a problem in that rule's
                 // family (a tool's row the mapping assigns to the native rule): neither rule
                 // is clean.
-                .chain(f.flagged_by.iter().map(|b| b.rule_id.clone()))
+                .chain(f.flagged_by.iter().map(|b| counted(&b.rule_id)))
                 .chain(
                     f.group_path
                         .get(1)
@@ -1657,7 +1668,7 @@ pub fn build_report_json_with_counts(
         .coverage_notes
         .iter()
         .filter(|n| n.tool == "osv-scanner")
-        .map(|n| crate::dep_audit::client_note_message(&n.message))
+        .map(|n| crate::dep_audit::client_note_text(n, report.repos.len()))
         .collect();
     // M11: "clean" means checked and nothing found. A dependency audit that did not run (no
     // network, a timeout, an unreadable result) or that left manifests unaudited used to leave
@@ -1710,19 +1721,15 @@ pub fn build_report_json_with_counts(
     // toward "held for review" or the total silently undercounts every needs-review row above
     // medium severity.
     // The row tallies of the legacy summary fields (`curated_total`, `held_for_review`, `do_now`,
-    // `do_next`, `plan`, `accepted`, `open`): ROWS of every kind, kept for machine readers for one
-    // release. No client sentence prints them; every sentence reads the counts object.
+    // `do_next`, `plan`, `accepted`): ROWS of every kind, kept for machine readers for one
+    // release. No client sentence prints them; every sentence reads the counts object. The legacy
+    // `open` tally had no reader at all and is gone (#850).
     let held_for_review_total = matrix.informational.len() + matrix.held.len();
     let curated_total = code_findings.len() - held_for_review_total;
     let do_now = matrix.do_now.len();
     let do_next = matrix.do_next.len();
     let plan = matrix.plan.len();
     let accepted = matrix.accepted.len();
-    let open = code_findings
-        .iter()
-        .filter(|(_, d, _, _)| matches!(d, Disposition::Unresolved | Disposition::Confirmed))
-        .count()
-        - held_for_review_total;
     // Calibration-review fix: rank by (severity desc, precondition_count asc, confidence) —
     // an unconditional critical must always outrank a critical whose own justification
     // records an exploit precondition (see `FindingRefJson::precondition_count`'s doc
@@ -1774,32 +1781,38 @@ pub fn build_report_json_with_counts(
     // The box lists only places that are First by the one place rule: a do-now row at a place
     // another row holds for a decision is not First, so the box is empty exactly when no problem
     // is First.
-    let mut buckets_at: std::collections::HashMap<_, Vec<&str>> = std::collections::HashMap::new();
-    for f in matrix
-        .do_now
-        .iter()
-        .chain(&matrix.do_next)
-        .chain(&matrix.plan)
-        .chain(&matrix.accepted)
-        .chain(&matrix.informational)
-        .chain(&matrix.held)
-    {
-        buckets_at
-            .entry(crate::review_tree::place_key(
-                &f.repo,
-                &f.path,
-                f.line,
-                &f.rule_id,
-                &f.place_subject,
-            ))
-            .or_default()
-            .push(f.bucket.as_str());
-    }
+    // The places of every row of the matrix, by THE place rule (the box's own map of buckets
+    // by place is gone, #285): the class of each, by its key.
+    let class_at: std::collections::HashMap<_, crate::review_tree::FixClass> =
+        crate::review_tree::places_of(
+            matrix
+                .do_now
+                .iter()
+                .chain(&matrix.do_next)
+                .chain(&matrix.plan)
+                .chain(&matrix.accepted)
+                .chain(&matrix.informational)
+                .chain(&matrix.held),
+        )
+        .into_iter()
+        .map(|p| {
+            (
+                crate::review_tree::place_key(
+                    &p.head.repo,
+                    &p.head.path,
+                    p.head.line,
+                    &p.head.rule_id,
+                    &p.head.place_subject,
+                ),
+                p.class,
+            )
+        })
+        .collect();
     for f in &do_now_sorted {
         if top3_do_now.len() >= 3 {
             break;
         }
-        let first_place = buckets_at
+        let first_place = class_at
             .get(&crate::review_tree::place_key(
                 &f.repo,
                 &f.path,
@@ -1807,11 +1820,8 @@ pub fn build_report_json_with_counts(
                 &f.rule_id,
                 &f.place_subject,
             ))
-            .is_some_and(|b| {
-                crate::review_tree::class_of_place(b.iter().copied())
-                    == crate::review_tree::PlaceClass::ForAction(
-                        crate::review_tree::FixOrder::First,
-                    )
+            .is_some_and(|c| {
+                *c == crate::review_tree::FixClass::Order(crate::review_tree::FixOrder::First)
             });
         if !first_place {
             continue;
@@ -1920,6 +1930,7 @@ pub fn build_report_json_with_counts(
     failed_pass_notes.extend(tool_coverage_disclosures_for(
         &report.coverage_notes,
         &report_ledger,
+        report.repos.len(),
     ));
     let (narrative, is_override) = match &opts.executive_summary_override {
         Some(text) if !text.trim().is_empty() => (text.clone(), true),
@@ -1946,7 +1957,6 @@ pub fn build_report_json_with_counts(
         do_next,
         plan,
         accepted,
-        open,
         failed_passes: failed_pass_notes.clone(),
         failed_passes_more_line: failed_passes_more_line.clone(),
     };
@@ -2008,8 +2018,9 @@ pub fn build_report_json_with_counts(
         .iter()
         .filter(|p| {
             p.is_dependency
-                && p.open_sites > 0
-                && p.sequence == crate::xlsx_export::vocabulary::FIX_ORDER_FIRST
+                && p.to_do_places > 0
+                && p.fix_order
+                    == crate::review_tree::FixClass::Order(crate::review_tree::FixOrder::First)
         })
         .count();
     let total_hours_label =
@@ -2785,11 +2796,16 @@ pub fn render_data_json(json: &AuditReportJson) -> anyhow::Result<String> {
 const UNREAD_BY_THE_TEMPLATE: [&str; 3] =
     ["matrix", "curated_findings", "held_for_review_findings"];
 
-/// [`compile_pdf_from_data`] over a structured report. For tests and diagnostics: production
-/// exports go through `release_gate::build_product_package`, which keeps the `data.json` bytes
-/// so the release gate can inspect them (a source-grep test pins that).
+/// [`compile_pdf_from_data`] over a structured report, with no release gate. For tests only: it
+/// exists in this crate's unit tests and in builds with the `test-support` feature (the crate's
+/// integration tests and the command line's tests), never in a production build, so production
+/// code cannot call it (#281). Production exports go through `release_gate::build_product_package`,
+/// which keeps the `data.json` bytes so the release gate can inspect them. Because CI builds with
+/// `--all-targets`, where `test-support` is on, a source scan
+/// (`the_ungated_compile_is_not_called_by_production_code_outside_report_export`) backs this up.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn compile_pdf(json: &AuditReportJson) -> anyhow::Result<Vec<u8>> {
-    compile_pdf_from_data(&render_data_json(json)?).await
+    crate::release_gate::compile_without_the_gate(&render_data_json(json)?).await
 }
 
 // Test-only seam: a test that needs a different `typst` (a recording fake) scopes it onto ITS
@@ -2882,8 +2898,16 @@ enum FontSources {
 /// with `SOURCE_DATE_EPOCH` pinned to the report's own
 /// generation time (see [`creation_epoch`]). The template reads `data.json` via Typst's own
 /// `json()` builtin — no `--input` plumbing needed.
-pub async fn compile_pdf_from_data(data_json: &str) -> anyhow::Result<Vec<u8>> {
-    let (pdf, warnings) = run_typst(data_json, FontSources::BundledFirst).await?;
+///
+/// Only the release module can call this: it asks for a [`ReleaseAssembly`], which nothing
+/// outside `release_gate` can build (#281), and so does every function below it that runs Typst
+/// ([`run_typst`], [`run_typst_within`]), so a submodule of this module cannot compile around it
+/// either. A unit test builds the proof with `ReleaseAssembly::for_tests`.
+pub(crate) async fn compile_pdf_from_data(
+    release: &ReleaseAssembly,
+    data_json: &str,
+) -> anyhow::Result<Vec<u8>> {
+    let (pdf, warnings) = run_typst(release, data_json, FontSources::BundledFirst).await?;
     if !warnings.trim().is_empty() {
         tracing::warn!(%warnings, "typst reported warnings while compiling the report");
     }
@@ -2948,15 +2972,22 @@ fn typst_timeout_message(sites: usize, allowed: Duration) -> String {
 }
 
 /// The compile itself: the PDF bytes and Typst's stderr (its warnings, on success). Given the
-/// time [`typst_timeout`] allows for a report of this size.
-async fn run_typst(data_json: &str, fonts: FontSources) -> anyhow::Result<(Vec<u8>, String)> {
+/// time [`typst_timeout`] allows for a report of this size. Asks for the release proof, like
+/// [`compile_pdf_from_data`] (#281).
+async fn run_typst(
+    release: &ReleaseAssembly,
+    data_json: &str,
+    fonts: FontSources,
+) -> anyhow::Result<(Vec<u8>, String)> {
     let allowed = typst_timeout(pdf_site_count(data_json));
-    run_typst_within(data_json, fonts, allowed).await
+    run_typst_within(release, data_json, fonts, allowed).await
 }
 
 /// [`run_typst`] with an explicit time budget. A compile that exceeds it is killed and fails the
-/// export: whatever Typst had written is never read, so a partial PDF cannot ship.
+/// export: whatever Typst had written is never read, so a partial PDF cannot ship. The one place
+/// Typst is started, so it asks for the release proof too (#281).
 async fn run_typst_within(
+    _release: &ReleaseAssembly,
     data_json: &str,
     fonts: FontSources,
     allowed: Duration,
@@ -3071,7 +3102,11 @@ pub use row_facts::{internal_triage, site_id, InternalTriage, RowFacts, RowFacts
 #[cfg(test)]
 mod addition_tests;
 #[cfg(test)]
+mod count_surfaces_drift_tests;
+#[cfg(test)]
 mod counts_surfaces_tests;
+#[cfg(test)]
+mod framework_citation_golden_tests;
 #[cfg(test)]
 mod order_rule_tests;
 #[cfg(test)]

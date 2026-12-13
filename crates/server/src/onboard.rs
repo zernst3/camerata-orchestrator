@@ -26,6 +26,7 @@ pub mod files;
 pub mod finding_context;
 pub mod finding_context_batch;
 pub mod greenfield;
+mod not_reviewed_rows;
 pub mod patterns_matrix;
 pub mod placeholder_paths;
 pub mod propose;
@@ -37,9 +38,16 @@ pub mod selection;
 pub mod self_ref;
 pub mod source_file;
 pub mod symbol_refs;
+mod symbol_search;
 
 #[cfg(test)]
+mod binary_types_tests;
+#[cfg(test)]
+mod compiled_types_tests;
+#[cfg(test)]
 mod git_reads_tests;
+#[cfg(test)]
+mod well_known_docs_tests;
 
 // ── Re-exports (keep crate::onboard::X paths stable) ────────────────────────────
 pub use architectural::{arch_violation_to_finding, audit_architectural, ARCH_PREVIEW_TOOL};
@@ -230,7 +238,7 @@ impl BookkeepingCaptures {
                     }
                     *slot = lines.join("\n");
                 } else if slot.is_empty() {
-                    *slot = value.clone();
+                    slot.clone_from(value);
                 }
             }
         }
@@ -1040,6 +1048,14 @@ pub struct ScanProvenance {
     /// recorded; the package then says "Scanned with: not recorded".
     #[serde(default)]
     pub scanned_with: Option<ScanBuild>,
+    /// When the inspection started, RFC 3339 in UTC (#780): the one instant every surface of the
+    /// package dates the inspection by ([`crate::report_export::scan_instant`]). Filled by the
+    /// caller from the saved run ([`crate::run_store::stamp_inspection_date`]), so a resume on a
+    /// later day states the day the run started, not the day it finished. `None` for a report
+    /// saved before it was recorded, which keeps the date it always stated (its finish time, else
+    /// its start time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_started_at: Option<String>,
 }
 
 pub use crate::run_store::engine_pin::ScanBuild;
@@ -1267,12 +1283,28 @@ impl ScanReport {
     /// under it may belong to a library rule, and nothing ships to a client until a recheck has
     /// had them judged ([`crate::rule_fit::hold_reason_for`] names the way: the app's resume for an
     /// app run, the command line's recheck otherwise).
+    ///
+    /// An id with no decision at all is counted only when nothing else holds the run (#742 round
+    /// 1): a run stopped before rule fit (spend limit, outage, a repository not inspected) is
+    /// already held, and its resume runs rule fit before this hold could be the last reason, so a
+    /// recheck is never named as the way on for it. An id recorded not judged is always counted.
     pub fn incomplete_reasons(&self) -> Vec<String> {
+        use crate::rule_fit::HoldWay;
         let mut out = self.incomplete_reasons_besides_rule_fit();
-        out.extend(crate::rule_fit::hold_reason_for(
-            crate::rule_fit::not_judged_ids(self).len(),
-            self.ledger.rule_fit().app_run,
-        ));
+        let block = self.ledger.rule_fit();
+        let held_already = !out.is_empty();
+        let ids: Vec<String> = crate::rule_fit::not_judged_ids(self)
+            .into_iter()
+            .filter(|id| block.of(id).is_some() || !held_already)
+            .collect();
+        let way = if block.app_run {
+            HoldWay::App
+        } else if ids.iter().all(|id| block.of(id).is_none()) {
+            HoldWay::Either
+        } else {
+            HoldWay::CommandLine
+        };
+        out.extend(crate::rule_fit::hold_reason_by(ids.len(), way));
         out
     }
 
@@ -1377,7 +1409,7 @@ impl ScanReport {
     /// may. After an outage stop nothing later runs (#582 lists "the merges"): a merge would add
     /// rows to an inspection that is exported to nobody, and the dependency audit and the runtime
     /// pass reach out to the network. A resume runs them over the whole inspection. Every caller
-    /// (the command line, the app's job, the synchronous endpoint) asks this one function.
+    /// (the command line and the app's job) asks this one function.
     pub fn scan_merges_refusal(&self, what: &str) -> Option<String> {
         let outage = self.ledger.outage()?;
         Some(format!(
@@ -1699,7 +1731,7 @@ impl ScanReport {
         self.tree = Some(crate::review_tree::build_tree(
             &mut self.findings,
             &mut self.discarded,
-            prev,
+            prev.as_ref(),
             &crate::review_tree::ToolMap::builtin(),
             &run_id,
         ));
@@ -1731,7 +1763,7 @@ impl ScanReport {
     /// merges (all inside [`audit_repos`]), the scan-time external-tool preview pass
     /// (`crate::merge_scan_preview`), the dependency audit, and the evidence-of-violation gate
     /// (`crate::report_export::apply_evidence_gate`) — see each of those call sites in
-    /// `lib.rs`'s `onboard_audit`/`onboard_audit_start` and `camerata-cli`'s
+    /// `lib.rs`'s `start_audit_job` and `camerata-cli`'s
     /// `run_inspect_with_key_presence` for the exact order.
     ///
     /// This is a type-level guarantee, not a convention: [`crate::report_export::
@@ -1783,6 +1815,9 @@ impl ScanReport {
         // that ship. A mark is recomputed here, so a carried row never keeps a stale one.
         let content = crate::junk_finding::mark_rows(&mut self.findings);
         self.ledger.record_content_check(content);
+        // #937: the Not reviewed rows about findings from another check are written again from
+        // the rows that ship, after every engine stage that adds, merges or fits a row.
+        self.restate_not_reviewed_rows(&|_| true);
         SealedReport(self)
     }
 }
@@ -2226,6 +2261,9 @@ pub async fn audit_repos_controlled(
     // Every `claude -p` this run spawns persists its prompt (client source) in a Claude Code
     // session file; the sink remembers each session id so source deletion can remove exactly
     // those files. The Api backend never spawns `claude`, so it records nothing.
+    // This entry point has no run folder and no project, so its sessions have no list on disk to
+    // keep (#889): a caller that can reach the Claude Code backend through it must keep its own
+    // list instead (`camerata repeatability` builds its model with a saved run's list, #907).
     let sessions = crate::llm::SessionSink::new();
     let llm = build_llm(creds, llm_backend, ledger).with_session_sink(sessions.clone());
     let (mut report, manifest) = audit_repos_with_llm_controlled(
@@ -2484,7 +2522,8 @@ pub async fn audit_repos_with_llm_controlled(
     }
     // Provenance (P1): stamp the start time now, before any I/O, so `finished_at -
     // started_at` reflects the whole run including the git-ref capture below.
-    let started_at = chrono::Utc::now().to_rfc3339();
+    // Read through the run clock (#780), so a test can fix it.
+    let started_at = crate::run_clock::now().to_rfc3339();
     // Fingerprint the rule selection so a change to it invalidates the incremental cache
     // (carried findings must always reflect the CURRENT rules). A prior manifest is only usable
     // if its rule fingerprint matches. Also stamped onto the report's provenance below (P1) so
@@ -2594,6 +2633,12 @@ pub async fn audit_repos_with_llm_controlled(
     // `ledger: Option<Arc<UsageLedger>>` parameter above, which is a completely different
     // thing (cumulative token-usage accounting, not pipeline row/rule integrity).
     let mut pipeline_ledger = crate::scan_ledger::ScanLedger::new();
+    // #924: the keyed digests of every key value the secret search finds, from every file this
+    // run reads or searches, in every mode; every export is checked against them.
+    let mut key_values = crate::key_values::RunKeyValues::start();
+    // What the AI-only value search has opened, by its two byte budgets ([`key_values::
+    // record_unread_files`]).
+    let mut key_values_unread_used = (0u64, 0u64);
     // Which repos each selected rule is bound to, so the patterns matrix can tell a rule that is
     // not bound to a repo (not applicable there) from one that should have run and did not.
     for rule in selected {
@@ -2634,11 +2679,11 @@ pub async fn audit_repos_with_llm_controlled(
     ));
     let meter = std::sync::Arc::new(crate::ai_audit::UsageMeter::with_controls(controls.clone()));
     // The cost checkpoint reaches the job state the UI polls.
+    // Every call the meter records also counts as activity on the job, so the stall warning
+    // reads the run's real progress, the agent finder's included (#195), and the calls that skip
+    // the shared model client reach the app's usage meter (#197).
     if let Some((jobs, id)) = job {
-        let (jobs, id) = (jobs.clone(), id.to_string());
-        meter.set_job_sink(crate::cost_checkpoint::CheckpointSink::new(move |cp| {
-            jobs.set_cost_checkpoint(&id, cp.clone());
-        }));
+        meter.follow_job(jobs, id);
     }
     // Wave C: the clone-candidate judge's verdict cache. Seeded from the prior manifest even when
     // that manifest is not usable as an AI baseline (verdicts are keyed by the content of the
@@ -2766,6 +2811,9 @@ pub async fn audit_repos_with_llm_controlled(
                     skipped_unreadable,
                     skipped_long_line,
                     long_line_contents,
+                    skipped_too_deep,
+                    too_deep_contents,
+                    too_deep_on_disk,
                     skipped_sizes,
                     matched_patterns,
                     file_cap,
@@ -2787,6 +2835,12 @@ pub async fn audit_repos_with_llm_controlled(
                 noise_lines,
                 ai_manifests,
             )) => {
+                // #924: every file read for the inspection, the reference files and the long-line
+                // files: what a model can be shown.
+                key_values.record_files(spec, &files);
+                key_values.record_files(spec, &reference_files);
+                key_values.record_files(spec, &long_line_contents);
+                key_values.record_files(spec, &too_deep_contents);
                 if let Some(why) = git_read_failure {
                     git_read_notes.push((
                         spec.to_string(),
@@ -2799,7 +2853,8 @@ pub async fn audit_repos_with_llm_controlled(
                 }
                 // H9: the path-only floor rules still run over every file the walk named but
                 // could not read: a 2 MB `.pem` or a binary `.p12` is a secret file by its name.
-                // A long-line file is not here: `long_line_contents` carries its text, and the
+                // A long-line file is not here: `long_line_contents` carries its text (and
+                // `too_deep_contents` a TOML file nested too deep to parse, #990), and the
                 // secret-shaped rules (path included) run over it below, so it is scanned once.
                 //
                 // A file over the file size limit and not over the secret search ceiling is
@@ -2837,17 +2892,39 @@ pub async fn audit_repos_with_llm_controlled(
                     for rel in &to_search {
                         let (root, path) = (repo_root_for_history.clone(), rel.clone());
                         let repo_name = spec.to_string();
+                        let mut part = key_values.part();
                         let read =
                             tokio::task::spawn_blocking(
                                 move || match files::read_for_secret_search(&root, &path) {
                                     files::SecretRead::Text(text) => {
-                                        Ok(audit::secret_findings_in(&repo_name, &path, &text))
+                                        if let Some(part) = part.as_mut() {
+                                            part.record_file(
+                                                &path,
+                                                &text,
+                                                &format!("{repo_name}: {path}"),
+                                            );
+                                        }
+                                        Ok((
+                                            audit::secret_findings_in(&repo_name, &path, &text),
+                                            part,
+                                        ))
                                     }
                                     other => Err(other),
                                 },
                             )
                             .await
-                            .unwrap_or(Err(files::SecretRead::NotText));
+                            .unwrap_or_else(|_| {
+                                // #924: the file's values are unknown, so no export may pass.
+                                key_values.fail(format!(
+                                    "the secret search of an over-limit file in {spec} stopped \
+                                     before it finished"
+                                ));
+                                Err(files::SecretRead::NotText)
+                            });
+                        let read = read.map(|(found, part)| {
+                            key_values.merge(part);
+                            found
+                        });
                         match read {
                             Ok(mut found) => {
                                 audit::enrich_secret_context(&mut found, &files);
@@ -2860,7 +2937,9 @@ pub async fn audit_repos_with_llm_controlled(
                         }
                     }
                     secret_search_totals.push((
-                        secret_searched_oversize.len() + skipped_long_line.len(),
+                        secret_searched_oversize.len()
+                            + skipped_long_line.len()
+                            + skipped_too_deep.len(),
                         skipped_oversize.len() - secret_searchable.len() + oversize_grown,
                         oversize_not_text,
                         oversize_over_budget,
@@ -2871,18 +2950,36 @@ pub async fn audit_repos_with_llm_controlled(
                     let (root, repo_name) = (repo_root_for_history.clone(), spec.to_string());
                     let spent_before = secret_only_bytes_used;
                     let mut used = spent_before;
+                    let part = key_values.part();
                     let joined = tokio::task::spawn_blocking(move || {
-                        let r = secret_only::search(
+                        let mut part = part;
+                        let r = secret_only::search_recording(
                             &root,
                             &repo_name,
                             &secret_only,
                             &secret_only_unnamed,
                             &mut used,
                             secret_only::MAX_SECRET_ONLY_TOTAL_BYTES,
+                            part.as_mut(),
                         );
-                        (r, used)
+                        ((r, part), used)
                     })
                     .await;
+                    // #924: a search that stopped before it finished left values unknown; the
+                    // record is then unreadable, so every export refuses.
+                    let joined = match joined {
+                        Ok(((r, part), used)) => {
+                            key_values.merge(part);
+                            Ok((r, used))
+                        }
+                        Err(e) => {
+                            key_values.fail(format!(
+                                "the secret search over build output, vendored code and \
+                                 lockfiles in {spec} stopped before it finished"
+                            ));
+                            Err(e)
+                        }
+                    };
                     let (mut result, used, failure) =
                         secret_only::settle_join(joined, spent_before);
                     secret_only_bytes_used = used;
@@ -2892,6 +2989,45 @@ pub async fn audit_repos_with_llm_controlled(
                         audit::enrich_secret_context(&mut result.findings, &files);
                         oversize_secret_findings.extend(result.findings);
                         secret_only_totals.push(result.totals);
+                    }
+                } else {
+                    // #924: an AI-only run makes no secret rows, but a model's file tools can open
+                    // the files the inspection does not read, so their key values are recorded
+                    // by the same reader, ceilings and budgets, and nothing else is.
+                    let candidates: Vec<String> = secret_searchable
+                        .iter()
+                        .chain(&generated)
+                        .cloned()
+                        .collect();
+                    let (root, repo_name) = (repo_root_for_history.clone(), spec.to_string());
+                    let sizes = skipped_sizes.clone();
+                    let mut used = key_values_unread_used;
+                    let part = key_values.part();
+                    match tokio::task::spawn_blocking(move || {
+                        let mut part = part;
+                        if let Some(p) = part.as_mut() {
+                            crate::key_values::record_unread_files(
+                                p,
+                                &root,
+                                &repo_name,
+                                &candidates,
+                                &sizes,
+                                &secret_only,
+                                &mut used,
+                            );
+                        }
+                        (part, used)
+                    })
+                    .await
+                    {
+                        Ok((part, used)) => {
+                            key_values.merge(part);
+                            key_values_unread_used = used;
+                        }
+                        Err(_) => key_values.fail(format!(
+                            "the key value search of the files {spec} does not read stopped \
+                             before it finished"
+                        )),
                     }
                 }
                 let unread_paths: Vec<String> = skipped_oversize
@@ -2944,6 +3080,10 @@ pub async fn audit_repos_with_llm_controlled(
                         not_text: skipped_unreadable,
                         excluded_by_agreement,
                         long_line: skipped_long_line,
+                        too_deeply_nested: skipped_too_deep
+                            .into_iter()
+                            .chain(too_deep_on_disk)
+                            .collect(),
                         generated,
                         symlink: symlinks,
                         name_not_text: names_not_text,
@@ -3062,6 +3202,12 @@ pub async fn audit_repos_with_llm_controlled(
                     floor.extend(audit::audit_long_line_secrets(
                         spec,
                         &long_line_contents,
+                        &files,
+                    ));
+                    // The same pattern checks (no parser) over a TOML file too deep to parse.
+                    floor.extend(audit::audit_long_line_secrets(
+                        spec,
+                        &too_deep_contents,
                         &files,
                     ));
                     floor.extend(oversize_secret_findings);
@@ -3311,7 +3457,7 @@ pub async fn audit_repos_with_llm_controlled(
                         .await;
                         clone_advisory::record_in_ledger(&mut pipeline_ledger, spec, &outcome);
                         if outcome.judge_model.is_some() {
-                            clone_judge_model_used = outcome.judge_model.clone();
+                            clone_judge_model_used.clone_from(&outcome.judge_model);
                         }
                         all_failed_passes.extend(outcome.failed.iter().cloned());
                         let mut produced = outcome.findings.clone();
@@ -4057,6 +4203,9 @@ pub async fn audit_repos_with_llm_controlled(
                             fix_model.as_deref(),
                             Some(&meter),
                             corpus,
+                            // The project's chosen options: a merged rule's remediation in the
+                            // fix prompt is the one the export shows for it (#595).
+                            Some(chosen_options),
                             // A batch run sends the fix rounds as batches too (chosen per
                             // round); a real-time run stays real time.
                             crate::ai_audit::stage_batch::StageRoute {
@@ -4242,6 +4391,7 @@ pub async fn audit_repos_with_llm_controlled(
             all_failed_passes.push(fp);
         }
     }
+    pipeline_ledger.record_key_values(key_values.into_record());
     report.ledger = pipeline_ledger;
     report.ledger.record_conventions(conventions_block);
     if let Some(carry) = incremental_carry.finish() {
@@ -4370,13 +4520,15 @@ pub async fn audit_repos_with_llm_controlled(
             .then(|| crate::pinned_tools::pins::OSV_SCANNER_VERSION.to_string()),
         vulnerability_data: None,
         started_at,
-        finished_at: chrono::Utc::now().to_rfc3339(),
+        finished_at: crate::run_clock::now().to_rfc3339(),
         // Filled by [`audit_repos`], the one place that builds a real CLI `Llm`; an injected
         // [`crate::llm::LlmPort`] has no Claude Code sessions to report.
         model_sessions: Vec::new(),
-        // Filled by the caller from the run's pin (the cockpit job, the synchronous route and
-        // `camerata inspect`), which knows the build and the rule library the run started on.
+        // Filled by the caller from the run's pin (the cockpit job and `camerata inspect`),
+        // which knows the build and the rule library the run started on.
         scanned_with: None,
+        // Filled by the same callers from the saved run (#780), which knows when it started.
+        inspection_started_at: None,
     };
     // Stamp `ai_covered` exactly here, not earlier: `run_ai_review` may have been forced false
     // above (the `Blocked` gate), and `report.ai_error` (from `first_ai_error`) only reaches its
@@ -5457,7 +5609,7 @@ mod tests {
             adjusted("deploy/b.py", "B = read_config()"),
         ];
 
-        let mut guarded = findings.clone();
+        let mut guarded = findings;
         let mut held = BookkeepingCaptures::default();
         held.take(&mut guarded);
         assert!(guarded.iter().all(|f| f.captures.is_empty()), "{guarded:?}");
@@ -8351,6 +8503,7 @@ mod tests {
             last_reviewed: None,
             applies_to: None,
             candidates: None,
+            frameworks: Vec::new(),
             verification: camerata_rules::Verification::Grounded,
             sources: Vec::new(),
             verified: None,
@@ -8405,6 +8558,7 @@ mod tests {
             last_reviewed: None,
             applies_to: None,
             candidates: None,
+            frameworks: Vec::new(),
             verification: camerata_rules::Verification::Grounded,
             sources: Vec::new(),
             verified: None,
@@ -8923,6 +9077,7 @@ mod tests {
                 created_at: "2026-07-23T00:01:00Z".to_string(),
             }],
             scanned_with: None,
+            inspection_started_at: None,
         };
         let json = serde_json::to_string(&prov).unwrap();
         let back: ScanProvenance = serde_json::from_str(&json).unwrap();

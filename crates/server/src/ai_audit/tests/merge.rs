@@ -23,7 +23,7 @@ fn p1_security_row_heads_the_pair_at_one_location_regardless_of_severity() {
         code,
     );
     assert_eq!(
-        head_row(vec![structural.clone(), security.clone()]).rule_id,
+        head_row(&[structural.clone(), security.clone()]).rule_id,
         "AI-CORS-REFLECTED-ORIGIN-CREDENTIALS",
         "the security finding heads the pair, never hidden behind a structural row"
     );
@@ -75,7 +75,7 @@ fn p1_primary_tiebreak_severity_wins_within_same_class() {
     // severity alone decides, in isolation from the other keys.
     let low = site_finding("AI-HYGIENE-LOW", "f.rs", 10, "low", "");
     let high = site_finding("AI-HYGIENE-HIGH", "f.rs", 10, "high", "");
-    let merged = head_row(vec![low, high]);
+    let merged = head_row(&[low, high]);
     assert_eq!(merged.rule_id, "AI-HYGIENE-HIGH");
 }
 
@@ -89,7 +89,7 @@ fn p1_primary_tiebreak_confidence_wins_within_same_class_and_severity() {
     needs_review.confidence = Some("needs-review".to_string());
     let mut clear = site_finding("RULE-B", "f.rs", 10, "high", "");
     clear.confidence = Some("high".to_string());
-    let merged = head_row(vec![needs_review, clear]);
+    let merged = head_row(&[needs_review, clear]);
     assert_eq!(merged.rule_id, "RULE-B");
 }
 
@@ -99,7 +99,7 @@ fn p1_primary_tiebreak_specificity_wins_when_severity_and_confidence_tie() {
     // calibration) — specificity (deterministic beats an invented AI- name) decides.
     let deterministic = site_finding("RULE-DETERMINISTIC", "f.rs", 10, "medium", "");
     let invented = site_finding("AI-INVENTED-NAME", "f.rs", 10, "medium", "");
-    let merged = head_row(vec![deterministic, invented]);
+    let merged = head_row(&[deterministic, invented]);
     assert_eq!(merged.rule_id, "RULE-DETERMINISTIC");
 }
 

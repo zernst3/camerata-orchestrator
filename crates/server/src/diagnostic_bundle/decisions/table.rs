@@ -74,6 +74,8 @@ pub(super) fn build_standard() -> DecisionTable {
             // (open) Not named by the design: a bool and an enum of two engine words.
             ("resolved", Bool),
             ("finder", Enum(e::FINDER)),
+            // #787: whether the agent finder ran with the rule index.
+            ("finder_rule_index", Bool),
         ],
     );
     // (open) `models.*` is ModelId in the design, but the exclusion list holds the client's
@@ -128,6 +130,14 @@ pub(super) fn build_standard() -> DecisionTable {
     );
     t.insert("ledger.rules[].repos_not_run[]", Node::Leaf(Repo));
     t.leaves(
+        "ledger.rules[].pass_not_run",
+        &[
+            // (open) The pass as the client reads it, an engine phrase.
+            ("pass", Text),
+            ("why", Enum(e::PASS_NOT_RUN_WHY)),
+        ],
+    );
+    t.leaves(
         "ledger.rules[].scope_coverage",
         &[
             ("checked", Number),
@@ -156,6 +166,23 @@ pub(super) fn build_standard() -> DecisionTable {
         t.insert(&format!("ledger.stages[].{list}[][0]"), Node::Leaf(Text));
         t.insert(&format!("ledger.stages[].{list}[][1]"), Node::Leaf(Number));
     }
+    // #924: the key values the secret search found, as keyed digests. The run's digest key, the
+    // digests and where each value was found never go in a bundle; the state, the form and the
+    // kind of key say what was recorded.
+    t.leaves(
+        "ledger.key_values",
+        &[("state", Enum(e::KEY_VALUES_STATE)), ("reason", Text)],
+    );
+    t.insert("ledger.key_values.set.key", Node::Leaf(Drop));
+    t.leaves(
+        "ledger.key_values.set.windows[]",
+        &[
+            ("digest", Drop),
+            ("form", Enum(e::KEY_VALUE_FORM)),
+            ("kind", Text),
+            ("source", Drop),
+        ],
+    );
     t.insert("ledger.not_a_problem_notes[]", Node::Leaf(Text));
     t.leaves(
         "ledger.input",
@@ -185,6 +212,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("not_text", Number),
             ("excluded_by_agreement", Number),
             ("long_line", Number),
+            ("too_deeply_nested", Number),
             ("excluded_never_read", Number),
             ("generated", Number),
             ("generated_unsearched", Number),
@@ -194,6 +222,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("name_not_text", Number),
             ("smart_contract", Number),
             ("unrecognized_type", Number),
+            ("binary_file", Number),
+            ("compiled_build", Number),
             ("secret_over_budget", Number),
             ("secret_search_ran", Bool),
             ("secret_searched", Number),
@@ -218,7 +248,13 @@ pub(super) fn build_standard() -> DecisionTable {
     );
     t.leaves(
         "ledger.input.unrecognized_types[]",
-        &[("repo", Repo), ("extension", Text), ("files", Number)],
+        &[
+            ("repo", Repo),
+            ("extension", Text),
+            ("files", Number),
+            ("binary", Bool),
+            ("compiled", Bool),
+        ],
     );
     t.leaves(
         "ledger.path_hygiene",
@@ -390,6 +426,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("carried_files", Number),
             ("carried_findings", Number),
             ("prior_sha", Drop),
+            ("importers_read", Number),
         ],
     );
     t.insert("ledger.client_suppressions_found", Node::Leaf(Number));
@@ -415,6 +452,15 @@ pub(super) fn build_standard() -> DecisionTable {
     t.insert(
         "ledger.finder_coverage[].pieces[].not_reviewed_files[]",
         Node::Leaf(Path),
+    );
+    t.insert("ledger.finder_rule_index[].repo", Node::Leaf(Repo));
+    t.leaves(
+        "ledger.finder_rule_index[]",
+        &[
+            ("rules_asked", Number),
+            ("not_applicable", Number),
+            ("not_applicable_from_index", Number),
+        ],
     );
     t.leaves(
         "ledger.duplicate_checks.pairs[]",

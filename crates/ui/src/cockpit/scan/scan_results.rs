@@ -5,6 +5,16 @@ use crate::delivery_notice::Delivery;
 use camerata_api_types::cost_checkpoint::CostCheckpoint;
 
 /// The html id of the Review tab's button (an expression, so a test can find it by it).
+/// Whether the triage button for `st` is the lit one. The Rule options view is one more view of
+/// the same switch, so while it is open no triage view is lit.
+pub(in crate::cockpit) fn triage_tab_active(
+    current: TriageState,
+    st: TriageState,
+    rule_options_open: bool,
+) -> bool {
+    current == st && !rule_options_open
+}
+
 const REVIEW_OPEN_ID: &str = "review-open";
 
 /// Renders one brownfield scan's results: the audit summary, the findings table,
@@ -91,6 +101,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // `failed` or vanishes mid-poll. Rendered by `ScanJobFailedBanner`, UNCONDITIONALLY —
     // not gated on a report existing, since a failed job never produces one.
     let mut job_failed_message = use_signal(|| Option::<String>::None);
+    // The rule file a refused start names (#816), for the failure banner's Show.
+    let job_failed_rule_file = use_signal(|| Option::<RuleFileProblemView>::None);
+    // The Rules screen's band for the same file: a later start clears it too.
+    let rule_file_focus = try_consume_context::<RuleFileFocus>();
     // The in-flight async job id (app-scope, survives navigation). RESUME: if a job was
     // already running when this view (re)mounted, re-attach the poll instead of losing it.
     let mut active_audit_job = use_context::<Signal<Option<String>>>();
@@ -130,7 +144,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             return;
         };
         let step = *approve_step.peek();
-        job_failed_message.set(None);
+        forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
         auditing.set(true);
         cost_checkpoint.set(None);
         approve_step.set(ApproveStep::Pause);
@@ -160,6 +174,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         active_audit_job,
                         scan_idle_ms,
                         job_failed_message,
+                        job_failed_rule_file,
                         loading_count,
                     )
                     .await;
@@ -176,7 +191,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     });
     let on_resume = EventHandler::new(move |(run_id, limit): (String, Option<f64>)| {
         resume_plan_shown.set(None);
-        job_failed_message.set(None);
+        forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
         cost_checkpoint.set(None);
         approve_step.set(ApproveStep::default());
         auditing.set(true);
@@ -196,6 +211,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         active_audit_job,
                         scan_idle_ms,
                         job_failed_message,
+                        job_failed_rule_file,
                         loading_count,
                     )
                     .await;
@@ -221,6 +237,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 active_audit_job,
                 scan_idle_ms,
                 job_failed_message,
+                job_failed_rule_file,
                 loading_count,
             )
             .await;
@@ -394,6 +411,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut finishing = use_signal(|| false);
     let dispositions = use_signal(std::collections::HashMap::<String, Disposition>::new);
     let mut triage_view = use_signal(|| TriageState::Unresolved);
+    // The Queue's Rule options view (#800): the same table, one row per multi-option rule.
+    let mut rule_options_open = use_signal(|| false);
     // How the Queue is cut (work order B.4). Saved in the draft beside `triage_view`, so a
     // reload comes back to the same cut. Lifted here so it outlives the table, which remounts
     // on a triage-view switch.
@@ -508,6 +527,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     };
     let mut queue_rule_filter = use_signal(|| Option::<String>::None);
     let mut processing = use_signal(|| false);
+    // The delivery notice under Process (#814): the server refused an Ignore or a Tech debt on a
+    // client engagement. Cleared when Process is clicked again.
+    let mut process_notice = use_signal(|| Option::<String>::None);
     // ── THE GATED CONVENTION COMMIT (design §3; Q3 + Q4) ──────────────────────
     // The curator's adopt/skip state, his openness record, and his `NoConvention` picks. One
     // model serves both informational panels because a pick and an adoption write the same
@@ -552,6 +574,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut bridge_tick = use_signal(|| 0u32);
     // Changes the store has refused, in words naming the site: shown until they are stored.
     let mut sync_errors = use_signal(Vec::<String>::new);
+    // The sites whose stored decision replaced a stale one, for the Queue table's undo bar (#1007).
+    let replaced_keys =
+        use_context_provider(|| ReplacedKeys(Signal::new(std::collections::HashSet::new())));
     // The sites in words (`path:line`), for those errors.
     let mut site_labels = use_signal(std::collections::HashMap::<String, String>::new);
     use_context_provider(|| DecisionSync {
@@ -753,6 +778,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 };
                 spawn(async move {
                     let out = sync.flush(dispositions).await;
+                    replaced_keys.note(&out.posted);
                     if let Some(e) = &out.unreachable {
                         eprintln!("[camerata-ui] could not reach the decision store: {e}");
                     }
@@ -828,7 +854,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // multi-option AND the audit recorded a recommendation for it, which is the common case —
     // the hub must say nothing rather than render an empty line.
     //
-    // Built from exactly the three sources `RuleAlternativesPanel` joins, through the SAME
+    // Built from exactly the three sources the Rule options view joins, through the SAME
     // pure `alternative_controls_row`, so the hub and the panel cannot disagree about which
     // option a rule is evaluated against. `staged` is `None` here because the staged-override
     // map is the panel's own state: the hub reports what the scan did, and the panel is where
@@ -1260,6 +1286,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     for note in report.coverage_notes.iter() {
                         div { class: "scan-coverage-note",
                             span { class: "scan-coverage-note-tool", "{note.tool}" }
+                            // #894: the repository the note is about, so a scan of several says
+                            // which one.
+                            if let Some(repo) = note.named_repo() {
+                                span { class: "scan-coverage-note-repo", "{repo}" }
+                            }
                             span { class: "scan-coverage-note-msg", " — {note.message}" }
                         }
                     }
@@ -1468,7 +1499,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 run_deterministic: det,
                                 max_cost_usd: max_cost,
                             };
-                            job_failed_message.set(None);
+                            forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
                             pending_start.set(Some(pending.clone()));
                             preflight.set(Some(PreflightState::Loading));
                             spawn(async move {
@@ -1552,7 +1583,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             // Clear any PREVIOUS run's failure banner — a fresh scan starting
                             // is not itself a failure, and a stale message here would look
                             // like this new run already failed before it even began.
-                            job_failed_message.set(None);
+                            forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
                             auditing.set(true);
                             {
                                 // Async job: submit, record the id (app-scope, so a later
@@ -1589,6 +1620,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         active_audit_job,
                                         scan_idle_ms,
                                         job_failed_message,
+                                        job_failed_rule_file,
                                         loading_count,
                                     )
                                     .await;
@@ -1628,7 +1660,17 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         let estimate: EstimateShown = if !uses_model {
                             EstimateShown::deterministic()
                         } else if finder == camerata_api_types::project::ProjectFinder::Agent {
-                            agent_estimate_block(&repo_sizes.read().clone(), backend, &finder_model_name)
+                            agent_estimate_block(
+                                &report,
+                                models.as_ref(),
+                                active_project.as_ref(),
+                                &repo_sizes.read().clone(),
+                                &repo_selection.read().clone(),
+                                selected_count(),
+                                &audit_mode(),
+                                backend,
+                                &finder_model_name,
+                            )
                         } else {
                             engine_estimate_block(
                                 &report,
@@ -1778,7 +1820,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     on_stop: Some(EventHandler::new(move |()| { let next = approve_step.peek().stop(); approve_step.set(next); })),
                     on_confirm: Some(on_approve_confirm),
                 }
-                ScanJobFailedBanner { message: job_failed_message() }
+                ScanJobFailedBanner { message: job_failed_message(), rule_file: job_failed_rule_file() }
                 // Live feedback: open this to watch the AI's actual prompt + output for
                 // the audit (so you can trust it's really working, not hung). Shown ONLY for
                 // a current-session audit (running or done THIS mount). The transcript lives
@@ -1929,46 +1971,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     && decision_availability()
                         != Some(camerata_ui_core::decisions::Availability::Unknown)
                 {
-                    // Single-select over the triage tables, each with a live count. The set
-                    // and its order come from `TriageState::all()` and the count from
-                    // `TriageCounts::of`, so a disposition can never exist without a tab or
-                    // sit behind a tab that shows a permanent zero.
-                    div { class: "triage-switch",
-                        for st in TriageState::all() {
-                            {
-                                let count = triage_counts.of(st);
-                                let active = triage_view() == st;
-                                rsx! {
-                                    button {
-                                        key: "{st.label()}",
-                                        class: if active { "triage-tab active" } else { "triage-tab" },
-                                        onclick: move |_| triage_view.set(st),
-                                        "{st.label()} "
-                                        span { class: "triage-tab-count", "{count}" }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Several repos: how much is left to review in each, beside the total above.
-                    if repo_counts.len() > 1 {
-                        div { class: "triage-repo-counts",
-                            for (repo, counts) in repo_counts.iter() {
-                                span {
-                                    key: "{repo}",
-                                    class: "triage-repo-count",
-                                    "{repo_counts_line(repo, *counts)}"
-                                }
-                            }
-                        }
-                    }
-
-                    // Rule alternatives (audit-integrated alternative recommendation): reviews
-                    // every multi-option rule the audit evaluated, doubling as the informational
-                    // "group header" for the findings table right below it. Keyed on the audit's
-                    // own started_at stamp so a fresh audit run (a different rule selection) gets a
-                    // clean remount instead of reusing stale staged-override state.
+                    // The rule options (audit-integrated alternative recommendation): the one
+                    // source behind the Option popover on a rule's group header and the Rule
+                    // options view of this same table. Keyed on the audit's own started_at stamp
+                    // so a fresh audit run (a different rule selection) gets a clean remount
+                    // instead of reusing stale staged-override state.
                     {
                         let recommendations = audited
                             .as_ref()
@@ -1979,7 +1986,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             .map(|a| a.provenance.started_at.clone())
                             .unwrap_or_default();
                         rsx! {
-                            RuleAlternativesPanel {
+                            RuleOptionsHost {
                                 key: "{audit_stamp}",
                                 project_id: project_id.clone(),
                                 proposed_rules: report.proposed_rules.clone(),
@@ -1988,47 +1995,92 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 recommendations,
                                 audit,
                                 conventions: convention_records.clone(),
-                            }
-                        }
-                    }
+                                    // Single-select over the triage tables, each with a live count. The set
+                                    // and its order come from `TriageState::all()` and the count from
+                                    // `TriageCounts::of`, so a disposition can never exist without a tab or
+                                    // sit behind a tab that shows a permanent zero.
+                                    div { class: "triage-switch",
+                                        for st in TriageState::all() {
+                                            {
+                                                let count = triage_counts.of(st);
+                                                let active = triage_tab_active(triage_view(), st, rule_options_open());
+                                                rsx! {
+                                                    button {
+                                                        key: "{st.label()}",
+                                                        class: if active { "triage-tab active" } else { "triage-tab" },
+                                                        onclick: move |_| {
+                                                            rule_options_open.set(false);
+                                                            triage_view.set(st);
+                                                        },
+                                                        "{st.label()} "
+                                                        span { class: "triage-tab-count", "{count}" }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        RuleOptionsTab {
+                                            active: rule_options_open(),
+                                            on_click: Callback::new(move |()| rule_options_open.set(!rule_options_open())),
+                                        }
+                                    }
 
-                    // Wrapped so the key is the first node in its block (Dioxus requirement);
-                    // keying on the view remounts the table so its frozen rows reflect the switch.
-                    // Fed the QUEUE rows only: the informational kinds have their own panels.
-                    {
-                        let sha_choice = audited_shas(&report, audited.as_ref());
-                        rsx! {
-                            FindingsTable {
-                                key: "{triage_view().label()}",
-                                findings: queue_findings.clone(),
-                                repos: report.repos.clone(),
-                                descriptions: descriptions.clone(),
-                                triage_view: triage_view(),
-                                dispositions,
-                                order_preset,
-                                on_open_hub: Callback::new(move |r: RuleHubRequest| hub_open.set(Some(r))),
-                                queue_rule_filter,
-                                audited_shas: sha_choice.shas.clone(),
-                                sha_conflicts: sha_choice.conflicts.clone(),
-                                audited_origins: audited_origins(&report, audited.as_ref()),
-                                project_id: project_id.clone(),
-                                counts: Some(triage_counts),
-                                review: Some(review.clone()),
-                                on_open_stats: {
-                                    let advisory_pid = project_id.clone();
-                                    Callback::new(move |()| {
-                                        stats_open.set(true);
-                                        advisory_panel.set(Some(
-                                            camerata_ui_core::rewrite_advisory::PanelState::Loading,
-                                        ));
-                                        let pid = advisory_pid.clone();
-                                        spawn(async move {
-                                            let state =
-                                                super::review::fetch_rewrite_advisory(&pid).await;
-                                            advisory_panel.set(Some(state));
-                                        });
-                                    })
-                                },
+                                    // Several repos: how much is left to review in each, beside the total above.
+                                    if repo_counts.len() > 1 {
+                                        div { class: "triage-repo-counts",
+                                            for (repo, counts) in repo_counts.iter() {
+                                                span {
+                                                    key: "{repo}",
+                                                    class: "triage-repo-count",
+                                                    "{repo_counts_line(repo, *counts)}"
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                if rule_options_open() {
+                                    RuleOptionsView {}
+                                } else {
+                                    // Wrapped so the key is the first node in its block (Dioxus requirement);
+                                    // keying on the view remounts the table so its frozen rows reflect the switch.
+                                    // Fed the QUEUE rows only: the informational kinds have their own panels.
+                                    {
+                                        let sha_choice = audited_shas(&report, audited.as_ref());
+                                        rsx! {
+                                            FindingsTable {
+                                                key: "{triage_view().label()}",
+                                                findings: queue_findings.clone(),
+                                                repos: report.repos.clone(),
+                                                descriptions: descriptions.clone(),
+                                                triage_view: triage_view(),
+                                                dispositions,
+                                                order_preset,
+                                                on_open_hub: Callback::new(move |r: RuleHubRequest| hub_open.set(Some(r))),
+                                                queue_rule_filter,
+                                                audited_shas: sha_choice.shas.clone(),
+                                                sha_conflicts: sha_choice.conflicts.clone(),
+                                                audited_origins: audited_origins(&report, audited.as_ref()),
+                                                project_id: project_id.clone(),
+                                                counts: Some(triage_counts),
+                                                review: Some(review.clone()),
+                                                on_open_stats: {
+                                                    let advisory_pid = project_id.clone();
+                                                    Callback::new(move |()| {
+                                                        stats_open.set(true);
+                                                        advisory_panel.set(Some(
+                                                            camerata_ui_core::rewrite_advisory::PanelState::Loading,
+                                                        ));
+                                                        let pid = advisory_pid.clone();
+                                                        spawn(async move {
+                                                            let state =
+                                                                super::review::fetch_rewrite_advisory(&pid).await;
+                                                            advisory_panel.set(Some(state));
+                                                        });
+                                                    })
+                                                },
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -2130,6 +2182,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     ProcessGate {
                         counts: triage_counts,
                         processing: processing(),
+                        notice: process_notice(),
                         on_process: Callback::new(move |()| {
                                 let d = dispositions.read().clone();
                                 // Group ignored findings by (repo, reason) -> baseline waiver;
@@ -2175,8 +2228,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 }
                                 if ignore_groups.is_empty() && debt_later.is_empty() && debt_now.is_empty() { return; }
                                 processing.set(true);
+                                process_notice.set(None);
                                 spawn(async move {
                                     let mut ok = 0usize;
+                                    // Real failures only (`Delivery::Failed`, e.g. a missing
+                                    // token). A refusal is not counted here: it is the notice.
                                     let mut failed = 0usize;
                                     // The first delivery refusal (#785): shown as the owner's
                                     // notice, not as a missing token.
@@ -2185,14 +2241,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         let r = if reason.trim().is_empty() { "Accepted during onboarding triage".to_string() } else { reason.clone() };
                                         match ignore_findings(repo, group, &r, None).await {
                                             Delivery::Done(_) => ok += group.len(),
-                                            Delivery::Refused(n) => { refused.get_or_insert(n); failed += group.len() }
+                                            Delivery::Refused(n) => { refused.get_or_insert(n); }
                                             Delivery::Failed => failed += group.len(),
                                         }
                                     }
                                     for (repo, group) in &debt_later {
                                         match create_ticket(repo, group, None).await {
                                             Delivery::Done(_) => ok += group.len(),
-                                            Delivery::Refused(n) => { refused.get_or_insert(n); failed += group.len() }
+                                            Delivery::Refused(n) => { refused.get_or_insert(n); }
                                             Delivery::Failed => failed += group.len(),
                                         }
                                     }
@@ -2202,13 +2258,21 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         let title = format!("Tech debt (resolve now): {} finding(s) for the dev engine", group.len());
                                         match create_ticket(repo, group, Some(&title)).await {
                                             Delivery::Done(_) => ok += group.len(),
-                                            Delivery::Refused(n) => { refused.get_or_insert(n); failed += group.len() }
+                                            Delivery::Refused(n) => { refused.get_or_insert(n); }
                                             Delivery::Failed => failed += group.len(),
                                         }
                                     }
                                     let msg = format!("Processed {ok} finding(s): ignores → baseline; tech-debt → GitHub issues (resolve-now issues are flagged for the dev engine when Pillar 2 lands).");
                                     if let Some(notice) = refused {
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, notice);
+                                        // The notice under Process, never a toast (#814). What
+                                        // went and what failed on another repository are still
+                                        // reported; the refusal must not hide a real failure.
+                                        process_notice.set(Some(notice));
+                                        if failed > 0 {
+                                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, format!("Processed {ok}; {failed} failed (needs GitHub Issues write)."));
+                                        } else if ok > 0 {
+                                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, msg);
+                                        }
                                     } else if failed == 0 {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, msg);
                                     } else {

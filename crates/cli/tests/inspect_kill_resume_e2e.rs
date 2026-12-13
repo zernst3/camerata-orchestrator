@@ -19,6 +19,17 @@ use std::process::{Command, Stdio};
 /// macOS permission dialog. The CLI backend needs no API key, so the seam costs the run nothing.
 const NO_KEYCHAIN: &str = camerata_server::credentials::NO_KEYCHAIN_ENV;
 
+/// The run clock every process in these tests reads (#780): no test here reads the wall clock.
+/// Each run starts just before midnight UTC and each resume runs just after it, so a resume always
+/// crosses the date line, by construction. The package must carry the start date.
+const TEST_CLOCK: &str = camerata_server::run_clock::TEST_CLOCK_ENV;
+const STARTED_BEFORE_MIDNIGHT: &str = "2026-12-04T23:59:30Z";
+const RESUMED_AFTER_MIDNIGHT: &str = "2026-12-05T00:00:30Z";
+/// The inspection date the package prints, as the marking line and the manifest state it.
+const START_DATE_MARKING: &str = "prepared for Example Client Ltd on 4 December 2026";
+const START_DATE_MANIFEST: &str = "2026-12-04 ";
+const RESUME_DATE_MARKING: &str = "5 December 2026";
+
 const FAKE_CLAUDE: &str = r#"#!/usr/bin/env python3
 import hashlib, json, os, re, sys, time
 args = sys.argv[1:]
@@ -235,6 +246,7 @@ fn inspect(w: &World, export: &Path, extra: &[&str], envs: &[(&str, &str)]) -> C
         .env("CAMERATA_OFFLINE", "1")
         .env("CAMERATA_TOOLING_DIR", &w.tooling)
         .env("FAKE_LOG", &w.log)
+        .env(TEST_CLOCK, STARTED_BEFORE_MIDNIGHT)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     for (k, v) in envs {
@@ -259,6 +271,7 @@ fn resume_cmd(w: &World, export: &Path, envs: &[(&str, &str)]) -> Command {
         .env("CAMERATA_OFFLINE", "1")
         .env("CAMERATA_TOOLING_DIR", &w.tooling)
         .env("FAKE_LOG", &w.log)
+        .env(TEST_CLOCK, RESUMED_AFTER_MIDNIGHT)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     for (k, v) in envs {
@@ -409,7 +422,79 @@ fn comparable(path: &Path) -> BTreeMap<String, String> {
     out
 }
 
+/// The inspection date the package carries (#780): the workbook's marking line and the
+/// manifest's inspection date name the day the run STARTED, and nothing names the resume's day.
+fn assert_dated_at_the_start(export: &Path) {
+    let mut marked = 0;
+    let mut manifest_dates = Vec::new();
+    for (name, bytes) in entries(export) {
+        if name.ends_with(".pdf") {
+            continue;
+        }
+        if name.ends_with(camerata_api_types::package_paths::MANIFEST_JSON) {
+            let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            collect_key(&v, "inspection_date", &mut manifest_dates);
+        }
+        let texts: Vec<(String, String)> = if name.ends_with(".xlsx") {
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+            (0..archive.len())
+                .map(|i| {
+                    let mut file = archive.by_index(i).unwrap();
+                    let inner = format!("{name}!{}", file.name().unwrap());
+                    let mut text = String::new();
+                    let _ = file.read_to_string(&mut text);
+                    (inner, text)
+                })
+                .collect()
+        } else {
+            vec![(name.clone(), String::from_utf8_lossy(&bytes).into_owned())]
+        };
+        for (inner, text) in texts {
+            assert!(
+                !text.contains(RESUME_DATE_MARKING),
+                "{inner} names the day of the resume, not the day the run started"
+            );
+            if text.contains(START_DATE_MARKING) {
+                marked += 1;
+            }
+        }
+    }
+    assert!(
+        marked > 0,
+        "no file carries the line {START_DATE_MARKING:?}"
+    );
+    assert!(
+        !manifest_dates.is_empty(),
+        "the manifest states no inspection date"
+    );
+    for date in &manifest_dates {
+        assert!(
+            date.starts_with(START_DATE_MANIFEST),
+            "the manifest dates the inspection {date}, not the day the run started"
+        );
+    }
+}
+
+fn collect_key(v: &serde_json::Value, key: &str, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::Object(map) => {
+            for (k, value) in map {
+                if k == key {
+                    if let Some(s) = value.as_str() {
+                        out.push(s.to_string());
+                    }
+                }
+                collect_key(value, key, out);
+            }
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|i| collect_key(i, key, out)),
+        _ => {}
+    }
+}
+
 fn assert_same(resumed: &Path, baseline: &Path) {
+    assert_dated_at_the_start(baseline);
+    assert_dated_at_the_start(resumed);
     let (a, b) = (comparable(resumed), comparable(baseline));
     assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
     for (name, text) in &a {

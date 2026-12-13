@@ -1,0 +1,247 @@
+//! Real-component click tests, shared (#788): mount a component in a `VirtualDom`, answer its
+//! folder dialog through the scripted platform, and click its controls by their `data-control`
+//! marks the way an operator clicks them. The scripted dialog can be installed once per test
+//! binary, so every test that picks a folder goes through [`dialog`] here.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use camerata_ui::platform::{RecordingPlatform, Script};
+use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation, Mutations};
+use dioxus::prelude::*;
+
+/// The folder dialog every test in this binary answers through, installed once.
+pub(crate) fn dialog() -> &'static Arc<RecordingPlatform> {
+    static PLATFORM: OnceLock<Arc<RecordingPlatform>> = OnceLock::new();
+    PLATFORM.get_or_init(|| {
+        let platform = Arc::new(RecordingPlatform::new());
+        assert!(
+            camerata_ui::platform::install(platform.clone()).is_ok(),
+            "another platform was installed before the scripted dialog"
+        );
+        platform
+    })
+}
+
+/// The next folder dialog answers `folder`.
+pub(crate) fn pick_next(folder: &str) {
+    dialog().script(Script {
+        folders: [Some(std::path::PathBuf::from(folder))].into(),
+        ..Script::default()
+    });
+}
+
+/// A mounted component and what it drew: its click listeners and its `data-control` marks.
+pub(crate) struct Mounted {
+    pub(crate) vdom: VirtualDom,
+    listeners: Rc<RefCell<Vec<(String, ElementId)>>>,
+    marks: Rc<RefCell<HashMap<ElementId, String>>>,
+}
+
+impl Mounted {
+    pub(crate) fn mount_app(app: fn() -> Element) -> Self {
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let mut vdom = VirtualDom::new(app);
+        let edits = vdom.rebuild_to_vec();
+        let this = Self {
+            vdom,
+            listeners: Rc::default(),
+            marks: Rc::default(),
+        };
+        this.take(&edits);
+        this
+    }
+
+    fn take(&self, m: &Mutations) {
+        for edit in &m.edits {
+            match edit {
+                Mutation::SetAttribute {
+                    name: "data-control",
+                    value: AttributeValue::Text(text),
+                    id,
+                    ..
+                } => {
+                    self.marks.borrow_mut().insert(*id, text.clone());
+                }
+                Mutation::NewEventListener { name, id } => {
+                    self.listeners.borrow_mut().push((name.clone(), *id));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(crate) async fn pump(&mut self, ms: u64) {
+        let until = tokio::time::Instant::now() + Duration::from_millis(ms);
+        while tokio::time::Instant::now() < until {
+            let _ =
+                tokio::time::timeout(Duration::from_millis(10), self.vdom.wait_for_work()).await;
+            let edits = self.vdom.render_immediate_to_vec();
+            self.take(&edits);
+        }
+    }
+
+    /// Pump until the page satisfies `ready`, or fail with the page.
+    pub(crate) async fn until(&mut self, what: &str, ready: impl Fn(&str) -> bool) -> String {
+        let mut html = String::new();
+        for _ in 0..80 {
+            self.pump(50).await;
+            html = dioxus_ssr::render(&self.vdom);
+            if ready(&html) {
+                return html;
+            }
+        }
+        panic!("never reached: {what}\n{html}");
+    }
+
+    /// Click the most recently drawn element marked `data-control=<mark>`.
+    pub(crate) fn click(&self, mark: &str) {
+        let marks = self.marks.borrow();
+        let id = self
+            .listeners
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(name, id)| name == "click" && marks.get(id).is_some_and(|m| m == mark))
+            .map(|(_, id)| *id)
+            .unwrap_or_else(|| panic!("no clickable {mark}: {marks:?}"));
+        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
+            dioxus::html::SerializedMouseData::default(),
+        )));
+        self.vdom
+            .runtime()
+            .handle_event("click", dioxus::dioxus_core::Event::new(data, true), id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    /// The only files under `crates/ui` that may install a platform: this harness, once for the
+    /// test binary, and the liveview command, once for its own process.
+    const INSTALLERS: [&str; 2] = ["src/click_harness.rs", "src/liveview.rs"];
+
+    /// Every line of `source` that installs a platform, comment lines aside: a call or import of
+    /// `platform::install`, or `install` taken from a `platform::{...}` import.
+    fn installs(source: &str) -> Vec<usize> {
+        source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim_start().starts_with("//"))
+            .filter(|(_, line)| {
+                names_install(line)
+                    || line.split_once("platform::{").is_some_and(|(_, rest)| {
+                        rest.split(['}', ',', ' '])
+                            .any(|name| name.trim() == "install")
+                    })
+            })
+            .map(|(n, _)| n + 1)
+            .collect()
+    }
+
+    /// Whether `line` names `platform::install` itself (not a longer name that starts with it).
+    fn names_install(line: &str) -> bool {
+        line.match_indices("platform::install").any(|(at, found)| {
+            !line[at + found.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        })
+    }
+
+    fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("a source folder").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Where a file other than the two installers installs a platform, `path:line` each.
+    fn breaches(files: &[(String, String)]) -> Vec<String> {
+        files
+            .iter()
+            .filter(|(path, _)| !INSTALLERS.contains(&path.as_str()))
+            .flat_map(|(path, source)| {
+                installs(source)
+                    .into_iter()
+                    .map(move |n| format!("{path}:{n}"))
+            })
+            .collect()
+    }
+
+    fn crate_sources() -> Vec<(String, String)> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut paths = Vec::new();
+        for dir in ["src", "tests"] {
+            rust_files(&root.join(dir), &mut paths);
+        }
+        paths
+            .into_iter()
+            .map(|path| {
+                let rel = path
+                    .strip_prefix(root)
+                    .expect("under the crate")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let source = std::fs::read_to_string(&path).expect("a readable source");
+                (rel, source)
+            })
+            .collect()
+    }
+
+    /// #922: the platform is installed once per process. Plain `cargo test` runs this whole binary
+    /// in one process, so a test that installs its own platform panics in whichever of it and
+    /// [`super::dialog`] comes second. Every test scripts the dialog through [`super::dialog`].
+    #[test]
+    fn only_the_harness_and_liveview_install_a_platform() {
+        let files = crate_sources();
+        assert!(files.len() > 100, "the scan must see the crate");
+        let found = breaches(&files);
+        assert!(
+            found.is_empty(),
+            "script the dialog through click_harness::dialog() instead of installing a platform:\n{}",
+            found.join("\n")
+        );
+    }
+
+    /// The guard catches each way a test file could install a platform, and passes the two
+    /// installers, the harness's callers and comments.
+    #[test]
+    fn a_platform_installed_outside_the_harness_is_caught() {
+        for planted in [
+            "    assert!(camerata_ui::platform::install(platform.clone()).is_ok());",
+            "    let _ = platform::install(p);",
+            "    use camerata_ui::platform::install;",
+            "    use camerata_ui::platform::{install, RecordingPlatform};",
+            "    use camerata_ui::platform::{RecordingPlatform, install};",
+        ] {
+            let files = [
+                ("src/cockpit/new_tests.rs".to_string(), planted.to_string()),
+                ("src/click_harness.rs".to_string(), planted.to_string()),
+                ("src/liveview.rs".to_string(), planted.to_string()),
+            ];
+            assert_eq!(
+                breaches(&files),
+                vec!["src/cockpit/new_tests.rs:1".to_string()],
+                "{planted}"
+            );
+        }
+        for clean in [
+            "    crate::click_harness::dialog().script(script);",
+            "    // never camerata_ui::platform::install here",
+            "    use camerata_ui::platform::{RecordingPlatform, Script};",
+            "    let installed = platform::installed_name();",
+        ] {
+            let files = [("src/cockpit/new_tests.rs".to_string(), clean.to_string())];
+            assert!(breaches(&files).is_empty(), "{clean}");
+        }
+    }
+}

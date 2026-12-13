@@ -251,23 +251,6 @@ pub(crate) async fn set_project_step_model(id: &str, step: &str, model: &str) ->
         .unwrap_or(false)
 }
 
-/// Update a project's loop-guard ceiling (#29): the max developer→checker
-/// bounce-and-revise iterations a stage may take before the fleet stops and
-/// raises the outstanding violations for human review.
-pub(super) async fn set_max_iterations(id: &str, max_iterations: usize) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/max-iterations",
-            crate::bff_base(),
-            id
-        ))
-        .json(&serde_json::json!({ "max_iterations": max_iterations }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
-}
-
 /// Save the project's free-text product brief (#112).
 pub(super) async fn set_product_brief(id: &str, brief: &str) -> bool {
     reqwest::Client::new()

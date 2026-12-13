@@ -45,6 +45,10 @@ fn shapes_for_rule_maps_every_sec_rule_and_unknown_is_empty() {
             OpenAiKey,
             PemPrivateKey,
             AwsSecretAccessKey,
+            WalletPrivateKeyHex,
+            Bip39RecoveryPhrase,
+            SolanaKeypairBytes,
+            EncryptedKeystore,
             NamedSecretLiteral,
         ]
     );

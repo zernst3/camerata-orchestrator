@@ -21,8 +21,9 @@ use crate::onboard::Finding;
 /// 5, the number this pairing has always used: it is the in-run semantic merge window
 /// ([`crate::ai_audit::SEMANTIC_MERGE_WINDOW`]), so drift the merge treats as one defect inside a
 /// run is one defect across two runs as well. The finder's note used 3 until #534 and now uses
-/// this. The re-inspection work (#428) proposes 3 once lines are mapped through the diff; lowering
-/// it here moves review tree sites from moved to gone and added, so it changes with that work.
+/// this. The re-inspection work (first called by #394; #428, which proposed 3, closed as not
+/// planned) may lower it once lines are mapped through the diff; lowering it here moves review
+/// tree sites from moved to gone and added, so it changes with that work.
 pub const RUN_MATCH_WINDOW: usize = 5;
 
 /// The identity two runs agree on: repo, path and the content fingerprint of the finding's

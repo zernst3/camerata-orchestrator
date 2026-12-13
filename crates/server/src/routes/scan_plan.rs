@@ -6,8 +6,8 @@
 //! command line calls, fed from the active project instead of from flags. It makes no model call
 //! and reads no credential (the backend is resolved as if a key were saved, as plan-only does).
 //!
-//! The start of a fresh inspection ([`crate::onboard_audit_start`] and the synchronous
-//! `onboard_audit`) runs [`start_spend_refusal`] before anything is spawned: a client inspection
+//! The start of a fresh inspection ([`crate::onboard_audit_start`], the app's only start since
+//! #829) runs [`start_spend_refusal`] before anything is spawned: a client inspection
 //! with a blank or zero spend limit does not start, and a limit under the projection refuses for
 //! the reason a real run gives. The server is the authority; the scan screen only shows it first.
 
@@ -91,6 +91,9 @@ pub(crate) async fn app_plan_inputs(
         req.calibration_model.as_deref(),
     );
     let backend = project.map(|p| p.backend).unwrap_or_default();
+    // The stage efforts the run would ask for (#866), read as the start reads them: a saved effort
+    // that cannot be read refuses the plan with the sentence that names it, as it refuses the run.
+    let stage_efforts = inspection_stage_efforts(project)?;
     let incremental = uses_prior_manifest(req.incremental, controls.review.finder)
         && project.is_some_and(|p| state.scan_cache.get(&p.id).is_some());
     Ok(crate::run_plan::PlanInputs {
@@ -109,6 +112,7 @@ pub(crate) async fn app_plan_inputs(
         // The routes treat no project as a client engagement.
         client_engagement: project.is_none_or(|p| p.client_engagement),
         start_warnings,
+        stage_efforts,
     })
 }
 
@@ -160,8 +164,8 @@ pub(crate) async fn start_spend_refusal(
     }
     req.max_cost_usd?;
     // Boxed: the plan's future (the walk, the rule split, the pre-flight) is large, and the scan
-    // job and the synchronous start await this one inline, so unboxed it would sit on their
-    // stacks and overflow a test thread's.
+    // job awaits this one inline, so unboxed it would sit on its stack and overflow a test
+    // thread's.
     let plan = Box::pin(app_plan(state, project, req)).await.ok();
     spend_refusal_given_plan(client_engagement, req, plan.as_ref())
 }
@@ -186,11 +190,24 @@ pub(crate) async fn onboard_plan(
                 "start_refusal": start_refusal,
             }))
         }
-        Err(error) => Json(serde_json::json!({
-            "ok": false,
-            "client_engagement": client_engagement,
-            "error": error,
-        })),
+        Err(error) => {
+            // A plan refused on a rule library that did not load in full (#816) names the rule file
+            // too, for the pre-flight's Show.
+            let rule_file = if error.starts_with(crate::RULE_LIBRARY_REFUSAL_PREFIX) {
+                crate::current_rule_file_problem().await
+            } else {
+                None
+            };
+            let mut body = serde_json::json!({
+                "ok": false,
+                "client_engagement": client_engagement,
+                "error": error,
+            });
+            if let Some(file) = rule_file {
+                body["rule_file"] = serde_json::json!(file);
+            }
+            Json(body)
+        }
     }
 }
 

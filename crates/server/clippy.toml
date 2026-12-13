@@ -12,4 +12,5 @@ disallowed-methods = [
     { path = "std::env::remove_var", reason = "use camerata_test_env::EnvGuard + #[serial_test::serial(process_env)] (tests), or inject the value (production)" },
     { path = "reqwest::Client::new", reason = "has no timeout and can hang a run forever; build one with Client::builder().timeout(..).connect_timeout(..)" },
     { path = "reqwest::get", reason = "builds a throwaway client with no timeout; build one with Client::builder().timeout(..).connect_timeout(..)" },
+    { path = "camerata_api_types::limits::Limits::defaults", reason = "a run reads its limits from its project (Project::limits, refused by name when unreadable); the registry defaults are only for work with no project, behind a reviewed #[allow] (#673)" },
 ]

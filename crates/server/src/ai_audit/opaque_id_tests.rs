@@ -191,6 +191,7 @@ fn findings_of_one_rule_share_one_printed_remediation() {
         &ids,
         &files(),
         Some(&corpus),
+        None,
         &std::collections::HashMap::new(),
         &nonce_for_fix(),
     );
@@ -258,6 +259,7 @@ fn a_rule_with_two_remediation_texts_in_one_call_is_not_shared() {
         &ids,
         &files(),
         Some(&corpus),
+        None,
         &std::collections::HashMap::new(),
         &nonce_for_fix(),
     );

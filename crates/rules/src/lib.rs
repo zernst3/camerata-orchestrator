@@ -33,7 +33,20 @@ pub use lock::{
 };
 
 mod freshness;
+mod model_bands;
+pub use model_bands::{
+    bundled_model_bands, BandLookup, ModelBand, ModelBandEntry, ModelBands, ModelBandsError,
+    StaleModelBand,
+};
 pub mod severity_bounds;
+
+mod frameworks;
+pub use frameworks::{
+    format_framework_due, framework_due_report, frameworks_registry_path,
+    rules_with_invalid_framework_refs, rules_with_stale_framework_refs, FrameworkDue,
+    FrameworkDueReport, FrameworkDueSubject, FrameworkEntry, FrameworkNotAged, FrameworkRef,
+    FrameworkRegistry, FrameworkRegistryError, ReferenceForm, FRAMEWORK_RELATIONS,
+};
 pub use freshness::{
     client_rules_last_reviewed, confirm_domain, confirm_in_text, corpus_freshness_path,
     days_from_civil, effective_review_date, format_staleness_nag, parse_ymd, CorpusFreshness,
@@ -654,6 +667,10 @@ struct RuleToml {
     /// empty.
     #[serde(default)]
     sources: Vec<RuleSource>,
+    /// Framework mappings (`[[frameworks]]` blocks, #479): which published framework item a
+    /// finding under this rule is evidence for. Absent → empty. See [`FrameworkRef`].
+    #[serde(default)]
+    frameworks: Vec<FrameworkRef>,
     /// Verified provenance (`[verified]` table). Absent → `None`. Present only on
     /// rules a human has confirmed; carries the versions verified against so a
     /// staleness pass can demote on drift.
@@ -1026,6 +1043,17 @@ pub struct Rule {
     /// Authoritative sources backing this rule's grounding. Empty for a `draft`
     /// rule that has not yet been mapped to any external authority.
     pub sources: Vec<RuleSource>,
+    /// Framework mappings (`[[frameworks]]` TOML blocks, #479, epic #386), in file order: which
+    /// published framework item (an EU AI Act article, a NIST AI RMF subcategory, an OWASP Top
+    /// 10 entry) a finding under this rule is evidence for. Empty for every rule with no
+    /// mapping, which is every rule today. Deliberately separate from [`Rule::sources`]: a source
+    /// grounds the rule and is what its citation is built from; nothing that renders a citation
+    /// reads this field. Part of [`Rule::content_hash`] (except each mapping's `confirmed`). Left
+    /// out of the serialized form when empty, so a run's rule snapshot of a rule with no mapping
+    /// is byte for byte what it was before the field existed, and an older snapshot reads back
+    /// with none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frameworks: Vec<FrameworkRef>,
     /// Verified provenance, present only when a human has confirmed the rule
     /// (`[verified]` TOML table). Carries who/when + the source/linter versions
     /// verified against, used by the staleness pass to detect drift.
@@ -1259,6 +1287,19 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
 }
 
 impl Rule {
+    /// The rule's `qualifies` text (when the rule applies), or `None` when it has none.
+    /// [`Rule::summary`] falls back to the decision's `why` and then to the title, and neither of
+    /// those says when the rule applies, so a summary equal to either is not a `qualifies` line.
+    /// A `qualifies` text that happens to equal one of them reads as none too, which only leaves
+    /// the line out.
+    pub fn qualifies(&self) -> Option<&str> {
+        let summary = self.summary.trim();
+        let is_fallback = summary.is_empty()
+            || summary == self.title.trim()
+            || self.decision_why.as_deref().map(str::trim) == Some(summary);
+        (!is_fallback).then_some(self.summary.as_str())
+    }
+
     /// The option this rule resolves to given the project's `chosen_option` (or its default when
     /// none is chosen). `None` when neither is present (the architect must choose and hasn't).
     pub fn resolved_option(&self, chosen_option: Option<&str>) -> Option<&RuleOption> {
@@ -1568,6 +1609,7 @@ pub fn bare_rule(id: &str, domain: &str) -> Rule {
         last_reviewed: None,
         applies_to: None,
         candidates: None,
+        frameworks: Vec::new(),
     }
 }
 
@@ -1632,6 +1674,7 @@ pub fn ruleset_with_unauthored_rule(rule_id: &str) -> RuleSet {
         last_reviewed: None,
         applies_to: None,
         candidates: None,
+        frameworks: Vec::new(),
     };
     let mut set = RuleSet::default();
     set.push(rule);
@@ -1890,6 +1933,7 @@ async fn load_one(path: &Path, corpus_dir: &Path) -> Result<Rule, RulesError> {
         default_option,
         verification: raw.verification,
         sources: raw.sources,
+        frameworks: raw.frameworks,
         verified: raw.verified,
         opt_in_only: raw.opt_in_only,
         layer3_only: raw.layer3_only,
@@ -2288,6 +2332,8 @@ const RULE_LEVEL_FIELDS: &[&str] = &[
     "option",
     "verification",
     "sources",
+    // #479: framework mappings, checked key by key against `FRAMEWORK_FIELDS` below.
+    "frameworks",
     "verified",
     "stack_exception",
     "extra_domains",
@@ -2408,8 +2454,8 @@ fn collect_unknown_keys(
 /// shipped corpus.
 ///
 /// Walks EVERY nesting level against the vocabularies above: rule-level, `[decision]`,
-/// `[[option]]` (and each option's `escalation` inline table), `[[sources]]`, `[verified]`, and
-/// `[[stack_exception]]`.
+/// `[[option]]` (and each option's `escalation` inline table), `[[sources]]`, `[[frameworks]]`
+/// (#479, located by rule id as well as file), `[verified]` and `[[stack_exception]]`.
 ///
 /// A file that fails to parse as TOML at all is NOT reported here — that is a different defect
 /// (gotcha 10) with a different owner: `load_corpus`'s own error, which the test suite's
@@ -2470,6 +2516,18 @@ pub async fn corpus_files_with_unknown_fields(
                 src,
                 SOURCE_FIELDS,
                 &format!("[[sources]][{i}]"),
+                &file,
+                &mut out,
+            );
+        }
+        // #479: a mapping's location names the rule id as well as the file, so the message says
+        // which rule's mapping carries the misspelled key.
+        let rule_id = root.get("id").and_then(|v| v.as_str()).unwrap_or("?");
+        for (i, fw) in array_tables(root, "frameworks").into_iter().enumerate() {
+            collect_unknown_keys(
+                fw,
+                frameworks::FRAMEWORK_FIELDS,
+                &format!("[[frameworks]][{i}] of rule {rule_id}"),
                 &file,
                 &mut out,
             );
@@ -3386,6 +3444,58 @@ fn domain_to_glob(domain: &str) -> String {
 // ────────────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
+mod qualifies_tests {
+    use super::*;
+
+    /// #787 round 2, question 3: only a real `qualifies` line says when a rule applies. The
+    /// fallbacks (the decision's `why`, the title) read as none.
+    #[test]
+    fn only_a_real_qualifies_line_is_the_rules_qualifies() {
+        let mut rule = bare_rule("ACME-ONE-1", "rust");
+        rule.title = "Money is never a float".into();
+        rule.decision_why = Some("Floats lose cents.".into());
+        rule.summary = "Code that stores amounts of money.".into();
+        assert_eq!(rule.qualifies(), Some("Code that stores amounts of money."));
+        rule.summary = "Floats lose cents.".into();
+        assert_eq!(rule.qualifies(), None, "the decision's why is a fallback");
+        rule.summary = "Money is never a float".into();
+        assert_eq!(rule.qualifies(), None, "the title is a fallback");
+        rule.summary = "  ".into();
+        assert_eq!(rule.qualifies(), None);
+    }
+
+    /// The same through the loader: a rule with `qualifies` keeps it, a rule with only a
+    /// `[decision].why` has none.
+    #[tokio::test]
+    async fn a_loaded_rule_without_qualifies_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let with = r#"id = "ACME-TWO-1"
+title = "Errors carry their cause"
+enforcement = "prose"
+qualifies = "Code that returns errors."
+[decision]
+why = "A bare error hides the cause."
+"#;
+        let without = r#"id = "ACME-TWO-2"
+title = "Errors carry their cause too"
+enforcement = "prose"
+[decision]
+why = "A bare error hides the cause."
+"#;
+        let rust = dir.path().join("rust");
+        std::fs::create_dir_all(&rust).unwrap();
+        std::fs::write(rust.join("acme-two-1.toml"), with).unwrap();
+        std::fs::write(rust.join("acme-two-2.toml"), without).unwrap();
+        let set = load_corpus(dir.path()).await.expect("the rules load");
+        let one = set.get_by_id("ACME-TWO-1").expect("loaded");
+        assert_eq!(one.qualifies(), Some("Code that returns errors."));
+        let two = set.get_by_id("ACME-TWO-2").expect("loaded");
+        assert_eq!(two.summary, "A bare error hides the cause.");
+        assert_eq!(two.qualifies(), None);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -3422,6 +3532,7 @@ mod tests {
             last_reviewed: None,
             applies_to: None,
             candidates: None,
+            frameworks: Vec::new(),
         }
     }
 
@@ -3502,6 +3613,7 @@ mod tests {
                 .collect(),
             verification: raw.verification,
             sources: raw.sources,
+            frameworks: raw.frameworks,
             verified: raw.verified,
             opt_in_only: raw.opt_in_only,
             layer3_only: raw.layer3_only,

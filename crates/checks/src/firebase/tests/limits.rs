@@ -108,7 +108,7 @@ fn covers_with_many_recursive_wildcards_is_not_exponential() {
     let narrow: Vec<Segment> = (0..48).map(|_| lit("a")).collect();
     assert!(covers(&broad, &narrow, true));
     assert!(!covers(&broad, &narrow[..0], false), "v1 needs one segment");
-    let mut tail = broad.clone();
+    let mut tail = broad;
     tail.push(lit("z"));
     assert!(
         !covers(&tail, &narrow, true),

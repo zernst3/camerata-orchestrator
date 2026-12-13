@@ -101,7 +101,7 @@ pub(super) fn place_rows(rows: &[FindingRow]) -> Vec<PlaceRows<'_>> {
 /// problems and every Fix take for the place. Keyed by [`crate::review_tree::place_key`].
 pub(super) fn place_classes(
     rows: &[FindingRow],
-) -> HashMap<(String, String, usize, String), crate::review_tree::PlaceClass> {
+) -> HashMap<(String, String, usize, String), FixClass> {
     place_rows(rows)
         .into_iter()
         .map(|p| {
@@ -120,10 +120,12 @@ pub(super) fn place_classes(
         .collect()
 }
 
-/// THE predicate for "this row is a change still to make": no reviewer, baseline record or waiver
-/// accepted it. A place that waits for a decision is still a change to make (it is marked as
-/// needing a decision on the plan), so a Fix is to do when any of its rows is (or it has a
-/// dependency advisory). The release gate mirrors it once, from the rows.
+/// THE predicate for "to do": a row is to do while its change is still to make, that is while no
+/// reviewer, baseline record or waiver has accepted it (not the same as open, which only says no
+/// closing ruling stands on the row; see `review_tree/places.rs`, "Open and to do"). A place that
+/// waits for a decision is still a change to make (it is marked as needing a decision on the
+/// plan), so a Fix is to do when any of its rows is (or it has a dependency advisory). The release
+/// gate mirrors it once, from the rows.
 pub(super) fn row_is_to_do(row: &FindingRow) -> bool {
     !matches!(
         row.disposition_kind,
@@ -192,7 +194,7 @@ pub(super) struct Layout<'a> {
     pub first_dep_of_fix: HashMap<String, u32>,
     /// Fix id to how many distinct advisories of it are still to fix: an advisory found in two
     /// lockfiles counts once.
-    pub open_advisories_of_fix: HashMap<String, usize>,
+    pub to_do_advisories_of_fix: HashMap<String, usize>,
     /// Rule id to the Row id of its first convention row, for rules that only hold conventions.
     pub convention_place_of_rule: HashMap<String, String>,
     /// Rules that hold rows which could not be completed.
@@ -216,19 +218,19 @@ impl<'a> Layout<'a> {
         // A fix is a fix only when something on All problems or Dependencies belongs to it.
         let with_problems = fixes_with_problems(rows, sorted_deps);
         let mut first_dep_of_fix = HashMap::new();
-        let mut open_advisories: HashMap<String, std::collections::HashSet<&str>> = HashMap::new();
+        let mut to_do_advisories: HashMap<String, std::collections::HashSet<&str>> = HashMap::new();
         for (i, d) in sorted_deps.iter().enumerate() {
             if !d.facts.fix_id.is_empty() && !crate::finding_status::is_suppressed(&d.status) {
                 first_dep_of_fix
                     .entry(d.facts.fix_id.clone())
                     .or_insert(i as u32 + 1);
-                open_advisories
+                to_do_advisories
                     .entry(d.facts.fix_id.clone())
                     .or_default()
                     .insert(d.advisory_id.as_str());
             }
         }
-        let open_advisories_of_fix: HashMap<String, usize> = open_advisories
+        let to_do_advisories_of_fix: HashMap<String, usize> = to_do_advisories
             .into_iter()
             .map(|(fix, ids)| (fix, ids.len()))
             .collect();
@@ -322,7 +324,7 @@ impl<'a> Layout<'a> {
             first_problem_of_fix,
             first_problem_of_rule,
             first_dep_of_fix,
-            open_advisories_of_fix,
+            to_do_advisories_of_fix,
             convention_place_of_rule,
             not_checked_rules,
             tasks,
@@ -335,14 +337,14 @@ impl<'a> Layout<'a> {
 /// then the worst severity first. A place in no fix of the plan sorts by its own class.
 fn fix_order_key(
     row: &FindingRow,
-    place: crate::review_tree::PlaceClass,
+    place: FixClass,
     fixes: &[String],
     fix_at: &HashMap<String, (u32, usize)>,
     plan: &[&FixFacts],
 ) -> (FixClass, usize, u8, u8, String, String, usize) {
     let (class, position) = match fixes.first().and_then(|id| fix_at.get(id)) {
         Some((_, i)) => (plan[*i].class, *i),
-        None => (FixClass::from(place), usize::MAX),
+        None => (place, usize::MAX),
     };
     (
         class,
@@ -521,30 +523,24 @@ fn rules_cell(row: &FindingRow) -> Cell {
 
 /// Every rule id behind a row: its own, the ones collapsed into it and the ones absorbed. A row
 /// fitted to a library rule (#696) is listed under that rule, with the finder's own name for it
-/// as detail.
+/// as detail, and so is a made-up id merged into the row whose own rows were fitted (#742).
 fn rule_id_list(row: &FindingRow) -> Vec<String> {
-    let mut ids = vec![match row.fitted_from() {
-        Some(own) => v::fitted_rule_ids(row.counted_rule_id(), own),
-        None => row.rule_id.clone(),
-    }];
+    let mut ids = vec![row.rule_ids_entry(&row.rule_id)];
     // The first entry may be the combined "LIB (filed by the finder as X)" text, so the row's own
     // id and the counted id are skipped by name, not found by `contains`.
-    let listed = |ids: &[String], id: &str| {
-        id == row.rule_id || id == row.counted_rule_id() || ids.iter().any(|i| i == id)
-    };
-    for b in &row.flagged_by {
-        if !listed(&ids, &b.rule_id) {
-            ids.push(b.rule_id.clone());
+    let merged = row
+        .flagged_by
+        .iter()
+        .map(|b| b.rule_id.as_str())
+        .chain(row.also_locations.iter().map(|l| l.rule_id.as_str()))
+        .chain(row.also_match_ids.iter().map(String::as_str));
+    for id in merged {
+        if id.is_empty() || id == row.rule_id || id == row.counted_rule_id() {
+            continue;
         }
-    }
-    for l in &row.also_locations {
-        if !l.rule_id.is_empty() && !listed(&ids, &l.rule_id) {
-            ids.push(l.rule_id.clone());
-        }
-    }
-    for id in &row.also_match_ids {
-        if !id.is_empty() && !listed(&ids, id) {
-            ids.push(id.clone());
+        let entry = row.rule_ids_entry(id);
+        if !ids.contains(&entry) {
+            ids.push(entry);
         }
     }
     ids
@@ -970,7 +966,7 @@ pub(super) fn needs_a_decision_table(lay: &Layout) -> Table {
             // that is only information only is its own class and is not listed here.
             lay.place_members.get(&r.facts.site_id).is_some_and(|m| {
                 crate::review_tree::class_of_place(m.iter().map(|x| x.bucket))
-                    == crate::review_tree::PlaceClass::NeedsDecision
+                    == FixClass::NeedsDecision
             })
         })
         .collect();
@@ -1034,19 +1030,17 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Some(row) => Cell::link(
                 v::ALL_PROBLEMS,
                 *row,
-                format!(
-                    "{} {}",
-                    g.open_site_total,
-                    v::places_word(g.open_site_total)
-                ),
+                format!("{} {}", g.to_do_places, v::places_word(g.to_do_places)),
             ),
             None => match lay.first_dep_of_fix.get(&g.id) {
                 Some(row) => Cell::link(
                     v::DEPENDENCIES,
                     *row,
                     // The advisories still to fix, as listed on the Dependencies sheet: not the
-                    // places (`open_site_total`), which count one package in a lockfile once.
-                    dependency_go_text(lay.open_advisories_of_fix.get(&g.id).copied().unwrap_or(0)),
+                    // places (`to_do_places`), which count one package in a lockfile once.
+                    dependency_go_text(
+                        lay.to_do_advisories_of_fix.get(&g.id).copied().unwrap_or(0),
+                    ),
                 ),
                 None => Cell::Empty,
             },
@@ -1069,14 +1063,14 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             )
             .put(v::H_COVERS, Cell::wrap(&g.covers))
             .put(v::H_EFFORT, Cell::text(&g.effort))
-            .put(v::H_PLACES, Cell::Num(g.open_site_total as f64))
+            .put(v::H_PLACES, Cell::Num(g.to_do_places as f64))
             .put(v::H_AREAS, Cell::text(&g.category))
             .put(
                 v::H_RULES,
                 Cell::wrap(
                     g.rules
                         .iter()
-                        .map(|r| r.line(g.open_site_total))
+                        .map(|r| r.line(g.to_do_places))
                         .collect::<Vec<_>>()
                         .join("\n"),
                 ),
@@ -1165,7 +1159,7 @@ pub(super) fn tasks_table(lay: &Layout, no_tree_note: &str) -> Table {
                             } else {
                                 String::new()
                             };
-                            v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.open_site_total)
+                            v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.to_do_places)
                         })
                         .collect::<Vec<_>>(),
                 )),
@@ -1636,7 +1630,8 @@ pub(super) fn ruled_out_table(
             .put(v::H_RULED_OUT_BY, Cell::text(v::REVIEWER))
             .put(v::H_REASON, Cell::wrap(&row.fp_reason))
             .put(v::H_ROW_ID, Cell::text(&row.facts.site_id))
-            .put(v::H_RULE_ID, Cell::text(&row.rule_id));
+            // A fitted row is the library rule's, with the made-up id as detail (#742).
+            .put(v::H_RULE_ID, Cell::text(row.rule_ids_entry(&row.rule_id)));
         table.rows.push(c.assemble(&table.cols));
     }
     for (headline, path, line, rule_id, reason, _repo) in engine {
@@ -1875,14 +1870,40 @@ pub(super) fn source_rows_tables(
                 .put(v::H_LINE, line_cell(site.line))
                 .put(v::H_REPO, Cell::text(&site.repo))
                 .put(v::H_CODE_SEEN, Cell::Mono(site.snippet.clone()))
-                .put(v::H_RULES, Cell::wrap(rule_title(&site.rule_id, corpus)))
-                .put(v::H_RULE_IDS, Cell::text(&site.rule_id));
+                .put(v::H_RULES, Cell::wrap(source_rule_title(s, corpus)))
+                .put(v::H_RULE_IDS, Cell::text(source_rule_ids(s)));
             table.rows.push(c.assemble(&table.cols));
         }
         table.empty_note = Some("No source rows were produced.".into());
         out.push(table);
     }
     out
+}
+
+/// The Rules cell of a source row: the rule its place counts under (#742). The row's own place
+/// reads as its row does on All problems; a place merged into it under a made-up id that was
+/// fitted reads as the library rule.
+fn source_rule_title(site: &SiteRow, corpus: Option<&camerata_rules::RuleSet>) -> String {
+    match site.parent {
+        SiteParent::Problem(row) if site.rule_id == row.rule_id => {
+            if row.fitted_from().is_some() {
+                row.rule_title.clone()
+            } else {
+                rule_title(&site.rule_id, corpus)
+            }
+        }
+        SiteParent::Problem(row) => rule_title(row.counted_id_of(&site.rule_id), corpus),
+        SiteParent::Dependency(_) => rule_title(&site.rule_id, corpus),
+    }
+}
+
+/// The Rule ids cell of a source row: a made-up id that was fitted is listed under its library
+/// rule, with the made-up id as detail, as on All problems (#742).
+fn source_rule_ids(site: &SiteRow) -> String {
+    match site.parent {
+        SiteParent::Problem(row) => row.rule_ids_entry(&site.rule_id),
+        SiteParent::Dependency(_) => site.rule_id.clone(),
+    }
 }
 
 fn dep_source_cells(dep: &DepRow) -> RowCells {

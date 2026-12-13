@@ -41,7 +41,7 @@ fn the_same_input_gives_the_same_pieces_and_keys() {
         a.len() > 1,
         "20 files of 700 bytes over a 4,000 target must split"
     );
-    let mut shuffled = files.clone();
+    let mut shuffled = files;
     shuffled.reverse();
     let b = plan_pieces(&one_unit(&shuffled), &shuffled, 4_000, None);
     assert_eq!(a, b);
@@ -54,7 +54,7 @@ fn a_3000_line_unit_is_one_piece() {
     // 3,000 lines of 40 bytes is 120,000 bytes, well under the 240,000 target.
     let body = "let value = compute(input, options);\n".repeat(3_000);
     let files = vec![
-        ("src/a.rs".to_string(), body.clone()),
+        ("src/a.rs".to_string(), body),
         ("src/b.rs".to_string(), "fn b() {}\n".to_string()),
     ];
     let pieces = plan_pieces(&one_unit(&files), &files, super::pieces::TARGET_BYTES, None);

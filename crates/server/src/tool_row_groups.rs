@@ -32,7 +32,7 @@ fn rate_style_lint_low(f: &mut Finding) {
     f.severity = "low".to_string();
     crate::severity_bounds::record_adjustment(
         f,
-        format!(
+        &format!(
             "severity lowered from {from} to low: a style linter's label is a strictness \
              preference, not a judgement about harm"
         ),
@@ -157,7 +157,7 @@ pub(crate) fn share_tool_causes(
         };
         for &i in &idxs {
             if findings[i].group_path != path {
-                findings[i].group_path = path.clone();
+                findings[i].group_path.clone_from(&path);
                 moved = true;
             }
             if folded {

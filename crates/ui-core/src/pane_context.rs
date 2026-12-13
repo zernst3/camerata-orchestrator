@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn the_request_body_carries_the_project_only_when_known() {
         let t = target(5);
-        let items = [t.item.clone()];
+        let items = [t.item];
         let with = serde_json::to_value(BatchRequest {
             project: Some("p1"),
             items: &items,

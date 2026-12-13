@@ -49,7 +49,7 @@ fn a_site_decision_an_edit_and_a_decided_escalation_are_personally_reviewed() {
         "dec-2",
         "rule:SEC-NO-RAW-SQL-CONCAT-1",
         &[key(2), key(3)],
-        DecisionState::Confirmed,
+        &DecisionState::Confirmed,
         "same fix",
     );
     let mut records = vec![site];

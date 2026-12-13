@@ -119,23 +119,15 @@ fn pdf_without_clock(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The reloaded report, sealed again as the app seals a stored report, renders the export the run
-/// wrote from its report in memory: every member, the PDF included.
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn the_saved_report_reloads_and_renders_the_export_the_run_wrote() {
-    if !typst_available("the_saved_report_reloads_and_renders") {
-        return;
-    }
-    reload_and_render().await;
-}
-
 /// A fresh run, the reload of its saved report and the export rendered from it, compared with the
-/// export the run wrote.
+/// export the run wrote: the reloaded report, sealed again as the app seals a stored report,
+/// renders every member of the export, the PDF included. The repository holds the deep Rust file
+/// the app job's stack test scans too (#738), so the run parses it with `syn` on the run's stack.
 async fn reload_and_render() {
     let _env = env();
     let repo = tempfile::tempdir().unwrap();
     stage_fixture(repo.path());
+    camerata_server::test_support::deep_nesting::add_deep_rust_file(repo.path());
     let out = tempfile::tempdir().unwrap();
     let export = out.path().join("run.zip");
     let llm = Scripted::new(Outage::default());
@@ -378,7 +370,9 @@ const DEFAULT_THREAD_STACK: usize = 2 * 1024 * 1024;
 /// built by value inside another is copied through every poll frame on the way down; the stages
 /// box their futures so that a test thread (or a runtime worker) never needs more than the
 /// default. Run on an explicit 2 MiB thread, so the result does not depend on how the harness
-/// picks its threads.
+/// picks its threads. It is the one full run of this check (#738): a plain `#[tokio::test]` of
+/// the same run proved nothing more. The app job's path is pinned the same way, on the same deep
+/// file, by `app_job_stack_tests` in the server crate.
 #[test]
 #[serial_test::serial(process_env)]
 fn the_reload_and_render_fit_the_default_thread_stack() {

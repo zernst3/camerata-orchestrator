@@ -457,7 +457,7 @@ fn scope3e_camerata_is_the_sole_committer_children_cannot_embed_git_state_mutati
 
     // And the child's tool surface has no Bash at all, so it cannot run `git commit` directly:
     // committing is structurally reserved to Camerata.
-    let role = child_role(subset.clone(), Path::new("/work/governed-run"));
+    let role = child_role(subset, Path::new("/work/governed-run"));
     let tools = allowed_tools_for_role(&role);
     assert!(!tools.iter().any(|t| t == "Bash"), "children have no shell");
 }

@@ -20,7 +20,8 @@
 
 use camerata_ui_core::readiness::{scan_block_text, ScanBlock};
 use camerata_ui_core::source::{
-    confirm_enabled, delta_header, refetch_options, RefetchChoice, SourceView,
+    confirm_enabled, delta_header_with_importers, refetch_options, RefetchChoice, SourceView,
+    READ_IMPORTERS_HELP, READ_IMPORTERS_LABEL,
 };
 use dioxus::prelude::*;
 use serde::Deserialize;
@@ -75,6 +76,9 @@ pub struct DeletePlanView {
 pub struct ApiError {
     pub code: String,
     pub message: String,
+    /// The rule file a refusal on a rule library that did not load in full (#816) stopped on, for
+    /// **Show**.
+    pub rule_file: Option<crate::cockpit::RuleFileProblemView>,
 }
 
 impl ApiError {
@@ -82,6 +86,7 @@ impl ApiError {
         Self {
             code: "network".to_string(),
             message: "Could not reach the Camerata server.".to_string(),
+            rule_file: None,
         }
     }
 
@@ -89,6 +94,7 @@ impl ApiError {
         Self {
             code: "unreadable".to_string(),
             message: "The server returned an unreadable response.".to_string(),
+            rule_file: None,
         }
     }
 
@@ -106,6 +112,9 @@ impl ApiError {
                 .and_then(|m| m.as_str())
                 .unwrap_or(fallback)
                 .to_string(),
+            rule_file: body
+                .get("rule_file")
+                .and_then(|f| serde_json::from_value(f.clone()).ok()),
         }
     }
 }
@@ -312,12 +321,46 @@ pub async fn refetch_source(
     Err(ApiError::from_body(&body, "The re-fetch failed."))
 }
 
-/// Start the delta retest of everything that changed since the inspection.
+/// The `data-control` mark of the **Rescan changes** button, for the click tests.
+pub const CTRL_RESCAN_CHANGES: &str = "rescan-changes";
+
+/// The `code` a refusal on a rule library that did not load in full carries (#816).
+pub const RULE_LIBRARY_REFUSAL_CODE: &str = "rule_library_not_loaded";
+
+/// The `data-control` mark of the **Also read files that import a changed file** check box beside
+/// **Rescan changes** on the Workspace card (#791).
+pub const CTRL_READ_IMPORTERS: &str = "read-importers";
+
+/// Start the delta retest of everything that changed since the inspection, reading the changed
+/// files only. A Fix verification (the unit's retest) calls this: it never widens its scope.
 pub async fn rescan_changes(project_id: &str, repo: &str) -> Result<RescanStarted, ApiError> {
+    rescan_request(project_id, repo, serde_json::json!({})).await
+}
+
+/// The Workspace card's **Rescan changes**, with its **Also read files that import a changed
+/// file** setting (#791).
+pub async fn rescan_changes_with(
+    project_id: &str,
+    repo: &str,
+    read_importers: bool,
+) -> Result<RescanStarted, ApiError> {
+    rescan_request(
+        project_id,
+        repo,
+        serde_json::json!({ "read_importers": read_importers }),
+    )
+    .await
+}
+
+async fn rescan_request(
+    project_id: &str,
+    repo: &str,
+    request: serde_json::Value,
+) -> Result<RescanStarted, ApiError> {
     let body = call(
         reqwest::Client::new()
             .post(repo_url(project_id, repo, "rescan-changes"))
-            .json(&serde_json::json!({})),
+            .json(&request),
     )
     .await?;
     if !is_ok(&body) {
@@ -336,12 +379,24 @@ pub async fn rescan_changes(project_id: &str, repo: &str) -> Result<RescanStarte
         .ok_or_else(ApiError::unreadable)?
         .to_string();
     let from = body.get("from_sha").and_then(|s| s.as_str()).unwrap_or("");
-    let header = delta_header(
+    // #791: a ticked rescan names what it also read; the counts are the server's.
+    let importers = body
+        .get("importers")
+        .filter(|i| !i.is_null())
+        .map(|i| {
+            let count = |key: &str| i.get(key).and_then(|n| n.as_u64());
+            count("files")
+                .zip(count("lines"))
+                .ok_or_else(ApiError::unreadable)
+        })
+        .transpose()?;
+    let header = delta_header_with_importers(
         from,
         body.get("commits_newer").and_then(|c| c.as_u64()),
         body.get("changed_files")
             .and_then(|c| c.as_u64())
             .unwrap_or(0),
+        importers,
     );
     Ok(RescanStarted::Job { job_id, header })
 }
@@ -475,11 +530,11 @@ pub fn DeleteSourceModalView(
                         }
                     }
                 }
-                if let Some(text) = result.clone() {
+                if let Some(text) = result {
                     p { class: "rule-modal-detail",
                         "The source code was removed from this machine. Keep this record as your proof."
                     }
-                    if let Some(note) = result_note.clone() {
+                    if let Some(note) = result_note {
                         p { class: "src-refusal", "{note}" }
                     }
                     RecordBlock { text, on_copy, on_save }
@@ -487,7 +542,7 @@ pub fn DeleteSourceModalView(
                         button { class: "btn-run", onclick: move |_| on_done.call(()), "Done" }
                     }
                 } else {
-                    match plan.clone() {
+                    match plan {
                         None => rsx! {
                             if refusal.is_none() {
                                 p { class: "rule-modal-detail", "Checking what will be removed\u{2026}" }
@@ -538,7 +593,7 @@ pub fn DeleteSourceModalView(
                             }
                         },
                     }
-                    if let Some(message) = refusal.clone() {
+                    if let Some(message) = refusal {
                         p { class: "src-refusal", "{message}" }
                     }
                     div { class: "src-modal-foot",
@@ -595,7 +650,7 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
     };
 
     let confirm = {
-        let (pid, rp) = (project_id.clone(), repo.clone());
+        let (pid, rp) = (project_id, repo.clone());
         move |()| {
             let (pid, rp, text, include) = (pid.clone(), rp.clone(), typed(), ticked());
             busy.set(true);
@@ -635,7 +690,7 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
         }
         if open() {
             DeleteSourceModalView {
-                repo: repo.clone(),
+                repo,
                 plan: plan(),
                 typed: typed(),
                 ticked: ticked(),
@@ -703,7 +758,7 @@ pub fn RefetchDialogView(
                         "\u{2715}"
                     }
                 }
-                match probe.clone() {
+                match probe {
                     ProbeState::Loading => rsx! {
                         p { class: "rule-modal-detail", "Checking GitHub\u{2026}" }
                     },
@@ -751,7 +806,7 @@ pub fn RefetchDialogView(
                     }
                 }
                 p { class: "src-destination", "Into {destination}" }
-                if let Some(message) = error.clone() {
+                if let Some(message) = error {
                     p { class: "src-refusal", "{message}" }
                 }
                 div { class: "src-modal-foot",
@@ -815,7 +870,7 @@ pub fn RefetchFlow(
     };
 
     let confirm = {
-        let (pid, rp, sha) = (project_id.clone(), repo.clone(), inspected_sha.clone());
+        let (pid, rp, sha) = (project_id, repo.clone(), inspected_sha.clone());
         move |()| {
             let (pid, rp, sha, picked) = (pid.clone(), rp.clone(), sha.clone(), choice());
             busy.set(true);
@@ -837,11 +892,11 @@ pub fn RefetchFlow(
         button { class: "btn-run", onclick: open_dialog, "Re-fetch source" }
         if open() {
             RefetchDialogView {
-                repo: repo.clone(),
-                destination: destination.clone(),
+                repo,
+                destination,
                 probe: probe(),
-                inspected_sha: inspected_sha.clone(),
-                inspected_at: inspected_at.clone(),
+                inspected_sha,
+                inspected_at,
                 choice: choice(),
                 busy: busy(),
                 error: error(),
@@ -858,6 +913,115 @@ pub fn RefetchFlow(
     }
 }
 
+// ── Finish deleting ───────────────────────────────────────────────────────────
+
+/// "Finish deleting" on the card of a repo whose source is gone but whose deletion left Claude
+/// Code session files, a session list or a saved run behind (#889): the first delete keeps those
+/// until every session they name is clear, and asking again finishes it. It asks for the repo's
+/// name, as the first delete did, and sends the same delete; the server then plans only what was
+/// left, never a checkout.
+#[component]
+pub fn FinishDeleting(
+    project_id: String,
+    repo: String,
+    /// Called with the result line once the rest is removed, so the card can reload and keep the
+    /// line (this control is gone then).
+    on_done: EventHandler<String>,
+) -> Element {
+    let mut confirming = use_signal(|| false);
+    let mut typed = use_signal(String::new);
+    let mut busy = use_signal(|| false);
+    let mut result = use_signal(|| Option::<Result<String, String>>::None);
+    let finished = matches!(result(), Some(Ok(_)));
+
+    let confirm = {
+        let (pid, rp) = (project_id, repo.clone());
+        move |_| {
+            let (pid, rp, text) = (pid.clone(), rp.clone(), typed());
+            // The button is disabled until the name matches; the handler holds the same line.
+            if text != rp || busy() {
+                return;
+            }
+            busy.set(true);
+            spawn(async move {
+                let outcome = match delete_source(&pid, &rp, &text, false).await {
+                    Ok(done) => match done.partial_message {
+                        None => Ok("The remaining Claude Code session files were removed from this machine.".to_string()),
+                        Some(why) => Err(why),
+                    },
+                    Err(e) => Err(e.message),
+                };
+                if outcome.is_ok() {
+                    confirming.set(false);
+                }
+                let line = outcome.clone();
+                result.set(Some(outcome));
+                busy.set(false);
+                if let Ok(line) = line {
+                    on_done.call(line);
+                }
+            });
+        }
+    };
+    let name_matches = typed() == repo;
+    // Marks the tests find the controls by (dynamic, so they reach the mutation stream).
+    let (fd_open, fd_name, fd_confirm) = ("fd-open", "fd-name", "fd-confirm");
+
+    rsx! {
+        div { class: "finish-deleting",
+            if !finished && !confirming() {
+                button {
+                    class: "btn-danger-outline finish-deleting-button",
+                    "data-test": fd_open,
+                    r#type: "button",
+                    onclick: move |_| {
+                        result.set(None);
+                        confirming.set(true);
+                    },
+                    "Finish deleting"
+                }
+            }
+            if confirming() && !finished {
+                p { class: "onboard-gate-b finish-deleting-confirm",
+                    "The source code is already gone, but the first delete could not remove every Claude Code session file it left. Camerata will remove the rest. Their prompts hold the client's source. Type the repository name to confirm."
+                }
+                input {
+                    class: "addressee-input finish-deleting-input",
+                    "data-test": fd_name,
+                    placeholder: "{repo}",
+                    value: "{typed}",
+                    disabled: busy(),
+                    oninput: move |e| typed.set(e.value()),
+                }
+                button {
+                    class: "btn-edit-sm",
+                    r#type: "button",
+                    disabled: busy(),
+                    onclick: move |_| confirming.set(false),
+                    "Cancel"
+                }
+                button {
+                    class: "btn-solid-danger finish-deleting-confirm-button",
+                    "data-test": fd_confirm,
+                    r#type: "button",
+                    disabled: busy() || !name_matches,
+                    onclick: confirm,
+                    if busy() { "Deleting\u{2026}" } else { "Finish deleting" }
+                }
+            }
+            match result() {
+                Some(Ok(line)) => rsx! {
+                    p { class: "onboard-gate-hint finish-deleting-result", "{line}" }
+                },
+                Some(Err(why)) => rsx! {
+                    p { class: "src-refusal finish-deleting-refusal", "{why}" }
+                },
+                None => rsx! {},
+            }
+        }
+    }
+}
+
 // ── Deletion record link ──────────────────────────────────────────────────────
 
 /// "View deletion record": opens the record's text in a modal with Copy and Save.
@@ -869,7 +1033,7 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
     let mut failed = use_signal(|| false);
 
     let show = {
-        let (pid, rid) = (project_id.clone(), record_id.clone());
+        let (pid, rid) = (project_id, record_id.clone());
         move |_| {
             let (pid, rid) = (pid.clone(), rid.clone());
             open.set(true);
@@ -883,7 +1047,7 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
         }
     };
     let shown = text().unwrap_or_default();
-    let (copy, save) = record_actions(toasts, record_id.clone(), shown.clone());
+    let (copy, save) = record_actions(toasts, record_id, shown.clone());
 
     rsx! {
         button { class: "btn-edit-sm", onclick: show, "View deletion record" }
@@ -911,26 +1075,33 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
 
 /// The primary action of a card whose source is newer than the inspection: retest only what
 /// changed. On start the job is handed to the Onboard review (the same poller every audit job
-/// uses) and the cockpit switches there.
+/// uses) and the cockpit switches there. Beside it, **Also read files that import a changed file**
+/// (#791), off on every mount: ticked, the request asks the server to read those files too.
 #[component]
 pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
     let toasts = use_toasts();
     let nav = try_consume_context::<Signal<CockpitView>>();
     let job = try_consume_context::<Signal<Option<String>>>();
     let mut busy = use_signal(|| false);
+    let mut read_importers = use_signal(|| false);
+    // The refusal of the last press when the rule library did not load in full (#816): the same
+    // sentence and the same Show as the pre-flight, inline (a toast cannot hold a link).
+    let mut refused = use_signal(|| Option::<ApiError>::None);
     rsx! {
         button {
             class: "btn-run",
+            "data-control": CTRL_RESCAN_CHANGES,
             disabled: busy(),
             title: "Retest only the files that changed since the inspection",
             onclick: move |_| {
                 let (pid, rp) = (project_id.clone(), repo.clone());
                 busy.set(true);
+                refused.set(None);
                 spawn(async move {
                     // The rescan starts an audit job (model work): hold the Bombe while it starts.
                     // The job itself is polled by the scan screen, which holds its own guard.
                     let _guard = crate::loading::LoadingGuard::new();
-                    match rescan_changes(&pid, &rp).await {
+                    match rescan_changes_with(&pid, &rp, read_importers()).await {
                         Ok(RescanStarted::NothingChanged) => push_toast(
                             toasts,
                             ToastKind::Info,
@@ -943,12 +1114,31 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                             push_toast(toasts, ToastKind::Info, header);
                             go_to(nav, CockpitView::Onboard);
                         }
+                        Err(e) if e.code == RULE_LIBRARY_REFUSAL_CODE => refused.set(Some(e)),
                         Err(e) => push_toast(toasts, ToastKind::Error, e.message),
                     }
                     busy.set(false);
                 });
             },
             if busy() { "Starting\u{2026}" } else { "Rescan changes" }
+        }
+        label { class: "audit-thorough-toggle rescan-read-importers", title: READ_IMPORTERS_HELP,
+            input {
+                r#type: "checkbox",
+                "data-control": CTRL_READ_IMPORTERS,
+                checked: read_importers(),
+                disabled: busy(),
+                "aria-description": READ_IMPORTERS_HELP,
+                onclick: move |_| read_importers.toggle(),
+            }
+            span { "{READ_IMPORTERS_LABEL}" }
+        }
+        if let Some(e) = refused() {
+            crate::cockpit::RuleLibraryRefusalNote {
+                id: "rescan-rule-library-refusal",
+                message: e.message,
+                rule_file: e.rule_file,
+            }
         }
     }
 }
@@ -1279,6 +1469,8 @@ mod tests {
     }
 
     fn render_modal(case: ModalCase) -> String {
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: ModalCase) -> Element {
             let warnings: Vec<&str> = case.warnings.iter().map(String::as_str).collect();
             rsx! {
@@ -1435,13 +1627,15 @@ mod tests {
             probe: ProbeState,
             inspected: Option<String>,
         }
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: Case) -> Element {
             rsx! {
                 RefetchDialogView {
                     repo: "acme/app".to_string(),
                     destination: "/w/acme/app".to_string(),
                     probe: case.probe.clone(),
-                    inspected_sha: case.inspected.clone(),
+                    inspected_sha: case.inspected,
                     inspected_at: Some("2026-10-24T10:05:00Z".to_string()),
                     choice: RefetchChoice::Latest,
                     busy: false,
@@ -1496,6 +1690,7 @@ mod tests {
             ProbeState::Failed(ApiError {
                 code: "no_token".to_string(),
                 message: "No GitHub token is set. Add one under Credentials.".to_string(),
+                rule_file: None,
             }),
             None,
         );
@@ -1507,6 +1702,7 @@ mod tests {
             ProbeState::Failed(ApiError {
                 code: "network".to_string(),
                 message: "could not resolve host".to_string(),
+                rule_file: None,
             }),
             None,
         );
@@ -1753,5 +1949,165 @@ mod tests {
             "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source from the Workspace tab to rescan."
         ));
         assert!(html.contains("Re-fetch source"));
+    }
+
+    // ── "Finish deleting", the real component against a stub server (#889) ──────────
+
+    #[derive(Default)]
+    struct Marked(Vec<(String, dioxus::dioxus_core::ElementId)>);
+
+    impl Marked {
+        fn take(&mut self, m: &dioxus::dioxus_core::Mutations) {
+            use dioxus::dioxus_core::{AttributeValue, Mutation};
+            for e in &m.edits {
+                if let Mutation::SetAttribute {
+                    name: "data-test",
+                    value: AttributeValue::Text(text),
+                    id,
+                    ..
+                } = e
+                {
+                    self.0.push((text.clone(), *id));
+                }
+            }
+        }
+        fn get(&self, mark: &str) -> dioxus::dioxus_core::ElementId {
+            self.0
+                .iter()
+                .rev()
+                .find(|(t, _)| t == mark)
+                .map(|(_, id)| *id)
+                .unwrap_or_else(|| panic!("no element marked {mark}: {:?}", self.0))
+        }
+    }
+
+    async fn pump_marks(vdom: &mut VirtualDom, marks: &mut Marked, ms: u64) {
+        let until = tokio::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while tokio::time::Instant::now() < until {
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_millis(10), vdom.wait_for_work())
+                    .await;
+            marks.take(&vdom.render_immediate_to_vec());
+        }
+    }
+
+    fn click_on(vdom: &VirtualDom, id: dioxus::dioxus_core::ElementId) {
+        use std::any::Any;
+        use std::rc::Rc;
+        let data: Box<dyn Any> = Box::new(dioxus::html::SerializedMouseData::default());
+        let platform: Rc<dyn Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
+        vdom.runtime()
+            .handle_event("click", dioxus::dioxus_core::Event::new(platform, true), id);
+    }
+
+    fn type_into(vdom: &VirtualDom, id: dioxus::dioxus_core::ElementId, value: &str) {
+        use std::any::Any;
+        use std::rc::Rc;
+        let data: Box<dyn Any> = Box::new(dioxus::html::SerializedFormData::new(
+            value.to_string(),
+            Default::default(),
+        ));
+        let platform: Rc<dyn Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
+        vdom.runtime()
+            .handle_event("input", dioxus::dioxus_core::Event::new(platform, true), id);
+    }
+
+    thread_local! {
+        static FINISHED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn finish_deleting_card() -> Element {
+        rsx! {
+            FinishDeleting {
+                project_id: "p1".to_string(),
+                repo: "acme/app".to_string(),
+                on_done: move |line: String| {
+                    FINISHED.with(|f| f.borrow_mut().push(line));
+                },
+            }
+        }
+    }
+
+    /// Asking sends nothing; the confirm waits for the exact repository name; then one delete is
+    /// sent with that name and the result line says the rest was removed.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn finish_deleting_asks_for_the_name_then_sends_the_delete_and_shows_the_result() {
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let (server, _env) = mounted(
+            "POST",
+            "/api/projects/p1/repos/acme%2Fapp/source/delete",
+            200,
+            serde_json::json!({ "ok": true, "record": { "id": "del-3" }, "status": {} }),
+        )
+        .await;
+        let mut vdom = VirtualDom::new(finish_deleting_card);
+        let mut marks = Marked::default();
+        marks.take(&vdom.rebuild_to_vec());
+        click_on(&vdom, marks.get("fd-open"));
+        pump_marks(&mut vdom, &mut marks, 100).await;
+        assert!(server.received_requests().await.unwrap().is_empty());
+
+        // A wrong name leaves the confirm disabled and a click sends nothing.
+        type_into(&vdom, marks.get("fd-name"), "acme/other");
+        pump_marks(&mut vdom, &mut marks, 100).await;
+        click_on(&vdom, marks.get("fd-confirm"));
+        pump_marks(&mut vdom, &mut marks, 100).await;
+        assert!(
+            server.received_requests().await.unwrap().is_empty(),
+            "a click with the wrong name sends nothing"
+        );
+
+        type_into(&vdom, marks.get("fd-name"), "acme/app");
+        pump_marks(&mut vdom, &mut marks, 100).await;
+        click_on(&vdom, marks.get("fd-confirm"));
+        pump_marks(&mut vdom, &mut marks, 500).await;
+
+        let sent = server.received_requests().await.unwrap();
+        assert_eq!(sent.len(), 1, "one delete is sent");
+        let body: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        assert_eq!(body["confirm"], "acme/app");
+        assert_eq!(body["include_uncommitted"], false);
+        let html = dioxus_ssr::render(&vdom);
+        assert!(
+            html.contains(
+                "The remaining Claude Code session files were removed from this machine."
+            ),
+            "{html}"
+        );
+        assert!(
+            !html.contains("Finish deleting"),
+            "the action is gone: {html}"
+        );
+    }
+
+    /// A refusal or a partial result is shown in plain words and the action stays.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn finish_deleting_shows_why_it_could_not_finish_and_keeps_the_action() {
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let (_server, _env) = mounted(
+            "POST",
+            "/api/projects/p1/repos/acme%2Fapp/source/delete",
+            200,
+            serde_json::json!({ "ok": false, "code": "partial", "record": { "id": "del-4" },
+                "message": "1 location could not be removed; see the record." }),
+        )
+        .await;
+        let mut vdom = VirtualDom::new(finish_deleting_card);
+        let mut marks = Marked::default();
+        marks.take(&vdom.rebuild_to_vec());
+        click_on(&vdom, marks.get("fd-open"));
+        pump_marks(&mut vdom, &mut marks, 100).await;
+        type_into(&vdom, marks.get("fd-name"), "acme/app");
+        pump_marks(&mut vdom, &mut marks, 100).await;
+        click_on(&vdom, marks.get("fd-confirm"));
+        pump_marks(&mut vdom, &mut marks, 500).await;
+        let html = dioxus_ssr::render(&vdom);
+        assert!(
+            html.contains("1 location could not be removed; see the record."),
+            "{html}"
+        );
+        assert!(html.contains("finish-deleting-confirm-button"), "{html}");
     }
 }

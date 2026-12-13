@@ -123,7 +123,7 @@ fn writeback_before_restore_contaminates_repo_selection() {
     // repo_selection starts with saved picks (set by the use_future async restore).
     let mut repo_selection: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
-    repo_selection.insert(SINGLE_REPO_SELECTION_KEY.to_string(), saved_picks.clone());
+    repo_selection.insert(SINGLE_REPO_SELECTION_KEY.to_string(), saved_picks);
 
     // BUG: writeback fires first (before restore applied picks to checkboxes).
     // The table checkboxes still show the recommended-only seed. Writeback reads THOSE
@@ -140,7 +140,7 @@ fn writeback_before_restore_contaminates_repo_selection() {
         .clone();
     let mut restored_sorted = restored.clone();
     restored_sorted.sort();
-    let mut expected_sorted = recommended_only_seed.clone();
+    let mut expected_sorted = recommended_only_seed;
     expected_sorted.sort();
     assert_eq!(
         restored_sorted, expected_sorted,
@@ -187,7 +187,7 @@ fn restore_before_writeback_preserves_user_picks() {
         if let Some(ids) = map.get(SINGLE_REPO_SELECTION_KEY) {
             ids.clone() // table checkboxes now reflect saved picks
         } else {
-            recommended_only_seed.clone() // fallback (fresh view)
+            recommended_only_seed // fallback (fresh view)
         }
     };
     let selection_restored = true; // restore sets this
@@ -200,14 +200,14 @@ fn restore_before_writeback_preserves_user_picks() {
     );
     repo_selection.insert(
         SINGLE_REPO_SELECTION_KEY.to_string(),
-        current_table_selection.clone(),
+        current_table_selection,
     );
 
     // repo_selection now holds the user's effective picks — no contamination.
     let final_selection = repo_selection.get(SINGLE_REPO_SELECTION_KEY).unwrap();
     let mut final_sorted = final_selection.clone();
     final_sorted.sort();
-    let mut picks_sorted = saved_picks.clone();
+    let mut picks_sorted = saved_picks;
     picks_sorted.sort();
     assert_eq!(
         final_sorted, picks_sorted,
@@ -416,7 +416,7 @@ fn applied_row_domain_prefers_corpus_over_prefix_fallback() {
             repos: vec![],
         },
         bucket: SelectionBucket::Selections,
-        corpus: Some(corpus.clone()),
+        corpus: Some(corpus),
     };
     assert_eq!(row.domain(), "rust:dioxus");
     assert_eq!(row.title(), "Icons render as inline SVG");

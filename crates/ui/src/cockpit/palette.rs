@@ -145,7 +145,7 @@ fn PaletteHost(link: PaletteLink, open: PaletteOpen) -> Element {
     let mut open_sig = link.open;
     let on_run = link.on_run;
     let entries = use_signal({
-        let list = open.entries.clone();
+        let list = open.entries;
         move || list
     });
 

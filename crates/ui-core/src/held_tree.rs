@@ -297,7 +297,7 @@ pub fn held_tree(gate: &ExportGateView, tree: &TreeView) -> Vec<HeldNode> {
         pl.node.count += 1;
         let r = pl.child(HeldLevel::Row, &p.row.key, &p.label);
         r.node.count = 1;
-        r.node.reason = p.reason.clone();
+        r.node.reason.clone_from(&p.reason);
         r.node.door = Some(p.door.clone());
         r.node.action = "Go to row".to_string();
     }

@@ -388,6 +388,7 @@ impl CarryTally {
                 [only] => Some(only.clone()),
                 _ => None,
             },
+            importers_read: 0,
         })
     }
 }

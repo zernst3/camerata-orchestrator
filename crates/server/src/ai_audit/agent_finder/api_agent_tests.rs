@@ -2364,11 +2364,12 @@ fn no_serve_arm_returns_client_text_without_the_one_fence() {
             body.contains("fence("),
             "the {arm} arm returns room text without `fence(`"
         );
-        // The only unframed room text is the engine's own checklist, and only in the Read arm.
+        // The only unframed room text is the engine's own (the checklist and, with the rule
+        // index on, the rule files: #787), and only in the Read arm.
         assert_eq!(
-            body.contains("is_checklist_path("),
+            body.contains("is_engine_text_path("),
             arm == "\"Read\" =>",
-            "only the Read arm may serve the checklist unframed"
+            "only the Read arm may serve the engine's own text unframed"
         );
     }
 }

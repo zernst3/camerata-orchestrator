@@ -46,10 +46,11 @@
 //!   same path and locks that one while the first still holds the old one. Removed after the
 //!   unlock, a second taker can lock the old file in between, and a third then creates a new file
 //!   and locks it too: two holders of one run. A kept file is one file, so one lock. The file
-//!   goes only with the delete of a whole run: the cleanup's, made under the run's lock with
-//!   `run.json` removed first, so the run is no longer one anything can open; and a project
-//!   delete or a checkout purge, which delete the run folders they cover without taking the lock
-//!   (moving them to the lock is #815).
+//!   goes only with the delete of a whole run, always made under the run's lock with `run.json`
+//!   removed first, so the run is no longer one anything can open: the cleanup's, and a project
+//!   delete's or a checkout purge's (#815). Those two take the lock of every run folder they
+//!   cover ([`lock_for_delete`]) before they remove anything, refuse the whole delete when any of
+//!   those runs is live, and hold the locks until each folder is gone.
 //! * **The cleanup locks only what it may delete.** The listed record rules a run out (not
 //!   complete with no newer complete run of the same commits, or a client engagement's) without
 //!   its lock; only a run the listing allows is locked, and then decided again on the record read
@@ -72,10 +73,17 @@
 
 pub mod engine_pin;
 pub mod figures;
+pub mod inspection_date;
 pub mod journal;
 pub mod recheck;
+mod resume_cost;
+mod resume_latest;
 pub mod rule_snapshot;
 pub mod store_only;
+mod tree_state;
+
+pub use inspection_date::stamp_inspection_date;
+pub use resume_latest::resolve_run_to_resume;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -297,6 +305,13 @@ pub struct ModelsRecord {
     /// run saved before it was recorded, which read every admitted file.
     #[serde(default)]
     pub scan_exclusions: Vec<String>,
+    /// Whether the agent finder's rule index (#787, experimental) was on when the run started,
+    /// so a resume reviews the remaining pieces the same way and replays the stored ones under
+    /// the check they were answered under, whatever the project's setting is now. False (the
+    /// serde default) for a run saved before it was recorded: no such run had the index on.
+    /// Not part of [`Self::matches_for_resume`]: [`Self::hold_finder_rule_index`] keeps it.
+    #[serde(default)]
+    pub finder_rule_index: bool,
 }
 
 /// The agent finder's default model when a run saved without a recorded finder model started.
@@ -341,6 +356,9 @@ impl ModelsRecord {
                 String::new()
             },
             scan_exclusions: controls.scope.patterns().to_vec(),
+            finder_rule_index: controls.finder
+                == crate::ai_audit::agent_finder::FinderChoice::Agent
+                && controls.review.finder_rule_index,
         }
     }
 
@@ -406,6 +424,30 @@ impl ModelsRecord {
             format!(
                 "The finder stays on {}, the one this run started with.",
                 finder_word(recorded)
+            )
+        })
+    }
+
+    /// Hold a resumed run to the rule index setting it started with (#787), and return the run
+    /// note when that differs from what the controls chose (the project's setting now). Stored
+    /// pieces are replayed under the check they were answered under: a piece answered from the
+    /// whole checklist read no rule file, so checking it with the index on would leave every
+    /// rule of it not completed on every resume. A run saved before the setting was recorded
+    /// reads as off. Call it after [`Self::hold_finder`]: a run held to the engine reads no
+    /// checklist, so the value is held but no note is returned (#885).
+    pub fn hold_finder_rule_index(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        let recorded = self.finder_rule_index;
+        let differs = controls.review.finder_rule_index != recorded;
+        controls.review.finder_rule_index = recorded;
+        let reads_a_checklist =
+            controls.finder == crate::ai_audit::agent_finder::FinderChoice::Agent;
+        (differs && reads_a_checklist).then(|| {
+            format!(
+                "The rule index stays {}, the setting this run started with.",
+                if recorded { "on" } else { "off" }
             )
         })
     }
@@ -481,6 +523,12 @@ pub enum RunOrigin {
     Cli,
     /// The cockpit's scan job; resumed from the cockpit with "Run what remains".
     Cockpit,
+    /// One pass of `camerata repeatability` on the Claude Code backend (#907): a measurement with
+    /// no report, saved so its folder holds the list of the pass's Claude Code sessions. Nothing
+    /// resumes, reruns or rechecks it and no project lists it; `camerata run delete-source` and a
+    /// project's "Delete source" (which reaches every run covering its checkouts) remove its
+    /// sessions.
+    Repeatability,
 }
 
 impl RunOrigin {
@@ -489,6 +537,7 @@ impl RunOrigin {
         match self {
             Self::Cli => "command line",
             Self::Cockpit => "cockpit",
+            Self::Repeatability => "repeatability command",
         }
     }
 }
@@ -526,6 +575,14 @@ pub struct RunRecord {
     /// for a run started from scratch and for runs saved before this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restarted_from: Option<String>,
+    /// When the inspection started, RFC 3339 in UTC (#780): the inspection date every surface of
+    /// the package prints (the PDF cover and page footers, the workbook footers and Index, the
+    /// manifest and README). Read once from the run clock ([`crate::run_clock`]) when the run is
+    /// created and never changed: a resume, a rerun and a recheck keep it, so a run resumed on a
+    /// later day still prints the day it started. `None` for a run saved before it was recorded;
+    /// that run keeps the date its saved report already carries ([`stamp_inspection_date`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_started_at: Option<String>,
     /// Names the project (the repos together) so the cleanup and `latest` can find its runs.
     pub project_key: String,
     pub repos: Vec<RepoRecord>,
@@ -566,6 +623,15 @@ pub struct RunRecord {
     /// is read by this settled state instead (fail closed). Every finish clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reopened_from: Option<ReopenedFrom>,
+    /// Whether any stage of the run ran with model redaction off, so a model read raw code and
+    /// may have quoted a key in text it wrote. `Some(true)` is set on any start, resume or recheck
+    /// with the switch off and never cleared (a refused attempt that restores `run.json` carries it
+    /// over); an import reads it and marks the importing process, and changes no record; `Some(false)` is a run every process of
+    /// which had it on; `None` is a run saved before this was recorded, which is treated as
+    /// marked. While a process works on a run that is not `Some(false)`, model-written text is
+    /// masked at the seal ([`crate::onboard::redact::mask_model_written`], #856 story 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_model_input: Option<bool>,
     /// The seal ([`report_seal`]) of the report whose package was last released from this run,
     /// once a recheck of the complete run opened it or a recheck's export was written (#646).
     /// Unlike the status it outlives a recheck that ends held, so every later recheck still knows
@@ -1193,66 +1259,7 @@ impl std::error::Error for RunStoreError {}
 
 // ── The repo state ───────────────────────────────────────────────────────────────────────────
 
-/// The state of a repo's working tree that decides whether stored replies still apply.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TreeState {
-    pub commit: Option<String>,
-    pub clean: bool,
-    /// A digest of the status and the diff against HEAD.
-    pub digest: String,
-    /// The paths git reports as changed or new, in path order. Named in the refusal of a resume,
-    /// an operator-only message; never stored, never put in a package.
-    pub changed: Vec<String>,
-}
-
-/// Read the commit and the tree state of `dir` with git. A folder that is not a git checkout has
-/// no commit and a digest of nothing, so it can never be resumed against a different tree.
-pub fn tree_state(dir: &Path) -> TreeState {
-    use sha2::{Digest, Sha256};
-    let git = |args: &[&str]| -> Option<Vec<u8>> {
-        let out = std::process::Command::new("git")
-            .current_dir(dir)
-            .args(args)
-            .output()
-            .ok()?;
-        out.status.success().then_some(out.stdout)
-    };
-    let commit = git(&["rev-parse", "HEAD"])
-        .map(|b| String::from_utf8_lossy(&b).trim().to_string())
-        .filter(|c| !c.is_empty());
-    let status = git(&["status", "--porcelain", "-z", "--untracked-files=all"]);
-    let diff = git(&["diff", "HEAD", "--no-ext-diff"]);
-    let clean = status.as_ref().is_some_and(Vec::is_empty);
-    let changed = status.as_deref().map(changed_paths).unwrap_or_default();
-    let mut hasher = Sha256::new();
-    hasher.update(status.unwrap_or_default());
-    hasher.update([0u8]);
-    hasher.update(diff.unwrap_or_default());
-    TreeState {
-        commit,
-        clean,
-        digest: hex(&hasher.finalize()),
-        changed,
-    }
-}
-
-/// The paths in the output of `git status --porcelain -z`, in path order. A rename or copy entry
-/// is followed by its old path, which is not a changed file of its own.
-fn changed_paths(status: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(status);
-    let mut tokens = text.split('\0').filter(|t| !t.is_empty());
-    let mut paths = Vec::new();
-    while let Some(entry) = tokens.next() {
-        let Some(path) = entry.get(3..) else { continue };
-        paths.push(path.to_string());
-        if matches!(entry.as_bytes().first(), Some(b'R' | b'C')) {
-            tokens.next();
-        }
-    }
-    paths.sort();
-    paths.dedup();
-    paths
-}
+pub use tree_state::{tree_state, TreeState};
 
 /// At most [`CHANGED_PATHS_NAMED`] of `paths`, then how many more.
 fn named_changes(paths: &[String]) -> String {
@@ -1434,6 +1441,10 @@ impl RunStore {
     /// alike: a run whose rules cannot be kept is not created, because it could never be
     /// exported.
     pub fn create(new: NewRun<'_>) -> Result<Arc<Self>, RunStoreError> {
+        // The inspection date (#780), read once, before anything is saved: a fixed test clock that
+        // cannot be read refuses the run rather than dating it by the system clock.
+        crate::run_clock::check().map_err(|e| RunStoreError::Refused(e.to_string()))?;
+        let inspection_started_at = crate::run_clock::now_rfc3339();
         let session = Session::begin();
         let run_id = new_run_id();
         let dir = runs_dir().join(&run_id);
@@ -1490,6 +1501,7 @@ impl RunStore {
             reruns: Vec::new(),
             released_seal: None,
             restarted_from: new.restarted_from,
+            inspection_started_at: Some(inspection_started_at),
             project_key: new.project_key,
             repos,
             rules_fingerprint: new.ai_scan_key.directives_fingerprint.clone(),
@@ -1504,6 +1516,7 @@ impl RunStore {
             segments: vec![session.segment_now()],
             export_held: false,
             reopened_from: None,
+            raw_model_input: crate::onboard::redact::note_run_model_redaction(Some(false)),
         };
         let lock = RunLock::acquire(&dir)?;
         let store = Arc::new(Self {
@@ -1555,6 +1568,9 @@ impl RunStore {
         bytes: Vec<u8>,
         rerun_misses: Option<store_only::StoreOnlyMisses>,
     ) -> Result<Arc<Self>, RunStoreError> {
+        // A run saved before #780 gets its inspection date now, in the same write that marks it
+        // running, from what it already states; refused in plain words when nothing reads.
+        inspection_date::fill_for_old_run(&mut record, &dir)?;
         // Remember what the run was, in the same write that marks it running.
         // A complete run's report is the one its released package was made from (#646): its seal
         // is recorded in this same write, so it outlives a recheck that ends held.
@@ -1572,6 +1588,8 @@ impl RunStore {
         } else {
             None
         };
+        record.raw_model_input =
+            crate::onboard::redact::note_run_model_redaction(record.raw_model_input);
         record.attempt += 1;
         record.status = RunStatus::Running;
         record.incomplete_reasons.clear();
@@ -1768,6 +1786,11 @@ impl RunStore {
     /// fresh piece on both, and the app's resume route can tell a checkpoint pause from the
     /// folder (`checkpoint_stopped`).
     pub fn arm_checkpoint(&self, controls: &mut crate::cost_cap::RunControls) {
+        // A new run keeps the plan its pre-flight priced, so a resume can price the pieces it
+        // leaves from the same figures (#576). A resume finds the plan already kept.
+        if let Some(plan) = &controls.checkpoint.plan {
+            plan.save_preflight(&self.dir);
+        }
         if controls.checkpoint.plan.is_none() {
             controls.checkpoint.plan =
                 crate::cost_checkpoint::CheckpointPlan::from_stored(&self.dir);
@@ -1793,6 +1816,19 @@ impl RunStore {
     /// resume ([`crate::cost_cap::RunControls::stored_spend_usd`]).
     pub fn stored_usd(&self) -> f64 {
         journal::stored_spend(&self.dir)
+    }
+
+    /// [`Self::stored_usd`] for a resume that runs under the spend limit `limit`. With a limit, a
+    /// stored reply whose cost cannot be worked out (no recorded figure, and no list price for
+    /// its tokens) refuses the resume in plain words: the limit could not count the whole run,
+    /// and counting that reply as nothing would let the run spend past it (#576). With no limit
+    /// the figure only informs, and the resume says what it leaves out.
+    pub fn stored_usd_for_limit(&self, limit: Option<f64>) -> Result<f64, String> {
+        let spend = resume_cost::stored_spend(&self.dir);
+        match (limit, spend.unpriced_sentence()) {
+            (Some(limit), Some(why)) => Err(unpriced_refusal(&self.run_id(), limit, &why)),
+            _ => Ok(spend.usd),
+        }
     }
 
     pub fn run_id(&self) -> String {
@@ -1869,6 +1905,14 @@ impl RunStore {
     /// [`ModelsRecord::hold_finder`] for this run.
     pub fn hold_finder(&self, controls: &mut crate::cost_cap::RunControls) -> Option<String> {
         self.record().models.hold_finder(controls)
+    }
+
+    /// [`ModelsRecord::hold_finder_rule_index`] for this run.
+    pub fn hold_finder_rule_index(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        self.record().models.hold_finder_rule_index(controls)
     }
 
     /// The secret the prompt tokens of this run are drawn from.
@@ -2138,6 +2182,23 @@ impl Drop for RunStore {
             .take();
         if let Some(mut bytes) = saved {
             // The notes kept on every way out go back with the record ([`Self::keep_note`]).
+            // So does the mark that a stage of this process ran with model redaction off: it is
+            // never cleared, so a refused attempt that set it leaves it set (#856 story 3).
+            let marked = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .record
+                .raw_model_input
+                == Some(true);
+            if marked {
+                if let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    v["raw_model_input"] = serde_json::Value::Bool(true);
+                    if let Ok(with_mark) = serde_json::to_vec_pretty(&v) {
+                        bytes = with_mark;
+                    }
+                }
+            }
             let kept =
                 std::mem::take(&mut *self.kept_notes.lock().unwrap_or_else(|e| e.into_inner()));
             if !kept.is_empty() {
@@ -2226,13 +2287,84 @@ fn lock_saved_run(dir: &Path) -> Result<RunLock, RunStoreError> {
     RunLock::take(path, file)
 }
 
+/// What a delete of a whole run folder holds while it removes it ([`lock_for_delete`]).
+pub enum DeleteLock {
+    /// The run's lock, held: nothing can open, resume or clean up the run until it is dropped,
+    /// and the folder is deleted before it is.
+    Held(RunLock),
+    /// The folder is not there: nothing to lock and nothing to delete.
+    Absent,
+}
+
+/// Take the lock on the run in `dir` for a delete of its whole folder: a project delete or a
+/// checkout purge (#815), the same order as the cleanup's (see the module docs). Refused as
+/// [`RunStoreError::Busy`] while another process (or another handle in this one) holds it, with
+/// the run named (`<run id> (process <pid>)`): a run a live process works on is never deleted.
+///
+/// Unlike [`lock_saved_run`], a folder whose `run.json` is gone is still locked, not refused:
+/// what is left of a run an earlier delete could not finish (its record marked
+/// [`DELETING_RECORD_FILE`]) is listed again by the delete planners and removed under the lock
+/// too.
+pub fn lock_for_delete(dir: &Path) -> Result<DeleteLock, RunStoreError> {
+    lock_hook(LockPoint::BeforeTake, dir);
+    match std::fs::symlink_metadata(dir) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(DeleteLock::Absent),
+        Err(e) => return Err(RunStoreError::Io(format!("{}: {e}", dir.display()))),
+    }
+    let path = dir.join("lock.json");
+    // The folder can be deleted between the look above and here: nothing is made in its place.
+    let file = match open_lock_file(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(DeleteLock::Absent),
+        Err(e) => return Err(RunStoreError::Io(format!("{}: {e}", path.display()))),
+    };
+    match RunLock::take(path.clone(), file) {
+        Ok(lock) => Ok(DeleteLock::Held(lock)),
+        Err(RunStoreError::Busy(_)) => {
+            let id = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| dir.display().to_string());
+            Err(RunStoreError::Busy(match read_json::<LockFile>(&path) {
+                Some(lock) => format!("{id} (process {})", lock.pid),
+                None => id,
+            }))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn load_record(dir: &Path) -> Result<RunRecord, RunStoreError> {
     load_record_bytes(dir).map(|(record, _)| record)
 }
 
+/// The name `run.json` is given, under the run's lock, by a delete of the whole run folder, just
+/// before the folder is removed (#815). From then on the run cannot be opened, listed or resumed
+/// (nothing reads this name but the two delete planners, [`runs_covering`] and
+/// [`runs_of_project`]), yet a folder whose removal stopped part way is still attributed to its
+/// project and checkouts, so the next delete lists it, locks it and removes the rest.
+pub const DELETING_RECORD_FILE: &str = "run.json.deleting";
+
+/// The record a delete plans from: `run.json`, or, when it is not there, the record an earlier
+/// delete marked ([`DELETING_RECORD_FILE`]) before it could not finish removing the folder.
+fn load_record_for_delete(dir: &Path) -> Result<RunRecord, RunStoreError> {
+    match std::fs::symlink_metadata(dir.join("run.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            load_record_file(dir, DELETING_RECORD_FILE).map(|(record, _)| record)
+        }
+        _ => load_record(dir),
+    }
+}
+
 /// The run's record and the bytes of `run.json` it was read from.
 fn load_record_bytes(dir: &Path) -> Result<(RunRecord, Vec<u8>), RunStoreError> {
-    let bytes = std::fs::read(dir.join("run.json")).map_err(|_| no_saved_run(dir))?;
+    load_record_file(dir, "run.json")
+}
+
+/// The record in the file `name` of the run folder `dir`, and the bytes it was read from.
+fn load_record_file(dir: &Path, name: &str) -> Result<(RunRecord, Vec<u8>), RunStoreError> {
+    let bytes = std::fs::read(dir.join(name)).map_err(|_| no_saved_run(dir))?;
     let record: RunRecord = serde_json::from_slice(&bytes).map_err(|_| no_saved_run(dir))?;
     if record.schema != STORE_SCHEMA_VERSION {
         return Err(RunStoreError::Refused(format!(
@@ -2258,7 +2390,7 @@ pub struct RunSummary {
     #[serde(default)]
     pub project_id: Option<String>,
     /// Why the cockpit may not list the run under a project, in plain words: set for a cockpit run
-    /// saved before runs recorded their project.
+    /// saved before runs recorded their project, and for a pass of `camerata repeatability`.
     #[serde(default)]
     pub note: Option<String>,
     pub project_key: String,
@@ -2267,6 +2399,11 @@ pub struct RunSummary {
     pub remaining: Vec<String>,
     pub incomplete_reasons: Vec<String>,
 }
+
+/// The note a pass of `camerata repeatability` carries in the listing (#907).
+pub const REPEATABILITY_PASS_NOTE: &str = "a pass of `camerata repeatability`: it has no \
+    report and is never resumed; `camerata run delete-source --run <id>` removes its Claude Code \
+    sessions";
 
 /// The note a cockpit run saved before runs recorded their project carries in the listing.
 pub const UNPLACED_COCKPIT_RUN_NOTE: &str =
@@ -2295,8 +2432,13 @@ pub fn list_runs_in(root: &Path) -> Vec<RunSummary> {
                 state,
                 origin: record.origin,
                 project_id: record.project_id.clone(),
-                note: (record.origin == RunOrigin::Cockpit && record.project_id.is_none())
-                    .then(|| UNPLACED_COCKPIT_RUN_NOTE.to_string()),
+                note: match record.origin {
+                    RunOrigin::Cockpit if record.project_id.is_none() => {
+                        Some(UNPLACED_COCKPIT_RUN_NOTE.to_string())
+                    }
+                    RunOrigin::Repeatability => Some(REPEATABILITY_PASS_NOTE.to_string()),
+                    _ => None,
+                },
                 project_key: record.project_key.clone(),
                 repos: record.repos.iter().map(|r| r.name.clone()).collect(),
                 attempt: record.attempt,
@@ -2373,6 +2515,16 @@ pub struct InspectionSummary {
     /// The refusal for [`Self::other_build`], in the words a resume would refuse with
     /// ([`engine_pin::other_build_refusal`]), naming the kept folder when it is known.
     pub build_refusal: Option<String>,
+    /// Whether the app offers "Delete source" on this row (#889): no project owns the run and it
+    /// kept a list of Claude Code sessions. The list route clears it for a run imported into a
+    /// project (that project's own delete reaches its sessions) and for a live run.
+    #[serde(default)]
+    pub can_delete_source: bool,
+    /// Whether the app offers "Import into a project" on this row (#906): a `camerata inspect`
+    /// run no process works on. The list route clears it for a run already imported. The import
+    /// itself refuses, with the reason, a run that is not complete.
+    #[serde(default)]
+    pub can_import: bool,
 }
 
 /// Every saved inspection under `root` that `belongs` to the project being asked about, newest
@@ -2426,11 +2578,20 @@ pub fn list_inspections_in(
                 built_from: record.pin.as_ref().and_then(|p| p.build.built_from.clone()),
                 other_build,
                 build_refusal,
+                can_delete_source: record.project_id.is_none()
+                    && status != InspectionStatus::Live
+                    && crate::session_lists::run_list_path(&dir).is_file(),
+                can_import: record.origin == RunOrigin::Cli && status != InspectionStatus::Live,
             })
         })
         .collect();
     out.sort_by(|a, b| b.id.cmp(&a.id));
     out
+}
+
+/// Load the record of the saved run in folder `dir` without taking its lock.
+pub fn read_record_in(dir: &Path) -> Result<RunRecord, RunStoreError> {
+    load_record(dir)
 }
 
 /// Load a saved run's record without taking its lock.
@@ -2457,7 +2618,9 @@ pub fn record_release_from_app(run_id: &str) -> Result<(), RunStoreError> {
 
 /// Resolve `run` (an id, or `latest`) to a run id. `latest` is the newest run that is not
 /// complete and was started from `origin` (the place asking can resume only its own); with
-/// `project_key` it is the newest of that project.
+/// `project_key` it is the newest of that project. A held run counts (a recheck finishes it); a
+/// resume or a rerun resolves with [`resolve_run_to_resume`], which passes over the runs it
+/// would refuse (#622).
 pub fn resolve_run(
     run: &str,
     project_key: Option<&str>,
@@ -2466,9 +2629,11 @@ pub fn resolve_run(
     if run != "latest" {
         return Ok(run.to_string());
     }
+    // A repeatability pass has no work a resume could do (#907): it is no candidate anywhere.
     let unfinished: Vec<RunSummary> = list_runs()
         .into_iter()
         .filter(|r| r.state != RunState::Complete && project_key.is_none_or(|k| r.project_key == k))
+        .filter(|r| r.origin != RunOrigin::Repeatability)
         .collect();
     if let Some(found) = unfinished.iter().find(|r| r.origin == origin) {
         return Ok(found.run_id.clone());
@@ -2478,7 +2643,7 @@ pub fn resolve_run(
     } else {
         let elsewhere = match origin {
             RunOrigin::Cli => RunOrigin::Cockpit,
-            RunOrigin::Cockpit => RunOrigin::Cli,
+            RunOrigin::Cockpit | RunOrigin::Repeatability => RunOrigin::Cli,
         };
         format!(
             "there is no saved run started from the {} that still has work left to do; {} \
@@ -2620,6 +2785,14 @@ pub fn check_repo_trees(
                 saved.name, record.run_id
             ));
         };
+        if let Some(why) = &now.unread {
+            return refuse(format!(
+                "repository {} could not be read to check that it is as run {} left it ({why}); \
+                 nothing is resumed on a tree that was not read. Make the repository readable, \
+                 or start a new run",
+                saved.name, record.run_id
+            ));
+        }
         if now.commit != saved.commit {
             return refuse(format!(
                 "repository {} is at commit {} now; run {} was made at commit {}. Check out \
@@ -2630,20 +2803,32 @@ pub fn check_repo_trees(
                 saved.commit.as_deref().map_or("(none)".to_string(), short),
             ));
         }
-        let unchanged = now.digest == saved.tree_at_start
-            || saved.tree_at_end.as_deref() == Some(now.digest.as_str());
-        if !unchanged {
-            let which = if now.changed.is_empty() {
-                String::new()
-            } else {
-                format!(" (changed paths now: {})", named_changes(&now.changed))
-            };
+        // Either recorded tree may be of either digest version (see `tree_state`).
+        let compared: Vec<tree_state::Compared> = std::iter::once(saved.tree_at_start.as_str())
+            .chain(saved.tree_at_end.as_deref())
+            .map(|digest| tree_state::compare(digest, now))
+            .collect();
+        if compared.contains(&tree_state::Compared::Same) {
+            continue;
+        }
+        if compared.contains(&tree_state::Compared::EarlierFormWithChanges) {
             return refuse(format!(
-                "repository {} has changes that were not there when run {} was made (an edited \
-                 or new file){which}; put the tree back as it was, or start a new run",
+                "repository {} had uncommitted changes when run {} was made, and an earlier \
+                 version of Camerata recorded them in a form this version cannot compare with \
+                 the tree now; start a new run",
                 saved.name, record.run_id
             ));
         }
+        let which = if now.changed.is_empty() {
+            String::new()
+        } else {
+            format!(" (changed paths now: {})", named_changes(&now.changed))
+        };
+        return refuse(format!(
+            "repository {} has changes that were not there when run {} was made (an edited or \
+             new file){which}; put the tree back as it was, or start a new run",
+            saved.name, record.run_id
+        ));
     }
     Ok(())
 }
@@ -2654,47 +2839,16 @@ fn short(commit: &str) -> String {
 
 // ── The estimate of what a resume would spend ────────────────────────────────────────────────
 
-/// What a resume is expected to cost, and what it will do.
-#[derive(Debug, Clone, Serialize)]
-pub struct ResumeEstimate {
-    /// Parts that will run again, in plain words.
-    pub remaining: Vec<String>,
-    /// Model calls that are stored and good, and will not be sent again.
-    pub calls_stored: usize,
-    /// Model calls that failed or were set aside, and will be sent again.
-    pub calls_to_send_again: usize,
-    /// The upper estimate in US dollars of the work that remains.
-    pub usd: f64,
-    /// What the stored calls cost when they were made, in US dollars.
-    pub stored_usd: f64,
-    /// How the figure was reached, in one sentence.
-    pub basis: String,
-}
+pub use resume_cost::ResumeEstimate;
 
-impl ResumeEstimate {
-    /// The text the CLI prints and the cockpit shows before a resume.
-    pub fn render(&self) -> String {
-        let mut out = String::from("Resume: what remains\n");
-        if self.remaining.is_empty() {
-            out.push_str("  nothing; every part is done\n");
-        }
-        for part in &self.remaining {
-            out.push_str(&format!("  - {part}\n"));
-        }
-        out.push_str(&format!(
-            "  {} model call(s) stored and not sent again; {} to send again\n",
-            self.calls_stored, self.calls_to_send_again
-        ));
-        out.push_str(&format!(
-            "  estimated cost of the remaining work: up to ${:.2} ({})\n",
-            self.usd, self.basis
-        ));
-        out.push_str(&format!(
-            "  the stored calls cost ${:.2} when they were made; a spend limit counts it\n",
-            self.stored_usd
-        ));
-        out
-    }
+/// The refusal of a resume of `run_id` under the spend limit `limit` when part of what the run
+/// already spent cannot be priced (`why`, from [`resume_cost::StoredSpend::unpriced_sentence`]).
+fn unpriced_refusal(run_id: &str, limit: f64, why: &str) -> String {
+    format!(
+        "Run {run_id} cannot be resumed under its spend limit of ${limit:.2}: {why}, so the \
+         limit cannot count what the run already spent. Nothing was sent to a model. Start the \
+         inspection again to run it under a limit."
+    )
 }
 
 /// The estimate for resuming the run in `run_id`, from what its folder holds.
@@ -2706,16 +2860,17 @@ pub fn estimate_resume(run_id: &str) -> Result<ResumeEstimate, RunStoreError> {
 
 /// Open the saved run `run_id` to resume it: refuse in plain words when anything its stored
 /// replies depend on differs now, and say what remains and what it should cost. Returns the opened
-/// store and the text to show before any work starts. THE one implementation of "resume": the
-/// command line (`camerata inspect --resume`) and the cockpit's "Run what remains" both come
-/// through it.
+/// store and the estimate to show before any work starts: the caller renders it under the spend
+/// limit the resume runs with ([`ResumeEstimate::under_limit`]), the limit its run-time spend guard
+/// holds. THE one implementation of "resume": the command line (`camerata inspect --resume`) and
+/// the cockpit's "Run what remains" both come through it.
 pub fn open_for_resume(
     run_id: &str,
     sources: &[(String, PathBuf)],
     ai_scan_key: &AiScanKey,
     models: &ModelsRecord,
     pin: &engine_pin::EnginePin,
-) -> Result<(Arc<RunStore>, String), RunStoreError> {
+) -> Result<(Arc<RunStore>, ResumeEstimate), RunStoreError> {
     // The trees do not depend on the record, so they are read before the lock, which keeps the
     // time the lock refuses a second opener short.
     let trees = sources
@@ -2744,7 +2899,7 @@ pub fn open_for_resume(
     if let Some(note) = note {
         store.add_note(&note);
     }
-    Ok((store, estimate.render()))
+    Ok((store, estimate))
 }
 
 /// Open the saved run `run_id` to rerun its deterministic stages on this build with no model calls
@@ -2839,7 +2994,9 @@ pub struct ResumePreview {
 pub fn preview_resume(run_id: &str) -> Result<ResumePreview, RunStoreError> {
     let dir = runs_dir().join(run_id);
     let record = load_record(&dir)?;
-    let estimate = journal::estimate_remaining(&dir, &record);
+    // The resume runs under the limit the run saved, and its spend guard holds it there.
+    let estimate = journal::estimate_remaining(&dir, &record)
+        .under_limit(record.args["max_cost_usd"].as_f64());
     let trees = record
         .repos
         .iter()
@@ -2854,7 +3011,14 @@ pub fn preview_resume(run_id: &str) -> Result<ResumePreview, RunStoreError> {
         corpus_version: None,
     })
     .err()
-    .map(|e| e.to_string());
+    .map(|e| e.to_string())
+    .or_else(|| {
+        // The limit the resume would run under is the one the run saved; part of what it already
+        // spent that cannot be priced refuses it, as the resume itself would.
+        let limit = record.args["max_cost_usd"].as_f64()?;
+        let why = resume_cost::stored_spend(&dir).unpriced_sentence()?;
+        Some(unpriced_refusal(&record.run_id, limit, &why))
+    });
     Ok(ResumePreview {
         run_id: record.run_id.clone(),
         state: record.state(liveness_of(&dir)),
@@ -2945,7 +3109,9 @@ pub fn finish_run(
 /// The saved runs under `runs_root` that cover `checkout` (a run lists the folders it inspected).
 /// A run holds model answers derived from the client's code, so deleting a checkout deletes
 /// these too. A multi-repo run that includes the checkout goes whole, as the project cache does.
-/// The list is read without any run's lock, and the purge that deletes it takes none (#815).
+/// The list is read without any run's lock; the purge that deletes it takes each run's lock
+/// ([`lock_for_delete`]) before it removes anything (#815). A run folder an earlier delete could
+/// not finish removing is listed by its marked record ([`DELETING_RECORD_FILE`]).
 pub fn runs_covering(runs_root: &Path, checkout: &Path) -> Vec<PathBuf> {
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let wanted = canon(checkout);
@@ -2956,7 +3122,7 @@ pub fn runs_covering(runs_root: &Path, checkout: &Path) -> Vec<PathBuf> {
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|dir| {
-            load_record(dir).is_ok_and(|r| {
+            load_record_for_delete(dir).is_ok_and(|r| {
                 r.repos
                     .iter()
                     .any(|repo| canon(Path::new(&repo.dir)) == wanted)
@@ -2985,7 +3151,8 @@ pub struct ProjectRuns {
 /// run (no project recorded) belongs to the project when it covers one of `own_dirs`, unless it
 /// also covers one of `other_dirs` (another project's checkout), when it is `shared` and kept.
 /// `live` is a look at each run's lock, not the lock itself: the project delete that follows takes
-/// no run's lock (#815).
+/// each run's lock ([`lock_for_delete`]) before it removes anything (#815). A run folder an earlier
+/// delete could not finish removing is listed by its marked record ([`DELETING_RECORD_FILE`]).
 pub fn runs_of_project(
     runs_root: &Path,
     project_id: &str,
@@ -3002,7 +3169,7 @@ pub fn runs_of_project(
     let mut dirs: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
     dirs.sort();
     for dir in dirs {
-        let Ok(record) = load_record(&dir) else {
+        let Ok(record) = load_record_for_delete(&dir) else {
             continue;
         };
         let covered: Vec<PathBuf> = record
@@ -3037,11 +3204,26 @@ pub fn runs_of_project(
 /// is deleted only when a newer complete run exists for the same commits, and neither a run a
 /// live process works on nor a client engagement's run (it holds the sealed report the app
 /// imports) is ever deleted here. Returns the ids deleted.
-pub fn prune_runs(project_key: &str, keep: usize) -> Vec<String> {
-    prune_runs_in(&runs_dir(), project_key, keep)
+///
+/// `claude_dir` is Claude Code's session folder: a run's Claude Code sessions are removed before
+/// its folder (#889), because the folder holds the only list of their ids. A run whose sessions
+/// cannot all be removed (or whose list cannot be read, or that names sessions when there is no
+/// folder to remove them from) is kept, and the cleanup tries it again next time.
+pub fn prune_runs(project_key: &str, keep: usize, claude_dir: Option<&Path>) -> Vec<String> {
+    prune_runs_in_with(&runs_dir(), project_key, keep, claude_dir)
 }
 
+/// [`prune_runs_in_with`] for runs that name no Claude Code session (what the cleanup tests use).
 pub fn prune_runs_in(root: &Path, project_key: &str, keep: usize) -> Vec<String> {
+    prune_runs_in_with(root, project_key, keep, None)
+}
+
+pub fn prune_runs_in_with(
+    root: &Path,
+    project_key: &str,
+    keep: usize,
+    claude_dir: Option<&Path>,
+) -> Vec<String> {
     let mut runs: Vec<RunRecord> = list_runs_in(root)
         .into_iter()
         .filter(|r| r.project_key == project_key)
@@ -3084,10 +3266,35 @@ pub fn prune_runs_in(root: &Path, project_key: &str, keep: usize) -> Vec<String>
         let Ok(run) = load_record(&dir) else {
             continue;
         };
-        // The record goes first, under the lock: from then on the folder is no run anything can
-        // open or list, even if the rest of it cannot be deleted.
-        if deletable(&run, newer) && std::fs::remove_file(dir.join("run.json")).is_ok() {
-            let _ = std::fs::remove_dir_all(&dir);
+        if !deletable(&run, newer) {
+            continue;
+        }
+        // The run's Claude Code sessions go first (#889): its folder holds the only list of
+        // their ids, so a run whose sessions cannot all be removed stays, ids and all.
+        let Ok((_, ids)) =
+            crate::client_source::run_sessions::remove_listed_session_ids(claude_dir, &dir)
+        else {
+            continue;
+        };
+        // The record goes next, under the lock (and the list's lock, #940, so no session listed
+        // since is lost with the folder): from then on the folder is no run anything can open or
+        // list, even if the rest of it cannot be deleted.
+        let removed = crate::client_source::purge::remove_after_sessions_with(
+            claude_dir,
+            &dir,
+            &ids,
+            None,
+            |dir| match std::fs::remove_file(dir.join("run.json")) {
+                Ok(()) => {
+                    let _ = std::fs::remove_dir_all(dir);
+                    crate::client_source::PurgeOutcome::Removed
+                }
+                Err(e) => crate::client_source::PurgeOutcome::Failed {
+                    error: e.to_string(),
+                },
+            },
+        );
+        if removed.is_clear() {
             deleted.push(run.run_id.clone());
         }
         drop(lock);
@@ -3097,3 +3304,6 @@ pub fn prune_runs_in(root: &Path, project_key: &str, keep: usize) -> Vec<String>
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "run_store/tree_state_tests.rs"]
+mod tree_state_tests;
