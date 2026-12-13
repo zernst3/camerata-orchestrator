@@ -189,6 +189,12 @@ pub struct CheckOutcome {
     /// no whole read of the rule's file, so the answer came from the index line alone. In
     /// checklist order. The issue judges the index on this rate (#787); empty with the index off.
     pub not_applicable_from_index: Vec<String>,
+    /// With the rule index on: the rule files the agent asked for and got no line of, as the
+    /// room names them, each once and sorted. A path under the rules folder that this part's
+    /// room does not hold (a rule routed to another part, a misspelt id), or one of the part's
+    /// own rule files every read of which returned nothing. The rule's text never reached the
+    /// agent, so it is reported, never passed over in silence. Empty with the index off.
+    pub rule_files_not_given: Vec<String>,
     /// Citations to a rule that is not on the checklist (the problem stays uncited).
     pub foreign_citations: Vec<Citation>,
     /// Citations to a rule on the checklist about a problem that exists.
@@ -366,18 +372,96 @@ fn rule_block(rule: &ChecklistRule) -> String {
     out
 }
 
-/// One line of the rule index: `- ID | Title | When it applies: ... | Stacks: ... | Text: path`.
-/// A part with nothing to say is left out; the id, the title and the file always stay.
+/// One entry of the rule index: `- ID | Title | Stacks: ... | Text: path | When it applies: ...`.
+/// A part with nothing to say is left out; the id, the title and the file always stay. "When it
+/// applies" comes last, so however long it is the stacks and the file stay on the entry's first
+/// line; a long entry goes on over indented lines ([`within_read_lines`]).
 fn index_line(rule: &ChecklistRule, path: &str) -> String {
     let mut parts = vec![rule.id.clone(), one_line(&rule.title)];
-    if let Some(when) = &rule.applies_when {
-        parts.push(format!("When it applies: {when}"));
-    }
     if !rule.stacks.is_empty() {
         parts.push(format!("Stacks: {}", rule.stacks.join(", ")));
     }
     parts.push(format!("Text: {path}"));
+    if let Some(when) = &rule.applies_when {
+        parts.push(format!("When it applies: {when}"));
+    }
     format!("- {}\n", parts.join(" | "))
+}
+
+/// What starts each line a long line goes on over: an indent, so the line reads as part of the
+/// line before it (a Markdown list item or paragraph goes on).
+const CONTINUATION: &str = "  ";
+
+/// `text` with every line longer than [`MAX_READ_LINE_CHARS`] characters wrapped onto lines of
+/// at most that many: the command line Read cuts a longer line, so a line past the limit is
+/// text the agent was never shown whole (#787). A line within the limit is left as it is, so the
+/// whole checklist of the shipped rules is byte for byte what it was. A long line breaks at a
+/// space, the space giving way to a line break and [`CONTINUATION`]; a word longer than a line
+/// is split between two characters. Nothing of the text is dropped.
+///
+/// [`MAX_READ_LINE_CHARS`]: super::room::MAX_READ_LINE_CHARS
+fn within_read_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let (body, end) = match line.strip_suffix('\n') {
+            Some(body) => (body, "\n"),
+            None => (line, ""),
+        };
+        out.push_str(&wrap_line(body, super::room::MAX_READ_LINE_CHARS));
+        out.push_str(end);
+    }
+    out
+}
+
+/// One line (no line break in it) as lines of at most `max` characters, see [`within_read_lines`].
+fn wrap_line(line: &str, max: usize) -> String {
+    if line.chars().count() <= max {
+        return line.to_string();
+    }
+    let indent = CONTINUATION.chars().count();
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut len = 0usize;
+    // True while the current line holds nothing of the text yet (at most its indent).
+    let mut fresh = true;
+    for word in line.split(' ') {
+        let mut rest = word;
+        loop {
+            let need = rest.chars().count() + usize::from(!fresh);
+            if len + need <= max {
+                if !fresh {
+                    current.push(' ');
+                }
+                current.push_str(rest);
+                len += need;
+                fresh = false;
+                break;
+            }
+            if !fresh {
+                // The word goes to the next line; the space before it becomes the line break.
+                lines.push(std::mem::replace(&mut current, CONTINUATION.to_string()));
+                len = indent;
+                fresh = true;
+                continue;
+            }
+            // A word longer than a whole line: as much of it as fits, the rest on the next line.
+            let split = rest
+                .char_indices()
+                .nth(max - len)
+                .map_or(rest.len(), |(at, _)| at);
+            current.push_str(&rest[..split]);
+            lines.push(std::mem::replace(&mut current, CONTINUATION.to_string()));
+            len = indent;
+            rest = &rest[split..];
+            if rest.is_empty() {
+                break;
+            }
+        }
+    }
+    if !fresh {
+        lines.push(current);
+    }
+    lines.join("\n")
 }
 
 /// The opening of `checklist.md` and its three steps. The whole checklist and the rule index
@@ -479,7 +563,10 @@ impl Checklist {
         self.rule_file_paths()
             .into_iter()
             .zip(&self.rules)
-            .map(|(path, rule)| (path, rule_block(rule).trim_start_matches('\n').to_string()))
+            .map(|(path, rule)| {
+                let text = within_read_lines(&rule_block(rule));
+                (path, text.trim_start_matches('\n').to_string())
+            })
             .collect()
     }
 
@@ -498,19 +585,19 @@ impl Checklist {
         for rule in &self.rules {
             out.push_str(&rule_block(rule));
         }
-        out
+        within_read_lines(&out)
     }
 
     /// The text of `_camerata/checklist.md` with the rule index on (#787): the same three
     /// instructions and the same answer contract, a paragraph on opening a rule's file, then one
-    /// line per rule: its id, title, when it applies, its stack tags and the file that holds its
-    /// text.
+    /// line per rule: its id, title, its stack tags, the file that holds its text and when it
+    /// applies, wrapped so no line is longer than one read shows whole.
     fn render_index(&self) -> String {
         let mut out = String::from(concat!(
             checklist_steps!(),
-            "This list is an index: one line for each rule, with its id, its title, when it \
-             applies, its stacks and the file that holds its full text (its directive, suggested \
-             severity and options). Open a rule's file and read all of it whenever the rule is \
+            "This list is an index: one line for each rule, with its id, its title, its stacks, \
+             the file that holds its full text (its directive, suggested severity and options) \
+             and when it applies. A long line goes on over the indented lines below it. Open a rule's file and read all of it whenever the rule is \
              relevant to code you read, and always before you cite the rule or answer it \
              `problems`, `clean` or `not_a_problem_here`: such an answer for a rule whose whole \
              file you did not read is not accepted. You may answer `not_applicable` from the index line alone \
@@ -523,7 +610,7 @@ impl Checklist {
         for (rule, path) in self.rules.iter().zip(self.rule_file_paths()) {
             out.push_str(&index_line(rule, &path));
         }
-        out
+        within_read_lines(&out)
     }
 
     /// Check the agent's answers against the problems it wrote and the trace. Nothing the model
@@ -644,6 +731,9 @@ impl Checklist {
                 .is_some_and(|ranges| covers(ranges, lines))
         };
         let mut out = CheckOutcome::default();
+        if self.rule_index {
+            out.rule_files_not_given = rule_files_not_given(&rule_files, trace);
+        }
         for (index, rule) in self.rules.iter().enumerate() {
             // An answer that needs the rule's text, for a rule whose file was not read whole.
             let unread = self.rule_index && !read_whole(index);
@@ -800,6 +890,52 @@ impl Checklist {
         }
         out
     }
+}
+
+/// The rule files (#787) the trace shows the agent asked for and got no line of, as the room
+/// names them, each once and sorted: a path under the rules folder that is not one of `own` (the
+/// part's rule files), or one of `own` that every read of returned nothing. Names are matched
+/// ignoring letter case, as the read check matches them.
+fn rule_files_not_given(own: &[(String, String)], trace: &[ToolEvent]) -> Vec<String> {
+    let dir = super::room::RULES_DIR;
+    // By the name in lower case: the name as first asked for, and whether any read returned a line.
+    let mut asked: BTreeMap<String, (String, bool)> = BTreeMap::new();
+    for e in trace {
+        let ToolEvent::Read {
+            path,
+            lines_returned,
+            ..
+        } = e
+        else {
+            continue;
+        };
+        let Some(name) = super::room::normalize(path) else {
+            continue;
+        };
+        let in_rules = name.len() > dir.len()
+            && name
+                .get(..dir.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(dir));
+        if !in_rules {
+            continue;
+        }
+        let entry = asked
+            .entry(name.to_ascii_lowercase())
+            .or_insert_with(|| (name.clone(), false));
+        entry.1 |= *lines_returned > 0;
+    }
+    let mut out: Vec<String> = asked
+        .into_iter()
+        .filter_map(|(lower, (named, got))| {
+            match own.iter().find(|(p, _)| p.to_ascii_lowercase() == lower) {
+                None => Some(named),
+                Some((path, _)) if !got => Some(path.clone()),
+                Some(_) => None,
+            }
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// Whether the inclusive line ranges cover every line from 1 to `lines`.

@@ -1060,7 +1060,7 @@ pub(crate) fn parse_session_in(
 /// One Read as trace events. The Read tool cuts a line over the character limit, so a line of
 /// `long_lines` that the read returned was not shown whole: the read is split around it, and the
 /// line is covered by no event.
-fn split_read(
+pub(crate) fn split_read(
     path: String,
     first_line: usize,
     line_count: usize,
