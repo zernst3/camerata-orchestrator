@@ -46,20 +46,48 @@ pub enum SessionFiles {
     Unreadable { why: String },
 }
 
+/// Where a listed run stands: the saved run's own state, or `Unreadable` for a run folder whose
+/// record (`run.json`) cannot be read but that keeps a list of Claude Code sessions (#997).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutsideStatus {
+    Complete,
+    Incomplete,
+    Interrupted,
+    Live,
+    Unreadable,
+}
+
+impl From<InspectionStatus> for OutsideStatus {
+    fn from(status: InspectionStatus) -> Self {
+        match status {
+            InspectionStatus::Complete => Self::Complete,
+            InspectionStatus::Incomplete => Self::Incomplete,
+            InspectionStatus::Interrupted => Self::Interrupted,
+            InspectionStatus::Live => Self::Live,
+        }
+    }
+}
+
+/// The note on a run whose record cannot be read: what the row and the command line say.
+pub const UNREADABLE_NOTE: &str = "run record could not be read";
+
 /// One saved run outside every project, as the app and the command line list it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OutsideRun {
     pub id: String,
-    /// When it was started (RFC 3339).
+    /// When it was started (RFC 3339); empty when the record cannot be read.
     pub started: String,
     pub repos: Vec<String>,
-    /// The backend it ran on, as recorded (`api` or `cli`).
+    /// The backend it ran on, as recorded (`api` or `cli`); empty when the record cannot be read.
     pub backend: String,
     /// The backend in plain words.
     pub backend_label: String,
-    /// Where it was started: `cli` (`camerata inspect`) or `repeatability`.
-    pub origin: RunOrigin,
-    pub status: InspectionStatus,
+    /// Where it was started: `cli` (`camerata inspect`) or `repeatability`; absent when the
+    /// record cannot be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<RunOrigin>,
+    pub status: OutsideStatus,
     pub session_files: SessionFiles,
     /// [`Self::session_files`] in the one sentence the app and the command line print.
     pub session_files_line: String,
@@ -195,8 +223,42 @@ fn is_outside(sets: &[crate::routes::ProjectRepoSet], record: &RunRecord) -> boo
             .any(|set| crate::routes::run_belongs_to_project(sets, &set.id, record))
 }
 
-/// Every saved command line run outside every project, newest first. Runs that cannot be read
-/// (another layout version) are left out, as the inspections list leaves them out. Blocking.
+/// The row of the run folder `dir` whose record cannot be read, when it keeps a list of Claude
+/// Code sessions (#997): its id is the folder's name, it has no start, repositories, backend or
+/// origin, and it offers "Delete source" (not while a process holds it) and no import. `None` when
+/// it keeps no list (nothing to find or delete), when the folder's name is not a run id, or when a
+/// project holds it as an imported run (that project's delete reaches its sessions). Blocking.
+fn unreadable_row(
+    state: &AppState,
+    dir: &Path,
+    present: Option<&BTreeSet<String>>,
+) -> Option<OutsideRun> {
+    let id = dir.file_name()?.to_str()?.to_string();
+    crate::run_import::run_dir_in(dir.parent()?, &id).ok()?;
+    let list = crate::session_lists::run_list_path(dir);
+    std::fs::symlink_metadata(&list).ok()?;
+    if state.inspections.find_run(&id).is_some() {
+        return None;
+    }
+    let session_files = session_files_of(present, dir);
+    let live = crate::run_store::liveness_of(dir) == crate::run_store::Liveness::Live;
+    Some(OutsideRun {
+        id,
+        started: String::new(),
+        repos: Vec::new(),
+        backend: String::new(),
+        backend_label: String::new(),
+        origin: None,
+        status: OutsideStatus::Unreadable,
+        session_files_line: session_files.line(),
+        can_delete_source: !live,
+        can_import: false,
+        session_files,
+    })
+}
+
+/// Every saved command line run outside every project, newest first, then the runs whose record
+/// cannot be read but that keep a list of sessions (#997). Blocking.
 pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
     let sets = crate::routes::project_repo_sets(state);
     // The Claude Code folder is read once for the whole list (AGENTS.md SPIRIT-OPTIMIZE-1).
@@ -215,6 +277,13 @@ pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
         dirs.sort();
         for dir in dirs {
             let Ok(record) = crate::run_store::read_record_in(&dir) else {
+                // A record that cannot be read but a list of sessions that exists (#997): the
+                // run is listed so its sessions can be found and deleted.
+                if let Some(row) = unreadable_row(state, &dir, present.as_ref()) {
+                    if seen.insert(row.id.clone()) {
+                        out.push(row);
+                    }
+                }
                 continue;
             };
             // The folder in use comes first: a run left in two folders is the first one's, as
@@ -234,8 +303,8 @@ pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
                 repos: record.repos.iter().map(|r| r.name.clone()).collect(),
                 backend: record.models.backend.clone(),
                 backend_label: backend_label(&record.models.backend),
-                origin: record.origin,
-                status,
+                origin: Some(record.origin),
+                status: status.into(),
                 session_files_line: session_files.line(),
                 can_delete_source: !live && session_files != SessionFiles::None,
                 can_import: !live && record.origin == RunOrigin::Cli,
@@ -243,7 +312,14 @@ pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
             });
         }
     }
-    out.sort_by(|a, b| b.started.cmp(&a.started).then_with(|| b.id.cmp(&a.id)));
+    // Newest first; a run with no start (an unreadable record) after every dated run.
+    out.sort_by(|a, b| {
+        let dated = |r: &OutsideRun| !r.started.is_empty();
+        dated(b)
+            .cmp(&dated(a))
+            .then_with(|| b.started.cmp(&a.started))
+            .then_with(|| b.id.cmp(&a.id))
+    });
     out
 }
 
@@ -254,13 +330,20 @@ pub fn render_text(runs: &[OutsideRun]) -> String {
     }
     let mut out = String::new();
     for run in runs {
+        if run.status == OutsideStatus::Unreadable {
+            out.push_str(&format!(
+                "{}  {UNREADABLE_NOTE}\n  {}\n",
+                run.id, run.session_files_line
+            ));
+            continue;
+        }
+        let origin = run.origin.map_or("unknown origin", RunOrigin::label);
         out.push_str(&format!(
-            "{}  started {}  {}  {}  ({})\n  {}\n",
+            "{}  started {}  {}  {}  ({origin})\n  {}\n",
             run.id,
             run.started,
             run.repos.join(" + "),
             run.backend_label,
-            run.origin.label(),
             run.session_files_line
         ));
     }
