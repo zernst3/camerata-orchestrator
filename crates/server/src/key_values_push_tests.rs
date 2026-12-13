@@ -9,6 +9,9 @@
 //! shows the same send going through.
 
 use super::*;
+// Named apart, as the other tests do, so the scan of `push_branch`'s callers (#415) reads only
+// the files that call it in the app.
+use crate::workspace::push_branch as push_primitive;
 
 /// A git repository in `dir` with a first commit, as the unit's worktree or Ship's clone is.
 fn init_repo(dir: &std::path::Path) {
@@ -65,7 +68,7 @@ fn push(
         dir.to_path_buf(),
         branch.to_string(),
     );
-    async move { crate::workspace::push_branch(&projects, &keys, &dir, &repo, &branch, "tok").await }
+    async move { push_primitive(&projects, &keys, &dir, &repo, &branch, "tok").await }
 }
 
 /// The refusal names no value: not in its sentence, not in the error chain.
