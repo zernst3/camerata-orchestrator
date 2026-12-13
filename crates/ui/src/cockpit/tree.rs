@@ -41,18 +41,11 @@ use camerata_ui_core::tree::batch::{
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::tree::keys::{keys_hint, tree_command, tree_keys_armed, TreeCommand};
 use camerata_ui_core::tree::shell::{lane_for_key, NOT_GROUP_REVIEWED, NO_INSPECTION};
-use camerata_ui_core::tree::state::{
-    Load, LoadedSites, SitesRequest, TreeIndex, TreeRef, TreeState,
-};
-use camerata_ui_core::tree::{
-    count_terms, decision_cell, dom_token, file_line, indent_px, is_fully_decided, is_outlier,
-    kind_tag_of, marker_cell, severity_badge, severity_label, stage1_cell, stage2_cell, thousands,
-    CountTone, DecisionTone,
-};
+use camerata_ui_core::tree::state::{SitesRequest, TreeIndex, TreeRef, TreeState};
+use camerata_ui_core::tree::thousands;
 use camerata_ui_core::triage::{KeyMods, PaneCommand, PaneFocus, TriageState};
 use dioxus::prelude::*;
 
-use super::scan::kind_chip_parts;
 use super::site_detail::code_bridge::use_code_bridge;
 use super::site_detail::{use_detail, DetailEvent, DetailPanel, SiteDetailView};
 use camerata_ui::review_io::{fetch_page, read_all_sites, ReviewApi};
@@ -228,7 +221,6 @@ pub(crate) fn TreeScreen(
     let armed = tree_keys_armed(focus);
     let prompt_open = prompt.is_some();
     let cursor_kind = state.cursor_kind();
-    let blocks = tree_blocks(&index, &state);
     let focused_node = match &state.cursor {
         Some(TreeRef::Node(id)) => index.node(id).cloned(),
         _ => None,
@@ -309,35 +301,16 @@ pub(crate) fn TreeScreen(
                             }
                             on_key.call((key, mods));
                         },
-                        for block in blocks {
-                            {
-                                match block {
-                                    Block::Node { node, open, focused } => rsx! {
-                                        NodeRow {
-                                            key: "n-{node.id}",
-                                            node: *node,
-                                            open,
-                                            focused,
-                                            on_toggle,
-                                            on_focus: on_focus_node,
-                                        }
-                                    },
-                                    Block::Sites { node, loaded, cursor_key } => rsx! {
-                                        SiteTable {
-                                            key: "s-{node}",
-                                            node,
-                                            loaded,
-                                            cursor_key,
-                                            ticked: state.ticked.clone(),
-                                            on_focus_site,
-                                            on_tick,
-                                            on_goto,
-                                            on_more,
-                                            on_retry: on_retry_node,
-                                        }
-                                    },
-                                }
-                            }
+                        review_table::ReviewTable {
+                            index: index.clone(),
+                            state: state.clone(),
+                            on_toggle,
+                            on_focus_node,
+                            on_focus_site,
+                            on_tick,
+                            on_goto,
+                            on_more,
+                            on_retry: on_retry_node,
                         }
                     }
                     div { class: "pane-actions tree-keys",
@@ -427,381 +400,6 @@ fn site_position(state: &TreeState, node: &str, row: &SiteRow) -> String {
         .position(|r| r.site_key == row.site_key)
         .map_or(0, |p| p + 1);
     format!("{at} of {}", thousands(loaded.total.max(loaded.rows.len())))
-}
-
-// ── Blocks ────────────────────────────────────────────────────────────────────────────────
-
-/// One piece of the left column: a node header, or the sites of an open sub-group under it.
-#[derive(Clone, PartialEq, Debug)]
-pub(crate) enum Block {
-    Node {
-        node: Box<TreeNodeView>,
-        open: bool,
-        focused: bool,
-    },
-    Sites {
-        node: String,
-        loaded: LoadedSites,
-        cursor_key: Option<String>,
-    },
-}
-
-/// The left column as blocks, in order: only what shows (the top level, and under an open node
-/// its children, or for an open sub-group its sites).
-pub(crate) fn tree_blocks(index: &TreeIndex, state: &TreeState) -> Vec<Block> {
-    let mut out = Vec::new();
-    let mut stack: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
-    stack.reverse();
-    while let Some(id) = stack.pop() {
-        let Some(node) = index.node(&id) else {
-            continue;
-        };
-        let open = state.is_open(&id);
-        out.push(Block::Node {
-            node: Box::new(node.clone()),
-            open,
-            focused: state.cursor == Some(TreeRef::Node(id.clone())),
-        });
-        if !open {
-            continue;
-        }
-        if index.holds_sites(&id) {
-            if let Some(loaded) = state.loaded.get(&id) {
-                let cursor_key = match &state.cursor {
-                    Some(TreeRef::Site { node, key }) if *node == id => Some(key.clone()),
-                    _ => None,
-                };
-                out.push(Block::Sites {
-                    node: id.clone(),
-                    loaded: loaded.clone(),
-                    cursor_key,
-                });
-            }
-        } else {
-            let kids: Vec<String> = index.children(&id).map(|n| n.id.clone()).collect();
-            stack.extend(kids.into_iter().rev());
-        }
-    }
-    out
-}
-
-// ── A node header ─────────────────────────────────────────────────────────────────────────
-
-/// One node of the tree: chevron, a green check when every site is decided, the label and the
-/// counts line (spec section 2).
-#[component]
-fn NodeRow(
-    node: TreeNodeView,
-    open: bool,
-    focused: bool,
-    on_toggle: Callback<String>,
-    on_focus: Callback<String>,
-) -> Element {
-    let token = dom_token(&node.id);
-    let indent = indent_px(node.level);
-    let terms = count_terms(&node.counts);
-    let decided = is_fully_decided(&node.counts);
-    let id_toggle = node.id.clone();
-    let id_focus = node.id.clone();
-    let class = match (focused, node.thrown_out) {
-        (true, true) => "tree-node focused thrown-out",
-        (true, false) => "tree-node focused",
-        (false, true) => "tree-node thrown-out",
-        (false, false) => "tree-node",
-    };
-    let flags = node.flags.join("\n");
-    let n_flags = node.flags.len();
-    rsx! {
-        div {
-            class: "{class}",
-            id: "tree-node-{token}",
-            "data-node": "{token}",
-            style: "margin-left: {indent}px",
-            onclick: move |_| on_focus.call(id_focus.clone()),
-            button {
-                class: "tree-chevron",
-                title: if open { "Close" } else { "Open" },
-                "aria-expanded": "{open}",
-                onclick: move |e| {
-                    e.stop_propagation();
-                    on_toggle.call(id_toggle.clone());
-                },
-                if open { "v" } else { ">" }
-            }
-            if decided {
-                span { class: "tree-check", title: "Every site here is decided", "\u{2713}" }
-            }
-            span { class: "tree-label", title: "{node.label}", "{node.label}" }
-            if n_flags > 0 {
-                span { class: "tree-flag", title: "{flags}",
-                    if n_flags == 1 { "1 flag" } else { "{n_flags} flags" }
-                }
-            }
-            span { class: "tree-counts",
-                for (i, term) in terms.into_iter().enumerate() {
-                    span {
-                        key: "{i}",
-                        class: match term.tone {
-                            CountTone::Plain => "",
-                            CountTone::Amber => "count-amber",
-                            CountTone::Orange => "count-orange",
-                            CountTone::Red => "count-red",
-                        },
-                        if i > 0 { "\u{b7} " }
-                        "{term.text}"
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ── The sites of a sub-group ──────────────────────────────────────────────────────────────
-
-/// The sites loaded so far under an open sub-group, with "Show next 500" under them.
-#[component]
-fn SiteTable(
-    node: String,
-    loaded: LoadedSites,
-    cursor_key: Option<String>,
-    ticked: BTreeSet<String>,
-    on_focus_site: Callback<(String, String)>,
-    on_tick: Callback<String>,
-    on_goto: Callback<(String, String, String)>,
-    on_more: Callback<String>,
-    on_retry: Callback<String>,
-) -> Element {
-    let indent = indent_px(camerata_api_types::review_view::TreeLevel::Subgroup) + 16;
-    let node_token = dom_token(&node);
-    let more_label = loaded.show_more_label();
-    let first_load = loaded.rows.is_empty() && loaded.load == Load::Loading;
-    rsx! {
-        div { class: "tree-sites", style: "margin-left: {indent}px", "data-node": "{node_token}",
-            if first_load {
-                p { class: "sites-loading", "Loading sites" }
-            }
-            if !loaded.rows.is_empty() {
-                table { class: "site-table",
-                    // Widths that fit the header of every column whole, in pixels, not a share
-                    // of the window (#1137): a share gave "SEV..." and "Unresolve d" in a narrow
-                    // lane. The Headline column takes what is left; the table scrolls sideways
-                    // inside its lane when the lane is narrower than the columns together. Long
-                    // cells clip with their full text on hover; words never break mid-word.
-                    colgroup {
-                        col { style: "width: 28px" }
-                        col { style: "width: 150px" }
-                        col { style: "width: 84px" }
-                        col { style: "width: 72px" }
-                        col { style: "width: 190px" }
-                        col {}
-                        col { style: "width: 100px" }
-                        col { style: "width: 120px" }
-                        col { style: "width: 200px" }
-                        col { style: "width: 56px" }
-                    }
-                    thead {
-                        tr {
-                            th { class: "col-tick", "" }
-                            th { "Markers" }
-                            th { "Severity" }
-                            th { "Kind" }
-                            th { "File:line" }
-                            th { "Headline" }
-                            th { "Stage 1" }
-                            th { "Stage 2" }
-                            th { "Decision" }
-                            th { class: "col-ask", "Ask" }
-                        }
-                    }
-                    tbody {
-                        for row in loaded.rows.iter().cloned() {
-                            SiteRowView {
-                                key: "{dom_token(&row.site_key)}",
-                                node: node.clone(),
-                                focused: cursor_key.as_deref() == Some(row.site_key.as_str()),
-                                ticked: ticked.contains(&row.site_key),
-                                row,
-                                on_focus_site,
-                                on_tick,
-                                on_goto,
-                            }
-                        }
-                    }
-                }
-            }
-            {
-                match &loaded.load {
-                    Load::Failed(message) => rsx! {
-                        div { class: "sites-error",
-                            span { "{message}" }
-                            button {
-                                class: "btn-edit-sm",
-                                onclick: {
-                                    let node = node.clone();
-                                    move |_| on_retry.call(node.clone())
-                                },
-                                "Retry"
-                            }
-                        }
-                    },
-                    // A refresh after a write keeps the rows and says nothing: a line that came
-                    // and went under the table would move the tree below it (#799).
-                    Load::Loading if !first_load && !loaded.refreshing => rsx! {
-                        p { class: "sites-loading", "Loading the next sites" }
-                    },
-                    _ => rsx! {},
-                }
-            }
-            if let Some(label) = more_label {
-                // Kept through a refresh after a write, so the tree below does not move; a press
-                // then asks for nothing until the page is in (`request_more`).
-                if loaded.load == Load::Idle || loaded.refreshing {
-                    div { class: "sites-more",
-                        button {
-                            class: "btn-edit-sm",
-                            onclick: {
-                                let node = node.clone();
-                                move |_| on_more.call(node.clone())
-                            },
-                            "{label}"
-                        }
-                        span { "{thousands(loaded.rows.len())} of {thousands(loaded.total)} loaded" }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// One site row (spec section 5, "Columns of a site row").
-#[component]
-fn SiteRowView(
-    node: String,
-    row: SiteRow,
-    focused: bool,
-    ticked: bool,
-    on_focus_site: Callback<(String, String)>,
-    on_tick: Callback<String>,
-    on_goto: Callback<(String, String, String)>,
-) -> Element {
-    let token = dom_token(&row.site_key);
-    let cell = marker_cell(&row);
-    let also = camerata_ui_core::tree::place::also_match_chip(&row);
-    let pointer = camerata_ui_core::tree::place::carried_pointer(&row);
-    let carrier = row.carried_by.clone();
-    let fold = cell.fold_label();
-    let fold_tip = cell.fold_tip();
-    let (kind_class, kind_label, kind_tip) = kind_chip_parts(kind_tag_of(&row));
-    let decision = decision_cell(&row);
-    let outlier = is_outlier(&row);
-    let escalated = row
-        .markers
-        .contains(&camerata_api_types::review_view::Marker::Escalated);
-    let mut class = String::from("site-row");
-    if row.severity == "critical" {
-        class.push_str(" finding-row-critical");
-    }
-    if escalated {
-        class.push_str(" row-escalated");
-    }
-    if row.held.is_some() {
-        class.push_str(" row-held");
-    }
-    if row.carried_by.is_some() {
-        class.push_str(" row-carried");
-    }
-    if focused {
-        class.push_str(" focused");
-    }
-    let stage2 = stage2_cell(&row);
-    let ask = crate::cockpit::ask::AskTarget::of_site(&row);
-    let key_row = row.site_key.clone();
-    let key_tick = row.site_key.clone();
-    let node_row = node.clone();
-    rsx! {
-        tr {
-            class: "{class}",
-            id: "site-{token}",
-            "data-site": "{token}",
-            "data-node": "{dom_token(&node)}",
-            onclick: move |_| on_focus_site.call((node_row.clone(), key_row.clone())),
-            td { class: "col-tick",
-                if outlier {
-                    input {
-                        r#type: "checkbox",
-                        checked: ticked,
-                        title: "Include this outlier in the next batch decision",
-                        "aria-label": "Include this outlier in the next batch decision",
-                        onclick: move |e| e.stop_propagation(),
-                        onchange: move |_| on_tick.call(key_tick.clone()),
-                    }
-                }
-            }
-            td { class: "col-markers",
-                span { class: "mark-cell",
-                    for chip in cell.shown.iter() {
-                        span { key: "{chip.class}", class: "{chip.class}", title: "{chip.tip}", "{chip.label}" }
-                    }
-                    if let Some(fold) = fold {
-                        span { class: "mark-fold", title: "{fold_tip}", "{fold}" }
-                    }
-                    if let Some(chip) = also {
-                        span { class: "{chip.class}", title: "{chip.tip}", "{chip.label}" }
-                    }
-                }
-            }
-            td { class: "col-sev",
-                span { class: "tree-badge tree-badge-{severity_badge(&row.severity)}",
-                    "{severity_label(&row.severity)}"
-                }
-            }
-            td { class: "col-kind",
-                span { class: "{kind_class}", title: "{kind_tip}", "{kind_label}" }
-            }
-            td { class: "col-loc", title: "{row.repo}", "{file_line(&row)}" }
-            td { class: "col-headline", title: "{row.headline}",
-                if let (Some(text), Some(by)) = (pointer, carrier) {
-                    a {
-                        class: "carried-pointer",
-                        href: "#",
-                        title: "Open the row that carries this rule",
-                        onclick: move |e| {
-                            e.prevent_default();
-                            e.stop_propagation();
-                            on_goto.call((by.site_key.clone(), by.rule_id.clone(), by.node_id.clone()));
-                        },
-                        "{text}"
-                    }
-                } else {
-                    "{row.headline}"
-                }
-            }
-            td { class: "col-s1", title: "{row.stage1.reason}", "{stage1_cell(&row)}" }
-            td { class: "col-s2",
-                title: row.stage2.as_ref().map(|s| s.why.clone()).unwrap_or_default(),
-                "{stage2}"
-            }
-            td { class: "col-dec",
-                span {
-                    class: match decision.tone {
-                        DecisionTone::Decided => "dec-decided",
-                        DecisionTone::Unresolved => "dec-unresolved",
-                    },
-                    "{decision.label}"
-                }
-                if decision.inherited {
-                    span { class: "dec-inherited", "inherited" }
-                }
-                if let Some(note) = decision.note.clone() {
-                    span { class: "dec-carried-note", "{note}" }
-                }
-            }
-            // #454: ask the chat about this row.
-            td { class: "col-ask",
-                crate::cockpit::ask::AskButton { target: ask }
-            }
-        }
-    }
 }
 
 // ── The right pane: a node ────────────────────────────────────────────────────────────────
@@ -1405,6 +1003,19 @@ pub(crate) fn TreeHost(
         if let Some(mut r) = refresh {
             *r.0.write() += 1;
         }
+    });
+
+    // The review table holds the sites of every sub-group (a group with no rows has no header),
+    // so the first page of each is read as soon as the tree is, open or not (#1137). A write
+    // marks the closed ones stale instead (`TreeState::reload_under`), so this asks only for
+    // what has never been read or failed.
+    use_effect(move || {
+        let idx = index.read().clone();
+        if idx.is_empty() {
+            return;
+        }
+        let requests = camerata_ui_core::tree::table::first_pages_to_read(&idx, &mut state.write());
+        fetch.call(requests);
     });
 
     let toast = use_callback(move |(kind, message): (crate::toast::ToastKind, String)| {
@@ -2369,6 +1980,8 @@ pub(crate) async fn locate_site(
         cursor = Some(next);
     }
 }
+
+mod review_table;
 
 #[cfg(test)]
 mod replaces_tests;

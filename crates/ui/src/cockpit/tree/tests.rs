@@ -356,15 +356,14 @@ async fn a_failed_page_read_is_an_error_not_a_missing_row() {
     assert!(err.contains("the server is down"), "{err}");
 }
 
+/// The table's rows are the loaded sites, open group or not (a closed group's rows are in the
+/// table so a jump has a row to land on), and only the row under the cursor is focused.
 #[test]
-fn the_blocks_are_the_top_level_until_something_opens() {
+fn the_table_rows_are_the_loaded_sites_and_only_the_cursor_row_is_focused() {
+    use super::review_table::review_rows;
     let ds = dataset_base();
     let index = TreeIndex::new(&ds.tree);
-    let closed = tree_blocks(&index, &TreeState::default());
-    assert_eq!(closed.len(), index.roots().count());
-    assert!(closed
-        .iter()
-        .all(|b| matches!(b, Block::Node { open: false, .. })));
+    assert!(review_rows(&index, &TreeState::default()).is_empty());
 
     let mut state = TreeState::default();
     let sub = ds
@@ -382,22 +381,21 @@ fn the_blocks_are_the_top_level_until_something_opens() {
             .unwrap();
         state.apply_page(&page);
     }
-    state.focus_node(&sub);
-    let blocks = tree_blocks(&index, &state);
-    let sites_at = blocks
-        .iter()
-        .position(|b| matches!(b, Block::Sites { node, .. } if *node == sub))
-        .expect("the open rule group shows its sites");
-    // The sub-group's own header sits right above its sites, focused.
-    assert!(
-        matches!(&blocks[sites_at - 1], Block::Node { node, focused: true, open: true } if node.id == sub)
+    let first = state.loaded[&sub].rows[0].site_key.clone();
+    state.focus_site(&sub, &first);
+    let rows = review_rows(&index, &state);
+    assert_eq!(rows.len(), state.loaded[&sub].rows.len());
+    assert!(rows.iter().all(|r| r.node == sub && r.path[2] == sub));
+    assert_eq!(
+        rows.iter().filter(|r| r.focused).count(),
+        1,
+        "one focused row"
     );
-    // The path above it is open, the rest of the top level is not.
-    let open_count = blocks
-        .iter()
-        .filter(|b| matches!(b, Block::Node { open: true, .. }))
-        .count();
-    assert_eq!(open_count, 3, "category, rule and rule group");
+    assert!(rows.iter().find(|r| r.focused).unwrap().row.site_key == first);
+
+    // Closing the group keeps its rows in the table.
+    state.close_node(&index, &sub);
+    assert_eq!(review_rows(&index, &state).len(), rows.len());
 }
 
 // ── Screens that the gallery pages do not reach ───────────────────────────────────────────

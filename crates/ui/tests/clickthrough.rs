@@ -345,7 +345,11 @@ fn liveview_serves_only_the_review_lanes() {
 /// chevron, and wait for its sites.
 fn open_subgroup(stack: &Stack, category: &str, rule: &str, subgroup: &str, sites: usize) {
     for node in [category, rule, subgroup] {
-        let sel = format!(".tree-node[data-node=\"{}\"] .tree-chevron", token(node));
+        // The chevron is the table's own (chorale's group toggle), on the node's header row.
+        let sel = format!(
+            "tr:has(.tree-node[data-node=\"{}\"]) .chorale-group-toggle",
+            token(node)
+        );
         stack.click(&sel, "");
         // The next node (or the sites) draws once this one is open.
     }

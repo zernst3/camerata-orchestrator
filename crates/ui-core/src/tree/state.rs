@@ -161,6 +161,10 @@ pub struct LoadedSites {
     /// and came back, the page grew short for a moment and the browser clamped its scroll, so
     /// everything under the pointer moved.
     pub refreshing: bool,
+    /// A decision changed rows under a closed sub-group after these were read (#1137). The
+    /// table holds the rows of closed groups too, so they are kept; opening the group reads the
+    /// first page again.
+    pub stale: bool,
 }
 
 impl LoadedSites {
@@ -323,6 +327,17 @@ impl TreeState {
                     limit: SITES_PAGE_SIZE,
                 }]
             }
+            // Rows read before a decision: keep them on screen and read the first page again.
+            Some(entry) if entry.stale && entry.load != Load::Loading => {
+                entry.stale = false;
+                entry.load = Load::Loading;
+                entry.refreshing = true;
+                vec![SitesRequest {
+                    node: id.to_string(),
+                    cursor: None,
+                    limit: SITES_PAGE_SIZE,
+                }]
+            }
             Some(_) => Vec::new(),
         }
     }
@@ -397,6 +412,7 @@ impl TreeState {
         entry.next_cursor.clone_from(&page.next_cursor);
         entry.load = Load::Idle;
         entry.refreshing = false;
+        entry.stale = false;
         entry.first_page_in = true;
         if self.enter_when_loaded.as_deref() == Some(page.node.as_str()) {
             self.enter_when_loaded = None;
@@ -419,24 +435,26 @@ impl TreeState {
         }
     }
 
-    /// Forget what is loaded at and under `id` (a decision changed those rows) and ask again for
-    /// each sub-group that is open: one page each.
+    /// A decision changed rows at and under `id`: ask again for each sub-group that is open (one
+    /// page each) and mark the closed ones stale, so opening one reads it again.
     pub fn reload_under(&mut self, index: &TreeIndex, id: &str) -> Vec<SitesRequest> {
         let mut requests = Vec::new();
         for sub in index.subgroups_under(id) {
-            let Some(mut kept) = self.loaded.remove(&sub) else {
+            let Some(kept) = self.loaded.get_mut(&sub) else {
                 continue;
             };
             if self.open.contains(&sub) {
                 // The rows stay until the first page replaces them (`apply_page`).
                 kept.load = Load::Loading;
                 kept.refreshing = true;
-                self.loaded.insert(sub.clone(), kept);
+                kept.stale = false;
                 requests.push(SitesRequest {
                     node: sub,
                     cursor: None,
                     limit: SITES_PAGE_SIZE,
                 });
+            } else {
+                kept.stale = true;
             }
         }
         requests
@@ -884,7 +902,19 @@ mod tests {
             st2.reload_under(&idx, &rule).is_empty(),
             "a closed rule group asks for nothing"
         );
-        assert!(!st2.loaded.contains_key(&sub), "and forgets its stale rows");
+        assert!(
+            st2.loaded[&sub].stale,
+            "and keeps its rows, marked stale (the table holds closed groups too, #1137)"
+        );
+        // Opening it reads the first page again; a group that is not stale asks for nothing.
+        let on_open = st2.open_node(&idx, &sub);
+        assert_eq!(on_open.len(), 1, "a stale group is read again when opened");
+        assert_eq!(on_open[0].cursor, None);
+        assert!(!st2.loaded[&sub].stale);
+        assert!(
+            st2.open_node(&idx, &sub).is_empty(),
+            "and then it is current"
+        );
     }
 
     /// #799: a reload after a write keeps the loaded rows on screen until the new first page

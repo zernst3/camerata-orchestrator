@@ -178,6 +178,10 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
     /// clears them. One name per view, never shared. `None` (default) keeps nothing.
     #[props(default)]
     widths_key: Option<String>,
+    /// Groups to leave open after the collapse-by-default on mount (#1137): the review table
+    /// mounts with the groups the tree has open already open. Ignored unless grouped.
+    #[props(default)]
+    open_groups: Vec<chorale_core::GroupKey>,
 ) -> Element {
     // Collapse-by-default, ONCE on mount, for grouped tables. Ungrouped tables (`group_by` empty)
     // skip this entirely and keep chorale's default pagination, unless `load_all`.
@@ -188,6 +192,9 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
                 // A grouped table loads every row into one view, as it always did: a paged
                 // select-all would select only the current page.
                 apply_grouping(handle, &group_by, load_all || !group_by.is_empty());
+                for key in open_groups {
+                    handle.toggle_group(key);
+                }
             }
         });
     }

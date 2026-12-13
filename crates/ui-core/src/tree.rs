@@ -22,6 +22,7 @@ pub mod keys;
 pub mod place;
 pub mod shell;
 pub mod state;
+pub mod table;
 
 use camerata_api_types::audit::FindingKind;
 use camerata_api_types::decisions::DecisionState;

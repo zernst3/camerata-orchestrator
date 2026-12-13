@@ -7246,6 +7246,16 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 /* Wraps between words only (#1137); a word is broken only when it is wider than its whole column. */
 .site-table td.col-dec { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: break-word; word-break: normal; }
 .dec-inherited { display: block; margin-left: 0; font-size: 10px; color: var(--ink-faint); }
+/* The review table's cells (#1137): chorale draws the cell, this is what sits in it. A cell wraps
+   between words and shows its second line; a word is broken only when wider than its column. */
+.site-row .col-dec, .site-row .col-markers, .site-row .col-headline {
+  display: block; white-space: normal; overflow: hidden; overflow-wrap: break-word; word-break: normal; line-height: 1.25;
+}
+.site-row .col-markers .mark-cell { display: flex; flex-wrap: wrap; gap: 2px 6px; }
+.site-row .col-loc, .site-row .col-kind { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.table-widths-bar { margin: 0 0 4px; }
+.chorale-group-header-content .tree-node { display: flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; }
+.chorale-group-header-content .tree-node .tree-counts { margin-left: auto; }
 .tree-badge {
   display: inline-block; font-size: 10.5px; font-weight: 700; border-radius: 4px; padding: 1px 7px;
   border: 1px solid transparent; white-space: nowrap;
