@@ -432,7 +432,10 @@ impl Stub {
         self.requests_to("POST", "/api/chat")
             .await
             .into_iter()
-            .filter(|b| !crate::chat::tests_router::is_router_post(b))
+            .filter(|b| {
+                !crate::chat::tests_router::is_router_post(b)
+                    && !crate::chat::tests_router::is_summary_post(b)
+            })
             .collect()
     }
 

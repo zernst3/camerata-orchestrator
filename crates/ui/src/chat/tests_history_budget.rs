@@ -1,10 +1,5 @@
-//! NOT YET INCLUDED from the module tree (no `mod tests_history_budget;` in `chat.rs`), on purpose.
-//!
-//! This is the red-first target for the turn-summaries PR (#1136, second PR). It FAILS today
-//! because earlier turns still ride whole in `history`, so a long chat blows past the Chat
-//! context budget. Our rules forbid `#[ignore]` on bug tests, so the file stays out of the
-//! module tree until the fix lands. The turn-summaries PR adds `#[cfg(test)] mod
-//! tests_history_budget;` to `chat.rs` in the same commit as the fix that turns it green.
+//! The turn-summaries PR's target (#1136): a long chat must keep the next request under the
+//! Chat context budget, because earlier turns ride as summaries and only the last two whole.
 
 use super::*;
 use camerata_ui_core::chat_router::{estimate_tokens, DEFAULT_CHAT_CONTEXT_BUDGET};
@@ -46,9 +41,9 @@ impl ChatCaller for Measuring {
     }
 }
 
-/// TARGET FOR THE TURN-SUMMARIES PR. A 50-turn chat of about 2,000 tokens a turn is about
+/// A 50-turn chat of about 2,000 tokens a turn is about
 /// 100,000 tokens of history; the assembled request for the next question must still stay under
-/// the default 60,000 budget. Fails today because history is sent whole.
+/// the default 60,000 budget.
 #[tokio::test]
 async fn a_fifty_turn_chat_keeps_the_next_request_under_the_default_budget() {
     // About 2,000 tokens a turn at four bytes a token.
@@ -57,6 +52,7 @@ async fn a_fifty_turn_chat_keeps_the_next_request_under_the_default_budget() {
         .map(|i| ChatHistoryTurn {
             role: if i % 2 == 0 { "user" } else { "assistant" },
             content: turn_text.clone(),
+            summary: None,
         })
         .collect();
     let caller = Measuring {

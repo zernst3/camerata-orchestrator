@@ -61,12 +61,14 @@ mod context_layers;
 mod prompt;
 mod registry_build;
 mod routed_turn;
+pub(crate) mod turn_summary;
 mod settings_fields;
 mod wire;
 pub use context_layers::*;
 pub(crate) use prompt::*;
 pub(crate) use registry_build::*;
 pub(crate) use routed_turn::*;
+pub(crate) use turn_summary::*;
 pub(crate) use settings_fields::ChatRouterSettings;
 pub(crate) use wire::*;
 
@@ -552,7 +554,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
                                     let history = turns_to_history(&turns.read());
-                                    turns.write().push(Turn { role: "you", text: prompt.clone() });
+                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None });
                                     draft.set(String::new());
                                     sending.set(true);
                                     let sent_generation = generation();
@@ -563,7 +565,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         // for the whole chat turn so the machine runs while the
                                         // assistant is thinking and stops when the reply returns.
                                         let _guard = crate::loading::LoadingGuard::new();
-                                        let reply = run_turn(
+                                        let run = run_turn(
                                             project_open_kd,
                                             catalog_send,
                                             finding_send,
@@ -578,8 +580,17 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         .await;
                                         sending.set(false);
                                         // Drop the reply if the conversation was cleared meanwhile.
+                                        if generation() != sent_generation {
+                                            return;
+                                        }
+                                        let reply_text = chat_reply_text(run.reply.clone());
+                                        let ai_index = turns.read().len();
+                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None });
+                                        // The finished turn is summarized once and the summary is
+                                        // stored with it (#1136).
+                                        let summary = run.summary(&prompt, &reply_text).await;
                                         if generation() == sent_generation {
-                                            turns.write().push(Turn { role: "ai", text: chat_reply_text(reply) });
+                                            store_summary(&mut turns.write(), ai_index, summary);
                                         }
                                     });
                                 }
@@ -613,7 +624,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
                                     let history = turns_to_history(&turns.read());
-                                    turns.write().push(Turn { role: "you", text: prompt.clone() });
+                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None });
                                     draft.set(String::new());
                                     sending.set(true);
                                     let sent_generation = generation();
@@ -621,7 +632,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     let finding_send = finding_btn.clone();
                                     spawn(async move {
                                         let _guard = crate::loading::LoadingGuard::new();
-                                        let reply = run_turn(
+                                        let run = run_turn(
                                             project_open_btn,
                                             catalog_send,
                                             finding_send,
@@ -636,8 +647,17 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         .await;
                                         sending.set(false);
                                         // Drop the reply if the conversation was cleared meanwhile.
+                                        if generation() != sent_generation {
+                                            return;
+                                        }
+                                        let reply_text = chat_reply_text(run.reply.clone());
+                                        let ai_index = turns.read().len();
+                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None });
+                                        // The finished turn is summarized once and the summary is
+                                        // stored with it (#1136).
+                                        let summary = run.summary(&prompt, &reply_text).await;
                                         if generation() == sent_generation {
-                                            turns.write().push(Turn { role: "ai", text: chat_reply_text(reply) });
+                                            store_summary(&mut turns.write(), ai_index, summary);
                                         }
                                     });
                                 }
@@ -680,9 +700,13 @@ mod focus_tests;
 #[cfg(test)]
 mod tests_context;
 #[cfg(test)]
+mod tests_history_budget;
+#[cfg(test)]
 mod tests_learnings;
 #[cfg(test)]
 mod tests_prompt;
+#[cfg(test)]
+mod tests_turn_summary;
 #[cfg(test)]
 mod tests_refusal;
 #[cfg(test)]

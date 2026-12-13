@@ -111,3 +111,29 @@ The three that stay green are the ones that hold with no learnings registered:
 `with_no_learnings_there_is_no_source_and_no_panel_row` and
 `add_chat_learning_resolves_active_then_posts_the_reply` (the write path). With the edit reverted
 all eight pass. The edit was never committed.
+
+## Turn summaries red-first proof
+
+Before the implementation, `tests_history_budget.rs` was wired into the module tree and run:
+
+    cargo nextest run -p camerata-ui -E 'test(fifty_turn)'
+
+Result (red): `a_fifty_turn_chat_keeps_the_next_request_under_the_default_budget` failed with "the
+request carried about 126083 tokens, over the 60000 budget".
+
+The new `tests_turn_summary.rs` was then run against a skeleton whose `summary_for` never called the
+model, `store_summary` did nothing and `routed_turn` still sent the history whole:
+
+    cargo nextest run -p camerata-ui -E 'test(turn_summary) | test(fifty_turn)'
+
+Result (red), 9 tests run, 1 passed, 8 failed: the budget test above and
+`a_summary_is_requested_once_per_finished_turn_and_stored`,
+`a_stored_summary_is_reused_with_no_second_call`,
+`earlier_turns_go_in_as_summaries_and_the_last_two_ride_whole`,
+`the_router_can_fetch_a_full_earlier_turn`,
+`the_fallback_is_used_and_labelled_when_the_summary_call_fails`,
+`client_turns_on_a_forbidden_backend_make_no_summary_call` and
+`a_missing_summary_in_the_history_falls_back_without_a_call`. The one pass,
+`the_fallback_keeps_the_first_sixty_words`, only checks the word count, which the skeleton also met;
+its text check (the first words, labelled) is covered by the failing fallback test. With the
+implementation all nine pass.

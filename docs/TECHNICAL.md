@@ -12843,9 +12843,29 @@ runs a turn through a `ChatCaller` (the real one posts to `/api/chat`): the rout
 one follow-up. Settings: `chat_context_budget` (default `DEFAULT_CHAT_CONTEXT_BUDGET` = 60,000;
 `POST /api/settings/chat-context-budget`) and `chat_router_model` (default `DEFAULT_ROUTER_MODEL`;
 `POST /api/settings/chat-router-model`), both read in `GET /api/settings`. Not yet in the registry:
-the conversation's earlier turns (still sent whole in `history`) and
 per-finding server lookups for a very large inspection (the inspection section is split into
 pieces of the section the server already caps).
+
+**Turn summaries (#1136, `crates/ui/src/chat/turn_summary.rs`).** The conversation's earlier turns
+no longer ride whole. When a turn finishes, `TurnRun::summary` makes one small call through
+`ChatCaller` (so `/api/chat`, counted in usage) on the existing `chat_router_model` setting (no new
+setting or endpoint) with `SUMMARY_SYSTEM`: about 60 words, facts and decisions, no client code text
+beyond what the turn showed. The text is stored on the answer's `Turn::summary` (`store_summary`) and
+travels in `ChatHistoryTurn::summary` (`#[serde(skip)]`, never sent to the server), so it is never
+computed twice (`summary_for` returns a stored summary with no call). The next question pairs the
+history into exchanges (`history_to_records`); the last `WHOLE_TURNS` (2) ride whole as history, and
+every earlier exchange is a piece `turn:<n>` (1-based, absolute) in the `turns` source of
+`ChatContext::registry` (description = its summary, body = the whole exchange), so the router can pick
+one and the answering model can fetch it with `[[fetch: turn:<n>]]`. The summaries also ride in the
+system prompt (`earlier_turns_block`), newest first, within 20% of the Chat context budget; older ones
+stay in the directory only. `fallback_summary` is the fixed rule: the turn's first 60 words labelled
+"summary unavailable, first lines shown". It is used when the call fails or returns nothing, when the
+reply was an error, when a stored summary is missing at send time (a send before the call came back;
+no call is made then), and, for a client engagement on a backend that may not carry client material
+(`!ChatContext::client_allowed`), instead of a call. The `turns` source is client material when the
+project is a client engagement, so it follows the same refusal as the other client pieces. Tests:
+`tests_turn_summary.rs` and `tests_history_budget.rs` (a 50-turn chat of about 2,000 tokens a turn
+stays under the 60,000 budget).
 
 When the server refuses an answer with 413, `blame_for_refusal` in `crates/ui/src/chat/routed_turn.rs`
 decides whose fault it is. If the typed question alone is under the Chat context budget, the app's own

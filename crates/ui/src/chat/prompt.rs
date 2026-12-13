@@ -40,6 +40,8 @@ pub(crate) struct ChatContext {
     pub ruleset: Option<String>,
     /// The open project's approved learnings (#112).
     pub learnings: Vec<Learning>,
+    /// The finished turns of this chat, each with its summary (#1136); empty outside a send.
+    pub turns: Vec<super::turn_summary::TurnRecord>,
 }
 
 impl ChatContext {
@@ -77,6 +79,7 @@ impl ChatContext {
             selected_rules: f.selected_rules,
             ruleset: f.ruleset,
             learnings: f.learnings,
+            turns: Vec::new(),
         }
     }
 
@@ -111,7 +114,11 @@ impl ChatContext {
         let fetched = registry.fetch(&ids, allowed);
         camerata_ui_core::chat_router::assemble(
             &registry.directory_for_budget(allowed, budget),
-            &fixed_instructions(self.project.as_ref().map(|p| p.name.as_str())),
+            &format!(
+                "{}{}",
+                fixed_instructions(self.project.as_ref().map(|p| p.name.as_str())),
+                self.earlier_turns_block(budget)
+            ),
             fetched.pieces(),
             budget,
         )
