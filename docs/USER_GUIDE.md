@@ -1528,6 +1528,21 @@ of whatever the cursor is on (a node or a place).
 - **The site table** has these columns: a checkbox (only on an outlier), **Markers**, **Severity**,
   **Kind**, **File:line**, **Headline**, **Stage 1**, **Stage 2** and **Decision**. At most two
   markers are shown; the rest fold into `+N` with a tooltip that lists them.
+- **Jumping to another finding.** In a place's detail, "Possible duplicate of RULE at file:line"
+  is a link, as are the other causes at the same place and "Go to carrier". A jump opens the named
+  finding's group, scrolls it into view, selects it and opens its detail. A **Back to RULE at
+  file:line** button then appears above the detail and returns you to the row you left. It is one
+  step: after you use it the button goes.
+- **Column widths and cut-off text.** No header is cut off ("Severity", "Decision" read whole) and
+  words are never broken in the middle; a long headline is clipped to one line, and its full text
+  shows when you hover it. In the Queue every column can be dragged wider by its header border. The
+  widths are kept for the Queue across reloads, and **Reset widths** above the table puts every
+  column back to its default (it is off while nothing has been dragged). Double-click a border to
+  reset one column.
+- **What changed (#1137).** The Queue keeps dragged widths and has Reset widths; the Tree lane's
+  headers no longer truncate and its cells no longer break words; the engine's possible-duplicate
+  link jumps, with Back to. The Queue and Review lanes are not yet one table: that merge is still
+  in progress.
 - **The node detail** shows the crumb (area > rule > group), the title, the cause, then
   **Summary (model)** or **Summary (edited by you)** with an **Edit** button, then two more texts,
   **Why it matters to the business** and **Why it matters technically**, each with its own **Edit**

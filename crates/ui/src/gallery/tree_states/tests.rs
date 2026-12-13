@@ -213,24 +213,37 @@ fn the_decision_cell_is_not_cut_by_the_stylesheet_and_has_the_room_for_its_word(
     assert!(rule(".site-row .col-s1 { white-space: normal").contains("normal"));
 
     let html = page("tree/markers");
+    // #1137: the columns are pixel widths, not shares of the window, so a header and a word fit
+    // at any lane width. Nine columns carry a width; Headline is the one with none and takes
+    // what is left.
     let widths: Vec<u32> = html
         .split("<col style=\"width: ")
         .skip(1)
         .take(9)
-        .filter_map(|c| c.split('%').next()?.parse().ok())
+        .filter_map(|c| c.split("px").next()?.parse().ok())
         .collect();
-    // Eight percentage columns after the 22px tick, then Decision is the last of them.
-    assert_eq!(widths.len(), 8, "{widths:?}");
-    assert!(widths[7] >= 16, "Decision gets at least 16%: {widths:?}");
-    // Markers need room for two chips to read whole (wave 13 D8: at 12% "new since" and
-    // "different object" clipped); Severity and Stage 1 hold their headers (D7).
-    assert!(widths[0] >= 15, "two chips read whole: {widths:?}");
+    // The 28px tick, Markers, Severity, Kind, File:line, Stage 1, Stage 2, Decision, Ask.
+    assert_eq!(widths.len(), 9, "{widths:?}");
     assert!(
-        widths[1] >= 9 && widths[5] >= 9,
+        widths[7] >= 160,
+        "Decision holds its words whole: {widths:?}"
+    );
+    // Markers need room for two chips to read whole (wave 13 D8); Severity and Stage 1 hold their
+    // headers (D7).
+    assert!(widths[1] >= 150, "two chips read whole: {widths:?}");
+    assert!(
+        widths[2] >= 84 && widths[5] >= 100,
         "Severity and Stage 1 headers fit: {widths:?}"
     );
-    assert!(widths[4] >= 14, "Headline takes the remainder: {widths:?}");
-    assert_eq!(widths.iter().sum::<u32>(), 100, "{widths:?}");
+    let cols = html
+        .split("<colgroup>")
+        .nth(1)
+        .and_then(|g| g.split("</colgroup>").next());
+    assert_eq!(
+        cols.map(|g| g.matches("<col").count()),
+        Some(10),
+        "ten columns, the Headline one with no width: it takes the remainder"
+    );
 }
 
 #[test]

@@ -1498,8 +1498,8 @@ pub struct DuplicateEntry {
     pub label: String,
     /// The hover text.
     pub hint: String,
-    /// Where the label opens: the other cause's row (site key, rule id, sub-group). `None` for the
-    /// engine's own link, which is plain text.
+    /// Where the label opens: the other row (site key, rule id, sub-group). The engine's own link
+    /// has no sub-group (empty) and is `None`, plain text, when its target is not in this run.
     pub goto: Option<(String, String, String)>,
 }
 
@@ -1508,11 +1508,20 @@ pub struct DuplicateEntry {
 pub fn duplicate_entries(row: &SiteRow) -> Vec<DuplicateEntry> {
     let mut out = Vec::new();
     if let Some((label, hint)) = duplicate_line(row) {
+        // The engine's link jumps to its row (#1137) when the server resolved the target to a
+        // rule. A link with no rule names a row this run no longer has: plain text, never a
+        // button that finds nothing. The link carries no sub-group, so the tree reads the rule's
+        // node to find the row.
+        let goto = row
+            .possible_duplicate_of
+            .as_ref()
+            .filter(|d| !d.rule_id.is_empty() && !d.key.is_empty())
+            .map(|d| (d.key.clone(), d.rule_id.clone(), String::new()));
         out.push(DuplicateEntry {
             key: "engine-link".to_string(),
             label,
             hint,
-            goto: None,
+            goto,
         });
     }
     let linked = row.possible_duplicate_of.as_ref().map(|d| d.key.as_str());

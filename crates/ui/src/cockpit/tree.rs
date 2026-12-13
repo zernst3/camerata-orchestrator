@@ -197,6 +197,11 @@ pub(crate) fn TreeScreen(
     /// Open another row of the same place: its key, rule id and sub-group.
     #[props(default)]
     on_goto: Callback<(String, String, String)>,
+    /// The words of the "Back to" control after a jump to another finding; `None` when the
+    /// reviewer has not jumped (#1137).
+    #[props(default)]
+    back_label: Option<String>,
+    #[props(default)] on_back: Callback<()>,
     #[props(default)] on_more: Callback<String>,
     #[props(default)] on_retry_node: Callback<String>,
     #[props(default)] on_retry: Callback<()>,
@@ -344,6 +349,15 @@ pub(crate) fn TreeScreen(
                 }
             }
             div { class: "tree-right",
+                if let Some(label) = back_label {
+                    button {
+                        id: "tree-jump-back",
+                        class: "btn-edit-sm tree-jump-back",
+                        title: "Return to the row you came from",
+                        onclick: move |_| on_back.call(()),
+                        "{label}"
+                    }
+                }
                 if let Some(node) = focused_node {
                     NodeSide {
                         crumbs: index.breadcrumb(&node.id),
@@ -568,19 +582,21 @@ fn SiteTable(
             }
             if !loaded.rows.is_empty() {
                 table { class: "site-table",
-                    // Fixed widths so every column, the Decision column included, is on screen
-                    // at the spec's 1440 and 1000 pixel widths; long cells clip with a tooltip.
-                    // The Decision cell wraps instead, with "inherited" on its own line.
+                    // Widths that fit the header of every column whole, in pixels, not a share
+                    // of the window (#1137): a share gave "SEV..." and "Unresolve d" in a narrow
+                    // lane. The Headline column takes what is left; the table scrolls sideways
+                    // inside its lane when the lane is narrower than the columns together. Long
+                    // cells clip with their full text on hover; words never break mid-word.
                     colgroup {
-                        col { style: "width: 22px" }
-                        col { style: "width: 15%" }
-                        col { style: "width: 9%" }
-                        col { style: "width: 9%" }
-                        col { style: "width: 20%" }
-                        col { style: "width: 14%" }
-                        col { style: "width: 9%" }
-                        col { style: "width: 8%" }
-                        col { style: "width: 16%" }
+                        col { style: "width: 28px" }
+                        col { style: "width: 150px" }
+                        col { style: "width: 84px" }
+                        col { style: "width: 72px" }
+                        col { style: "width: 190px" }
+                        col {}
+                        col { style: "width: 100px" }
+                        col { style: "width: 120px" }
+                        col { style: "width: 200px" }
                         col { style: "width: 56px" }
                     }
                     thead {
@@ -1325,6 +1341,8 @@ pub(crate) fn TreeHost(
     let mut prompt = use_signal(|| Option::<TreePrompt>::None);
     let mut undo = use_signal(|| Option::<TreeUndo>::None);
     let mut kept_offer = use_signal(|| Option::<KeptOffer>::None);
+    // The row a reviewer left by a jump to another finding (#1137), for the "Back to" control.
+    let mut jump_origin = use_signal(|| Option::<camerata_ui_core::tree::jump::JumpOrigin>::None);
     let mut now_ms = use_signal(|| 0u64);
 
     let index = use_memo(move || {
@@ -1752,12 +1770,41 @@ pub(crate) fn TreeHost(
         }));
         true
     });
+    // A jump to another finding (#1137): remember the row the reviewer is on, so "Back to" can
+    // return to it, then open the named row through the same door the export panel uses.
     let goto = use_callback(move |(key, rule_id, node_id): (String, String, String)| {
+        let leaving = match state.peek().cursor.clone() {
+            Some(TreeRef::Site { node, key: here }) => state
+                .peek()
+                .site(&node, &here)
+                .map(|row| camerata_ui_core::tree::jump::JumpOrigin::of_row(&node, row)),
+            _ => None,
+        };
+        let next = camerata_ui_core::tree::jump::origin_after_jump(
+            jump_origin.peek().clone(),
+            leaving,
+            &key,
+        );
+        jump_origin.set(next);
         if let Some(mut d) = door {
             d.0.set(Some(Door::Site {
                 key,
                 rule_id,
                 node_id,
+            }));
+        }
+    });
+    // "Back to": open the row the jump left, and drop the control (it is one step, not a trail).
+    let go_back = use_callback(move |()| {
+        let Some(origin) = jump_origin.peek().clone() else {
+            return;
+        };
+        jump_origin.set(None);
+        if let Some(mut d) = door {
+            d.0.set(Some(Door::Site {
+                key: origin.site_key,
+                rule_id: origin.rule_id,
+                node_id: origin.node_id,
             }));
         }
     });
@@ -2090,6 +2137,8 @@ pub(crate) fn TreeHost(
             on_focus_node: move |id: String| state.write().focus_node(&id),
             on_focus_site: move |(node, key): (String, String)| state.write().focus_site(&node, &key),
             on_goto: goto,
+            back_label: jump_origin.read().as_ref().map(|o| o.label()),
+            on_back: go_back,
             on_tick: move |key: String| {
                 let found = {
                     let st = state.peek();

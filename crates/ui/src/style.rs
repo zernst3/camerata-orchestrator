@@ -7215,8 +7215,10 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
   border: 1px solid var(--warning-color); border-radius: 999px; padding: 0 6px; cursor: help;
 }
 .tree-sites { margin: 2px 0 6px; overflow-x: auto; }
-.site-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
-.site-table td, .site-table th { overflow: hidden; text-overflow: ellipsis; }
+.site-table { width: 100%; min-width: 1120px; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+.site-table td { overflow: hidden; text-overflow: ellipsis; }
+/* A header is never cut (#1137): its column is as wide as the whole label, so there is no ellipsis. */
+.site-table th { overflow: visible; text-overflow: clip; }
 .mark-cell { max-width: 100%; }
 .mark-cell > span { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .site-table th {
@@ -7230,7 +7232,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-row.focused { box-shadow: inset 0 0 0 2px #4a90e2; background: rgba(74, 144, 226, 0.08); }
 .site-row .col-tick { width: 22px; text-align: center; }
 .site-row .col-loc { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; white-space: nowrap; }
-.site-row .col-headline { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site-row .col-headline { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .site-row .col-s1, .site-row .col-s2 { white-space: nowrap; color: var(--ink-soft); }
 /* Stage 1 reads whole ("Y medium" wraps rather than clipping to "Y medi..."). */
 .site-row .col-s1 { white-space: normal; }
@@ -7238,10 +7240,11 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 /* Markers wrap onto a second line rather than clip: a cut chip ("new si...") reads as a different marker. */
 .site-table td.col-markers { white-space: normal; overflow: visible; }
 .site-table td.col-markers .mark-cell { display: flex; width: 100%; }
-.site-table td.col-markers .mark-cell > span { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+.site-table td.col-markers .mark-cell > span { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: break-word; word-break: normal; }
 .dec-decided { color: var(--good); font-weight: 700; }
 .dec-unresolved { color: var(--ink-faint); }
-.site-table td.col-dec { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+/* Wraps between words only (#1137); a word is broken only when it is wider than its whole column. */
+.site-table td.col-dec { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: break-word; word-break: normal; }
 .dec-inherited { display: block; margin-left: 0; font-size: 10px; color: var(--ink-faint); }
 .tree-badge {
   display: inline-block; font-size: 10.5px; font-weight: 700; border-radius: 4px; padding: 1px 7px;
@@ -7590,4 +7593,9 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .limits-actions { display: flex; gap: 10px; margin-top: 14px; }
 .limits-confirm { margin-top: 10px; display: flex; align-items: center; gap: 10px; }
 .limits-confirm p { margin: 0; }
+
+/* The bar over a resizable table with a kept width per view (#1137): the "Reset widths" control. */
+.table-widths-bar { display: flex; justify-content: flex-end; margin: 0 0 4px; }
+.table-widths-reset[disabled] { opacity: .45; cursor: default; }
+.tree-jump-back { margin: 0 0 8px; align-self: flex-start; }
 "#;

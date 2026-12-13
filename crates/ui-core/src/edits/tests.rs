@@ -1851,7 +1851,13 @@ fn the_possible_duplicate_line_lists_the_engine_link_then_the_same_place_causes_
     ];
     let entries = duplicate_entries(&row);
     assert_eq!(entries.len(), 2, "{entries:?}");
-    assert_eq!(entries[0].goto, None, "the engine link comes first");
+    // The engine link is a jump too (#1137): its row's key and rule, and no sub-group (the link
+    // does not carry one, so the tree reads the rule's node to find it).
+    assert_eq!(
+        entries[0].goto,
+        Some((a.site_key.clone(), a.rule_id.clone(), String::new())),
+        "the engine link comes first and jumps to its row"
+    );
     assert!(entries[0].label.contains(&a.rule_id), "{:?}", entries[0]);
     assert_eq!(entries[1].label, "Another cause");
     // The same-place entry opens its row with its key, rule and group.
@@ -2076,4 +2082,23 @@ fn a_severity_in_another_case_is_no_change() {
         edit_request(&row, EditField::Severity, &upper, "why", &ctx, "r"),
         Err(EditRefusal::Unchanged)
     );
+}
+
+/// #1137, fail closed: an engine link that names no rule (the target is not in this run) cannot be
+/// jumped to, so it stays plain text instead of a button that finds nothing.
+#[test]
+fn an_engine_link_whose_target_is_unknown_stays_plain_text() {
+    let all = rows();
+    let mut row = all[0].clone();
+    row.same_place_as.clear();
+    row.possible_duplicate_of = Some(DuplicateView {
+        key: "gone".into(),
+        hint: "same line".into(),
+        rule_id: String::new(),
+        path: String::new(),
+        line: 0,
+    });
+    let entries = duplicate_entries(&row);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].goto, None);
 }

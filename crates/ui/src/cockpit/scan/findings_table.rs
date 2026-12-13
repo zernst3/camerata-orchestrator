@@ -22,6 +22,9 @@ pub(in crate::cockpit) const DETAIL_PANE_ID: &str = "camerata-finding-pane";
 /// pane's own `focusin`/`focusout`, so it always reflects where focus actually is. Writing the
 /// signal directly would let the pane report its keys armed while the keydown handler — which
 /// lives on the pane element — received nothing.
+/// The name the Queue's dragged column widths are kept under (one name per view).
+pub(in crate::cockpit) const QUEUE_WIDTHS_KEY: &str = "queue";
+
 pub(super) fn focus_detail_pane() {
     super::viewer::focus_element(DETAIL_PANE_ID);
 }
@@ -2403,6 +2406,8 @@ pub(in crate::cockpit) fn FindingsTable(
             filter_enabled: true,
             selection_enabled: true,
             resize_enabled: true,
+            // The widths a reviewer drags are kept for the Queue and restored on a reload (#1137).
+            widths_key: QUEUE_WIDTHS_KEY.to_string(),
             // Grouped by RULE -> file; the wrapper collapses every group on mount so a
             // long audit opens collapsed and the architect drills in deliberately.
             //

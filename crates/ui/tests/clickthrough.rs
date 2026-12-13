@@ -66,6 +66,10 @@ mod not_read_groups;
 #[path = "clickthrough/queue_headers.rs"]
 mod queue_headers;
 
+/// #1137: the review surface's duplicate jump, kept column widths and header fit.
+#[path = "clickthrough/review_one_table.rs"]
+mod review_one_table;
+
 /// #877: an export and import carries every travelling Run limit and no budget.
 #[path = "clickthrough/project_import_limits.rs"]
 mod project_import_limits;

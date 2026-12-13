@@ -1932,7 +1932,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/onboard/draft",
-            get(onboard_draft_get).post(onboard_draft_save),
+            // An inspection of 10,000 findings is several megabytes; the framework's 2 MiB default
+            // refused its save, silently losing "Continue where you left off" (#1137).
+            get(onboard_draft_get).post(onboard_draft_save).layer(
+                axum::extract::DefaultBodyLimit::max(ONBOARD_DRAFT_BODY_LIMIT_BYTES),
+            ),
         )
         .route("/api/onboard/draft/clear", post(onboard_draft_clear))
         .route("/api/projects/:id/repo-health", get(project_repo_health))
@@ -5812,3 +5816,6 @@ mod draft_tests;
 
 #[cfg(test)]
 mod tests;
+
+/// The largest saved-inspection draft the server takes: room for tens of thousands of findings.
+pub const ONBOARD_DRAFT_BODY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
