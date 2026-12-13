@@ -77,6 +77,9 @@ jobs:
           if [ "$(sysctl -n "$key" 2>/dev/null || echo absent)" != absent ]; then
             sudo sysctl -w "$key=0"
           fi
+      # The export click-throughs read the audit report's PDF, which `typst compile` makes.
+      - name: Install typst (pinned)
+        run: ./scripts/ci-install-typst.sh
       - name: Read the pinned toolchain
         id: toolchain
         run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
@@ -105,7 +108,9 @@ jobs:
           cargo test --locked -p camerata-ui --features liveview-review --test 'clickthrough*' --no-run
           cargo test --locked -p camerata-ui --features visual-baselines --test visual --no-run
       - name: Click-throughs
-        run: ./scripts/ci-gate.sh "Click-throughs" ./scripts/clickthrough.sh
+        # --no-fail-fast: every click-through binary runs even when an earlier one fails, so one run
+        # names every red test.
+        run: ./scripts/ci-gate.sh "Click-throughs" ./scripts/clickthrough.sh --no-fail-fast
       # Report only: continue-on-error keeps the job green when this step is red, and the step
       # still shows its own result. It runs even when a click-through failed, so one run reports
       # both, but only once the build and the pinned Chrome are there: without them it would only
