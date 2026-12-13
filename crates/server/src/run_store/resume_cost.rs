@@ -14,6 +14,13 @@
 //!   figures come first: the pre-flight estimate the run recorded, less everything already spent,
 //!   and the agent finder's pre-flight plan (pieces, the cost of one piece, the joints calls),
 //!   saved when the run started ([`crate::cost_checkpoint::CheckpointPlan::save_preflight`]).
+//!   The agent finder's plan also gives the stages after the finder their own figures (#891,
+//!   `CheckpointPlan::later_stages`): a group review or fix part still open is priced at its
+//!   figure less what its stored calls cost, so a run with nothing stored, or one partly finished,
+//!   reads "up to" the whole remaining cost. Its calibration, alternatives and detail parts call
+//!   no model (the finder rates and writes each finding itself) and are not model work. What no
+//!   figure made before the run can count, the rule fit judge and the duplicate check while the
+//!   finder is still to run, is named in [`ResumeEstimate::not_in_figure`].
 //!   Calls to send again are priced at the average of the stored ones. Work nothing prices is
 //!   named in [`ResumeEstimate::not_priced`] and the figure says it leaves it out: a stage that
 //!   has not run is never shown as costing $0.00. An estimate that is not known does not refuse
@@ -312,6 +319,11 @@ pub struct ResumeEstimate {
     pub stored_unpriced: Option<String>,
     /// How the figure was reached, in one sentence.
     pub basis: String,
+    /// Work that remains and that no figure prices, named apart from `not_priced` because nothing
+    /// before the run can count its calls (an agent finder run's rule fit judge and duplicate
+    /// check, which depend on the findings). The figure is still the whole of what can be priced,
+    /// and the text names these under it.
+    pub not_in_figure: Vec<String>,
     /// The spend limit the resume runs under, when it has one ([`Self::under_limit`]). With part
     /// of the estimate not known, the text then says the limit is what holds the spend.
     pub spend_limit_usd: Option<f64>,
@@ -379,6 +391,12 @@ impl ResumeEstimate {
         out.push_str(&format!(
             "  estimated cost of the remaining work: {figure}\n"
         ));
+        if !self.not_in_figure.is_empty() {
+            out.push_str(&format!(
+                "  not in this figure: {}\n",
+                join_and(&self.not_in_figure)
+            ));
+        }
         if self.spend_limit_usd.is_some() && !self.not_priced.is_empty() {
             let sentence = if self.usd < NOTHING_USD {
                 NOT_KNOWN_UNDER_LIMIT
@@ -431,6 +449,9 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     let mut priced_calls = 0usize;
     // The (kind, repo) of every call owed again: its part's work is priced by those calls.
     let mut owed: Vec<(PartKind, String)> = Vec::new();
+    // What the stored calls of each (kind, repo) cost: a stage the pre-flight priced as a whole
+    // has that much of its figure paid already.
+    let mut paid_by_part: Vec<(PartKind, String, f64)> = Vec::new();
     for file in call_files(dir) {
         for entry in file.entries.values() {
             if entry_replays(entry, file.kind) {
@@ -438,6 +459,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
                 if let Ok(paid) = entry_paid(entry) {
                     stored_calls_usd += paid;
                     priced_calls += 1;
+                    paid_by_part.push((file.kind, file.repo.clone(), paid));
                 }
             } else if !part_finished(record, file.kind, &file.repo) {
                 // A call that came back unusable or failed is owed again only while its part
@@ -454,12 +476,34 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     let agent_finder = record.models.finder.trim() == "agent";
 
     // The model work that is not done: a part that failed is as much left to do as one that
-    // never started.
+    // never started. An agent finder run calls no model for calibration, the rule alternatives
+    // or the finding detail (the finder rates its findings, reads its conventions from its own
+    // answers and writes each finding whole), so those parts cost it nothing.
+    let model_work = |kind: PartKind| {
+        kind.is_model_work()
+            && !(agent_finder
+                && matches!(
+                    kind,
+                    PartKind::Calibration | PartKind::Alternatives | PartKind::Detail
+                ))
+    };
     let open: Vec<_> = record
         .plan
         .iter()
-        .filter(|p| p.kind.is_model_work() && p.status != PartStatus::Done)
+        .filter(|p| model_work(p.kind) && p.status != PartStatus::Done)
         .collect();
+    // The agent finder's pre-flight priced the stages after the finder, part by part (#891). A
+    // plan kept before it did has none: those parts are then not priced.
+    let later: Vec<crate::cost_checkpoint::LaterStageFigure> = plan
+        .as_ref()
+        .filter(|_| agent_finder)
+        .map(|p| p.later_stages.clone())
+        .unwrap_or_default();
+    let later_of = |kind: PartKind, repo: &str| {
+        later
+            .iter()
+            .find(|f| f.kind == kind && (f.repo.is_empty() || repo.is_empty() || f.repo == repo))
+    };
     let scan_open = open.iter().any(|p| p.kind == PartKind::Scan);
     let finder_pieces_to_run = if !agent_finder {
         None
@@ -493,6 +537,15 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         stored_usd: spend.usd,
         stored_unpriced: spend.unpriced_sentence(),
         basis,
+        not_in_figure: if agent_finder && scan_open {
+            vec![
+                "the rule fit judge and the duplicate check (their calls are known only once the \
+                 finder has named its findings)"
+                    .to_string(),
+            ]
+        } else {
+            Vec::new()
+        },
         spend_limit_usd: None,
     };
 
@@ -505,10 +558,15 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     }
     let average = (priced_calls > 0).then(|| stored_calls_usd / priced_calls as f64);
     let again_usd = again as f64 * average.unwrap_or(0.0);
+    // A call owed again in a part the pre-flight priced whole is in that part's figure.
+    let again_outside_plan = owed
+        .iter()
+        .filter(|(kind, repo)| later_of(*kind, repo).is_none())
+        .count();
 
     // The run's own pre-flight estimate, less everything already spent. The engine finder's
-    // covers the whole run; the agent finder's covers its finder stage only (the pre-flight says
-    // so), so it prices the finder's pieces below instead.
+    // covers the whole run. The agent finder's is priced part by part below instead, from its plan:
+    // the finder's pieces still to run and the later stages still open (#891).
     if let Some(full) = record.estimate_usd.filter(|_| !agent_finder) {
         let left = full - spend.usd;
         if left >= NOTHING_USD {
@@ -534,18 +592,65 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     let mut usd = 0.0f64;
     let mut basis: Vec<String> = Vec::new();
     let mut not_priced: Vec<String> = Vec::new();
-    if again > 0 {
+    if again_outside_plan > 0 {
         match average {
             Some(average) => {
-                usd += again_usd;
+                usd += again_outside_plan as f64 * average;
                 basis.push(format!(
-                    "{again} call(s) at the ${average:.4} average of the stored ones"
+                    "{again_outside_plan} call(s) at the ${average:.4} average of the stored ones"
                 ));
             }
             None => not_priced.push(format!(
-                "{again} call(s) to send again (no stored call has a known cost to price them from)"
+                "{again_outside_plan} call(s) to send again (no stored call has a known cost to \
+                 price them from)"
             )),
         }
+    }
+    // The stages after the agent finder, each at its pre-flight figure less what its stored
+    // calls already cost (#891). A part whose stored calls cost its whole figure or more is named
+    // as not priced: it is still open, so its cost left is unknown, not nothing.
+    let mut later_usd = 0.0f64;
+    let mut later_priced: Vec<String> = Vec::new();
+    for p in open.iter().filter(|p| p.kind != PartKind::Scan) {
+        let Some(figure) = later_of(p.kind, &p.repo) else {
+            continue;
+        };
+        match figure.usd {
+            Some(full) => {
+                let paid: f64 = paid_by_part
+                    .iter()
+                    .filter(|(kind, repo, _)| {
+                        *kind == p.kind && (repo.is_empty() || p.repo.is_empty() || *repo == p.repo)
+                    })
+                    .map(|(_, _, usd)| usd)
+                    .sum();
+                let left = full - paid;
+                if left < NOTHING_USD {
+                    // The part is open, so work is left, but its stored calls already cost its
+                    // whole pre-flight figure: what is left is not known. Never priced at $0.00.
+                    not_priced.push(format!(
+                        "{} (its stored calls already cost its whole pre-flight figure, so what is \
+                         left is not known)",
+                        part_label(p)
+                    ));
+                } else {
+                    later_usd += left;
+                    later_priced.push(part_label(p));
+                }
+            }
+            None => not_priced.push(format!(
+                "{} (its model {} has no list price)",
+                part_label(p),
+                figure.model
+            )),
+        }
+    }
+    if !later_priced.is_empty() {
+        usd += later_usd;
+        basis.push(format!(
+            "{} at ${later_usd:.2}, projected at API prices by the pre-flight",
+            join_and(&later_priced)
+        ));
     }
     let mut finder_priced = false;
     if agent_finder && scan_open {
@@ -581,7 +686,11 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     };
     let unpriced_parts: Vec<String> = open
         .iter()
-        .filter(|p| !(priced_by_calls(p) || p.kind == PartKind::Scan && finder_priced))
+        .filter(|p| {
+            !(priced_by_calls(p)
+                || p.kind == PartKind::Scan && finder_priced
+                || p.kind != PartKind::Scan && later_of(p.kind, &p.repo).is_some())
+        })
         .map(|p| part_label(p))
         .collect();
     if !unpriced_parts.is_empty() {

@@ -12,7 +12,10 @@ use axum::Json;
 use serde::Deserialize;
 
 use super::guard::{guard, leftovers_target, GuardedTarget, Intent};
-use super::purge::{execute, live_runs_refusal, plan, plan_leftovers, saved_runs, HeldRuns};
+use super::purge::{
+    calls_running_refusal, execute, live_runs_refusal, plan, plan_leftovers, plan_lists,
+    saved_runs, HeldRuns,
+};
 use super::records::{
     format_bytes, group_thousands, now_rfc3339, residual_other_projects, DeletionRecord,
     PurgeOutcome, PurgedItem, PurgedKind, RecordNotSaved, RetriedItem, METHOD_SENTENCE,
@@ -82,6 +85,9 @@ pub async fn delete_source(
     // Every saved run it removes is locked first; a live one refuses it all (#815).
     let mut held = HeldRuns::take(saved_runs(&purge_plan))
         .map_err(|live| live_runs_refusal("repository", &live))?;
+    // A model call in flight on a list it removes refuses it all, before anything is removed
+    // (#1042).
+    refuse_while_a_call_runs(&purge_plan)?;
     let items = execute(state, &target, purge_plan, &mut held).await;
     forget_cleared_sessions(state, project_id, &items);
     let record = carry_forward(standing, items, now_rfc3339());
@@ -102,6 +108,12 @@ pub async fn delete_source(
             })
         }
     }
+}
+
+/// Refuse the whole delete when a model call is in flight on a list `plan` removes (#1042): the
+/// look runs before any step, so the refusal changes nothing on disk.
+fn refuse_while_a_call_runs(plan: &super::purge::PurgePlan) -> Result<(), Refusal> {
+    calls_running_refusal(plan_lists(plan)).map_or(Ok(()), Err)
 }
 
 /// The ids on the project's inspections are forgotten once every session file is clear, so the
@@ -301,6 +313,7 @@ async fn full_delete(
     // and a run that turns live after the plan is caught by its lock, not by a look (#815).
     let mut held = HeldRuns::take(saved_runs(&purge_plan))
         .map_err(|live| live_runs_refusal("repository", &live))?;
+    refuse_while_a_call_runs(&purge_plan)?;
     let had_recorded_sessions = purge_plan
         .steps
         .iter()

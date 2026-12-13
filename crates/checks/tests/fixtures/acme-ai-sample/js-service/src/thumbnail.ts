@@ -10,6 +10,7 @@ export function startResizer() {
 }
 
 export async function caption(text: string) {
+  await client.models.list(); // planted: no-entry-twin-of-runtime-worker-threads-twin
   return client.chat.completions.create({ // planted: runtime-worker-threads-twin
     model: "acme-chat-small-3",
     messages: [{ role: "user", content: text }],

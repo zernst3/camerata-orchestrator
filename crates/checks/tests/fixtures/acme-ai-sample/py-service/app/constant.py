@@ -9,6 +9,7 @@ client = OpenAI()
 
 
 def explain(invoice_text):
+    client.models.list()  # planted: no-entry-twin-of-py-constant-model-id
     return client.chat.completions.create(  # planted: py-constant-model-id
         model=EXPLAIN_MODEL,
         messages=[{"role": "user", "content": invoice_text}],

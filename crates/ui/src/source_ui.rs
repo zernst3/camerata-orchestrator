@@ -2110,4 +2110,43 @@ mod tests {
         );
         assert!(html.contains("finish-deleting-confirm-button"), "{html}");
     }
+
+    /// #1042: a delete that meets a model call in flight is refused at once with the server's one
+    /// sentence, shown as it is, and the action stays so the person can delete again.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn finish_deleting_shows_the_model_call_refusal_and_keeps_the_action() {
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let (server, _env) = mounted(
+            "POST",
+            "/api/projects/p1/repos/acme%2Fapp/source/delete",
+            409,
+            serde_json::json!({ "ok": false, "code": "model_call_running",
+                "message": "Not deleted: a model call is using this list right now. Delete again when it has finished." }),
+        )
+        .await;
+        let mut vdom = VirtualDom::new(finish_deleting_card);
+        let mut marks = Marked::default();
+        marks.take(&vdom.rebuild_to_vec());
+        click_on(&vdom, marks.get("fd-open"));
+        pump_marks(&mut vdom, &mut marks, 100).await;
+        type_into(&vdom, marks.get("fd-name"), "acme/app");
+        pump_marks(&mut vdom, &mut marks, 100).await;
+        click_on(&vdom, marks.get("fd-confirm"));
+        pump_marks(&mut vdom, &mut marks, 500).await;
+
+        let html = dioxus_ssr::render(&vdom);
+        assert!(
+            html.contains(
+                "Not deleted: a model call is using this list right now. Delete again when it has finished."
+            ),
+            "{html}"
+        );
+        assert!(html.contains("finish-deleting-refusal"), "{html}");
+        assert!(
+            html.contains("finish-deleting-confirm-button"),
+            "the action stays: {html}"
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
 }

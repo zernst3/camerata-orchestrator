@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::purge::{
-    find_session_paths, is_session_id, remove_after_sessions, remove_path, sessions_still_named,
-    walk_totals,
+    call_in_flight_on, find_session_paths, is_session_id, remove_after_sessions, remove_path,
+    sessions_still_named, walk_totals,
 };
 use super::{PurgeOutcome, Refusal};
 use crate::AppState;
@@ -188,6 +188,15 @@ pub async fn delete_run_sessions(
                 "Run {run_id} was imported into a project. Delete the source from that project \
                  instead."
             ),
+        ));
+    }
+    // A recheck's model call writes the run's list without the run's lock. One in flight on it
+    // refuses the delete at once, before the run's lock is taken and before any session file is
+    // removed, so it changes nothing on disk (#1042).
+    if call_in_flight_on(&dir) {
+        return Err(Refusal::conflict(
+            "model_call_running",
+            camerata_llm::session_sink::CALLS_RUNNING_REFUSAL,
         ));
     }
     // A process working on the run (or a resume) holds its lock; nothing is deleted under it.

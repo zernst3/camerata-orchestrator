@@ -267,25 +267,20 @@ pub(super) fn turns_to_history(turns: &[Turn]) -> Vec<ChatHistoryTurn> {
         .collect()
 }
 
-/// One chat turn: build the context fresh (project layers only when a project is open), build
-/// the system prompt from it, and send it naming the same project. Both send paths call this.
+/// One chat turn: build the context fresh (project layers only when a project is open), route the
+/// question through the directory and send only the picked pieces, naming the same project. Both
+/// send paths call this.
 pub(super) async fn run_turn(
     project_open: bool,
     catalog: String,
     finding: Option<FindingContext>,
     prompt: &str,
-    model: &str,
+    choice: ModelChoice,
     history: Vec<ChatHistoryTurn>,
 ) -> Result<ChatResp, String> {
     let ctx = build_send_context(project_open, catalog, finding).await;
-    send_chat(
-        prompt,
-        model,
-        &ctx.system_prompt(),
-        ctx.project_id(),
-        history,
-    )
-    .await
+    let settings = fetch_router_settings().await;
+    routed_turn(&HttpCaller, &ctx, &settings, &choice, prompt, history).await
 }
 
 pub(super) async fn send_chat(

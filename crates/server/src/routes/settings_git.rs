@@ -31,6 +31,12 @@ pub(crate) struct SettingsResp {
     pub(crate) chat_input_token_cap: u64,
     /// The built-in default of that limit, for the Settings field's hint.
     pub(crate) chat_input_token_cap_default: u64,
+    /// The "Chat context budget" (#1136) in estimated tokens, and its built-in default.
+    pub(crate) chat_context_budget: u64,
+    pub(crate) chat_context_budget_default: u64,
+    /// The model the chat router call uses (#1136), and its built-in default.
+    pub(crate) chat_router_model: String,
+    pub(crate) chat_router_model_default: String,
 }
 
 /// The current app settings (incl. the workspace root), the global chat backend, and
@@ -47,7 +53,36 @@ pub(crate) async fn get_settings(State(state): State<AppState>) -> Json<Settings
         pinned_provider: settings.provider_policy.pinned_provider,
         chat_input_token_cap: state.settings.chat_input_token_cap(),
         chat_input_token_cap_default: crate::settings::DEFAULT_CHAT_INPUT_TOKEN_CAP,
+        chat_context_budget: state.settings.chat_context_budget(),
+        chat_context_budget_default: camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET,
+        chat_router_model: state.settings.chat_router_model(),
+        chat_router_model_default: camerata_ui_core::chat_router::DEFAULT_ROUTER_MODEL.to_string(),
     })
+}
+
+/// `POST /api/settings/chat-context-budget` — set (or clear back to the default) the "Chat
+/// context budget" (#1136). Answers the budget now in effect.
+pub(crate) async fn set_chat_context_budget(
+    State(state): State<AppState>,
+    Json(req): Json<ChatInputCapReq>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    // A number outside 16,000 to 400,000 is refused with a sentence naming the range.
+    let tokens = camerata_ui_core::chat_router::validate_chat_context_budget(req.tokens)
+        .map_err(|why| AppError::with_status(StatusCode::BAD_REQUEST, anyhow::anyhow!(why)))?;
+    state.settings.set_chat_context_budget(tokens);
+    Ok(Json(
+        serde_json::json!({ "ok": true, "tokens": state.settings.chat_context_budget() }),
+    ))
+}
+
+/// `POST /api/settings/chat-router-model` — set (or clear back to the default) the chat
+/// router's model (#1136). Answers the model now in effect.
+pub(crate) async fn set_chat_router_model(
+    State(state): State<AppState>,
+    Json(req): Json<ChatModelReq>,
+) -> Json<serde_json::Value> {
+    state.settings.set_chat_router_model(req.model);
+    Json(serde_json::json!({ "ok": true, "model": state.settings.chat_router_model() }))
 }
 
 #[derive(serde::Deserialize)]

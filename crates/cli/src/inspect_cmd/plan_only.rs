@@ -122,6 +122,8 @@ async fn plan(
         incremental,
         client_engagement: args.client_engagement,
         start_warnings: warnings,
+        // `camerata inspect` has no project: every stage at its default effort (#866).
+        stage_efforts: camerata_api_types::limits::StageEfforts::default(),
     })
     .await
     .map_err(InspectError::Failed)?;

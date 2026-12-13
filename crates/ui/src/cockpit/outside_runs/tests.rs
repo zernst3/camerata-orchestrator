@@ -411,6 +411,51 @@ async fn import_into_a_project_sends_the_import_and_the_run_leaves_the_list() {
     assert_eq!(sent, vec![serde_json::json!({})], "no project named");
 }
 
+/// #1042: "Delete source" on a run whose list a model call is using is refused at once. The
+/// server's sentence shows on the row, word for word, the row stays, and "Delete source code" is
+/// still offered so the person can delete again once the call has finished.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_delete_refused_while_a_model_call_uses_the_list_shows_the_sentence_and_can_be_tried_again(
+) {
+    const SENTENCE: &str =
+        "Not deleted: a model call is using this list right now. Delete again when it has finished.";
+    let server = MockServer::start().await;
+    mock_list(&server, vec![row_json(LISTED, true, false)], None).await;
+    Mock::given(method("POST"))
+        .and(path("/api/inspections/r9/delete-source"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(
+            serde_json::json!({ "ok": false, "code": "model_call_running", "message": SENTENCE }),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+
+    let mut vdom = VirtualDom::new(panel_app);
+    vdom.rebuild_in_place();
+    let first = click_listeners_after(&mut vdom, 500).await;
+    click(&mut vdom, first[0]);
+    let confirm = click_listeners_after(&mut vdom, 200).await;
+    assert_eq!(confirm.len(), 2, "Cancel and Delete source code");
+    click(&mut vdom, confirm[1]);
+    let _ = click_listeners_after(&mut vdom, 800).await;
+
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains(SENTENCE), "the server's sentence: {html}");
+    assert!(html.contains("saved-run-delete-refusal"), "{html}");
+    assert!(html.contains(LISTED), "the row stays: {html}");
+    assert!(
+        html.contains("Delete source code"),
+        "the person can delete again: {html}"
+    );
+    assert!(
+        !html.contains("were removed from this machine"),
+        "a refusal never claims success: {html}"
+    );
+}
+
 /// A refused import shows the server's reason on the row and keeps the choice open.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]

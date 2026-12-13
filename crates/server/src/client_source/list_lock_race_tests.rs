@@ -8,9 +8,10 @@
 //! ([`camerata_llm::session_sink::list_hooks`]) and asserts what the other party was doing when it
 //! looked; no sleep decides an order.
 //!
-//! - A write under way (it holds the list open) when the delete reaches the list finishes first:
-//!   the delete's re-read sees its id, the list stays and its item reads failed, and deleting again
-//!   removes the late session's file and then the list.
+//! - A write under way (its call has started and it holds the list open) when the delete reaches
+//!   the list is a model call in flight (#1042): the delete refuses at once and changes nothing,
+//!   the write finishes and its id is on the list, and deleting again removes the late session's
+//!   file and then the list.
 //! - A write that starts while the delete holds the list waits for it, then starts a new list that
 //!   holds only its own id.
 //!
@@ -33,6 +34,10 @@ use super::records::{DeletionRecord, PurgedKind};
 use super::run_sessions::delete_run_sessions;
 use super::session_list_round2_tests::{delete_request, list_sessions, session_file, S1, S2, S3};
 use super::test_support::{fixture, Fx};
+
+/// The sentence a delete answers with when it meets a model call in flight (#1042).
+const REFUSAL: &str =
+    "Not deleted: a model call is using this list right now. Delete again when it has finished.";
 
 fn session(id: &str) -> ModelSession {
     ModelSession {
@@ -62,10 +67,9 @@ fn project_list_with_a_planned_session(fx: &Fx) -> (PathBuf, PathBuf) {
     (list, planned)
 }
 
-/// A writer that is part way through putting `id` on `list` (it holds the list open and is about to
-/// append) and stays there until the delete it races asks for the list's lock. The returned handle
-/// is joined once the delete is done; the sender lets that writer go if the delete never asked
-/// (with no lock there is nothing to wait for).
+/// A writer that is part way through putting `id` on `list` (its call is in flight, it holds the
+/// list open and is about to append) and stays there until the test lets it go. The returned handle
+/// is joined once the delete has answered.
 struct WriteUnderWay {
     writer: Writer,
     go: mpsc::Sender<()>,
@@ -212,33 +216,31 @@ fn list_item<'a>(record: &'a DeletionRecord, list: &Path) -> &'a super::records:
 /// delete record reads failed. Then the retry ("Finish deleting") removes the late session's file
 /// and then the list, its lock file with it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_write_under_way_when_delete_source_reaches_the_list_keeps_it_and_reads_failed() {
+async fn a_write_under_way_when_delete_source_reaches_the_list_refuses_it_and_keeps_the_late_id() {
     let fx = fixture();
     fx.mark_head_pushed();
     let (list, planned) = project_list_with_a_planned_session(&fx);
 
     let write = WriteUnderWay::start(&list, S2);
-    let record = delete_source_record(&fx).await;
+    let refusal = delete_source(
+        &fx.state,
+        &fx.project_id,
+        super::test_support::REPO,
+        &delete_request(),
+    )
+    .await
+    .err()
+    .expect("a call is in flight: the delete is refused");
     write.finish().expect("the late write was made");
 
-    assert!(!planned.exists(), "the planned session is removed");
-    assert!(
-        list.exists(),
-        "the list that names the late session is kept: {:?}",
-        record.items
-    );
+    assert_eq!(refusal.message, REFUSAL);
+    assert!(planned.exists(), "nothing was removed");
     assert_eq!(listed(&list), [S1, S2], "no id is lost");
-    let item = list_item(&record, &list);
-    assert!(
-        matches!(&item.outcome, super::PurgeOutcome::Failed { error }
-            if error.contains("started after this delete was planned")),
-        "the list item reads failed: {item:?}"
-    );
 
-    // The late call was made: its session file exists. Deleting again removes it, then the list.
+    // The late call was made: its session file exists. Deleting again removes both, then the list.
     let late = session_file(&fx, "late", S2);
     let again = delete_source_record(&fx).await;
-    assert!(!late.exists(), "the late session's file is removed");
+    assert!(!planned.exists() && !late.exists(), "{:?}", again.items);
     assert!(!list.exists(), "and then the list: {:?}", again.items);
     assert!(
         !list_lock_path(&list).exists(),
@@ -246,7 +248,7 @@ async fn a_write_under_way_when_delete_source_reaches_the_list_keeps_it_and_read
     );
     assert!(
         list_item(&again, &list).outcome.is_clear(),
-        "the list item now reads removed: {:?}",
+        "the list item reads removed: {:?}",
         again.items
     );
     let late_path = late.to_string_lossy();
@@ -294,11 +296,11 @@ async fn a_write_that_starts_while_delete_source_removes_the_list_waits_and_star
     );
 }
 
-/// "Delete project and all its data" re-reads the project's list under the same lock
-/// (delete_project.rs): a write under way when it reaches the list keeps the list and the project,
-/// and deleting again finishes once the late session is removed.
+/// "Delete project and all its data" meets the same call in flight: it refuses at once, keeps the
+/// project and everything of it, and deleting again finishes once the late session is removed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_write_under_way_when_the_project_delete_reaches_the_list_keeps_it_and_the_project() {
+async fn a_write_under_way_when_the_project_delete_reaches_the_list_refuses_it_and_keeps_the_project(
+) {
     let fx = fixture();
     let (list, planned) = project_list_with_a_planned_session(&fx);
     let req = DeleteAllRequest {
@@ -306,35 +308,24 @@ async fn a_write_under_way_when_the_project_delete_reaches_the_list_keeps_it_and
     };
 
     let write = WriteUnderWay::start(&list, S2);
-    let first = delete_all(&fx.state, &fx.project_id, &req)
+    let refusal = delete_all(&fx.state, &fx.project_id, &req)
         .await
-        .unwrap_or_else(|r| panic!("the project delete ran: {r:?}"));
+        .err()
+        .expect("a call is in flight: the delete is refused");
     write.finish().expect("the late write was made");
 
-    assert!(first.partial, "{:?}", first.record.items);
-    assert!(!planned.exists());
+    assert_eq!(refusal.message, REFUSAL);
+    assert!(planned.exists(), "nothing was removed");
     assert_eq!(listed(&list), [S1, S2], "the list is kept, no id lost");
-    let path = list.to_string_lossy();
-    let item = first
-        .record
-        .items
-        .iter()
-        .find(|i| i.path == path)
-        .unwrap_or_else(|| panic!("the list is an item: {:?}", first.record.items));
-    assert!(
-        matches!(&item.outcome, super::PurgeOutcome::Failed { error }
-            if error.contains("started after this delete was planned")),
-        "{item:?}"
-    );
     assert!(
         fx.state.projects.get(&fx.project_id).is_some(),
-        "the project is kept until everything is clear"
+        "the project is kept"
     );
 
     let late = session_file(&fx, "late", S2);
     let second = delete_all(&fx.state, &fx.project_id, &req).await.unwrap();
     assert!(!second.partial, "{:?}", second.record.items);
-    assert!(!late.exists(), "the late session's file is removed");
+    assert!(!planned.exists() && !late.exists(), "both session files go");
     assert!(!list.exists(), "and then the list");
     assert!(
         !list_lock_path(&list).exists(),
@@ -345,7 +336,7 @@ async fn a_write_under_way_when_the_project_delete_reaches_the_list_keeps_it_and
 /// "Delete source" on one saved run takes the run's list under the same lock: a recheck of the run
 /// writes to it from another process without the run's own lock.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_write_under_way_when_a_runs_delete_reaches_its_list_keeps_it() {
+async fn a_write_under_way_when_a_runs_delete_reaches_its_list_refuses_it_and_keeps_the_late_id() {
     let fx = fixture();
     let run = put_run(&fx, "run-kkkkkkkkkkkk", None);
     let planned = session_file(&fx, "planned", S1);
@@ -355,16 +346,12 @@ async fn a_write_under_way_when_a_runs_delete_reaches_its_list_keeps_it() {
     let write = WriteUnderWay::start(&list, S2);
     let err = delete_run_sessions(&fx.state, "run-kkkkkkkkkkkk")
         .await
-        .expect_err("the list names a session the delete did not remove");
+        .expect_err("a call is in flight: the delete is refused");
     write.finish().expect("the late write was made");
 
-    assert_eq!(err.code, "sessions_not_removed", "{err}");
-    assert!(
-        err.message
-            .contains("started after this delete was planned"),
-        "{err}"
-    );
-    assert!(!planned.exists());
+    assert_eq!(err.code, "model_call_running", "{err}");
+    assert_eq!(err.message, REFUSAL);
+    assert!(planned.exists(), "nothing was removed");
     assert_eq!(
         listed(&list),
         [S1, S2],
@@ -372,11 +359,10 @@ async fn a_write_under_way_when_a_runs_delete_reaches_its_list_keeps_it() {
     );
 }
 
-/// The project delete removes each of the project's saved run folders under the run's own lock
-/// (#815) and its session list's lock (#940): a write under way when it reaches a run's list keeps
-/// the list and the run, and deleting again finishes once the late session is removed.
+/// The project delete meets a call in flight on a saved run's list: it refuses at once and keeps
+/// the run, and deleting again finishes once the late session is removed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_write_under_way_when_the_project_delete_reaches_a_saved_runs_list_keeps_the_run() {
+async fn a_write_under_way_when_the_project_delete_reaches_a_saved_runs_list_refuses_it() {
     let fx = fixture();
     let run = put_run(&fx, "run-mmmmmmmmmmmm", Some(&fx.project_id));
     let planned = session_file(&fx, "planned", S1);
@@ -387,31 +373,25 @@ async fn a_write_under_way_when_the_project_delete_reaches_a_saved_runs_list_kee
     };
 
     let write = WriteUnderWay::start(&list, S2);
-    let first = delete_all(&fx.state, &fx.project_id, &req)
+    let refusal = delete_all(&fx.state, &fx.project_id, &req)
         .await
-        .unwrap_or_else(|r| panic!("the project delete ran: {r:?}"));
+        .err()
+        .expect("a call is in flight: the delete is refused");
     write.finish().expect("the late write was made");
 
-    assert!(first.partial, "{:?}", first.record.items);
-    assert!(!planned.exists());
+    assert_eq!(refusal.message, REFUSAL);
+    assert!(planned.exists(), "nothing was removed");
     assert_eq!(
         listed(&list),
         [S1, S2],
         "the run's list is kept, no id lost"
     );
     assert!(run.exists(), "the run's record is kept with its list");
-    assert!(
-        first.record.items.iter().any(|i| matches!(&i.outcome,
-            super::PurgeOutcome::Failed { error }
-                if error.contains("started after this delete was planned"))),
-        "{:?}",
-        first.record.items
-    );
 
     let late = session_file(&fx, "late", S2);
     let second = delete_all(&fx.state, &fx.project_id, &req).await.unwrap();
     assert!(!second.partial, "{:?}", second.record.items);
-    assert!(!late.exists(), "the late session's file is removed");
+    assert!(!planned.exists() && !late.exists(), "both session files go");
     assert!(!run_dir.exists(), "and then the run's folder with its list");
 }
 

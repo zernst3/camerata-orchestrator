@@ -13,9 +13,9 @@
 //!
 //! # How it runs
 //!
-//! [`crate::model_calls::model_call_inventory`] runs [`fill_context`] on the map it builds, so the
-//! wire-up (#835) gets the runtime with the call sites. The registry slot runs the same function
-//! as an enriching extractor.
+//! The registry slot runs [`fill_context`] as an enriching extractor, after the call sites. Since
+//! the wire-up (#835), [`crate::model_calls::model_call_inventory`] is the registry run behind the
+//! domain gate, so it gives the runtime with the call sites, built once.
 
 use crate::ai_app::inventory::AiInventory;
 use crate::ai_app::patterns::runtime::RepoRuntimes;

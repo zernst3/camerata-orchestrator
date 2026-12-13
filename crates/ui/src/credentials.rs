@@ -468,6 +468,7 @@ pub fn CredentialsSettings() -> Element {
 
             // ── Chat input limit (per question, #454) ─────────────────────
             ChatInputCapSettings {}
+            crate::chat::ChatRouterSettings {}
 
             // ── Bombe animation settings ──────────────────────────────────
             BombeSettings {}

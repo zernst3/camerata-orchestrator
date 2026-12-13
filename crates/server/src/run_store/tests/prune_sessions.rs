@@ -105,13 +105,13 @@ fn a_run_with_no_list_is_cleaned_up_as_before() {
     assert_eq!(deleted, ["20261002", "20261001"]);
 }
 
-/// #940: a session listed while the cleanup removes the run (a recheck of the run writes to its
-/// list without the run's lock) is never lost with the folder. The write is put part way through
-/// (the list open, about to append) when the cleanup reaches the run; the cleanup waits for it
-/// under the list's lock, re-reads the list, finds the new id and keeps the run.
+/// #940, #1042: a write under way on the run's list (a recheck of the run writes it without the
+/// run's lock) is a model call in flight when the cleanup reaches the run. The cleanup refuses the
+/// run at once, with its session files and list as they were; once the write has finished the
+/// next cleanup removes the listed sessions, the late one too, and then the run.
 #[test]
-fn cleanup_keeps_a_run_whose_list_names_a_session_written_while_it_was_removed() {
-    use camerata_llm::session_sink::{list_hooks, ListPoint, ListRole};
+fn cleanup_keeps_a_run_with_a_write_under_way_and_removes_it_with_the_late_session_next_time() {
+    use camerata_llm::session_sink::{list_hooks, ListPoint};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Mutex};
 
@@ -124,22 +124,17 @@ fn cleanup_keeps_a_run_whose_list_names_a_session_written_while_it_was_removed()
     let (said, heard) = mpsc::channel::<()>();
     let (go, wait_go) = mpsc::channel::<()>();
     let wait_go = Mutex::new(wait_go);
-    let let_go = go.clone();
     let first = AtomicBool::new(true);
-    let _hook = list_hooks::set(&list, move |point| match point {
-        ListPoint::Appending if first.swap(false, Ordering::SeqCst) => {
+    let _hook = list_hooks::set(&list, move |point| {
+        if point == ListPoint::Appending && first.swap(false, Ordering::SeqCst) {
             said.send(()).unwrap();
             let _ = wait_go.lock().unwrap().recv();
         }
-        ListPoint::Waiting(ListRole::Delete) => {
-            let _ = let_go.send(());
-        }
-        _ => {}
     });
     let writer = {
         let list = list.clone();
         std::thread::spawn(move || {
-            // The call ends with the thread (#1000): a delete waits for a call in flight.
+            // The call ends with the thread (#1000).
             SessionSink::journaled(list)
                 .try_record(ModelSession {
                     session_id: S3.to_string(),
@@ -150,19 +145,44 @@ fn cleanup_keeps_a_run_whose_list_names_a_session_written_while_it_was_removed()
         })
     };
     heard.recv().unwrap();
-    let deleted = prune_runs_in_with(&root, "p", 3, Some(&claude));
-    let _ = go.send(());
+    let first_pass = super::prune_runs_report_in(&root, "p", 3, Some(&claude));
+    go.send(()).unwrap();
     writer.join().unwrap().unwrap();
 
-    assert!(files.iter().all(|f| !f.exists()), "the listed session went");
-    assert!(
-        !deleted.contains(&"20261001".to_string()),
-        "the run that names a new session is kept: {deleted:?}"
+    assert_eq!(
+        first_pass.deleted,
+        ["20261002"],
+        "only the run with no call in flight went: {first_pass:?}"
     );
-    let ids: Vec<String> = camerata_llm::session_sink::read_session_list(&list)
-        .unwrap()
-        .into_iter()
-        .map(|s| s.session_id)
-        .collect();
-    assert_eq!(ids, [S1, S3], "no id is lost");
+    assert!(
+        first_pass
+            .failed
+            .iter()
+            .any(|(id, why)| id == "20261001" && why.starts_with("Not deleted: a model call")),
+        "the run with a call in flight is refused: {first_pass:?}"
+    );
+    assert!(
+        files.iter().all(|f| f.exists()),
+        "no session file was touched"
+    );
+    let ids = |l: &Path| -> Vec<String> {
+        camerata_llm::session_sink::read_session_list(l)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.session_id)
+            .collect()
+    };
+    assert_eq!(ids(&list), [S1, S3], "no id is lost");
+
+    // The late call's file exists now; the next cleanup removes it with the rest, then the run.
+    let late = claude.join("-late").join(format!("{S3}.jsonl"));
+    std::fs::create_dir_all(late.parent().unwrap()).unwrap();
+    std::fs::write(&late, "the prompt").unwrap();
+    let second = super::prune_runs_report_in(&root, "p", 3, Some(&claude));
+    assert!(
+        second.deleted.contains(&"20261001".to_string()),
+        "{second:?}"
+    );
+    assert!(!late.exists() && files.iter().all(|f| !f.exists()));
+    assert!(!root.join("20261001").exists());
 }

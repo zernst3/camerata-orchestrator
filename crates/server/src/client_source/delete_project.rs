@@ -34,8 +34,9 @@ use serde::{Deserialize, Serialize};
 use super::guard::{guard, run_in_flight_refusal, GuardedTarget, Intent};
 use super::ops::OpGuard;
 use super::purge::{
-    execute, find_session_paths, is_session_id, live_runs_refusal, plan, remove_after_sessions,
-    remove_path, remove_saved_run, saved_runs, walk_totals, HeldRuns,
+    calls_running_refusal, execute, find_session_paths, is_session_id, live_runs_refusal, plan,
+    plan_lists, remove_after_sessions, remove_path, remove_saved_run, saved_runs, walk_totals,
+    HeldRuns,
 };
 use super::records::{
     format_bytes, group_thousands, now_rfc3339, PurgeOutcome, PurgedItem, PurgedKind,
@@ -1304,6 +1305,16 @@ pub async fn delete_all(
         }))
         .collect();
     let mut held = HeldRuns::take(run_dirs).map_err(|live| live_runs_refusal("project", &live))?;
+    // A model call in flight on a list the delete removes refuses all of it, before anything is
+    // removed (#1042): the session files, the lists and the project record stay as they were.
+    let extra_lists = extras.iter().filter_map(|s| match &s.action {
+        Action::AfterSessions { path, .. } | Action::SavedRun { path, .. } => Some(path.as_path()),
+        _ => None,
+    });
+    let plan_lists = targets.iter().flat_map(|(_, p)| plan_lists(p));
+    if let Some(refusal) = calls_running_refusal(plan_lists.chain(extra_lists)) {
+        return Err(refusal);
+    }
 
     let mut items: Vec<ProjectDeletionItem> = Vec::new();
     for (target, p) in targets {

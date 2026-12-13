@@ -2093,15 +2093,22 @@ line alone, the figure graded runs judge the index on.
 
 ### The estimate with the agent finder
 
-With the agent finder on, the pre-scan estimate shows, for each repository, a line such as
-`acme/api: finder stage about $4.20 (range $2.52 to $7.56), 3 piece(s)`. It is built from the number
-of pieces and the counted lines in them (the same lines `camerata count` reports: blank lines are
-left out, so a repository has one size everywhere in the app), and it is an estimate with a range,
-not a quote. The app shows its basis under the
-figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The dollar
-figure is the finder stage's; the token and pass counts in the headline stay the engine finder's
-figures; the group review and the fix stage are extra. The estimate is priced for the Finder model
-picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
+With the agent finder on, the pre-scan estimate is the finder stage, the group review and the fix
+stage, added up, and a line under the figure gives each one: "Finder stage about $4.20, group review
+about $0.40, fix stage about $0.60." With several repositories, each has a line of its own with its
+share and its pieces. The finder stage is built from the number of pieces and the counted lines in
+them (the same lines `camerata count` reports: blank lines are left out, so a repository has one size
+everywhere in the app), and it is an estimate, not a quote. The group review and the fix stage are
+priced from the same plan the way the engine finder's figure prices them: the problems a run of that
+size usually finds, at each stage's model and effort. The rule fit judge and the duplicate check are
+not in the figure, and the screen says so: their work is known only once the finder has named its
+findings. A stage the app cannot price (its model has no list price, or a repository's rules are not
+chosen yet) is named as not in the figure, never counted as free. The app shows the basis under the
+figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The
+command line's pre-flight prints the same figure ("finder: agent. Estimated cost: about $5.20. The
+finder stage is about $4.20, most likely between $2.52 and $7.56; the group review about $0.40, the
+fix stage about $0.60"); its range is the finder stage's. The finder stage is priced for the Finder
+model picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
 piece itself, and those tokens are priced at that model's API prices, so the figure changes with the
 model. When few recorded inspections used the model, the figure is fitted on the inspections of every
 model and says why it is less certain ("Less certain for this model: few recorded inspections used it,
@@ -2297,8 +2304,12 @@ output tokens (found issues) dominate; prompt caching across batches keeps the i
 real bill can land below the figure; an **incremental** scan bills only changed files ("Scope:
 INCREMENTAL"), a **full** scan bills everything ("Scope: FULL"); the deterministic floor is free; a
 repeat run on an unchanged tree reuses findings. With the **Deep** tier on, the note says it is
-included and is the most expensive option. With the agent finder, the figure is the finder stage per
-repo (§3b); the group review and the fix stage come on top. After the run, the box is replaced by
+included and is the most expensive option. With the agent finder, the figure is the finder stage, the
+group review and the fix stage (§3b); the rule fit judge and the duplicate check come on top. Each
+stage is priced at the effort set for it under **Inspection stage effort** (Settings, This project,
+Limits): a stage set above its default may think more on every call, so its share rises, and a
+stage set below its default keeps its default share. If a saved limit cannot be read, the box says
+"Estimate not available." with the sentence naming it, as the run would not start. After the run, the box is replaced by
 **Actual cost**: the real billed dollars, tokens, calls and "est. was ~$Y"; if some calls reported
 no cost the dollar figure shows "n/a" rather than understating; the API backend also shows the prompt
 cache written and read.
@@ -2432,8 +2443,13 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   again, and the message says why. Start it from the scan screen with a new limit instead.
 - A run started from the app saves its pre-flight estimate, as a command line run does. On the
   engine finder the estimate shown for **Run what remains** is priced from it. On the agent finder
-  (the default) the saved estimate covers the finder stage only, so **Run what remains** prices the
-  finder's pieces still to run and the other stages from what the run stored instead.
+  (the default) **Run what remains** prices the finder's pieces still to run, and the group review
+  and the fix stage still open from the figures the pre-flight gave them, less what the run already
+  spent on them, so the figure reads "up to" the whole remaining cost. A stage still open whose
+  stored calls already cost its whole pre-flight figure is named as not priced, and the figure then
+  reads "at least". The rule fit judge and the
+  duplicate check are named as not in the figure while the finder has still to run. A run started
+  before this release kept no figures for those stages, and they are named as not priced.
 
 **8. CLI backend or API backend.** The **API** backend calls the Anthropic Messages API directly,
 is metered, and can use the **batch discount** (a Message Batch, roughly half price, results
@@ -2843,7 +2859,7 @@ session files that hold the code it sent to the model, including those of a scan
 stopped or never saved an inspection (Camerata lists each session on disk before the model call is made, and removes the session files first: the saved run that holds the list stays until every session on it is gone, so if one cannot be removed, the card then reads **Source deleted** with **Finish deleting**: type the repo name and press it to remove what was left; the deletion record stays one record and shows both attempts with their dates). If the operator has uncommitted changes, or commits
 that are not on GitHub, it says so in amber and the button stays off until the operator also ticks **Delete
 uncommitted work too**. Type the repo name exactly (`acme/app`) to enable **Delete source code**.
-Nothing is removed until then (and not while a scan or a governed run is still working on the repo: wait for it or stop it). It is also refused, with nothing removed, while a saved run of the checkout is being worked on, in the app or in a `camerata inspect` started from the command line: the message names the run ("A saved run of this repository is being worked on right now: run-... (process ...). Wait for it to finish or stop it, then delete again. Nothing was deleted."). Camerata locks each saved run before it deletes it, so a run that starts or resumes after the dialog opened is never deleted while it writes; **Finish deleting** works the same way. Nothing is removed from any folder that is not this repo's clone
+Nothing is removed until then (and not while a scan or a governed run is still working on the repo: wait for it or stop it). It is also refused, with nothing removed, while a saved run of the checkout is being worked on, in the app or in a `camerata inspect` started from the command line: the message names the run ("A saved run of this repository is being worked on right now: run-... (process ...). Wait for it to finish or stop it, then delete again. Nothing was deleted."). Camerata locks each saved run before it deletes it, so a run that starts or resumes after the dialog opened is never deleted while it writes; **Finish deleting** works the same way. A delete is also refused at once, with nothing removed, while a model call is using one of the session lists it would remove (a project chat message or a development console step still running, or a recheck of a saved run): the message reads "Not deleted: a model call is using this list right now. Delete again when it has finished." It does not wait for the call; delete again once the call has finished. The same sentence shows on a saved run's **Delete source** (under **Runs outside every project** and on the run's row), on **Delete project and all its data**, and in the cleanup of old saved runs, which keeps that run and removes it the next time. Nothing is removed from any folder that is not this repo's clone
 (a symlinked path, the operator's home folder, a different repo or Camerata's own folder are all refused with
 the reason).
 
@@ -3565,20 +3581,23 @@ When the chat is focused on a finding, it reads everything the review holds abou
 
 ### What the assistant can see
 
-A **"What this assistant can see"** strip at the top of the panel lists its context sources and whether each is currently loaded:
+A **"What this assistant can see"** strip at the top of the panel lists its context sources and whether each is currently loaded. The assistant does not send whole documents with every question. It keeps a short **directory** of what it can read (each source split into pieces, each piece with a one-line description and its size), and a small, cheap **router model** reads your question and the directory and picks the few pieces to fetch. Only those pieces go to the answering model with your question. The strip and the directory come from one registry, so they always list the same sources. The sources are:
 
-1. **Technical reference** (`docs/TECHNICAL.md`), baked in at compile time: how Camerata works.
-2. **User guide** (`docs/USER_GUIDE.md`), baked in at compile time: flows, how-to steps, feature descriptions.
-3. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session): every rule with its domain, scope, enforcement kind (mechanical, architectural, structured or prose, or "kind not stated") and alternatives, so a question such as "which of my rules are architectural?" is answered from the rule's own field.
-4. **Development state**, fetched from `GET /api/uow` and refreshed each turn: every Unit of Work with its lifecycle stage, gate/bounce status and sign-off state, so a "where are we at" question returns a real cross-project status report.
+1. **The operator docs** (the technical reference, the user guide, the client package guide and the other documents under `docs/` that describe the product), baked in at compile time and split by heading.
+2. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session), split by domain: every rule with its domain, scope, enforcement kind (mechanical, architectural, structured or prose, or "kind not stated") and alternatives, so a question such as "which of my rules are architectural?" is answered from the rule's own field.
+3. **Development state**, fetched from `GET /api/uow` and refreshed each turn: every Unit of Work with its lifecycle stage, gate/bounce status and sign-off state.
 
-More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Scan results (active project, live)**, **Selected rules** (from the onboarding draft) and **Project ruleset (committed)**. A **see more** toggle expands the strip. A row without its data reads "(none yet)" or "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and the chat adds that row's focused context (above) to the rest of its context.
+More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Inspection results** (the active project), **Selected rules** (from the onboarding draft) and **Project ruleset (committed)**. A row without its data reads "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and that row's focused context (above) always goes with the question.
+
+**The router.** The router model is a setting (**Chat router model** in Settings, default Claude Haiku 5.5). If the router call fails, does not answer within 20 seconds or returns something unusable, the app picks pieces by a plain keyword match against the directory and the answer starts with a line saying so, so the chat never goes dead. The answering model can ask for more once: if the pieces it got do not answer the question, it names more pieces from the directory and the app fetches them for one more try. The model picker in the chat header always decides the answering model once you have picked one in this chat; until then the router may choose a model by the question's difficulty. A piece that holds client material follows the project's Backend rule: on a client engagement whose Backend is CLI the chat cannot send, and such pieces are neither listed to the router nor fetched. The answer cites the pieces it used.
+
+**Chat context budget.** A setting (Settings, **Chat context budget**, default 60,000 tokens, accepted from 16,000 to 400,000) caps what the app adds to one question: the fixed instructions, the directory and the fetched pieces together. A number outside that range is refused with a sentence that names the range; leave the field blank for the default. A piece that does not fit is left out and the answer says so. The directory itself is held to half of the budget by a test, so growing documents or a large inspection cannot break the chat. If the server still refuses a question as too large, the chat says whose doing it is: when the question alone is over the budget it shows the server's text; when the earlier turns of the chat are the bulk it says the chat is too long and to start a new one; otherwise it says "This is a Camerata bug: the assistant's context grew past its limit. Please report it." and names this setting.
 
 **The panel's controls.** A model select at the top of the panel and a badge naming the backend in use. While a project is open the select shows that project's **Chat model** (the row of the Settings lane) and a pick saves it there; on the projects home it shows and saves the global **Chat assistant model** of Settings. The input box takes **Enter to send** and **Shift+Enter for a new line**. **Send** sends, **New chat** clears the conversation. A reply shows **+ Add to learnings**, which adds that reply to the active project's memory as an approved decision entry (the line "Added to project memory." confirms it; "No active project, or the add failed." says why not). When the chosen model is an OpenRouter model, a provider sub-selector appears under the header. While the model works the panel shows "thinking...". A failed call shows a line starting with a warning sign and the reason. On the projects home the chat's backend is the global **Chat backend** setting. While a project is open the chat follows that project's own **Backend**, the same rule its inspection follows: a client engagement whose Backend is CLI cannot send, and the panel says so before the operator types ("This project is a client engagement: the chat runs only on the API, like the project's inspection. Set this project's Backend to API in its Settings, or turn off Client engagement there.").
 
-**Chat input limit.** Every question is checked against a limit on the tokens it sends to the model, estimated at four bytes a token: the guides, the open project's layers, the row asked about and the earlier turns together. The built-in default is 500,000, above the roughly 400,000 the two guides alone come to. Over the limit the chat sends nothing and says by how much: "This question would send about N tokens to the model, M over the chat's limit of C tokens per question, so nothing was sent. Start a new chat to drop the earlier turns, ask about less at once, or raise the limit in Settings (Chat input limit)." The limit is in the cross-project Settings (§17).
+**Chat input limit.** Every question is checked against a limit on the tokens it sends to the model, estimated at four bytes a token: the instructions, the directory, the fetched pieces, the row asked about and the earlier turns together. The built-in default is 500,000. The chat context budget above keeps a normal question far below it. Over the limit the chat sends nothing and says by how much: "This question would send about N tokens to the model, M over the chat's limit of C tokens per question, so nothing was sent. Start a new chat to drop the earlier turns, ask about less at once, or raise the limit in Settings (Chat input limit)." The limit is in the cross-project Settings (§17).
 
-The technical reference, user guide and rules catalog form a stable prefix that is cached for cheap reuse; the development snapshot refreshes each turn.
+Each question's prompt leads with the fixed instructions and the directory, then the fetched pieces; the development snapshot and the project's other sections are read fresh each turn. With no project open the chat sends only the guides and the rules catalog and the server checks that. On a client engagement whose Backend is CLI the project's name is withheld as well.
 
 ### Honesty guardrail
 
@@ -4298,6 +4317,8 @@ to the stored spend plus what the operator will allow for the rest. The stored s
 agent finder's finished pieces. When a stored reply recorded no cost and its model has no list price,
 the stored spend cannot be worked out, and a resume under a spend limit is refused before any call
 ("cannot be resumed under its spend limit ... Start the inspection again to run it under a limit").
+In the app, **Run what remains** shows the plan with "Cannot resume now:" and that sentence, and
+**Start: run only these parts** is switched off; nothing is sent.
 Everything else is the saved run's.
 
 A resume refuses, in plain words, when its stored answers would no longer fit: the repository is at
@@ -4947,6 +4968,15 @@ scopes.
   on any project's scan, alternative recommendations, rescans or governed dev loop: those always
   read that project's own Backend setting, described next. While a project is open the chat reads
   that project's Backend as well.
+- **Chat context budget**: the most tokens the app adds to one chat question (§8). Type a whole
+  number from 16,000 to 400,000 and **Save**, or leave it blank and **Save** to go back to the
+  built-in default (60,000). Any other number shows an error toast naming the range and saves
+  nothing. The line under the field reads "Now: N tokens. Built-in default: N." Messages: "Chat
+  context budget saved.", "Could not save the chat context budget."
+- **Chat router model**: the model that picks what to fetch for each chat question (§8). Type a
+  model id and **Save**, or leave it blank and **Save** to go back to the built-in default. The
+  line under the field reads "Now: MODEL. Built-in default: MODEL." Messages: "Chat router model
+  saved.", "Could not save the chat router model."
 - **Chat input limit**: the most tokens one chat question may send to the model (§8). Type a whole
   number and **Save**, or leave it blank and **Save** to go back to the built-in default (400,000).
   The line under the field reads "Now: N tokens per question. Built-in default: 500000." Messages:
@@ -5169,7 +5199,10 @@ Below, **Inspection stage effort** lists each inspection stage with the effort i
 passes high, fix writing low; alternatives, detail writing, calibration, group review and rule fit
 medium. An inspection reads them when it starts: each stage's requests ask for its effort, and the
 most a reply may write is sized from it. They never change on their own. The pre-flight estimate
-does not change with them.
+prices each stage at its effort: a stage set above its default may think more on every call, so its
+share of the estimate rises, and the **Pre-flight** panel names it ("stage efforts above their
+default, priced: Calibration at high"). A stage set below its default keeps its default share. The
+command line's `camerata inspect` has no project, so it prices every stage at its default.
 
 **Context per role** and **Review table** are filled by their own stories; for now each says it is
 not set here yet.
@@ -5640,7 +5673,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "No progress for 2m ... scan may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop scan**. |
 | "Paused before going over the approved amount..." | The cost projection passed the spend limit (§3c). | **Approve and continue** then **Confirm and resume**; or **Stop here**. |
 | "Incomplete: N pass(es) or stage(s) did not run" | A part failed or the spend limit stopped it. | Read the list, then **Run what remains**. Do not give a client the result. |
-| "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it). | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. |
+| "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it), or the spend limit cannot count what it already spent (a stored reply recorded no cost and its model has no list price). **Start: run only these parts** stays on screen but is switched off; hovering over it or focusing it gives the same reason, and pressing it sends nothing. | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. When the spend limit cannot count the run, start the inspection again from the Inspection setup to run it under a limit. |
 | "This scan was not saved, so it cannot be resumed. Run it again." | The run was never saved. | Run it again. |
 | "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**. |
 | Exit code 4 / 6 / 130 / 143 / 129 / 3 (command line) | Spend limit / incomplete, resume it (a failed part or the AI service unreachable; the reason is in `run.json`) / stopped by the operator with Ctrl+C / stopped with SIGTERM / stopped by SIGHUP (the terminal was closed) / release gate refused (§11a). | See the table in §11a. |
@@ -5750,6 +5783,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Settings (cross-project) | Credential rows: **Save**, **Remove** | 0, 17 |
 | Settings (cross-project) | **Refresh models** (OpenRouter, Anthropic) | 17 |
 | Settings (cross-project) | Chat backend CLI or API, Chat assistant model, Chat input limit | 0, 8, 17 |
+| Settings (cross-project) | Chat context budget, Chat router model: **Save** | 8, 17 |
 | Settings (cross-project) | Data safety **SAFE MODE** or **TESTING MODE** | 17 |
 | Settings (cross-project) | Background Animation: Animate, Preview | 17 |
 | Settings (project) | **Backend** CLI or API | 0, 17 |
@@ -5819,3 +5853,4 @@ above. A control not listed has its own heading in the section named for its scr
 | Routines | Templates, form, **Add routine**, Start or Stop, Run now, Set up | 18 |
 | Docs | **User Guide**, **Technical** | 2 |
 | Chat panel | Model select, **Send**, **New chat**, **+ Add to learnings**, context strip, see more | 8 |
+| Chat panel | A question on a seeded project and a question on the projects home: answers that cite a section, no 413 | 8 |
