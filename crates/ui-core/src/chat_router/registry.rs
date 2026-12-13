@@ -171,7 +171,8 @@ impl Registry {
             return Err(RegistryError::DuplicateSource(source.id));
         }
         for p in &source.pieces {
-            if self.piece(&p.id).is_some() || source.pieces.iter().filter(|q| q.id == p.id).count() > 1
+            if self.piece(&p.id).is_some()
+                || source.pieces.iter().filter(|q| q.id == p.id).count() > 1
             {
                 return Err(RegistryError::DuplicatePiece(p.id.clone()));
             }
@@ -303,7 +304,9 @@ impl Registry {
             }
             match self.piece(id) {
                 None => got.unknown.push(id.clone()),
-                Some((s, _)) if s.client_material && !client_allowed => got.refused.push(id.clone()),
+                Some((s, _)) if s.client_material && !client_allowed => {
+                    got.refused.push(id.clone())
+                }
                 Some((_, p)) => got.pieces.push(FetchedPiece {
                     id: p.id.clone(),
                     description: p.description.clone(),
@@ -320,7 +323,12 @@ fn render_source(s: &Source, tier: Tier) -> String {
     match tier {
         Tier::Full => {
             for p in &s.pieces {
-                out.push_str(&format!("- {} | {} | ~{}t\n", p.id, p.description, p.tokens()));
+                out.push_str(&format!(
+                    "- {} | {} | ~{}t\n",
+                    p.id,
+                    p.description,
+                    p.tokens()
+                ));
             }
         }
         Tier::Groups => {

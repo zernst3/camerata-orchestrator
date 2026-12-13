@@ -1,5 +1,5 @@
 //! #1136: the intents of the prompt-format tests the router change removed (`LAYER n` headers),
-//! restated against the router. The table lives in `docs/notes/1136_removed_tests.md`.
+//! restated against the router. The old-to-new table is in a comment on PR 1138.
 
 use super::*;
 const BUDGET: u64 = camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET;
@@ -154,7 +154,6 @@ fn the_focused_finding_piece_carries_its_facts_and_only_when_asked_about() {
             scan: None,
             selected_rules: None,
             ruleset: None,
-            ..ProjectCtx::default()
         }),
         None,
         None,
@@ -189,7 +188,6 @@ fn pulled_issues_ride_verbatim_when_picked_and_a_blank_section_is_not_a_source()
             scan: None,
             selected_rules: None,
             ruleset: None,
-            ..ProjectCtx::default()
         }),
         None,
         Some("   \n ".into()),

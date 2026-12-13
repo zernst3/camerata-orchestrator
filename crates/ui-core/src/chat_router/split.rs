@@ -1,8 +1,8 @@
 //! Splitting a document into registry pieces (#1136): by heading, never inside a code fence, and
 //! cutting an oversized section into parts so no single piece can eat the chat's budget.
 
-use super::registry::PieceSpec;
 use super::estimate_tokens;
+use super::registry::PieceSpec;
 
 /// A short, id-safe slug of a heading.
 fn slug(title: &str) -> String {
@@ -64,7 +64,8 @@ pub fn split_markdown(
         } else if let Some(rest) = line.strip_prefix("## ") {
             Some((2, rest.trim().to_string()))
         } else {
-            line.strip_prefix("### ").map(|rest| (3, rest.trim().to_string()))
+            line.strip_prefix("### ")
+                .map(|rest| (3, rest.trim().to_string()))
         };
         if let Some((level, title)) = heading {
             if !cur.text.is_empty() {
@@ -151,12 +152,7 @@ pub fn split_markdown(
 
 /// Cut plain text (no headings) into pieces of at most `max_piece_tokens`, at line boundaries.
 /// Ids are `<prefix>:<n>`; the description is `<label> (part n)` plus the chunk's first line.
-pub fn split_lines(
-    prefix: &str,
-    label: &str,
-    text: &str,
-    max_piece_tokens: u64,
-) -> Vec<PieceSpec> {
+pub fn split_lines(prefix: &str, label: &str, text: &str, max_piece_tokens: u64) -> Vec<PieceSpec> {
     let max_bytes = usize::try_from(max_piece_tokens.saturating_mul(4)).unwrap_or(usize::MAX);
     let mut out = Vec::new();
     let mut chunk = String::new();
@@ -166,7 +162,13 @@ pub fn split_lines(
             chunk.clear();
             return;
         }
-        let first: String = chunk.lines().next().unwrap_or("").chars().take(70).collect();
+        let first: String = chunk
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(70)
+            .collect();
         out.push(PieceSpec::new(
             &format!("{prefix}:{n}"),
             &format!("{label} (part {n}): {first}"),

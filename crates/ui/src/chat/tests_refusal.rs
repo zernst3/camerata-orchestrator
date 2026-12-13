@@ -7,7 +7,8 @@ use crate::chat::routed_turn::APP_CONTEXT_BUG;
 use std::sync::Mutex;
 
 const BUDGET: u64 = camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET;
-const SERVER_413: &str = "backend error 413 Payload Too Large: {\"error\":\"This question would send about 504,964 tokens to the model, 4,964 over the chat's limit of 500,000 tokens per question, so nothing was sent.\"}";
+/// The server's full real 413 text, advice included (`chat_input_cap_refusal`).
+const SERVER_413: &str = "backend error 413 Payload Too Large: {\"error\":\"This question would send about 504,964 tokens to the model, 4,964 over the chat's limit of 500,000 tokens per question, so nothing was sent. Start a new chat to drop the earlier turns, ask about less at once, or raise the limit in Settings (Chat input limit).\"}";
 
 /// A caller whose answering call is refused with `answer_error`; the router call answers normally.
 struct Refusing {
@@ -50,6 +51,10 @@ fn settings() -> RouterSettings {
 }
 
 async fn run(error: &str, question: &str) -> String {
+    run_with_history(error, question, vec![]).await
+}
+
+async fn run_with_history(error: &str, question: &str, history: Vec<ChatHistoryTurn>) -> String {
     let caller = Refusing {
         answer_error: error.to_string(),
         calls: Mutex::new(0),
@@ -60,7 +65,7 @@ async fn run(error: &str, question: &str) -> String {
         &settings(),
         &ModelChoice::default(),
         question,
-        vec![],
+        history,
     )
     .await
     .unwrap_err()
@@ -83,9 +88,47 @@ async fn a_413_on_the_apps_own_context_says_it_is_a_camerata_bug_and_names_the_s
         "names the setting: {shown}"
     );
     assert!(
-        !shown.contains("start a new chat") && !shown.contains("ask about less"),
+        !shown.to_lowercase().contains("start a new chat")
+            && !shown.to_lowercase().contains("ask about less")
+            && !shown.contains("The server said"),
         "never tells the user to fix what they did not cause: {shown}"
     );
+}
+
+fn long_chat() -> Vec<ChatHistoryTurn> {
+    // Earlier turns whose estimate is over the budget by themselves.
+    (0..4)
+        .map(|_| ChatHistoryTurn {
+            role: "user",
+            content: "x".repeat((BUDGET as usize) * 2),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_413_caused_by_a_long_chat_says_the_earlier_turns_are_too_long() {
+    let shown = run_with_history(SERVER_413, "short question", long_chat()).await;
+    assert!(
+        !shown.contains(APP_CONTEXT_BUG),
+        "not the app's bug: {shown}"
+    );
+    assert!(
+        shown.to_lowercase().contains("start a new chat"),
+        "tells the user the one thing that helps: {shown}"
+    );
+    assert!(shown.contains("earlier turns"), "{shown}");
+    assert!(!shown.contains("ask about less"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_500_whose_body_mentions_413_is_returned_unchanged() {
+    for e in [
+        "backend error 500 Internal Server Error: request id 4130 used 1,413 tokens",
+        "backend error 500 Internal Server Error: port 8413 refused",
+        "request to /api/chat failed: error sending request for url (http://127.0.0.1:4130/api/chat)",
+    ] {
+        assert_eq!(run(e, "q").await, e);
+    }
 }
 
 #[tokio::test]

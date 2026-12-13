@@ -15,6 +15,23 @@ struct RouterSettingsView {
     chat_router_model_default: String,
 }
 
+/// What the typed budget means: blank for the default, a whole number of tokens inside the
+/// accepted range, anything else refused with a sentence that names the range.
+pub(crate) fn parse_chat_context_budget(typed: &str) -> Result<Option<u64>, String> {
+    let t = typed.trim().replace(',', "");
+    if t.is_empty() {
+        return Ok(None);
+    }
+    match t.parse::<u64>() {
+        Ok(n) => camerata_ui_core::chat_router::validate_chat_context_budget(Some(n)),
+        Err(_) => Err(format!(
+            "The chat context budget must be a whole number of tokens {} (or blank for the \
+             default).",
+            camerata_ui_core::chat_router::chat_context_budget_range()
+        )),
+    }
+}
+
 async fn fetch_view() -> Option<RouterSettingsView> {
     reqwest::get(format!("{}/api/settings", crate::bff_base()))
         .await
@@ -66,14 +83,14 @@ pub(crate) fn ChatRouterSettings() -> Element {
                     class: "credentials-input",
                     r#type: "text",
                     inputmode: "numeric",
-                    placeholder: "Tokens (blank for the default)",
+                    placeholder: "Tokens, 16,000 to 400,000 (blank for the default)",
                     value: "{budget}",
                     oninput: move |e| budget.set(e.value()),
                 }
                 button {
                     class: "credentials-save-btn btn-primary",
                     onclick: move |_| {
-                        match crate::credentials::parse_chat_input_cap(&budget()) {
+                        match parse_chat_context_budget(&budget()) {
                             Err(why) => push_toast(toasts, ToastKind::Error, why),
                             Ok(tokens) => {
                                 spawn(async move {

@@ -374,25 +374,25 @@ fn thousands(n: u64) -> String {
     crate::report_export::coverage_gaps::group_digits(usize::try_from(n).unwrap_or(usize::MAX))
 }
 
-/// The only `=== ` section headers a system prompt may carry when the request names no project:
-/// the static layers (technical reference, user guide, rules catalog). Any other header (the
-/// project layers 3 to 4, a phase chat's `=== STORY ===` or `=== INVESTIGATION NOTE ===`, anything
-/// new) is project data. The UI builds the prompt, so the server cannot see what is inside a
-/// section, but it can see these header lines. The shipped docs contain no `=== ` lines.
-const PROJECT_FREE_HEADERS: [&str; 3] = ["=== LAYER 1:", "=== LAYER 1b:", "=== LAYER 2:"];
-
 /// The first `=== ` header line in `system` that a project-free request may not carry.
+///
+/// The UI builds the prompt, so the server cannot see what is inside a section, but it can see
+/// the header lines. The chat router writes every piece as `=== <id> (<description>) ===`; a
+/// request that names no project may carry only the pieces of the shipped docs and the rules
+/// catalog, the source ids in `camerata_ui_core::chat_router::PROJECT_FREE_SOURCE_IDS` (shared
+/// with the UI, so a new doc cannot break the projects home chat). Any other `=== ` line (a project
+/// source, a made-up id, a lookalike prefix, an old `LAYER` header, a phase chat's `=== STORY ===`)
+/// is project data. The shipped docs contain no `=== ` lines.
 fn project_header(system: &str) -> Option<&str> {
-    system
-        .lines()
-        .map(str::trim_start)
-        .find(|l| l.starts_with("=== ") && !PROJECT_FREE_HEADERS.iter().any(|h| l.starts_with(h)))
+    system.lines().map(str::trim_start).find(|l| {
+        l.starts_with("=== ") && !camerata_ui_core::chat_router::is_project_free_piece_header(l)
+    })
 }
 
 /// The one place the chat decides its project and its client lock. The request names the project
 /// (`project_id`) or none; that project, not the server's last active one, decides the lock.
 /// - Unknown project id: refused (fail closed).
-/// - No project but the system prompt carries any header other than the static layers: refused,
+/// - No project but the system prompt carries any header other than a doc or rules piece: refused,
 ///   because project data would then ride on a request the lock cannot see.
 /// - A client-engagement project on the `cli` chat backend, or with a non-Anthropic model: refused.
 ///

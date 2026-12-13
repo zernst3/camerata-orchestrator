@@ -14,13 +14,6 @@ pub(crate) fn is_router_post(body: &serde_json::Value) -> bool {
         .is_some_and(|s| s.starts_with("You route questions"))
 }
 
-/// True for the body of a turn-summary call (#1136), which follows every finished turn.
-pub(crate) fn is_summary_post(body: &serde_json::Value) -> bool {
-    body["system"]
-        .as_str()
-        .is_some_and(|s| s == crate::chat::turn_summary::SUMMARY_SYSTEM)
-}
-
 /// A `/api/chat` stub for the UI tests that knows the router: a router call is answered with a
 /// pick of every project source; any other call answers `text` after `delay_ms`.
 pub(crate) struct RoutedResponder {

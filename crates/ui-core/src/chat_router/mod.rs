@@ -8,9 +8,7 @@ mod split;
 #[cfg(test)]
 mod tests;
 
-pub use registry::{
-    FetchedPiece, Fetched, PanelRow, PieceSpec, Registry, RegistryError, Source,
-};
+pub use registry::{Fetched, FetchedPiece, PanelRow, PieceSpec, Registry, RegistryError, Source};
 pub use router::{
     assemble, choose_model, keyword_in, keyword_pick, parse_followup, parse_router_reply,
     router_prompt, router_system_prompt, strip_followup, Assembled, Followup, RouterFailure,
@@ -20,6 +18,107 @@ pub use split::{split_lines, split_markdown};
 
 /// The "Chat context budget" default: the most tokens the app adds to one question.
 pub const DEFAULT_CHAT_CONTEXT_BUDGET: u64 = 60_000;
+/// The smallest "Chat context budget" the settings accept.
+pub const MIN_CHAT_CONTEXT_BUDGET: u64 = 16_000;
+/// The largest "Chat context budget" the settings accept. It stays below the server's default
+/// per-question input limit (500,000), so a request the app allowed is never refused by the server.
+pub const MAX_CHAT_CONTEXT_BUDGET: u64 = 400_000;
+
+/// The accepted range as the settings say it: `between 16,000 and 400,000 tokens`.
+pub fn chat_context_budget_range() -> String {
+    format!(
+        "between {} and {} tokens",
+        group_thousands(MIN_CHAT_CONTEXT_BUDGET),
+        group_thousands(MAX_CHAT_CONTEXT_BUDGET)
+    )
+}
+
+/// Check a requested "Chat context budget". `None` means "back to the default" and passes; any
+/// number outside [`MIN_CHAT_CONTEXT_BUDGET`] to [`MAX_CHAT_CONTEXT_BUDGET`] is refused with a
+/// sentence that names the range.
+pub fn validate_chat_context_budget(tokens: Option<u64>) -> Result<Option<u64>, String> {
+    match tokens {
+        None => Ok(None),
+        Some(n) if (MIN_CHAT_CONTEXT_BUDGET..=MAX_CHAT_CONTEXT_BUDGET).contains(&n) => Ok(Some(n)),
+        Some(n) => Err(format!(
+            "The chat context budget must be {} (or blank for the default of {}); {} is outside \
+             that range.",
+            chat_context_budget_range(),
+            group_thousands(DEFAULT_CHAT_CONTEXT_BUDGET),
+            group_thousands(n),
+        )),
+    }
+}
+
+/// The budget in effect for a stored value: the value when it is in range, else the default.
+/// A value from an older settings file that is out of range never reaches the assembler.
+pub fn effective_chat_context_budget(stored: Option<u64>) -> u64 {
+    match validate_chat_context_budget(stored) {
+        Ok(Some(n)) => n,
+        _ => DEFAULT_CHAT_CONTEXT_BUDGET,
+    }
+}
+
+/// `1234567` as `1,234,567`.
+fn group_thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// How long the router call may take before the question falls back to the keyword pick.
+pub const ROUTER_TIMEOUT_SECS: u64 = 20;
+
+/// The source ids a request that names no project may carry: the shipped docs and the rules
+/// catalog. The server's project-less check and the UI's registry share this one list, so a new
+/// doc cannot silently break the chat on the projects home. Every other source (`state`,
+/// `issues`, `inspection`, `selected-rules`, `ruleset`, `finding`) is project data and stays out.
+pub const PROJECT_FREE_SOURCE_IDS: &[&str] = &[
+    "technical",
+    "user-guide",
+    "client-package",
+    "architecture",
+    "enforcement",
+    "enforcement-model",
+    "github-setup",
+    "grouping-key",
+    "hardening",
+    "overview",
+    "po-mode",
+    "project-context-layers",
+    "provider-neutrality",
+    "rationale",
+    "routines-design",
+    "rules-reference",
+    "rule-authoring",
+    "rule-coverage",
+    "vision",
+    "worktracker-integration",
+    "rules",
+];
+
+/// True when `line` is a piece header (`=== <id> (<description>) ===`) whose id belongs to a
+/// project-free source: the id is a source id exactly or a piece of one (`<source>:<rest>`).
+/// Anything else, a made-up id, a lookalike prefix or a header without an id, is not.
+pub fn is_project_free_piece_header(line: &str) -> bool {
+    let Some(rest) = line.trim_start().strip_prefix("=== ") else {
+        return false;
+    };
+    let id = rest.split_whitespace().next().unwrap_or_default();
+    PROJECT_FREE_SOURCE_IDS.iter().any(|source| {
+        id == *source
+            || id
+                .strip_prefix(source)
+                .is_some_and(|tail| tail.starts_with(':') && tail.len() > 1)
+    })
+}
+
 /// The model the router call uses until the setting says otherwise (a settable model role).
 pub const DEFAULT_ROUTER_MODEL: &str = "claude-haiku-5-5";
 /// The share of the budget the directory and fixed instructions may use before a test fails.

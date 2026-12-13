@@ -234,7 +234,7 @@ async fn a_question_over_the_input_limit_is_refused_before_the_model() {
     let resp = router(state.clone())
         .oneshot(post_chat(&serde_json::json!({
             "prompt": "x".repeat(1_000),
-            "system": "=== LAYER 1: CAMERATA TECHNICAL REFERENCE ===\n",
+            "system": "=== technical:1.0-overview (Technical reference, Overview) ===\n",
         })))
         .await
         .unwrap();
@@ -316,12 +316,20 @@ async fn the_settings_route_reports_and_saves_the_budget_and_router_model() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let resp = router(state)
-        .oneshot(Request::builder().uri("/api/settings").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/api/settings")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     let s = body_json(resp).await;
     assert_eq!(s["chat_context_budget"], serde_json::json!(30_000));
-    assert_eq!(s["chat_router_model"], serde_json::json!("claude-sonnet-5-5"));
+    assert_eq!(
+        s["chat_router_model"],
+        serde_json::json!("claude-sonnet-5-5")
+    );
     assert_eq!(
         s["chat_context_budget_default"],
         serde_json::json!(camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET)

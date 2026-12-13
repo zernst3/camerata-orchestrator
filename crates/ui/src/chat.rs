@@ -61,14 +61,12 @@ mod context_layers;
 mod prompt;
 mod registry_build;
 mod routed_turn;
-pub(crate) mod turn_summary;
 mod settings_fields;
 mod wire;
 pub use context_layers::*;
 pub(crate) use prompt::*;
 pub(crate) use registry_build::*;
 pub(crate) use routed_turn::*;
-pub(crate) use turn_summary::*;
 pub(crate) use settings_fields::ChatRouterSettings;
 pub(crate) use wire::*;
 
@@ -706,10 +704,12 @@ mod tests_learnings;
 #[cfg(test)]
 mod tests_prompt;
 #[cfg(test)]
-mod tests_turn_summary;
-#[cfg(test)]
 mod tests_refusal;
 #[cfg(test)]
 mod tests_removed_intents;
 #[cfg(test)]
+mod tests_round2;
+#[cfg(test)]
 pub(crate) mod tests_router;
+#[cfg(test)]
+mod tests_settings_fields;

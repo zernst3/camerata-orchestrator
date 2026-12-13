@@ -133,10 +133,7 @@ impl AskStub {
             .iter()
             .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/api/chat")
             .map(|r| serde_json::from_slice(&r.body).unwrap_or(serde_json::Value::Null))
-            .filter(|b| {
-                !crate::chat::tests_router::is_router_post(b)
-                    && !crate::chat::tests_router::is_summary_post(b)
-            })
+            .filter(|b| !crate::chat::tests_router::is_router_post(b))
             .collect()
     }
 }

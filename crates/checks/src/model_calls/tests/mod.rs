@@ -13,6 +13,7 @@ mod returned_clients;
 mod review_clients;
 mod review_round3;
 mod review_values;
+mod rsc_package;
 mod sample;
 mod sample_twins;
 mod silent_drops;

@@ -204,10 +204,6 @@ pub(crate) const CHAT_DOCS_EXCLUDED: &[(&str, &str)] = &[
     ("decisions/", "internal decision records"),
     ("design/", "internal design records and brand assets"),
     ("metrics/", "internal measurements"),
-    (
-        "notes/",
-        "internal working notes for a change, not documentation",
-    ),
     ("plans/", "internal planning documents"),
     (
         "rule-grounding/",
@@ -273,48 +269,6 @@ pub(crate) fn rules_pieces(catalog: &str) -> Vec<PieceSpec> {
     out
 }
 
-/// The project's approved learnings (#112) as one source: a piece per learning, grouped by kind
-/// so a crowded directory can list the four kinds instead of every learning. `None` when there is
-/// nothing to read (no source, no panel row).
-fn learnings_source(learnings: &[Learning], project: &str, client: bool) -> Option<Source> {
-    let pieces: Vec<PieceSpec> = learnings
-        .iter()
-        .filter(|l| !l.text.trim().is_empty())
-        .map(|l| {
-            let kind = if l.kind.trim().is_empty() {
-                "note"
-            } else {
-                l.kind.trim()
-            };
-            let gist: String = l.text.split_whitespace().collect::<Vec<_>>().join(" ");
-            let gist = if gist.chars().count() > 90 {
-                format!("{}\u{2026}", gist.chars().take(90).collect::<String>())
-            } else {
-                gist
-            };
-            PieceSpec::new(
-                &format!("learning:{}", l.id),
-                &format!("Learning ({kind}): {gist}"),
-                &format!("Learning {} ({kind}): {}\n", l.id, l.text.trim()),
-            )
-            .in_group(
-                &format!("learnings:{kind}"),
-                &format!("Project learnings, kind {kind}"),
-            )
-        })
-        .collect();
-    if pieces.is_empty() {
-        return None;
-    }
-    Some(Source::new(
-        "learnings",
-        &format!("Project learnings ({} approved, {project})", pieces.len()),
-        true,
-        client,
-        pieces,
-    ))
-}
-
 /// The focused finding rendered as one piece of text.
 fn finding_text(f: &FindingContext) -> String {
     let mut p = String::new();
@@ -376,9 +330,6 @@ impl ChatContext {
         }
         for s in docs.iter().skip(2) {
             add(s.clone());
-        }
-        if let Some(src) = self.turns_source() {
-            add(src);
         }
         let Some(p) = &self.project else {
             return r;
@@ -462,9 +413,6 @@ impl ChatContext {
                 split_lines("ruleset", "Project ruleset", sec, MAX_PIECE_TOKENS),
             ));
         }
-        if let Some(src) = learnings_source(&self.learnings, name, client) {
-            add(src);
-        }
         if let Some(f) = &self.finding {
             add(Source::new(
                 "finding",
@@ -489,9 +437,25 @@ impl ChatContext {
 
 /// The fixed instructions every question carries: the persona, the honesty rule, how to cite and
 /// how to ask for more. Small and constant; a test holds it under its share of the budget.
+#[cfg(test)]
 pub(crate) fn fixed_instructions(project_name: Option<&str>) -> String {
+    fixed_instructions_for(project_name, false)
+}
+
+/// The fixed instructions, with the project's name withheld when `withheld` is true: the name is
+/// client text on a client engagement, so it rides only where the project's material may ride
+/// (the Backend rule, #454). The instructions then say that the project's material is withheld.
+pub(crate) fn fixed_instructions_for(project_name: Option<&str>, withheld: bool) -> String {
     let not_covered = UNIFIED_NOT_COVERED_PHRASE;
-    let scope = match project_name.filter(|n| !n.trim().is_empty()) {
+    let project_name = project_name.filter(|n| !n.trim().is_empty());
+    let scope = match project_name {
+        Some(_) if withheld => "A project is open, but its material (name, inspection results, \
+             selected rules, ruleset, development state and any focused finding) is withheld by \
+             the project's Backend rule, so you cannot see or name it. You answer ONLY about \
+             Camerata's internals, how to USE Camerata and which governance rules exist; if asked \
+             about the project, say its material is withheld and the project's Backend must be \
+             set to API in its Settings to ask about it."
+            .to_string(),
         Some(n) => format!(
             "The open project is {n}. You answer about Camerata's internals, how to USE Camerata, \
              which governance rules exist, the project's development state, inspection results, \
