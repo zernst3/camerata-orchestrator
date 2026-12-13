@@ -118,7 +118,7 @@ use crate::arch_checker::RepoView;
 use crate::extract::paths::is_test_path;
 
 pub use crate::ai_app::inventory::UnreadFile;
-pub use coverage::{MapCoverage, NotReadKind};
+pub use crate::ai_app::inventory::{Coverage, MapCoverage, NotReadKind};
 pub use resolve::MAX_MODEL_ID_CHARS;
 
 /// Whether stack detection armed the `ai-app` domain on the repository (#370). The extractor
@@ -139,8 +139,19 @@ pub struct ModelCallInventory {
     /// The same list as [`AiInventory::unread`] on `map`, kept here for callers that read it
     /// beside the map.
     pub unread: Vec<UnreadFile>,
-    /// The file kinds the map does not read (#1132).
-    pub coverage: MapCoverage,
+}
+
+impl ModelCallInventory {
+    /// The same inventory with the count of files the inspection's walk named and did not hand
+    /// over, added to the map's coverage statement (#1132). The map cannot see those files; the
+    /// inspection can.
+    #[must_use]
+    pub fn with_walk_skipped(mut self, files: usize) -> Self {
+        if let Coverage::Stated(stated) = self.map.coverage().clone() {
+            self.map = self.map.with_coverage(stated.with_walk_skipped(files));
+        }
+        self
+    }
 }
 
 /// The AI map of `repo` with its model call sites, or `None` when the `ai-app` domain is not
@@ -185,9 +196,9 @@ pub(crate) fn inventory_with(
             ..Found::default()
         })
     });
+    let map = map.with_coverage(coverage::coverage_of(repo));
     ModelCallInventory {
         unread: map.unread().to_vec(),
-        coverage: MapCoverage::of(repo),
         map,
     }
 }

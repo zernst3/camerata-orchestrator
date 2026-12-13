@@ -29,6 +29,12 @@ fn a_saved_schema_version_3_map_still_loads() {
         map.unread().is_empty(),
         "a map written before the unread list existed reads as having no unread file"
     );
+    assert_eq!(
+        map.coverage(),
+        &Coverage::NotStated,
+        "a map written before the coverage statement existed says nothing about what it did not \
+         read, never that everything was read (#1132)"
+    );
     let reread = AiInventory::from_json(&map.to_json().unwrap()).unwrap();
     assert_eq!(reread, map, "it writes back and reads again unchanged");
 }

@@ -60,15 +60,19 @@ async fn an_inspection_of_an_app_with_a_model_call_lists_the_call_in_its_saved_m
     let report = inspect(dir.path()).await;
     // Through the saved shape: serialize and read back, as the saved inspection is.
     let saved: ScanReport = serde_json::from_value(serde_json::to_value(&report).unwrap()).unwrap();
-    let Some(RepoAiMapState::Armed { map, coverage }) = saved.ai_call_map.repo("acme/shop") else {
+    let Some(RepoAiMapState::Armed { map }) = saved.ai_call_map.repo("acme/shop") else {
         panic!("expected an armed map, got {:?}", saved.ai_call_map);
     };
     let sites = map.call_sites();
     assert_eq!(sites.len(), 1, "{sites:#?}");
     assert_eq!(sites[0].location().file.as_str(), "src/ask.ts");
+    let coverage = map
+        .coverage()
+        .stated()
+        .expect("the statement is saved with the map");
     assert!(
         coverage.not_read.iter().any(|k| k.kind == ".vue"),
-        "the statement is saved with the map: {coverage:?}"
+        "{coverage:?}"
     );
 }
 
@@ -77,13 +81,14 @@ async fn an_app_whose_only_model_call_is_in_a_vue_file_gets_a_map_that_names_vue
     let vue = format!("<template><div/></template>\n<script>\n{SDK_CALL}</script>\n");
     let dir = app(&[("package.json", OPENAI_PACKAGE), ("src/Chat.vue", &vue)]);
     let report = inspect(dir.path()).await;
-    let Some(RepoAiMapState::Armed { map, coverage }) = report.ai_call_map.repo("acme/shop") else {
+    let Some(RepoAiMapState::Armed { map }) = report.ai_call_map.repo("acme/shop") else {
         panic!("expected an armed map, got {:?}", report.ai_call_map);
     };
     assert!(map.call_sites().is_empty(), "the map does not read .vue");
+    let coverage = map.coverage().stated().expect("stated");
     let vue_kind = coverage.not_read.iter().find(|k| k.kind == ".vue").unwrap();
     assert_eq!(vue_kind.files, 1);
-    assert!(coverage.statement().contains(".vue"));
+    assert!(map.coverage().statement().contains(".vue"));
 }
 
 #[tokio::test]
@@ -96,11 +101,12 @@ async fn files_the_walk_skipped_are_counted_in_the_saved_statement() {
         ("src/huge.ts", &big),
     ]);
     let report = inspect(dir.path()).await;
-    let Some(RepoAiMapState::Armed { coverage, .. }) = report.ai_call_map.repo("acme/shop") else {
+    let Some(RepoAiMapState::Armed { map }) = report.ai_call_map.repo("acme/shop") else {
         panic!("expected an armed map, got {:?}", report.ai_call_map);
     };
+    let coverage = map.coverage().stated().expect("stated");
     assert!(coverage.walk_skipped_files >= 1, "{coverage:?}");
-    assert!(coverage.statement().contains("skipped"));
+    assert!(map.coverage().statement().contains("skipped"));
 }
 
 #[tokio::test]

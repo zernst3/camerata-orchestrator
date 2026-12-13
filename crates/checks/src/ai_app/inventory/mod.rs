@@ -10,7 +10,7 @@
 //! # Shape
 //!
 //! ```text
-//! AiInventory { schema_version, identity_version, call_sites[], vector_stores[], unread[] }
+//! AiInventory { schema_version, identity_version, call_sites[], vector_stores[], unread[], coverage }
 //! CallSite    { id, location, language, library, provider, operation, model,
 //!               prompts, tools, vector_stores, inputs, outputs, runs_as, context, limits }
 //! ```
@@ -33,6 +33,7 @@
 //! one. An empty map means the domain was armed and no call site was found.
 
 pub mod context;
+pub mod coverage;
 pub mod fact;
 pub mod identity;
 pub mod inputs;
@@ -49,6 +50,7 @@ mod saved_maps_tests;
 mod tests;
 
 pub use context::{CallContext, Entrypoint, EntrypointKind, Runtime};
+pub use coverage::{Coverage, MapCoverage, NotReadKind};
 pub use fact::{Completeness, EmptyReason, Fact, Reason, Traced, NOT_EXTRACTED};
 pub use identity::{
     EntryId, EntryKind, FunctionPath, LineRef, LineSpan, Location, RepoPath, RepoPathError, Scope,
@@ -247,6 +249,8 @@ pub struct AiInventory {
     vector_stores: Vec<VectorStore>,
     /// Files an extractor could not read, sorted by path, then reason ([`unread`]).
     unread: Vec<UnreadFile>,
+    /// What the map says it did not read ([`coverage`], #1132).
+    coverage: Coverage,
 }
 
 impl AiInventory {
@@ -281,7 +285,21 @@ impl AiInventory {
             call_sites,
             vector_stores,
             unread,
+            coverage: Coverage::NotStated,
         }
+    }
+
+    /// The map with its coverage statement. The entry point sets it from the files it read; a
+    /// map built by hand states nothing ([`Coverage::NotStated`]).
+    #[must_use]
+    pub(crate) fn with_coverage(mut self, coverage: MapCoverage) -> Self {
+        self.coverage = Coverage::Stated(coverage);
+        self
+    }
+
+    /// What the map says about the files it did not read ([`coverage`], #1132).
+    pub fn coverage(&self) -> &Coverage {
+        &self.coverage
     }
 
     /// Re-normalize after extractors have filled sections: every list sorted and de-duplicated.
@@ -363,6 +381,9 @@ struct AiInventoryWire {
     /// Absent from a map written before the channel existed (#835): reads as no unread file.
     #[serde(default)]
     unread: Vec<UnreadFile>,
+    /// Absent from a map written before the statement existed (#1132): reads as not stated.
+    #[serde(default)]
+    coverage: Coverage,
 }
 
 /// Why a written map was refused.
@@ -415,6 +436,7 @@ fn read_wire(wire: AiInventoryWire, known_schema: u32) -> Result<AiInventory, Ma
         call_sites: wire.call_sites,
         vector_stores: wire.vector_stores,
         unread: wire.unread,
+        coverage: wire.coverage,
     })
 }
 

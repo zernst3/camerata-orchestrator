@@ -6,7 +6,7 @@
 //!
 //! ```json
 //! "ai_call_map": { "status": "built", "repos": [
-//!   { "repo": "acme/shop", "status": "armed", "map": { ... }, "coverage": { ... } },
+//!   { "repo": "acme/shop", "status": "armed", "map": { ..., "coverage": { ... } } },
 //!   { "repo": "acme/docs", "status": "not armed" } ] }
 //! ```
 //!
@@ -17,13 +17,13 @@
 //!   built", never "this app calls no model".
 //! - [`RepoAiMapState::NotArmed`]: stack detection found no AI use in the repository (no `AI app`
 //!   framework), so no map was built for it. That is the existing gate, stated.
-//! - [`RepoAiMapState::Armed`]: the map, with its [`MapCoverage`] naming the file kinds it does
+//! - [`RepoAiMapState::Armed`]: the map, whose coverage statement names the file kinds it does
 //!   not read. An armed map with no call site is still not a statement that no model is called:
 //!   read the coverage.
 
 use camerata_checks::ai_app::inventory::AiInventory;
 use camerata_checks::arch_checker::RepoView;
-use camerata_checks::model_calls::{model_call_inventory, AiAppDomain, MapCoverage};
+use camerata_checks::model_calls::{model_call_inventory, AiAppDomain};
 use serde::{Deserialize, Serialize};
 
 use super::RepoStack;
@@ -59,10 +59,7 @@ pub enum RepoAiMapState {
     /// Stack detection found no AI use, so the `ai-app` domain is not armed and no map was built.
     NotArmed,
     /// The map and what it does not read.
-    Armed {
-        map: Box<AiInventory>,
-        coverage: MapCoverage,
-    },
+    Armed { map: Box<AiInventory> },
 }
 
 impl AiCallMap {
@@ -105,8 +102,7 @@ pub(super) fn for_repo(
     let state = match model_call_inventory(&repo, domain_of(stack)) {
         None => RepoAiMapState::NotArmed,
         Some(inv) => RepoAiMapState::Armed {
-            coverage: inv.coverage.with_walk_skipped(walk_skipped),
-            map: Box::new(inv.map),
+            map: Box::new(inv.with_walk_skipped(walk_skipped).map),
         },
     };
     RepoAiMap {
