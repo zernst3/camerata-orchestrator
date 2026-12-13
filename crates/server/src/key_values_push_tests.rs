@@ -65,9 +65,7 @@ fn push(
         dir.to_path_buf(),
         branch.to_string(),
     );
-    async move {
-        crate::workspace::push_branch(&projects, &keys, &dir, &repo, &branch, "tok").await
-    }
+    async move { crate::workspace::push_branch(&projects, &keys, &dir, &repo, &branch, "tok").await }
 }
 
 /// The refusal names no value: not in its sentence, not in the error chain.
@@ -101,7 +99,10 @@ async fn a_branch_push_whose_code_holds_a_found_key_is_refused_and_pushes_nothin
         err.to_string().contains("app/config/wallet.ts"),
         "the sentence names the file of the push, not only where the search found the value: {err}"
     );
-    assert!(outbound::calls_for(repo).is_empty(), "the code host was asked");
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
 }
 
 #[tokio::test]
@@ -137,7 +138,10 @@ async fn a_branch_push_whose_commit_message_holds_a_found_key_is_refused_and_pus
 
     let err = push(&keys, repo, dir.path(), "work").await.unwrap_err();
     assert_sentence_without_value(&err, &key, "a push whose commit message holds a found key");
-    assert!(outbound::calls_for(repo).is_empty(), "the code host was asked");
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
 
     // A clean message on the same files is sent.
     let clean = TempDir::new().unwrap();
@@ -193,14 +197,21 @@ async fn a_push_whose_history_cannot_be_read_is_refused_with_a_plain_sentence() 
         "a plain sentence saying why: {text}"
     );
     assert!(!text.contains(key.trim_start_matches("0x")), "{text}");
-    assert!(outbound::calls_for(repo).is_empty(), "the code host was asked");
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
 }
 
 // ── Ship's push, through its route ───────────────────────────────────────────────────────────
 
 /// The workspace clone `repo` has under the rig's workspace folder, with `content` committed.
 fn clone_of(rig: &Rig, repo: &str, content: &str, message: &str) -> std::path::PathBuf {
-    let root = rig.state.settings.workspace_root().expect("a workspace folder");
+    let root = rig
+        .state
+        .settings
+        .workspace_root()
+        .expect("a workspace folder");
     let dir = crate::workspace::repo_dir(std::path::Path::new(&root), repo);
     std::fs::create_dir_all(&dir).unwrap();
     init_repo(&dir);
@@ -229,7 +240,10 @@ async fn ship_whose_branch_code_holds_a_found_key_is_refused_before_the_push() {
     )
     .await;
     assert_refused("ship with key code", status, &json, &raw, &key);
-    assert!(outbound::calls_for(repo).is_empty(), "the code host was asked");
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
 }
 
 #[tokio::test]
@@ -253,7 +267,10 @@ async fn ship_whose_branch_commit_message_holds_a_found_key_is_refused_before_th
     )
     .await;
     assert_refused("ship with key message", status, &json, &raw, &key);
-    assert!(outbound::calls_for(repo).is_empty(), "the code host was asked");
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
 }
 
 #[tokio::test]
@@ -286,7 +303,13 @@ async fn a_branch_name_that_holds_a_found_key_is_refused_by_every_send_that_carr
     let (key, keys) = planted(209);
     let bad = format!("camerata/{key}");
     let owner = "recorded-own";
-    let names = ["kvp-bn-push", "kvp-bn-ship", "kvp-bn-apply", "kvp-bn-pr", "kvp-bn-gov"];
+    let names = [
+        "kvp-bn-push",
+        "kvp-bn-ship",
+        "kvp-bn-apply",
+        "kvp-bn-pr",
+        "kvp-bn-gov",
+    ];
     let repos: Vec<String> = names.iter().map(|n| format!("{owner}/{n}")).collect();
     let listed: Vec<&str> = repos.iter().map(String::as_str).collect();
     let p = &crate::project::ProjectStore::with_internal_repos_for_test(&listed);
@@ -297,59 +320,138 @@ async fn a_branch_name_that_holds_a_found_key_is_refused_by_every_send_that_carr
     // The push of a branch with that name.
     let err = push(&keys, &repos[0], work.path(), &bad).await.unwrap_err();
     assert_sentence_without_value(&err, &key, "push_branch");
-    assert!(outbound::calls_for(&repos[0]).is_empty(), "push_branch: the host was asked");
+    assert!(
+        outbound::calls_for(&repos[0]).is_empty(),
+        "push_branch: the host was asked"
+    );
     let _ = push(&keys, &repos[0], work.path(), "work").await;
-    assert_eq!(outbound::calls_for(&repos[0]), vec!["push_branch".to_string()]);
+    assert_eq!(
+        outbound::calls_for(&repos[0]),
+        vec!["push_branch".to_string()]
+    );
 
     // Ship's push.
     let root = TempDir::new().unwrap();
-    let err = crate::workspace::ship(p, &keys, &repos[1], &bad, "Rotate", "Body", root.path(), "tok")
-        .await
-        .unwrap_err();
+    let err = crate::workspace::ship(
+        p,
+        &keys,
+        &repos[1],
+        &bad,
+        "Rotate",
+        "Body",
+        root.path(),
+        "tok",
+    )
+    .await
+    .unwrap_err();
     assert_sentence_without_value(&err, &key, "ship");
-    assert!(outbound::calls_for(&repos[1]).is_empty(), "ship: the host was asked");
-    let _ = crate::workspace::ship(p, &keys, &repos[1], "work", "Rotate", "Body", root.path(), "tok").await;
+    assert!(
+        outbound::calls_for(&repos[1]).is_empty(),
+        "ship: the host was asked"
+    );
+    let _ = crate::workspace::ship(
+        p,
+        &keys,
+        &repos[1],
+        "work",
+        "Rotate",
+        "Body",
+        root.path(),
+        "tok",
+    )
+    .await;
     assert_eq!(outbound::calls_for(&repos[1]), vec!["ship".to_string()]);
 
     // The governance branch force push.
     let clone = TempDir::new().unwrap();
     init_repo(clone.path());
-    let files = [(".camerata/rules.md".to_string(), "A clean rule.".to_string())];
+    let files = [(
+        ".camerata/rules.md".to_string(),
+        "A clean rule.".to_string(),
+    )];
     let err = crate::workspace::apply_local(
-        p, &keys, clone.path(), &repos[2], None, &bad, &files, "Add governance", "tok", true, true,
+        p,
+        &keys,
+        clone.path(),
+        &repos[2],
+        None,
+        &bad,
+        &files,
+        "Add governance",
+        "tok",
+        true,
+        true,
     )
     .await
     .unwrap_err();
     assert_sentence_without_value(&err, &key, "apply_local");
-    assert!(outbound::calls_for(&repos[2]).is_empty(), "apply_local: the host was asked");
+    assert!(
+        outbound::calls_for(&repos[2]).is_empty(),
+        "apply_local: the host was asked"
+    );
     let _ = crate::workspace::apply_local(
-        p, &keys, clone.path(), &repos[2], None, "camerata/onboard-governance", &files,
-        "Add governance", "tok", true, true,
+        p,
+        &keys,
+        clone.path(),
+        &repos[2],
+        None,
+        "camerata/onboard-governance",
+        &files,
+        "Add governance",
+        "tok",
+        true,
+        true,
     )
     .await;
-    assert_eq!(outbound::calls_for(&repos[2]), vec!["apply_local push".to_string()]);
+    assert_eq!(
+        outbound::calls_for(&repos[2]),
+        vec!["apply_local push".to_string()]
+    );
 
     // The pull request's head and its base.
-    let err = crate::workspace::open_pr_with_base(p, &keys, &repos[3], &bad, None, "Rotate", "Body", "tok")
-        .await
-        .map(|_| ())
-        .unwrap_err();
+    let err = crate::workspace::open_pr_with_base(
+        p, &keys, &repos[3], &bad, None, "Rotate", "Body", "tok",
+    )
+    .await
+    .map(|_| ())
+    .unwrap_err();
     assert_sentence_without_value(&err, &key, "open_pr_with_base head");
-    let err = crate::workspace::open_pr_with_base(p, &keys, &repos[3], "work", Some(&bad), "Rotate", "Body", "tok")
-        .await
-        .map(|_| ())
-        .unwrap_err();
+    let err = crate::workspace::open_pr_with_base(
+        p,
+        &keys,
+        &repos[3],
+        "work",
+        Some(&bad),
+        "Rotate",
+        "Body",
+        "tok",
+    )
+    .await
+    .map(|_| ())
+    .unwrap_err();
     assert_sentence_without_value(&err, &key, "open_pr_with_base base");
-    assert!(outbound::calls_for(&repos[3]).is_empty(), "open_pr_with_base: the host was asked");
-    let _ = crate::workspace::open_pr_with_base(p, &keys, &repos[3], "work", None, "Rotate", "Body", "tok").await;
-    assert_eq!(outbound::calls_for(&repos[3]), vec!["open_pr_with_base".to_string()]);
+    assert!(
+        outbound::calls_for(&repos[3]).is_empty(),
+        "open_pr_with_base: the host was asked"
+    );
+    let _ = crate::workspace::open_pr_with_base(
+        p, &keys, &repos[3], "work", None, "Rotate", "Body", "tok",
+    )
+    .await;
+    assert_eq!(
+        outbound::calls_for(&repos[3]),
+        vec!["open_pr_with_base".to_string()]
+    );
 
     // The governance pull request from an already pushed branch.
     let err = crate::workspace::open_branch_pr(p, &keys, &repos[4], &bad, "Rotate", "Body", "tok")
         .await
         .unwrap_err();
     assert_sentence_without_value(&err, &key, "open_branch_pr");
-    assert!(outbound::calls_for(&repos[4]).is_empty(), "open_branch_pr: the host was asked");
+    assert!(
+        outbound::calls_for(&repos[4]).is_empty(),
+        "open_branch_pr: the host was asked"
+    );
 }
 
 #[tokio::test]
@@ -369,13 +471,17 @@ async fn a_branch_name_that_is_not_a_plain_branch_name_is_refused_without_naming
         text.contains("not a plain branch name") && !text.contains("elsewhere"),
         "{text}"
     );
-    assert!(outbound::calls_for(repo).is_empty(), "the code host was asked");
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
 }
 
 // ── Governance files emitted locally and pushed later ────────────────────────────────────────
 
 #[tokio::test]
-async fn governance_files_emitted_locally_with_a_found_key_are_refused_when_the_branch_is_pushed_later() {
+async fn governance_files_emitted_locally_with_a_found_key_are_refused_when_the_branch_is_pushed_later(
+) {
     let (key, keys) = planted(211);
     let repo = "recorded-own/kvp-emit-later";
     let p = &crate::project::ProjectStore::with_internal_repos_for_test(&[repo]);
@@ -420,7 +526,10 @@ async fn governance_files_emitted_locally_with_a_found_key_are_refused_when_the_
         repo,
         None,
         branch,
-        &[(".camerata/rules.md".to_string(), "A clean rule.\n".to_string())],
+        &[(
+            ".camerata/rules.md".to_string(),
+            "A clean rule.\n".to_string(),
+        )],
         "Add governance",
         "tok",
         true,
@@ -429,7 +538,10 @@ async fn governance_files_emitted_locally_with_a_found_key_are_refused_when_the_
     .await
     .unwrap_err();
     assert_sentence_without_value(&err, &key, "a later governance push over a local emit");
-    assert!(outbound::calls_for(repo).is_empty(), "the code host was asked");
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
 }
 
 #[tokio::test]
@@ -448,7 +560,10 @@ async fn governance_files_emitted_locally_without_a_found_key_are_pushed_later()
         repo,
         None,
         branch,
-        &[(".camerata/rules.md".to_string(), "A clean rule.\n".to_string())],
+        &[(
+            ".camerata/rules.md".to_string(),
+            "A clean rule.\n".to_string(),
+        )],
         "Add governance",
         "tok",
         true,
@@ -463,7 +578,8 @@ async fn governance_files_emitted_locally_without_a_found_key_are_pushed_later()
 // ── Sends while an inspection is still running ───────────────────────────────────────────────
 
 #[tokio::test]
-async fn a_send_while_an_inspection_is_running_is_refused_because_its_key_values_are_not_known_yet() {
+async fn a_send_while_an_inspection_is_running_is_refused_because_its_key_values_are_not_known_yet()
+{
     let repo = "recorded-own/kvp-running";
     let rig = rig(&[repo]);
     // The inspection is reading the client's code: its values are in the run, not in any list.
@@ -484,8 +600,14 @@ async fn a_send_while_an_inspection_is_running_is_refused_because_its_key_values
         message.contains("still running") && message.contains("(value-aware seal sweep)"),
         "a plain sentence saying why: {message}"
     );
-    assert!(!raw.contains(key.trim_start_matches("0x")), "the answer names the value: {raw}");
-    assert!(outbound::calls_for(repo).is_empty(), "the code host was asked");
+    assert!(
+        !raw.contains(key.trim_start_matches("0x")),
+        "the answer names the value: {raw}"
+    );
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
 
     // A push is refused the same way.
     let dir = TempDir::new().unwrap();
@@ -494,12 +616,18 @@ async fn a_send_while_an_inspection_is_running_is_refused_because_its_key_values
     let keys = FoundKeyValues::of(&rig.state);
     let err = push(&keys, repo, dir.path(), "work").await.unwrap_err();
     assert!(err.to_string().contains("still running"), "{err}");
-    assert!(outbound::calls_for(repo).is_empty(), "the code host was asked");
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
 
     // The run ends (here: it is stopped): its record, or none, is read again and the send goes.
     rig.state.jobs.cancel(&job);
     let _ = send("The signer key was rotated.").await;
-    assert_eq!(outbound::calls_for(repo), vec!["comment_on_issue".to_string()]);
+    assert_eq!(
+        outbound::calls_for(repo),
+        vec!["comment_on_issue".to_string()]
+    );
 }
 
 #[tokio::test]
@@ -514,5 +642,81 @@ async fn an_inspection_that_finished_or_failed_does_not_hold_back_a_send() {
         serde_json::json!({ "work_item_id": format!("github:{repo}#1"), "body": "A clean comment." }),
     )
     .await;
-    assert_eq!(outbound::calls_for(repo), vec!["comment_on_issue".to_string()]);
+    assert_eq!(
+        outbound::calls_for(repo),
+        vec!["comment_on_issue".to_string()]
+    );
+}
+
+// ── Source scans: a new push cannot skip the check ───────────────────────────────────────────
+
+/// The functions in `workspace.rs` that run `git push`, each of which must run the push check
+/// before it does anything else that can send.
+const PUSHERS: &[&str] = &["push_branch", "ship", "apply_local"];
+
+#[test]
+fn every_function_that_pushes_runs_the_push_check_before_it_sends() {
+    let live = live_source("workspace.rs");
+    for name in PUSHERS {
+        let body = functions(&live)
+            .into_iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, b)| b)
+            .unwrap_or_else(|| panic!("workspace.rs: no fn {name}"));
+        let check = body
+            .find("refuse_unchecked_push(")
+            .unwrap_or_else(|| panic!("{name} does not run the push check"));
+        for later in ["intercept(", "[\"push\"", "\"push\","] {
+            if let Some(at) = body.find(later) {
+                assert!(check < at, "{name} runs `{later}` before the push check");
+            }
+        }
+    }
+}
+
+#[test]
+fn no_function_pushes_without_being_listed() {
+    let live = live_source("workspace.rs");
+    for (name, body) in functions(&live) {
+        let pushes = body.contains("[\"push\"") || body.contains("\"push\",");
+        assert!(
+            !pushes || PUSHERS.contains(&name.as_str()),
+            "workspace.rs: `{name}` runs git push but is not in PUSHERS (it must run \
+             refuse_unchecked_push first, #1127)"
+        );
+    }
+}
+
+#[test]
+fn every_other_crate_file_that_runs_git_push_is_known() {
+    // A push anywhere else in the server would skip the check; the only other places are the
+    // test fixtures and the client source readers, which push to a local bare repository.
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found = Vec::new();
+    fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let live = text.split("#[cfg(test)]").next().unwrap_or_default();
+                if live.contains("[\"push\"") || live.contains("\"push\",") {
+                    out.push(
+                        path.strip_prefix(root)
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+            }
+        }
+    }
+    walk(&src, &src, &mut found);
+    found.sort();
+    assert_eq!(
+        found,
+        vec!["workspace.rs".to_string()],
+        "a git push outside workspace.rs"
+    );
 }
