@@ -5788,6 +5788,9 @@ mod app_preflight_plan_tests;
 mod app_job_stack_tests;
 
 #[cfg(test)]
+mod det_only_no_key_tests;
+
+#[cfg(test)]
 mod restart_spend_tests;
 
 #[cfg(test)]
