@@ -41,6 +41,39 @@ pub struct PreflightInputs<'a> {
     /// The three-pass consensus option is on: the whole AI audit runs
     /// `crate::consensus::CONSENSUS_PASSES` times.
     pub consensus: bool,
+    /// The effort each stage of the run asks for, from the same settings the run reads (#866): the
+    /// project's saved stage efforts, or every stage's default for a run with no project. A stage
+    /// above its default is priced with the more each of its calls may think.
+    pub efforts: camerata_api_types::limits::StageEfforts,
+}
+
+impl PreflightInputs<'_> {
+    /// The efforts as the estimator prices them.
+    fn run_efforts(&self) -> camerata_ui_core::scan::RunEfforts {
+        camerata_ui_core::scan::RunEfforts::of(&self.efforts)
+    }
+
+    /// The line that names the stages priced above their default effort, or `None` when every
+    /// stage is at its default (the figures were measured there).
+    fn efforts_line(&self) -> Option<String> {
+        let raised = self.run_efforts().raised();
+        (!raised.is_empty()).then(|| {
+            format!(
+                "  stage efforts above their default, priced: {}. Each call of such a stage is \
+                 priced with the more it may think at that effort",
+                join_and(&raised)
+            )
+        })
+    }
+}
+
+/// `a`, `a and b`, `a, b and c` (no serial comma).
+fn join_and(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 /// The wording, and the number the batch spend-cap gate is given.
@@ -55,6 +88,31 @@ fn price_of(model: &str) -> Option<(f64, f64)> {
         .into_iter()
         .find(|m| m.id == model)
         .map(|m| (m.price_in, m.price_out))
+}
+
+/// Each readable repo as the run estimate takes it. The rule router splits each repo into groups
+/// (the rules of one scope share one file subset), and each group has its own rule batches, so the
+/// pass count follows the group count. A repo that could not be read counts nothing.
+fn run_repo_inputs(repos: &[RepoScanFacts]) -> Vec<RunRepoInput> {
+    repos
+        .iter()
+        .filter(|r| r.read_error.is_none())
+        .map(|r| RunRepoInput {
+            repo: r.repo.clone(),
+            code_chars: r.code_chars,
+            files: r.files.len(),
+            selected: r.semantic.len(),
+            multi_option_selected: r.multi_option_rules,
+            routing_groups: crate::scan_routing::plan_routes(
+                &crate::scan_routing::rules_from_pairs(&r.semantic),
+                &r.files,
+                true,
+            )
+            .groups
+            .len()
+            .max(1),
+        })
+        .collect()
 }
 
 pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
@@ -84,26 +142,7 @@ pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
     // that could not be read counts nothing and is named in the output instead. The rule router
     // splits each repo into groups (the rules of one scope share one file subset), and each
     // group has its own rule batches, so the pass count follows the group count.
-    let est_inputs: Vec<RunRepoInput> = inputs
-        .repos
-        .iter()
-        .filter(|r| r.read_error.is_none())
-        .map(|r| RunRepoInput {
-            repo: r.repo.clone(),
-            code_chars: r.code_chars,
-            files: r.files.len(),
-            selected: r.semantic.len(),
-            multi_option_selected: r.multi_option_rules,
-            routing_groups: crate::scan_routing::plan_routes(
-                &crate::scan_routing::rules_from_pairs(&r.semantic),
-                &r.files,
-                true,
-            )
-            .groups
-            .len()
-            .max(1),
-        })
-        .collect();
+    let est_inputs = run_repo_inputs(inputs.repos);
     // Consensus runs the whole AI audit several times over the same inputs.
     let runs = if inputs.consensus {
         crate::consensus::CONSENSUS_PASSES
@@ -145,6 +184,7 @@ pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
                 deep: false,
                 backend: inputs.backend,
                 terse_output: inputs.terse_output,
+                efforts: inputs.run_efforts(),
             },
         );
         let rows: Vec<RepoEstimate> = e
@@ -208,6 +248,9 @@ pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
         inputs.model, inputs.calibration_model, inputs.group_review_model
     )
     .ok();
+    if let Some(line) = inputs.efforts_line() {
+        writeln!(out, "{line}").ok();
+    }
     if group_review_price.is_none() {
         writeln!(
             out,
@@ -353,15 +396,204 @@ pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
     }
 }
 
+/// What the agent finder's run spends after its pieces, as its pre-flight prices it (#891): the
+/// group review (one figure for the run: it reads the whole report once) and the fix stage of each
+/// repository, over the problems the run estimate assumes the finder reports, and the clone judge
+/// when a clone rule is selected (it runs before the finder). Each is priced by the same arithmetic
+/// as the engine finder's figure (`estimate_run_stage_dollars`), at each stage's effort.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AgentLaterStages {
+    /// The problems the figures assume: the sites the run estimate expects for the files read.
+    pub problems: usize,
+    /// The group review, then the fix stage of each readable repository.
+    pub stages: Vec<crate::cost_checkpoint::LaterStageFigure>,
+    /// The clone judge's model and figure, when a clone rule is selected (`None` figure: the model
+    /// has no list price).
+    pub clone_judge: Option<(String, Option<f64>)>,
+}
+
+impl AgentLaterStages {
+    /// What the priced stages after the finder add up to.
+    pub fn after_finder_usd(&self) -> f64 {
+        self.stages.iter().filter_map(|s| s.usd).sum()
+    }
+
+    /// Everything priced beside the finder's pieces: the stages after it and the clone judge.
+    pub fn priced_usd(&self) -> f64 {
+        self.after_finder_usd()
+            + self
+                .clone_judge
+                .as_ref()
+                .and_then(|(_, usd)| *usd)
+                .unwrap_or(0.0)
+    }
+
+    /// One sentence per stage the figure could not price, naming the model with no list price.
+    pub fn not_priced(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut fix_models: Vec<&str> = Vec::new();
+        for s in self.stages.iter().filter(|s| s.usd.is_none()) {
+            match s.kind {
+                crate::run_store::PartKind::Fix => {
+                    if !fix_models.contains(&s.model.as_str()) {
+                        fix_models.push(&s.model);
+                    }
+                }
+                _ => out.push(format!(
+                    "the group review model {} has no known list price, so the group review is \
+                     NOT in this figure",
+                    s.model
+                )),
+            }
+        }
+        for m in fix_models {
+            out.push(format!(
+                "the fix model {m} has no known list price, so the fix stage is NOT in this figure"
+            ));
+        }
+        if let Some((m, None)) = &self.clone_judge {
+            out.push(format!(
+                "the clone judge model {m} has no known list price, so the clone judge is NOT in \
+                 this figure"
+            ));
+        }
+        out
+    }
+
+    /// The group review's figure.
+    fn group_review_usd(&self) -> Option<f64> {
+        self.stages
+            .iter()
+            .find(|s| s.kind == crate::run_store::PartKind::GroupReview)
+            .and_then(|s| s.usd)
+    }
+
+    /// The fix stage's figure over every repository, when each was priced; `None` too when the
+    /// fix stage does not run (no row).
+    fn fix_usd(&self) -> Option<f64> {
+        let rows: Vec<Option<f64>> = self
+            .stages
+            .iter()
+            .filter(|s| s.kind == crate::run_store::PartKind::Fix)
+            .map(|s| s.usd)
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        rows.into_iter().sum()
+    }
+
+    /// Whether the fix stage runs at all.
+    fn fix_runs(&self) -> bool {
+        self.stages
+            .iter()
+            .any(|s| s.kind == crate::run_store::PartKind::Fix)
+    }
+}
+
+/// [`AgentLaterStages`] for the run `inputs` describes.
+pub(crate) fn agent_later_stages(inputs: &PreflightInputs<'_>) -> AgentLaterStages {
+    use crate::run_store::PartKind;
+    use camerata_ui_core::scan::{estimate_run_stage_dollars, estimated_sites};
+    let mode = if inputs.batch { "batch" } else { "parallel" };
+    let priced = |id: &str| {
+        price_of(id).map(|(price_in, price_out)| PricedModel {
+            id: "",
+            price_in,
+            price_out,
+        })
+    };
+    let calibration = priced(&inputs.calibration_model);
+    // On the CLI backend a fast fix model is billed at the calibration model's rates
+    // (`CLI_FAST_MODEL_BILLED_AS_CALIBRATION`): with no price for that model, the fix stage cannot
+    // be priced there, and is named instead of read as free.
+    let fix_model = inputs.fix_model.as_deref();
+    let fix_priceable = |id: &str| {
+        !(inputs.backend == ProjectBackend::Cli
+            && camerata_ui_core::scan::CLI_FAST_MODEL_BILLED_AS_CALIBRATION
+            && id.contains("haiku")
+            && calibration.is_none())
+    };
+    let fix_price = fix_model.filter(|id| fix_priceable(id)).and_then(priced);
+    let group_review_price = priced(&inputs.group_review_model);
+    let judge_price = inputs.clone_judge_model.as_deref().and_then(priced);
+    let zero = PricedModel {
+        id: "",
+        price_in: 0.0,
+        price_out: 0.0,
+    };
+    fn with_id<'a>(m: Option<PricedModel<'_>>, id: &'a str) -> Option<PricedModel<'a>> {
+        m.map(|m| PricedModel {
+            id,
+            price_in: m.price_in,
+            price_out: m.price_out,
+        })
+    }
+    let mut problems = 0usize;
+    let mut group_review = 0.0f64;
+    let mut judge = 0.0f64;
+    let mut fix_rows: Vec<crate::cost_checkpoint::LaterStageFigure> = Vec::new();
+    for r in run_repo_inputs(inputs.repos) {
+        let models = RunModels {
+            // Only the stages below are read; the scan's own figure is the finder's.
+            scan: with_id(priced(&inputs.model), &inputs.model).unwrap_or(zero),
+            calibration: with_id(calibration, &inputs.calibration_model).unwrap_or(zero),
+            group_review: with_id(group_review_price, &inputs.group_review_model),
+            fix: fix_model.and_then(|id| with_id(fix_price, id)),
+            clone_judge: inputs
+                .clone_judge_model
+                .as_deref()
+                .and_then(|id| with_id(judge_price, id)),
+        };
+        let flags = RunFlags {
+            deep: false,
+            backend: inputs.backend,
+            // The agent finder writes each finding's detail itself: there is no detail step.
+            terse_output: false,
+            efforts: inputs.run_efforts(),
+        };
+        let d = estimate_run_stage_dollars(&r, mode, &models, flags);
+        if r.selected > 0 {
+            problems += estimated_sites(&r, mode, inputs.backend);
+        }
+        group_review += d.group_review;
+        judge += d.clone_judge;
+        if let Some(id) = fix_model {
+            fix_rows.push(crate::cost_checkpoint::LaterStageFigure {
+                kind: PartKind::Fix,
+                repo: r.repo.clone(),
+                model: id.to_string(),
+                usd: fix_price.map(|_| d.fix),
+            });
+        }
+    }
+    let mut stages = vec![crate::cost_checkpoint::LaterStageFigure {
+        kind: PartKind::GroupReview,
+        repo: String::new(),
+        model: inputs.group_review_model.clone(),
+        usd: group_review_price.map(|_| group_review),
+    }];
+    stages.extend(fix_rows);
+    AgentLaterStages {
+        problems,
+        stages,
+        clone_judge: inputs
+            .clone_judge_model
+            .as_ref()
+            .map(|id| (id.clone(), judge_price.map(|_| judge))),
+    }
+}
+
 /// The pre-flight text when the finder is the agent finder (`--finder agent`). The finder stage is
-/// priced by the formula of the agent finder's design (section 7), not by scan passes, so the
-/// figure is the stage's alone: the group review and the fix stage are priced as in [`build`] and
-/// are not in it. `build` is unchanged for the engine finder. `force_pieces` is the internal
-/// `--finder-force-pieces` value. `inspect_cmd.rs` prints this text whenever the run's finder is
-/// the agent finder (the default), and `build` otherwise.
+/// priced by the formula of the agent finder's design (section 7), not by scan passes; the stages
+/// after it, the group review and the fix stage, are priced from the same plan by the engine
+/// finder's arithmetic ([`agent_later_stages`], #891), and the clone judge when a clone rule is
+/// selected. The figure is all of them. `build` is unchanged for the engine finder.
+/// `force_pieces` is the internal `--finder-force-pieces` value. `inspect_cmd.rs` prints this text
+/// whenever the run's finder is the agent finder (the default), and `build` otherwise.
 ///
 /// `finder_model` is the model the run's finder uses (`agent_finder::finder_model_for`); the
-/// figure is priced for it (`preflight::agent_finder_pricing`).
+/// finder stage is priced for it (`preflight::agent_finder_pricing`).
 pub fn build_agent_finder(
     inputs: &PreflightInputs<'_>,
     force_pieces: Option<usize>,
@@ -393,10 +625,35 @@ pub fn build_agent_finder(
         .collect();
     let parts: Vec<_> = per_repo.iter().filter_map(|(_, e)| e.clone()).collect();
     let total = sum_agent_finder(&parts);
+    let later = agent_later_stages(inputs);
+    let beside = later.priced_usd();
+    let expected = total.expected_usd + beside;
+    let high = total.high_usd + beside;
+    let money = |v: Option<f64>| v.map_or("not priced".to_string(), |v| format!("about ${v:.2}"));
     writeln!(
         out,
-        "  finder: agent. Estimated cost of the finder stage only: about ${:.2}, most likely between ${:.2} and ${:.2} (the group review and the fix stage are extra and are not in this figure)",
-        total.expected_usd, total.low_usd, total.high_usd
+        "  finder: agent. Estimated cost: about ${expected:.2}. The finder stage is about ${:.2}, \
+         most likely between ${:.2} and ${:.2}; the group review {}, the fix stage {}{}",
+        total.expected_usd,
+        total.low_usd,
+        total.high_usd,
+        money(later.group_review_usd()),
+        if later.fix_runs() {
+            money(later.fix_usd())
+        } else {
+            "does not run".to_string()
+        },
+        match &later.clone_judge {
+            Some((_, usd)) => format!(" and the clone judge {}", money(*usd)),
+            None => String::new(),
+        }
+    )
+    .ok();
+    writeln!(
+        out,
+        "  the group review and the fix stage are priced over about {} problem(s), the sites the \
+         run estimate expects for the files read",
+        later.problems
     )
     .ok();
     let pricing = crate::preflight::agent_finder_pricing(Some(finder_model));
@@ -411,13 +668,19 @@ pub fn build_agent_finder(
     };
     writeln!(
         out,
-        "  the range is {AGENT_FINDER_LOW_FACTOR} to {AGENT_FINDER_HIGH_FACTOR} times the figure. {priced}"
+        "  the finder stage's range is {AGENT_FINDER_LOW_FACTOR} to {AGENT_FINDER_HIGH_FACTOR} times its figure. {priced}"
     )
     .ok();
     if pricing.less_certain() && pricing.model.is_some() {
         let line = camerata_ui_core::scan::inspection_run::AGENT_ESTIMATE_LESS_CERTAIN
             .trim_end_matches('.');
         writeln!(out, "  l{}", line.strip_prefix('L').unwrap_or(line)).ok();
+    }
+    if let Some(line) = inputs.efforts_line() {
+        writeln!(out, "{line}").ok();
+    }
+    for line in later.not_priced() {
+        writeln!(out, "  {line}").ok();
     }
     writeln!(out, "  pieces:").ok();
     for line in agent_finder_table_lines(&total) {
@@ -436,7 +699,7 @@ pub fn build_agent_finder(
     .ok();
     writeln!(
         out,
-        "  this figure is the finder stage only; the group review and the fix stage are not in it"
+        "  the rule fit judge and the duplicate check are not in this figure: their calls are known only once the finder has named its findings"
     )
     .ok();
     if inputs.repos.len() > 1 {
@@ -444,9 +707,15 @@ pub fn build_agent_finder(
         for (repo, est) in &per_repo {
             match est {
                 Some(e) => {
+                    let fix = later
+                        .stages
+                        .iter()
+                        .find(|s| s.kind == crate::run_store::PartKind::Fix && s.repo == repo.repo)
+                        .map(|s| format!(", fix stage {}", money(s.usd)))
+                        .unwrap_or_default();
                     writeln!(
                         out,
-                        "    {}: {} piece(s), about ${:.2}",
+                        "    {}: {} piece(s), finder stage about ${:.2}{fix}",
                         repo.repo, e.pieces, e.expected_usd
                     )
                     .ok();
@@ -466,17 +735,16 @@ pub fn build_agent_finder(
     match inputs.cap_usd {
         Some(cap) => {
             writeln!(out, "  spend limit: ${cap:.2}").ok();
-            if total.expected_usd > cap {
+            if expected > cap {
                 writeln!(
                     out,
                     "  WARNING: the estimate is above the spend limit, so this run is expected to stop before it finishes and its export will be marked incomplete."
                 )
                 .ok();
-            } else if total.high_usd > cap {
+            } else if high > cap {
                 writeln!(
                     out,
-                    "  note: the high end (${:.2}) is above the spend limit",
-                    total.high_usd
+                    "  note: the high end (${high:.2}, the finder stage at its high end) is above the spend limit"
                 )
                 .ok();
             }
@@ -487,23 +755,24 @@ pub fn build_agent_finder(
     }
     Preflight {
         text: out,
-        estimate_usd: (!parts.is_empty()).then_some(total.expected_usd),
+        estimate_usd: (!parts.is_empty()).then_some(expected),
     }
 }
 
 /// The cost checkpoint's plan for an agent finder run: the cost of one piece, from the finder's
-/// own estimate, and the joints calls that follow the pieces. The estimate prices the finder stage
-/// only, so the later stages (group review, fix) have no figure yet. `None` when no piece is
-/// planned. Only the one producer, [`crate::preflight::checkpoint_plan_for_run`], calls it (#635):
-/// `camerata inspect`, `--plan-only` and the app's fresh run all get their plan there, so the
-/// plan's spend-limit check runs on the real run's own figures. Crate-private so nothing new builds
-/// the plan inline.
+/// own estimate, the joints calls that follow the pieces, and the stages after the finder (the
+/// group review and the fix stage, [`agent_later_stages`], #891) with the problems they assume, so
+/// the checkpoint and a resume price the whole run. `None` when no piece is planned. Only the one
+/// producer, [`crate::preflight::checkpoint_plan_for_run`], calls it (#635): `camerata inspect`,
+/// `--plan-only` and the app's fresh run all get their plan there, so the plan's spend-limit check
+/// runs on the real run's own figures. Crate-private so nothing new builds the plan inline.
 pub(crate) fn agent_finder_checkpoint_plan(
-    repos: &[RepoScanFacts],
+    inputs: &PreflightInputs<'_>,
     force_pieces: Option<usize>,
     finder_model: &str,
 ) -> Option<crate::cost_checkpoint::CheckpointPlan> {
-    let parts: Vec<_> = repos
+    let parts: Vec<_> = inputs
+        .repos
         .iter()
         .map(|r| crate::preflight::agent_finder_estimate(r, force_pieces, Some(finder_model)))
         .collect();
@@ -513,11 +782,14 @@ pub(crate) fn agent_finder_checkpoint_plan(
     }
     let joints =
         total.joints_calls as f64 * camerata_ui_core::scan::AGENT_FINDER_USD_PER_JOINTS_CALL;
+    let later = agent_later_stages(inputs);
     Some(crate::cost_checkpoint::CheckpointPlan {
         pieces: total.pieces,
         per_piece_usd: ((total.expected_usd - joints) / total.pieces as f64).max(0.0),
         joints_usd: joints,
-        ..crate::cost_checkpoint::CheckpointPlan::default()
+        later_stages_usd: later.after_finder_usd(),
+        assumed_problems: (later.problems > 0).then_some(later.problems),
+        later_stages: later.stages,
     })
 }
 
@@ -577,6 +849,7 @@ mod tests {
             exact: None,
             terse_output: false,
             consensus: false,
+            efforts: camerata_api_types::limits::StageEfforts::default(),
         }
     }
 
@@ -958,9 +1231,12 @@ mod tests {
             .find(|l| l.contains("finder: agent"))
             .expect("a headline");
         assert!(
-            headline.contains("finder stage only") && headline.contains("group review"),
+            headline.contains("Estimated cost: about $")
+                && headline.contains("The finder stage is about $")
+                && headline.contains("group review"),
             "{headline}"
         );
+        assert!(!p.text.contains("finder stage only"), "{}", p.text);
         assert!(p.text.contains("0.6 to 1.8 times"), "{}", p.text);
         assert!(
             p.text.contains("unit")
@@ -1146,11 +1422,11 @@ mod tests {
         let line = unpriced
             .text
             .lines()
-            .find(|l| l.contains("times the figure"))
+            .find(|l| l.contains("times its figure"))
             .expect("the pricing line");
         assert!(
             line.ends_with(
-                "times the figure. No prices are known for acme-unpriced-model and few recorded \
+                "times its figure. No prices are known for acme-unpriced-model and few recorded \
                  inspections used it, so this figure is less certain: it is fitted on the recorded \
                  inspections of every model and priced at the default Finder model's API prices"
             ),
@@ -1176,6 +1452,231 @@ mod tests {
         assert!(
             (unpriced.estimate_usd.unwrap() - default.estimate_usd.unwrap()).abs() < 1e-9,
             "the default Finder model's prices"
+        );
+    }
+
+    /// `code_repo` with `rules` semantic rules, so the run estimate expects problems in it.
+    fn ruled_repo(name: &str, rules: usize) -> RepoScanFacts {
+        RepoScanFacts {
+            semantic: (0..rules)
+                .map(|i| (format!("R-{i}"), "do it".to_string()))
+                .collect(),
+            ..code_repo(name, 8, 3_000)
+        }
+    }
+
+    /// The inputs of an agent finder run that runs the fix stage on a priced model.
+    fn agent_inputs<'a>(repos: &'a [RepoScanFacts], cap: Option<f64>) -> PreflightInputs<'a> {
+        PreflightInputs {
+            fix_model: Some("claude-haiku-5-5".into()),
+            ..inputs(repos, cap)
+        }
+    }
+
+    /// The group review and the fix stage as the run estimate prices them for `repo`.
+    fn later_of(inputs: &PreflightInputs<'_>, repo: &RepoScanFacts) -> (f64, f64, usize) {
+        let r = &run_repo_inputs(std::slice::from_ref(repo))[0];
+        let price = |id: &str| {
+            let (price_in, price_out) = price_of(id).expect("priced");
+            camerata_ui_core::scan::PricedModel {
+                id: "",
+                price_in,
+                price_out,
+            }
+        };
+        let models = RunModels {
+            scan: PricedModel {
+                id: &inputs.model,
+                ..price(&inputs.model)
+            },
+            calibration: PricedModel {
+                id: &inputs.calibration_model,
+                ..price(&inputs.calibration_model)
+            },
+            group_review: Some(PricedModel {
+                id: &inputs.group_review_model,
+                ..price(&inputs.group_review_model)
+            }),
+            fix: inputs
+                .fix_model
+                .as_deref()
+                .map(|id| PricedModel { id, ..price(id) }),
+            clone_judge: None,
+        };
+        let d = camerata_ui_core::scan::estimate_run_stage_dollars(
+            r,
+            "parallel",
+            &models,
+            RunFlags {
+                deep: false,
+                backend: inputs.backend,
+                terse_output: false,
+                efforts: inputs.run_efforts(),
+            },
+        );
+        (
+            d.group_review,
+            d.fix,
+            camerata_ui_core::scan::estimated_sites(r, "parallel", inputs.backend),
+        )
+    }
+
+    /// #891: the agent finder's pre-flight figure is the finder stage, the group review and the
+    /// fix stage, the two later stages priced by the engine finder's arithmetic over the problems
+    /// the run estimate expects; the text names each, and no longer says "finder stage only".
+    #[test]
+    fn the_agent_figure_prices_the_group_review_and_the_fix_stage() {
+        let repos = [ruled_repo("acme/api", 20)];
+        let pf_inputs = agent_inputs(&repos, None);
+        let p = build_agent_finder(&pf_inputs, None, FINDER);
+        let finder = crate::preflight::agent_finder_estimate(&repos[0], None, Some(FINDER));
+        let (gr, fix, problems) = later_of(&pf_inputs, &repos[0]);
+        assert!(
+            gr > 0.0 && fix > 0.0 && problems > 0,
+            "{gr} {fix} {problems}"
+        );
+        assert!(
+            (p.estimate_usd.unwrap() - (finder.expected_usd + gr + fix)).abs() < 1e-9,
+            "{}",
+            p.text
+        );
+        assert!(
+            p.text.contains(&format!("the group review about ${gr:.2}"))
+                && p.text.contains(&format!("the fix stage about ${fix:.2}")),
+            "{}",
+            p.text
+        );
+        assert!(
+            p.text
+                .contains(&format!("priced over about {problems} problem(s)")),
+            "{}",
+            p.text
+        );
+        assert!(
+            p.text
+                .contains("the rule fit judge and the duplicate check are not in this figure"),
+            "{}",
+            p.text
+        );
+        for gone in ["finder stage only", "are extra and are not in this figure"] {
+            assert!(!p.text.contains(gone), "{gone}: {}", p.text);
+        }
+        assert!(!p.text.contains('\u{2014}'), "{}", p.text);
+    }
+
+    /// #891: the cost checkpoint's plan carries the same later stages, stage by stage, with the
+    /// problems they assume, so the checkpoint and a resume price them.
+    #[test]
+    fn the_checkpoint_plan_carries_the_later_stages_and_the_problems_they_assume() {
+        let repos = [ruled_repo("acme/api", 20), ruled_repo("acme/web", 10)];
+        let pf_inputs = agent_inputs(&repos, None);
+        let plan = agent_finder_checkpoint_plan(&pf_inputs, None, FINDER).expect("pieces");
+        let (gr_a, fix_a, problems_a) = later_of(&pf_inputs, &repos[0]);
+        let (gr_b, fix_b, problems_b) = later_of(&pf_inputs, &repos[1]);
+        assert_eq!(plan.assumed_problems, Some(problems_a + problems_b));
+        assert!(
+            (plan.later_stages_usd - (gr_a + gr_b + fix_a + fix_b)).abs() < 1e-9,
+            "{plan:?}"
+        );
+        use crate::run_store::PartKind;
+        let kinds: Vec<(PartKind, &str)> = plan
+            .later_stages
+            .iter()
+            .map(|s| (s.kind, s.repo.as_str()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (PartKind::GroupReview, ""),
+                (PartKind::Fix, "acme/api"),
+                (PartKind::Fix, "acme/web")
+            ]
+        );
+        assert!(plan.later_stages.iter().all(|s| s.usd.is_some()));
+        // The pre-flight figure and the plan agree.
+        let p = build_agent_finder(&pf_inputs, None, FINDER);
+        let finder: f64 = repos
+            .iter()
+            .map(|r| crate::preflight::agent_finder_estimate(r, None, Some(FINDER)).expected_usd)
+            .sum();
+        assert!((p.estimate_usd.unwrap() - finder - plan.later_stages_usd).abs() < 1e-9);
+    }
+
+    /// A later stage whose model has no list price is named and left out, never priced at
+    /// nothing; the plan keeps it with no figure so a resume names it too.
+    #[test]
+    fn a_later_stage_with_no_list_price_is_named_and_left_out() {
+        let repos = [ruled_repo("acme/api", 20)];
+        let mut pf_inputs = agent_inputs(&repos, None);
+        pf_inputs.group_review_model = "acme-unpriced-model".into();
+        let p = build_agent_finder(&pf_inputs, None, FINDER);
+        assert!(
+            p.text.contains(
+                "the group review model acme-unpriced-model has no known list price, so the group \
+                 review is NOT in this figure"
+            ),
+            "{}",
+            p.text
+        );
+        assert!(p.text.contains("the group review not priced"), "{}", p.text);
+        let finder = crate::preflight::agent_finder_estimate(&repos[0], None, Some(FINDER));
+        let (_, fix, _) = later_of(&agent_inputs(&repos, None), &repos[0]);
+        assert!((p.estimate_usd.unwrap() - finder.expected_usd - fix).abs() < 1e-9);
+        let plan = agent_finder_checkpoint_plan(&pf_inputs, None, FINDER).expect("pieces");
+        assert_eq!(plan.later_stages[0].usd, None);
+        assert_eq!(plan.later_stages[0].model, "acme-unpriced-model");
+        assert!((plan.later_stages_usd - fix).abs() < 1e-9);
+    }
+
+    /// #866: the pre-flight prices each stage at the effort the run will ask for. A raised stage
+    /// raises the figure and is named; every stage at its default prints no effort line.
+    #[test]
+    fn a_raised_stage_effort_raises_the_preflight_and_is_named() {
+        use camerata_api_types::limits::{InspectionStage, SaveLimitsReq};
+        let raised = |stage: InspectionStage, effort: &str| {
+            let mut req = SaveLimitsReq::defaults();
+            req.stage_effort
+                .insert(stage.id().to_string(), effort.to_string());
+            req.to_saved()
+                .resolve()
+                .expect("a valid saved effort")
+                .stage_efforts()
+        };
+        let repos = [repo(400_000, 30)];
+        let mut engine = inputs(&repos, None);
+        engine.terse_output = true;
+        let base = build(&engine);
+        assert!(!base.text.contains("stage efforts"), "{}", base.text);
+        engine.efforts = raised(InspectionStage::Calibration, "high");
+        let up = build(&engine);
+        assert!(
+            up.estimate_usd.unwrap() > base.estimate_usd.unwrap(),
+            "{} vs {}",
+            up.text,
+            base.text
+        );
+        assert!(
+            up.text.contains(
+                "stage efforts above their default, priced: Calibration at high. Each call"
+            ),
+            "{}",
+            up.text
+        );
+
+        let ruled = [ruled_repo("acme/api", 20)];
+        let mut agent = agent_inputs(&ruled, None);
+        let base = build_agent_finder(&agent, None, FINDER);
+        agent.efforts = raised(InspectionStage::GroupReview, "xhigh");
+        let up = build_agent_finder(&agent, None, FINDER);
+        assert!(up.estimate_usd.unwrap() > base.estimate_usd.unwrap());
+        assert!(up.text.contains("Group review at xhigh"), "{}", up.text);
+        let plan_base = agent_finder_checkpoint_plan(&agent_inputs(&ruled, None), None, FINDER)
+            .expect("pieces");
+        let plan_up = agent_finder_checkpoint_plan(&agent, None, FINDER).expect("pieces");
+        assert!(plan_up.later_stages_usd > plan_base.later_stages_usd);
+        assert_eq!(
+            plan_up.per_piece_usd, plan_base.per_piece_usd,
+            "the finder has no effort"
         );
     }
 }

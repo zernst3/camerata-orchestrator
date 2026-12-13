@@ -37,6 +37,37 @@ pub struct CheckpointPlan {
     /// The number of problems the estimate assumed, when it assumed one. The later stages are
     /// scaled by the problems found so far against it; without it they are not scaled.
     pub assumed_problems: Option<usize>,
+    /// What `later_stages_usd` adds up, stage by stage (#891): the group review for the whole run
+    /// and the fix stage of each repository, each with the model it was priced for. A stage whose
+    /// model has no list price is here with no figure, so a resume names it as not priced. Empty
+    /// in a plan kept before the later stages were priced: a resume then prices none of them.
+    pub later_stages: Vec<LaterStageFigure>,
+}
+
+/// One stage after the agent finder's pieces, as the pre-flight priced it (#891).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LaterStageFigure {
+    /// The run part the stage is: the group review or the fix stage.
+    pub kind: crate::run_store::PartKind,
+    /// The repository, for a stage that runs per repository (the fix stage); empty for the group
+    /// review, which reads the whole report once.
+    #[serde(default)]
+    pub repo: String,
+    /// The model the stage was priced for.
+    pub model: String,
+    /// The projected cost at API prices; `None` when the model has no list price.
+    pub usd: Option<f64>,
+}
+
+impl LaterStageFigure {
+    /// The stage in the words a resume names its parts with: "group review", "acme/api: fix text".
+    pub fn label(&self) -> String {
+        if self.repo.is_empty() {
+            self.kind.label().to_string()
+        } else {
+            format!("{}: {}", self.repo, self.kind.label())
+        }
+    }
 }
 
 type SinkFn = dyn Fn(&CostCheckpoint) + Send + Sync;

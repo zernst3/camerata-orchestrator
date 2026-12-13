@@ -2008,6 +2008,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/settings/chat-model", post(set_chat_model))
         .route("/api/settings/chat-backend", post(set_chat_backend_handler))
         .route("/api/settings/chat-input-cap", post(set_chat_input_cap))
+        .route(
+            "/api/settings/chat-context-budget",
+            post(set_chat_context_budget),
+        )
+        .route(
+            "/api/settings/chat-router-model",
+            post(set_chat_router_model),
+        )
         // Pass 2 (provider-safety UI): the settings-panel "Data safety" toggle + pin.
         .route(
             "/api/settings/provider-policy",
@@ -2781,6 +2789,8 @@ pub(crate) async fn start_audit_job(
             return job_id;
         }
     };
+    // The same efforts, for the run's pre-flight estimate (#866): it prices each stage at them.
+    let preflight_stage_efforts = stage_efforts.clone();
     // The client-engagement lock, before any repository is located or read: the job fails at
     // once with the reason, and nothing is spawned.
     if let Some(why) = client_lock_refusal_for_scan(
@@ -3106,6 +3116,7 @@ pub(crate) async fn start_audit_job(
                     model: model.as_deref(),
                     calibration_model: calibration_model.as_deref(),
                     incremental: prior.is_some(),
+                    stage_efforts: preflight_stage_efforts.clone(),
                 };
                 match Box::pin(crate::preflight::new_run_preflight(
                     &run_controls,
