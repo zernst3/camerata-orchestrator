@@ -9,6 +9,8 @@
 //! labels them [`ToolKind::Function`], the kind for a tool the product runs. A security
 //! reviewer reads exactly this difference: a shell the product runs on its own host is not
 //! something the provider runs.
+//! Anthropic's `mcp_toolset` names an MCP server the client configures, so it is a
+//! [`ToolKind::McpServer`], not a tool the provider runs (#460 review, round 4).
 //!
 //! These strings are external ground truth that changes after any model's training data
 //! (ORCH-TRAINING-CUTOFF-1), so each row cites where it was read and when. Any type not in
@@ -44,6 +46,9 @@ pub(super) enum Runs {
     Vendor,
     /// The product's own code, from a vendor schema: [`ToolKind::Function`].
     Product,
+    /// An MCP server the client configures, which the vendor's connector calls:
+    /// [`ToolKind::McpServer`]. Neither the vendor nor the product runs its tools.
+    Mcp,
 }
 
 /// One reviewed tool type.
@@ -74,7 +79,7 @@ const fn row(
     }
 }
 
-use Runs::{Product, Vendor};
+use Runs::{Mcp, Product, Vendor};
 
 /// Every reviewed tool type. Checked 2026-12-12 against the sources in the module docs.
 pub(super) const TOOL_TYPES: &[ToolType] = &[
@@ -85,7 +90,7 @@ pub(super) const TOOL_TYPES: &[ToolType] = &[
     row("advisor", Vendor, "anthropic", "Server"),
     row("tool_search_tool_regex", Vendor, "anthropic", "Server"),
     row("tool_search_tool_bm25", Vendor, "anthropic", "Server"),
-    row("mcp_toolset", Vendor, "anthropic", "Server (MCP connector)"),
+    row("mcp_toolset", Mcp, "anthropic", "Server (MCP connector)"),
     row("memory", Product, "anthropic", "Client"),
     row("bash", Product, "anthropic", "Client"),
     row("text_editor", Product, "anthropic", "Client"),
@@ -256,6 +261,7 @@ pub(super) fn kind_of(type_name: &str) -> Result<ToolKind, String> {
         Some(t) => Ok(match t.runs {
             Runs::Vendor => ToolKind::ProviderTool,
             Runs::Product => ToolKind::Function,
+            Runs::Mcp => ToolKind::McpServer,
         }),
         None => Err(match super::names::refusal(type_name, "the tool type") {
             Some(refused) => format!("{refused}, so its kind is not determined"),
@@ -312,6 +318,7 @@ mod tests {
         assert_eq!(kind_of("googleSearch"), Ok(ToolKind::ProviderTool));
         assert_eq!(kind_of("computerUse"), Ok(ToolKind::Function));
         assert_eq!(kind_of("computer_use_preview"), Ok(ToolKind::Function));
+        assert_eq!(kind_of("mcp_toolset"), Ok(ToolKind::McpServer));
     }
 
     #[test]

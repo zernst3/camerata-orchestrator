@@ -218,3 +218,86 @@ export const run = (input) =>
     );
     assert_eq!(kind(tool(&site, "shell")), Some(ToolKind::ProviderTool));
 }
+
+// ── An MCP server the client configures (#460 review, round 4) ──────────────────────────────
+
+#[test]
+fn an_anthropic_mcp_toolset_is_an_mcp_server_ts() {
+    let site = one(
+        "src/agent.ts",
+        r#"import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+export const run = () =>
+  client.beta.messages.create({
+    model: "acme-opus-1",
+    max_tokens: 100,
+    messages: [],
+    mcp_servers: [{ type: "url", url: "https://mcp.acme.example/sse", name: "acme-docs" }],
+    tools: [{ type: "mcp_toolset", mcp_server_name: "acme-docs" }],
+  });
+"#,
+    );
+    assert_eq!(kind(tool(&site, "mcp_toolset")), Some(ToolKind::McpServer));
+}
+
+#[test]
+fn an_anthropic_mcp_toolset_is_an_mcp_server_py() {
+    let site = one(
+        "app/agent.py",
+        r#"import anthropic
+
+client = anthropic.Anthropic()
+
+def run():
+    return client.beta.messages.create(
+        model="acme-opus-1",
+        max_tokens=100,
+        messages=[],
+        tools=[{"type": "mcp_toolset", "mcp_server_name": "acme-docs"}],
+    )
+"#,
+    );
+    assert_eq!(kind(tool(&site, "mcp_toolset")), Some(ToolKind::McpServer));
+}
+
+#[test]
+fn an_anthropic_versioned_mcp_toolset_is_an_mcp_server_js() {
+    let site = one(
+        "src/agent.js",
+        r#"import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+export const run = () =>
+  client.beta.messages.create({
+    model: "acme-opus-1",
+    max_tokens: 100,
+    messages: [],
+    tools: [{ type: "mcp_toolset_20251120", mcp_server_name: "acme-docs" }],
+  });
+"#,
+    );
+    assert_eq!(
+        kind(tool(&site, "mcp_toolset_20251120")),
+        Some(ToolKind::McpServer)
+    );
+}
+
+#[test]
+fn twin_an_anthropic_web_search_stays_a_provider_tool_ts() {
+    let site = one(
+        "src/agent.ts",
+        r#"import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+export const run = () =>
+  client.messages.create({
+    model: "acme-opus-1",
+    max_tokens: 100,
+    messages: [],
+    tools: [{ type: "web_search_20250305", name: "web_search" }],
+  });
+"#,
+    );
+    assert_eq!(
+        kind(tool(&site, "web_search")),
+        Some(ToolKind::ProviderTool)
+    );
+}

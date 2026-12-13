@@ -227,3 +227,92 @@ register(llm)
     );
     tools_not_determined(&site, "is passed to `register`");
 }
+
+// ── A specifier that starts with `/` (#460 review, round 4) ─────────────────────────────────
+
+#[test]
+fn a_scheme_relative_import_never_names_its_host_ts() {
+    let source = format!(
+        r#"import OpenAI from "openai";
+import {{ tools }} from "//{HOST}/tools.ts";
+const client = new OpenAI();
+export const ask = (messages) =>
+  client.chat.completions.create({{ model: "acme-chat-1", messages, tools }});
+"#
+    );
+    never_in_output(&[("src/ask.ts", &source)]);
+    let site = one("src/ask.ts", &source);
+    tools_not_determined(&site, "imported from another module");
+}
+
+#[test]
+fn a_store_name_imported_scheme_relative_never_names_its_host_ts() {
+    let source = format!(
+        r#"import {{ ChromaClient }} from "chromadb";
+import {{ collectionName }} from "//{HOST}/config.ts";
+const client = new ChromaClient();
+export const get = () => client.getCollection({{ name: collectionName }}).then((c) => c.query({{}}));
+"#
+    );
+    never_in_output(&[("src/search.ts", &source)]);
+    let store = one_store("src/search.ts", &source);
+    not_determined(&store.name, "another module");
+}
+
+#[test]
+fn a_scheme_relative_import_never_names_its_host_js() {
+    let source = format!(
+        r#"import OpenAI from "openai";
+import {{ tools }} from "//{HOST}/tools.js";
+const client = new OpenAI();
+export const ask = (messages) =>
+  client.chat.completions.create({{ model: "acme-chat-1", messages, tools }});
+"#
+    );
+    never_in_output(&[("src/ask.js", &source)]);
+    let site = one("src/ask.js", &source);
+    tools_not_determined(&site, "imported from another module");
+}
+
+#[test]
+fn an_absolute_path_import_is_another_module_js() {
+    let site = one(
+        "src/ask.js",
+        r#"import OpenAI from "openai";
+import { tools } from "/srv/acme-internal/tools.js";
+const client = new OpenAI();
+export const ask = (messages) =>
+  client.chat.completions.create({ model: "acme-chat-1", messages, tools });
+"#,
+    );
+    tools_not_determined(&site, "imported from another module");
+    assert!(!tools_reason(&site).contains("acme-internal"));
+}
+
+#[test]
+fn twin_a_relative_import_names_its_module_ts() {
+    let site = one(
+        "src/ask.ts",
+        r#"import OpenAI from "openai";
+import { tools } from "./tools";
+const client = new OpenAI();
+export const ask = (messages) =>
+  client.chat.completions.create({ model: "acme-chat-1", messages, tools });
+"#,
+    );
+    tools_not_determined(&site, "imported from ./tools");
+}
+
+#[test]
+fn twin_a_package_import_names_its_module_js() {
+    let site = one(
+        "src/ask.js",
+        r#"import OpenAI from "openai";
+import { tools } from "@acme/agent-tools/support";
+const client = new OpenAI();
+export const ask = (messages) =>
+  client.chat.completions.create({ model: "acme-chat-1", messages, tools });
+"#,
+    );
+    tools_not_determined(&site, "imported from @acme/agent-tools/support");
+}

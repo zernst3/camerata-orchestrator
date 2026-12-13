@@ -226,9 +226,13 @@ pub(super) fn shown(name: &str) -> String {
 }
 
 /// A module specifier as a reason shows it: the specifier when [`refusal`] passes it (a URL
-/// import, as Deno and esm.sh use, is refused), otherwise "another module".
+/// import, as Deno and esm.sh use, is refused), otherwise "another module". A specifier that
+/// starts with `/` is refused too: `//host/x.js` is a scheme-relative URL a browser resolves
+/// against the page, and `/srv/x.js` is a path on a machine, so either would copy a host or a
+/// machine path into the map (#460 review, round 4).
 pub(super) fn shown_module(module: &str) -> String {
     let ok = !module.is_empty()
+        && !module.starts_with('/')
         && module
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "_$.-/@".contains(c))
