@@ -1477,9 +1477,9 @@ pub(crate) fn ci_story_body_mechanical(repo: &str, rules: &[CiStoryRule]) -> Str
     // carried here as concrete implementation guidance.
     let dep_audit_cadence_section = if rules.iter().any(|r| r.id == "CICD-DEPENDENCY-AUDIT-1") {
         "\n---\n\n\
-             ## Dependency vulnerability scanning — cadence (CICD-DEPENDENCY-AUDIT-1)\n\n\
+             ## Dependency vulnerability auditing: cadence (CICD-DEPENDENCY-AUDIT-1)\n\n\
              **Camerata does not build a scheduling engine.** The cadence for dependency \
-             scanning is a project decision you make on the rule, and the developer \
+             auditing is a project decision you make on the rule, and the developer \
              implements the cadence (cron job, PR trigger, in-loop, or on-demand) when \
              wiring CI. The manifest entry above registers the tool and version; the \
              CI workflow wires the trigger.\n\n\
@@ -1487,8 +1487,8 @@ pub(crate) fn ci_story_body_mechanical(repo: &str, rules: &[CiStoryRule]) -> Str
              Choose ONE of the following cadences and implement it in your CI workflow:\n\n\
              #### Option A — Weekly scheduled CI job (recommended)\n\n\
              Catches newly-disclosed CVEs that affect already-merged dependencies — the \
-             class of vulnerability a per-PR scan misses entirely. Low noise, no per-PR \
-             friction. The standard cadence for dependency scanning.\n\n\
+             class of vulnerability a per-PR audit misses entirely. Low noise, no per-PR \
+             friction. The standard cadence for dependency auditing.\n\n\
              ```yaml\n\
              # .github/workflows/dep-audit.yml\n\
              on:\n\
@@ -1500,7 +1500,7 @@ pub(crate) fn ci_story_body_mechanical(repo: &str, rules: &[CiStoryRule]) -> Str
              ```toml\n\
              [[check]]\n\
              id       = \"CICD-DEPENDENCY-AUDIT-1\"\n\
-             name     = \"dependency vulnerability scan\"\n\
+             name     = \"dependency vulnerability audit\"\n\
              tool     = \"osv-scanner\"\n\
              version  = \"<x.y.z>\"          # EXACT pinned version — no ranges\n\
              install  = \"curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner && chmod +x osv-scanner && sudo mv osv-scanner /usr/local/bin/\"\n\
@@ -1528,7 +1528,7 @@ pub(crate) fn ci_story_body_mechanical(repo: &str, rules: &[CiStoryRule]) -> Str
              Pair with any CI trigger (weekly cron, per-PR, or both).\n\n\
              #### Option D — Manual / on-demand only\n\n\
              `workflow_dispatch` only. No automated trigger. Appropriate for early-stage \
-             projects or teams that fire the scan deliberately (pre-release, post-dep-bump).\n\n\
+             projects or teams that fire the audit deliberately (pre-release, post-dep-bump).\n\n\
              ```yaml\n\
              on:\n\
              \x20 workflow_dispatch:\n\
@@ -1536,7 +1536,7 @@ pub(crate) fn ci_story_body_mechanical(repo: &str, rules: &[CiStoryRule]) -> Str
              Use `in_loop = false` in the manifest.\n\n\
              ### osv-scanner invocation\n\n\
              ```sh\n\
-             # Recursive scan from repo root — reads all supported lock files.\n\
+             # Recursive audit from repo root. Reads all supported lock files.\n\
              osv-scanner --format json -r . | tee osv-results.json\n\
              osv-scanner -r . 2>&1 || exit 1\n\
              ```\n\n\
@@ -1553,7 +1553,7 @@ pub(crate) fn ci_story_body_mechanical(repo: &str, rules: &[CiStoryRule]) -> Str
              - [ ] Wire the CI workflow trigger (cron/pull_request/workflow_dispatch) \
              in `.github/workflows/dep-audit.yml`.\n\
              - [ ] Regenerate `.github/workflows/camerata-gates.yml` via Camerata.\n\
-             - [ ] Verify the scan fires at the chosen cadence and fails on a known \
+             - [ ] Verify the audit fires at the chosen cadence and fails on a known \
              vulnerable lockfile (e.g. introduce a known-CVE package, confirm exit non-zero).\n"
     } else {
         ""

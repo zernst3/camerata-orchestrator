@@ -228,7 +228,7 @@ pub struct RuleRecommendation {
     ///
     /// On the 2026-10-18 hearth export that produced rows which contradicted themselves in a
     /// single paragraph. `ARCH-EXPLICIT-TX-1` shipped: *"The codebase consistently follows
-    /// 'Services own the transaction lifecycle…' — zero violations were observed this scan.
+    /// 'Services own the transaction lifecycle…': zero violations were observed in this inspection.
     /// \[…\] The codebase has no transaction management yet \[…\] No existing pattern uses
     /// ambient or per-call transactions, so this is the right aspirational target."* Six of
     /// its 26 convention rows carried that tell by keyword; the graders found 13 of 26 by
