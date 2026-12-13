@@ -9916,40 +9916,58 @@ that file then finds its path gone or holding a new file (compared by device and
 the lock again, so it cannot hold a lock nobody else sees. A lock that cannot be taken refuses the
 write ("could not be written ... (its lock could not be taken: ...)", no call is made) or keeps the list (the item reads failed). Tests force
 each interleaving through `session_sink::list_hooks` (compiled only under `test`/`test-support`; the
-points are `Waiting`, `Appending`, `Removing`, `CallsRunning` and `CallEnded`, keyed by list path) and assert what the other party
+points are `Waiting`, `Appending`, `Removing` and `CallEnded`, keyed by list path) and assert what the other party
 was doing, with no sleep: `llm/src/session_sink/list_lock/tests.rs`,
 `client_source/list_lock_race_tests.rs` and `run_store/tests/prune_sessions.rs`.
 
-**Calls in flight (#1000).** The list's lock keeps a write of the list and a delete of it apart, but
+**Calls in flight (#1000, #1042).** The list's lock keeps a write of the list and a delete of it apart, but
 a model call's `claude` process writes its session file for as long as it runs, after its id is on
 the list: a delete that removed the list while the call ran left a session file no list named. So a
-delete now waits for the calls in flight before it re-reads and removes the list. Every call holds
-a shared lock (`File::lock_shared`) on an empty `<list>.calls` beside the list
-(`session_sink::calls_lock_path`) from before its id is appended (`ListLock::start_call`, inside
-`SessionSink::try_record`, which returns the `CallInFlight` guard) until the end of its attempt in
-`cli_run::cli_attempt`, after the child has exited or been killed; calls never wait for each other.
-A remover takes `session_sink::DeleteLocks::take` in place of `ListLock::for_delete`: the list's lock,
-then the calls file exclusively. When a call is running it lets go of the list's lock, waits for the
-calls (`ListPoint::CallsRunning` fires first), then takes the list's lock again, so a writer blocked
-on the list's lock can never hold the thread a running call needs to end. A writer that holds the
-list's lock in that window finds the calls held and is refused at once ("is being deleted right
-now", nothing is listed, no call is made), so neither waits on the other. That refusal is a
+delete that meets a call in flight refuses at once and changes nothing; it never waits (an earlier
+design waited for the call, with no upper bound and, after the wait, the usual answer was still
+"kept, delete again"). Every call holds a shared lock (`File::lock_shared`) on an empty
+`<list>.calls` beside the list (`session_sink::calls_lock_path`) from before its id is appended
+(`ListLock::start_call`, inside `SessionSink::try_record`, which returns the `CallInFlight` guard)
+until the end of its attempt in `cli_run::cli_attempt`, after the child has exited or been killed;
+calls never wait for each other. The check that a call's list is still there is made under the
+list's lock, where the call marks itself in flight: a delete holds that lock while it takes the
+calls file exclusively, so either the delete sees the call and refuses, or the call starts after
+the delete is done and starts a new list. The other answer the issue offered (the call checks
+under the list's lock that its list still exists before it writes the session file) cannot close
+the race on its own: the session file is written by the `claude` process for the whole call, after
+any check the call can make, so only refusing the delete while the call runs cannot lose a file.
+
+Every delete path refuses with `session_sink::CALLS_RUNNING_REFUSAL`, word for word: "Not deleted: a
+model call is using this list right now. Delete again when it has finished." Two looks, both
+without waiting. First, before anything is removed, `purge::calls_running_refusal` (over the lists
+of a `PurgePlan`, `purge::plan_lists`, and of the project delete's extra steps) and
+`purge::call_in_flight_on` probe each list with `session_sink::calls_in_flight`, a try-lock that
+creates nothing and fails closed (a calls file that cannot be read counts as a call in flight):
+`delete_source` (first delete and the retry), `delete_all`, a run's own `delete_run_sessions` (the
+probe comes before the run's lock, so nothing is created) and `run_store::prune_runs_report_in`
+(the run is reported in `Pruned.failed` and kept) all answer before any session file, list or
+record is touched. A refusal of a whole delete is a `Refusal` (`model_call_running`, HTTP 409). Second, the
+removal step itself, `purge::remove_after_sessions_with`, takes `session_sink::DeleteLocks::take`
+(the list's lock, then the calls file with a try-lock); a call that started after the first look
+makes the take fail with `WouldBlock`, and the item reads failed with the same sentence. The wait,
+its retake loop, `DeleteLocks::waited_for_calls` and the `ListPoint::CallsRunning` point are gone.
+A call that is refused because a deletion holds the calls for that instant is a
 `SessionListError::deleting`, whose `next_step` ends the message with "Run it again once the delete
 has finished." in place of the advice to make the state folder writable that the other causes
-(`SessionListError::unwritable`) carry. A call that starts while
-the delete waits is listed before it starts, so the re-read sees it. The waited-for call's session
-file exists by the time `list_still_needed` checks, so the list is kept and the item reads failed
-("a model call on its list was running when this delete started and has ended since; ..."), and
-deleting again removes the file and then the list. The remover removes the calls file and the lock
-file with the list (`DeleteLocks::remove_files`). The other answer the issue offered (the call
-checks under the list's lock that its list still exists before it writes the session file) cannot
-close the race: the session file is written by the `claude` process for the whole call, after any
-check the call can make, so only waiting for the call cannot lose a file. Tests:
-`client_source/calls_in_flight_tests.rs` (the project's "Delete source" and a run's own "Delete
-source", each with a call started, the delete run and the call finished at `CallsRunning`),
-`llm/src/session_sink/list_lock/tests.rs` (`a_call_is_refused_while_a_deletion_holds_the_calls`,
-`a_deletion_waits_for_the_calls_in_flight`) and `llm/src/llm/part_c_tests.rs`
-(`a_call_stays_in_flight_on_its_list_until_its_process_is_gone`, a stand-in `claude` on `PATH`).
+(`SessionListError::unwritable`) carry. The remover removes the calls file and the lock file with
+the list (`DeleteLocks::remove_files`). A failed `remove_dir_all` of a saved run's folder after its
+`run.json` is renamed is reported failed and keeps the run findable by its marked record (#1011,
+`run_store/tests/prune_half_removed.rs`). Tests, each forcing its order by holding the call open
+and finishing it after the delete, with a deadline only a failure reaches and no sleep:
+`client_source/calls_in_flight_tests.rs` (the project's "Delete source", "Delete project and all
+its data" and a run's "Delete source", each refused at once with the disk unchanged, no session
+file left that no list names after the call finishes, and the twin with no call that deletes),
+`run_store/tests/prune_calls.rs` (the cleanup), `llm/src/session_sink/list_lock/tests.rs`
+(`a_deletion_refuses_at_once_while_a_call_is_in_flight` and its twin, the probe),
+`llm/src/llm/part_c_tests.rs` (`a_call_stays_in_flight_on_its_list_until_its_process_is_gone`, a
+stand-in `claude` on `PATH`) and the refusal's real-component tests in `ui/src/source_ui.rs`
+(`finish_deleting_shows_the_model_call_refusal_and_keeps_the_action`) and
+`ui/src/cockpit/outside_runs/tests.rs`.
 
 `purge::find_session_paths` walks the Claude Code project folders in name
 order, so a record lists them the same way on every attempt
