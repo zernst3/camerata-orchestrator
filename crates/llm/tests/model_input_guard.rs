@@ -342,9 +342,21 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/model_calls/tests/registry_wiring.rs",
+        "the model call-site extractor's wire-up tests (#835): client-source fixtures that call \
+         model SDKs, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/model_calls/tests/unlisted_functions.rs",
         "the model call-site extractor's tests (#1025): client-source fixtures that call \
          functions of model SDK modules the table does not list, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/rsc_package.rs",
+        "the model call-site extractor's tests (#1069): client-source fixtures that call the \
+         Vercel AI SDK's `@ai-sdk/rsc` package, read as text",
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (

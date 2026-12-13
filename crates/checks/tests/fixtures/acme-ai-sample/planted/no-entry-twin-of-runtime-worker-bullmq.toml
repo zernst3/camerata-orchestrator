@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `runtime-worker-bullmq`, beside it in the same file: the same client lists its models, which calls no model. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-runtime-worker-bullmq"
+issue = 835
+file = "js-service/src/digest-worker.ts"
+marker = "planted: no-entry-twin-of-runtime-worker-bullmq"
+expect = "no entry"
+twin_of = "runtime-worker-bullmq"
