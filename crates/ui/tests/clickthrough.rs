@@ -1317,9 +1317,11 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
         "nothing is stale any more; two rows are still moved"
     );
 
-    // One row went from Undecided to Confirmed.
+    // One row went from Undecided to Confirmed. It is high, so it was held for a decision of its
+    // own until the decision was reapplied (#1133).
     let mut expected = opening;
     expected.shift(None, "confirmed");
+    expected.held -= 1;
     stack.assert_shell_counts(&expected);
     stack.assert_no_model_calls();
 }
