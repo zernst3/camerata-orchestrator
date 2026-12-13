@@ -74,7 +74,7 @@ async fn a_deep_report_that_passes_opens_in_the_modal() {
     let server = MockServer::start().await;
     route(
         &server,
-        ResponseTemplate::new(200).set_body_string("# Deep compliance report\n\nAll clear.\n"),
+        ResponseTemplate::new(200).set_body_string("# Deep security review report\n\nAll clear.\n"),
     )
     .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
@@ -85,5 +85,9 @@ async fn a_deep_report_that_passes_opens_in_the_modal() {
         .until("the report modal", |h| h.contains("deep-export-modal"))
         .await;
     assert!(html.contains("All clear."), "{html}");
+    assert!(
+        html.contains("Deep security review report (internal working notes)"),
+        "the viewer is titled with the tier's name (PO ruling on #487): {html}"
+    );
     assert!(!html.contains("class=\"toast\""), "no error said: {html}");
 }

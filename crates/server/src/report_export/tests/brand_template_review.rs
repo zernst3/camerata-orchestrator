@@ -1493,13 +1493,15 @@ fn shipped_template_brand_title_says_codebase_inspection_not_audit() {
     assert!(!template.contains("Codebase Audit"));
 }
 
-/// The per-page footer keeps "(advisory, not a certification)" verbatim (explicitly
-/// required to survive the rebrand) but the word in front of it is now "inspection".
+/// The per-page footer keeps its advisory caveat (explicitly required to survive the rebrand)
+/// and the word in front of it is now "inspection". The framework wording contract (#487)
+/// refuses "certification" in any client file, so the caveat says "not an assurance".
 #[test]
 fn shipped_template_footer_says_inspection_report_and_keeps_the_advisory_caveat() {
     let template = include_str!("../../../templates/audit_report.typ");
-    assert!(template.contains("inspection report (advisory, not a certification)"));
+    assert!(template.contains("inspection report (advisory, not an assurance)"));
     assert!(!template.contains("audit report (advisory"));
+    assert!(!template.contains("certification"));
 }
 
 /// The draft banner (raw-export only) no longer attributes the pending review to "the
