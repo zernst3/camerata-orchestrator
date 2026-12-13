@@ -2494,8 +2494,14 @@ pub struct InspectionSummary {
     pub origin: RunOrigin,
     /// How many parts of the plan are not done (pending, running, failed).
     pub remaining_parts: usize,
-    /// The expected cost of resuming it, in US dollars; 0 when nothing remains.
+    /// The expected cost of resuming it, in US dollars; 0 when nothing remains, and 0 too when
+    /// [`Self::estimate_unknown`] (then it is not a figure).
     pub estimate_usd: f64,
+    /// True when the cost of resuming it is not known: some of the work left has no price the run
+    /// recorded or can make (#1124, the #576 rule). The app then says "not known", never a dollar
+    /// figure. False when nothing unfinished is left to price.
+    #[serde(default)]
+    pub estimate_unknown: bool,
     /// Whether "Run what remains" can be offered here: it is interrupted or incomplete (never live
     /// or complete), this place started it, and it was started on this build (never when
     /// [`Self::other_build`]).
@@ -2555,10 +2561,13 @@ pub fn list_inspections_in(
             } else {
                 record.remaining_parts().len()
             };
-            let estimate_usd = if unfinished {
-                journal::estimate_remaining(&dir, &record).usd
+            // Work that no figure prices leaves the cost not known (#1124). The offer then shows
+            // no dollar figure for it.
+            let (estimate_usd, estimate_unknown) = if unfinished {
+                let estimate = journal::estimate_remaining(&dir, &record);
+                (estimate.usd, !estimate.not_priced.is_empty())
             } else {
-                0.0
+                (0.0, false)
             };
             let build_refusal = unfinished
                 .then(|| engine_pin::other_build_refusal(record.pin.as_ref(), &now))
@@ -2572,6 +2581,7 @@ pub fn list_inspections_in(
                 origin: record.origin,
                 remaining_parts,
                 estimate_usd,
+                estimate_unknown,
                 resumable_here: unfinished && record.origin == RunOrigin::Cockpit && !other_build,
                 reasons: record.incomplete_reasons.clone(),
                 started_on_build: record.pin.as_ref().and_then(|p| p.build.short_commit()),

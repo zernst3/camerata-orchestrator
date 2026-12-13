@@ -448,6 +448,7 @@ mod tests {
             origin: "cockpit".to_string(),
             remaining_parts: 4,
             estimate_usd: 0.25,
+            estimate_unknown: false,
             resumable_here: matches!(status, SavedStatus::Interrupted | SavedStatus::Incomplete),
             reasons: Vec::new(),
             started_on_build: Some("aaaaaaaaaaaa".to_string()),
@@ -520,6 +521,21 @@ mod tests {
         );
         assert!(html.contains("This inspection did not finish"), "{html}");
         assert!(html.contains("Run what remains"), "{html}");
+    }
+
+    /// #1124, the twin: a remaining cost that really is zero still reads as $0.00.
+    #[test]
+    fn a_real_zero_remaining_cost_still_reads_as_zero_dollars() {
+        let zero: SavedInspection = serde_json::from_value(serde_json::json!({
+            "id": "r1", "started": "2026-10-29T10:00:00Z", "repos": ["acme/one"],
+            "status": "interrupted", "origin": "cockpit", "remaining_parts": 2,
+            "estimate_usd": 0.0, "estimate_unknown": false, "resumable_here": true,
+            "reasons": []
+        }))
+        .unwrap();
+        let html = render(vec![zero], None);
+        assert!(html.contains("should cost about $0.00 more"), "{html}");
+        assert!(!html.contains("not known"), "{html}");
     }
 
     #[test]

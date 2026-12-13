@@ -41,6 +41,11 @@ pub struct SavedInspection {
     pub remaining_parts: usize,
     #[serde(default)]
     pub estimate_usd: f64,
+    /// True when the cost of finishing it is not known (#1124): some of the work left has no
+    /// price, so `estimate_usd` is not a figure and the offer shows none. Absent from a server
+    /// that does not send it, which reads as a known cost.
+    #[serde(default)]
+    pub estimate_unknown: bool,
     /// Whether this screen can resume it: unfinished, started here and on this build.
     #[serde(default)]
     pub resumable_here: bool,
@@ -200,10 +205,19 @@ impl SavedInspection {
                 self.started
             );
         }
+        // A cost that is not known reads as not known, never as a dollar figure (#1124, #576).
+        let cost = if self.estimate_unknown {
+            "the cost of finishing it is not known".to_string()
+        } else {
+            format!(
+                "finishing it should cost about ${:.2} more",
+                self.estimate_usd
+            )
+        };
         format!(
-            "Started {} on {repos}. {parts} {noun} remain; finishing it should cost about ${:.2} \
-             more. Work already paid for is not sent again.",
-            self.started, self.estimate_usd
+            "Started {} on {repos}. {parts} {noun} remain; {cost}. Work already paid for is not \
+             sent again.",
+            self.started
         )
     }
 
@@ -308,6 +322,7 @@ mod tests {
             origin: "cockpit".to_string(),
             remaining_parts: 3,
             estimate_usd: 0.5,
+            estimate_unknown: false,
             resumable_here: matches!(status, SavedStatus::Interrupted | SavedStatus::Incomplete),
             reasons: Vec::new(),
             started_on_build: Some("aaaaaaaaaaaa".to_string()),
@@ -511,6 +526,61 @@ mod tests {
         let mut one = interrupted;
         one.remaining_parts = 1;
         assert!(one.summary().contains("1 part remain"), "{}", one.summary());
+    }
+
+    /// #1124: a cost that is not known reads as not known. The server sends `estimate_usd: 0.0`
+    /// for an unpriced run, with `estimate_unknown` set; the offer must not turn that 0 into
+    /// "$0.00".
+    #[test]
+    fn an_unknown_cost_reads_as_not_known_never_as_a_dollar_figure() {
+        let body = serde_json::json!({
+            "inspections": [{
+                "id": "r1",
+                "started": "2026-10-29T10:00:00Z",
+                "repos": ["acme/one"],
+                "status": "interrupted",
+                "origin": "cockpit",
+                "remaining_parts": 4,
+                "estimate_usd": 0.0,
+                "estimate_unknown": true,
+                "resumable_here": true,
+                "reasons": []
+            }]
+        });
+        let parsed: SavedInspections = serde_json::from_value(body).unwrap();
+        let summary = parsed.inspections[0].summary();
+        assert!(!summary.contains("$0.00"), "{summary}");
+        assert!(!summary.contains('$'), "{summary}");
+        assert_eq!(
+            summary,
+            "Started 2026-10-29T10:00:00Z on acme/one. 4 parts remain; the cost of finishing it \
+             is not known. Work already paid for is not sent again."
+        );
+    }
+
+    /// The twin of the test above: a cost that really is zero still reads as $0.00.
+    #[test]
+    fn a_real_zero_cost_still_reads_as_zero_dollars() {
+        let body = serde_json::json!({
+            "inspections": [{
+                "id": "r1",
+                "started": "2026-10-29T10:00:00Z",
+                "repos": ["acme/one"],
+                "status": "interrupted",
+                "origin": "cockpit",
+                "remaining_parts": 4,
+                "estimate_usd": 0.0,
+                "estimate_unknown": false,
+                "resumable_here": true,
+                "reasons": []
+            }]
+        });
+        let parsed: SavedInspections = serde_json::from_value(body).unwrap();
+        let summary = parsed.inspections[0].summary();
+        assert!(
+            summary.contains("should cost about $0.00 more"),
+            "{summary}"
+        );
     }
 
     #[test]
