@@ -5940,6 +5940,19 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   `ScanReport::settle_for_the_app` (the tool causes, the dependency scopes and upgrade groups,
   then the restate); a test reads `lib.rs` for exactly one call and no step of it called on its
   own.
+  **A rule reads as run only when its tool ran (#1099).** The preview pass counts a tool as
+  attempted before any tool runs (`run_scan_tools`), so a tool the client lock withheld, one
+  started and failed and one that could not run are all attempted, and "attempted" alone never says
+  a tool ran. `reconcile_tool_ledger_after` therefore looks up the tool's own note for the
+  repository first, and credits a rule as run (with its real count) only when the tool was invoked
+  and no note names it for that repository or for no repository. A finding another check filed
+  under the rule's id is kept and counted, but it is no evidence the tool ran: with a note, the
+  row takes the not run path above and its saved reason (`turned_off_by_setting` for a withheld
+  clippy, `tool_failed` for a semgrep that started and failed). A tool that ran cleanly with no
+  note is still credited as run, with and without findings. Any note keyed by the tool's name
+  counts, a partial gap note (one selected eslint rule whose plugin is missing) included: the
+  rows of that tool read not run, as they already did with no finding, the safe side of a note
+  that cannot say which rules it covers (`tests/withheld_rule_coverage.rs`).
   **Why a pass did not run (#999).** The preview pass's reconciliation saves, on each tool rule's
   ledger row it marks not run, the pass and the engine's own reason
   (`RuleLedgerEntry::pass_not_run`, a `scan_ledger::PassNotRun` of `pass` and `why`, set by
