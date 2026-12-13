@@ -22,6 +22,9 @@ mod place_ruling;
 #[path = "clickthrough/waits.rs"]
 mod waits;
 
+#[path = "clickthrough/seed_copies.rs"]
+mod seed_copies;
+
 #[path = "clickthrough/held_tree.rs"]
 mod held_tree;
 

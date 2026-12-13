@@ -23,7 +23,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use headless_chrome::browser::tab::ModifierKey;
@@ -144,6 +144,152 @@ fn binaries() -> &'static (PathBuf, PathBuf) {
     })
 }
 
+/// How many times `camerata seed-review` has run for each variant in this process.
+static SEED_RUNS: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
+
+/// How many times the seed command has run for `variant` in this test binary run: a seed is run
+/// once and copied for each test (#1105), so this stays at one however many tests open it.
+#[allow(dead_code)]
+pub(crate) fn seed_runs(variant: &str) -> usize {
+    SEED_RUNS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(variant)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Run `camerata seed-review` over the fixture for `variant` into `data_dir` and return what it
+/// said.
+fn run_seed(
+    camerata: &Path,
+    variant: &str,
+    data_dir: &Path,
+    state_dir: &Path,
+    cwd: &Path,
+) -> String {
+    *SEED_RUNS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(variant.to_string())
+        .or_default() += 1;
+    let seeded = Command::new(camerata)
+        // No test downloads (#587): every Camerata binary a test starts runs offline.
+        .env("CAMERATA_OFFLINE", "1")
+        .args(["seed-review"])
+        .arg(fixture_dir())
+        .arg("--data-dir")
+        .arg(data_dir)
+        .args(["--variant", variant])
+        .current_dir(cwd)
+        .env("CAMERATA_NO_KEYCHAIN", "1")
+        // Every spawned binary gets a temp state folder: it never resolves (or moves) the
+        // real state folders of the machine running the tests (issue 342).
+        .env("CAMERATA_STATE_DIR", state_dir)
+        .output()
+        .expect("the seed command runs");
+    let stdout = String::from_utf8_lossy(&seeded.stdout).into_owned();
+    assert!(
+        seeded.status.success(),
+        "seed-review failed: {stdout}{}",
+        String::from_utf8_lossy(&seeded.stderr)
+    );
+    stdout
+}
+
+/// A fresh seed of `variant` into `data_dir`, run now whatever has been seeded before: for the
+/// test that checks a copy against it.
+#[allow(dead_code)]
+pub(crate) fn seed_afresh(variant: &str, data_dir: &Path, state_dir: &Path) -> String {
+    let (camerata, _) = binaries();
+    std::fs::create_dir_all(state_dir).expect("a state folder");
+    run_seed(camerata, variant, data_dir, state_dir, state_dir)
+}
+
+/// The seeded folder for one test, at `data_dir`: a copy of the variant's template, which is
+/// seeded the first time the variant is asked for and kept for the run. Returns what the seed
+/// command said, as if it had just run into `data_dir`. A test's copy is a folder of its own:
+/// the template is never handed out, so nothing a test writes reaches another.
+pub(crate) fn seeded_copy(variant: &'static str, data_dir: &Path, cwd: &Path) -> String {
+    let (camerata, _) = binaries();
+    let template = template_for(camerata, variant);
+    let status = Command::new("cp")
+        .arg("-a")
+        .arg(&template.data_dir)
+        .arg(data_dir)
+        .status()
+        .expect("cp runs");
+    assert!(
+        status.success(),
+        "copying the {variant} seed to {} failed",
+        data_dir.display()
+    );
+    let _ = cwd;
+    let old = template.data_dir.to_string_lossy().into_owned();
+    let new = data_dir.to_string_lossy().into_owned();
+    rewrite_folder_name(data_dir, &old, &new);
+    template.stdout.replace(&old, &new)
+}
+
+/// A variant's seed, kept for the run.
+struct Template {
+    data_dir: PathBuf,
+    stdout: String,
+}
+
+fn template_for(camerata: &Path, variant: &'static str) -> &'static Template {
+    static TEMPLATES: Mutex<BTreeMap<&'static str, &'static Template>> =
+        Mutex::new(BTreeMap::new());
+    let mut templates = TEMPLATES.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(template) = templates.get(variant) {
+        return template;
+    }
+    let root = run_scratch().join("seeds").join(variant);
+    let data_dir = root.join("seed");
+    let state_dir = root.join("state");
+    std::fs::create_dir_all(&root).expect("a folder for the seed");
+    let stdout = run_seed(camerata, variant, &data_dir, &state_dir, &root);
+    let template: &'static Template = Box::leak(Box::new(Template { data_dir, stdout }));
+    templates.insert(variant, template);
+    template
+}
+
+/// Write `new` where the copied folder's text names `old` (the seed's own folder): the one place
+/// the seed writes its own path is the settings file, and a copy that kept the template's path
+/// would point at the template. Folders named `.git` hold no folder name and are left alone.
+fn rewrite_folder_name(dir: &Path, old: &str, new: &str) {
+    for entry in std::fs::read_dir(dir).expect("a readable folder").flatten() {
+        let path = entry.path();
+        if entry.file_name() == ".git" {
+            continue;
+        }
+        if path.is_dir() {
+            rewrite_folder_name(&path, old, new);
+            continue;
+        }
+        let bytes = std::fs::read(&path).expect("a readable file");
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+        if text.contains(old) {
+            std::fs::write(&path, text.replace(old, new)).expect("a writable file");
+        }
+    }
+}
+
+/// This run's scratch folder (Chrome's profile and the kept seeds): removed, with Chrome, by the
+/// watchdog once the test process is gone.
+fn run_scratch() -> &'static Path {
+    static SCRATCH: OnceLock<PathBuf> = OnceLock::new();
+    SCRATCH.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("camerata-clickthrough-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("this run's scratch folder");
+        dir
+    })
+}
+
 fn liveview_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_camerata-ui"))
 }
@@ -185,11 +331,9 @@ impl SharedChrome {
              tests never skip.",
             chrome.display()
         );
-        let profile = std::env::temp_dir().join(format!(
-            "camerata-clickthrough-chrome-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&profile);
+        // The scratch folder is what the watchdog removes; Chrome's profile is inside it.
+        let scratch = run_scratch();
+        let profile = scratch.join("chrome");
         let options = LaunchOptionsBuilder::default()
             .path(Some(chrome))
             .headless(true)
@@ -204,11 +348,11 @@ impl SharedChrome {
             .expect("launch options");
         // The watchdog is up before Chrome is: if this process dies between the two, the
         // profile folder still names every Chrome process to kill.
-        let early_watch = watchdog("click-through-watchdog", &[], &profile);
+        let early_watch = watchdog("click-through-watchdog", &[], scratch);
         let browser = Browser::new(options).expect("Chrome starts");
         let pid = browser.get_process_id();
         let pids: Vec<u32> = pid.into_iter().collect();
-        let watch = watchdog("click-through-watchdog", &pids, &profile);
+        let watch = watchdog("click-through-watchdog", &pids, scratch);
         drop(early_watch);
         let link = BrowserLink::open(&browser.get_ws_url(), PATIENCE)
             .unwrap_or_else(|e| panic!("the shared Chrome's browser link: {e}"));
@@ -837,34 +981,17 @@ impl Stack {
 
     fn open_with(seed: Seed, hold: Hold, prepare: impl FnOnce(&Path), mount: Mount) -> Self {
         let serial = serial();
-        let (camerata, server_bin) = binaries();
+        // Chrome and its watchdog are up before anything else is written to the run's scratch
+        // folder, so every exit path removes it.
+        let _ = shared_chrome();
+        let (_camerata, server_bin) = binaries();
         let work = tempfile::tempdir().expect("a work folder");
         let data = tempfile::tempdir().expect("a data folder");
         let logs = tempfile::tempdir().expect("a log folder");
         let data_dir = data.path().join("seed");
         let state_dir = data.path().join("state");
 
-        let seeded = Command::new(camerata)
-            // No test downloads (#587): every Camerata binary a test starts runs offline.
-            .env("CAMERATA_OFFLINE", "1")
-            .args(["seed-review"])
-            .arg(fixture_dir())
-            .arg("--data-dir")
-            .arg(&data_dir)
-            .args(["--variant", seed.variant])
-            .current_dir(work.path())
-            .env("CAMERATA_NO_KEYCHAIN", "1")
-            // Every spawned binary gets a temp state folder: it never resolves (or moves) the
-            // real state folders of the machine running the tests (issue 342).
-            .env("CAMERATA_STATE_DIR", &state_dir)
-            .output()
-            .expect("the seed command runs");
-        let stdout = String::from_utf8_lossy(&seeded.stdout).into_owned();
-        assert!(
-            seeded.status.success(),
-            "seed-review failed: {stdout}{}",
-            String::from_utf8_lossy(&seeded.stderr)
-        );
+        let stdout = seeded_copy(seed.variant, &data_dir, work.path());
         let project = stdout
             .split("Seeded project ")
             .nth(1)
