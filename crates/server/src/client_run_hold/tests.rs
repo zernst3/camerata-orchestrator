@@ -641,6 +641,7 @@ async fn the_pr_resolve_run_refuses_at_its_start() {
         camerata_checks::vcs_action::ProcessRuleConfig::default(),
         rig.state.projects.clone(),
         Some(rig.client.clone()),
+        crate::key_values::FoundKeyValues::none(),
     )
     .await;
     assert_run_refused(&runs, &uow, &run_id, HeldRun::PrResolve);

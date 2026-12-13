@@ -202,6 +202,8 @@ pub async fn execute_pr_resolve_run(
     // that cannot be read (`None`, or removed while the run worked), never pushes on its own.
     projects: crate::project::ProjectStore,
     project_id: Option<String>,
+    // #1127: the found key values the run's push is checked against, read when it pushes.
+    keys: crate::key_values::FoundKeyValues,
 ) {
     runs.set_status(&run_id, RunStatus::Executing, false);
     let seq = AtomicUsize::new(0);
@@ -415,8 +417,10 @@ pub async fn execute_pr_resolve_run(
         token.as_deref(),
         |t| {
             let (dir, repo, branch) = (dir.clone(), repo.clone(), target_branch.clone());
-            let projects = projects.clone();
-            async move { crate::workspace::push_branch(&projects, &dir, &repo, &branch, &t).await }
+            let (projects, keys) = (projects.clone(), keys.clone());
+            async move {
+                crate::workspace::push_branch(&projects, &keys, &dir, &repo, &branch, &t).await
+            }
         },
     )
     .await;
@@ -647,6 +651,7 @@ mod tests {
             camerata_checks::vcs_action::ProcessRuleConfig::default(),
             projects,
             project_id,
+            crate::key_values::FoundKeyValues::none(),
         )
         .await;
 

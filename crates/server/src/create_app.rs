@@ -74,7 +74,10 @@ pub trait RepoPusher: Send + Sync {
 /// helpers, mirroring that module's authed-URL-never-persisted-to-disk pattern (the
 /// token is used only for the transient `git push` argument; `origin` is set to the
 /// tokenless URL).
-pub struct LiveRepoPusher(pub crate::project::ProjectStore);
+pub struct LiveRepoPusher(
+    pub crate::project::ProjectStore,
+    pub crate::key_values::FoundKeyValues,
+);
 
 #[async_trait]
 impl RepoPusher for LiveRepoPusher {
@@ -89,7 +92,8 @@ impl RepoPusher for LiveRepoPusher {
         crate::workspace::set_origin(local_dir, repo_full_name).await?;
         // #785: the push itself is guarded by repository; `scaffold_and_register` listed the new
         // repository on the app's own internal project before it got here.
-        crate::workspace::push_branch(&self.0, local_dir, repo_full_name, "main", token).await?;
+        crate::workspace::push_branch(&self.0, &self.1, local_dir, repo_full_name, "main", token)
+            .await?;
         Ok(())
     }
 }

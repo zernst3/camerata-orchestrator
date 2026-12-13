@@ -493,7 +493,10 @@ async fn a_new_app_whose_description_holds_a_found_key_is_refused_before_anythin
                 r#"{{"full_name":"{login}/new_app","html_url":"https://github.com/{login}/new_app"}}"#
             ),
         );
-    let pusher = crate::create_app::LiveRepoPusher(rig.state.projects.clone());
+    let pusher = crate::create_app::LiveRepoPusher(
+        rig.state.projects.clone(),
+        crate::key_values::FoundKeyValues::of(&rig.state),
+    );
     let reqs = |description: String| camerata_scaffold::AppRequirements {
         name: "New App".to_string(),
         description,
@@ -1677,3 +1680,6 @@ fn no_function_sends_to_a_code_host_without_being_listed() {
         }
     }
 }
+
+#[path = "key_values_push_tests.rs"]
+mod push_tests;

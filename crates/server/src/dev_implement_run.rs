@@ -1325,6 +1325,9 @@ pub async fn execute_dev_implement_run(
     // recorded per tool call) AND used directly here for `escalation_raised` and the
     // Layer-2 `check_failed`/`layer2_bounce` events.
     governance_log: Option<Arc<camerata_persistence::GovernanceLog>>,
+    // #1127: the found key values every push of the run is checked against (code, commit
+    // messages and the branch name), read when the run pushes, never earlier.
+    keys: crate::key_values::FoundKeyValues,
 ) {
     runs.set_status(&run_id, RunStatus::Executing, false);
     let seq = AtomicUsize::new(0);
@@ -2435,8 +2438,10 @@ pub async fn execute_dev_implement_run(
         token.as_deref(),
         |t| {
             let (dir, repo, branch) = (dir.clone(), repo.clone(), target_branch.clone());
-            let projects = projects.clone();
-            async move { crate::workspace::push_branch(&projects, &dir, &repo, &branch, &t).await }
+            let (projects, keys) = (projects.clone(), keys.clone());
+            async move {
+                crate::workspace::push_branch(&projects, &keys, &dir, &repo, &branch, &t).await
+            }
         },
     )
     .await;
@@ -3385,6 +3390,7 @@ mod tests {
             crate::project::ProjectStore::new(),
             None, // no project to capture memory into in this test
             None, // governance_log — not exercised in this unit test
+            crate::key_values::FoundKeyValues::none(),
         )
         .await;
 

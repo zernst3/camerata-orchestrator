@@ -2271,6 +2271,7 @@ pub async fn snapshot_worktree(dir: &Path, task: &str) -> anyhow::Result<Option<
 /// is #408, not built yet.
 pub async fn push_branch(
     projects: &crate::project::ProjectStore,
+    _keys: &crate::key_values::FoundKeyValues,
     dir: &Path,
     repo: &str,
     branch: &str,
@@ -2576,6 +2577,7 @@ mod tests {
             // before anything else (#785); pull has no guard and says what is wrong.
             let err = push_branch(
                 &crate::project::ProjectStore::with_internal_repos_for_test(&["acme/api"]),
+                &crate::key_values::FoundKeyValues::none(),
                 &dir,
                 bad,
                 "main",
@@ -4327,7 +4329,14 @@ mod tests {
         assert!(!is_non_github_repo("non-github/acme-api"));
         let own = crate::project::ProjectStore::with_internal_repos_for_test(&[repo]);
         let errs = [
-            push_branch(&own, dir.path(), repo, "main", "tok")
+            push_branch(
+                &own,
+                &crate::key_values::FoundKeyValues::none(),
+                dir.path(),
+                repo,
+                "main",
+                "tok",
+            )
                 .await
                 .unwrap_err(),
             pull_branch(dir.path(), repo, "main", "tok")

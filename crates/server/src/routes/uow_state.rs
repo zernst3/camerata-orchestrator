@@ -358,6 +358,7 @@ pub(crate) async fn uow_intake_ship(
             // Push the branch from its worktree.
             if let Err(e) = crate::workspace::push_branch(
                 &state.projects,
+                &crate::key_values::FoundKeyValues::of(&state),
                 &dir,
                 &scope.repo,
                 &scope_branch,
@@ -483,8 +484,15 @@ pub(crate) async fn uow_intake_ship(
                 .to_string(),
         );
     };
-    if let Err(e) =
-        crate::workspace::push_branch(&state.projects, &dir, &repo, &branch, &token).await
+    if let Err(e) = crate::workspace::push_branch(
+        &state.projects,
+        &crate::key_values::FoundKeyValues::of(&state),
+        &dir,
+        &repo,
+        &branch,
+        &token,
+    )
+    .await
     {
         if let Some(refusal) = crate::client_delivery::refusal_in(&e) {
             return refusal.into_response();

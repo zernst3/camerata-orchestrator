@@ -641,6 +641,8 @@ pub(crate) async fn spawn_brownfield_dev_run(
     // Project-memory capture (#112, Layer 3): the store + the active project to append proposals to.
     let impl_projects = state.projects.clone();
     let impl_project_id = state.projects.active().map(|p| p.id);
+    // #1127: the run's push is checked against the found key values, read when it pushes.
+    let impl_keys = crate::key_values::FoundKeyValues::of(&state);
     let impl_registry = state.model_registry.clone();
     let impl_policy = state.settings.provider_policy();
     let impl_creds = state.credential_store.clone();
@@ -686,6 +688,7 @@ pub(crate) async fn spawn_brownfield_dev_run(
             impl_projects,
             impl_project_id,
             impl_governance_log,
+            impl_keys,
         )
         .await;
         runs_for_clear.clear_abort(&rid_for_clear);

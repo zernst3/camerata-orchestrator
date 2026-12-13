@@ -872,7 +872,7 @@ pub(crate) async fn uow_pr_open(
 
     // Push the UoW branch from its worktree.
     if let Err(e) =
-        crate::workspace::push_branch(&state.projects, &dir, &repo, &branch, &token).await
+        crate::workspace::push_branch(&state.projects, &keys, &dir, &repo, &branch, &token).await
     {
         if let Some(refusal) = crate::client_delivery::refusal_in(&e) {
             return refusal.into_response();
@@ -1144,6 +1144,8 @@ pub(crate) async fn uow_pr_resolve(
         // pushes on its own.
         let projects = state.projects.clone();
         let project_id = state.projects.active().map(|p| p.id);
+        // #1127: the run's push is checked against the found key values, read when it pushes.
+        let resolve_keys = crate::key_values::FoundKeyValues::of(&state);
         // LIFECYCLE-1: register the abort handle so a Stop can reap a run blocked inside the
         // live agent subprocess (kill_on_drop). Cleared when the run finishes.
         let runs_for_clear = state.runs.clone();
@@ -1167,6 +1169,7 @@ pub(crate) async fn uow_pr_resolve(
                 vcs_config,
                 projects,
                 project_id,
+                resolve_keys,
             )
             .await;
             runs_for_clear.clear_abort(&rid_for_clear);

@@ -642,7 +642,15 @@ async fn every_delivery_primitive_refuses_a_client_repo_itself_and_passes_an_int
         }};
     }
     both!("push_branch", |repo, owner, nm| async {
-        push_primitive(p, dir, repo, "work", "tok").await
+        push_primitive(
+            p,
+            &crate::key_values::FoundKeyValues::none(),
+            dir,
+            repo,
+            "work",
+            "tok",
+        )
+        .await
     });
     both!("ship", |repo, owner, nm| async {
         crate::workspace::ship(
@@ -1765,7 +1773,10 @@ async fn create_app_on_an_internal_project_makes_its_own_project_and_leaves_the_
     rig.state.projects.set_active(&rig.internal);
     let before = rig.state.projects.get(&rig.internal).unwrap().repos;
     let transport = create_app_transport("recorded-own1");
-    let pusher = crate::create_app::LiveRepoPusher(rig.state.projects.clone());
+    let pusher = crate::create_app::LiveRepoPusher(
+        rig.state.projects.clone(),
+        crate::key_values::FoundKeyValues::none(),
+    );
     let result = crate::create_app::run_create_app(
         &rig.state,
         create_app_requirements(),
@@ -1824,7 +1835,10 @@ async fn create_app_with_no_project_creates_an_internal_one_lists_the_repo_and_p
     }
     assert!(rig.state.projects.active().is_none());
     let transport = create_app_transport("recorded-own2");
-    let pusher = crate::create_app::LiveRepoPusher(rig.state.projects.clone());
+    let pusher = crate::create_app::LiveRepoPusher(
+        rig.state.projects.clone(),
+        crate::key_values::FoundKeyValues::none(),
+    );
     let err = crate::create_app::run_create_app(
         &rig.state,
         create_app_requirements(),

@@ -65,7 +65,10 @@ pub(crate) async fn create_app(
             }))
         }
     };
-    let pusher = crate::create_app::LiveRepoPusher(state.projects.clone());
+    let pusher = crate::create_app::LiveRepoPusher(
+        state.projects.clone(),
+        crate::key_values::FoundKeyValues::of(&state),
+    );
     match crate::create_app::run_create_app(&state, reqs, &transport, &pusher).await {
         Ok(body) => Json(body),
         Err(message) => Json(serde_json::json!({ "ok": false, "message": message })),

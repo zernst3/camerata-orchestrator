@@ -721,6 +721,16 @@ impl JobStore {
         })
     }
 
+    /// Whether any inspection job is still `running` (#1127). The key values a run's secret
+    /// search finds are recorded inside the run and reach the saved inspection only when it
+    /// finishes, so no send can be checked against them until then.
+    #[must_use]
+    pub fn has_running(&self) -> bool {
+        self.inner
+            .lock()
+            .map_or(true, |g| g.values().any(|j| j.status == "running"))
+    }
+
     /// Drop every FINISHED (`done`, `failed` or `cancelled`) job of `project_id`, with its
     /// bookkeeping; returns how many were dropped. A finished job holds its report and streamed
     /// findings in memory, i.e. client code excerpts; running jobs are left alone.
