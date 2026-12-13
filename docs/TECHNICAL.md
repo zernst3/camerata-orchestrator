@@ -12841,6 +12841,12 @@ the conversation's earlier turns (still sent whole in `history`), the project's 
 per-finding server lookups for a very large inspection (the inspection section is split into
 pieces of the section the server already caps).
 
+When the server refuses an answer with 413, `blame_for_refusal` in `crates/ui/src/chat/routed_turn.rs`
+decides whose fault it is. If the typed question alone is under the Chat context budget, the app's own
+context grew too large, so the chat says "This is a Camerata bug", names the Chat context budget
+setting with its current value and appends the server's text. A question that is itself over the
+budget keeps the server's text unchanged, as does any error that is not a 413.
+
 **The per-question input limit.** `Settings::chat_input_token_cap` (app settings, `None` means
 `DEFAULT_CHAT_INPUT_TOKEN_CAP` = 500,000, raised from 400,000 when the two guides passed it; `POST /api/settings/chat-input-cap`, read back in
 `GET /api/settings` as `chat_input_token_cap` and `chat_input_token_cap_default`). The `chat`
