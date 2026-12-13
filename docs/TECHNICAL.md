@@ -10871,7 +10871,21 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     config that sets it and `paths` relative to `baseUrl`, or to the config that sets `paths`.
     An `extends` that names a registry package, a missing file or a file that does not parse
     makes the chain unknown and nothing resolves through it. The checks' own graph still does not
-    follow `extends`.
+    follow `extends`. A config with `//` and `/* */` comments or trailing commas parses (#1066:
+    `tsc --init` writes comments, so a commented base config every package extends is the common
+    layout), through the one reader the graph and this walk share (see *tsconfig JSONC*).
+  - *tsconfig JSONC* (#1066, `resolver::parse_tsconfig` and `resolver/jsonc.rs`).
+    `TsConfigs::load`, shared by the checks' graph and this search, and the `extends` walk read a
+    `tsconfig.json` as `tsc` does: plain JSON is parsed as it is; only a file that is not valid
+    JSON is parsed again after `strip_jsonc` removes its comments and the commas that close an
+    object or a list. A `//` or `/*` inside a string (`"http://..."`, `"src/**/*"`) is text, never
+    a comment. A block comment that never closes, or any file that still does not parse, is not
+    read: the file is no entry in the graph (no alias, as before) and the note names it as "does
+    not parse". Because the graph reads these files now, a check finding that goes through an
+    alias in a commented `tsconfig.json` appears where it did not (for example
+    `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` through an `@/` alias); the graph still does not follow
+    `extends`. A `package.json` with comments is not read (npm does not read one): it keeps the
+    "comments or trailing commas are not read" reason.
   - *Manifests the search cannot read* (round 1 of #1003). `workspace_name_edges` returns
     `WorkspaceEdges { edges, unread }`; `unread` lists, sorted by path with one reason each
     (`resolver::UnreadManifest`), every `Cargo.toml` and `package.json` that does not parse,
@@ -10879,10 +10893,11 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     flow list (a flow list over several lines, a quoted or indented key, a scalar: "packages list
     not read"; a file without the key or with an empty list is read), every `tsconfig.json` that
     does not parse and every config an `extends` chain reaches from a parsed `tsconfig.json` that
-    does not parse. A JSON file that would parse without its `//` and `/* */` comments and
-    trailing commas is "comments or trailing commas are not read" (`json_unread_reason`, which
-    only names the reason: JSONC is still not read, because `TsConfigs::load` is shared with the
-    checks' graph and reading it there would change findings; a follow-up); a `Cargo.toml` nested
+    does not parse. A `tsconfig.json` is read with its comments and trailing commas (#1066), so
+    only one that does not parse even without them is listed, as "does not parse". A `package.json`
+    that would parse without its `//` and `/* */` comments and trailing commas is "comments or
+    trailing commas are not read" (`json_unread_reason`, which only names the reason: a
+    `package.json` with comments is still not read); a `Cargo.toml` nested
     past the TOML depth limit is "nested more than 32 levels deep, too deep to read safely"
     (`TOO_DEEP_TO_READ`, #990: never handed to the parser); anything else is "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
     "1 file that defines names imports use could not be read, so imports through its names were
@@ -10948,6 +10963,12 @@ a file outside the workspace; an alias through `extends`; a nearer alias over a 
 kind of manifest the search cannot read named in the note, and manifests that parse never named);
 `reinspection/importers_tests.rs` `the_note_names_the_manifests_the_search_could_not_read_a_few_by_path`;
 `extract::resolver::workspace` (a JSONC file told apart from a broken one);
+`extract::resolver::jsonc` and `extract::resolver::tsconfig_jsonc_tests` (#1066: a line comment,
+a block comment, a trailing comma in an object and in a list, comment markers inside strings with
+a plain-file twin, a block comment that never closes and a file that stays broken, each through
+the graph); `import_boundary_checker` `ts_alias_in_a_commented_tsconfig_still_gives_the_boundary_finding`
+with its plain twin; `reinspection/importers_workspace_tests.rs` `typescript_an_alias_from_a_commented_base_config_is_followed`
+and its plain twin, and `typescript_a_commented_tsconfig_is_no_longer_named_in_the_note`;
 `extract::resolver::npm_packages` (workspace globs, package name splitting, pnpm lists, a list
 in a form not read told apart from no list);
 `extract::resolver` `module_name_edges_resolve_a_module_imported_by_name_and_nothing_else`;

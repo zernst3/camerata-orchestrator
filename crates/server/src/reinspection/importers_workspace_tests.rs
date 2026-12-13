@@ -618,16 +618,43 @@ fn pnpm_a_workspace_list_in_a_form_the_search_does_not_read_is_named_in_the_note
     );
 }
 
+/// A base config every package extends, with a comment `tsc --init` would write, and the
+/// importer that reaches `packages/money` through the alias it sets.
+const COMMENTED_BASE: (&str, &str) = (
+    "tsconfig.base.json",
+    "{\n  // shared by every package\n  \"compilerOptions\": {\"baseUrl\": \".\", \"paths\": \
+     {\"@money/*\": [\"packages/money/src/*\",]}},\n}\n",
+);
+
 #[test]
-fn typescript_a_commented_base_config_a_package_config_extends_is_named_in_the_note() {
+fn typescript_an_alias_from_a_commented_base_config_is_followed() {
     // `tsc --init` writes comments, so a commented base config every package extends is the
-    // common monorepo layout. The search does not read comments (a follow-up), so it names the
-    // file instead of reporting a scope it did not search.
+    // common monorepo layout (#1066).
+    let current = [
+        COMMENTED_BASE,
+        (
+            "packages/web/tsconfig.json",
+            r#"{"extends": "../../tsconfig.base.json"}"#,
+        ),
+        ("packages/money/src/rates.ts", "export const rate = 1;\n"),
+        (
+            "packages/web/src/cart.ts",
+            "import { rate } from '@money/rates';\n",
+        ),
+    ];
+    assert_eq!(
+        found(&current, &["packages/money/src/rates.ts"]),
+        ["packages/web/src/cart.ts"]
+    );
+}
+
+#[test]
+fn typescript_a_plain_base_config_is_followed_the_same_way() {
+    // The twin: the same layout with a plain base config finds the same importer.
     let current = [
         (
             "tsconfig.base.json",
-            "{\n  // shared by every package\n  \"compilerOptions\": {\"baseUrl\": \".\", \
-             \"paths\": {\"@money/*\": [\"packages/money/src/*\"]}}\n}\n",
+            r#"{"compilerOptions": {"baseUrl": ".", "paths": {"@money/*": ["packages/money/src/*"]}}}"#,
         ),
         (
             "packages/web/tsconfig.json",
@@ -639,18 +666,67 @@ fn typescript_a_commented_base_config_a_package_config_extends_is_named_in_the_n
             "import { rate } from '@money/rates';\n",
         ),
     ];
-    assert!(found(&current, &["packages/money/src/rates.ts"]).is_empty());
-    let note = note_of(&current, &["packages/money/src/rates.ts"]);
-    assert!(
-        note.contains(
-            "not followed: tsconfig.base.json (comments or trailing commas are not read)."
-        ),
-        "{note}"
+    assert_eq!(
+        found(&current, &["packages/money/src/rates.ts"]),
+        ["packages/web/src/cart.ts"]
     );
 }
 
 #[test]
-fn typescript_a_tsconfig_json_with_comments_and_a_broken_one_are_both_named_in_the_note() {
+fn typescript_a_commented_tsconfig_is_no_longer_named_in_the_note() {
+    let current = [
+        COMMENTED_BASE,
+        (
+            "packages/web/tsconfig.json",
+            "{\n  /* the base */\n  \"extends\": \"../../tsconfig.base.json\",\n}\n",
+        ),
+        ("packages/money/src/rates.ts", "export const rate = 1;\n"),
+        (
+            "packages/web/src/cart.ts",
+            "import { rate } from '@money/rates';\n",
+        ),
+    ];
+    assert_eq!(
+        found(&current, &["packages/money/src/rates.ts"]),
+        ["packages/web/src/cart.ts"]
+    );
+    let note = note_of(&current, &["packages/money/src/rates.ts"]);
+    assert!(!note.contains("could not be read"), "{note}");
+    assert!(!note.contains("comments or trailing commas"), "{note}");
+}
+
+#[test]
+fn typescript_a_broken_tsconfig_is_still_named_and_a_commented_base_after_it_is_not_guessed() {
+    // The broken config stays named ("does not parse"); the commented one beside it is read
+    // and so is not named. A chain through the broken one resolves nothing.
+    let current = [
+        COMMENTED_BASE,
+        (
+            "packages/web/tsconfig.json",
+            r#"{"extends": ["../../tsconfig.base.json", "./tsconfig.broken.json"]}"#,
+        ),
+        (
+            "packages/web/tsconfig.broken.json",
+            "{\n  // never closed\n  \"compilerOptions\": \n",
+        ),
+        ("packages/money/src/rates.ts", "export const rate = 1;\n"),
+        (
+            "packages/web/src/cart.ts",
+            "import { rate } from '@money/rates';\n",
+        ),
+    ];
+    assert!(found(&current, &["packages/money/src/rates.ts"]).is_empty());
+    let note = note_of(&current, &["packages/money/src/rates.ts"]);
+    assert!(
+        note.contains("not followed: packages/web/tsconfig.broken.json (does not parse)."),
+        "{note}"
+    );
+    assert!(!note.contains("tsconfig.base.json"), "{note}");
+    assert!(!note.contains("comments or trailing commas"), "{note}");
+}
+
+#[test]
+fn typescript_a_tsconfig_json_with_comments_is_read_and_a_broken_one_is_named_in_the_note() {
     let current = [
         (
             "packages/web/tsconfig.json",
@@ -664,17 +740,16 @@ fn typescript_a_tsconfig_json_with_comments_and_a_broken_one_are_both_named_in_t
             "import { rate } from '@money/rates';\n",
         ),
     ];
-    assert!(found(&current, &["packages/money/src/rates.ts"]).is_empty());
+    assert_eq!(
+        found(&current, &["packages/money/src/rates.ts"]),
+        ["packages/web/src/cart.ts"]
+    );
     let note = note_of(&current, &["packages/money/src/rates.ts"]);
     assert!(
-        note.contains(
-            " 2 files that define names imports use could not be read, so imports through those \
-             names were not followed: packages/api/tsconfig.json (does not parse) and \
-             packages/web/tsconfig.json (comments or trailing commas are not read). The search \
-             follows"
-        ),
+        note.contains("not followed: packages/api/tsconfig.json (does not parse)."),
         "{note}"
     );
+    assert!(!note.contains("packages/web/tsconfig.json"), "{note}");
 }
 
 #[test]
