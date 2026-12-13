@@ -89,3 +89,25 @@ its limit. Please report it." followed by the setting's name and value and the s
 The issue gives no exact wording, so this is the fallback sentence from the task. A question that
 is itself over the budget keeps the server's text. Tests: `tests_refusal.rs` (red first: the
 bug-wording test failed before `blame_for_refusal` existed).
+
+## Learnings red-first proof
+
+The learnings source is registered in `registry_build.rs` (`learnings_source(...)` inside
+`ChatContext::registry`). To prove the learnings tests bite, that registration was switched off in
+a temporary local edit (the `Some(src)` was filtered to `None`), then:
+
+    cargo nextest run -p camerata-ui -E 'test(learning)'
+
+Result (red), 8 tests run, 3 passed, 5 failed:
+
+    FAIL chat::tests_learnings::a_learning_shows_up_in_the_directory_and_the_panel
+    FAIL chat::tests_learnings::a_fetched_learning_reaches_the_prompt
+    FAIL chat::tests_learnings::naming_the_learnings_source_fetches_the_best_match
+    FAIL chat::tests_learnings::two_hundred_learnings_keep_the_first_question_under_the_budget
+    FAIL chat::tests_learnings::client_project_learnings_are_withheld_when_the_backend_forbids_sending
+
+The three that stay green are the ones that hold with no learnings registered:
+`only_approved_learnings_are_read_from_the_active_project` (reads the wire, not the registry),
+`with_no_learnings_there_is_no_source_and_no_panel_row` and
+`add_chat_learning_resolves_active_then_posts_the_reply` (the write path). With the edit reverted
+all eight pass. The edit was never committed.
