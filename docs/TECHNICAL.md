@@ -13332,6 +13332,13 @@ The three patterns:
   raises the count whatever the load. The wall time is printed for the log and never asserted.
   Thread CPU time was the other candidate; the workspace forbids `unsafe` and has no crate that
   reads it, and a reference measured before or after a single long first read sees other load.
+  The meter's own test (`the_meter_counts_more_units_for_more_work`, #1102) does not run the meter
+  against the clock. The counting loop takes a pace (`MeterPace`): the speed checks use the free
+  running one, the test uses one that allows exactly the units it grants, one per unit of work, so
+  40 units of work read exactly 40 and 80 read exactly 80 on any machine. An earlier version
+  compared two free running counts and one slow run flipped the order under load. The test stays
+  strict (an exact count, no margin, no retry), and a meter that counts twice, nothing or one unit
+  short fails it (`docs/MUTATION_TESTING.md`, the #1102 row).
 
 Under induced load (16 busy loops on 4 cores, the test process at a lower priority) the old tests
 failed with the symptoms seen on the gate and the new ones passed; each new check still fails when
