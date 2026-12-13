@@ -186,7 +186,7 @@ judgments instead; by hand, deterministic only is the zero-token path.
   not recognized (.zzz, 1 file)", each opening to its path; under "Read under the general rules
   only": "Kotlin: read under the general rules only; no rules written for Kotlin yet." and
   "Blockchain client (ethers): read under the general rules only; no blockchain rules yet."; the
-  stack row shows "Blockchain client (ethers)"; **Start inspection** stays on. (The export side is
+  stack row shows "Blockchain client (ethers)"; **Inspect code against selected rules** stays on. (The export side is
   item E-3.)
 - [ ] Pass
 - Problem: ______
@@ -201,7 +201,7 @@ judgments instead; by hand, deterministic only is the zero-token path.
 - **You should see:** the stack row shows Blockchain client (go-ethereum), Gin, Go modules and
   Spring; the pre-start check shows "Images, fonts and other binary files (not code) (.png, 1
   file)" and "(.woff2, 1 file)", then "Compiled code and packaged builds (not source code) (.dll, 1
-  file)" (#996) and "File type not recognized (.zzz, 1 file)", with no `.mod` row; **Start inspection** stays on.
+  file)" (#996) and "File type not recognized (.zzz, 1 file)", with no `.mod` row; **Inspect code against selected rules** stays on.
 - [ ] Pass
 - Problem: ______
 
@@ -225,7 +225,8 @@ judgments instead; by hand, deterministic only is the zero-token path.
   (5) It reads "Spend limit: $1.00" (it also shows a projected cost and warnings that the limit is
   under it, though the run calls no model: known: bug #1120); the run goes as a job on the live run screen and ends. (6) The
   results show the kind tabs (**Queue**, **Conventions**, **No convention**, **Not assessed**) and
-  **Review** opens the lanes. The usage meter stays at $0.00 and 0 calls. (The old synchronous
+  **Review** opens the lanes. The usage meter stays at $0.00 and 0 calls. The run ends complete,
+  with no failed part (bug #1159 fails this today). (The old synchronous
   route is gone: item CL-14.) Without network the start stops with "this inspection did not start:
   ruff <version> could not be provisioned: ... Nothing was sent to a model."
 - [ ] Pass
@@ -262,12 +263,13 @@ judgments instead; by hand, deterministic only is the zero-token path.
   `cp -R crates/rules/principles "$SMOKE/corpus" && printf 'not = [valid\n' > "$SMOKE/corpus/broken.toml"`.
   Start the server with `CAMERATA_CORPUS_PATH="$SMOKE/corpus"` added. **Tags:** Zero-token.
 - **Steps:** Set up an inspection as in PI-5 steps 1 to 5 (ticked rules, **Deterministic checks
-  only**, spend limit 1, **Inspect code against selected rules**) and click **Start inspection**.
-  Click **Show**. Then
-  restart the server without `CAMERATA_CORPUS_PATH` and start again.
-- **You should see:** "Inspection not started" with a sentence naming `broken.toml` and a **Show**
-  button; **Show** opens the Rules screen at that file; no run is saved. Without the broken file
-  the inspection starts.
+  only**, spend limit 1, **Inspect code against selected rules**). Click **Show**. Then restart the
+  server without `CAMERATA_CORPUS_PATH` and start again.
+- **You should see:** the **Pre-flight** panel shows "Not started: the rule library could not be
+  fully loaded. <path>/broken.toml: <problem>. Fix it and start again." in place of the figures,
+  with a **Show** button; **Start inspection** is switched off (aria-disabled, its hover text is the
+  same sentence); **Show** opens the Rules screen at that file; no run is saved. Without the broken
+  file the inspection starts.
 - [ ] Pass
 - Problem: ______
 
@@ -346,12 +348,14 @@ judgments instead; by hand, deterministic only is the zero-token path.
 
 ### PI-15. Rescan changes can also read files that import a changed file (#791)
 - **Seed:** a repository card in **Repository Workspace** whose clone has a commit newer than its
-  inspection (commit any edit into the `base` seed's clone, `$SMOKE/base/clones/acme-portal`).
+  inspection. Walk it on its own copy of the `base` seed: seed a fresh folder named `base-pi15`,
+  never `base`. In that copy's clone, commit an edit to a file that two other files import
+  (`$SMOKE/base-pi15/clones/acme-portal`).
   **Tags:** steps 1 and 2 Paid; step 3 Zero-token.
 - **Steps:** (1) Tick **Also read files that import a changed file**, click **Rescan changes**.
   (2) Untick it and rescan. (3) In **Settings**, **This project**, **Limits**, set **Importer
   files** to 1 with two importers of the changed file, then click **Rescan changes** with the box
-  ticked.
+  ticked. Note: an unticked rescan ignores the Importer files limit by design.
 - **You should see:** (1) the header reads "Delta retest of changes since <sha> (..., plus N files
   that import a changed file (L lines))". The report's message gives, per repository, how many
   files were also read and how many lines they hold. It ends with what the search does not follow. (2) No "plus". (3)
@@ -360,9 +364,10 @@ judgments instead; by hand, deterministic only is the zero-token path.
 - Problem: ______
 
 ### PI-16. The live run screen shows true tool states (#198, bug cluster C, PR 932)
-- **Fixture:** the PI-5 run (`$SMOKE/acme-ai-sample` has a `package.json` with no lockfile).
+- **Fixture:** a deterministic run of the coverage sample of PI-3 (its only dependency file is a
+  package.json with no lockfile).
   **Tags:** Zero-token.
-- **Steps:** Watch the **Deterministic scan** panel on the live run screen while PI-5 runs.
+- **Steps:** Watch the **Deterministic scan** panel on the live run screen while that run runs.
 - **You should see:** a tool not started yet reads **queued**; the dependency audit row reads **not
   checked** with its reason and no findings count; the count line reads "N/M tools, 1 not checked"
   (one more for each tool that did not check). No row reads "done, 0 findings" for a tool that
@@ -548,7 +553,7 @@ seed open in the review mount (S-4). The new AI lane (#759) has not landed: see
   Glossary sheet and any sheet footer.
 - **You should see:** "Product export saved."; the Key terms page has the small diagram (a Task
   holding its Fixes, each Fix its problems, each problem at one place) with the report's own counts
-  ("This report: N Tasks, made of M fixes, covering P problems") matching the cover; the same
+  ("This report: N Tasks covering M Fixes. It has P problems in all, not counting dependency advisories.") matching the cover; the same
   picture tops the Glossary sheet; the footer reads "Confidential, prepared for <client> on <date>"
   and the cover "Inspection started <date> <time> UTC", one date everywhere.
 - [ ] Pass
@@ -557,7 +562,7 @@ seed open in the review mount (S-4). The new AI lane (#759) has not landed: see
 ### E-2. Export blocked lists held work (base seed)
 - **Seed:** `base`. **Tags:** Zero-token.
 - **Steps:** Open the review mount (S-4) and look at the export panel under the lanes. Click
-  **Show them**.
+  **Held work by Fix (7)**.
 - **You should see:** "Export blocked: 7 held rows need a decision (all are in Review)." and the
   held work listed by Fix, in one tree; the export does not run.
 - [ ] Pass
@@ -565,7 +570,7 @@ seed open in the review mount (S-4). The new AI lane (#759) has not landed: see
 
 ### E-3. Coverage in the package: Rules applied and Not checked (#855, #910, #911, #937)
 - **Fixture:** the coverage sample of PI-3, inspected as in PI-5 and exported. **Tags:** Zero-token,
-  Fixture missing.
+  Fixture missing. **Blocked:** until #1159 is fixed.
 - **Steps:** Open the workbook's **Rules checked** and **Not checked** sheets.
 - **You should see:** a "Rules applied" row for the repository on Rules checked; on Not checked
   the Kotlin and Blockchain client (ethers) lines under "Read under the general rules only",
@@ -602,7 +607,7 @@ seed open in the review mount (S-4). The new AI lane (#759) has not landed: see
 - **Fixture:** an npm sample whose `package-lock.json` has `web` 1.0.0 depending on `qs` at a
   version with an advisory fixed in 6.2.0 (Fixture missing; the tests build it in
   `xlsx_export::tests::dependency_via_fix`). **Tags:** Zero-token (the advisory feed needs the
-  network).
+  network). **Blocked:** until #1159 is fixed.
 - **Steps:** Inspect, export, then read the advisory's Fix in the app's site detail, the
   Dependencies sheet's What to do cell, `json/dependencies.json` `action` and the PDF's Fix.
 - **You should see:** with `web` asking `qs` `^6.0.0`: "Update the lockfile so it pulls in qs 6.2.0
