@@ -103,6 +103,7 @@
     "cards": [
       {
         "duplicate_link": {
+          "group_id": "string",
           "hint": "string",
           "key": "string",
           "line": "number",
@@ -265,6 +266,7 @@
           "path": "string",
           "place_id": "string",
           "possible_duplicate_of": {
+            "group_id": "string",
             "hint": "string",
             "key": "string",
             "line": "number",
@@ -895,6 +897,7 @@
         "path": "string",
         "place_id": "string",
         "possible_duplicate_of": {
+          "group_id": "string",
           "hint": "string",
           "key": "string",
           "line": "number",
