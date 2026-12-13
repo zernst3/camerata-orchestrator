@@ -45,8 +45,16 @@ pub(super) async fn fetch_router_settings() -> RouterSettings {
     let d = RouterSettings::default();
     match got {
         Some(l) => RouterSettings {
-            budget: if l.chat_context_budget > 0 { l.chat_context_budget } else { d.budget },
-            router_model: if l.chat_router_model.trim().is_empty() { d.router_model } else { l.chat_router_model },
+            budget: if l.chat_context_budget > 0 {
+                l.chat_context_budget
+            } else {
+                d.budget
+            },
+            router_model: if l.chat_router_model.trim().is_empty() {
+                d.router_model
+            } else {
+                l.chat_router_model
+            },
         },
         None => d,
     }
@@ -109,7 +117,11 @@ async fn route<C: ChatCaller>(
         .await;
     if let Ok(r) = reply {
         if let Ok(pick) = parse_router_reply(&r.text, &registry) {
-            return Routed { ids: pick.piece_ids, model: pick.model, fell_back: false };
+            return Routed {
+                ids: pick.piece_ids,
+                model: pick.model,
+                fell_back: false,
+            };
         }
     }
     Routed {
@@ -123,6 +135,18 @@ async fn route<C: ChatCaller>(
 pub(crate) const FALLBACK_NOTE: &str =
     "(The router model could not be used for this question, so the sources were picked by keyword.)\n\n";
 
+/// The operator's model selection for one chat turn, grouped so the turn functions stay under the
+/// argument limit.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ModelChoice {
+    /// The model used when the router names none (the chat header's current model).
+    pub header_model: String,
+    /// True when the operator picked `header_model` in the header (it then beats the router).
+    pub header_override: bool,
+    /// The models the router may choose from.
+    pub allowed_models: Vec<String>,
+}
+
 /// Run one chat turn: route, fetch only the picked pieces, answer, and fetch once more if the
 /// answering model asks. `header_override` is the model the operator picked in the chat header
 /// (always wins over the router's choice); `header_model` is the model used otherwise.
@@ -130,23 +154,31 @@ pub(super) async fn routed_turn<C: ChatCaller>(
     caller: &C,
     ctx: &ChatContext,
     settings: &RouterSettings,
-    allowed_models: &[String],
-    header_model: &str,
-    header_override: bool,
+    choice: &ModelChoice,
     question: &str,
     history: Vec<ChatHistoryTurn>,
 ) -> Result<ChatResp, String> {
-    let routed = route(caller, ctx, settings, allowed_models, question).await;
+    let routed = route(caller, ctx, settings, &choice.allowed_models, question).await;
     let model = choose_model(
-        header_override.then_some(header_model),
+        choice
+            .header_override
+            .then_some(choice.header_model.as_str()),
         routed.model.as_deref(),
-        allowed_models,
-        header_model,
+        &choice.allowed_models,
+        &choice.header_model,
     );
     let mut picked = routed.ids.clone();
     let mut resp = {
         let a = ctx.routed_prompt(&picked, question, settings.budget);
-        caller.call(&model, &a.system, question, ctx.project_id(), history.clone()).await?
+        caller
+            .call(
+                &model,
+                &a.system,
+                question,
+                ctx.project_id(),
+                history.clone(),
+            )
+            .await?
     };
     for _ in 0..FOLLOWUP_FETCH_CAP {
         let Some(more) = parse_followup(&resp.text, &ctx.registry()) else {
@@ -154,7 +186,15 @@ pub(super) async fn routed_turn<C: ChatCaller>(
         };
         picked.extend(more.piece_ids);
         let a = ctx.routed_prompt(&picked, question, settings.budget);
-        resp = caller.call(&model, &a.system, question, ctx.project_id(), history.clone()).await?;
+        resp = caller
+            .call(
+                &model,
+                &a.system,
+                question,
+                ctx.project_id(),
+                history.clone(),
+            )
+            .await?;
     }
     // A second marker is not honored (the cap): it is removed from what the operator reads.
     resp.text = strip_followup(&resp.text);

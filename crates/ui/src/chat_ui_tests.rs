@@ -619,7 +619,9 @@ async fn no_project_open_sends_no_project_layer_and_is_not_locked() {
         assert!(body["project_id"].is_null(), "names no project: {body}");
         let sys = body["system"].as_str().unwrap();
         assert!(
-            !sys.contains("=== inspection:") && !sys.contains("=== finding:") && !sys.contains("=== state:"),
+            !sys.contains("=== inspection:")
+                && !sys.contains("=== finding:")
+                && !sys.contains("=== state:"),
             "no project layer"
         );
         assert!(

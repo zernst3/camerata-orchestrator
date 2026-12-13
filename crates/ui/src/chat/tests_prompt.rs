@@ -66,8 +66,6 @@ fn unified_not_covered_phrase_is_well_formed() {
     );
 }
 
-
-
 // ── render_uow_section ────────────────────────────────────────────────────
 
 #[test]
@@ -170,8 +168,6 @@ fn rules_catalog_loaded_returns_true_for_content() {
 
 // ── Layer 3c: scan results section ───────────────────────────────────────
 
-
-
 // ── Parts 2 and 3: one context for the panel and the prompt; one project for context + lock ──
 
 use super::{ChatContext, OpenProject, ProjectCtx};
@@ -220,7 +216,9 @@ fn prompt_layers_with_content(ctx: &ChatContext) -> Vec<&'static str> {
         .filter(|label| {
             registry.sources().iter().any(|s| {
                 s.label().starts_with(label)
-                    && s.pieces().iter().any(|p| prompt.contains(&format!("=== {} (", p.id())))
+                    && s.pieces()
+                        .iter()
+                        .any(|p| prompt.contains(&format!("=== {} (", p.id())))
             })
         })
         .collect()
@@ -253,10 +251,15 @@ fn no_project_open_means_no_project_layer_and_the_panel_says_so() {
     );
     let registry = ctx.registry();
     assert!(
-        registry.sources().iter().all(|s| !PROJECT_LABELS.iter().any(|l| s.label().starts_with(l))),
+        registry
+            .sources()
+            .iter()
+            .all(|s| !PROJECT_LABELS.iter().any(|l| s.label().starts_with(l))),
         "no project source is registered"
     );
-    let prompt = ctx.routed_prompt(&["rules".to_string()], "rules", 60_000).system;
+    let prompt = ctx
+        .routed_prompt(&["rules".to_string()], "rules", 60_000)
+        .system;
     assert!(
         !prompt.contains("Faktura") && !prompt.contains("Total findings: 41"),
         "no project data"
@@ -264,7 +267,11 @@ fn no_project_open_means_no_project_layer_and_the_panel_says_so() {
     assert!(prompt.contains("=== rules:"), "the rules catalog stays");
     assert_eq!(ctx.project_id(), None, "the request names no project");
     assert!(ctx.project_line().starts_with("No project open"));
-    assert_eq!(ctx.rows().len(), CHAT_DOCS.len() + 1, "docs and catalog only");
+    assert_eq!(
+        ctx.rows().len(),
+        CHAT_DOCS.len() + 1,
+        "docs and catalog only"
+    );
     assert!(row_layers(&ctx).is_empty());
 }
 

@@ -568,9 +568,11 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                             catalog_send,
                                             finding_send,
                                             &prompt,
-                                            &mdl,
-                                            picked_in_header,
-                                            allowed_send,
+                                            ModelChoice {
+                                                header_model: mdl,
+                                                header_override: picked_in_header,
+                                                allowed_models: allowed_send,
+                                            },
                                             history,
                                         )
                                         .await;
@@ -624,9 +626,11 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                             catalog_send,
                                             finding_send,
                                             &prompt,
-                                            &mdl,
-                                            picked_in_header,
-                                            allowed_send,
+                                            ModelChoice {
+                                                header_model: mdl,
+                                                header_override: picked_in_header,
+                                                allowed_models: allowed_send,
+                                            },
                                             history,
                                         )
                                         .await;

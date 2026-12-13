@@ -275,24 +275,12 @@ pub(super) async fn run_turn(
     catalog: String,
     finding: Option<FindingContext>,
     prompt: &str,
-    model: &str,
-    header_override: bool,
-    allowed_models: Vec<String>,
+    choice: ModelChoice,
     history: Vec<ChatHistoryTurn>,
 ) -> Result<ChatResp, String> {
     let ctx = build_send_context(project_open, catalog, finding).await;
     let settings = fetch_router_settings().await;
-    routed_turn(
-        &HttpCaller,
-        &ctx,
-        &settings,
-        &allowed_models,
-        model,
-        header_override,
-        prompt,
-        history,
-    )
-    .await
+    routed_turn(&HttpCaller, &ctx, &settings, &choice, prompt, history).await
 }
 
 pub(super) async fn send_chat(

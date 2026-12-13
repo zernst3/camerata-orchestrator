@@ -9,7 +9,9 @@ use std::sync::Mutex;
 
 /// True for the body of a router call (its system prompt starts with the router's).
 pub(crate) fn is_router_post(body: &serde_json::Value) -> bool {
-    body["system"].as_str().is_some_and(|s| s.starts_with("You route questions"))
+    body["system"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("You route questions"))
 }
 
 /// A `/api/chat` stub for the UI tests that knows the router: a router call is answered with a
@@ -21,7 +23,10 @@ pub(crate) struct RoutedResponder {
 
 impl RoutedResponder {
     pub(crate) fn new(text: &str) -> Self {
-        Self { text: text.to_string(), delay_ms: 0 }
+        Self {
+            text: text.to_string(),
+            delay_ms: 0,
+        }
     }
 }
 
@@ -35,7 +40,11 @@ impl wiremock::Respond for RoutedResponder {
             self.text.clone()
         };
         wiremock::ResponseTemplate::new(200)
-            .set_delay(std::time::Duration::from_millis(if router { 0 } else { self.delay_ms }))
+            .set_delay(std::time::Duration::from_millis(if router {
+                0
+            } else {
+                self.delay_ms
+            }))
             .set_body_json(serde_json::json!({ "text": text, "backend": "cli" }))
     }
 }
@@ -111,28 +120,54 @@ impl ChatCaller for Stub {
         _project_id: Option<&str>,
         _history: Vec<ChatHistoryTurn>,
     ) -> Result<ChatResp, String> {
-        self.calls.lock().unwrap().push((model.to_string(), system.to_string()));
+        self.calls
+            .lock()
+            .unwrap()
+            .push((model.to_string(), system.to_string()));
         let text = if system.starts_with("You route questions") {
             self.router_reply.clone()?
         } else {
-            self.answers.lock().unwrap().pop().unwrap_or_else(|| "ok".to_string())
+            self.answers
+                .lock()
+                .unwrap()
+                .pop()
+                .unwrap_or_else(|| "ok".to_string())
         };
-        Ok(ChatResp { text, backend: String::new() })
+        Ok(ChatResp {
+            text,
+            backend: String::new(),
+        })
     }
 }
 
 fn settings() -> RouterSettings {
-    RouterSettings { budget: BUDGET, router_model: "claude-haiku-5-5".into() }
+    RouterSettings {
+        budget: BUDGET,
+        router_model: "claude-haiku-5-5".into(),
+    }
 }
 
 #[tokio::test]
 async fn a_first_question_on_todays_docs_stays_under_the_budget_and_gets_an_answer() {
     let ctx = seeded_ctx(500);
-    for q in ["Tell me a short summary about Camerata", "Tell me about this inspection"] {
-        let stub = Stub::new(Ok("{\"pieces\":[\"technical\",\"user-guide\"]}".into()), &["A summary (technical:0.0-overview)"]);
-        let r = routed_turn(&stub, &ctx, &settings(), &[], "claude-sonnet-5-5", false, q, vec![])
-            .await
-            .unwrap();
+    for q in [
+        "Tell me a short summary about Camerata",
+        "Tell me about this inspection",
+    ] {
+        let stub = Stub::new(
+            Ok("{\"pieces\":[\"technical\",\"user-guide\"]}".into()),
+            &["A summary (technical:0.0-overview)"],
+        );
+        let r = routed_turn(
+            &stub,
+            &ctx,
+            &settings(),
+            &mc("claude-sonnet-5-5", false, &[]),
+            q,
+            vec![],
+        )
+        .await
+        .unwrap();
         assert!(r.text.contains("summary"));
         for (model, system) in stub.calls() {
             assert!(
@@ -148,7 +183,11 @@ async fn a_first_question_on_todays_docs_stays_under_the_budget_and_gets_an_answ
 fn the_fixed_instructions_and_directory_stay_under_their_share_of_the_budget() {
     let ctx = seeded_ctx(500);
     let dir = ctx.registry().directory_for_budget(true, BUDGET);
-    assert!(!directory_over_share(&dir, BUDGET), "directory is {} tokens", estimate_tokens(&dir));
+    assert!(
+        !directory_over_share(&dir, BUDGET),
+        "directory is {} tokens",
+        estimate_tokens(&dir)
+    );
     let fixed = fixed_instructions(Some("Seeded"));
     assert!(estimate_tokens(&fixed) + estimate_tokens(&dir) <= BUDGET / 2);
 }
@@ -156,9 +195,18 @@ fn the_fixed_instructions_and_directory_stay_under_their_share_of_the_budget() {
 #[test]
 fn a_big_inspection_cannot_push_the_question_past_the_budget() {
     let ctx = seeded_ctx(10_000);
-    let all: Vec<String> = ctx.registry().sources().iter().map(|s| s.id().to_string()).collect();
+    let all: Vec<String> = ctx
+        .registry()
+        .sources()
+        .iter()
+        .map(|s| s.id().to_string())
+        .collect();
     let a = ctx.routed_prompt(&all, "what about RULE-7-1", BUDGET);
-    assert!(estimate_tokens(&a.system) <= BUDGET, "{}", estimate_tokens(&a.system));
+    assert!(
+        estimate_tokens(&a.system) <= BUDGET,
+        "{}",
+        estimate_tokens(&a.system)
+    );
 }
 
 #[test]
@@ -168,26 +216,47 @@ fn a_question_about_one_rule_fetches_the_piece_that_holds_its_findings() {
     // The router names the inspection source; the question's identifier picks its pieces.
     let q = "findings of RULE-7-1 please";
     let ids = r.expand(&["inspection".to_string()], q, 3);
-    assert!(!ids.is_empty() && ids.len() <= 3 && ids.iter().all(|i| i.starts_with("inspection:")), "{ids:?}");
+    assert!(
+        !ids.is_empty() && ids.len() <= 3 && ids.iter().all(|i| i.starts_with("inspection:")),
+        "{ids:?}"
+    );
     let a = ctx.routed_prompt(&["inspection".to_string()], q, BUDGET);
     assert!(estimate_tokens(&a.system) <= BUDGET);
     assert!(a.system.contains("RULE-7-1"));
-    let all = r.sources().iter().find(|s| s.id() == "inspection").unwrap().pieces().len();
+    let all = r
+        .sources()
+        .iter()
+        .find(|s| s.id() == "inspection")
+        .unwrap()
+        .pieces()
+        .len();
     assert!(all > 3, "the 10,000 findings are many pieces");
-    assert!(a.included.len() <= 3, "only a few of them were fetched: {}", a.included.len());
+    assert!(
+        a.included.len() <= 3,
+        "only a few of them were fetched: {}",
+        a.included.len()
+    );
 }
 
 #[tokio::test]
 async fn only_the_picked_pieces_ride_with_the_question() {
     let ctx = seeded_ctx(50);
     let stub = Stub::new(Ok("{\"pieces\":[\"inspection:1\"]}".into()), &["done"]);
-    routed_turn(&stub, &ctx, &settings(), &[], "m", false, "q", vec![]).await.unwrap();
+    routed_turn(&stub, &ctx, &settings(), &mc("m", false, &[]), "q", vec![])
+        .await
+        .unwrap();
     let calls = stub.calls();
     assert_eq!(calls.len(), 2, "router call + answer");
-    assert_eq!(calls[0].0, "claude-haiku-5-5", "the router uses the router model setting");
+    assert_eq!(
+        calls[0].0, "claude-haiku-5-5",
+        "the router uses the router model setting"
+    );
     let answer_system = &calls[1].1;
     assert!(answer_system.contains("=== inspection:1 ("));
-    assert!(!answer_system.contains("=== technical:"), "no doc was picked");
+    assert!(
+        !answer_system.contains("=== technical:"),
+        "no doc was picked"
+    );
 }
 
 #[tokio::test]
@@ -195,10 +264,21 @@ async fn when_the_router_fails_the_keyword_fallback_answers_and_says_so() {
     let ctx = seeded_ctx(50);
     for reply in [Err("boom".to_string()), Ok("not json at all".to_string())] {
         let stub = Stub::new(reply, &["the answer"]);
-        let r = routed_turn(&stub, &ctx, &settings(), &[], "m", false, "tell me about total findings", vec![])
-            .await
-            .unwrap();
-        assert!(r.text.starts_with("(The router model could not be used"), "{}", r.text);
+        let r = routed_turn(
+            &stub,
+            &ctx,
+            &settings(),
+            &mc("m", false, &[]),
+            "tell me about total findings",
+            vec![],
+        )
+        .await
+        .unwrap();
+        assert!(
+            r.text.starts_with("(The router model could not be used"),
+            "{}",
+            r.text
+        );
         assert!(r.text.contains("the answer"));
     }
 }
@@ -209,10 +289,28 @@ async fn the_header_model_beats_the_routers_choice_and_the_router_choice_beats_t
     let allowed = vec!["m-cheap".to_string(), "m-strong".to_string()];
     let reply = "{\"pieces\":[],\"model\":\"m-strong\"}";
     let a = Stub::new(Ok(reply.into()), &["x"]);
-    routed_turn(&a, &ctx, &settings(), &allowed, "m-header", true, "q", vec![]).await.unwrap();
+    routed_turn(
+        &a,
+        &ctx,
+        &settings(),
+        &mc("m-header", true, &allowed),
+        "q",
+        vec![],
+    )
+    .await
+    .unwrap();
     assert_eq!(a.calls()[1].0, "m-header");
     let b = Stub::new(Ok(reply.into()), &["x"]);
-    routed_turn(&b, &ctx, &settings(), &allowed, "m-default", false, "q", vec![]).await.unwrap();
+    routed_turn(
+        &b,
+        &ctx,
+        &settings(),
+        &mc("m-default", false, &allowed),
+        "q",
+        vec![],
+    )
+    .await
+    .unwrap();
     assert_eq!(b.calls()[1].0, "m-strong");
 }
 
@@ -221,12 +319,21 @@ async fn the_follow_up_fetch_is_capped_at_one() {
     let ctx = seeded_ctx(5);
     let stub = Stub::new(
         Ok("{\"pieces\":[]}".into()),
-        &["need more [[fetch: selected-rules:1]]", "still more [[fetch: ruleset:1]]", "never reached"],
+        &[
+            "need more [[fetch: selected-rules:1]]",
+            "still more [[fetch: ruleset:1]]",
+            "never reached",
+        ],
     );
-    let r = routed_turn(&stub, &ctx, &settings(), &[], "m", false, "q", vec![]).await.unwrap();
+    let r = routed_turn(&stub, &ctx, &settings(), &mc("m", false, &[]), "q", vec![])
+        .await
+        .unwrap();
     let calls = stub.calls();
     assert_eq!(calls.len(), 3, "router + answer + exactly one follow-up");
-    assert!(calls[2].1.contains("=== selected-rules:1 ("), "the follow-up piece arrived");
+    assert!(
+        calls[2].1.contains("=== selected-rules:1 ("),
+        "the follow-up piece arrived"
+    );
     assert!(!r.text.contains("[[fetch"), "{}", r.text);
 }
 
@@ -236,15 +343,23 @@ async fn client_material_is_not_listed_or_fetched_when_the_chat_may_not_send_it(
     ctx.project = Some(project(true, "cli"));
     assert!(!ctx.client_allowed());
     let r = ctx.registry();
-    assert!(!r.directory_for_budget(false, BUDGET).contains("- inspection:"));
-    assert!(r.directory_for_budget(true, BUDGET).contains("- inspection:"));
+    assert!(!r
+        .directory_for_budget(false, BUDGET)
+        .contains("- inspection:"));
+    assert!(r
+        .directory_for_budget(true, BUDGET)
+        .contains("- inspection:"));
     let stub = Stub::new(Ok("{\"pieces\":[\"inspection:1\"]}".into()), &["x"]);
-    routed_turn(&stub, &ctx, &settings(), &[], "m", false, "q", vec![]).await.unwrap();
+    routed_turn(&stub, &ctx, &settings(), &mc("m", false, &[]), "q", vec![])
+        .await
+        .unwrap();
     assert!(!stub.calls()[1].1.contains("=== inspection:1 ("));
     // On the API the same pick is fetched.
     ctx.project = Some(project(true, "api"));
     let stub = Stub::new(Ok("{\"pieces\":[\"inspection:1\"]}".into()), &["x"]);
-    routed_turn(&stub, &ctx, &settings(), &[], "m", false, "q", vec![]).await.unwrap();
+    routed_turn(&stub, &ctx, &settings(), &mc("m", false, &[]), "q", vec![])
+        .await
+        .unwrap();
     assert!(stub.calls()[1].1.contains("=== inspection:1 ("));
 }
 
@@ -257,7 +372,11 @@ fn the_panel_and_the_directory_are_the_same_list() {
     assert_eq!(rows.len(), r.sources().len());
     for s in r.sources() {
         assert!(rows.contains(&s.label().to_string()));
-        assert!(dir.contains(&format!("## {}", s.label())), "directory misses {}", s.label());
+        assert!(
+            dir.contains(&format!("## {}", s.label())),
+            "directory misses {}",
+            s.label()
+        );
     }
 }
 
@@ -271,7 +390,12 @@ fn every_file_in_docs_is_registered_or_excluded_with_a_reason() {
             if p.is_dir() {
                 walk(&p, base, out);
             } else {
-                out.push(p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/"));
+                out.push(
+                    p.strip_prefix(base)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
             }
         }
     }
@@ -293,7 +417,10 @@ fn every_file_in_docs_is_registered_or_excluded_with_a_reason() {
     );
     for (p, why) in CHAT_DOCS_EXCLUDED {
         assert!(!why.trim().is_empty(), "{p} needs a reason");
-        assert!(root.join(p.trim_end_matches('/')).exists(), "stale exclusion {p}");
+        assert!(
+            root.join(p.trim_end_matches('/')).exists(),
+            "stale exclusion {p}"
+        );
     }
     for d in CHAT_DOCS {
         assert!(root.join(d.2).exists(), "stale doc {}", d.2);
@@ -314,6 +441,18 @@ fn content_reaches_the_prompt_only_through_the_registry() {
             continue;
         }
         let src = std::fs::read_to_string(&p).unwrap();
-        assert!(!src.contains("include_str!("), "{name} bakes content in outside the registry");
+        assert!(
+            !src.contains("include_str!("),
+            "{name} bakes content in outside the registry"
+        );
+    }
+}
+
+/// A model choice for a test turn.
+fn mc(header_model: &str, header_override: bool, allowed: &[String]) -> ModelChoice {
+    ModelChoice {
+        header_model: header_model.to_string(),
+        header_override,
+        allowed_models: allowed.to_vec(),
     }
 }

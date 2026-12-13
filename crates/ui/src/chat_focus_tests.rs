@@ -31,8 +31,12 @@ fn the_focused_layer_carries_the_focused_context_and_the_explanation_modes() {
         finding: Some(f),
         ..ChatContext::default()
     };
-    let prompt = ctx.routed_prompt(&[], "why was this flagged", 60_000).system;
-    let layer4 = &prompt[prompt.find("=== finding:focused").expect("the focused piece")..];
+    let prompt = ctx
+        .routed_prompt(&[], "why was this flagged", 60_000)
+        .system;
+    let layer4 = &prompt[prompt
+        .find("=== finding:focused")
+        .expect("the focused piece")..];
     assert!(
         layer4.contains("Never build SQL from strings"),
         "the rule text: {layer4}"

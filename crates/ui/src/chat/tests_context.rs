@@ -351,7 +351,9 @@ async fn the_rules_catalog_names_each_rules_enforcement_kind() {
     }
     // The catalog is registered as one piece per domain, and a piece keeps the kind field.
     let pieces = rules_pieces(&catalog);
-    assert!(pieces.iter().any(|p| p.id() == "rules:rust" && p.body().contains("[rust \u{b7} repo-local \u{b7} mechanical]")));
+    assert!(pieces.iter().any(|p| p.id() == "rules:rust"
+        && p.body()
+            .contains("[rust \u{b7} repo-local \u{b7} mechanical]")));
     assert!(pieces.iter().all(|p| p.description().contains("domain")));
 }
 

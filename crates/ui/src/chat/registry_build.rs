@@ -12,50 +12,192 @@ use std::sync::OnceLock;
 /// Every file in `docs/` is either here or in [`CHAT_DOCS_EXCLUDED`]; a test fails when a new
 /// doc is neither.
 pub(crate) const CHAT_DOCS: &[(&str, &str, &str, &str)] = &[
-    ("technical", "Technical reference (docs/TECHNICAL.md)", "TECHNICAL.md", include_str!("../../../../docs/TECHNICAL.md")),
-    ("user-guide", "User guide (docs/USER_GUIDE.md)", "USER_GUIDE.md", include_str!("../../../../docs/USER_GUIDE.md")),
-    ("client-package", "Client package (docs/CLIENT_PACKAGE.md)", "CLIENT_PACKAGE.md", include_str!("../../../../docs/CLIENT_PACKAGE.md")),
-    ("architecture", "Architecture (docs/ARCHITECTURE.md)", "ARCHITECTURE.md", include_str!("../../../../docs/ARCHITECTURE.md")),
-    ("enforcement", "Enforcement (docs/ENFORCEMENT.md)", "ENFORCEMENT.md", include_str!("../../../../docs/ENFORCEMENT.md")),
-    ("enforcement-model", "Enforcement model (docs/ENFORCEMENT_MODEL.md)", "ENFORCEMENT_MODEL.md", include_str!("../../../../docs/ENFORCEMENT_MODEL.md")),
-    ("github-setup", "GitHub setup (docs/GITHUB_SETUP.md)", "GITHUB_SETUP.md", include_str!("../../../../docs/GITHUB_SETUP.md")),
-    ("grouping-key", "Grouping key (docs/GROUPING_KEY.md)", "GROUPING_KEY.md", include_str!("../../../../docs/GROUPING_KEY.md")),
-    ("hardening", "Hardening (docs/HARDENING.md)", "HARDENING.md", include_str!("../../../../docs/HARDENING.md")),
-    ("overview", "Overview (docs/OVERVIEW.md)", "OVERVIEW.md", include_str!("../../../../docs/OVERVIEW.md")),
-    ("po-mode", "PO mode (docs/PO_MODE.md)", "PO_MODE.md", include_str!("../../../../docs/PO_MODE.md")),
-    ("project-context-layers", "Project context layers (docs/PROJECT_CONTEXT_LAYERS.md)", "PROJECT_CONTEXT_LAYERS.md", include_str!("../../../../docs/PROJECT_CONTEXT_LAYERS.md")),
-    ("provider-neutrality", "Provider neutrality (docs/PROVIDER_NEUTRALITY.md)", "PROVIDER_NEUTRALITY.md", include_str!("../../../../docs/PROVIDER_NEUTRALITY.md")),
-    ("rationale", "Rationale (docs/RATIONALE.md)", "RATIONALE.md", include_str!("../../../../docs/RATIONALE.md")),
-    ("routines-design", "Routines design (docs/ROUTINES_DESIGN.md)", "ROUTINES_DESIGN.md", include_str!("../../../../docs/ROUTINES_DESIGN.md")),
-    ("rules-reference", "Rules reference (docs/RULES_REFERENCE.md)", "RULES_REFERENCE.md", include_str!("../../../../docs/RULES_REFERENCE.md")),
-    ("rule-authoring", "Rule authoring (docs/RULE_AUTHORING.md)", "RULE_AUTHORING.md", include_str!("../../../../docs/RULE_AUTHORING.md")),
-    ("rule-coverage", "Rule coverage (docs/RULE_COVERAGE.md)", "RULE_COVERAGE.md", include_str!("../../../../docs/RULE_COVERAGE.md")),
-    ("vision", "Vision (docs/VISION.md)", "VISION.md", include_str!("../../../../docs/VISION.md")),
-    ("worktracker-integration", "Work tracker integration (docs/WORKTRACKER_INTEGRATION.md)", "WORKTRACKER_INTEGRATION.md", include_str!("../../../../docs/WORKTRACKER_INTEGRATION.md")),
+    (
+        "technical",
+        "Technical reference (docs/TECHNICAL.md)",
+        "TECHNICAL.md",
+        include_str!("../../../../docs/TECHNICAL.md"),
+    ),
+    (
+        "user-guide",
+        "User guide (docs/USER_GUIDE.md)",
+        "USER_GUIDE.md",
+        include_str!("../../../../docs/USER_GUIDE.md"),
+    ),
+    (
+        "client-package",
+        "Client package (docs/CLIENT_PACKAGE.md)",
+        "CLIENT_PACKAGE.md",
+        include_str!("../../../../docs/CLIENT_PACKAGE.md"),
+    ),
+    (
+        "architecture",
+        "Architecture (docs/ARCHITECTURE.md)",
+        "ARCHITECTURE.md",
+        include_str!("../../../../docs/ARCHITECTURE.md"),
+    ),
+    (
+        "enforcement",
+        "Enforcement (docs/ENFORCEMENT.md)",
+        "ENFORCEMENT.md",
+        include_str!("../../../../docs/ENFORCEMENT.md"),
+    ),
+    (
+        "enforcement-model",
+        "Enforcement model (docs/ENFORCEMENT_MODEL.md)",
+        "ENFORCEMENT_MODEL.md",
+        include_str!("../../../../docs/ENFORCEMENT_MODEL.md"),
+    ),
+    (
+        "github-setup",
+        "GitHub setup (docs/GITHUB_SETUP.md)",
+        "GITHUB_SETUP.md",
+        include_str!("../../../../docs/GITHUB_SETUP.md"),
+    ),
+    (
+        "grouping-key",
+        "Grouping key (docs/GROUPING_KEY.md)",
+        "GROUPING_KEY.md",
+        include_str!("../../../../docs/GROUPING_KEY.md"),
+    ),
+    (
+        "hardening",
+        "Hardening (docs/HARDENING.md)",
+        "HARDENING.md",
+        include_str!("../../../../docs/HARDENING.md"),
+    ),
+    (
+        "overview",
+        "Overview (docs/OVERVIEW.md)",
+        "OVERVIEW.md",
+        include_str!("../../../../docs/OVERVIEW.md"),
+    ),
+    (
+        "po-mode",
+        "PO mode (docs/PO_MODE.md)",
+        "PO_MODE.md",
+        include_str!("../../../../docs/PO_MODE.md"),
+    ),
+    (
+        "project-context-layers",
+        "Project context layers (docs/PROJECT_CONTEXT_LAYERS.md)",
+        "PROJECT_CONTEXT_LAYERS.md",
+        include_str!("../../../../docs/PROJECT_CONTEXT_LAYERS.md"),
+    ),
+    (
+        "provider-neutrality",
+        "Provider neutrality (docs/PROVIDER_NEUTRALITY.md)",
+        "PROVIDER_NEUTRALITY.md",
+        include_str!("../../../../docs/PROVIDER_NEUTRALITY.md"),
+    ),
+    (
+        "rationale",
+        "Rationale (docs/RATIONALE.md)",
+        "RATIONALE.md",
+        include_str!("../../../../docs/RATIONALE.md"),
+    ),
+    (
+        "routines-design",
+        "Routines design (docs/ROUTINES_DESIGN.md)",
+        "ROUTINES_DESIGN.md",
+        include_str!("../../../../docs/ROUTINES_DESIGN.md"),
+    ),
+    (
+        "rules-reference",
+        "Rules reference (docs/RULES_REFERENCE.md)",
+        "RULES_REFERENCE.md",
+        include_str!("../../../../docs/RULES_REFERENCE.md"),
+    ),
+    (
+        "rule-authoring",
+        "Rule authoring (docs/RULE_AUTHORING.md)",
+        "RULE_AUTHORING.md",
+        include_str!("../../../../docs/RULE_AUTHORING.md"),
+    ),
+    (
+        "rule-coverage",
+        "Rule coverage (docs/RULE_COVERAGE.md)",
+        "RULE_COVERAGE.md",
+        include_str!("../../../../docs/RULE_COVERAGE.md"),
+    ),
+    (
+        "vision",
+        "Vision (docs/VISION.md)",
+        "VISION.md",
+        include_str!("../../../../docs/VISION.md"),
+    ),
+    (
+        "worktracker-integration",
+        "Work tracker integration (docs/WORKTRACKER_INTEGRATION.md)",
+        "WORKTRACKER_INTEGRATION.md",
+        include_str!("../../../../docs/WORKTRACKER_INTEGRATION.md"),
+    ),
 ];
 
 /// What under `docs/` is NOT given to the chat, and why. An entry ending in `/` covers the whole
 /// folder. A test fails when a file in `docs/` is neither in [`CHAT_DOCS`] nor covered here.
 #[cfg(test)]
 pub(crate) const CHAT_DOCS_EXCLUDED: &[(&str, &str)] = &[
-    ("BACKLOG.md", "internal planning: the backlog is not product documentation"),
-    ("UI_BACKLOG.md", "internal planning: the UI backlog is not product documentation"),
+    (
+        "BACKLOG.md",
+        "internal planning: the backlog is not product documentation",
+    ),
+    (
+        "UI_BACKLOG.md",
+        "internal planning: the UI backlog is not product documentation",
+    ),
     ("UI_TASKS.md", "internal planning: task list"),
-    ("PHASE0_TASKS.md", "internal planning: task list for a finished phase"),
-    ("PHASE0_RUST.md", "internal planning: notes for a finished phase"),
-    ("UI_DESIGN.md", "internal design notes superseded by the technical reference"),
-    ("UI_REDESIGN.md", "internal design notes superseded by the technical reference"),
-    ("TECH_DESIGN.md", "internal design notes superseded by the technical reference"),
-    ("CONSUMER_UX.md", "internal design notes, not how the product works today"),
-    ("ESCALATION_RESUME_DESIGN.md", "internal design notes for a feature the technical reference covers"),
-    ("DEMO_COMMANDED_VIOLATION.md", "a demo script, not documentation"),
-    ("EFFICIENCY_RESULTS.md", "measurement log, not documentation"),
-    ("LIVE_RUN_VERIFICATION.md", "verification log, not documentation"),
+    (
+        "PHASE0_TASKS.md",
+        "internal planning: task list for a finished phase",
+    ),
+    (
+        "PHASE0_RUST.md",
+        "internal planning: notes for a finished phase",
+    ),
+    (
+        "UI_DESIGN.md",
+        "internal design notes superseded by the technical reference",
+    ),
+    (
+        "UI_REDESIGN.md",
+        "internal design notes superseded by the technical reference",
+    ),
+    (
+        "TECH_DESIGN.md",
+        "internal design notes superseded by the technical reference",
+    ),
+    (
+        "CONSUMER_UX.md",
+        "internal design notes, not how the product works today",
+    ),
+    (
+        "ESCALATION_RESUME_DESIGN.md",
+        "internal design notes for a feature the technical reference covers",
+    ),
+    (
+        "DEMO_COMMANDED_VIOLATION.md",
+        "a demo script, not documentation",
+    ),
+    (
+        "EFFICIENCY_RESULTS.md",
+        "measurement log, not documentation",
+    ),
+    (
+        "LIVE_RUN_VERIFICATION.md",
+        "verification log, not documentation",
+    ),
     ("MUTATION_TESTING.md", "contributor testing notes"),
     ("NEXTEST_GATE.md", "contributor testing notes"),
     ("UI_TESTING.md", "contributor testing notes"),
-    ("RUST_CORE_VERIFICATION.md", "verification log, not documentation"),
-    ("THIRD_PARTY_NOTICES.md", "licence notices, not documentation"),
+    (
+        "RUST_CORE_VERIFICATION.md",
+        "verification log, not documentation",
+    ),
+    (
+        "THIRD_PARTY_NOTICES.md",
+        "licence notices, not documentation",
+    ),
     ("architecture-agent-gate.svg", "an image"),
     ("enforcement-model.svg", "an image"),
     ("QA/", "internal QA records"),
@@ -63,7 +205,10 @@ pub(crate) const CHAT_DOCS_EXCLUDED: &[(&str, &str)] = &[
     ("design/", "internal design records and brand assets"),
     ("metrics/", "internal measurements"),
     ("plans/", "internal planning documents"),
-    ("rule-grounding/", "rule authoring evidence, not documentation"),
+    (
+        "rule-grounding/",
+        "rule authoring evidence, not documentation",
+    ),
     ("spikes/", "internal experiments"),
     ("tech-debt/", "internal planning: tech debt records"),
 ];
@@ -76,7 +221,13 @@ fn docs_sources() -> &'static [Source] {
         CHAT_DOCS
             .iter()
             .map(|(id, label, file, text)| {
-                Source::new(id, label, true, false, split_markdown(id, file, text, MAX_PIECE_TOKENS))
+                Source::new(
+                    id,
+                    label,
+                    true,
+                    false,
+                    split_markdown(id, file, text, MAX_PIECE_TOKENS),
+                )
             })
             .collect()
     })
@@ -121,7 +272,10 @@ pub(crate) fn rules_pieces(catalog: &str) -> Vec<PieceSpec> {
 /// The focused finding rendered as one piece of text.
 fn finding_text(f: &FindingContext) -> String {
     let mut p = String::new();
-    p.push_str(&format!("Rule: {}\nSeverity: {}\nRepo: {}\n", f.rule_id, f.severity, f.repo));
+    p.push_str(&format!(
+        "Rule: {}\nSeverity: {}\nRepo: {}\n",
+        f.rule_id, f.severity, f.repo
+    ));
     p.push_str(&format!("File: {} (line {})\n", f.path, f.line));
     if !f.snippet.is_empty() {
         p.push_str(&format!("Snippet: {}\n", f.snippet));
@@ -188,7 +342,12 @@ impl ChatContext {
                 &format!("Development state ({} stories, {name})", self.uow.len()),
                 true,
                 client,
-                split_lines("state", "Development state", &render_uow_section(&self.uow), MAX_PIECE_TOKENS),
+                split_lines(
+                    "state",
+                    "Development state",
+                    &render_uow_section(&self.uow),
+                    MAX_PIECE_TOKENS,
+                ),
             ));
         }
         if let Some(sec) = self.pulled_issues.as_deref() {
@@ -203,7 +362,13 @@ impl ChatContext {
             } else {
                 "Pulled issues (loaded)".to_string()
             };
-            add(Source::new("issues", &label, true, client, split_lines("issues", "Pulled issues", sec, MAX_PIECE_TOKENS)));
+            add(Source::new(
+                "issues",
+                &label,
+                true,
+                client,
+                split_lines("issues", "Pulled issues", sec, MAX_PIECE_TOKENS),
+            ));
         }
         if let Some(sec) = self.scan.as_deref() {
             add(Source::new(
