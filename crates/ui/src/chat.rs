@@ -62,12 +62,14 @@ mod prompt;
 mod registry_build;
 mod routed_turn;
 mod settings_fields;
+pub(crate) mod turn_summary;
 mod wire;
 pub use context_layers::*;
 pub(crate) use prompt::*;
 pub(crate) use registry_build::*;
 pub(crate) use routed_turn::*;
 pub(crate) use settings_fields::ChatRouterSettings;
+pub(crate) use turn_summary::*;
 pub(crate) use wire::*;
 
 // ── component ─────────────────────────────────────────────────────────────────
@@ -713,3 +715,5 @@ mod tests_round2;
 pub(crate) mod tests_router;
 #[cfg(test)]
 mod tests_settings_fields;
+#[cfg(test)]
+mod tests_turn_summary;

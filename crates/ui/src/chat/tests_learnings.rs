@@ -33,7 +33,11 @@ fn a_learning_shows_up_in_the_directory_and_the_panel() {
     let c = ctx(
         false,
         "api",
-        vec![learning("mem-1", "gotcha", "The staging DB resets nightly.")],
+        vec![learning(
+            "mem-1",
+            "gotcha",
+            "The staging DB resets nightly.",
+        )],
     );
     let r = c.registry();
     assert!(r.sources().iter().any(|s| s.id() == "learnings"));
@@ -99,7 +103,11 @@ fn with_no_learnings_there_is_no_source_and_no_panel_row() {
 
 #[test]
 fn client_project_learnings_are_withheld_when_the_backend_forbids_sending() {
-    let l = vec![learning("mem-1", "gotcha", "Client X keeps keys in vault Y.")];
+    let l = vec![learning(
+        "mem-1",
+        "gotcha",
+        "Client X keeps keys in vault Y.",
+    )];
     let c = ctx(true, "cli", l.clone());
     assert!(!c.client_allowed());
     let dir = c.registry().directory_for_budget(false, BUDGET);
@@ -123,7 +131,9 @@ fn two_hundred_learnings_keep_the_first_question_under_the_budget() {
             learning(
                 &format!("mem-{i}"),
                 ["decision", "pattern", "gotcha", "constraint"][i % 4],
-                &format!("Learning number {i}: a fact about how this project works, in a sentence."),
+                &format!(
+                    "Learning number {i}: a fact about how this project works, in a sentence."
+                ),
             )
         })
         .collect();

@@ -101,6 +101,7 @@ fn long_chat() -> Vec<ChatHistoryTurn> {
         .map(|_| ChatHistoryTurn {
             role: "user",
             content: "x".repeat((BUDGET as usize) * 2),
+            summary: None,
         })
         .collect()
 }

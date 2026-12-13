@@ -287,7 +287,37 @@ pub(super) async fn run_turn(
 ) -> TurnRun {
     let ctx = build_send_context(project_open, catalog, finding).await;
     let settings = fetch_router_settings().await;
-    routed_turn(&HttpCaller, &ctx, &settings, &choice, prompt, history).await
+    let reply = routed_turn(&HttpCaller, &ctx, &settings, &choice, prompt, history).await;
+    TurnRun {
+        reply,
+        ctx,
+        settings,
+    }
+}
+
+/// What one chat turn leaves behind: the reply, and the context and settings it ran with (the
+/// summary call that follows reuses them instead of fetching again).
+pub(super) struct TurnRun {
+    pub(super) reply: Result<ChatResp, String>,
+    ctx: ChatContext,
+    settings: RouterSettings,
+}
+
+impl TurnRun {
+    /// The summary of this finished turn (#1136): one small call on the Chat router model through
+    /// `/api/chat`, so usage counts it. A failed reply is not worth a call and gets the fixed
+    /// rule, as does any failed summary call.
+    pub(super) async fn summary(&self, question: &str, reply_text: &str) -> String {
+        let turn = super::turn_summary::TurnRecord {
+            user: question.to_string(),
+            assistant: reply_text.to_string(),
+            summary: None,
+        };
+        if self.reply.is_err() {
+            return super::turn_summary::fallback_summary(&turn);
+        }
+        super::turn_summary::summary_for(&HttpCaller, &self.ctx, &self.settings, &turn).await
+    }
 }
 
 pub(super) async fn send_chat(

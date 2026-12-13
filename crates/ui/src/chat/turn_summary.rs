@@ -149,7 +149,7 @@ impl ChatContext {
             })
             .collect();
         Some(Source::new(
-            "turns",
+            "turn",
             &format!("Earlier turns of this chat ({earlier})"),
             true,
             client,

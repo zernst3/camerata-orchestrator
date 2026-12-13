@@ -114,7 +114,11 @@ impl ChatContext {
         let fetched = registry.fetch(&ids, allowed);
         camerata_ui_core::chat_router::assemble(
             &registry.directory_for_budget(allowed, budget),
-            &fixed_instructions_for(self.project.as_ref().map(|p| p.name.as_str()), !allowed),
+            &format!(
+                "{}{}",
+                fixed_instructions_for(self.project.as_ref().map(|p| p.name.as_str()), !allowed),
+                self.earlier_turns_block(budget)
+            ),
             fetched.pieces(),
             budget,
         )
