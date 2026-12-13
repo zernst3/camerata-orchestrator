@@ -437,9 +437,9 @@ pub fn baselines_dir_from(
 ) -> Result<PathBuf, String> {
     match requested {
         None => Ok(committed.to_path_buf()),
-        Some(name) if name.is_empty() => Err(
-            "CAMERATA_VISUAL_BASELINES is set but empty; name a folder or unset it".to_string(),
-        ),
+        Some(name) if name.is_empty() => {
+            Err("CAMERATA_VISUAL_BASELINES is set but empty; name a folder or unset it".to_string())
+        }
         Some(name) => Ok(PathBuf::from(name)),
     }
 }
