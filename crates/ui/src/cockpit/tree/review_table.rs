@@ -554,6 +554,12 @@ pub(crate) fn ReviewTable(
                     }
                 }
             }
+            // One view holds every row read: past the usual size the view grows with the rows, so
+            // no row is dropped without a word.
+            let want = super::super::table::page_size_for(rows.len());
+            if handle.signal().peek().page_size < want {
+                let _ = handle.set_page_size(want);
+            }
             let nodes = nodes_with_rows(&index_fx, &rows);
             let tree_open: BTreeSet<String> = open.intersection(&nodes).cloned().collect();
             let collapsed = handle.signal().peek().collapsed_groups.clone();

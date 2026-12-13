@@ -34,6 +34,13 @@ use dioxus::prelude::*;
 /// repo's findings). It is a "no pages" setting, not part of collapsing groups.
 pub(super) const LOAD_ALL_PAGE_SIZE: usize = 5000;
 
+/// The page size a table that shows every row in one view needs for `rows` rows: the usual
+/// `LOAD_ALL_PAGE_SIZE`, or the row count when there are more (a grouped table is one view, and
+/// a view of 5,000 rows would otherwise drop the rest without a word, #1137).
+pub(super) fn page_size_for(rows: usize) -> usize {
+    rows.max(LOAD_ALL_PAGE_SIZE)
+}
+
 /// Group `handle`'s table by `group_by` (outermost first; empty = a flat list) and collapse every
 /// group: the sequence [`CamerataTable`] runs on mount, as one function so a table that is
 /// re-grouped later (the Queue's order presets) goes through the SAME steps in the SAME order.
@@ -467,6 +474,18 @@ mod render_tests {
                 "every group collapsed, not only the page's"
             );
         });
+    }
+
+    /// #1137: no table that shows every row in one view drops rows past the usual size.
+    #[test]
+    fn the_one_view_holds_every_row_however_many_there_are() {
+        assert_eq!(super::page_size_for(0), super::LOAD_ALL_PAGE_SIZE);
+        assert_eq!(super::page_size_for(4_999), super::LOAD_ALL_PAGE_SIZE);
+        assert_eq!(super::page_size_for(5_000), super::LOAD_ALL_PAGE_SIZE);
+        assert!(super::page_size_for(5_001) >= 5_001);
+        assert!(super::page_size_for(30_000) >= 30_000);
+        // The size only grows with the rows, so a read that adds rows never shrinks the view.
+        assert!(super::page_size_for(30_000) >= super::page_size_for(12_000));
     }
 
     /// Item 1 (PR 934 round 1): a grouped table without `load_all` still loads every row into
