@@ -234,7 +234,7 @@ async fn a_question_over_the_input_limit_is_refused_before_the_model() {
     let resp = router(state.clone())
         .oneshot(post_chat(&serde_json::json!({
             "prompt": "x".repeat(1_000),
-            "system": "=== LAYER 1: CAMERATA TECHNICAL REFERENCE ===\n",
+            "system": "=== technical:1.0-overview (Technical reference, Overview) ===\n",
         })))
         .await
         .unwrap();
@@ -256,5 +256,82 @@ async fn a_question_over_the_input_limit_is_refused_before_the_model() {
     assert_eq!(
         s["chat_input_token_cap_default"],
         serde_json::json!(crate::settings::DEFAULT_CHAT_INPUT_TOKEN_CAP)
+    );
+}
+
+// ── The chat context budget and the router model (#1136) ────────────────────────────────
+
+#[test]
+fn the_context_budget_and_router_model_have_defaults_and_are_stored() {
+    let store = crate::settings::SettingsStore::new();
+    assert_eq!(
+        store.chat_context_budget(),
+        camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET
+    );
+    assert_eq!(
+        store.chat_router_model(),
+        camerata_ui_core::chat_router::DEFAULT_ROUTER_MODEL
+    );
+    store.set_chat_context_budget(Some(20_000));
+    assert_eq!(store.chat_context_budget(), 20_000);
+    store.set_chat_context_budget(Some(0));
+    assert_eq!(
+        store.chat_context_budget(),
+        camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET
+    );
+    store.set_chat_router_model(Some("claude-sonnet-5-5".to_string()));
+    assert_eq!(store.chat_router_model(), "claude-sonnet-5-5");
+    store.set_chat_router_model(Some("default".to_string()));
+    assert_eq!(
+        store.chat_router_model(),
+        camerata_ui_core::chat_router::DEFAULT_ROUTER_MODEL
+    );
+}
+
+#[tokio::test]
+async fn the_settings_route_reports_and_saves_the_budget_and_router_model() {
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let resp = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/settings/chat-context-budget")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"tokens": 30000}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/settings/chat-router-model")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"model": "claude-sonnet-5-5"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = router(state)
+        .oneshot(
+            Request::builder()
+                .uri("/api/settings")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let s = body_json(resp).await;
+    assert_eq!(s["chat_context_budget"], serde_json::json!(30_000));
+    assert_eq!(
+        s["chat_router_model"],
+        serde_json::json!("claude-sonnet-5-5")
+    );
+    assert_eq!(
+        s["chat_context_budget_default"],
+        serde_json::json!(camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET)
     );
 }
