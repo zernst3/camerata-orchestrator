@@ -1,5 +1,5 @@
 id = "SUPABASE-RLS-DISABLED-NOT-RESTORED-1"
-version = 5
+version = 6
 title = "Row Level Security explicitly disabled on a table must be restored, never left off by omission"
 domain = "supabase:rls"
 # General Postgres, not just Supabase: an explicit `ALTER TABLE ... DISABLE ROW LEVEL SECURITY`
@@ -65,7 +65,7 @@ authoring mistake independent of whether the schema is currently PostgREST-expos
 configuration can itself change later, and the mistargeted-statement failure mode is a defect
 in the migration's own logic, not a reachability question). It must also fire independent of
 whatever severity SUPABASE-RLS-ENABLED-1/SUPABASE-RLS-POLICY-DISABLED-1 compute for the same
-table in the same scan. This is always SEVERITY_CRITICAL, because a deliberate-but-unrestored
+table in the same inspection. This is always SEVERITY_CRITICAL, because a deliberate-but-unrestored
 disable is unambiguous regardless of the exposure gate's own conclusion.
 
 Detection requires the same end-state replay used by the other RLS rules (a table's protection

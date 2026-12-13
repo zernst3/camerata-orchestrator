@@ -1,6 +1,6 @@
 id = "CICD-DEPENDENCY-AUDIT-1"
-version = 4
-title = "Scan dependencies for known vulnerabilities (osv-scanner)"
+version = 5
+title = "Audit dependencies for known vulnerabilities (osv-scanner)"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "mechanical"
@@ -22,7 +22,7 @@ How the engine tracks this: once the team picks a cadence, register osv-scanner 
 
 [[check]]
 id       = "CICD-DEPENDENCY-AUDIT-1"
-name     = "dependency vulnerability scan"
+name     = "dependency vulnerability audit"
 tool     = "osv-scanner"
 version  = "<x.y.z>"          # EXACT pinned version. No ranges
 install  = "curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner && chmod +x osv-scanner && sudo mv osv-scanner /usr/local/bin/"
@@ -52,19 +52,19 @@ url = "https://google.github.io/osv-scanner/usage/"
 title = "OSV-Scanner usage: CLI flags, output formats, configuration"
 
 [decision]
-question = "Where and how often should dependency-vulnerability scanning run?"
-why = "Camerata does not build a scheduling or cadence engine. The cadence is a project decision: the team picks when the scan fires, and the developer implements the cadence (cron job, PR trigger, in-loop or on-demand) when wiring CI. Four options cover the common patterns. The recommended default is a weekly scheduled CI job: low noise, catches newly-disclosed CVEs without blocking every PR. Higher-friction teams choose per-PR; teams wanting in-loop enforcement choose every-pass; automation-heavy teams may prefer on-demand."
+question = "Where and how often should dependency-vulnerability auditing run?"
+why = "Camerata does not build a scheduling or cadence engine. The cadence is a project decision: the team picks when the inspection fires, and the developer implements the cadence (cron job, PR trigger, in-loop or on-demand) when wiring CI. Four options cover the common patterns. The recommended default is a weekly scheduled CI job: low noise, catches newly-disclosed CVEs without blocking every PR. Higher-friction teams choose per-PR; teams wanting in-loop enforcement choose every-pass; automation-heavy teams may prefer on-demand."
 
 [[option]]
 id = "dep-audit-weekly-ci"
 label = "Scheduled weekly CI job (recommended: low noise, catches newly-disclosed CVEs)"
-directive = """Run osv-scanner in CI as a scheduled weekly job, NOT on every PR. The scan catches newly-disclosed CVEs that affect already-merged dependencies, which per-PR runs miss entirely. A weekly schedule is the standard cadence for dependency scanning: low noise, actionable findings, no per-PR friction. Pin an exact osv-scanner version (no ranges) and fail the job on findings at or above the chosen severity.
+directive = """Run osv-scanner in CI as a scheduled weekly job, NOT on every PR. The inspection catches newly-disclosed CVEs that affect already-merged dependencies, which per-PR runs miss entirely. A weekly schedule is the standard cadence for dependency auditing: low noise, actionable findings, no per-PR friction. Pin an exact osv-scanner version (no ranges) and fail the job on findings at or above the chosen severity.
 
 Implementation (GitHub Actions example):
 
 ```yaml
 # .github/workflows/dep-audit.yml
-name: Dependency Vulnerability Scan
+name: Dependency Vulnerability Audit
 on:
   schedule:
     - cron: '0 3 * * 1'   # every Monday at 03:00 UTC, adjust to taste
@@ -80,7 +80,7 @@ jobs:
           curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner
           chmod +x osv-scanner
           sudo mv osv-scanner /usr/local/bin/
-      - name: Scan dependencies
+      - name: Audit dependencies
         run: osv-scanner --format json -r . | tee osv-results.json
       - name: Fail on vulnerabilities
         run: osv-scanner -r . 2>&1 || exit 1
@@ -88,10 +88,10 @@ jobs:
 
 Replace `<x.y.z>` with an exact pinned osv-scanner version. The team owns the cron schedule and CI wiring."""
 remediation = """
-Add a scheduled weekly CI job that runs osv-scanner against the project's dependency lock file, rather than running it on every PR. Verify by checking the CI history for a completed weekly dependency-scan run and confirming it would catch a dependency with a newly-disclosed CVE.
+Add a scheduled weekly CI job that runs osv-scanner against the project's dependency lock file, rather than running it on every PR. Verify by checking the CI history for a completed weekly dependency-audit run and confirming it would catch a dependency with a newly-disclosed CVE.
 """
 effort = "medium"
-why = "A weekly scheduled CI job is the industry-standard cadence for dependency scanning: it catches newly-disclosed CVEs (which per-PR scans miss) without adding per-PR friction. It is the right trade for most teams. The developer implements the cron schedule in CI; Camerata carries the rule and the manifest entry as guidance."
+why = "A weekly scheduled CI job is the industry-standard cadence for dependency auditing: it catches newly-disclosed CVEs (which per-PR audits miss) without adding per-PR friction. It is the right trade for most teams. The developer implements the cron schedule in CI; Camerata carries the rule and the manifest entry as guidance."
 
 [[option]]
 id = "dep-audit-per-pr"
@@ -102,7 +102,7 @@ Implementation (GitHub Actions example):
 
 ```yaml
 # .github/workflows/dep-audit.yml
-name: Dependency Vulnerability Scan
+name: Dependency Vulnerability Audit
 on:
   pull_request:
   push:
@@ -119,7 +119,7 @@ jobs:
           curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner
           chmod +x osv-scanner
           sudo mv osv-scanner /usr/local/bin/
-      - name: Scan dependencies
+      - name: Audit dependencies
         run: osv-scanner -r . 2>&1 || exit 1
 ```
 
@@ -128,7 +128,7 @@ remediation = """
 Wire osv-scanner into CI to run on every pull request and push, so a vulnerable dependency is caught the moment it is introduced. Verify by opening a PR that introduces a known-vulnerable dependency version and confirming the CI check fails on it.
 """
 effort = "medium"
-why = "Per-PR scanning catches vulnerabilities the moment they are introduced. Appropriate for high-security-posture or regulated teams that can accept the added PR latency. The developer implements the trigger; Camerata carries the rule."
+why = "Per-PR auditing catches vulnerabilities the moment they are introduced. Appropriate for high-security-posture or regulated teams that can accept the added PR latency. The developer implements the trigger; Camerata carries the rule."
 
 [[option]]
 id = "dep-audit-every-pass"
@@ -137,7 +137,7 @@ directive = """Run osv-scanner both in CI and continuously during development: l
 
 osv-scanner is fast (it reads lock files, not a full build), so the local overhead is typically a few seconds per run. Pin an exact osv-scanner version (no ranges) and fail on findings at or above the chosen severity in both places. The team wires the local hook and the CI cadence (weekly cron, per-PR or both)."""
 remediation = """
-Wire osv-scanner into both the in-loop development gate (set in_loop = true in the manifest) and CI, so every agent task and every CI run is scanned. Verify by confirming a vulnerable dependency is caught both during local/agent development and again in the CI run.
+Wire osv-scanner into both the in-loop development gate (set in_loop = true in the manifest) and CI, so every agent task and every CI run is audited. Verify by confirming a vulnerable dependency is caught both during local/agent development and again in the CI run.
 """
 effort = "medium"
 why = "The every-pass option maximizes coverage by running at both Layer 2 (in-loop dev gate) and Layer 3 (CI), because osv-scanner is lightweight enough to run locally. Best for teams with strict security requirements; accept the in-loop latency in exchange for the tightest possible gate."
@@ -145,13 +145,13 @@ why = "The every-pass option maximizes coverage by running at both Layer 2 (in-l
 [[option]]
 id = "dep-audit-manual"
 label = "Manual / on-demand only (workflow_dispatch)"
-directive = """Run osv-scanner as a manual, on-demand workflow only (workflow_dispatch). No scheduled or PR-triggered runs; the team fires the scan deliberately when they choose (before a release, after a dependency bump, etc.). Use this when automated scanning is not yet appropriate (early-stage project, no CI budget, explicit opt-in culture). Pin an exact osv-scanner version (no ranges) and fail on findings at or above the chosen severity.
+directive = """Run osv-scanner as a manual, on-demand workflow only (workflow_dispatch). No scheduled or PR-triggered runs; the team fires the inspection deliberately when they choose (before a release, after a dependency bump, etc.). Use this when automated checking is not yet appropriate (early-stage project, no CI budget, explicit opt-in culture). Pin an exact osv-scanner version (no ranges) and fail on findings at or above the chosen severity.
 
 Implementation (GitHub Actions example):
 
 ```yaml
 # .github/workflows/dep-audit.yml
-name: Dependency Vulnerability Scan (manual)
+name: Dependency Vulnerability Audit (manual)
 on:
   workflow_dispatch:
 
@@ -165,7 +165,7 @@ jobs:
           curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner
           chmod +x osv-scanner
           sudo mv osv-scanner /usr/local/bin/
-      - name: Scan dependencies
+      - name: Audit dependencies
         run: osv-scanner -r . 2>&1 || exit 1
 ```
 
@@ -174,4 +174,4 @@ remediation = """
 Add a manual, on-demand osv-scanner workflow (workflow_dispatch) with no scheduled or PR-triggered runs and have the team run it deliberately before releases or after dependency bumps. Verify by manually triggering the workflow and confirming it reports known vulnerabilities in the current lock file.
 """
 effort = "medium"
-why = "Manual-only scanning is appropriate for early-stage projects or teams not ready for automated scanning. It documents the decision and the tool, and is easily upgraded to an automated cadence later."
+why = "Manual-only auditing is appropriate for early-stage projects or teams not ready for automated checking. It documents the decision and the tool, and is easily upgraded to an automated cadence later."

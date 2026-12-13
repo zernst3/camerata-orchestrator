@@ -1,5 +1,5 @@
 id = "SUPABASE-RLS-VIEW-INVOKER-1"
-version = 5
+version = 6
 title = "A view in an exposed schema must set security_invoker = true so it does not bypass base-table RLS"
 domain = "supabase:rls"
 layer = "platform"
@@ -18,7 +18,7 @@ applies_to = { paths = ["**/*.sql", "**/migrations/**", "**/migrate/**", "**/mig
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a statement-granular scan of CREATE VIEW statements in exposed schemas (public by default, or per SUPABASE-EXPOSURE-SCHEMAS-1's config parse): a view lacking the `security_invoker = true` WITH-option (available Postgres 15+) executes with its OWNER's privileges by default, which silently bypasses the RLS policies on its underlying base tables. Conformance holds when every view in an exposed schema explicitly sets security_invoker = true, or is a security-barrier view intentionally curated as a controlled, narrower surface over a locked-down base table (a legitimate exception the finding should name, not silently allow)."
+qualifies = "Enforced by a statement-granular inspection of CREATE VIEW statements in exposed schemas (public by default, or per SUPABASE-EXPOSURE-SCHEMAS-1's config parse): a view lacking the `security_invoker = true` WITH-option (available Postgres 15+) executes with its OWNER's privileges by default, which silently bypasses the RLS policies on its underlying base tables. Conformance holds when every view in an exposed schema explicitly sets security_invoker = true, or is a security-barrier view intentionally curated as a controlled, narrower surface over a locked-down base table (a legitimate exception the finding should name, not silently allow)."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/database-advisors?lint=0010_security_definer_view"
@@ -80,4 +80,4 @@ id = "allow-owner-privileged-views-for-convenience"
 violates = true
 label = "Views built for internal reporting or aggregation omit security_invoker and run with the owner's privileges"
 directive = "Views whose purpose is internal reporting or aggregation rather than direct end-user data access are created without `security_invoker`, running with the view owner's privileges on the basis that internal tooling does not need row-level scoping."
-why = "Rejected: 'internal dashboard' is not a property a static scan (or a reviewer, months later) can verify at the view definition site: the same view is routinely later exposed through PostgREST once someone builds a customer-facing feature against it, at which point the owner-privileged default silently reintroduces the bypass with no code change to flag. The security_invoker default (Postgres 15+, which Supabase runs) costs nothing and removes the failure mode entirely."
+why = "Rejected: 'internal dashboard' is not a property a static inspection (or a reviewer, months later) can verify at the view definition site: the same view is routinely later exposed through PostgREST once someone builds a customer-facing feature against it, at which point the owner-privileged default silently reintroduces the bypass with no code change to flag. The security_invoker default (Postgres 15+, which Supabase runs) costs nothing and removes the failure mode entirely."

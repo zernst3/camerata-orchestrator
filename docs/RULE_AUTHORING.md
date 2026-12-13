@@ -313,10 +313,38 @@ are load-bearing and are quoted here from the source so the test is checkable, n
 (line numbers drift; anchor on the function names):
 
 - `conventions_observed_findings` (`ai_audit.rs`): *"The codebase consistently follows
-  "{label}" for {rule_id} - zero violations were observed this scan. ..."*
+  "{label}" for {rule_id} - zero violations were observed in this inspection. ..."*
 - `apply_alternative_decision` (`ai_audit.rs`): *"This codebase was judged to follow
   "{label}" for {rule_id} - {why}. This option is the absence/degenerate form of the rule's
   own requirement ..."*
+
+### Words: inspection, never scan (#395)
+
+Camerata's own work is an inspection, and running it again is a re-inspection. Every field a
+client or the operator can read says so: the title, the summary, the decision question and
+why, each option's label, directive, why, remediation, finding text and escalation condition,
+a source's title and a stack exception's note. None of them says "scan", "rescan" or
+"re-scan" for that work. Write "Verify by running the inspection again", "enforced by an
+inspection of the column declarations" and "an inspection time check", never "Verify by
+rescanning" or "enforced by a scan over".
+
+The gate is `crates/rules/tests/client_text_says_inspection.rs`. It reads every field of
+`client_reaching_fields` and fails on any word with the stem `scan` that sits outside a
+phrase of its closed `OTHER_SCANS` list. The list holds only names that belong to someone
+else: `osv-scanner`, GitHub's code scanning, a secret scanner, a database's own table scan and
+a method such as Go's `rows.Scan(`. Add a phrase only for such a name. Anything else gets
+reworded, because the list is the contract and not a place to park a word. A second test
+fails when a listed phrase is no longer used by any field.
+
+Identifiers keep their names: a rule id (`CICD-SEMGREP-SECURITY-SCAN-1`), an option id and a
+source's `linter` are data the engine and the client's files already hold, so the gate does
+not read them and a rename would be a separate, versioned change.
+
+Rewording a rule is a corpus change: bump its `version` and run `camerata corpus lock` (see
+the checklist). Sentences the code builds around a rule's text follow the same word and carry
+their own tests: the dependency audit cadence story (`routes/onboarding.rs`) and the "zero
+violations were observed in this inspection" sentence (`conventions.rs` and
+`ai_audit/routing.rs`).
 
 ### `label`: the sentence tests
 
@@ -778,6 +806,9 @@ specifically "a human decides."
    the repo alone can decide the option. An option describing what CAMERATA does (scope,
    placement, severity) is a rule-shape defect - see "Options describe the client's code,
    never Camerata". Check the voice of every client-facing field against the audience table.
+4c. **No "scan" in client-reaching text.** Say inspection or re-inspection. The only "scan" that
+   may stay is another tool's own name from the `OTHER_SCANS` list of
+   `client_text_says_inspection.rs`. See "Words: inspection, never scan".
 5. **Honesty in `qualifies`:** if Camerata does NOT ship the mechanical check for this rule, say that
    the coverage is grounding/advisory (don't imply enforcement that isn't there). See the test-tamper
    rule's `qualifies` for the model.

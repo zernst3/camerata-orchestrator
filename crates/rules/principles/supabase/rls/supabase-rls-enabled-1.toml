@@ -1,5 +1,5 @@
 id = "SUPABASE-RLS-ENABLED-1"
-version = 6
+version = 7
 title = "Every table in an API-exposed schema has Row Level Security enabled in its replayed end-state"
 domain = "supabase:rls"
 layer = "platform"
@@ -44,7 +44,7 @@ Detection must be a TIMELINE REPLAY, not a per-file regex: migrations are ordere
 (supabase/migrations/<timestamp>_*.sql) and a table's RLS state is whatever the LAST relevant
 statement in the ordered timeline left it as. A regex over a single file produces both false
 positives (a later migration enables RLS that an earlier file's regex missed) and false
-negatives (RLS enabled in one migration, then disabled in a later one that a partial scan never
+negatives (RLS enabled in one migration, then disabled in a later one that a partial inspection never
 reaches): do not ship this rule at regex tier. When the repo ships a declarative
 supabase/schemas/*.sql snapshot (supabase db dump style), treat it as authoritative end-state and
 skip replay for the tables it covers.
@@ -53,7 +53,7 @@ Exposure scoping: which schemas are API-exposed comes from SUPABASE-EXPOSURE-SCH
 parse (default public). A table in a schema that is NOT exposed and lacks RLS is downgraded to a
 defense-in-depth note, not a critical.
 
-Honest limits: a repo scan can only prove what the MIGRATION HISTORY says, never what the live
+Honest limits: a repo inspection can only prove what the MIGRATION HISTORY says, never what the live
 database currently enforces. Changes made through the Supabase dashboard (routine for
 Lovable/Bolt/Cursor-built apps) never land in a migration, so the finding language must say 'no
 evidence of RLS in the repository for `<table>`' with an explicit 'confirm against production'

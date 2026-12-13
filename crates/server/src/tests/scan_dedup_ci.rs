@@ -1690,7 +1690,7 @@ fn architectural_body_includes_repo_name() {
 fn dep_audit_rule() -> CiStoryRule {
     CiStoryRule {
         id: "CICD-DEPENDENCY-AUDIT-1".to_string(),
-        title: "Scan dependencies for known vulnerabilities (osv-scanner)".to_string(),
+        title: "Audit dependencies for known vulnerabilities (osv-scanner)".to_string(),
         linter: Some("osv-scanner".to_string()),
     }
 }
@@ -1775,8 +1775,24 @@ fn dep_audit_absent_mechanical_body_has_no_cadence_section() {
     // must not appear — no spurious guidance for unrelated mechanical rules.
     let body = ci_story_body_mechanical("owner/repo", &mechanical_rules_fixture());
     assert!(
-        !body.contains("Dependency vulnerability scanning"),
+        !body.contains("Dependency vulnerability auditing"),
         "mechanical body WITHOUT dep-audit must not include the cadence section"
+    );
+}
+
+#[test]
+fn dep_audit_cadence_section_says_audit_never_scan() {
+    // House style (#395): text the client reads says inspection or audit, never scan. The one
+    // exception is the tool's own name (osv-scanner), which the client installs and runs.
+    let body = ci_story_body_mechanical("owner/repo", &dep_audit_only_fixture());
+    let without_tool_name = body.replace("osv-scanner", "").replace("osv-scan:", "");
+    let offenders: Vec<&str> = without_tool_name
+        .lines()
+        .filter(|l| l.to_ascii_lowercase().contains("scan"))
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "the cadence story text says scan outside a tool name: {offenders:?}"
     );
 }
 

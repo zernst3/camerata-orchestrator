@@ -1,5 +1,5 @@
 id = "TESTING-ARRANGE-ACT-ASSERT-1"
-version = 5
+version = 6
 title = "Structure every test as Arrange / Act / Assert with no interleaving"
 domain = "testing"
 layer = "universal"
@@ -24,7 +24,7 @@ title = "Martin Fowler: GivenWhenThen (Given / When / Then as the BDD spelling o
 [decision]
 question = "How should the internal structure of an individual test be organized?"
 default = "arrange-act-assert-no-interleaving"
-why = "A test that mixes setup, action, and assertion is hard to read at a glance: the reader cannot immediately see what is being set up, what the system under test is doing, or what the expected outcome is. Separating the three phases (sometimes marked with blank lines or comments) makes each test a scannable, self-documenting unit. The pattern is universal: it is known as Arrange / Act / Assert (AAA) in the xUnit world, Given / When / Then in BDD, and Setup / Exercise / Verify in Meszaros's Four-Phase Test. The 'no interleaving' constraint is the load-bearing part: interleaved assertions inside a multi-step action sequence obscure causality and make failures harder to attribute."
+why = "A test that mixes setup, action, and assertion is hard to read at a glance: the reader cannot immediately see what is being set up, what the system under test is doing, or what the expected outcome is. Separating the three phases (sometimes marked with blank lines or comments) makes each test a readable, self-documenting unit. The pattern is universal: it is known as Arrange / Act / Assert (AAA) in the xUnit world, Given / When / Then in BDD, and Setup / Exercise / Verify in Meszaros's Four-Phase Test. The 'no interleaving' constraint is the load-bearing part: interleaved assertions inside a multi-step action sequence obscure causality and make failures harder to attribute."
 
 [[option]]
 id = "arrange-act-assert-no-interleaving"
@@ -33,11 +33,11 @@ directive = "Each test has exactly one setup block (Arrange), one action block (
 remediation = """
 Restructure the test into one setup block (Arrange), one action block (Act) and one assertion block (Assert), in that order, with no assertion before the action and no further action after the first assertion. Verify by confirming the test reads top to bottom as setup, then a single action, then assertions, with no interleaving.
 """
-why = "A consistent three-phase shape makes every test a self-documenting, scannable unit; interleaving phases obscures which action caused which outcome. This is about the internal ordering of one test's body, not about how much setup code is shared across tests: reasonable shared fixtures are compatible with AAA as long as each test's own Arrange/Act/Assert reads clearly."
+why = "A consistent three-phase shape makes every test a self-documenting, readable unit; interleaving phases obscures which action caused which outcome. This is about the internal ordering of one test's body, not about how much setup code is shared across tests: reasonable shared fixtures are compatible with AAA as long as each test's own Arrange/Act/Assert reads clearly."
 
 [[option]]
 id = "freeform-no-required-structure"
 violates = true
 label = "No required internal structure; write tests in whatever order is natural"
 directive = "Tests may freely interleave setup, action and assertion in whatever order the author finds clearest for the scenario."
-why = "Setup, action and assertion are mixed in ways that obscure causality. When the test fails, a reader must trace through interleaved code to find which action produced the failing assertion, instead of scanning three visually distinct blocks."
+why = "Setup, action and assertion are mixed in ways that obscure causality. When the test fails, a reader must trace through interleaved code to find which action produced the failing assertion, instead of reading three visually distinct blocks."

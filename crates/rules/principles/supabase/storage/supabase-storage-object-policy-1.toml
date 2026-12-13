@@ -1,5 +1,5 @@
 id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
-version = 6
+version = 7
 title = "storage.objects policies must not grant unconditional or unscoped anon write/delete access"
 domain = "supabase:storage"
 layer = "platform"
@@ -23,7 +23,7 @@ max_severity = "high"
 min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by the same policy-predicate scan machinery as SUPABASE-RLS-PERMISSIVE-TRUE-1, specialized to storage.objects: a policy on storage.objects with USING (true) / WITH CHECK (true), or with no owner/folder scoping (no predicate referencing auth.uid() = owner, or a bucket_id + folder-prefix check) targeting anon or public, is flagged, with the finding naming the specific BUCKET (extracted from the policy's bucket_id predicate) rather than a generic table. Write/delete matches are high severity; read-only matches are medium with `needs_review`, mirroring the RLS-permissive-true severity split. Conformance holds when every storage.objects policy scopes write/delete operations to the resource's owner or an equivalent folder/ownership predicate."
+qualifies = "Enforced by the same policy-predicate inspection machinery as SUPABASE-RLS-PERMISSIVE-TRUE-1, specialized to storage.objects: a policy on storage.objects with USING (true) / WITH CHECK (true), or with no owner/folder scoping (no predicate referencing auth.uid() = owner, or a bucket_id + folder-prefix check) targeting anon or public, is flagged, with the finding naming the specific BUCKET (extracted from the policy's bucket_id predicate) rather than a generic table. Write/delete matches are high severity; read-only matches are medium with `needs_review`, mirroring the RLS-permissive-true severity split. Conformance holds when every storage.objects policy scopes write/delete operations to the resource's owner or an equivalent folder/ownership predicate."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/storage/security/access-control"
@@ -47,10 +47,10 @@ convention), lets anyone upload into, overwrite, or delete from the bucket, not 
 own owner. This is the same OWASP A01:2021 Broken Access Control category as its table-policy
 sibling.
 
-The one thing storage.objects policies need beyond generic policy scanning is bucket
+The one thing storage.objects policies need beyond generic policy inspection is bucket
 ATTRIBUTION: a storage.objects policy typically predicates on `bucket_id = '<name>'`, and the
 report is far more actionable when it names "your `uploads` bucket" than "a storage.objects
-policy." Extracting that bucket_id literal from the policy predicate at scan time is what
+policy." Extracting that bucket_id literal from the policy predicate at inspection time is what
 distinguishes this rule from simply re-running SUPABASE-RLS-PERMISSIVE-TRUE-1 against a table it
 already covers generically.
 """
