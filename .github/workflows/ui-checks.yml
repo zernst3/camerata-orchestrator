@@ -1,0 +1,136 @@
+name: UI checks (Linux)
+
+# The click-throughs and the visual check on GitHub's Linux runner (#1105, story 1). Until this
+# job, both ran only in the local release gate on the owner's Mac (and #1035 asked for a macOS
+# runner): CI never saw a click-through fail, so a builder learned of one only at the gate.
+#
+#   click-throughs   scripts/clickthrough.sh: every `clickthrough*` test binary, against a
+#                    pinned Chrome for Testing. A failure fails the job. No test is skipped or
+#                    loosened for Linux; a click-through that fails only here gets a fix or its
+#                    own issue.
+#   visual check     REPORT ONLY. The committed baselines are macOS renders and Linux draws text
+#                    differently, so scripts/ci-visual-linux.sh makes a Linux baseline set in the
+#                    job, uploads it as an artifact and compares a second render with it. The step
+#                    is `continue-on-error`: it is reported and never fails the job. Approving
+#                    Linux baselines waits until after the review table rewrite (#1137) and
+#                    #1108 land.
+#
+# NOT a required check, and not one of the jobs `govern` (ci.yml) needs. Whether it blocks a
+# merge, and which of its steps, is the owner's call (see the "Owner question" on the pull
+# request that added it).
+#
+# What stays on the Mac, and why (docs/UI_TESTING.md, "Linux CI"): keychain access, launchd
+# registration, code signing and the .dmg. None of them is in the click-through harness: every
+# test turns the keychain off (CAMERATA_NO_KEYCHAIN), the scheduler click-through runs against a
+# recording stand-in for launchd, and scripts/sign-dev.sh does nothing off macOS.
+#
+# Guard area: every action is pinned to a full commit SHA with its version in the trailing comment;
+# `permissions: contents: read`; no secrets; no `pull_request_target`; the checkout keeps no
+# credentials. The one download is Chrome for Testing, from Google's public storage, checked
+# against a pinned SHA-256 before it is unpacked (scripts/ci-install-chrome.sh).
+
+on:
+  pull_request:
+    branches: [main, feat/audit-report-export]
+  # The integration branch and main are checked again after each merge.
+  push:
+    branches: [main, feat/audit-report-export]
+  workflow_dispatch:
+
+# A new push to a pull request cancels its older run; the integration branch and main keep every
+# run.
+concurrency:
+  group: ui-checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/feat/audit-report-export' && github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  ui-checks:
+    name: UI checks on Linux (click-throughs, visual report only)
+    runs-on: ubuntu-latest
+    # The job's wall time is measured and posted on #1105; this only stops a hang.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Start the wall clock
+        run: echo "UI_CHECKS_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Free disk space
+        run: ./scripts/ci-free-disk.sh
+      # GTK and WebKitGTK for the desktop crate's build, the TLS and D-Bus bindings, and the fonts
+      # the page text falls back to.
+      - name: Install system packages
+        run: ./scripts/ci-apt-deps.sh
+      # Ubuntu 24.04 stops an unprivileged user from creating the namespace Chrome's sandbox
+      # needs (AppArmor). The sandbox stays on: the runner is a throwaway machine and the
+      # restriction is lifted for it, instead of starting Chrome with --no-sandbox.
+      - name: Let Chrome's sandbox start
+        run: |
+          key=kernel.apparmor_restrict_unprivileged_userns
+          if [ "$(sysctl -n "$key" 2>/dev/null || echo absent)" != absent ]; then
+            sudo sysctl -w "$key=0"
+          fi
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95.0 branch
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      # The cargo cache also holds the pinned Chrome folder, so the browser is downloaded once
+      # per cache and not on every run. scripts/ci-install-chrome.sh trusts a cached install only
+      # when the checksum recorded beside it is the pinned one and the binary reports the pinned
+      # version; otherwise it downloads again. The key carries the pin's own file, so a new pin
+      # starts a fresh cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: chrome-${{ hashFiles('scripts/ci-install-chrome.sh') }}
+          cache-directories: ~/chrome-for-testing
+      - name: Install the pinned Chrome for Testing
+        run: ./scripts/ci-install-chrome.sh
+      # The server, the app and both test families are built here, once, so the two checks below
+      # start straight away. The click-through harness builds `camerata` and `camerata-server`
+      # itself on first use (same command, so up to date by then) and starts the liveview build
+      # of the app (`camerata-ui liveview`) from the test binaries' own build.
+      - name: Build the server, the liveview binary and the test binaries
+        run: |
+          cargo build --locked -p camerata -p camerata-server
+          cargo test --locked -p camerata-ui --features liveview-review --test 'clickthrough*' --no-run
+          cargo test --locked -p camerata-ui --features visual-baselines --test visual --no-run
+      - name: Click-throughs
+        run: ./scripts/ci-gate.sh "Click-throughs" ./scripts/clickthrough.sh
+      # Report only: continue-on-error keeps the job green when this step is red, and the step
+      # still shows its own result. It runs even when a click-through failed, so one run reports
+      # both.
+      - name: Visual check (report only)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: ./scripts/ci-visual-linux.sh
+      - name: Upload the Linux visual baselines
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-linux-baselines
+          path: target/visual-linux-baselines
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload the visual diffs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-diff
+          path: target/visual-diff
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Wall time
+        if: ${{ !cancelled() }}
+        run: |
+          elapsed=$(( $(date +%s) - UI_CHECKS_STARTED ))
+          echo "### UI checks wall time" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "From the first step to here: $((elapsed / 60)) min $((elapsed % 60)) s (the runner's own start-up, before the first step, is not counted; the job's total is on the run page)." | tee -a "$GITHUB_STEP_SUMMARY"

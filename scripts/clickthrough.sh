@@ -9,7 +9,9 @@
 # asserts the server's usage meter is still at zero).
 #
 # A missing Chrome FAILS: these tests never skip. Point CAMERATA_CHROME at another Chrome binary if
-# yours is not in /Applications.
+# yours is not in /Applications. On Linux (CI, #1105) a Chrome on PATH (google-chrome, chromium) is
+# used when CAMERATA_CHROME is unset; the CI job sets it to the pinned Chrome for Testing build
+# (scripts/ci-install-chrome.sh).
 #
 # CAMERATA_CLICK_CPU_SLOWDOWN=<N> runs every page N times slower than the machine can (Chrome's
 # own CPU throttling), to show the tests hold on a loaded machine (#917; try 6).
@@ -18,12 +20,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# CI_UNAME replaces `uname -s` for the shell test (scripts/test-clickthrough-chrome.sh).
+if [ -z "${CAMERATA_CHROME:-}" ] && [ "${CI_UNAME:-$(uname -s)}" != "Darwin" ]; then
+    for name in google-chrome google-chrome-stable chromium chromium-browser; do
+        if found="$(command -v "$name")"; then
+            CAMERATA_CHROME="$found"
+            break
+        fi
+    done
+fi
 CHROME="${CAMERATA_CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
 if [ ! -x "$CHROME" ]; then
     echo "clickthrough: Google Chrome is not at: $CHROME" >&2
     echo "clickthrough: the click-through tests need it and never skip. Install Chrome or set CAMERATA_CHROME." >&2
     exit 1
 fi
+# The tests read it from the environment, so the Chrome checked here is the one they start.
+export CAMERATA_CHROME="$CHROME"
 
 # Every click-through binary: the review lanes and the whole app (`clickthrough`) and each lane
 # that has its own (`clickthrough_pack`, the Agent Pack's; `clickthrough_fix_tier`, the Fix tier's).
