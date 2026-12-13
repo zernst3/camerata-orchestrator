@@ -60,3 +60,23 @@ and ui-core `a_client_piece_is_neither_listed_nor_fetched_when_the_chat_may_not_
 Dropped rows, why: the six `LAYER n` order tests asserted where one fixed section sat relative to
 another in a single long prompt. The router has no fixed sections: the fixed instructions and
 directory come first, then only the picked pieces, so there is no order to keep.
+
+## Red-first proof for the budget
+
+The first-question budget test must fail on the old shape of prompt (every registered piece, no
+cap). Temporary local edit, not committed, then restored: `ChatContext::routed_prompt` pushed
+every piece id of every source and called `assemble` with `u64::MAX`.
+
+Command:
+
+    cargo nextest run -p camerata-ui -E 'test(a_first_question_on_todays_docs) | test(a_big_inspection_cannot)'
+
+Result (red):
+
+    FAIL chat::tests_router::a_first_question_on_todays_docs_stays_under_the_budget_and_gets_an_answer
+      claude-sonnet-5-5: 692464 tokens over the 60000 budget
+    FAIL chat::tests_router::a_big_inspection_cannot_push_the_question_past_the_budget
+
+With the edit reverted both pass (135 chat tests pass). The old prompt in production measured about
+505,000 tokens (the issue's number); the 692,464 here is the same shape on the seeded project with
+its 3,000-rule catalog and 10,000-finding inspection.
