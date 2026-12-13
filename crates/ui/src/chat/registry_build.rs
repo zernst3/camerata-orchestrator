@@ -350,7 +350,11 @@ impl ChatContext {
                 ),
             ));
         }
-        if let Some(sec) = self.pulled_issues.as_deref() {
+        if let Some(sec) = self
+            .pulled_issues
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
             // An issue spine renders each item on a line starting with "#" or "- ".
             let n = sec
                 .lines()
@@ -370,7 +374,7 @@ impl ChatContext {
                 split_lines("issues", "Pulled issues", sec, MAX_PIECE_TOKENS),
             ));
         }
-        if let Some(sec) = self.scan.as_deref() {
+        if let Some(sec) = self.scan.as_deref().filter(|s| !s.trim().is_empty()) {
             add(Source::new(
                 "inspection",
                 &format!("Inspection results ({name})"),
@@ -379,7 +383,11 @@ impl ChatContext {
                 split_lines("inspection", "Inspection results", sec, MAX_PIECE_TOKENS),
             ));
         }
-        if let Some(sec) = &self.selected_rules {
+        if let Some(sec) = self
+            .selected_rules
+            .as_ref()
+            .filter(|s| !s.trim().is_empty())
+        {
             // The first line is "Total selected: N rule(s)".
             let n = sec
                 .lines()
@@ -396,7 +404,7 @@ impl ChatContext {
                 split_lines("selected-rules", "Selected rules", sec, MAX_PIECE_TOKENS),
             ));
         }
-        if let Some(sec) = &self.ruleset {
+        if let Some(sec) = self.ruleset.as_ref().filter(|s| !s.trim().is_empty()) {
             add(Source::new(
                 "ruleset",
                 &format!("Project ruleset (committed, {name})"),

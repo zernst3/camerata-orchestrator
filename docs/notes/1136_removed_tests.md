@@ -1,0 +1,62 @@
+# #1136: the tests commit ffe63905a removed
+
+Commit ffe63905a replaced the `LAYER n` prompt (every doc, the whole catalog and every project
+section in one system prompt) with the chat router. It removed 41 tests from
+`crates/ui/src/chat/tests_prompt.rs`. This table gives, for each, what it asserted and what
+covers the same intent now. New tests live in `crates/ui/src/chat/tests_removed_intents.rs` (RI)
+and `crates/ui/src/chat/tests_router.rs` (TR).
+
+Counts: 41 removed. Covered by an existing test: 2. Covered by a test added here: 32.
+Dropped, behavior gone: 7 (six layer-order tests and the generic layer 3d header).
+
+| Old test | What it asserted | Now |
+|---|---|---|
+| technical_doc_constant_is_non_empty_and_contains_known_content | the baked TECHNICAL.md is not empty | TR every_file_in_docs_is_registered_or_excluded_with_a_reason (asserts every `include_str!` doc is non-empty) |
+| user_guide_constant_is_non_empty_and_contains_known_content | same for USER_GUIDE.md | same test |
+| unified_prompt_contains_technical_reference_layer | the doc is in the prompt | RI a_picked_doc_section_reaches_the_prompt_verbatim (added) |
+| unified_prompt_contains_user_guide_layer | same | same test (added) |
+| unified_prompt_includes_rules_catalog_when_present | the catalog is in the prompt | RI the_rules_catalog_reaches_the_prompt_when_loaded_and_is_absent_when_empty (added) |
+| unified_prompt_omits_rules_catalog_when_empty | no catalog section when empty | same test (added) |
+| unified_prompt_omits_rules_catalog_for_whitespace_only_input | same for blank | same test (added) |
+| unified_prompt_contains_layer3_dev_state_header | the dev-state section always present | dropped in part: the section is now present only when stories exist (an empty source has no directory entry). Covered by RI an_absent_source_is_not_in_the_directory_and_the_instructions_say_what_that_means and RI no_project_open_lists_no_project_source (added) |
+| unified_prompt_layer3_header_names_active_project_when_present | the header names the project | RI the_fixed_instructions_name_the_open_project_or_say_none_is_open (added) |
+| unified_prompt_layer3_header_generic_when_no_project_name | generic wording without a project | same test (added) |
+| unified_prompt_layer3d_header_names_active_project_when_present | the selected-rules header names the project | RI inspection_selected_rules_and_ruleset_ride_verbatim_when_picked (panel label names the project, added) |
+| unified_prompt_layer3d_header_generic_when_no_project_name | generic header | dropped: the source label always names the project, and a source exists only with a project open |
+| unified_prompt_contains_not_covered_phrase | the exact refusal phrase is in the prompt | RI the_not_covered_guardrail_leads_every_prompt_and_survives_every_piece (added) |
+| unified_prompt_not_covered_phrase_survives_catalog_and_uow | the phrase survives extra content | same test (added) |
+| unified_prompt_not_covered_phrase_marked_critical | the guardrail says CRITICAL | same test (added) |
+| unified_prompt_not_covered_phrase_appears_before_first_layer | the phrase precedes all grounding data | same test (added: before the directory and every piece) |
+| layer3_appears_after_layers_1_and_2 | order of layers | dropped: there are no layers; pieces ride in the order picked |
+| unified_prompt_with_finding_includes_focused_finding_section | the finding's rule, severity, path, detail reach the model | RI the_focused_finding_piece_carries_its_facts_and_only_when_asked_about (added); chat_focus_tests also covers the focused context |
+| unified_prompt_without_finding_has_no_layer4 | no finding, no section | same RI test (added) |
+| unified_prompt_with_empty_finding_has_no_layer4 | an empty finding is dropped | same RI test, through `ChatContext::assemble` (added) |
+| unified_prompt_with_finding_retains_not_covered_guardrail | the guardrail stays with a finding | same RI test (added) |
+| layer4_appears_after_layer3 | order of layers | dropped: no layers; the focused piece always rides first so it is never the piece the budget drops |
+| unified_prompt_layer3b_present_when_pulled_issues_supplied | pulled issues verbatim | RI pulled_issues_ride_verbatim_when_picked_and_a_blank_section_is_not_a_source (added) |
+| unified_prompt_layer3b_absent_when_none | no issues, no section | same test; also chat_ui_tests (`=== issues:` presence by project) |
+| unified_prompt_layer3b_absent_when_whitespace_only | blank issues, no section | same test (added); registry now also refuses a blank issues source |
+| layer3b_appears_after_layer3_and_before_layer4 | order of layers | dropped: no layers |
+| unified_prompt_layer3c_present_when_scan_results_supplied | inspection text verbatim | RI inspection_selected_rules_and_ruleset_ride_verbatim_when_picked (added); TR a_question_about_one_rule_fetches_the_piece_that_holds_its_findings |
+| unified_prompt_layer3c_renders_none_marker_when_none | an explicit NONE so the model never invents findings | RI an_absent_source_is_not_in_the_directory_and_the_instructions_say_what_that_means (added): an absent source is not listed and the fixed instructions say that is empty |
+| unified_prompt_layer3c_renders_none_marker_when_whitespace_only | blank counts as none | RI a_whitespace_only_section_is_not_a_source_and_has_no_panel_row (added, red first: the registry listed a blank inspection, selection and ruleset as sources; fixed in registry_build.rs) |
+| layer3c_appears_after_layer3b_and_before_layer4 | order of layers | dropped: no layers |
+| unified_prompt_preamble_mentions_scan_findings | the model is told it can answer about scan findings | RI an_absent_source_is_not_in_the_directory_and_the_instructions_say_what_that_means (fixed instructions name "inspection results", added) |
+| unified_prompt_layer3d_present_when_selected_rules_supplied | selected rules verbatim | RI inspection_selected_rules_and_ruleset_ride_verbatim_when_picked (added) |
+| unified_prompt_layer3d_renders_none_marker_when_none | an explicit ZERO so the model never counts the catalog as a selection | RI an_absent_source_is_not_in_the_directory_and_the_instructions_say_what_that_means (added) |
+| unified_prompt_layer3d_renders_none_marker_when_whitespace_only | blank counts as none | RI a_whitespace_only_section_is_not_a_source_and_has_no_panel_row (added, red first) |
+| unified_prompt_layer3e_present_when_ruleset_supplied | ruleset verbatim | RI inspection_selected_rules_and_ruleset_ride_verbatim_when_picked (added) |
+| unified_prompt_layer3e_renders_none_marker_when_none | NONE so the model never infers the ruleset from the catalog | RI an_absent_source_is_not_in_the_directory_and_the_instructions_say_what_that_means (added) |
+| unified_prompt_layer3e_renders_none_marker_when_whitespace_only | blank counts as none | RI a_whitespace_only_section_is_not_a_source_and_has_no_panel_row (added, red first) |
+| layer3e_appears_after_layer3d | order of layers | dropped: no layers |
+| unified_prompt_preamble_treats_changed_values_as_live_not_mistakes | the model treats a changed value as a live update | RI an_absent_source_is_not_in_the_directory_and_the_instructions_say_what_that_means (asserts "normal live update", added) |
+| unified_prompt_preamble_forbids_inferring_selections_from_catalog | the catalog lists rules that exist, not selected | same test (added) |
+| layer3d_appears_after_layer3c | order of layers | dropped: no layers |
+
+Not removed but worth saying: the removed tests never covered "client material is withheld by
+the backend rule"; that is covered by TR client_material_is_not_listed_or_fetched_when_the_chat_may_not_send_it
+and ui-core `a_client_piece_is_neither_listed_nor_fetched_when_the_chat_may_not_send_it`.
+
+Dropped rows, why: the six `LAYER n` order tests asserted where one fixed section sat relative to
+another in a single long prompt. The router has no fixed sections: the fixed instructions and
+directory come first, then only the picked pieces, so there is no order to keep.

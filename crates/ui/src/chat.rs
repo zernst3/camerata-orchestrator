@@ -682,4 +682,6 @@ mod tests_context;
 #[cfg(test)]
 mod tests_prompt;
 #[cfg(test)]
+mod tests_removed_intents;
+#[cfg(test)]
 pub(crate) mod tests_router;
