@@ -7254,6 +7254,16 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-row .col-markers .mark-cell { display: flex; flex-wrap: wrap; gap: 2px 6px; }
 .site-row .col-loc, .site-row .col-kind { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .table-widths-bar { margin: 0 0 4px; }
+.review-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 6px; }
+.review-tabs, .review-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.review-tab, .review-chip {
+  border: 1px solid var(--line); background: transparent; color: var(--ink-soft); border-radius: 999px;
+  padding: 2px 10px; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.review-tab:hover, .review-chip:hover { border-color: var(--accent); color: var(--ink); }
+.review-tab.active, .review-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.review-search { flex: 1 1 200px; min-width: 160px; max-width: 320px; font-size: 12px; padding: 3px 8px; }
+.review-shown { font-size: 12px; color: var(--ink-faint); white-space: nowrap; }
 .chorale-group-header-content .tree-node { display: flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; }
 .chorale-group-header-content .tree-node .tree-counts { margin-left: auto; }
 .tree-badge {

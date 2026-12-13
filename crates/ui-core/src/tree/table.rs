@@ -29,7 +29,7 @@ pub fn group_path(index: &TreeIndex, sub_group: &str) -> [String; 3] {
     out
 }
 
-/// Every loaded site, in tree order, with the sub-group it was read under. A sub-group counts
+/// Every loaded site the view shows, in tree order, with the sub-group it was read under. A sub-group counts
 /// whether or not it is open: the table holds the rows of closed groups too, so a jump to one
 /// has a row to land on.
 pub fn ordered_sites(index: &TreeIndex, state: &TreeState) -> Vec<(String, SiteRow)> {
@@ -39,7 +39,13 @@ pub fn ordered_sites(index: &TreeIndex, state: &TreeState) -> Vec<(String, SiteR
     while let Some(id) = stack.pop() {
         if index.holds_sites(&id) {
             if let Some(loaded) = state.loaded.get(&id) {
-                out.extend(loaded.rows.iter().map(|r| (id.clone(), r.clone())));
+                out.extend(
+                    loaded
+                        .rows
+                        .iter()
+                        .filter(|r| super::views::visible_in(&state.view, r))
+                        .map(|r| (id.clone(), r.clone())),
+                );
             }
         } else {
             let kids: Vec<String> = index.children(&id).map(|n| n.id.clone()).collect();
@@ -186,6 +192,27 @@ mod tests {
         let total: usize = state.loaded.values().map(|l| l.rows.len()).sum();
         assert!(total > 0);
         assert_eq!(ordered_sites(&index, &state).len(), total);
+    }
+
+    #[test]
+    fn the_table_holds_only_the_rows_the_view_shows() {
+        use super::super::views::{StateTab, ViewState};
+        let ds = dataset_base();
+        let index = TreeIndex::new(&ds.tree);
+        let mut state = loaded_state(&index);
+        let all = ordered_sites(&index, &state);
+        state.set_view(ViewState {
+            tab: StateTab::Unresolved,
+            ..ViewState::default()
+        });
+        let shown = ordered_sites(&index, &state);
+        assert!(shown.len() < all.len());
+        assert!(shown.iter().all(|(_, r)| r.decision.is_none()));
+        state.set_view(ViewState {
+            query: "zzzz-matches-nothing".into(),
+            ..ViewState::default()
+        });
+        assert!(ordered_sites(&index, &state).is_empty());
     }
 
     #[test]

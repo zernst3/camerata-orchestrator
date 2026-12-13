@@ -226,6 +226,9 @@ pub struct TreeState {
     /// A sub-group the reviewer asked to enter with Enter before its first page was in: the
     /// cursor moves to its first site when the page arrives.
     pub enter_when_loaded: Option<String>,
+    /// The state tab, chips and search the table shows (#1137). A row the view hides is no stop of
+    /// the cursor and no row of the table.
+    pub view: super::views::ViewState,
 }
 
 impl TreeState {
@@ -242,10 +245,16 @@ impl TreeState {
             }
             if index.holds_sites(&id) {
                 if let Some(loaded) = self.loaded.get(&id) {
-                    out.extend(loaded.rows.iter().map(|r| TreeRef::Site {
-                        node: id.clone(),
-                        key: r.site_key.clone(),
-                    }));
+                    out.extend(
+                        loaded
+                            .rows
+                            .iter()
+                            .filter(|r| super::views::visible_in(&self.view, r))
+                            .map(|r| TreeRef::Site {
+                                node: id.clone(),
+                                key: r.site_key.clone(),
+                            }),
+                    );
                 }
             } else {
                 let kids: Vec<String> = index.children(&id).map(|n| n.id.clone()).collect();
@@ -253,6 +262,19 @@ impl TreeState {
             }
         }
         out
+    }
+
+    /// Show another view. A cursor on a row the new view hides goes to the row's group.
+    pub fn set_view(&mut self, view: super::views::ViewState) {
+        self.view = view;
+        if let Some(TreeRef::Site { node, key }) = self.cursor.clone() {
+            let hidden = self
+                .site(&node, &key)
+                .is_some_and(|r| !super::views::visible_in(&self.view, r));
+            if hidden {
+                self.cursor = Some(TreeRef::Node(node));
+            }
+        }
     }
 
     pub fn is_open(&self, id: &str) -> bool {
@@ -632,6 +654,68 @@ mod tests {
             .sites_page(&req.node, req.cursor.as_deref(), req.limit)
             .expect("the node exists");
         state.apply_page(&page);
+    }
+
+    /// #1137: the view (state tab, chips, search) hides rows from the keyboard cursor too, so a
+    /// key never lands on a row the table does not show.
+    #[test]
+    fn a_row_the_view_hides_is_not_a_stop_of_the_cursor() {
+        use super::super::views::{StateTab, ViewState};
+        let idx = index();
+        let sub = first_subgroup();
+        let mut st = TreeState::default();
+        let reqs = st.open_path(&idx, &sub);
+        fulfil(&mut st, &reqs[0]);
+        let all_stops = st.visible(&idx).len();
+        let rows = st.loaded[&sub].rows.clone();
+        let decided: Vec<_> = rows.iter().filter(|r| r.decision.is_some()).collect();
+        assert!(
+            !decided.is_empty() && decided.len() < rows.len(),
+            "a mixed sub-group"
+        );
+
+        st.set_view(ViewState {
+            tab: StateTab::Unresolved,
+            ..ViewState::default()
+        });
+        let stops = st.visible(&idx);
+        assert_eq!(stops.len(), all_stops - decided.len());
+        for r in &decided {
+            assert!(!stops.contains(&TreeRef::Site {
+                node: sub.clone(),
+                key: r.site_key.clone()
+            }));
+        }
+    }
+
+    #[test]
+    fn a_view_that_hides_the_cursor_row_moves_the_cursor_to_its_group() {
+        use super::super::views::{StateTab, ViewState};
+        let idx = index();
+        let sub = first_subgroup();
+        let mut st = TreeState::default();
+        let reqs = st.open_path(&idx, &sub);
+        fulfil(&mut st, &reqs[0]);
+        let decided = st.loaded[&sub]
+            .rows
+            .iter()
+            .find(|r| r.decision.is_some())
+            .unwrap()
+            .site_key
+            .clone();
+        st.focus_site(&sub, &decided);
+        st.set_view(ViewState {
+            tab: StateTab::Unresolved,
+            ..ViewState::default()
+        });
+        assert_eq!(st.cursor, Some(TreeRef::Node(sub)));
+        // A view that still shows the row leaves the cursor where it is.
+        st.set_view(ViewState::default());
+        let key = st.loaded.values().next().unwrap().rows[0].site_key.clone();
+        let node = st.loaded.keys().next().unwrap().clone();
+        st.focus_site(&node, &key);
+        st.set_view(ViewState::default());
+        assert_eq!(st.cursor, Some(TreeRef::Site { node, key }));
     }
 
     #[test]

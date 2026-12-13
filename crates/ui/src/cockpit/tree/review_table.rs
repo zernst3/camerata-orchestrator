@@ -22,6 +22,7 @@ use std::sync::Arc;
 use camerata_api_types::review_view::{SiteRow, TreeNodeView};
 use camerata_ui_core::tree::state::{Load, LoadedSites, TreeIndex, TreeState};
 use camerata_ui_core::tree::table::{group_path, open_sync, ordered_sites};
+use camerata_ui_core::tree::views::{Chip, StateTab, ViewState};
 use camerata_ui_core::tree::{
     count_terms, decision_cell, dom_token, file_line, is_fully_decided, is_outlier, kind_tag_of,
     marker_cell, severity_badge, severity_label, stage1_cell, stage2_cell, thousands, CountTone,
@@ -459,6 +460,7 @@ pub(crate) fn ReviewTable(
     #[props(default)] on_goto: Callback<(String, String, String)>,
     #[props(default)] on_more: Callback<String>,
     #[props(default)] on_retry: Callback<String>,
+    #[props(default)] on_view: Callback<ViewState>,
 ) -> Element {
     let rows = review_rows(&index, &state);
     let initial: Vec<(RowId, ReviewRow)> = rows.iter().map(|r| (RowId::new(), r.clone())).collect();
@@ -615,7 +617,9 @@ pub(crate) fn ReviewTable(
             .map(|n| group_key_of(&index, n))
             .collect()
     };
+    let loaded_total: usize = state.loaded.values().map(|l| l.rows.len()).sum();
     rsx! {
+        ReviewToolbar { view: state.view.clone(), shown: rows.len(), loaded: loaded_total, on_view }
         div { class: "review-table",
             CamerataTable::<ReviewRow> {
                 handle,
@@ -628,6 +632,81 @@ pub(crate) fn ReviewTable(
                 on_row_click,
                 group_header_renderer: header,
                 widths_key: WIDTHS_KEY.to_string(),
+            }
+        }
+    }
+}
+
+/// The state tabs, the chips and the search box above the table (#1137).
+#[component]
+fn ReviewToolbar(
+    view: ViewState,
+    shown: usize,
+    loaded: usize,
+    on_view: Callback<ViewState>,
+) -> Element {
+    let narrowed = !view.is_default();
+    let v_search = view.clone();
+    rsx! {
+        div { class: "review-toolbar",
+            div { class: "review-tabs", role: "tablist",
+                for tab in StateTab::ALL {
+                    button {
+                        key: "{tab.slug()}",
+                        class: if view.tab == tab { "review-tab active" } else { "review-tab" },
+                        role: "tab",
+                        "aria-selected": "{view.tab == tab}",
+                        "data-tab": "{tab.slug()}",
+                        onclick: {
+                            let view = view.clone();
+                            move |_| on_view.call(ViewState { tab, ..view.clone() })
+                        },
+                        "{tab.label()}"
+                    }
+                }
+            }
+            div { class: "review-chips",
+                for chip in Chip::ALL {
+                    button {
+                        key: "{chip.slug()}",
+                        class: if view.chips.contains(&chip) { "review-chip active" } else { "review-chip" },
+                        "aria-pressed": "{view.chips.contains(&chip)}",
+                        "data-chip": "{chip.slug()}",
+                        onclick: {
+                            let view = view.clone();
+                            move |_| {
+                                let mut next = view.clone();
+                                if !next.chips.remove(&chip) {
+                                    next.chips.insert(chip);
+                                }
+                                on_view.call(next);
+                            }
+                        },
+                        "{chip.label()}"
+                    }
+                }
+            }
+            input {
+                class: "review-search",
+                r#type: "search",
+                placeholder: "Search rule, file or text",
+                "aria-label": "Search the review table",
+                // Typing is the search's: the tree's letter keys and `1` to `5` must not see it.
+                onkeydown: move |e: KeyboardEvent| e.stop_propagation(),
+                value: "{view.query}",
+                oninput: move |e| on_view.call(ViewState { query: e.value(), ..v_search.clone() }),
+            }
+            span { class: "review-shown", "data-control": "review-shown",
+                "{thousands(shown)} of {thousands(loaded)} rows shown"
+            }
+            if narrowed {
+                button {
+                    class: "btn-edit-sm review-clear",
+                    "data-control": "review-clear",
+                    title: "Show every row again",
+                    onclick: move |_| on_view.call(ViewState::default()),
+                    "Clear filters"
+                }
             }
         }
     }

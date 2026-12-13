@@ -143,6 +143,113 @@ fn the_possible_duplicate_link_jumps_to_the_finding_and_back_to_returns() {
     stack.assert_no_model_calls();
 }
 
+/// A jump to a finding the state tab hides switches the tab to the finding's own; "Back to" does
+/// the same the other way. Nothing is left on a tab that hides the row.
+#[test]
+fn a_jump_to_a_finding_the_tab_hides_switches_the_tab_and_back_switches_it_again() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Base);
+    // sql-02 is unresolved; the sql-01 it may duplicate is confirmed.
+    let (_, from_place) = open_row(&stack, &model, "sql-02");
+    let to = model.site("sql-01");
+    let to_place = format!(
+        "{}:{}",
+        to["path"].as_str().unwrap(),
+        to["line"].as_u64().unwrap()
+    );
+
+    // The Unresolved tab: it holds the row the reviewer is on and hides the confirmed one.
+    stack.click(".review-tab[data-tab=\"unresolved\"]", "Unresolved");
+    stack.wait_for(
+        "the Unresolved tab on",
+        "T.count('.review-tab.active[data-tab=\"unresolved\"]') === 1",
+    );
+    assert_eq!(
+        stack
+            .js("T.count('.site-row .col-loc')")
+            .as_u64()
+            .map(|n| n > 0),
+        Some(true)
+    );
+
+    stack.wait_for(
+        "the possible duplicate line",
+        "T.count('.site-detail-dup .site-detail-same-place-link') >= 1",
+    );
+    stack.click(".site-detail-dup .site-detail-same-place-link", &to_place);
+    // The tab switched to the finding's own, and the finding is selected with its pane open.
+    stack.wait_for(
+        "the Confirmed tab on",
+        "T.count('.review-tab.active[data-tab=\"confirmed\"]') === 1",
+    );
+    stack.wait_for(
+        "the duplicate selected",
+        &format!(
+            "T.has('.site-row.focused .col-loc', {})",
+            support::js_str(&to_place)
+        ),
+    );
+    stack.wait_for(
+        "its pane open",
+        &format!(
+            "T.has('.site-detail .site-detail-where', {})",
+            support::js_str(&to_place)
+        ),
+    );
+
+    // Back: the row the reviewer left was on the Unresolved tab, so the tab switches back.
+    stack.click("#tree-jump-back", "Back to");
+    stack.wait_for(
+        "the Unresolved tab on again",
+        "T.count('.review-tab.active[data-tab=\"unresolved\"]') === 1",
+    );
+    stack.wait_for(
+        "the first row selected again",
+        &format!(
+            "T.has('.site-row.focused .col-loc', {})",
+            support::js_str(&from_place)
+        ),
+    );
+    stack.assert_no_model_calls();
+}
+
+/// A jump clears a search that hides its target.
+#[test]
+fn a_jump_to_a_finding_the_search_hides_clears_the_search() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Base);
+    let (_, from_place) = open_row(&stack, &model, "sql-02");
+    let to = model.site("sql-01");
+    let to_place = format!(
+        "{}:{}",
+        to["path"].as_str().unwrap(),
+        to["line"].as_u64().unwrap()
+    );
+    // A search that matches the row the reviewer is on (its place) and not the duplicate's.
+    assert_ne!(from_place, to_place);
+    stack.type_into(".review-search", "", &from_place);
+    stack.wait_for(
+        "the table narrowed",
+        &format!(
+            "T.count('.site-row .col-loc') >= 1 && T.all('.site-row .col-loc').every(e => e.textContent.includes({}))",
+            support::js_str(&from_place)
+        ),
+    );
+    stack.wait_for(
+        "the possible duplicate line",
+        "T.count('.site-detail-dup .site-detail-same-place-link') >= 1",
+    );
+    stack.click(".site-detail-dup .site-detail-same-place-link", &to_place);
+    stack.wait_for(
+        "the search cleared and the finding selected",
+        &format!(
+            "document.querySelector('.review-search').value === '' && T.has('.site-row.focused .col-loc', {})",
+            support::js_str(&to_place)
+        ),
+    );
+    stack.assert_no_model_calls();
+}
+
 #[test]
 fn the_tree_lane_has_no_cut_header_and_no_word_broken_mid_word() {
     let model = Model::load();

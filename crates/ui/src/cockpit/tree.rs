@@ -196,6 +196,9 @@ pub(crate) fn TreeScreen(
     back_label: Option<String>,
     #[props(default)] on_back: Callback<()>,
     #[props(default)] on_more: Callback<String>,
+    /// The reviewer chose another state tab, chip or search (#1137).
+    #[props(default)]
+    on_view: Callback<camerata_ui_core::tree::views::ViewState>,
     #[props(default)] on_retry_node: Callback<String>,
     #[props(default)] on_retry: Callback<()>,
     #[props(default)] on_batch: Callback<TriageState>,
@@ -310,6 +313,7 @@ pub(crate) fn TreeScreen(
                             on_tick,
                             on_goto,
                             on_more,
+                            on_view,
                             on_retry: on_retry_node,
                         }
                     }
@@ -1114,8 +1118,16 @@ pub(crate) fn TreeHost(
                         key,
                         rule_id,
                         node_id,
-                    } => match locate_site(&*api.reads, &idx, &node_id, &rule_id, &key).await {
-                        Ok(Some(sub)) => {
+                    } => match locate_site_row(&*api.reads, &idx, &node_id, &rule_id, &key).await {
+                        Ok(Some(row)) => {
+                            let sub = row.group_path.get(2).cloned().unwrap_or_default();
+                            // A row the tab, a chip or the search hides is shown first: the
+                            // jump switches the tab or clears the filter that hides it.
+                            let (next, changed) =
+                                camerata_ui_core::tree::views::reveal(&state.peek().view, &row);
+                            if changed {
+                                state.write().set_view(next);
+                            }
                             let requests = state.write().open_path(&idx, &sub);
                             fetch.call(requests);
                             state.write().focus_site(&sub, &key);
@@ -1763,6 +1775,9 @@ pub(crate) fn TreeHost(
                     state.write().toggle_tick(&key, &row);
                 }
             },
+            on_view: move |view: camerata_ui_core::tree::views::ViewState| {
+                state.write().set_view(view);
+            },
             on_more: move |node: String| {
                 let request = state.write().request_more(&node);
                 fetch.call(request.into_iter().collect());
@@ -1948,6 +1963,7 @@ pub(crate) async fn commit_summary(
 /// The sub-group a site sits in, found by reading the pages of its node (the sites route reads one
 /// node; there is no read by key). `Ok(None)` when the tree has no such node or its sites do not
 /// include the key; `Err` when a page could not be read, so the panel can say so.
+#[cfg(test)]
 pub(crate) async fn locate_site(
     source: &dyn camerata_ui::review_source::ReviewSource,
     index: &TreeIndex,
@@ -1955,6 +1971,19 @@ pub(crate) async fn locate_site(
     rule_id: &str,
     key: &str,
 ) -> Result<Option<String>, String> {
+    Ok(locate_site_row(source, index, node_id, rule_id, key)
+        .await?
+        .and_then(|row| row.group_path.get(2).cloned()))
+}
+
+/// The row itself, for a jump that must know whether the view shows it (#1137).
+pub(crate) async fn locate_site_row(
+    source: &dyn camerata_ui::review_source::ReviewSource,
+    index: &TreeIndex,
+    node_id: &str,
+    rule_id: &str,
+    key: &str,
+) -> Result<Option<SiteRow>, String> {
     // The row's own sub-group when the server named it; else the rule node its id spells, which
     // is right only for a native rule (a model-named or tool row lives elsewhere).
     let read_node = if node_id.is_empty() {
@@ -1972,7 +2001,7 @@ pub(crate) async fn locate_site(
             .await
             .map_err(|e| e.message)?;
         if let Some(row) = page.rows.iter().find(|r| r.site_key == key) {
-            return Ok(row.group_path.get(2).cloned());
+            return Ok(Some(row.clone()));
         }
         let Some(next) = page.next_cursor else {
             return Ok(None);
