@@ -12830,14 +12830,20 @@ at most 3 ids) and `assemble` (never over the budget; a piece that does not fit 
 The UI crate registers its sources in `chat/registry_build.rs` (`ChatContext::registry`): the docs in
 `CHAT_DOCS` (every file under `docs/` is there or in `CHAT_DOCS_EXCLUDED` with a reason, held by
 `every_file_in_docs_is_registered_or_excluded_with_a_reason`), the rules catalog by domain, and the
-project's development state, pulled issues, inspection results, selected rules, ruleset and focused
-finding. The panel rows (`ChatContext::rows`) are generated from the same registry. `chat/routed_turn.rs`
+project's development state, pulled issues, inspection results, selected rules, ruleset, learnings and
+focused finding. The learnings (#112, project memory) are the `approved` entries of the project's
+`memory`, read by `fetch_learnings` (`chat/context_layers.rs`) from the existing
+`GET /api/projects/active` (no new endpoint; proposed and archived entries are never read). They
+register as the `learnings` source: one piece per learning (`learning:<mem-id>`), grouped by kind
+(`learnings:<kind>`) so a crowded directory lists four groups instead of every entry, marked client
+material when the project is a client engagement, and absent (no source, no panel row) when there
+are none. The panel rows (`ChatContext::rows`) are generated from the same registry. `chat/routed_turn.rs`
 runs a turn through a `ChatCaller` (the real one posts to `/api/chat`): the router call on the
 `chat_router_model` setting (counted in usage like any model call), the fetch, the answer and at most
 one follow-up. Settings: `chat_context_budget` (default `DEFAULT_CHAT_CONTEXT_BUDGET` = 60,000;
 `POST /api/settings/chat-context-budget`) and `chat_router_model` (default `DEFAULT_ROUTER_MODEL`;
 `POST /api/settings/chat-router-model`), both read in `GET /api/settings`. Not yet in the registry:
-the conversation's earlier turns (still sent whole in `history`), the project's learnings and
+the conversation's earlier turns (still sent whole in `history`) and
 per-finding server lookups for a very large inspection (the inspection section is split into
 pieces of the section the server already caps).
 

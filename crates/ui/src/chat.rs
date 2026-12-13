@@ -680,6 +680,8 @@ mod focus_tests;
 #[cfg(test)]
 mod tests_context;
 #[cfg(test)]
+mod tests_learnings;
+#[cfg(test)]
 mod tests_prompt;
 #[cfg(test)]
 mod tests_refusal;

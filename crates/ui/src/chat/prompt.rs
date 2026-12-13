@@ -38,6 +38,8 @@ pub(crate) struct ChatContext {
     pub scan: Option<String>,
     pub selected_rules: Option<String>,
     pub ruleset: Option<String>,
+    /// The open project's approved learnings (#112).
+    pub learnings: Vec<Learning>,
 }
 
 impl ChatContext {
@@ -74,6 +76,7 @@ impl ChatContext {
             scan: f.scan,
             selected_rules: f.selected_rules,
             ruleset: f.ruleset,
+            learnings: f.learnings,
         }
     }
 
