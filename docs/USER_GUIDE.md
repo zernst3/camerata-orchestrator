@@ -488,9 +488,13 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    This holds for a first save too: when nothing is saved yet but another project reads the
    repository from the workspace's own checkout (`<workspace root>/acme/widgets`), picking a
    different clone asks the same way. When no project reads the repository from anywhere, nothing is
-   asked. The same confirm appears on **Resolve…** on the repo health panel, on **Select existing
-   clone...** in the **Link this project's repo** dialog and on **Link to this folder...** in the
-   Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
+   asked. Another project counts as having the repository when it lists it, when it has it in its
+   saved onboarding draft (a repository added on the Inspection screen, before any inspection has
+   finished) or when any inspection of that project covers it. A project made on the Inspection
+   screen lists no repositories, so the draft and the inspections are what Camerata reads; a project
+   that never touched the repository is never named. The same confirm appears on **Resolve…** on
+   the repo health panel, on **Select existing clone...** in the **Link this project's repo**
+   dialog and on **Link to this folder...** in the Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
    picker with the reason. While a pick is being checked and saved its buttons are off, so a double
    click saves once.
 
@@ -510,8 +514,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repository is not offered that repository's root: it says the folder is a different repo and
    names that repository's origin.
    Starting a new repository from scratch never takes over a name already in use: if the name
-   already has a saved folder, or another project has a repository with that name, Camerata refuses
-   it before anything is created and asks for another name.
+   already has a saved folder, or another project has a repository with that name (listed, in its
+   saved draft or in one of its inspections), Camerata refuses it before anything is created and
+   asks for another name.
 
    **Already-onboarded guard:** if the operator points at a repo this project has already onboarded, Camerata
    **refuses with an error** rather than silently re-running. Onboarding is a one-time act per repo;
