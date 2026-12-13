@@ -239,7 +239,7 @@ fn the_budget_accepts_only_sixteen_thousand_to_four_hundred_thousand_or_blank() 
         DEFAULT_CHAT_CONTEXT_BUDGET
     );
     // The top of the range stays below the server's default per-question limit.
-    assert!(MAX_CHAT_CONTEXT_BUDGET < 500_000);
+    const { assert!(MAX_CHAT_CONTEXT_BUDGET < 500_000) };
 }
 
 #[test]

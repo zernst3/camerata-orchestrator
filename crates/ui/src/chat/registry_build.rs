@@ -437,6 +437,7 @@ impl ChatContext {
 
 /// The fixed instructions every question carries: the persona, the honesty rule, how to cite and
 /// how to ask for more. Small and constant; a test holds it under its share of the budget.
+#[cfg(test)]
 pub(crate) fn fixed_instructions(project_name: Option<&str>) -> String {
     fixed_instructions_for(project_name, false)
 }
