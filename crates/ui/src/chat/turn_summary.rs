@@ -193,3 +193,27 @@ impl ChatContext {
         out
     }
 }
+
+/// Keep only the exchanges that may ride a request naming `project`: one that ran under no
+/// project rides anywhere, one that ran under a project rides only a request naming that same
+/// project. The pairing (question, answer) is kept whole. A project chat whose send-time context
+/// could not be read names no project, so none of its project turns pass.
+pub(super) fn scope_history(
+    history: Vec<ChatHistoryTurn>,
+    project: Option<&str>,
+) -> Vec<ChatHistoryTurn> {
+    let mut kept = Vec::with_capacity(history.len());
+    let mut iter = history.into_iter().peekable();
+    while let Some(first) = iter.next() {
+        let second = iter.next();
+        let scope = second
+            .as_ref()
+            .and_then(|t| t.project.clone())
+            .or_else(|| first.project.clone());
+        if scope.as_deref().is_none_or(|s| Some(s) == project) {
+            kept.push(first);
+            kept.extend(second);
+        }
+    }
+    kept
+}

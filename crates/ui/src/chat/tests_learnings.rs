@@ -187,3 +187,31 @@ async fn only_approved_learnings_are_read_from_the_active_project() {
     let got = super::fetch_project_context().await.expect("ok context");
     assert_eq!(got.learnings, vec![learning("mem-1", "gotcha", "kept")]);
 }
+
+/// If the active project changed between the two reads, the learnings belong to another project
+/// than the context's id and client flag: none are sent (#1136 round 2).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn learnings_of_a_different_active_project_are_refused() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active/context"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true, "project_id": "p-1", "project_name": "n"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "p-2", "name": "other",
+            "memory": [{"id": "mem-9", "kind": "gotcha", "text": "B's", "status": "approved"}]
+        })))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let got = super::fetch_project_context().await.expect("ok context");
+    assert!(got.learnings.is_empty(), "{:?}", got.learnings);
+}

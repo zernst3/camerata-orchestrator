@@ -53,6 +53,7 @@ async fn a_fifty_turn_chat_keeps_the_next_request_under_the_default_budget() {
             role: if i % 2 == 0 { "user" } else { "assistant" },
             content: turn_text.clone(),
             summary: None,
+            project: None,
         })
         .collect();
     let caller = Measuring {

@@ -112,11 +112,13 @@ fn history_of(n: usize) -> Vec<ChatHistoryTurn> {
             role: "user",
             content: r.user.clone(),
             summary: None,
+            project: None,
         });
         h.push(ChatHistoryTurn {
             role: "assistant",
             content: r.assistant.clone(),
             summary: r.summary.clone(),
+            project: None,
         });
     }
     h
@@ -138,11 +140,13 @@ async fn a_summary_is_requested_once_per_finished_turn_and_stored() {
             role: "you",
             text: turn.user.clone(),
             summary: None,
+            project: None,
         },
         Turn {
             role: "ai",
             text: turn.assistant.clone(),
             summary: None,
+            project: None,
         },
     ];
     store_summary(&mut turns, 1, got.clone());

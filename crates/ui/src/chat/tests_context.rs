@@ -82,11 +82,13 @@ async fn send_chat_posts_prompt_model_system_and_history() {
             role: "user",
             content: "hi".to_string(),
             summary: None,
+            project: None,
         },
         super::ChatHistoryTurn {
             role: "assistant",
             content: "hello".to_string(),
             summary: None,
+            project: None,
         },
     ];
     let res = super::send_chat(

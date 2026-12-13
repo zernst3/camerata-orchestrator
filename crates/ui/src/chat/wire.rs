@@ -17,6 +17,9 @@ pub(super) struct Turn {
     /// The stored summary of the finished exchange this turn closes (an "ai" turn); `None` until
     /// it is made (#1136).
     pub(super) summary: Option<String>,
+    /// The project this turn ran under (`None` when it named none), so it never rides a request
+    /// that names another project (#1136).
+    pub(super) project: Option<String>,
 }
 
 // ── network helpers ───────────────────────────────────────────────────────────
@@ -257,6 +260,9 @@ pub(super) struct ChatHistoryTurn {
     /// The stored summary of the exchange this entry closes; kept local, never sent to the server.
     #[serde(skip)]
     pub(super) summary: Option<String>,
+    /// The project the exchange ran under; kept local, never sent to the server.
+    #[serde(skip)]
+    pub(super) project: Option<String>,
 }
 
 /// Build the history payload from the current turns signal.
@@ -270,6 +276,7 @@ pub(super) fn turns_to_history(turns: &[Turn]) -> Vec<ChatHistoryTurn> {
             role: if t.role == "you" { "user" } else { "assistant" },
             content: t.text.clone(),
             summary: t.summary.clone(),
+            project: t.project.clone(),
         })
         .collect()
 }
@@ -304,6 +311,11 @@ pub(super) struct TurnRun {
 }
 
 impl TurnRun {
+    /// The project this turn ran under (the one its request named), or `None`.
+    pub(super) fn project(&self) -> Option<String> {
+        self.ctx.project_id().map(str::to_string)
+    }
+
     /// The summary of this finished turn (#1136): one small call on the Chat router model through
     /// `/api/chat`, so usage counts it. A failed reply is not worth a call and gets the fixed
     /// rule, as does any failed summary call.

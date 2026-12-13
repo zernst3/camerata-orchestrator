@@ -208,6 +208,7 @@ pub(super) async fn routed_turn<C: ChatCaller>(
 ) -> Result<ChatResp, String> {
     // The chat's finished turns become registered pieces; only the last two ride whole in the
     // history, the earlier ones go in as their stored summaries (a missing one by the fixed rule).
+    let history = super::turn_summary::scope_history(history, ctx.project_id());
     let records = super::turn_summary::history_to_records(&history);
     let whole_from = 2 * super::turn_summary::earlier_count(records.len());
     let history: Vec<ChatHistoryTurn> = history.into_iter().skip(whole_from).collect();

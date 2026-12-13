@@ -298,6 +298,8 @@ pub(crate) struct Learning {
 #[derive(serde::Deserialize, Default)]
 struct ActiveProjectLite {
     #[serde(default)]
+    id: String,
+    #[serde(default)]
     memory: Vec<MemoryLite>,
 }
 
@@ -313,15 +315,20 @@ struct MemoryLite {
     status: String,
 }
 
-/// The open project's approved learnings from the existing `GET /api/projects/active`. A failed
-/// read is an empty list: the chat then simply has no learnings source.
-async fn fetch_learnings() -> Vec<Learning> {
+/// The approved learnings of project `project_id` from the existing `GET /api/projects/active`. A
+/// failed read, or an active project that is not `project_id` (it changed between the context
+/// read and this one), is an empty list: the chat then simply has no learnings source, and
+/// another project's learnings are never sent under this project's id and client flag.
+async fn fetch_learnings(project_id: &str) -> Vec<Learning> {
     let Ok(resp) = reqwest::get(format!("{}/api/projects/active", crate::bff_base())).await else {
         return Vec::new();
     };
     let Ok(Some(p)) = resp.json::<Option<ActiveProjectLite>>().await else {
         return Vec::new();
     };
+    if p.id != project_id {
+        return Vec::new();
+    }
     p.memory
         .into_iter()
         .filter(|m| m.status == "approved" && !m.text.trim().is_empty() && !m.id.is_empty())
@@ -354,7 +361,7 @@ pub(super) async fn fetch_project_context() -> Option<ProjectCtx> {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| id.clone());
     let nonblank = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
-    let learnings = fetch_learnings().await;
+    let learnings = fetch_learnings(&id).await;
     Some(ProjectCtx {
         project: OpenProject {
             id,
