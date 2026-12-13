@@ -398,6 +398,77 @@ fn the_table_rows_are_the_loaded_sites_and_only_the_cursor_row_is_focused() {
     assert_eq!(review_rows(&index, &state).len(), rows.len());
 }
 
+/// Scale (DEVELOPMENT_PROCESS section 16): the 30,000-site set, every sub-group's first page read.
+/// The default view holds every row that was read (none cut), a search narrows them to the ones
+/// that match, a state tab narrows them again, and the toolbar says how many of how many.
+#[test]
+fn thirty_thousand_sites_fill_the_table_and_search_and_a_tab_narrow_it() {
+    use super::review_table::review_rows;
+    use camerata_ui_core::test_support::review_fixtures::dataset_30k;
+    use camerata_ui_core::tree::table::first_pages_to_read;
+    use camerata_ui_core::tree::views::{matches_query, StateTab, ViewState};
+
+    let ds = dataset_30k();
+    let index = Rc::new(TreeIndex::new(&ds.tree));
+    let mut state = TreeState::default();
+    for r in first_pages_to_read(&index, &mut state) {
+        let page = ds
+            .sites_page(&r.node, r.cursor.as_deref(), r.limit)
+            .unwrap();
+        state.apply_page(&page);
+    }
+    let loaded: usize = state.loaded.values().map(|l| l.rows.len()).sum();
+    assert!(loaded >= 10_000, "{loaded} sites read");
+    for (node, l) in &state.loaded {
+        if l.total <= camerata_api_types::review_view::SITES_PAGE_SIZE {
+            assert_eq!(l.rows.len(), l.total, "{node} is whole: nothing is cut");
+        } else {
+            assert!(l.show_more_label().is_some(), "{node} says there is more");
+        }
+    }
+    let rows = review_rows(&index, &state);
+    assert_eq!(rows.len(), loaded, "the default view holds every row read");
+
+    // One search: the rows that match, and only those.
+    let rule = rows[rows.len() / 2].row.rule_id.clone();
+    let want = rows.iter().filter(|r| matches_query(&r.row, &rule)).count();
+    assert!(want > 0 && want < loaded);
+    state.set_view(ViewState {
+        query: rule.clone(),
+        ..ViewState::default()
+    });
+    assert_eq!(review_rows(&index, &state).len(), want);
+
+    // The page says how many of how many.
+    let html = test_harness::render_props(
+        ScreenHarness,
+        ScreenProps {
+            index: index.clone(),
+            state: state.clone(),
+            prompt: None,
+            focus: PaneFocus::Elsewhere,
+        },
+    );
+    assert!(
+        html.contains(&format!(
+            "{} of {} rows shown",
+            camerata_ui_core::tree::thousands(want),
+            camerata_ui_core::tree::thousands(loaded)
+        )),
+        "the toolbar names the counts"
+    );
+
+    // One tab on top of the search: fewer or the same, never more.
+    state.set_view(ViewState {
+        tab: StateTab::Unresolved,
+        query: rule,
+        ..ViewState::default()
+    });
+    let narrower = review_rows(&index, &state);
+    assert!(narrower.len() <= want);
+    assert!(narrower.iter().all(|r| r.row.decision.is_none()));
+}
+
 // ── Screens that the gallery pages do not reach ───────────────────────────────────────────
 
 #[derive(Clone, PartialEq, Props)]
