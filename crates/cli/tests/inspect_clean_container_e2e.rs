@@ -229,6 +229,7 @@ fn a_clean_machine_completes_an_inspection_pdf_included_with_only_the_tooling_fo
         .env("PATH", &path)
         .env("HOME", &home)
         .env("CAMERATA_STATE_DIR", root.path().join("state"))
+        .env("CAMERATA_DATA_DIR", root.path().join("data"))
         .env("CAMERATA_NO_KEYCHAIN", "1")
         .env("CAMERATA_OFFLINE", "1")
         .env("CAMERATA_TOOLING_DIR", &tooling)

@@ -84,6 +84,7 @@ fn inspect(
         .arg(export)
         .args(extra)
         .env("CAMERATA_STATE_DIR", state)
+        .env("CAMERATA_DATA_DIR", state.join("data"))
         .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
         .env("CAMERATA_TOOLING_DIR", state.join("tooling"))
         .env_remove("NO_PROXY")
@@ -330,6 +331,7 @@ fn a_client_inspection_of_a_subfolder_with_no_key_names_the_root_not_the_key() {
         .arg("--export")
         .arg(&export)
         .env("CAMERATA_STATE_DIR", state.path())
+        .env("CAMERATA_DATA_DIR", state.path().join("data"))
         .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
         .env_remove("ANTHROPIC_API_KEY");
     for var in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
@@ -429,6 +431,7 @@ fn a_resume_of_a_run_saved_on_a_subfolder_with_no_key_names_the_root() {
     let mut cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
     cmd.args(["inspect", "--resume", &run_id])
         .env("CAMERATA_STATE_DIR", state.path())
+        .env("CAMERATA_DATA_DIR", state.path().join("data"))
         .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
         .env_remove("ANTHROPIC_API_KEY");
     for var in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {

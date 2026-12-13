@@ -920,6 +920,24 @@ async fn run_dep_audit_in(
             return Ok((Vec::new(), Some(note)));
         }
     };
+    // #986: osv-scanner asks OSV.dev about every dependency it reads, so an offline run never
+    // starts it for a scan. The audit is listed as not run (fail closed), never as clean.
+    if crate::pinned_tools::offline_requested() {
+        let message = operator_only_failure(
+            repo,
+            "Camerata is offline (CAMERATA_OFFLINE=1), so osv-scanner was not started",
+            "osv-scanner queries OSV.dev for every dependency it reads",
+        );
+        return Ok((
+            Vec::new(),
+            Some(CoverageNote {
+                tool_failed: false,
+                repo: Some(repo.to_string()),
+                tool: TOOL_NAME.to_string(),
+                message,
+            }),
+        ));
+    }
     let (mut findings, mut note) =
         run_dep_audit_core(repo, repo_dir, scan_dir, &bin, &tools.child_path(), scope).await;
     // osv-scanner discovers lockfiles itself (`-r`), so a lockfile the project's exclusion list
@@ -2491,6 +2509,41 @@ mod tests {
         );
         assert!(findings.is_empty(), "DISABLE → no findings");
         assert!(note.is_none(), "DISABLE → no coverage note (silent skip)");
+    }
+
+    /// #986: osv-scanner asks OSV.dev about every dependency it reads, so under the offline
+    /// switch it is never started for a scan: the audit is listed as not run (fail closed), never
+    /// as clean, and nothing it would have reported appears. Provisioning still checks the
+    /// installed copy (a `--version` start at most), as offline provisioning always has.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn offline_the_audit_never_starts_osv_scanner_for_a_scan() {
+        let _offline = camerata_test_env::EnvGuard::set(crate::pinned_tools::OFFLINE_ENV, "1");
+        let _enabled = camerata_test_env::EnvGuard::remove(DISABLE_ENV_VAR);
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::write(repo.path().join("requirements.txt"), "flask==2.0.0\n").unwrap();
+        let log = repo.path().join("osv-starts.log");
+        let tools = crate::pinned_tools::fixtures::FakeTools::with_osv_script(&format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\n[ \"$1\" = \"--version\" ] && exit 0\n\
+             echo '{{\"results\":[{{\"source\":{{\"path\":\"x\",\"type\":\"lockfile\"}},\
+             \"packages\":[]}}]}}'\nexit 1\n",
+            log.display()
+        ));
+        let (findings, note) =
+            run_dep_audit_with_tooling("acme/api", repo.path(), &tools.env, &RepoScope::none())
+                .await
+                .expect("offline is a note, not a stop");
+        let starts = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            starts.lines().all(|args| args == "--version"),
+            "osv-scanner was started for a scan offline: {starts}"
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+        let note = note.expect("the audit says it did not run");
+        assert_eq!(note.message, DID_NOT_RUN_FIXED);
+        assert_eq!(note.repo.as_deref(), Some("acme/api"));
+        assert!(!note_means_scanned(&note), "{note:?}");
+        assert!(!note_proves_clean(&note), "{note:?}");
     }
 
     /// Item 31: osv-scanner finds lockfiles itself, so a result about a lockfile the project's

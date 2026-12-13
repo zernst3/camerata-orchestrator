@@ -120,6 +120,7 @@ fn with_the_seam_a_client_inspection_sees_only_the_env_key() {
         .env("CAMERATA_TOOLING_DIR", dir.path().join("tooling"))
         .env_remove("ANTHROPIC_API_KEY")
         .env("CAMERATA_STATE_DIR", dir.path().join("state"))
+        .env("CAMERATA_DATA_DIR", dir.path().join("data"))
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);

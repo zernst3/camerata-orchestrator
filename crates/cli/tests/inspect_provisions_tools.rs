@@ -369,6 +369,7 @@ fn the_binary_offline_over_a_seeded_tooling_folder_lists_every_tool_ready() {
         .arg("--export")
         .arg(root.path().join("inspect.zip"))
         .env("CAMERATA_STATE_DIR", root.path().join("state"))
+        .env("CAMERATA_DATA_DIR", root.path().join("data"))
         .env("CAMERATA_NO_KEYCHAIN", "1")
         .env("CAMERATA_OFFLINE", "1")
         .env("CAMERATA_TOOLING_DIR", &tooling)

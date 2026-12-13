@@ -59,6 +59,7 @@ fn a_client_inspection_started_by_the_binary_refuses_while_the_test_clock_is_set
         .arg("--export")
         .arg(&export)
         .env("CAMERATA_STATE_DIR", state.path())
+        .env("CAMERATA_DATA_DIR", state.path().join("data"))
         .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
         .env_remove("ANTHROPIC_API_KEY")
         .env(TEST_CLOCK_ENV, FIXED)

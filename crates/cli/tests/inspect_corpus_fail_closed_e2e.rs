@@ -432,6 +432,7 @@ fn the_inspect_command_prints_the_refusal_and_exits_non_zero() {
         .arg("--export")
         .arg(out.path().join("inspect.zip"))
         .env("CAMERATA_STATE_DIR", state.path())
+        .env("CAMERATA_DATA_DIR", state.path().join("data"))
         .env("CAMERATA_CORPUS_PATH", &corpus)
         .env("CAMERATA_NO_KEYCHAIN", "1")
         .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
