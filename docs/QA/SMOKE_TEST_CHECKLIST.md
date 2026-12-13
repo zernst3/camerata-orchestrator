@@ -167,7 +167,7 @@ judgments instead; by hand, deterministic only is the zero-token path.
   for a local repo folder…**, pick `$SMOKE/acme-ai-sample`, click **Propose rules**. Hover the chip. Then, in another project, do the same with `$SMOKE/no_ai_repo`.
 - **You should see:** the detected stack list sits above the proposed rules; the row reads
   `non_github/acme-ai-sample` with the **AI app** chip and, under it, a "Found in:" line such as
-  "js-service/package.json (@anthropic-ai/sdk); ... and 16 more". The hover reads "Detected as an
+  "js-service/package.json (@anthropic-ai/sdk); ... and N more (the figure grows as the sample gains signals)". The hover reads "Detected as an
   AI app: this repo uses an AI library or calls a model API." The no-AI row has no chip and no
   "Found in" line.
 - [ ] Pass
@@ -403,6 +403,20 @@ judgments instead; by hand, deterministic only is the zero-token path.
 - **You should see:** the header says "plus 1 file that imports a changed file"; the list names
   `crates/cart/src/total.rs` (then `packages/web/src/cart.ts`); the report's note ends with the
   sentence on what the search followed and did not follow.
+- [ ] Pass
+- Problem: ______
+
+### PI-20. The estimate prices each stage and says what it leaves out (#866, #891, PR 1043)
+- **Fixture:** `$SMOKE/acme-ai-sample` (S-5), in the project of PI-2, with its rules ticked. No run
+  starts: the estimate shows before **Start inspection**. **Tags:** Zero-token. Covered by the
+  click-through `estimate_effort` (`crates/ui/tests/clickthrough/estimate_effort.rs`).
+- **Steps:** In the project of PI-2, on **Inspection**, choose **Agent finder** as the finder and read
+  the box labelled **Estimated cost**. Then, in **Settings**, **This project**, **Limits**, raise the
+  effort of one stage under **Inspection stage effort**, go back to **Inspection** and read the box again.
+- **You should see:** the box labelled **Estimated cost** shows a figure and the line "Finder stage
+  about $..., group review about $..., fix stage about $...." followed by "The rule fit judge and the
+  duplicate check are extra and are not in the figure." After the raise, the stage you raised costs more
+  in the figure. If a saved limit cannot be read, the box reads "Estimate not available for the Agent finder".
 - [ ] Pass
 - Problem: ______
 
@@ -873,9 +887,10 @@ shell with `CAMERATA_DATA_DIR` pointed at a seed or an empty folder under `$SMOK
 - **Steps:** `cargo build -p camerata-check`, then
   `target/debug/camerata-check "$SMOKE/acme-ai-sample" --rule-id AI-APP-NO-BROWSER-PROVIDER-CALLS-1`.
   Then the same on `$SMOKE/vite-ask`; then delete its `index.html` and run it again.
-- **You should see:** on the sample, exit 1 with "4 violation(s)": `web/src/components/ChatBox.tsx:7`,
+- **You should see:** on the sample, exit 1 with "5 violation(s)": `web/src/components/ChatBox.tsx:7`,
   `DemoChat.tsx:8` (with the pointer to `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`),
-  `GeminiHelper.tsx:7` (the Gemini client) and `QuickAsk.tsx:7`. Nothing comes from the route
+  `GeminiHelper.tsx:7` (the Gemini client), `QuickAsk.tsx:7` and `AxiosAsk.tsx:10` (an axios call to a
+  model API; its twin `AxiosRelay.tsx` is quiet). Nothing comes from the route
   handlers or the edge functions; one Not assessed row names `web/src/lib/acmeGemini.ts:5`. On the Vite
   folder, exit 1 with one violation at `src/lib/ask.ts:2`; without `index.html`, one Not assessed
   row at the same line and exit 0.
@@ -991,7 +1006,8 @@ Each line is a feature that shipped (or is in review) with no way to click or ru
 |---|---|---|
 | AI lane in Review: Call sites view and detail | #759 (PR 1057) | Not landed. Its smoke needs `seed-review --variant ai` and `--variant no-ai`, which come with it. |
 | AI inventory, AI coverage statement, framework references in the package | #463, #725, #488 (PRs 1057, 1056, 1060) | Not landed. |
-| AI call map in the inspection | #786, #835 (PR 1044), #458, #872, #836, #998 | The map is built and tested but not wired into the scan until #835. |
+| AI call map in the inspection | #786, #835 (PR 1044), #458, #872, #836, #998 | The map is built, tested and wired into the rule registry (#835, PR 1044), but the inspection does not run it yet (#1132). |
+| Chat answers through the router (part 2 open) | #1136 (PR 1138, part 1) | The router, one registry, a directory and a budget, has landed; part 2 is open. The chat items are added when it closes. Any hand walk of chat is Paid (on the API backend the owner runs it). |
 | Console tab: coordinator chat, agents, owner queue | #667, #665 | Not built. |
 | Agent Pack screen | #765 to #772 | Not built; the seed and harness are AP-1 and AP-2. |
 | Fix tier screens (Fix engagement panel, Readiness, Families) | #396 to #406, #668, #671 | Not built; the ratchet is in section 9. |
@@ -1031,7 +1047,12 @@ Each line is a feature that shipped (or is in review) with no way to click or ru
 | One word per concept: grouping terms | #744, #614 | the vocabulary tests; the words are checked on every screen of this walk |
 | Create App refuses a client engagement; with no project it makes an internal one | #785 | `client_delivery::tests::run_create_app_on_a_client_engagement_sends_nothing_creates_nothing` and the other `create_app` tests there (camerata-server). It is the `POST /api/apps` route; no screen has a Create App control. |
 | A one-Fix Task takes its ticket's title; the gate refuses a title that differs or reads All | #1024 (PR 1051) | `cargo nextest run -p camerata-server --lib -E 'test(task_title_tests)'` (10 tests) |
-| AI call map: an unlisted function of a listed SDK module fails closed | #1025 (PR 1034) | `cargo test -p camerata-checks --lib model_calls::tests::unlisted_functions` (14 tests); the map is not in the scan yet (#835) |
+| AI call map: an unlisted function of a listed SDK module fails closed | #1025 (PR 1034) | `cargo test -p camerata-checks --lib model_calls::tests::unlisted_functions` (14 tests); the map is not in the inspection yet (#1132) |
+| AI call map: the registry builds call sites through the map, and the saved maps tests (library only) | #835 (PR 1044) | `model_calls::tests::registry_wiring`, `model_calls::tests::sample_twins` and `ai_app::inventory::saved_maps_tests` (camerata-checks). There is no screen yet. |
+| AI rules calibration: every AI rule over the sample apps and the no-AI sample, pinned (zero-token) | #754 (PR 1074) | `cargo test -p camerata-checks --test ai_rules_calibration` (its pinned result is `crates/checks/tests/fixtures/ai-calibration/expected.json`); no model is called |
+| The `@ai-sdk/rsc` row in the AI call map (library only; the map is not in the scan) | #1069 (PR 1116) | `model_calls::tests::rsc_package` (camerata-checks) |
+| Tools and vector stores extracted into the AI call map, schema version 6 (library only) | #460 (PR 1050) | `cargo test -p camerata-checks --lib ai_app::extractors::tools_and_stores` |
+| Resume refusal: a refused resume shows its refusal and the **Start: run only these parts** switched off (click-through) | #892 (PR 1092) | `crates/ui/tests/clickthrough_resume_refusal.rs`, `saved_inspections::resume_refusal_tests` and `scan::resume_button_tests` (camerata-ui), plus `test_support::resume_refusal` (camerata-server). By hand it needs a saved run, which needs a model call (Paid). |
 | The changed-limits toast after an overwrite import stays until dismissed (gate AD) | #1010 (PR 1037) | `cockpit::import_toast_tests` (camerata-ui) and the click-through `import_overwrite_toast`; by hand in L-4 |
 | The container copy leaves out six more key or token names, env copies and names with joined digits; when the build breaks it names the source file it left out (gate AD) | #1026 (PR 1033) | `cargo nextest run -p camerata-checks -E 'test(/name_gap_tests\|source_break_tests/)'` (23 tests) |
 | Resume and restart run on 2 MiB workers; a TOML file nested more than 32 levels is not read (gate AD) | #991, #990 (PR 1030) | `cockpit_stop_resume_tests`, `app_job_stack_tests` and `crates/server/tests/toml_depth_guard_parity.rs` (camerata-server); by hand a `Cargo.toml` nested 40 levels is listed as "nested more than 32 levels deep, too deep to read safely" |
@@ -1039,7 +1060,7 @@ Each line is a feature that shipped (or is in review) with no way to click or ru
 
 ### Developer tooling (no product surface)
 
-Click-through harness waits and settling (#749), rehearsal hardening (#745, #748, #631, #632),
+Click-through harness waits and settling (#749), click-through presses and the visual gate's ready wait (#917, PR 959; #608 is still open), rehearsal hardening (#745, #748, #631, #632),
 clone lints (#825), Mac-only test fixes (#741), test-ignore allowlist (#361), child process reaping
 (#82), stack boxing (#738), load-proof timing tests (#629, #704, #994, #1009), dead API address for
 tests (#887, #914), test hygiene (#922, #901, #830, #848, #637), the disk guard keeping kept builds
@@ -1066,7 +1087,6 @@ run in the catch-up week as they are; the paid runs need the owner's yes.
 | CL-7 | A Vite app whose browser code calls a model API | Add the CL-7 folder as a planted case of `acme-ai-sample` (its `vite-app` holds the runtime cases only). Zero-token. |
 | E-7 | A deep report holding a key value | Test only (E-7), for the same reason. |
 | AI lane (#759) | `--variant ai` and `--variant no-ai` | Land with PR 1057. |
-| AI rules calibration | The #754 fixture run on `acme-ai-sample` and the no-AI sample | Paid; owner's yes (already queued on #648). |
 | CL-9, CL-10, PI-10 to PI-14, S-8, L-5 | Saved runs (held, interrupted, outage-stopped, Claude Code sessions) | One Paid agent finder run on `e2e_report_repo` with a low spend limit gives the stopped and held states for most of them. Owner's yes. |
 
 ---
@@ -1087,8 +1107,8 @@ test with their fix. The proposal for the rest:
    then 7 and 8), then the harness items (R-8, AP-2, section 9). Paid and Mac only items wait for
    the owner.
 3. **Spare tokens:** the zero-token fixture inspections in [Fixtures still missing](#fixtures-still-missing)
-   first. Then, with the owner's yes, #754's calibration run and the one paid agent finder run that
-   makes the saved runs most Paid items need.
+   first. Then, with the owner's yes, the one paid agent finder run that makes the saved runs most
+   Paid items need.
 4. **The development console:** walk section 4 and the existing **Governed Development** screen on
    the `pack` seed (client) and an internal project, since the Console tab is not built. Test the
    console stories as each lands, adding its items to section 4.
