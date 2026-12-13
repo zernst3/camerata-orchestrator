@@ -300,6 +300,10 @@ pub struct DuplicateView {
     pub rule_id: String,
     pub path: String,
     pub line: usize,
+    /// The sub-group node id of the target row, so a jump to it opens it exactly (#1137). Empty
+    /// from a server that does not send it, and when the target is not in the run.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group_id: String,
 }
 
 /// Another cause with a row at the same place as this row (within a few lines of one file). An

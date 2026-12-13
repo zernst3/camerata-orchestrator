@@ -1185,6 +1185,7 @@ pub fn build(p: &Params) -> ReviewDataSet {
             rule_id: other.rule_id.clone(),
             path: other.path.clone(),
             line: other.line,
+            group_id: String::new(),
         };
         rows[i].possible_duplicate_of = Some(dup);
     }

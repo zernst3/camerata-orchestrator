@@ -280,6 +280,9 @@ impl<'a> ReviewComposer<'a> {
             rule_id: target.map(|t| t.rule_id.clone()).unwrap_or_default(),
             path: target.map(|t| t.path.clone()).unwrap_or_default(),
             line: target.map_or(0, |t| t.line),
+            group_id: target
+                .and_then(|t| t.group_path.get(2).cloned())
+                .unwrap_or_default(),
         })
     }
 

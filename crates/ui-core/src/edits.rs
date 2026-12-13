@@ -1516,7 +1516,7 @@ pub fn duplicate_entries(row: &SiteRow) -> Vec<DuplicateEntry> {
             .possible_duplicate_of
             .as_ref()
             .filter(|d| !d.rule_id.is_empty() && !d.key.is_empty())
-            .map(|d| (d.key.clone(), d.rule_id.clone(), String::new()));
+            .map(|d| (d.key.clone(), d.rule_id.clone(), d.group_id.clone()));
         out.push(DuplicateEntry {
             key: "engine-link".to_string(),
             label,

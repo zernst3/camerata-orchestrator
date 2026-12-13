@@ -584,6 +584,7 @@ fn the_merge_picker_lists_the_duplicate_first_then_a_search_over_path_line_and_r
         rule_id: other.rule_id.clone(),
         path: other.path.clone(),
         line: other.line,
+        group_id: String::new(),
     });
     let ctx = DetailContext {
         pool: pool_of(&all),
@@ -659,6 +660,7 @@ fn the_merge_form_opens_on_the_linked_duplicate() {
         rule_id: "SEC-KEY-2".into(),
         path: "web/env.ts".into(),
         line: 3,
+        group_id: String::new(),
     });
     let mode = reduce(DetailMode::Viewing, &DetailAction::BeginMerge, &row, &ctx());
     let DetailMode::Merge(d) = mode else {
@@ -1136,6 +1138,7 @@ fn also_flagged_by_and_the_possible_duplicate_are_lines_only_when_there_is_somet
         rule_id: "SEC-KEY-2".into(),
         path: "web/env.ts".into(),
         line: 3,
+        group_id: String::new(),
     });
     assert_eq!(
         duplicate_line(&row),
@@ -1812,6 +1815,7 @@ fn the_merge_door_of_the_hint_offers_the_other_cause_first_and_opens_on_it() {
         rule_id: "SEC-KEY-2".into(),
         path: "web/env.ts".into(),
         line: 3,
+        group_id: String::new(),
     });
     let DetailMode::Merge(d) = reduce(
         DetailMode::Viewing,
@@ -1843,6 +1847,7 @@ fn the_possible_duplicate_line_lists_the_engine_link_then_the_same_place_causes_
         rule_id: a.rule_id.clone(),
         path: a.path.clone(),
         line: a.line,
+        group_id: String::new(),
     });
     // The engine's own target is also a same-place cause: listed once, as the engine link.
     row.same_place_as = vec![
@@ -2097,8 +2102,34 @@ fn an_engine_link_whose_target_is_unknown_stays_plain_text() {
         rule_id: String::new(),
         path: String::new(),
         line: 0,
+        group_id: String::new(),
     });
     let entries = duplicate_entries(&row);
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].goto, None);
+}
+
+/// #1137: when the server names the target's sub-group the jump carries it, so it opens exactly.
+#[test]
+fn the_engine_link_jump_carries_the_targets_sub_group_when_the_server_names_it() {
+    let all = rows();
+    let mut row = all[0].clone();
+    row.same_place_as.clear();
+    row.possible_duplicate_of = Some(DuplicateView {
+        key: all[1].site_key.clone(),
+        hint: "same line".into(),
+        rule_id: all[1].rule_id.clone(),
+        path: all[1].path.clone(),
+        line: all[1].line,
+        group_id: "sub:INJ-2/3".into(),
+    });
+    let entries = duplicate_entries(&row);
+    assert_eq!(
+        entries[0].goto,
+        Some((
+            all[1].site_key.clone(),
+            all[1].rule_id.clone(),
+            "sub:INJ-2/3".to_string()
+        ))
+    );
 }
