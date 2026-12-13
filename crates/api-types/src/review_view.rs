@@ -386,6 +386,13 @@ pub struct MergedIntoView {
     pub key: String,
     /// `path:line` of the target, as the Decision column prints it.
     pub label: String,
+    /// The rule of the target row, so a jump to it can find it (#1137). Empty from a server that
+    /// does not send it, and when the target is not in the run.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rule_id: String,
+    /// The sub-group node id of the target row (#1137). Empty as `rule_id` is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group_id: String,
 }
 
 /// Which of the rule's authored bounds moved a row's shown severity away from stage 1's.

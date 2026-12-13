@@ -7263,6 +7263,10 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-tab:hover, .review-chip:hover { border-color: var(--accent); color: var(--ink); }
 .review-tab.active, .review-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .review-search { flex: 1 1 200px; min-width: 160px; max-width: 320px; font-size: 12px; padding: 3px 8px; }
+.node-outliers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0; font-size: 12px; }
+.node-outliers-label { color: var(--ink-soft); font-weight: 700; }
+.node-outliers-more { color: var(--ink-faint); }
+.merged-pointer { text-decoration: underline; cursor: pointer; }
 .review-shown { font-size: 12px; color: var(--ink-faint); white-space: nowrap; }
 .chorale-group-header-content .tree-node { display: flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; }
 .chorale-group-header-content .tree-node .tree-counts { margin-left: auto; }

@@ -560,6 +560,8 @@ fn merge_keeps_the_row() {
     merged.merged_into = Some(MergedIntoView {
         key: target.site_key.clone(),
         label: format!("{}:{}", target.path, target.line),
+        rule_id: target.rule_id.clone(),
+        group_id: target.group_path[2].clone(),
     });
     let line = decision_line(&merged, &ctx);
     assert_eq!(
@@ -567,6 +569,21 @@ fn merge_keeps_the_row() {
         format!("Merged into {}:{}", target.path, target.line)
     );
     assert_eq!(line.tone, LineTone::Decided);
+    // #1137: the target is a jump, named by key, rule and sub-group.
+    assert_eq!(
+        merged_into_jump(&merged),
+        Some((
+            target.site_key.clone(),
+            target.rule_id.clone(),
+            target.group_path[2].clone()
+        ))
+    );
+    // Fail closed: a merge whose target the server could not resolve to a rule is plain text,
+    // never a link that finds nothing. A row that is not merged has no jump either.
+    let mut unresolved = merged.clone();
+    unresolved.merged_into.as_mut().unwrap().rule_id.clear();
+    assert_eq!(merged_into_jump(&unresolved), None);
+    assert_eq!(merged_into_jump(&row), None);
 }
 
 #[test]

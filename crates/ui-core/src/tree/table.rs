@@ -91,6 +91,39 @@ pub fn first_pages_to_read(index: &TreeIndex, state: &mut TreeState) -> Vec<Site
     requests
 }
 
+/// One outlier of a group, as a jump to its row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlierLink {
+    pub key: String,
+    pub rule_id: String,
+    /// The sub-group the row was read under.
+    pub node_id: String,
+    /// `path:line`.
+    pub label: String,
+}
+
+/// The outliers of `node` (a sub-group, or a rule or category above sub-groups) that are loaded
+/// and that the view shows, in tree order: each a jump to its row (#1137).
+pub fn group_outliers(index: &TreeIndex, state: &TreeState, node: &str) -> Vec<OutlierLink> {
+    let mut out = Vec::new();
+    for sub in index.subgroups_under(node) {
+        let Some(loaded) = state.loaded.get(&sub) else {
+            continue;
+        };
+        for row in &loaded.rows {
+            if super::is_outlier(row) && super::views::visible_in(&state.view, row) {
+                out.push(OutlierLink {
+                    key: row.site_key.clone(),
+                    rule_id: row.rule_id.clone(),
+                    node_id: sub.clone(),
+                    label: super::file_line(row),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// What to do to bring the tree's open set and the table's together.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct OpenSync {
@@ -213,6 +246,41 @@ mod tests {
             ..ViewState::default()
         });
         assert!(ordered_sites(&index, &state).is_empty());
+    }
+
+    #[test]
+    fn a_group_lists_its_outliers_as_jumps_and_a_rule_lists_those_of_its_sub_groups() {
+        let ds = dataset_base();
+        let index = TreeIndex::new(&ds.tree);
+        let state = loaded_state(&index);
+        let (sub, outlier) = state
+            .loaded
+            .iter()
+            .find_map(|(n, l)| {
+                l.rows
+                    .iter()
+                    .find(|r| super::super::is_outlier(r))
+                    .map(|r| (n.clone(), r.clone()))
+            })
+            .expect("a fixture outlier");
+        let links = group_outliers(&index, &state, &sub);
+        let link = links
+            .iter()
+            .find(|l| l.key == outlier.site_key)
+            .expect("listed");
+        assert_eq!(link.rule_id, outlier.rule_id);
+        assert_eq!(link.node_id, sub);
+        assert_eq!(link.label, format!("{}:{}", outlier.path, outlier.line));
+        // Every link names an outlier, and the rule above lists the same one.
+        assert!(links.iter().all(|l| state
+            .site(&sub, &l.key)
+            .is_some_and(super::super::is_outlier)));
+        let rule = index.parent_of(&sub).unwrap().to_string();
+        assert!(group_outliers(&index, &state, &rule)
+            .iter()
+            .any(|l| l.key == outlier.site_key));
+        // A row the view hides is not listed: it is not in the table to jump to.
+        assert!(group_outliers(&index, &TreeState::default(), &sub).is_empty());
     }
 
     #[test]

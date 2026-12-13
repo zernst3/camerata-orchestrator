@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::queue_headers::{open_saved_queue, reach_saved_queue};
 use super::support::{self, Seed, SeededProject, Stack};
-use super::{node_path_of, open_subgroup, Model};
+use super::{node_path_of, open_subgroup, token, Model};
 
 /// The words of every table cell and header that a line wrap cut inside a word (a word whose
 /// text sits on more than one line), as a JSON list. Empty is the passing answer.
@@ -245,6 +245,99 @@ fn a_jump_to_a_finding_the_search_hides_clears_the_search() {
         &format!(
             "document.querySelector('.review-search').value === '' && T.has('.site-row.focused .col-loc', {})",
             support::js_str(&to_place)
+        ),
+    );
+    stack.assert_no_model_calls();
+}
+
+/// A merged row names the row it was merged into, and the name is a jump (the pane's "Go to it"
+/// and the table's own Decision cell). "Back to" returns to the merged row.
+#[test]
+fn a_merged_row_jumps_to_its_target_and_back_to_returns() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Base);
+    // sql-09 is merged into sql-08 in the seed.
+    let (_, from_place) = open_row(&stack, &model, "sql-09");
+    let target = model.site("sql-08");
+    let to_place = format!(
+        "{}:{}",
+        target["path"].as_str().unwrap(),
+        target["line"].as_u64().unwrap()
+    );
+    stack.wait_for(
+        "the Go to it link",
+        "T.count('.site-detail .site-detail-merged-link') === 1",
+    );
+    // The table's Decision cell of the merged row is a link as well.
+    assert_eq!(
+        stack
+            .js("T.count('.site-row.focused .merged-pointer')")
+            .as_u64(),
+        Some(1)
+    );
+    stack.click(".site-detail .site-detail-merged-link", "Go to it");
+    stack.wait_for(
+        "the target selected",
+        &format!(
+            "T.has('.site-row.focused .col-loc', {})",
+            support::js_str(&to_place)
+        ),
+    );
+    stack.wait_for(
+        "its pane open",
+        &format!(
+            "T.has('.site-detail .site-detail-where', {})",
+            support::js_str(&to_place)
+        ),
+    );
+    stack.click("#tree-jump-back", "Back to");
+    stack.wait_for(
+        "the merged row selected again",
+        &format!(
+            "T.has('.site-row.focused .col-loc', {})",
+            support::js_str(&from_place)
+        ),
+    );
+    stack.assert_no_model_calls();
+}
+
+/// A group's detail lists its outliers as links; one opens the outlier.
+#[test]
+fn a_groups_outliers_are_links_that_open_the_outlier() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Base);
+    // sql-05 is the outlier of the first SQL sub-group.
+    let site = model.site("sql-05");
+    let (path, line) = (
+        site["path"].as_str().unwrap().to_string(),
+        site["line"].as_u64().unwrap(),
+    );
+    let (cat, rule_node, sub, rows) =
+        node_path_of(&stack, site["rule_id"].as_str().unwrap(), &path, line);
+    open_subgroup(&stack, &cat, &rule_node, &sub, rows);
+    let place = format!("{path}:{line}");
+    // The group's own header puts the cursor on the group; its detail lists the outliers.
+    stack.click(
+        &format!(".tree-node[data-node=\"{}\"] .tree-label", token(&sub)),
+        "",
+    );
+    stack.wait_for(
+        "the outlier link",
+        &format!("T.has('.node-outlier-link', {})", support::js_str(&place)),
+    );
+    stack.click(".node-outlier-link", &place);
+    stack.wait_for(
+        "the outlier selected",
+        &format!(
+            "T.has('.site-row.focused .col-loc', {})",
+            support::js_str(&place)
+        ),
+    );
+    stack.wait_for(
+        "its pane open",
+        &format!(
+            "T.has('.site-detail .site-detail-where', {})",
+            support::js_str(&place)
         ),
     );
     stack.assert_no_model_calls();

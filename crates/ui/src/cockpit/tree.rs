@@ -160,6 +160,9 @@ pub(crate) struct KeptOffer {
 /// The two reasons the screen is not just the tree.
 const SKELETON_ROWS: usize = 5;
 
+/// How many outliers a group's detail lists as links before it says how many more there are.
+const OUTLIERS_LISTED: usize = 12;
+
 // ── The screen ────────────────────────────────────────────────────────────────────────────
 
 /// The whole tree lane: the tree on the left, the focused node or site on the right.
@@ -227,6 +230,10 @@ pub(crate) fn TreeScreen(
     let focused_node = match &state.cursor {
         Some(TreeRef::Node(id)) => index.node(id).cloned(),
         _ => None,
+    };
+    let outliers = match &focused_node {
+        Some(n) => camerata_ui_core::tree::table::group_outliers(&index, &state, &n.id),
+        None => Vec::new(),
     };
     let focused_site = match &state.cursor {
         Some(TreeRef::Site { node, key }) => {
@@ -348,6 +355,8 @@ pub(crate) fn TreeScreen(
                         on_prompt_commit,
                         on_prompt_cancel,
                         on_apply_kept,
+                        outliers,
+                        on_goto,
                     }
                 } else if let Some((node, row)) = focused_site {
                     {
@@ -422,7 +431,13 @@ fn NodeSide(
     on_prompt_commit: Callback<()>,
     on_prompt_cancel: Callback<()>,
     on_apply_kept: Callback<String>,
+    /// The outliers of this group that the table shows, each a jump to its row (#1137).
+    #[props(default)]
+    outliers: Vec<camerata_ui_core::tree::table::OutlierLink>,
+    #[props(default)] on_goto: Callback<(String, String, String)>,
 ) -> Element {
+    let shown_outliers = outliers.len().min(OUTLIERS_LISTED);
+    let more_outliers = outliers.len() - shown_outliers;
     let allowed = batch_allowed(&node);
     let blocked = batch_blocked_reason(&node).unwrap_or_default();
     let c = node.counts;
@@ -504,6 +519,23 @@ fn NodeSide(
                         p { class: "node-summary-none", "None written for this node." }
                     } else {
                         p { class: "node-summary", "{why_text(&node, field)}" }
+                    }
+                }
+            }
+            if !outliers.is_empty() {
+                div { class: "node-outliers",
+                    span { class: "node-outliers-label", "Outliers" }
+                    for link in outliers.iter().take(shown_outliers).cloned() {
+                        button {
+                            key: "{link.key}",
+                            class: "btn-edit-sm node-outlier-link",
+                            title: "Open this outlier: {link.rule_id} at {link.label}",
+                            onclick: move |_| on_goto.call((link.key.clone(), link.rule_id.clone(), link.node_id.clone())),
+                            "{link.label}"
+                        }
+                    }
+                    if more_outliers > 0 {
+                        span { class: "node-outliers-more", "and {more_outliers} more" }
                     }
                 }
             }

@@ -1503,6 +1503,17 @@ pub struct DuplicateEntry {
     pub goto: Option<(String, String, String)>,
 }
 
+/// Where a merged row's "Merged into" line jumps to: the target's key, rule id and sub-group
+/// (#1137). `None` for a row that is not merged and for a merge whose target the server could not
+/// resolve to a rule (plain text, never a link that finds nothing).
+pub fn merged_into_jump(row: &SiteRow) -> Option<(String, String, String)> {
+    let m = row.merged_into.as_ref()?;
+    if m.key.is_empty() || m.rule_id.is_empty() {
+        return None;
+    }
+    Some((m.key.clone(), m.rule_id.clone(), m.group_id.clone()))
+}
+
 /// The entries of the "Possible duplicate of" line: the engine's link first, then each other
 /// cause with a row at the same place, nearest first, each row once. Empty for a row with none.
 pub fn duplicate_entries(row: &SiteRow) -> Vec<DuplicateEntry> {

@@ -254,8 +254,10 @@
             }
           ],
           "merged_into": {
+            "group_id": "string",
             "key": "string",
-            "label": "string"
+            "label": "string",
+            "rule_id": "string"
           },
           "moved_from": {
             "key": "string",
@@ -885,8 +887,10 @@
           }
         ],
         "merged_into": {
+          "group_id": "string",
           "key": "string",
-          "label": "string"
+          "label": "string",
+          "rule_id": "string"
         },
         "moved_from": {
           "key": "string",

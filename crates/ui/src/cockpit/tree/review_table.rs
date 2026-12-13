@@ -292,13 +292,29 @@ fn headline_cell(r: &ReviewRow) -> Element {
 
 fn decision_cell_view(r: &ReviewRow) -> Element {
     let decision = decision_cell(&r.row);
+    let merged = camerata_ui_core::edits::merged_into_jump(&r.row);
     rsx! {
-        span {
-            class: match decision.tone {
-                DecisionTone::Decided => "dec-decided",
-                DecisionTone::Unresolved => "dec-unresolved",
-            },
-            "{decision.label}"
+        // A merged row's "Merged into path:line" is a jump to the row it was merged into.
+        if let Some((key, rule, node)) = merged {
+            a {
+                class: "dec-decided merged-pointer",
+                href: "#",
+                title: "Open the row this one was merged into",
+                onclick: move |e| {
+                    e.prevent_default();
+                    e.stop_propagation();
+                    *CELL_ACTION.write() = Some(CellAction::GoTo(key.clone(), rule.clone(), node.clone()));
+                },
+                "{decision.label}"
+            }
+        } else {
+            span {
+                class: match decision.tone {
+                    DecisionTone::Decided => "dec-decided",
+                    DecisionTone::Unresolved => "dec-unresolved",
+                },
+                "{decision.label}"
+            }
         }
         if decision.inherited {
             span { class: "dec-inherited", "inherited" }
