@@ -432,10 +432,10 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
             majors_covered,
             covered.len()
         ),
-        (13, 5, 1, 4, 2, 5),
+        (13, 5, 1, 4, 2, 3),
         "the fixture's arithmetic: two confirmed, one false positive and one tech debt row were \
-         decided on the row itself and keep their own decision; the two highs nobody decided are \
-         covered by the group decision"
+         decided on the row itself and keep their own decision; of the three rows the group \
+         decision writes, two are highs nobody decided, held until a decision covers them"
     );
 
     open_subgroup(
@@ -1168,9 +1168,11 @@ fn merge_into_a_target_and_the_row_remains() {
     assert_eq!(rec["state"]["merged_into"], into["site_key"], "{rec}");
     assert_eq!(rec["reason"], reason, "{rec}");
 
-    // sql-04 was undecided and is now merged.
+    // sql-04 was undecided and is now merged. It is high, so it was held for a decision of its
+    // own (#1133); the merge is that decision, so it is held no more.
     let mut expected = BASE;
     expected.shift(None, "merged");
+    expected.held -= 1;
     stack.assert_shell_counts(&expected);
     stack.assert_no_model_calls();
 }
@@ -1203,12 +1205,20 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
         &format!("sub:{rule}/0"),
         1,
     );
+    // The cell shows at most two chips and folds the rest into `+N`, whose tooltip lists them
+    // (the noise rule), so read both. The decided row is high and its decision stayed on the old
+    // key, so it is held for a decision of its own (#1133) and the held chip comes first.
     let row_chips = |place: &str| {
         stack.js_string(&format!(
-            "(() => {{ const r = T.find('.site-row', {}); return r ? r.querySelector('.col-markers').textContent : ''; }})()",
+            "(() => {{ const r = T.find('.site-row', {}); if (!r) return ''; const f = r.querySelector('.mark-fold'); return r.querySelector('.col-markers').textContent + ' ' + (f ? f.title : ''); }})()",
             support::js_str(place)
         ))
     };
+    assert!(
+        row_chips(&decided).contains("held"),
+        "{}",
+        row_chips(&decided)
+    );
     assert!(
         row_chips(&decided).contains("stale: was Confirmed"),
         "{}",
