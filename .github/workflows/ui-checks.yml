@@ -93,12 +93,13 @@ jobs:
           key: chrome-${{ hashFiles('scripts/ci-install-chrome.sh') }}
           cache-directories: ~/chrome-for-testing
       - name: Install the pinned Chrome for Testing
-        run: ./scripts/ci-install-chrome.sh
+        run: ./scripts/ci-gate.sh "Pinned Chrome for Testing" ./scripts/ci-install-chrome.sh
       # The server, the app and both test families are built here, once, so the two checks below
       # start straight away. The click-through harness builds `camerata` and `camerata-server`
       # itself on first use (same command, so up to date by then) and starts the liveview build
       # of the app (`camerata-ui liveview`) from the test binaries' own build.
       - name: Build the server, the liveview binary and the test binaries
+        id: build
         run: |
           cargo build --locked -p camerata -p camerata-server
           cargo test --locked -p camerata-ui --features liveview-review --test 'clickthrough*' --no-run
@@ -107,9 +108,10 @@ jobs:
         run: ./scripts/ci-gate.sh "Click-throughs" ./scripts/clickthrough.sh
       # Report only: continue-on-error keeps the job green when this step is red, and the step
       # still shows its own result. It runs even when a click-through failed, so one run reports
-      # both.
+      # both, but only once the build and the pinned Chrome are there: without them it would only
+      # rebuild and fail.
       - name: Visual check (report only)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         continue-on-error: true
         run: ./scripts/ci-visual-linux.sh
       - name: Upload the Linux visual baselines

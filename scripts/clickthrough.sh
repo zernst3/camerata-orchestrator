@@ -29,9 +29,14 @@ if [ -z "${CAMERATA_CHROME:-}" ] && [ "${CI_UNAME:-$(uname -s)}" != "Darwin" ]; 
         fi
     done
 fi
-CHROME="${CAMERATA_CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
-if [ ! -x "$CHROME" ]; then
-    echo "clickthrough: Google Chrome is not at: $CHROME" >&2
+# The Mac default is only for a Mac: elsewhere an unset CAMERATA_CHROME with no Chrome on PATH
+# fails, whatever else the machine has.
+CHROME="${CAMERATA_CHROME:-}"
+if [ -z "$CHROME" ] && [ "${CI_UNAME:-$(uname -s)}" = "Darwin" ]; then
+    CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+fi
+if [ -z "$CHROME" ] || [ ! -x "$CHROME" ]; then
+    echo "clickthrough: Google Chrome is not at: ${CHROME:-(not found on PATH)}" >&2
     echo "clickthrough: the click-through tests need it and never skip. Install Chrome or set CAMERATA_CHROME." >&2
     exit 1
 fi
