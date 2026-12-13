@@ -6409,15 +6409,22 @@ partial nor checked against files it was never given. The run records a note nam
 logs it when the run has no meter).
 
 **What is measured.** `CheckOutcome::not_applicable_from_index` lists the rules whose answer stood
-as `not_applicable` while their file was not read whole: answered from the index line alone. The
-piece report carries the same list, `FinderExtras::rule_index_answers` adds them up for the
-repository (rules asked, `not_applicable` answers and those from the index alone) and
-`FinderExtras::note_after_rules` records them in the scan ledger's own field for it,
+as `not_applicable` while their file was not read whole: answered from the index line alone.
+`CheckOutcome::rules_text_not_given` lists the rules whose text was not given: each rule whose file
+the trace shows no whole read of, whatever its answer or whether it has one (#1126). The piece
+report carries both lists, `FinderExtras::rule_index_answers` adds them up for the repository
+(rules asked, `not_applicable` answers, those from the index alone and the rules whose text was not
+given) and `FinderExtras::note_after_rules` records them in the scan ledger's own field for it,
 `finder_rule_index` (`ScanLedger::record_finder_rule_index`, one `FinderRuleIndexRecord` for each
-repository with `repo`, `rules_asked`, `not_applicable` and `not_applicable_from_index`), beside the
-finder's coverage block. It is operator only, like the coverage block: the diagnostic bundle
-carries it with the repository as a label and the counts as numbers, and no client package reads
-it. It no longer rides in the runner notes, a section for spend the ledger cannot count (#885).
+repository with `repo`, `rules_asked`, `not_applicable`, `not_applicable_from_index` and
+`rules_text_not_given`), beside the finder's coverage block. `rules_text_not_given` is read as zero
+from a record saved before it existed, but every record saved now writes the key. That changes the
+saved ledger and the diagnostic bundle's table (a new number under `ledger.finder_rule_index[]`), so
+the owner has to rule on it before merge; the format version is not bumped here.
+
+It is operator only, like the coverage block: the diagnostic bundle carries it with the repository
+as a label and the counts as numbers, and no client package reads it. It no longer rides in the
+runner notes, a section for spend the ledger cannot count (#885).
 Nothing is recorded with the index off, and a ledger saved before the field existed reads as
 having none.
 
