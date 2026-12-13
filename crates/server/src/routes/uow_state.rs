@@ -372,7 +372,11 @@ pub(crate) async fn uow_intake_ship(
                     ok: false,
                     pr_url: None,
                     pr_number: None,
-                    error: Some(format!("could not push `{scope_branch}`: {e}")),
+                    // A key-value refusal (#1127) is its own sentence: it never names the branch.
+                    error: Some(match crate::key_values::send_refusal_in(&e) {
+                        Some(refusal) => refusal.to_string(),
+                        None => format!("could not push `{scope_branch}`: {e}"),
+                    }),
                 });
                 continue;
             }
@@ -494,8 +498,10 @@ pub(crate) async fn uow_intake_ship(
     )
     .await
     {
-        if let Some(refusal) = crate::client_delivery::refusal_in(&e) {
-            return refusal.into_response();
+        // Either refusal (the client guard's or the key check's, #1127) answers as such; the key
+        // check's sentence never names the branch.
+        if let Some(refused) = crate::client_delivery::refused_response(&e) {
+            return refused;
         }
         return bad(format!("could not push `{branch}`: {e}"));
     }

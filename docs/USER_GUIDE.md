@@ -3429,7 +3429,12 @@ app sends to GitHub or a work tracker (#1006):
   Camerata, and the unit's history says why it was not posted);
 - a reason and ticket you type when you ignore a finding in Inspection triage, and the governance
   files Camerata writes or pushes to a repository (custom rule text included);
-- the name and description of a new app's repository (Create App).
+- the name and description of a new app's repository (Create App);
+- what a push sends (#1127): the code and the commit messages of the commits that are not on the
+  remote yet (a unit's branch, Push & open PR, Ship, the Git settings push, the governed runs' own
+  push, and the governance branch Apply pushes), including governance files you emitted locally
+  earlier and push now; and the branch name itself, which goes to GitHub as the name of the pushed
+  branch and of the pull request's head and base.
 
 The text is checked against the key values found by every saved inspection on this machine, not
 only the open project's, because a client's text can be pasted into a note on one of your own
@@ -3456,7 +3461,25 @@ you repair and put back under its `.json` name, or copy into the inspections fol
 is not read yet: sends stay refused with that file named and the words "restart Camerata", and
 Camerata does not write over the file. Restart Camerata and send again.
 
-Code and commit messages a unit pushes to its branch are not part of this check.
+**What a push refuses.** A push reads only the commits it would send (the ones no remote branch
+has yet), their messages and the lines they add or remove. When one holds a found key value,
+nothing is pushed and the sentence names the commit and the file, for example "The change to
+app/config/wallet.ts in commit 3c7a0f67ab was not written: (line 5) holds the wallet private key
+the secret search found at <repo>: <path>, line N ... (value-aware seal sweep)". A file whose name
+holds a value is not named. A branch name that holds a value, a branch name that is not a plain
+branch name (for example `HEAD:other`), and a history git cannot show are refused too, with a
+sentence that does not name the branch. Remove the value from the commit (a new commit that
+removes it is not enough, because the push still sends the earlier one: rewrite the branch before
+it is pushed) and push again. Binary files are not read: git does not show them in a change, and
+the secret search records values from text.
+
+**While an inspection is running.** The key values an inspection finds are recorded inside the run
+and join the saved list only when it finishes, so while any inspection is running every send above
+is refused with "(an inspection that is still running) is still running, so the key values its
+secret search has found so far are not known to the check yet ... Wait for the inspection to
+finish, or stop it, and send again". Nothing is sent until the run ends or you stop it. An
+inspection run by the command line in another process cannot be seen by the app, and is not
+covered.
 
 ## 6a. L3 AI code review (opt-in per project)
 
@@ -5755,6 +5778,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "<file> ... holds the wallet private key (or recovery phrase, Solana keypair or keystore ciphertext) the secret search found at <repo>: <path>, line N; no file may ship a key value the search found" (on an export, the PDF, the triage log, the deep report (as an error toast; no report opens) or `camerata inspect --export`) | Text in the export still carries a key value the inspection found in the code, written in a form the redaction did not mask (a model quoted it split over lines, with commas between the words or cut short). Nothing was written. The message names the file and the row, cell or line, never the value. | Open the named row and edit the text that quotes the key (or rule the row out), then export again. |
 | "This inspection was saved by a build that did not record the key values its secret search found, so no export of it can be checked for them yet. It needs the key-value check first..." / "The key values recorded with this inspection cannot be read (...), so no export of it can be checked for them yet. It needs the key-value check first..." | The inspection has no readable record of the key values it found, so the check above cannot run, and the export is refused rather than shipped unchecked. | The key-value check reads the saved inspection again with no model call and costs nothing; it is coming in an update of Camerata. Running the inspection again is not needed. |
 | "The comment was not written: ..." / "The issue was not written: ..." / "The pull request was not written: ..." (on a comment, an issue, a ticket, a pull request, a tracker write or Create App) ending "(value-aware seal sweep)" | The text holds a key value the secret search of a saved inspection found, so nothing was sent (#1006). When the sentence instead names an inspection and says it needs the key-value check first, that inspection has no readable record and every send is refused. | Remove the value from the text and send again. See [Key values in what the app sends](#key-values-in-what-the-app-sends). |
+| "... was not written: (an inspection that is still running) is still running, so the key values its secret search has found so far are not known to the check yet ..." (on any send of the list above, a push included) | An inspection is still running, and the key values it has found are not in any saved list yet, so the text cannot be checked against them (#1127). | Wait for the inspection to finish, or stop it, and send again. |
+| "The change to <file> in commit <sha> was not written: ..." / "The message of commit <sha> was not written: ..." / "The branch push was not written: (the commits to push) cannot be read ..." / "The branch name was not written: ..." (on a push, Push & open PR, Ship or Apply) ending "(value-aware seal sweep)" | The commits that push would send, or the branch name, hold a key value the secret search found, or git could not show them, so nothing was pushed (#1127). | Rewrite the commit so it no longer holds the value, rename the branch, or fix the repository, and push again. See [Key values in what the app sends](#key-values-in-what-the-app-sends). |
 | "... was not written: (the inspection file <name>.json.corrupt) could not be read, so the text cannot be checked against the key values its inspections found..." (on any send of the list above) | An inspection file did not read when Camerata opened and was set aside, so the key values its inspections found are unknown and every send is refused (#1006). | Remove the file if those inspections are not needed, and send again. Or repair it, put it back under its `.json` name and restart Camerata, then send again. |
 | "... was not written: (the inspection file <name>.json) has not been read since Camerata started..." (on any send of the list above) | An inspection file was put back, repaired or copied into the inspections folder while Camerata runs. Its inspections are read only when Camerata starts, so every send is refused, and Camerata does not write over the file (#1006). | Restart Camerata, then send again. Or remove the file if those inspections are not needed. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |

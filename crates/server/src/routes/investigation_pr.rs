@@ -874,8 +874,9 @@ pub(crate) async fn uow_pr_open(
     if let Err(e) =
         crate::workspace::push_branch(&state.projects, &keys, &dir, &repo, &branch, &token).await
     {
-        if let Some(refusal) = crate::client_delivery::refusal_in(&e) {
-            return refusal.into_response();
+        // Either refusal (the client guard's or the key check's, #1127) answers as such.
+        if let Some(refused) = crate::client_delivery::refused_response(&e) {
+            return refused;
         }
         return bad(format!("could not push `{branch}`: {e}"));
     }

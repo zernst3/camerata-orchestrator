@@ -12013,7 +12013,10 @@ primitive calls it right after `refuse_client_repo` and before the recording hos
 | `ProviderHandle::push_status` | every string of the status report, when the handle is live |
 | `create_app::scaffold_and_register` | the new repository's name and description, before the scaffold |
 | `arm::arm_repo` | every governance file's path and content (custom rule text, an ignore's reason and ticket in the baseline file) |
-| `workspace::apply_local` (and `apply_local_and_push`), only when it pushes | the commit message and every governance file, before any local work |
+| `workspace::apply_local` (and `apply_local_and_push`), only when it pushes | the commit message and every governance file, before any local work; the branch name; and, before the force push, every commit of the branch the remote lacks (#1127) |
+| `workspace::push_branch` (#1127) | the branch name, then the commit messages and the code of every commit the push would send, through `workspace::refuse_unchecked_push` |
+| `workspace::ship` (#1127, the push) | the same, for the branch, before the push and before the pull request text goes |
+| `workspace::open_pr_with_base` (#1127) | the head and the base branch names, beside the title and body |
 
 The routes that open a pull request after a push (`uow_pr_open`, `uow_intake_ship` per repository,
 `ship_repo` through `ship`) check the title and body before the worktree push, so a refusal sends
@@ -12022,8 +12025,37 @@ before it reads the repository's baseline file, so a refusal asks the code host 
 routes (`emit_project` through `emit_to_repos`, `onboard_apply` and `emit_project_local` through
 `apply_local`) reach the check in the primitive. Writes that carry no text the app wrote are not
 checked: `add_assignee_to_issue` (a login), `link_sub_issue` (ids), the issue reads and
-`create_and_push_repo`. A unit's branch push (`push_branch`) carries code and commit messages and is
-not part of this check. The `camerata worktracker-live` command posts a fixed question.
+`create_and_push_repo`. The `camerata worktracker-live` command posts a fixed question.
+
+What a push sends (#1127). `refuse_unchecked_push(keys, dir, branch)` in `workspace.rs` is the
+check of every `git push`: `push_branch` (a unit's branch, the Git settings push, the governed
+runs, Create App's first push), `ship` and `apply_local` with a push. It runs the same
+`FoundKeyValues::refuse_send` on (1) the branch name and (2) the text of `git log -m -p <branch>
+--not --remotes`: the commit messages and the added and removed lines of every commit no
+remote-tracking branch has, so a commit already on the remote is not read again. It is read once
+as one text; on a refusal only, the text is split by commit and file (`push_pieces`) to name the
+piece that holds the value (a file name that holds one is not printed). It fails closed: a name
+`validate_branch_name` rejects (a refspec such as `HEAD:x`), a `git log` that fails and a text
+over `MAX_PUSH_CHECK_BYTES` (256 MiB) refuse with `NOT_PLAIN_BRANCH_WHY` or `PUSH_UNREADABLE_WHY`,
+which never carry git's stderr or the branch name. The one case that passes unread is the one
+where nothing can leave: `git rev-parse` finds no repository or no commit for the branch in that
+folder, and `git push` run in the same folder fails the same way. Governance files emitted locally
+(`apply_local` without a push, which only writes and commits) are read when the branch is pushed
+later, by any of the three pushes above, because they are commits of that branch; the force push
+of `apply_local` reads the whole unpushed branch, earlier local emits included, not only the files
+of its own call. Stated limits: binary files are not shown by git's diff and are not read (the
+secret search records values from text); a remote-tracking branch that claims a commit the
+remote no longer has makes that commit read as already sent; `camerata` runs of the command line
+in another process are not seen.
+
+Sends while an inspection runs (#1127). The values a run's secret search finds live in the run's
+`RunKeyValues` and reach a saved list only when the run is saved, so no send can be checked against
+them while it works. `FoundKeyValues::refuse_send` therefore refuses every send while
+`JobStore::has_running()` (any job with status `running`, a poisoned lock counted as running) with
+the location `(an inspection that is still running)` and `RUNNING_WHY`. This is the fail-closed
+answer: the run's partial set is not read. Reading it would need the pipeline to share the set
+while it records, which is a follow-up. A job that finished, failed or was cancelled no longer
+refuses.
 
 Which values: the found key values of every inspection on this machine, not only the receiving
 project's. A client repository is refused whole by the delivery guard above, so client text
@@ -12047,7 +12079,8 @@ project files it read at open or wrote itself since, and `InspectionStore::files
 every other `*.json` in the folder (every file, when the folder could not be listed at open). Each
 refuses with `NOT_READ_FILE_WHY` (restart Camerata to read it, or remove it), and `persist_locked`
 never writes over such a file: a save for that project fails and leaves the file as it is until a
-restart reads it. A run still in progress has no record yet and is not read.
+restart reads it. A run still in progress has no record yet: every send is refused while one runs
+(#1127, below).
 
 A refusal is the typed `KeyValueRefusal` (`"<what> was not written: <line> <why>"`, naming the
 line and the place the value was found, never the value). `AppError` answers it through
@@ -12070,7 +12103,14 @@ recorded as `fetch_baseline`, so its test shows nothing was asked). A saved insp
 record or an unreadable one refuses every send, and so does an inspection file that did not read
 (moved aside at open, or already set aside); a machine with only clean or unsearched inspections
 sends. Every
-primitive is called directly twice (planted, then clean). Source scans keep the list of text sends
+primitive is called directly twice (planted, then clean). The push tests (`crates/server/src/key_values_push_tests.rs`, #1127) commit a fixture key into a real
+temporary git repository (its code, then its commit message only), push it through `push_branch`,
+Ship (the route) and `apply_local`, and plant it in a branch name for every send that carries one;
+each has a clean twin that reaches the recording host, a case where the key's commit is already
+on a remote-tracking branch (read as sent, so the push passes), an unreadable history (a loose
+blob removed) and a refspec name that refuse with a plain sentence, governance files emitted
+locally then pushed later, and the running-inspection case (a `running` job refuses a comment and
+a push, a cancelled or failed one does not). Source scans keep the list of text sends
 (`TEXT_SENDS`: the check comes before `intercept(`, the transport and any push) and the list of
 writes that send no text (`NO_TEXT_SENDS`) in step with the files that call the code host. The UI
 reads `refused: "key_values"` as a refusal (`delivery_notice::refusal_notice`), so every delivery

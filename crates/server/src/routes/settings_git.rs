@@ -697,8 +697,9 @@ pub(crate) async fn git_push(
     {
         Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
         // A repository a client engagement lists is refused whichever project the URL names.
-        Err(e) => match crate::client_delivery::refusal_in(&e) {
-            Some(refusal) => refusal.into_response(),
+        // A key-value refusal (#1127) answers as such too.
+        Err(e) => match crate::client_delivery::refused_response(&e) {
+            Some(refused) => refused,
             None => {
                 Json(serde_json::json!({ "ok": false, "message": format!("{e}") })).into_response()
             }

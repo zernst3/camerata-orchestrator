@@ -1078,6 +1078,8 @@ pub async fn apply_local(
             "The governance update",
             &format!("{commit_msg}\n{}", crate::key_values::files_text(files)),
         )?;
+        // #1127: the branch name is sent as the name of the pushed ref.
+        keys.refuse_send("The branch name", branch)?;
     }
     // The repo must be local. With a workspace root (`clone_root`), clone it into that root if
     // it isn't on disk yet. With a per-repo path override (`clone_root = None`), the folder must
@@ -1142,6 +1144,9 @@ pub async fn apply_local(
         }
     }
     if do_push {
+        // #1127: the push sends every commit of the branch the remote lacks, the governance
+        // files emitted locally earlier included, not only the files of this call.
+        refuse_unchecked_push(keys, dir, branch).await?;
         #[cfg(test)]
         if let Some(e) = outbound::intercept("apply_local push", repo) {
             return Err(e);
@@ -2271,13 +2276,15 @@ pub async fn snapshot_worktree(dir: &Path, task: &str) -> anyhow::Result<Option<
 /// is #408, not built yet.
 pub async fn push_branch(
     projects: &crate::project::ProjectStore,
-    _keys: &crate::key_values::FoundKeyValues,
+    keys: &crate::key_values::FoundKeyValues,
     dir: &Path,
     repo: &str,
     branch: &str,
     token: &str,
 ) -> anyhow::Result<()> {
     crate::client_delivery::refuse_client_repo(projects, repo)?;
+    // #1127: the branch name, the commit messages and the code this push would send.
+    refuse_unchecked_push(keys, dir, branch).await?;
     #[cfg(test)]
     if let Some(e) = outbound::intercept("push_branch", repo) {
         return Err(e);
@@ -2289,6 +2296,142 @@ pub async fn push_branch(
         return Ok(());
     }
     anyhow::bail!("git push {branch}: {}", stderr_of(&out));
+}
+
+/// The most text of a push the key check reads (#1127). A push of more than this cannot be
+/// checked in full, so it is refused (fail closed) rather than passed unread.
+const MAX_PUSH_CHECK_BYTES: usize = 256 * 1024 * 1024;
+
+/// One piece of what a push would send: the message of a commit (`path` is `None`) or one file's
+/// change in it.
+struct PushPiece {
+    sha: String,
+    path: Option<String>,
+    text: String,
+}
+
+/// Split the `git log -p` text of [`refuse_unchecked_push`] into its pieces. The split only
+/// decides what a refusal names: the whole text is checked first, so a wrong split can never let
+/// a value through.
+fn push_pieces(log: &str) -> Vec<PushPiece> {
+    let mut pieces: Vec<PushPiece> = Vec::new();
+    let mut sha = String::new();
+    for line in log.split_inclusive('\n') {
+        if let Some(rest) = line.strip_prefix('\u{1e}') {
+            sha = rest.trim().chars().take(10).collect();
+            pieces.push(PushPiece {
+                sha: sha.clone(),
+                path: None,
+                text: String::new(),
+            });
+        } else if let Some(rest) = line.strip_prefix("diff --git a/") {
+            let path = rest.split(" b/").next().unwrap_or(rest).trim().to_string();
+            pieces.push(PushPiece {
+                sha: sha.clone(),
+                path: Some(path),
+                text: String::new(),
+            });
+        }
+        if let Some(piece) = pieces.last_mut() {
+            piece.text.push_str(line);
+        }
+    }
+    pieces
+}
+
+/// THE check before a branch leaves for the code host (#1127), the same found-key check every
+/// other send passes ([`crate::key_values::FoundKeyValues::refuse_send`], no second matcher):
+///
+/// 1. the branch name, which is sent as the name of the pushed ref;
+/// 2. the commit messages and the code of every commit the push would send: the commits of
+///    `branch` that no remote-tracking branch has (`git log -m -p <branch> --not --remotes`), so
+///    a commit that is already on the remote is not read again.
+///
+/// It FAILS CLOSED: a name that is not a plain branch name (a refspec such as `HEAD:x`), history
+/// that git cannot show, or more text than [`MAX_PUSH_CHECK_BYTES`] refuses with a plain sentence
+/// that names neither the branch nor a file. The one case that passes unread is the case where
+/// nothing can be sent: `dir` holds no repository git can open, or `branch` names no commit
+/// there. `git push` run in the same folder fails the same way, so nothing leaves.
+///
+/// A refusal names the commit and the file when one piece holds the value, never the value
+/// (a file name that holds one is not printed either). Binary files are not shown by git's diff
+/// and are not read: the secret search read text only, so it recorded no value from them.
+pub(crate) async fn refuse_unchecked_push(
+    keys: &crate::key_values::FoundKeyValues,
+    dir: &Path,
+    branch: &str,
+) -> anyhow::Result<()> {
+    use crate::key_values::{KeyValueRefusal, NOT_PLAIN_BRANCH_WHY, PUSH_UNREADABLE_WHY};
+    const WHAT: &str = "The branch push";
+    keys.refuse_send("The branch name", branch)?;
+    if camerata_api_types::uow::validate_branch_name(branch).is_err() {
+        return Err(KeyValueRefusal::cannot_check(
+            "The branch name",
+            "(the branch name)",
+            NOT_PLAIN_BRANCH_WHY,
+        )
+        .into());
+    }
+    let tip = match git(
+        Some(dir),
+        &["rev-parse", "--verify", "--quiet", &format!("{branch}^{{commit}}")],
+    )
+    .await
+    {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        // No repository to open or no such commit: `git push` fails the same way, nothing is sent.
+        _ => return Ok(()),
+    };
+    let unreadable = || {
+        anyhow::Error::from(KeyValueRefusal::cannot_check(
+            WHAT,
+            "(the commits to push)",
+            PUSH_UNREADABLE_WHY,
+        ))
+    };
+    let out = git(
+        Some(dir),
+        &[
+            "log",
+            "-m",
+            "-p",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--format=%x1e%H%n%B",
+            &tip,
+            "--not",
+            "--remotes",
+        ],
+    )
+    .await
+    .map_err(|_| unreadable())?;
+    if !out.status.success() || out.stdout.len() > MAX_PUSH_CHECK_BYTES {
+        return Err(unreadable());
+    }
+    let log = String::from_utf8_lossy(&out.stdout);
+    let Err(whole) = keys.refuse_send(WHAT, &log) else {
+        return Ok(());
+    };
+    // Name the piece that holds it, unless the refusal is about a list that cannot be read (or a
+    // run in progress): that refuses every piece alike, so the whole refusal says it best.
+    if whole.problems.iter().any(|(at, _)| !at.starts_with("line ")) {
+        return Err(whole.into());
+    }
+    for piece in push_pieces(&log) {
+        let label = match &piece.path {
+            None => format!("The message of commit {}", piece.sha),
+            // A file name that holds a value is not printed.
+            Some(path) if keys.refuse_send("The file name", path).is_err() => {
+                format!("A file whose name holds a found key value, in commit {}", piece.sha)
+            }
+            Some(path) => format!("The change to {path} in commit {}", piece.sha),
+        };
+        if let Err(refusal) = keys.refuse_send(&label, &piece.text) {
+            return Err(refusal.into());
+        }
+    }
+    Err(whole.into())
 }
 
 /// Fast-forward `branch` from origin using an authenticated transient URL.
@@ -2378,6 +2521,8 @@ pub async fn ship(
     crate::client_delivery::refuse_client_repo(projects, repo)?;
     // #1006: the pull request's text is checked before the push, so a refusal sends nothing.
     keys.refuse_send("The pull request", &crate::key_values::titled(title, body))?;
+    // #1127: the push below sends the branch's code and commit messages, and its name.
+    refuse_unchecked_push(keys, &repo_dir(root, repo), branch).await?;
     #[cfg(test)]
     if let Some(e) = outbound::intercept("ship", repo) {
         return Err(e);
@@ -2443,6 +2588,11 @@ pub async fn open_pr_with_base(
     crate::client_delivery::refuse_client_repo(projects, repo)?;
     // #1006: no pull request leaves with a key value an inspection found in its text.
     keys.refuse_send("The pull request", &crate::key_values::titled(title, body))?;
+    // #1127: the head and base branch names go to the code host in the request.
+    keys.refuse_send("The branch name", head)?;
+    if let Some(base) = base {
+        keys.refuse_send("The branch name", base)?;
+    }
     #[cfg(test)]
     if let Some(e) = outbound::intercept("open_pr_with_base", repo) {
         return Err(e);

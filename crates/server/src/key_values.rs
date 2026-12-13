@@ -199,6 +199,36 @@ pub const NOT_READ_FILE_WHY: &str = "has not been read since Camerata started, s
      starts: restart Camerata, or remove the file if those inspections are not needed, then \
      send again";
 
+/// Why a send is refused while an inspection is still running (#1127). The key values the secret
+/// search finds are recorded inside the run and reach a saved inspection only when it finishes,
+/// so this send cannot be checked against them yet: it is refused, never passed.
+pub const RUNNING_WHY: &str = "is still running, so the key values its secret search has found \
+     so far are not known to the check yet and the text cannot be checked against them. Wait for \
+     the inspection to finish, or stop it, and send again (value-aware seal sweep)";
+
+/// Why a push whose commits cannot be read is refused (#1127). No stderr and no name is added: git
+/// can echo a file name, and a file name can hold a key value.
+pub const PUSH_UNREADABLE_WHY: &str = "cannot be read, so what the push would send cannot be \
+     checked against the key values the secret search found, and nothing was pushed \
+     (value-aware seal sweep)";
+
+/// Why a branch name that is not a plain branch name is refused (#1127). The name is never
+/// printed: it is the one thing the sentence cannot show.
+pub const NOT_PLAIN_BRANCH_WHY: &str = "is not a plain branch name (a refspec, a leading dash or \
+     a character git does not allow in a branch name), so what a push of it would send cannot be \
+     read as one branch's commits, and nothing was pushed (value-aware seal sweep)";
+
+impl KeyValueRefusal {
+    /// A send that cannot be checked at all (fail closed): `what` is the text, `at` where it is
+    /// (`"(the commits to push)"`), `why` one of the constants above. Never carries a value.
+    pub fn cannot_check(what: &str, at: &str, why: &str) -> Self {
+        Self {
+            file: what.to_string(),
+            problems: vec![(at.to_string(), why.to_string())],
+        }
+    }
+}
+
 /// The text of files about to be written to a code host as the check reads it: each file's path,
 /// then its content, one after another.
 pub fn files_text(files: &[(String, String)]) -> String {
@@ -379,6 +409,15 @@ impl FoundKeyValues {
                     if !problems.iter().any(|(a, _)| *a == at) {
                         problems.push((at, UNREAD_FILE_WHY.to_string()));
                     }
+                }
+                // An inspection still running (#1127): its key values are recorded inside the
+                // run and reach no list until it is saved, so a send now cannot be checked
+                // against them. Refuse (fail closed) until the run ends.
+                if state.jobs.has_running() {
+                    problems.push((
+                        "(an inspection that is still running)".to_string(),
+                        RUNNING_WHY.to_string(),
+                    ));
                 }
                 // A project file put in the folder while the app runs: its inspections are not
                 // in memory until Camerata restarts and reads it.
