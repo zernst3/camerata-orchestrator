@@ -231,13 +231,11 @@ fn a_binary_no_test_started_runs_on_an_override_inside_a_real_folder() {
     assert!(stdout.contains("acme-shop"), "{stdout}");
 }
 
-/// A binary with none of the marks of a test, on overrides inside the real folders.
+/// A binary with none of the marks of a test, on overrides inside the real folders. It starts
+/// through the shared helper (offline, no keychain: #587), then the helper's mark is taken off.
 fn no_marks(fx: &Fixture) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_camerata"));
+    let mut cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
     cmd.current_dir(fx.root.path())
-        .env("CAMERATA_NO_KEYCHAIN", "1")
-        // No downloads (#587).
-        .env("CAMERATA_OFFLINE", "1")
         .env("CAMERATA_STATE_DIR", fx.real_base())
         .env("CAMERATA_DATA_DIR", fx.real_base())
         .env("HOME", &fx.home)
