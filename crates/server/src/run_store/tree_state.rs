@@ -39,6 +39,14 @@
 //! refused whenever the index holds a submodule, changed or not: a new inspection is needed (the
 //! ruling on review round 4 of #987).
 //!
+//! # Files git is told never to look at (#1131)
+//!
+//! The status skips a tracked file whose index entry is marked assume-unchanged or skip-worktree,
+//! whatever is on disk. Version 3 reads each such file by its content (absent, a link's target or
+//! a file's bytes, never following a link), so an edit to one is a change. Neither earlier version
+//! recorded that content, so a run holding either is refused, with the count, whenever the index
+//! holds one ([`Compared::EarlierFormFlagged`]). A file that cannot be read makes the tree unread.
+//!
 //! A folder in no repository has no commit, is not clean and has the one digest of "no
 //! repository", as before. A repository that IS there but cannot be read (an untracked file that
 //! cannot be read among it) is never vouched for: [`TreeState::unread`] carries why, and the check
@@ -83,6 +91,9 @@ pub struct TreeState {
     /// Whether the index holds a submodule. A version 1 or version 2 digest never recorded the files
     /// in one, so it cannot vouch for them (the ruling on review round 4 of #987).
     pub(crate) submodules: bool,
+    /// How many tracked files the index marks assume-unchanged or skip-worktree (#1131). Git's
+    /// status never reads them, so a version 1 or version 2 digest cannot vouch for them.
+    pub(crate) flagged: usize,
     /// The folder the repo's path leads to, every link followed (#897). `None` when the path
     /// leads nowhere.
     pub resolved: Option<String>,
@@ -111,6 +122,11 @@ pub(crate) enum Compared {
     /// files in a submodule (git's view: a commit and whether it is dirty, or nothing at all under
     /// an `ignore` setting), so whether one changed cannot be told, even with the tree unchanged.
     EarlierFormSubmodule,
+    /// A version 1 or version 2 digest while the index holds this many tracked files marked
+    /// assume-unchanged or skip-worktree (#1131): git's status never reads such a file and neither
+    /// version recorded its content, so whether one changed cannot be told, even with the tree
+    /// otherwise unchanged.
+    EarlierFormFlagged(usize),
 }
 
 /// The digest of a folder in no repository, in the version 3 form (`prefix` [`DIGEST_V3`]) or
@@ -139,6 +155,10 @@ pub(crate) fn compare(saved: &str, now: &TreeState) -> Compared {
     // holds one, changed or not (the ruling on review round 4 of #987, as the re-scan does).
     if now.submodules {
         return Compared::EarlierFormSubmodule;
+    }
+    // The same for a tracked file git is told never to look at (#1131).
+    if now.flagged > 0 {
+        return Compared::EarlierFormFlagged(now.flagged);
     }
     if saved.starts_with(DIGEST_V2) {
         return if saved != now.digest_v2 {
@@ -177,6 +197,7 @@ pub fn tree_state(dir: &Path) -> TreeState {
                 digest_v2: no_repository_digest(DIGEST_V2),
                 untracked: false,
                 submodules: false,
+                flagged: 0,
                 resolved,
                 changed: Vec::new(),
                 unread: None,
@@ -197,6 +218,7 @@ fn unread(why: String, resolved: Option<String>) -> TreeState {
         digest_v2: format!("{DIGEST_V2}unread"),
         untracked: false,
         submodules: false,
+        flagged: 0,
         resolved,
         changed: Vec::new(),
         unread: Some(why),
@@ -387,6 +409,32 @@ fn read(repo: &gix::Repository) -> Result<TreeState, String> {
             changed.push(path.to_str_lossy().to_string());
         }
     }
+    // Every tracked file the index marks assume-unchanged or skip-worktree, by its content, whatever
+    // the status says (#1131): gitoxide's status skips such an entry whatever is on disk, so an
+    // edit to the file never reaches the loop above. Version 2 keeps git's view, so it is not
+    // touched; a run saved in that form (or version 1) is refused while the index holds one.
+    let mut flagged = 0;
+    let mut last: Option<&BStr> = None;
+    let hidden = gix::index::entry::Flags::ASSUME_VALID | gix::index::entry::Flags::SKIP_WORKTREE;
+    for entry in index
+        .entries()
+        .iter()
+        .filter(|e| !e.mode.is_submodule() && e.flags.intersects(hidden))
+    {
+        let path = entry.path(&index);
+        // A path in conflict has one entry per stage: it is one file.
+        if last == Some(path) {
+            continue;
+        }
+        last = Some(path);
+        flagged += 1;
+        let content = flagged_content(workdir, path, file_mode)?;
+        v3.update(b"flagged\0");
+        v3.update(path.as_bytes());
+        v3.update([0u8]);
+        v3.update(&content);
+        v3.update([0u8]);
+    }
     changed.sort();
     changed.dedup();
     Ok(TreeState {
@@ -396,6 +444,7 @@ fn read(repo: &gix::Repository) -> Result<TreeState, String> {
         digest_v2: format!("{DIGEST_V2}{}", hex(&v2.finalize())),
         untracked,
         submodules,
+        flagged,
         resolved: None,
         changed,
         unread: None,
@@ -494,6 +543,29 @@ fn submodule_content(
         as_the_index_has_it: content == b"folder",
         content,
     })
+}
+
+/// What is on disk at the path of a tracked file the index marks assume-unchanged or
+/// skip-worktree, for version 3 (#1131), read without following a link: absent (a sparse checkout
+/// leaves a skip-worktree file off the disk), a link's target or a file's kind and bytes. A folder
+/// on the way that is a link now counts by that link's target, and is never followed.
+fn flagged_content(
+    workdir: Option<&Path>,
+    path: &BStr,
+    file_mode: bool,
+) -> Result<Vec<u8>, String> {
+    let (Some(workdir), Some(full)) = (workdir, on_disk(workdir, path)?) else {
+        return Ok(b"absent".to_vec());
+    };
+    match folders_on_the_way(workdir, &full, path)? {
+        OnTheWay::Folders => content_on_disk(&full, path, file_mode),
+        OnTheWay::Missing => Ok(b"absent".to_vec()),
+        OnTheWay::Link(link) => {
+            let mut out = b"beyond a link ".to_vec();
+            out.extend_from_slice(&content_on_disk(&link, path, file_mode)?);
+            Ok(out)
+        }
+    }
 }
 
 /// What is at a submodule's path, and whether it is what the index records: the commit it names

@@ -905,7 +905,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    recorded untracked files by name only resumes when the tree has no untracked file; with one it
    is refused, because whether it was edited cannot be told. An earlier version never recorded
    the files in a submodule, so a run it saved of a repository with a submodule is refused, even
-   when nothing changed: a new inspection is needed. The same rules apply to a rerun
+   when nothing changed: a new inspection is needed. The same holds for a repository with files
+   marked "assume-unchanged" or "skip-worktree" (git's own switches for files it should not look
+   at, which a sparse checkout also sets): git never reports an edit to one, so Camerata reads
+   each by its content when it checks the tree, and a run saved by an earlier version, which did
+   not, is refused while the repository has any, with their count (start a new run). A resume is
+   refused when such a file was edited since the run, as it is for any other file. The same rules apply to a rerun
    (`--rerun-deterministic`), a recheck (`--recheck-saved`) and the app's **Run what remains**,
    including its preview.
 

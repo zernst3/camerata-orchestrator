@@ -11162,7 +11162,7 @@ processes whose current folder has been removed.
 | The dependency files osv-scanner and the code tools are given (what `git ls-files -z` gave in `scan_mirror.rs`) | `scan_mirror.rs` `dependency_files` | the same index read, so a committed lockfile under `vendor/` is given and an untracked or ignored one is not |
 | The code view of a finding at the inspected commit (what `git ls-tree -z <sha> -- <path>` and `git cat-file blob <sha>:<path>` gave) | `onboard/finding_context.rs` `read_git_blob_at` | `find_commit`, then the tree walked one stored name at a time (a name git's command line would read as a pathspec, such as `:colon.rs`, is that file: the earlier `ls-tree` missed it), a regular file only (mode 100644 or 100755), the size from `find_header` before `find_blob`. An object that cannot be read is "file not found", never an empty file |
 | The references to a symbol beside a finding (what `git grep -z -n -w -I -F --no-recurse-submodules` gave) | `onboard/symbol_search.rs` `grep_output` | the commit's tree (`traverse().breadthfirst`, sorted to git's path order) or the index read from the working tree; the `diff` attribute from `attributes_only`; git grep's binary rule and whole-word loop in process; git grep's output bytes, so the parser, caps and redaction are unchanged |
-| The resume's tree check (what `git rev-parse HEAD`, `git status --porcelain -z --untracked-files=all` and `git diff HEAD` gave) | `run_store/tree_state.rs` `tree_state` | `head_id` and `status(...).into_iter` with every untracked file and no rename pairing; a versioned digest. Version 2 (`tree-v2:`): per path its two status codes and the working tree's version (kind, executable bit under `core.fileMode`, a hash of the bytes or link target, a submodule's checked-out commit and whether a tracked file in it changed, git diff's `-dirty`; an untracked file inside a submodule changes its status code only). It changes exactly when the git output digest did. Version 3 (`tree-v3:`, written since #987) adds the content of every untracked path and a named submodule's own version 3 digest, so it is stricter than git (see "The resume's tree digest is versioned" below). A digest saved before (bare hex) is recognised: the one of a clean tree is re-read as clean, any other is refused in plain words (git's bytes cannot be rebuilt). A repository that is there but cannot be read is refused, never compared |
+| The resume's tree check (what `git rev-parse HEAD`, `git status --porcelain -z --untracked-files=all` and `git diff HEAD` gave) | `run_store/tree_state.rs` `tree_state` | `head_id` and `status(...).into_iter` with every untracked file and no rename pairing; a versioned digest. Version 2 (`tree-v2:`): per path its two status codes and the working tree's version (kind, executable bit under `core.fileMode`, a hash of the bytes or link target, a submodule's checked-out commit and whether a tracked file in it changed, git diff's `-dirty`; an untracked file inside a submodule changes its status code only). It changes exactly when the git output digest did. Version 3 (`tree-v3:`, written since #987) adds the content of every untracked path, every submodule's own version 3 digest and the content of every tracked file the index marks assume-unchanged or skip-worktree (#1131), so it is stricter than git (see "The resume's tree digest is versioned" below). A digest saved before (bare hex) is recognised: the one of a clean tree is re-read as clean, any other is refused in plain words (git's bytes cannot be rebuilt). A repository that is there but cannot be read is refused, never compared |
 | The delta rescan's changed files (what `git diff --name-status -z -M <inspected> HEAD` and `git status --porcelain -z --untracked-files=all` gave) | `client_source/rescan.rs` `changed_paths` | `diff_tree_to_tree` between the two commits' trees and `status` with every untracked file. Renames are not paired: a rename is its deletion and its addition, the same two paths `-M` names. A submodule that changed between the commits, any submodule in the index and an untracked folder or nested repository are refused: each is one folder path to git, while the reader reads every file under it, so a list naming the folder would count those files as unchanged. Any submodule in the index is refused, not only a changed one, because a status follows the repository's own settings (`ignore = dirty`, `untracked` or `all` in `.gitmodules`, `diff.ignoreSubmodules`) and reads a nested submodule with its own, so it can hide an edit inside one. A repository with a submodule is therefore always rescanned in full |
 
 HTTPS goes through gitoxide's reqwest transport: reqwest 0.13 (the major gitoxide pins, beside
@@ -11319,6 +11319,29 @@ is needed: "repository R has a submodule, and run <id> was made by an earlier ve
 that did not record the files in a submodule, so whether one changed since cannot be told. A new
 inspection is needed: start a new run". Tested in `tree_submodule_tests.rs` for both versions, with
 and without an `ignore` setting.
+**Assume-unchanged and skip-worktree files (#1131).** `gix-status` skips an index entry marked
+assume-unchanged (`git update-index --assume-unchanged`) or skip-worktree (`--skip-worktree`, which a
+sparse checkout sets), whatever is on disk, as git does. So an edit to such a tracked file was
+invisible to the tree check in every digest version, and a resume went ahead over a changed file.
+Version 3 now goes through the index after the submodules and, for every non-submodule entry whose
+flags hold `ASSUME_VALID` or `SKIP_WORKTREE` (a path in conflict once, not once per stage), adds
+`flagged`, the path and what is on disk there (`flagged_content`): absent, a link's target or a
+file's kind and bytes, read as a stream without following a link; a folder on the way that is a link
+now counts by that link's target. A skip-worktree file a sparse checkout left off the disk is
+`absent`, a content like any other, so it resumes while it stays off the disk and refuses when it
+appears. A flagged file that cannot be read makes the tree unread, which is refused. Because the
+content joins the digest, a file flagged or unflagged after the run is a change too. Version 2 keeps
+git's view, so it is untouched: a version 1 or version 2 digest recorded none of this content, and
+is refused (`Compared::EarlierFormFlagged`, before the version 2 and version 1 comparisons) while the
+index holds any such file, edited or not: "repository R has N tracked files marked assume-unchanged
+or skip-worktree, which git never looks at, and run <id> was made by an earlier version of Camerata
+that did not record their content, so whether one changed since cannot be told; start a new run"
+(`1 tracked file` for one). Tested in `run_store/tree_flagged_tests.rs`: one test per flag (flag set,
+run made, file edited: refused), the same order the other way (run made, then flag set and file
+edited: refused), the twins (flagged and unchanged, or written again with the same bytes: resumes;
+a skip-worktree file off the disk resumes until it appears) and a version 1 and a version 2 run
+over two flagged files (refused with the count) against the same runs once the flags are taken off
+(resume).
 Version 2 never shipped in a client release, so client runs meet only versions 1 and 3. A run
 holding a version 1 or version 2 digest was saved before #897 and recorded no folder, so it reaches
 these comparisons only through the folder rule for such runs (refusal 3a below: its saved path has
@@ -13675,7 +13698,13 @@ cockpit; each refusal is a plain sentence naming what differs). In the order the
    one at the end of its last attempt (the inspection's own build step can leave files behind):
    "repository R has changes that were not there when run <id> was made (an edited or new file);
    put the tree back as it was, or start a new run". An untracked file edited between attempts is
-   such a change (#987).
+   such a change (#987), and so is an edit to a tracked file marked assume-unchanged or
+   skip-worktree, which git's status never reports and the digest reads by content (#1131). A run
+   saved with a version 1 or version 2 digest is refused instead, with the count of such files,
+   while the index holds any ("repository R has N tracked files marked assume-unchanged or
+   skip-worktree, which git never looks at, and run <id> was made by an earlier version of Camerata
+   that did not record their content, so whether one changed since cannot be told; start a new
+   run").
 5a. **Excluded by agreement differs.** The list is a part of the run: its stored replies cover the files that list left out.
 6. **The models or mode differ.** The scan, calibration and fix models, the backend and the mode must
    equal the saved ones (resolved ids, so a changed built-in default is noticed). The group review
