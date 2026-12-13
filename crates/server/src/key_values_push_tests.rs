@@ -473,7 +473,7 @@ async fn a_send_while_an_inspection_is_running_is_refused_because_its_key_values
         call(
             &rig.state,
             "/api/workitems/comment",
-            serde_json::json!({ "repo": repo, "number": 1, "body": text }),
+            serde_json::json!({ "work_item_id": format!("github:{repo}#1"), "body": text }),
         )
     };
     let (status, json, raw) = send(&format!("The signer uses {key}.")).await;
@@ -511,7 +511,7 @@ async fn an_inspection_that_finished_or_failed_does_not_hold_back_a_send() {
     let _ = call(
         &rig.state,
         "/api/workitems/comment",
-        serde_json::json!({ "repo": repo, "number": 1, "body": "A clean comment." }),
+        serde_json::json!({ "work_item_id": format!("github:{repo}#1"), "body": "A clean comment." }),
     )
     .await;
     assert_eq!(outbound::calls_for(repo), vec!["comment_on_issue".to_string()]);
