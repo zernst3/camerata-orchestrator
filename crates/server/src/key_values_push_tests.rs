@@ -220,14 +220,14 @@ async fn ship_whose_branch_code_holds_a_found_key_is_refused_before_the_push() {
         "Add the signer",
     );
     let pid = rig.internal.clone();
-    let ship = |title: &str, body: &str| {
-        call(
-            &rig.state,
-            &format!("/api/projects/{pid}/ship"),
-            serde_json::json!({ "repo": repo, "branch": "work", "title": title, "body": body }),
-        )
-    };
-    let (status, json, raw) = ship("Add the signer", "A clean description.").await;
+    let (status, json, raw) = call(
+        &rig.state,
+        &format!("/api/projects/{pid}/ship"),
+        serde_json::json!({
+            "repo": repo, "branch": "work", "title": "Add the signer", "body": "A clean description."
+        }),
+    )
+    .await;
     assert_refused("ship with key code", status, &json, &raw, &key);
     assert!(outbound::calls_for(repo).is_empty(), "the code host was asked");
 }
