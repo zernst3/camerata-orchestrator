@@ -331,6 +331,9 @@ impl ChatContext {
         for s in docs.iter().skip(2) {
             add(s.clone());
         }
+        if let Some(src) = self.turns_source() {
+            add(src);
+        }
         let Some(p) = &self.project else {
             return r;
         };
