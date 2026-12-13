@@ -344,6 +344,7 @@ fn fixture() -> (SealedReport, HashMap<String, DispositionWire>) {
         recommendations,
         failed_passes: Vec::new(),
         ledger: camerata_server::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     };
     (report.seal(), dispositions)
 }

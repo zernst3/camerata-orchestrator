@@ -93,6 +93,7 @@
 //! map with no call site and every source file it would have read named unread, never a map
 //! that looks complete.
 
+mod coverage;
 mod ecma;
 mod ecma_returns;
 mod ecma_values;
@@ -117,6 +118,7 @@ use crate::arch_checker::RepoView;
 use crate::extract::paths::is_test_path;
 
 pub use crate::ai_app::inventory::UnreadFile;
+pub use coverage::{MapCoverage, NotReadKind};
 pub use resolve::MAX_MODEL_ID_CHARS;
 
 /// Whether stack detection armed the `ai-app` domain on the repository (#370). The extractor
@@ -137,6 +139,8 @@ pub struct ModelCallInventory {
     /// The same list as [`AiInventory::unread`] on `map`, kept here for callers that read it
     /// beside the map.
     pub unread: Vec<UnreadFile>,
+    /// The file kinds the map does not read (#1132).
+    pub coverage: MapCoverage,
 }
 
 /// The AI map of `repo` with its model call sites, or `None` when the `ai-app` domain is not
@@ -183,6 +187,7 @@ pub(crate) fn inventory_with(
     });
     ModelCallInventory {
         unread: map.unread().to_vec(),
+        coverage: MapCoverage::of(repo),
         map,
     }
 }
