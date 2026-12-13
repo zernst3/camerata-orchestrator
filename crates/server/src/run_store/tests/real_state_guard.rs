@@ -1,6 +1,8 @@
 //! #1134: a test that would write a run into the real state folder fails, however the folder was
 //! reached. The default location is redirected for a test (#632); this is the last line for the
-//! one route that skips it, the `CAMERATA_STATE_DIR` override pointing INTO a real folder.
+//! one route that skips it, the `CAMERATA_STATE_DIR` override pointing INTO a real folder. The
+//! app data folder's override, `CAMERATA_DATA_DIR`, follows the same rule, and so does an override
+//! that reaches the folder through `..` or a link.
 //!
 //! No real folder of this machine is read or written. The "real folder" is a stand-in: a made-up
 //! home inside a temporary directory, with this process's temp dir (`TMPDIR`) pointed at a sibling
@@ -11,6 +13,7 @@
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 
+use camerata_api_types::data_dir::{camerata_dir, data_dir, DATA_DIR_ENV};
 use camerata_api_types::state_dir::{default_dir_for, Platform};
 use camerata_test_env::EnvGuard;
 
@@ -18,7 +21,7 @@ use super::*;
 
 /// A made-up home that stands in for the machine's real one, and the folders around it.
 struct StandIn {
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
     /// What the resolver takes for the real app data folder (`<home>/.../camerata`).
     real: PathBuf,
     /// A folder inside the made-up temp dir, where a correct test keeps its state.
@@ -48,7 +51,7 @@ fn stand_in(inside: bool) -> StandIn {
         EnvGuard::set(crate::scan_cache::state_dir::STATE_DIR_ENV, &base),
     ];
     StandIn {
-        _root: root,
+        root,
         real,
         elsewhere: elsewhere.join("camerata"),
         _env: env,
@@ -139,5 +142,118 @@ fn a_test_with_a_state_folder_in_the_temp_dir_starts_a_run() {
         fx.elsewhere.join("runs").join(store.run_id()).is_dir(),
         "the run is in the test's own state folder"
     );
+    assert!(!fx.real.exists(), "{}", fx.real.display());
+}
+
+/// A made-up home like [`stand_in`], with the app data folder's override set to `data_base` (a
+/// closure of the stand-in's own folders) and the state folder's override in the made-up temp dir.
+fn data_stand_in(data_base: impl FnOnce(&std::path::Path, &std::path::Path) -> PathBuf) -> StandIn {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("real-home");
+    let temp = root.path().join("test-temp");
+    std::fs::create_dir_all(&temp).unwrap();
+    let real = default_dir_for(Platform::current(), None, Some(home.as_os_str()), None);
+    let data = data_base(root.path(), real.parent().unwrap());
+    let env = vec![
+        EnvGuard::set("HOME", &home),
+        EnvGuard::remove("XDG_DATA_HOME"),
+        EnvGuard::remove("XDG_CACHE_HOME"),
+        EnvGuard::set("TMPDIR", &temp),
+        EnvGuard::set(crate::scan_cache::state_dir::STATE_DIR_ENV, &temp),
+        EnvGuard::set(DATA_DIR_ENV, &data),
+    ];
+    StandIn {
+        elsewhere: data.join("camerata"),
+        root,
+        real,
+        _env: env,
+    }
+}
+
+/// `CAMERATA_DATA_DIR` pointing into the real app data folder fails the test at the first question
+/// about where the stores live.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_app_data_folder_override_inside_the_real_folder_fails_the_test() {
+    let fx = data_stand_in(|_, real_base| real_base.to_path_buf());
+    for (what, ask) in [
+        ("camerata_dir()", (|| drop(camerata_dir())) as fn()),
+        ("data_dir()", (|| drop(data_dir())) as fn()),
+    ] {
+        let caught = std::panic::catch_unwind(ask)
+            .expect_err(&format!("{what} resolved the real app data folder"));
+        let text = panic_text(caught);
+        assert!(
+            text.contains("Refused") && text.contains(DATA_DIR_ENV),
+            "{what}: {text}"
+        );
+        assert!(text.contains(&*fx.real.to_string_lossy()), "{what}: {text}");
+    }
+    assert!(!fx.real.exists(), "{}", fx.real.display());
+}
+
+/// A data folder override in the temp dir is the right way to do it and is not in the way.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_app_data_folder_override_in_the_temp_dir_is_used() {
+    let fx = data_stand_in(|root, _| root.join("test-temp/data"));
+    assert_eq!(camerata_dir(), Some(fx.elsewhere.clone()));
+    assert!(!fx.real.exists());
+}
+
+/// `<temp>/../<real base>` for a stand-in: out of the made-up temp dir and into the made-up home.
+fn through_dot_dot(root: &std::path::Path, real_base: &std::path::Path) -> PathBuf {
+    root.join("test-temp/..")
+        .join(real_base.strip_prefix(root).unwrap())
+}
+
+/// A link to the made-up real folder's parent, made in the stand-in's own temp folder.
+#[cfg(unix)]
+fn through_a_link(root: &std::path::Path, real_base: &std::path::Path) -> PathBuf {
+    std::fs::create_dir_all(real_base).unwrap();
+    let link = root.join("link");
+    std::os::unix::fs::symlink(real_base, &link).unwrap();
+    link
+}
+
+/// The same place through `..` is the same place: the app data folder's override.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_data_override_that_reaches_the_real_folder_through_dot_dot_fails_the_test() {
+    let fx = data_stand_in(through_dot_dot);
+    assert!(std::panic::catch_unwind(camerata_dir).is_err());
+    assert!(!fx.real.exists(), "{}", fx.real.display());
+}
+
+/// The same place through `..`: the state folder's override.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_state_override_that_reaches_the_real_folder_through_dot_dot_fails_the_test() {
+    let fx = stand_in(true);
+    let base = through_dot_dot(fx.root.path(), fx.real.parent().unwrap());
+    let _at = EnvGuard::set(crate::scan_cache::state_dir::STATE_DIR_ENV, &base);
+    assert!(std::panic::catch_unwind(runs_dir).is_err());
+    assert!(!fx.real.exists(), "{}", fx.real.display());
+}
+
+/// The same place through a link: the app data folder's override.
+#[cfg(unix)]
+#[test]
+#[serial_test::serial(process_env)]
+fn a_data_override_that_reaches_the_real_folder_through_a_link_fails_the_test() {
+    let fx = data_stand_in(through_a_link);
+    assert!(std::panic::catch_unwind(camerata_dir).is_err());
+    assert!(!fx.real.exists(), "{}", fx.real.display());
+}
+
+/// The same place through a link: the state folder's override.
+#[cfg(unix)]
+#[test]
+#[serial_test::serial(process_env)]
+fn a_state_override_that_reaches_the_real_folder_through_a_link_fails_the_test() {
+    let fx = stand_in(true);
+    let link = through_a_link(fx.root.path(), fx.real.parent().unwrap());
+    let _at = EnvGuard::set(crate::scan_cache::state_dir::STATE_DIR_ENV, &link);
+    assert!(std::panic::catch_unwind(runs_dir).is_err());
     assert!(!fx.real.exists(), "{}", fx.real.display());
 }

@@ -60,6 +60,9 @@
 //! * For a binary a test starts, make the command with [`offline_command`] and set
 //!   `CAMERATA_STATE_DIR` on that same command. A source scan fails a spawn without it, and the
 //!   binary refuses a real folder and exits 86.
+//! * `CAMERATA_DATA_DIR` follows the same rule: an override inside the real app data folder
+//!   panics (in process) or exits 86 (a binary a test started), however the path is spelled
+//!   (`..`, a relative path, a link or letter case on macOS).
 //! * To test the guard itself, never use a real folder. Build a stand-in: a made-up `HOME` in a
 //!   temp folder, with `TMPDIR` pointed at a sibling folder, so the home counts as outside the temp
 //!   folder as a real home does. See `run_store/tests/real_state_guard.rs` in `camerata-server` and

@@ -51,20 +51,30 @@
 //! guard is the source scan in `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`, which
 //! requires `CAMERATA_STATE_DIR` on every spawn of a built binary in a workspace test.
 //!
-//! The override has a tripwire of its own (#1134). `CAMERATA_STATE_DIR` skips the guard above, so a
-//! test that pointed it INTO this machine's real state folders ([`real_state_folders`]: the app
-//! data folder and the cache folder, from `HOME` and the XDG variables) would still write a run
-//! there. While the process is a test, [`dir`], [`cache_dir`] and [`search_dirs`] refuse such an
-//! override ([`real_folder_hit`]): a cargo test binary panics, so only the test that got there
+//! The overrides have a tripwire of their own (#1134). `CAMERATA_STATE_DIR` skips the guard above,
+//! so a test that pointed it INTO this machine's real state folders ([`real_state_folders`]: the
+//! app data folder and the cache folder, from `HOME` and the XDG variables) would still write a
+//! run there. While the process is a test, [`dir`], [`cache_dir`] and [`search_dirs`] refuse such
+//! an override ([`real_folder_hit`]): a cargo test binary panics, so only the test that got there
 //! fails, and a binary a test started prints one line and exits with [`TEST_SPAWN_REFUSAL_EXIT`].
-//! The run store asks [`dir`] for every run it creates, resumes or lists, so no test reaches a real
-//! run folder by any route. A real folder inside the temp dir is a made-up home a test built, as in
-//! the default guard, and is not refused.
+//! `CAMERATA_DATA_DIR` is checked the same way against the real app data folder
+//! ([`real_app_data_folder`]; see `data_dir`). Every run the run store creates, resumes or lists
+//! asks [`dir`] first, so a test cannot start a run in a real folder through the state override.
+//!
+//! The rule compares places, not spellings ([`place`]): `..` is folded; a relative path is taken
+//! from the working folder; a link is followed on the nearest existing ancestor; letter case is
+//! ignored on macOS. A path is refused when any of its forms is inside any form of a real
+//! folder. It does NOT detect a hard link, a bind mount, a volume that ignores case other than
+//! the macOS default or a link made after the check. A real folder inside the temp dir is not
+//! refused, as in the default guard: it is a made-up home a test built. A process that is not
+//! a test is never refused: the rule is handed [`under_test`] and answers none for a process that
+//! is not one.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 mod migrate;
+mod place;
 
 pub use migrate::{migrate, removal_leftovers, removal_name, MigrationOutcome, MoveMethod};
 
@@ -421,24 +431,47 @@ fn test_guard(
     }
 }
 
-/// The override tripwire (#1134): `dir` as the override resolved it, unless this process is a test
-/// and `dir` is inside a real state folder of this machine. See the module docs.
+/// The override tripwire (#1134) for the state folder: `dir` as the override resolved it.
 fn not_a_real_folder(dir: PathBuf) -> PathBuf {
-    if !under_test() {
-        return dir;
-    }
     let real = real_state_folders(Platform::current(), &StateEnv::from_process());
-    match real_folder_hit(true, &dir, &real, &std::env::temp_dir()) {
-        None => dir,
-        Some(hit) => {
-            let line = real_folder_refusal(&dir, &hit);
-            if is_this_a_cargo_test_binary() {
-                // In process: only the test that got here fails.
-                panic!("{line}");
-            }
-            eprintln!("{line}");
-            std::process::exit(TEST_SPAWN_REFUSAL_EXIT)
+    refuse_override_in_real_folder(STATE_DIR_ENV, "state folder", &dir, &real);
+    dir
+}
+
+/// This machine's real app data folder (`<data dir>/camerata`), whatever `CAMERATA_DATA_DIR` says.
+pub fn real_app_data_folder() -> PathBuf {
+    let [data, _cache] = real_state_folders(Platform::current(), &StateEnv::from_process());
+    data
+}
+
+/// The override tripwire (#1134), shared by the state folder and the app data folder: when this
+/// process is a test and `folder` (what the override `var` resolved to) is inside one of `real`,
+/// a cargo test binary panics and a binary a test started prints one line and exits. The rule
+/// gets [`under_test`] itself: this function never decides on its own that the process is not a
+/// test.
+pub(crate) fn refuse_override_in_real_folder(
+    var: &str,
+    what: &str,
+    folder: &Path,
+    real: &[PathBuf],
+) {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let hit = real_folder_hit(
+        under_test(),
+        folder,
+        real,
+        &std::env::temp_dir(),
+        &cwd,
+        Platform::current(),
+    );
+    if let Some(hit) = hit {
+        let line = real_folder_refusal(var, what, folder, &hit);
+        if is_this_a_cargo_test_binary() {
+            // In process: only the test that got here fails.
+            panic!("{line}");
         }
+        eprintln!("{line}");
+        std::process::exit(TEST_SPAWN_REFUSAL_EXIT)
     }
 }
 
@@ -457,13 +490,13 @@ fn is_this_a_cargo_test_binary() -> bool {
     })
 }
 
-/// The one line the tripwire prints (or panics with): the override, the real folder it is in and
-/// the fix.
-fn real_folder_refusal(dir: &Path, real: &Path) -> String {
+/// The one line the tripwire prints (or panics with): the variable, where it points, the real
+/// folder that is in and the fix.
+fn real_folder_refusal(var: &str, what: &str, dir: &Path, real: &Path) -> String {
     format!(
-        "[camerata] Refused: {STATE_DIR_ENV} puts the state folder at {}, inside this machine's \
-         real state folder {}, and this is a test. A test never reads or writes a real state \
-         folder: set {STATE_DIR_ENV} to a temp folder.",
+        "[camerata] Refused: {var} puts the {what} at {}, inside this machine's real {what} {}, \
+         and this is a test. A test never reads or writes a real {what}: set {var} to a temp \
+         folder.",
         dir.display(),
         real.display()
     )
@@ -490,20 +523,25 @@ pub fn real_state_folders(platform: Platform, env: &StateEnv) -> [PathBuf; 2] {
 
 /// The pure rule behind the override tripwire (#1134): the real folder `root` is inside, when this
 /// is a test. A real folder that is itself inside `temp` is a made-up home a test built (the same
-/// exemption the default guard makes), so it is not real here. `Path::starts_with` compares whole
-/// path components, so `camerata-other` is not inside `camerata`.
+/// exemption the default guard makes), so it is not real here. Places are compared, not
+/// spellings: see [`place`]. `cwd` anchors a relative `root`; `platform` says whether letter case
+/// matters.
 pub fn real_folder_hit(
     under_test: bool,
     root: &Path,
     real: &[PathBuf],
     temp: &Path,
+    cwd: &Path,
+    platform: Platform,
 ) -> Option<PathBuf> {
     if !under_test {
         return None;
     }
+    let root_place = place::Place::of(root, cwd);
+    let temp_place = place::Place::of(temp, cwd);
     real.iter()
-        .filter(|folder| !folder.starts_with(temp))
-        .find(|folder| root.starts_with(folder))
+        .filter(|folder| !place::Place::of(folder, cwd).is_inside(&temp_place, platform))
+        .find(|folder| root_place.is_inside(&place::Place::of(folder, cwd), platform))
         .cloned()
 }
 

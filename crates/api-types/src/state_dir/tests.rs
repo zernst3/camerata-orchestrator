@@ -184,6 +184,18 @@ fn the_refusal_names_the_variable_and_both_folders() {
     assert!(!line.contains('\n'), "{line}");
 }
 
+/// [`real_folder_hit`] from a made-up working folder on a case sensitive platform.
+fn hit(under_test: bool, root: &Path, real: &[PathBuf], temp: &Path) -> Option<PathBuf> {
+    real_folder_hit(
+        under_test,
+        root,
+        real,
+        temp,
+        Path::new("/"),
+        Platform::Other,
+    )
+}
+
 /// The override tripwire (#1134): a test never uses a folder inside a real state folder, however
 /// it got there. Every path here is made up: nothing on this machine is read or written.
 #[test]
@@ -202,7 +214,7 @@ fn a_test_never_uses_a_folder_inside_a_real_state_folder() {
         (real[1].join("runs"), &real[1]),
     ] {
         assert_eq!(
-            real_folder_hit(true, &root, &real, temp).as_ref(),
+            hit(true, &root, &real, temp).as_ref(),
             Some(folder),
             "{}",
             root.display()
@@ -225,11 +237,7 @@ fn a_folder_outside_the_real_state_folders_is_never_a_hit() {
         "/Users/auditor/camerata-scan-state/acme/camerata",
         "/var/tmp-x/state/camerata",
     ] {
-        assert_eq!(
-            real_folder_hit(true, Path::new(root), &real, temp),
-            None,
-            "{root}"
-        );
+        assert_eq!(hit(true, Path::new(root), &real, temp), None, "{root}");
     }
 }
 
@@ -239,10 +247,7 @@ fn a_folder_outside_the_real_state_folders_is_never_a_hit() {
 fn a_process_that_is_not_a_test_may_use_a_real_state_folder() {
     let temp = Path::new("/var/tmp-x");
     let real = [PathBuf::from("/home/u/.local/share/camerata")];
-    assert_eq!(
-        real_folder_hit(false, &real[0].join("runs"), &real, temp),
-        None
-    );
+    assert_eq!(hit(false, &real[0].join("runs"), &real, temp), None);
 }
 
 /// A made-up home inside the temp dir is not a real folder (a test that builds one is the point of
@@ -253,14 +258,8 @@ fn a_state_folder_of_a_made_up_home_inside_the_temp_dir_is_not_real() {
     let made_up = PathBuf::from("/var/tmp-x/home/.local/share/camerata");
     let real = PathBuf::from("/home/u/.local/share/camerata");
     let both = [made_up.clone(), real.clone()];
-    assert_eq!(
-        real_folder_hit(true, &made_up.join("runs"), &both, temp),
-        None
-    );
-    assert_eq!(
-        real_folder_hit(true, &real.join("runs"), &both, temp),
-        Some(real)
-    );
+    assert_eq!(hit(true, &made_up.join("runs"), &both, temp), None);
+    assert_eq!(hit(true, &real.join("runs"), &both, temp), Some(real));
 }
 
 /// The real folders are the platform defaults of the process's own `HOME` and XDG variables, and
@@ -293,6 +292,8 @@ fn the_real_state_folders_ignore_the_override() {
 #[test]
 fn the_override_refusal_names_the_variable_the_override_and_the_real_folder() {
     let line = real_folder_refusal(
+        STATE_DIR_ENV,
+        "state folder",
         Path::new("/home/u/.local/share/camerata"),
         Path::new("/home/u/.local/share/camerata"),
     );
@@ -303,6 +304,138 @@ fn the_override_refusal_names_the_variable_the_override_and_the_real_folder() {
         "{line}"
     );
     assert!(!line.contains('\n'), "{line}");
+}
+
+/// The same place spelled another way is a hit (#1134 review): `..` is folded before the compare,
+/// so a path that climbs out and back in is inside, and one that climbs out is not.
+#[test]
+fn a_dot_dot_that_leads_into_a_real_folder_is_a_hit_and_one_that_leads_out_is_not() {
+    let temp = Path::new("/var/tmp-x");
+    let real = [PathBuf::from("/home/u/.local/share/camerata")];
+    let in_through = Path::new("/var/tmp-x/state/../../../home/u/.local/share/camerata/runs");
+    assert_eq!(hit(true, in_through, &real, temp), Some(real[0].clone()));
+    let out_and_back = Path::new("/home/u/.cache/../.local/share/camerata");
+    assert_eq!(hit(true, out_and_back, &real, temp), Some(real[0].clone()));
+    let out = Path::new("/home/u/.local/share/camerata/../other/runs");
+    assert_eq!(
+        hit(true, out, &real, temp),
+        None,
+        "it leaves the real folder"
+    );
+    let above = Path::new("/home/u/.local/share/camerata/runs/../..");
+    assert_eq!(
+        hit(true, above, &real, temp),
+        None,
+        "it is the folder above"
+    );
+}
+
+/// A relative override is the folder under the working folder.
+#[test]
+fn a_relative_path_is_taken_from_the_working_folder() {
+    let temp = Path::new("/var/tmp-x");
+    let real = [PathBuf::from("/home/u/.local/share/camerata")];
+    let at = |root: &str, cwd: &str| {
+        real_folder_hit(
+            true,
+            Path::new(root),
+            &real,
+            temp,
+            Path::new(cwd),
+            Platform::Other,
+        )
+    };
+    assert_eq!(
+        at("camerata/runs", "/home/u/.local/share"),
+        Some(real[0].clone())
+    );
+    assert_eq!(
+        at("./camerata", "/home/u/.local/share"),
+        Some(real[0].clone())
+    );
+    assert_eq!(
+        at("../share/camerata", "/home/u/.local/share"),
+        Some(real[0].clone())
+    );
+    assert_eq!(at("state/camerata", "/home/u/.local/share"), None);
+    assert_eq!(at("camerata", "/var/tmp-x"), None);
+}
+
+/// On macOS the default volume ignores letter case, so a different case is the same place. On a
+/// platform where case matters it is another folder.
+#[test]
+fn letter_case_is_ignored_on_macos_only() {
+    let temp = Path::new("/var/tmp-x");
+    let real = [PathBuf::from(
+        "/Users/auditor/Library/Application Support/camerata",
+    )];
+    let root = Path::new("/users/AUDITOR/library/application support/CAMERATA/runs");
+    let at = |platform| real_folder_hit(true, root, &real, temp, Path::new("/"), platform);
+    assert_eq!(at(Platform::MacOs), Some(real[0].clone()));
+    assert_eq!(at(Platform::Other), None);
+}
+
+/// A link is followed on the nearest existing ancestor, whichever side spells the real folder
+/// through it. Everything lives in a temp folder; the "temp dir" given to the rule is another
+/// folder, so the made-up real folder counts as outside it.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_real_folder_is_the_real_folder() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let share = root.path().join("home/.local/share");
+    let real_folder = share.join("camerata");
+    std::fs::create_dir_all(&real_folder).unwrap();
+    let link = root.path().join("link");
+    symlink(&share, &link).unwrap();
+    let elsewhere = root.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let temp = Path::new("/nonexistent-temp");
+    let real = [real_folder.clone()];
+
+    // Through the link, to a folder that exists and to one that does not exist yet.
+    for through in [
+        link.join("camerata"),
+        link.join("camerata/runs/not-made-yet"),
+        // A `..` taken after the link is followed, not before.
+        link.join("camerata/runs/../../camerata/x"),
+    ] {
+        assert_eq!(
+            hit(true, &through, &real, temp),
+            Some(real_folder.clone()),
+            "{}",
+            through.display()
+        );
+    }
+    // The real folder spelled through the link and the override spelled plain.
+    let real_via_link = [link.join("camerata")];
+    assert_eq!(
+        hit(true, &real_folder.join("runs"), &real_via_link, temp),
+        Some(link.join("camerata"))
+    );
+    // A link to another folder is not a hit, and a link that dangles does not break the rule.
+    let other = root.path().join("other-link");
+    symlink(&elsewhere, &other).unwrap();
+    assert_eq!(hit(true, &other.join("camerata"), &real, temp), None);
+    let dangling = root.path().join("dangling");
+    symlink(root.path().join("no-such-target"), &dangling).unwrap();
+    assert_eq!(hit(true, &dangling.join("camerata"), &real, temp), None);
+}
+
+/// A made-up home reached through the temp dir's own link (macOS `/var` is `/private/var`) is
+/// still inside the temp dir.
+#[cfg(unix)]
+#[test]
+fn a_made_up_home_inside_the_temp_dir_stays_exempt_through_a_link() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let real_temp = root.path().join("private-var");
+    std::fs::create_dir_all(real_temp.join("home/camerata")).unwrap();
+    let var = root.path().join("var");
+    symlink(&real_temp, &var).unwrap();
+    // The temp dir is spelled through the link, the made-up real folder through the real path.
+    let real = [real_temp.join("home/camerata")];
+    assert_eq!(hit(true, &real[0].join("runs"), &real, &var), None);
 }
 
 /// This test process resolves no real folder: `dir` and `cache_dir` give a temp folder.
