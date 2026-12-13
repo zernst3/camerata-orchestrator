@@ -10,7 +10,8 @@
 //! # Shape
 //!
 //! ```text
-//! AiInventory { schema_version, identity_version, call_sites[], vector_stores[], unread[], coverage }
+//! AiInventory { schema_version, identity_version, call_sites[], vector_stores[], unread[],
+//!               vector_stores_status, coverage }
 //! CallSite    { id, location, language, library, provider, operation, model,
 //!               prompts, tools, vector_stores, inputs, outputs, runs_as, context, limits }
 //! ```
@@ -47,6 +48,8 @@ pub mod unread;
 #[cfg(test)]
 mod saved_maps_tests;
 #[cfg(test)]
+mod stores_status_tests;
+#[cfg(test)]
 mod tests;
 
 pub use context::{CallContext, Entrypoint, EntrypointKind, Runtime};
@@ -61,7 +64,7 @@ pub use limits::{CallLimits, Setting};
 pub use model_id::ModelId;
 pub use outputs::{OutputSink, RunsAs, RunsAsKind, SinkKind};
 pub use prompts::{PromptKind, PromptRef, PromptRole, PromptSize};
-pub use tools::{StoreAccess, ToolRef, VectorStore};
+pub use tools::{StoreAccess, ToolKind, ToolRef, VectorStore};
 pub use unread::UnreadFile;
 
 use serde::{Deserialize, Serialize};
@@ -87,7 +90,16 @@ use std::collections::BTreeMap;
 /// Version 4 (#998): [`Operation`] gained `video` and `ocr`.
 /// Version 5 (#835): the map gained `unread`, and an older reader would read a map with unread
 /// files as complete.
-pub const SCHEMA_VERSION: u32 = 5;
+/// Version 6 is #459's (PR 1093). Version 6 (#460, owner approved 2026-12-12) also: [`ToolRef`]
+/// gained `kind` ([`ToolKind`]), and the map gained `vector_stores_status`, which says whether
+/// its store list was extracted and is whole. A map from before it holds an empty store list
+/// that says nothing about the repository's stores, so it reads as not extracted, never as
+/// "no stores".
+/// Version 7 (#1132, owner ruling): the map gained `coverage`, the statement of the file kinds it
+/// does not read. A map from before it says nothing about that (`Coverage::NotStated`), and an
+/// older reader would drop the key and read a map that states its gaps as one that does not, so
+/// it must refuse the map instead.
+pub const SCHEMA_VERSION: u32 = 7;
 
 /// The language of the file a call site is in. The extractors cover these three (#458).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -251,6 +263,9 @@ pub struct AiInventory {
     unread: Vec<UnreadFile>,
     /// What the map says it did not read ([`coverage`], #1132).
     coverage: Coverage,
+    /// Whether [`AiInventory::vector_stores`] is the whole answer (#460). Starts not
+    /// extracted; the stores extractor sets it.
+    vector_stores_status: Completeness,
 }
 
 impl AiInventory {
@@ -286,6 +301,7 @@ impl AiInventory {
             vector_stores,
             unread,
             coverage: Coverage::NotStated,
+            vector_stores_status: stores_not_extracted(),
         }
     }
 
@@ -342,6 +358,19 @@ impl AiInventory {
         &self.unread
     }
 
+    /// Whether the store list is the whole answer: complete when the stores extractor read
+    /// every file that may hold a store, not determined with the reason otherwise (not
+    /// extracted, a map from before version 6, a file that could not be read). An empty store
+    /// list means "no stores" only when this is complete.
+    pub fn vector_stores_status(&self) -> &Completeness {
+        &self.vector_stores_status
+    }
+
+    /// Set by the stores extractor once it has scanned the repository.
+    pub fn set_vector_stores_status(&mut self, status: Completeness) {
+        self.vector_stores_status = status;
+    }
+
     /// The vector stores, to fill their facts. Same rule as [`AiInventory::call_sites_mut`].
     pub fn vector_stores_mut(&mut self) -> &mut [VectorStore] {
         &mut self.vector_stores
@@ -384,6 +413,15 @@ struct AiInventoryWire {
     /// Absent from a map written before the statement existed (#1132): reads as not stated.
     #[serde(default)]
     coverage: Coverage,
+    /// Absent in a map from before version 6: its stores were not extracted.
+    #[serde(default = "stores_not_extracted")]
+    vector_stores_status: Completeness,
+}
+
+fn stores_not_extracted() -> Completeness {
+    Completeness::NotDetermined {
+        reason: Reason::not_extracted(),
+    }
 }
 
 /// Why a written map was refused.
@@ -437,6 +475,7 @@ fn read_wire(wire: AiInventoryWire, known_schema: u32) -> Result<AiInventory, Ma
         vector_stores: wire.vector_stores,
         unread: wire.unread,
         coverage: wire.coverage,
+        vector_stores_status: wire.vector_stores_status,
     })
 }
 

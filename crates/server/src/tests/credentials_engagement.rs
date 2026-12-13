@@ -560,7 +560,7 @@ fn chat_with_no_project_runs_on_cli_even_when_a_stale_client_project_is_active()
     );
     let req = chat_req(
         None,
-        Some("=== LAYER 1: CAMERATA TECHNICAL REFERENCE ===\n"),
+        Some("=== technical:1.0-overview (Technical reference, Overview) ===\n"),
     );
     assert!(chat_lock(&state, &req, "").is_ok());
 }
@@ -611,17 +611,19 @@ async fn a_phase_chat_without_a_project_id_is_refused_while_a_client_project_is_
     assert!(err.err.to_string().contains("`cli` backend"));
 }
 
-/// With no project id, ONLY the static layer headers (LAYER 1, 1b, 2) are allowed; any other
-/// `=== ` header line is refused, including ones no layer defines today.
+/// With no project id, ONLY the piece headers of the shipped docs and the rules catalog are
+/// allowed (#1136); any other `=== ` header line is refused, including the old `LAYER` headers and
+/// ones nothing defines today.
 #[test]
 fn chat_with_no_project_allows_only_the_static_layer_headers() {
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     state
         .settings
         .set_chat_backend(crate::project::ProjectBackend::Cli);
-    let static_only = "intro\n=== LAYER 1: CAMERATA TECHNICAL REFERENCE ===\ndoc\n\
-                       === LAYER 1b: CAMERATA USER GUIDE ===\nguide\n\
-                       === LAYER 2: GOVERNANCE RULES CATALOG (every rule) ===\nR-1\n";
+    let static_only =
+        "intro\n=== technical:1.0-overview (Technical reference, Overview) ===\ndoc\n\
+                       === user-guide:3.2-chat (User guide, Chat) ===\nguide\n\
+                       === rules:security (Governance rules, domain security (1 rules)) ===\nR-1\n";
     assert!(chat_lock(&state, &chat_req(None, Some(static_only)), "").is_ok());
     // A bare prompt with no system is allowed too.
     assert!(chat_lock(&state, &chat_req(None, None), "").is_ok());
@@ -631,6 +633,8 @@ fn chat_with_no_project_allows_only_the_static_layer_headers() {
         "=== APPROVED DECISIONS (x) ===",
         "=== SOMETHING NEW ===",
         "   === INDENTED ===",
+        "=== LAYER 1: CAMERATA TECHNICAL REFERENCE ===",
+        "=== inspection:1.0-x (Inspection results) ===",
     ] {
         let sys = format!("{static_only}{header}\nbody\n");
         let err = chat_lock(&state, &chat_req(None, Some(&sys)), "").expect_err(header);

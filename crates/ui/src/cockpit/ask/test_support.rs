@@ -98,10 +98,7 @@ impl AskStub {
             .await;
         Mock::given(method("POST"))
             .and(path("/api/chat"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({ "text": "ok", "backend": "api" })),
-            )
+            .respond_with(crate::chat::tests_router::RoutedResponder::new("ok"))
             .mount(&server)
             .await;
         Self { server }
@@ -136,6 +133,7 @@ impl AskStub {
             .iter()
             .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/api/chat")
             .map(|r| serde_json::from_slice(&r.body).unwrap_or(serde_json::Value::Null))
+            .filter(|b| !crate::chat::tests_router::is_router_post(b))
             .collect()
     }
 }
@@ -293,7 +291,7 @@ pub(crate) async fn the_ask_opens_the_chat_focused_on(
     assert_eq!(posts[0]["project_id"], PROJECT_ID);
     let system = posts[0]["system"].as_str().unwrap_or_default();
     let layer4 = system
-        .find("=== LAYER 4: FOCUSED FINDING")
+        .find("=== finding:focused")
         .map(|at| &system[at..])
         .unwrap_or_else(|| panic!("the focused-finding layer is sent: {system}"));
     assert!(

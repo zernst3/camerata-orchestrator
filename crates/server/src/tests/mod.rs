@@ -24,6 +24,7 @@ async fn body_json(resp: Response) -> serde_json::Value {
 }
 
 mod chat_ask_finding;
+mod chat_router_lock;
 mod credentials_engagement;
 mod exports_context;
 mod lint_merge_severity;

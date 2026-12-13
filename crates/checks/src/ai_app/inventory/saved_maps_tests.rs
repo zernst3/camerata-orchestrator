@@ -80,9 +80,10 @@ fn a_new_map_writes_its_unread_list_even_when_empty() {
 /// The owner's ruling on PR 1044: the unread list reads as "every file was read" when it is
 /// missing, so a build from before it (schema version 4) would read a map with unread files as
 /// complete. The list bumped the schema to 5, and a reader pinned to version 4 refuses the map.
+/// #459 and #460 moved it to 6, which `stores_status_tests.rs` pins.
 #[test]
 fn a_version_4_reader_refuses_a_map_this_build_writes() {
-    assert_eq!(SCHEMA_VERSION, 5, "the unread list is version 5 (#835)");
+    const { assert!(SCHEMA_VERSION >= 5, "the unread list is version 5 (#835)") };
     let map = AiInventory::build(Found {
         unread: vec![UnreadFile {
             file: "src/deep.ts".to_string(),
@@ -95,10 +96,71 @@ fn a_version_4_reader_refuses_a_map_this_build_writes() {
     let wire: AiInventoryWire = serde_json::from_str(&json).unwrap();
     assert_eq!(
         read_wire(wire, 4).unwrap_err(),
-        MapReadError::NewerSchema { found: 5, known: 4 },
+        MapReadError::NewerSchema {
+            found: SCHEMA_VERSION,
+            known: 4
+        },
         "a version 4 reader must refuse a map that may list unread files"
     );
 
     let read = AiInventory::from_json(&json).expect("this build reads its own map");
     assert_eq!(read.unread(), map.unread());
+}
+
+/// Owner ruling on #1132: the coverage statement is inside the map, and adding it bumped the
+/// schema to 7. An older reader drops a key it does not know, so a version 6 reader would read a
+/// map that states what it did not read as one that says nothing. It refuses the map instead.
+#[test]
+fn a_version_6_reader_refuses_a_map_this_build_writes() {
+    assert_eq!(
+        SCHEMA_VERSION, 7,
+        "the coverage statement is version 7 (#1132)"
+    );
+    let map = AiInventory::build(Found::default()).with_coverage(MapCoverage {
+        not_read: vec![NotReadKind {
+            kind: ".vue".to_string(),
+            files: 1,
+        }],
+        walk_skipped_files: 0,
+    });
+    let json = map.to_json().unwrap();
+
+    let wire: AiInventoryWire = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        read_wire(wire, 6).unwrap_err(),
+        MapReadError::NewerSchema { found: 7, known: 6 },
+        "a version 6 reader must refuse a map that carries a coverage statement"
+    );
+
+    let read = AiInventory::from_json(&json).expect("this build reads its own map");
+    assert_eq!(read.coverage(), map.coverage());
+}
+
+/// A version 6 map has no `coverage` key. It still loads, and says nothing about what it did not
+/// read: never that everything was read.
+#[test]
+fn a_version_6_map_loads_with_coverage_not_stated() {
+    let map = AiInventory::build(Found::default());
+    let mut value: serde_json::Value = serde_json::from_str(&map.to_json().unwrap()).unwrap();
+    let object = value.as_object_mut().unwrap();
+    object.insert("schema_version".to_string(), serde_json::json!(6));
+    assert!(
+        object.remove("coverage").is_some(),
+        "this build writes the key"
+    );
+
+    let read = AiInventory::from_json(&value.to_string()).expect("a version 6 map still loads");
+    assert_eq!(
+        read.schema_version(),
+        6,
+        "it keeps the version it was written with"
+    );
+    assert_eq!(read.coverage(), &Coverage::NotStated);
+    assert!(
+        read.coverage()
+            .statement()
+            .contains("does not mean no call was made"),
+        "{}",
+        read.coverage().statement()
+    );
 }
