@@ -7842,6 +7842,25 @@ built binary in a workspace test (`Command::new` of a built binary, the shared o
 `// not a Camerata binary`. A spawn that leaves the folder unset on purpose carries the comment
 `// deliberately unsets the state folder` and an `env_remove` of the variable on the same command.
 
+The override has a tripwire of its own (#1134). `CAMERATA_STATE_DIR` skips the guard above, so a
+test that pointed it inside this machine's real state folders (the app data folder or the cache
+folder, worked out from `HOME` and the XDG variables, whatever the override says:
+`state_dir::real_state_folders`) would still write a run there. While a process is a test (a cargo
+test binary, or a binary that carries the marks described above), `state_dir::dir`, `cache_dir` and
+`search_dirs` refuse an override inside either real folder. A cargo test binary panics, so only the
+test that got there fails. A binary a test started prints one line (`[camerata] Refused:
+CAMERATA_STATE_DIR puts the state folder at ..., inside this machine's real state folder ...`) and
+exits with 86 before it reads or writes anything. Every run the run store creates, resumes or lists
+asks `state_dir::dir` first (`run_store::runs_dir`), so a test cannot start a run in a real folder
+by any route. A real folder that is itself inside the temp folder is a made-up home a test built
+and is not refused. The rule is the pure function `state_dir::real_folder_hit`. A doctest is
+outside the guard: its executable is not a cargo test binary and carries no mark. No doctest
+touches the state folder.
+The guard's own tests never touch a real folder: they build a stand-in (a made-up home in a temp
+folder, with `TMPDIR` pointed at a sibling folder so the home counts as outside the temp folder, as
+a real home does) in `run_store/tests/real_state_guard.rs` and
+`crates/cli/tests/spawned_binary_refuses_a_real_state_override.rs`.
+
 The per call system prompt files (`tmp/system-prompts/`) are disposable and stay in the cache
 folder. The key `<key>` is `<name>-<fnv32 of the
 canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` for several.

@@ -184,6 +184,127 @@ fn the_refusal_names_the_variable_and_both_folders() {
     assert!(!line.contains('\n'), "{line}");
 }
 
+/// The override tripwire (#1134): a test never uses a folder inside a real state folder, however
+/// it got there. Every path here is made up: nothing on this machine is read or written.
+#[test]
+fn a_test_never_uses_a_folder_inside_a_real_state_folder() {
+    let temp = Path::new("/var/tmp-x");
+    let real = [
+        PathBuf::from("/Users/auditor/Library/Application Support/camerata"),
+        PathBuf::from("/Users/auditor/Library/Caches/camerata"),
+    ];
+    for (root, folder) in [
+        // The real folder itself, a run folder under it and the staging folder beside the runs.
+        (real[0].clone(), &real[0]),
+        (real[0].join("runs/r-1"), &real[0]),
+        (real[0].join(".state-staging"), &real[0]),
+        // The old cache folder holds saved runs too.
+        (real[1].join("runs"), &real[1]),
+    ] {
+        assert_eq!(
+            real_folder_hit(true, &root, &real, temp).as_ref(),
+            Some(folder),
+            "{}",
+            root.display()
+        );
+    }
+}
+
+/// Only a folder INSIDE a real one is a hit: a sibling that shares a name prefix, a folder
+/// outside both and a folder in the temp dir are not.
+#[test]
+fn a_folder_outside_the_real_state_folders_is_never_a_hit() {
+    let temp = Path::new("/var/tmp-x");
+    let real = [
+        PathBuf::from("/Users/auditor/Library/Application Support/camerata"),
+        PathBuf::from("/Users/auditor/Library/Caches/camerata"),
+    ];
+    for root in [
+        "/Users/auditor/Library/Application Support/camerata-other/runs",
+        "/Users/auditor/Library/Application Support",
+        "/Users/auditor/camerata-scan-state/acme/camerata",
+        "/var/tmp-x/state/camerata",
+    ] {
+        assert_eq!(
+            real_folder_hit(true, Path::new(root), &real, temp),
+            None,
+            "{root}"
+        );
+    }
+}
+
+/// A process that is not under a test is never guarded: an operator who points the override at
+/// the real folder on purpose gets it.
+#[test]
+fn a_process_that_is_not_a_test_may_use_a_real_state_folder() {
+    let temp = Path::new("/var/tmp-x");
+    let real = [PathBuf::from("/home/u/.local/share/camerata")];
+    assert_eq!(
+        real_folder_hit(false, &real[0].join("runs"), &real, temp),
+        None
+    );
+}
+
+/// A made-up home inside the temp dir is not a real folder (a test that builds one is the point of
+/// the temp dir), the same exemption the default guard makes; a real folder outside it still is.
+#[test]
+fn a_state_folder_of_a_made_up_home_inside_the_temp_dir_is_not_real() {
+    let temp = Path::new("/var/tmp-x");
+    let made_up = PathBuf::from("/var/tmp-x/home/.local/share/camerata");
+    let real = PathBuf::from("/home/u/.local/share/camerata");
+    let both = [made_up.clone(), real.clone()];
+    assert_eq!(
+        real_folder_hit(true, &made_up.join("runs"), &both, temp),
+        None
+    );
+    assert_eq!(
+        real_folder_hit(true, &real.join("runs"), &both, temp),
+        Some(real)
+    );
+}
+
+/// The real folders are the platform defaults of the process's own `HOME` and XDG variables, and
+/// the override changes none of them: that is the point of the tripwire.
+#[test]
+fn the_real_state_folders_ignore_the_override() {
+    let env = StateEnv {
+        state_override: Some(OsString::from("/sandbox/state")),
+        home: Some(OsString::from("/Users/auditor")),
+        xdg_data_home: Some(OsString::from("/x/data")),
+        xdg_cache_home: Some(OsString::from("/x/cache")),
+    };
+    assert_eq!(
+        real_state_folders(Platform::MacOs, &env),
+        [
+            PathBuf::from("/Users/auditor/Library/Application Support/camerata"),
+            PathBuf::from("/Users/auditor/Library/Caches/camerata"),
+        ]
+    );
+    assert_eq!(
+        real_state_folders(Platform::Other, &env),
+        [
+            PathBuf::from("/x/data/camerata"),
+            PathBuf::from("/x/cache/camerata"),
+        ]
+    );
+}
+
+/// The refusal is one line and names the variable, the override and the real folder.
+#[test]
+fn the_override_refusal_names_the_variable_the_override_and_the_real_folder() {
+    let line = real_folder_refusal(
+        Path::new("/home/u/.local/share/camerata"),
+        Path::new("/home/u/.local/share/camerata"),
+    );
+    assert!(line.starts_with("[camerata] Refused: CAMERATA_STATE_DIR puts the state folder at"));
+    assert!(line.contains("/home/u/.local/share/camerata"), "{line}");
+    assert!(
+        line.contains("A test never reads or writes a real"),
+        "{line}"
+    );
+    assert!(!line.contains('\n'), "{line}");
+}
+
 /// This test process resolves no real folder: `dir` and `cache_dir` give a temp folder.
 #[test]
 fn a_test_process_never_resolves_a_real_folder() {

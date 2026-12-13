@@ -50,6 +50,16 @@
 //! `cargo test` a binary spawned with a bare `Command::new` inherits no such variable; there the
 //! guard is the source scan in `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`, which
 //! requires `CAMERATA_STATE_DIR` on every spawn of a built binary in a workspace test.
+//!
+//! The override has a tripwire of its own (#1134). `CAMERATA_STATE_DIR` skips the guard above, so a
+//! test that pointed it INTO this machine's real state folders ([`real_state_folders`]: the app
+//! data folder and the cache folder, from `HOME` and the XDG variables) would still write a run
+//! there. While the process is a test, [`dir`], [`cache_dir`] and [`search_dirs`] refuse such an
+//! override ([`real_folder_hit`]): a cargo test binary panics, so only the test that got there
+//! fails, and a binary a test started prints one line and exits with [`TEST_SPAWN_REFUSAL_EXIT`].
+//! The run store asks [`dir`] for every run it creates, resumes or lists, so no test reaches a real
+//! run folder by any route. A real folder inside the temp dir is a made-up home a test built, as in
+//! the default guard, and is not refused.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -152,7 +162,7 @@ pub fn resolve(platform: Platform, env: &StateEnv) -> Resolved {
 /// failing the inspection.
 pub fn dir() -> PathBuf {
     match resolve(Platform::current(), &StateEnv::from_process()) {
-        Resolved::Override(dir) => dir,
+        Resolved::Override(dir) => not_a_real_folder(dir),
         Resolved::Default { new, old } => migrate::settled(&new, &old),
     }
 }
@@ -163,7 +173,7 @@ pub fn dir() -> PathBuf {
 /// override.
 pub fn search_dirs() -> Vec<PathBuf> {
     match resolve(Platform::current(), &StateEnv::from_process()) {
-        Resolved::Override(dir) => vec![dir],
+        Resolved::Override(dir) => vec![not_a_real_folder(dir)],
         Resolved::Default { new, old } if under_test_outside_temp(&new, &old) => {
             vec![migrate::settled(&new, &old)]
         }
@@ -285,7 +295,7 @@ pub fn runs_moved_since(new: &Path, since: u64) -> usize {
 /// a system that empties it loses nothing a run needs.
 pub fn cache_dir() -> PathBuf {
     match resolve(Platform::current(), &StateEnv::from_process()) {
-        Resolved::Override(dir) => dir,
+        Resolved::Override(dir) => not_a_real_folder(dir),
         Resolved::Default { new, old } if under_test_outside_temp(&new, &old) => test_state_dir(),
         Resolved::Default { old, .. } => old,
     }
@@ -356,13 +366,9 @@ fn under_test_outside_temp(new: &Path, old: &Path) -> bool {
     let test_binary = std::env::current_exe()
         .ok()
         .is_some_and(|exe| is_cargo_test_binary(&exe));
-    let started_by_test = HARNESS_ENV
-        .iter()
-        .chain(std::iter::once(&TEST_SPAWN_ENV))
-        .any(|v| std::env::var_os(v).is_some());
     match test_guard(
         test_binary,
-        started_by_test,
+        started_by_test(),
         new,
         old,
         &std::env::temp_dir(),
@@ -374,6 +380,16 @@ fn under_test_outside_temp(new: &Path, old: &Path) -> bool {
             std::process::exit(TEST_SPAWN_REFUSAL_EXIT)
         }
     }
+}
+
+/// True when this process carries a mark that a test started it: nextest's `NEXTEST_RUN_ID`,
+/// cargo's `CARGO_TARGET_TMPDIR` from a runner that passes it on or [`TEST_SPAWN_ENV`] from the
+/// shared spawn helper. The data folder guard (`data_dir`) reads the same marks.
+pub(crate) fn started_by_test() -> bool {
+    HARNESS_ENV
+        .iter()
+        .chain(std::iter::once(&TEST_SPAWN_ENV))
+        .any(|v| std::env::var_os(v).is_some())
 }
 
 /// What the test guard does with a default location.
@@ -405,6 +421,92 @@ fn test_guard(
     }
 }
 
+/// The override tripwire (#1134): `dir` as the override resolved it, unless this process is a test
+/// and `dir` is inside a real state folder of this machine. See the module docs.
+fn not_a_real_folder(dir: PathBuf) -> PathBuf {
+    if !under_test() {
+        return dir;
+    }
+    let real = real_state_folders(Platform::current(), &StateEnv::from_process());
+    match real_folder_hit(true, &dir, &real, &std::env::temp_dir()) {
+        None => dir,
+        Some(hit) => {
+            let line = real_folder_refusal(&dir, &hit);
+            if is_this_a_cargo_test_binary() {
+                // In process: only the test that got here fails.
+                panic!("{line}");
+            }
+            eprintln!("{line}");
+            std::process::exit(TEST_SPAWN_REFUSAL_EXIT)
+        }
+    }
+}
+
+/// True when this process is a test: a cargo test binary, or a binary a test started.
+pub fn under_test() -> bool {
+    is_this_a_cargo_test_binary() || started_by_test()
+}
+
+/// Whether this process is a cargo test binary, asked once.
+fn is_this_a_cargo_test_binary() -> bool {
+    static IS_TEST_BINARY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IS_TEST_BINARY.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .is_some_and(|exe| is_cargo_test_binary(&exe))
+    })
+}
+
+/// The one line the tripwire prints (or panics with): the override, the real folder it is in and
+/// the fix.
+fn real_folder_refusal(dir: &Path, real: &Path) -> String {
+    format!(
+        "[camerata] Refused: {STATE_DIR_ENV} puts the state folder at {}, inside this machine's \
+         real state folder {}, and this is a test. A test never reads or writes a real state \
+         folder: set {STATE_DIR_ENV} to a temp folder.",
+        dir.display(),
+        real.display()
+    )
+}
+
+/// This machine's real state folders: the app data folder and the cache folder an earlier version
+/// used, from `HOME` and the XDG variables, whatever the override says.
+pub fn real_state_folders(platform: Platform, env: &StateEnv) -> [PathBuf; 2] {
+    [
+        default_dir_for(
+            platform,
+            None,
+            env.home.as_deref(),
+            env.xdg_data_home.as_deref(),
+        ),
+        cache_dir_for(
+            platform,
+            None,
+            env.home.as_deref(),
+            env.xdg_cache_home.as_deref(),
+        ),
+    ]
+}
+
+/// The pure rule behind the override tripwire (#1134): the real folder `root` is inside, when this
+/// is a test. A real folder that is itself inside `temp` is a made-up home a test built (the same
+/// exemption the default guard makes), so it is not real here. `Path::starts_with` compares whole
+/// path components, so `camerata-other` is not inside `camerata`.
+pub fn real_folder_hit(
+    under_test: bool,
+    root: &Path,
+    real: &[PathBuf],
+    temp: &Path,
+) -> Option<PathBuf> {
+    if !under_test {
+        return None;
+    }
+    real.iter()
+        .filter(|folder| !folder.starts_with(temp))
+        .find(|folder| root.starts_with(folder))
+        .cloned()
+}
+
 /// The one line a binary a test started prints before it exits with [`TEST_SPAWN_REFUSAL_EXIT`].
 fn refusal(new: &Path, old: &Path) -> String {
     format!(
@@ -424,7 +526,7 @@ fn test_state_dir() -> PathBuf {
 }
 
 /// True when `exe` is a cargo test binary (`target/<profile>/deps/<name>-<hash>`).
-fn is_cargo_test_binary(exe: &Path) -> bool {
+pub(crate) fn is_cargo_test_binary(exe: &Path) -> bool {
     exe.parent()
         .and_then(Path::file_name)
         .is_some_and(|dir| dir == "deps")
