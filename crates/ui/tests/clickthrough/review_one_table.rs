@@ -343,6 +343,31 @@ fn a_groups_outliers_are_links_that_open_the_outlier() {
     stack.assert_no_model_calls();
 }
 
+/// A door from the Escalations lane opens the row in the Tree; the shell kept the lane it left,
+/// and its "Back to Escalations" returns there. Switching to that lane any other way drops it.
+#[test]
+fn back_to_the_escalations_lane_after_a_door_into_the_tree() {
+    let stack = Stack::open(Seed::Base);
+    stack.click(".triage-tab", "Escalations");
+    stack.wait_for("a queue row", "T.count('.queue-row') > 0");
+    assert_eq!(stack.js("T.count('#lane-back')").as_u64(), Some(0));
+    stack.click(".queue-row .col-loc", "");
+    stack.click("button", "Open in the tree");
+    stack.wait_for("the Tree lane", "T.count('.review-table') === 1");
+    stack.wait_for(
+        "the lane Back control",
+        "T.has('#lane-back', 'Back to Escalations')",
+    );
+    stack.click("#lane-back", "Back to Escalations");
+    stack.wait_for("the Escalations lane", "T.count('.queue-row') > 0");
+    assert_eq!(
+        stack.js("T.count('#lane-back')").as_u64(),
+        Some(0),
+        "back is one step: the control goes once it is used"
+    );
+    stack.assert_no_model_calls();
+}
+
 #[test]
 fn the_tree_lane_has_no_cut_header_and_no_word_broken_mid_word() {
     let model = Model::load();

@@ -37,6 +37,35 @@ impl JumpOrigin {
     }
 }
 
+/// The lane a door from another lane left, kept by the shell so every lane has a way back
+/// (#1137). It is one step: using it, or opening a lane from the tabs, drops it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaneOrigin {
+    pub lane: super::shell::Lane,
+}
+
+impl LaneOrigin {
+    /// The words of the shell's "Back to" control.
+    pub fn label(&self) -> String {
+        format!("Back to {}", self.lane.label())
+    }
+}
+
+/// What a door does to the shell's origin: a door that opens another lane remembers the lane it
+/// left; a door into the lane the reviewer is already in changes nothing (the lane's own "Back
+/// to" handles rows inside it).
+pub fn lane_origin_after_door(
+    current: super::shell::Lane,
+    wanted: super::shell::Lane,
+    kept: Option<LaneOrigin>,
+) -> Option<LaneOrigin> {
+    if current == wanted {
+        kept
+    } else {
+        Some(LaneOrigin { lane: current })
+    }
+}
+
 /// What a jump does to the origin: a jump to the row the reviewer is already on changes nothing
 /// (it would otherwise leave a "Back to" that returns to the same place), and any other jump
 /// remembers the row it left. A jump from nowhere (no row focused) keeps an earlier origin.
@@ -87,6 +116,30 @@ mod tests {
         let after = origin_after_jump(Some(origin("a")), Some(origin("b")), "b");
         assert_eq!(after, Some(origin("a")));
         assert_eq!(origin_after_jump(None, Some(origin("b")), "b"), None);
+    }
+
+    #[test]
+    fn a_door_from_another_lane_remembers_that_lane_and_one_into_the_same_lane_does_not() {
+        use super::super::shell::Lane;
+        let back = lane_origin_after_door(Lane::Escalations, Lane::Tree, None);
+        assert_eq!(
+            back,
+            Some(LaneOrigin {
+                lane: Lane::Escalations
+            })
+        );
+        assert_eq!(back.unwrap().label(), "Back to Escalations");
+        // Inside the lane it is the lane's own "Back to"; the shell keeps what it had.
+        assert_eq!(lane_origin_after_door(Lane::Tree, Lane::Tree, None), None);
+        let kept = Some(LaneOrigin {
+            lane: Lane::EngineCheck,
+        });
+        assert_eq!(lane_origin_after_door(Lane::Tree, Lane::Tree, kept), kept);
+        // A second door goes back one step: the lane it left last.
+        assert_eq!(
+            lane_origin_after_door(Lane::Tree, Lane::EngineCheck, kept),
+            Some(LaneOrigin { lane: Lane::Tree })
+        );
     }
 
     #[test]
