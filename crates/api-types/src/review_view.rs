@@ -594,6 +594,16 @@ pub struct LaneCounts {
     pub engine_check_off: bool,
     /// "Flat view": the rows of the flat queue.
     pub flat_rows: usize,
+    /// The run has an AI section (#759): the AI lane shows. Left out of the JSON when false, so a
+    /// run with no AI use reads as before.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ai: bool,
+}
+
+/// `skip_serializing_if` for a flag that is left out when off.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// Decisions and edits that no longer sit well on this run (spec section 8: stale, moved, new).

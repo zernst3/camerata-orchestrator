@@ -438,7 +438,7 @@ fn the_manifest_states_the_new_schema_versions() {
             .unwrap_or_else(|| panic!("no {path} in the manifest"))["schema_version"]
             .clone()
     };
-    assert_eq!(version(INSPECTION), "inspection/1.1");
+    assert_eq!(version(INSPECTION), "inspection/1.2");
     assert_eq!(version(TICKETS), "tickets/2.0");
     assert_eq!(
         version(camerata_api_types::package_paths::ALL_FINDINGS_JSON),

@@ -412,6 +412,15 @@ fn served_the_earlier(path: &str, fx: &Fixture, status: StatusCode, body: &Value
         "/api/projects/:id/chat/finding" => {
             assert_eq!(status, StatusCode::OK, "{body}");
         }
+        "/api/projects/:id/review/ai" => {
+            // The earlier inspection recorded no AI map: its own read says so, not the latest's.
+            assert_eq!(status, StatusCode::CONFLICT, "{body}");
+            assert_eq!(
+                code(body),
+                camerata_api_types::ai_inventory::NO_AI_USE_CODE,
+                "{body}"
+            );
+        }
         "/api/projects/:id/rewrite-advisory" => {
             assert_eq!(status, StatusCode::OK, "{body}");
             assert_eq!(
@@ -527,6 +536,7 @@ per_route! {
     review_sites: "GET" "/api/projects/:id/review/sites";
     review_queue: "GET" "/api/projects/:id/review/queue";
     review_engine_check: "GET" "/api/projects/:id/review/engine-check";
+    review_ai: "GET" "/api/projects/:id/review/ai";
     engine_check_verdict: "POST" "/api/projects/:id/review/engine-check/:key";
     review_export_gate: "GET" "/api/projects/:id/review/export-gate";
     review_settings: "GET" "/api/projects/:id/review/settings";

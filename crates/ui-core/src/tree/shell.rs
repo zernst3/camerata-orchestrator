@@ -1,7 +1,7 @@
 //! The review shell: the lane switcher and the progress strip (spec section 4).
 //!
 //! ```text
-//! [ Tree 1,204 undecided ] [ Escalations 347 ] [ Engine Check 50 ] [ Flat view ] [ Settings ]
+//! [ Tree 1,204 undecided ] [ Escalations 347 ] [ Engine Check 50 ] [ Flat view ] [ Settings ] [ AI ]
 //! Undecided 1,204 of 30,112 . Confirmed 27,900 . Ignored 600 . FP 310 . Tech debt 98 . Held 3
 //! ```
 
@@ -12,7 +12,8 @@ use crate::triage::TriageCounts;
 
 use super::thousands;
 
-/// One lane of the review screen. `1` to `5` switch to them in this order.
+/// One lane of the review screen. `1` to `6` switch to them in this order. The AI lane (#759)
+/// shows only for a run with AI use ([`lane_can_show`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lane {
     Tree,
@@ -20,16 +21,18 @@ pub enum Lane {
     EngineCheck,
     Flat,
     Settings,
+    Ai,
 }
 
 impl Lane {
     /// Every lane, in switcher order.
-    pub const ALL: [Lane; 5] = [
+    pub const ALL: [Lane; 6] = [
         Self::Tree,
         Self::Escalations,
         Self::EngineCheck,
         Self::Flat,
         Self::Settings,
+        Self::Ai,
     ];
 
     /// The tab's name.
@@ -40,6 +43,7 @@ impl Lane {
             Self::EngineCheck => "Engine Check",
             Self::Flat => "Flat view",
             Self::Settings => "Settings",
+            Self::Ai => "AI",
         }
     }
 
@@ -51,6 +55,7 @@ impl Lane {
             Self::EngineCheck => '3',
             Self::Flat => '4',
             Self::Settings => '5',
+            Self::Ai => '6',
         }
     }
 
@@ -62,12 +67,28 @@ impl Lane {
             Self::EngineCheck => "engine-check",
             Self::Flat => "flat",
             Self::Settings => "settings",
+            Self::Ai => "ai",
         }
     }
 
     /// Whether the lane's screen is built. The tabs of a lane that is not show and say so.
     pub fn is_built(self) -> bool {
-        matches!(self, Self::Tree | Self::Flat)
+        matches!(self, Self::Tree | Self::Flat | Self::Ai)
+    }
+}
+
+/// Whether `lane` can show for the run whose lane counts are `lanes` (`None` while the shell is
+/// still loading): every lane but the AI lane always can; the AI lane only for a run with AI use
+/// (#759). A switch to a lane that cannot show does nothing.
+pub fn lane_can_show(lane: Lane, lanes: Option<&LaneCounts>) -> bool {
+    lane != Lane::Ai || lanes.is_some_and(|l| l.ai)
+}
+
+/// A tab's hover text.
+pub fn tab_title(lane: Lane) -> String {
+    match lane {
+        Lane::Ai => crate::ai_lane::TAB_HOVER.to_string(),
+        _ => format!("Press {} to switch to {}", lane.digit(), lane.label()),
     }
 }
 
@@ -81,10 +102,12 @@ pub struct LaneTab {
     pub active: bool,
 }
 
-/// The tabs for the lane counts the shell returned, with `active` marked.
+/// The tabs for the lane counts the shell returned, with `active` marked. The AI tab is there only
+/// for a run with AI use.
 pub fn lane_tabs(lanes: &LaneCounts, active: Lane) -> Vec<LaneTab> {
     Lane::ALL
         .iter()
+        .filter(|&&lane| lane_can_show(lane, Some(lanes)))
         .map(|&lane| {
             let (label, count) = match lane {
                 Lane::Tree => (
@@ -99,7 +122,7 @@ pub fn lane_tabs(lanes: &LaneCounts, active: Lane) -> Vec<LaneTab> {
                     lane.label().to_string(),
                     Some(thousands(lanes.engine_check)),
                 ),
-                Lane::Flat | Lane::Settings => (lane.label().to_string(), None),
+                Lane::Flat | Lane::Settings | Lane::Ai => (lane.label().to_string(), None),
             };
             LaneTab {
                 lane,
@@ -111,8 +134,9 @@ pub fn lane_tabs(lanes: &LaneCounts, active: Lane) -> Vec<LaneTab> {
         .collect()
 }
 
-/// The lane a key switches to: `1` to `5`, only when no text field holds focus and no modifier
-/// that changes the press is held.
+/// The lane a key switches to: `1` to `6`, only when no text field holds focus and no modifier
+/// that changes the press is held. Whether the lane can show for the run is the host's to check
+/// ([`lane_can_show`]): `6` does nothing on a run with no AI use.
 pub fn lane_for_key(key: &str, ctrl_alt_meta: bool, text_focused: bool) -> Option<Lane> {
     if text_focused || ctrl_alt_meta {
         return None;
@@ -210,6 +234,7 @@ mod tests {
             engine_check: 50,
             engine_check_off: false,
             flat_rows: 600,
+            ai: false,
         };
         let tabs = lane_tabs(&lanes, Lane::Tree);
         let text: Vec<(String, Option<String>, bool)> = tabs
@@ -247,13 +272,14 @@ mod tests {
     }
 
     #[test]
-    fn one_to_five_switch_lanes_only_without_a_text_field_or_a_modifier() {
+    fn one_to_six_switch_lanes_only_without_a_text_field_or_a_modifier() {
         for (key, lane) in [
             ("1", Lane::Tree),
             ("2", Lane::Escalations),
             ("3", Lane::EngineCheck),
             ("4", Lane::Flat),
             ("5", Lane::Settings),
+            ("6", Lane::Ai),
         ] {
             assert_eq!(lane_for_key(key, false, false), Some(lane));
             assert_eq!(
@@ -267,12 +293,71 @@ mod tests {
                 "Ctrl, Alt or Cmd is held"
             );
         }
-        assert_eq!(lane_for_key("6", false, false), None);
+        assert_eq!(lane_for_key("7", false, false), None);
         assert_eq!(lane_for_key("11", false, false), None);
         assert_eq!(lane_for_key("a", false, false), None);
         // The digits are in the order of ALL.
         let digits: String = Lane::ALL.iter().map(|l| l.digit()).collect();
-        assert_eq!(digits, "12345");
+        assert_eq!(digits, "123456");
+    }
+
+    #[test]
+    fn the_ai_tab_is_sixth_and_shows_only_for_a_run_with_ai_use() {
+        let without = data().shell.lanes;
+        assert!(!without.ai);
+        let labels = |lanes: &LaneCounts| -> Vec<String> {
+            lane_tabs(lanes, Lane::Tree)
+                .into_iter()
+                .map(|t| t.label)
+                .collect()
+        };
+        assert!(!labels(&without).contains(&"AI".to_string()));
+        let with = LaneCounts {
+            ai: true,
+            ..without
+        };
+        assert_eq!(
+            labels(&with),
+            vec![
+                "Tree",
+                "Escalations",
+                "Engine Check",
+                "Flat view",
+                "Settings",
+                "AI"
+            ]
+        );
+        let ai = lane_tabs(&with, Lane::Ai)
+            .into_iter()
+            .find(|t| t.lane == Lane::Ai)
+            .unwrap();
+        assert!(ai.active);
+        assert_eq!(ai.count, None, "the AI lane counts nothing");
+        assert_eq!(
+            tab_title(Lane::Ai),
+            "What the inspection found about the AI in this app."
+        );
+        assert_eq!(
+            tab_title(Lane::EngineCheck),
+            "Press 3 to switch to Engine Check"
+        );
+    }
+
+    #[test]
+    fn six_does_nothing_on_a_run_with_no_ai_use() {
+        let without = data().shell.lanes;
+        let with = LaneCounts {
+            ai: true,
+            ..without
+        };
+        let wanted = lane_for_key("6", false, false).unwrap();
+        assert!(!lane_can_show(wanted, Some(&without)));
+        assert!(!lane_can_show(wanted, None), "not before the shell is read");
+        assert!(lane_can_show(wanted, Some(&with)));
+        for lane in Lane::ALL.into_iter().filter(|l| *l != Lane::Ai) {
+            assert!(lane_can_show(lane, Some(&without)), "{lane:?}");
+            assert!(lane_can_show(lane, None), "{lane:?}");
+        }
     }
 
     #[test]
@@ -310,11 +395,18 @@ mod tests {
     #[test]
     fn only_the_tree_and_the_flat_lane_are_built_here() {
         let built: Vec<Lane> = Lane::ALL.into_iter().filter(|l| l.is_built()).collect();
-        assert_eq!(built, vec![Lane::Tree, Lane::Flat]);
+        assert_eq!(built, vec![Lane::Tree, Lane::Flat, Lane::Ai]);
         let slugs: Vec<&str> = Lane::ALL.iter().map(|l| l.slug()).collect();
         assert_eq!(
             slugs,
-            ["tree", "escalations", "engine-check", "flat", "settings"]
+            [
+                "tree",
+                "escalations",
+                "engine-check",
+                "flat",
+                "settings",
+                "ai"
+            ]
         );
         assert!(!NO_INSPECTION.contains('\u{2014}'));
         assert!(!NOT_GROUP_REVIEWED.contains('\u{2014}'));
