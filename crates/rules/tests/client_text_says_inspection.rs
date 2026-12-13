@@ -5,12 +5,16 @@
 //! - **No re-scan, anywhere.** No client-reaching field (`common::client_reaching_fields`) says
 //!   "rescan", "re-scan" or any of their forms. Only this inspection is ever run again, so the
 //!   word can only mean it. "Verify by re-running the inspection" is the wording.
-//! - **No scan in a remediation, unless it names another tool's scan.** A remediation is what the
-//!   client is told to do, so every word with the stem `scan` in it must sit inside one of the
-//!   phrases of [`OTHER_SCANS`]: each names a scan the client runs with a tool of their own
-//!   (CodeQL code scanning, osv-scanner, a secret scan, a linter or an AST check) or a database's
-//!   own table scan. The list is closed: a new remediation that says "scan" for anything else
-//!   fails here, and the fix is to reword it, not to widen the list.
+//! - **No scan in any client-reaching field, unless it names another tool's scan.** Every word
+//!   with the stem `scan` in a title, summary, decision text, option label, directive, why,
+//!   remediation, finding text or escalation condition must sit inside one of the phrases of
+//!   [`OTHER_SCANS`]: each names a scan the client runs with a tool of their own (CodeQL code
+//!   scanning, osv-scanner, Semgrep, a secret scan, a linter or an AST check) or a database's
+//!   own table scan. The list is closed: new text that says "scan" for anything else fails here,
+//!   and the fix is to reword it, not to widen the list.
+//!
+//! Identifiers are not text: a rule id, an option id and a `[[sources]].linter` keep their
+//! names (`CICD-SEMGREP-SECURITY-SCAN-1` stays), so those slots are skipped.
 
 mod common;
 
@@ -18,7 +22,7 @@ use camerata_rules::{corpus_path, load_corpus_lenient, RuleSet};
 use common::client_reaching_fields;
 
 /// The phrases in which "scan" names something other than this inspection, each with what it is.
-/// Matched case-blind against the remediation text.
+/// Matched case-blind against the text of a client-reaching field.
 const OTHER_SCANS: &[(&str, &str)] = &[
     (
         "codeql code scanning",
@@ -95,22 +99,23 @@ fn own_scans(text: &str) -> Vec<String> {
     out
 }
 
+/// Whether a slot holds an identifier (a rule id, an option id or a source's linter name) rather
+/// than prose. Identifiers keep their names, so the gate does not read them.
+fn is_identifier(loc: &str) -> bool {
+    loc == "rule id" || loc.starts_with("option id ") || loc.starts_with("source linter ")
+}
+
 fn offenders(corpus: &RuleSet) -> Vec<String> {
-    // A re-scan in a remediation breaks both gates; it is listed once.
     let mut out = std::collections::BTreeSet::new();
     for f in client_reaching_fields(corpus) {
         for w in rescan_words(f.text) {
-            out.insert(format!("{} {}: says {w:?}", f.rule_id, f.loc));
+            out.insert(format!("{}: {}: says {w:?}", f.rule_id, f.loc));
         }
-    }
-    for rule in corpus.iter() {
-        for o in &rule.options {
-            let Some(text) = o.remediation.as_deref() else {
-                continue;
-            };
-            for w in own_scans(text) {
-                out.insert(format!("{} {}.remediation: says {w:?}", rule.id.0, o.id));
-            }
+        if is_identifier(&f.loc) {
+            continue;
+        }
+        for w in own_scans(f.text) {
+            out.insert(format!("{}: {}: says {w:?}", f.rule_id, f.loc));
         }
     }
     out.into_iter().collect()
@@ -151,19 +156,38 @@ fn the_matcher_finds_our_own_scan_and_spares_another_tools() {
 }
 
 #[tokio::test]
-async fn every_allowed_phrase_is_still_used_by_a_remediation() {
-    // A phrase no remediation uses any more is dead weight that would let a later rule through.
+async fn every_allowed_phrase_is_still_used_by_a_client_reaching_field() {
+    // A phrase no field uses any more is dead weight that would let a later rule through.
     let (corpus, _) = load_corpus_lenient(&corpus_path()).await;
-    let remediations: Vec<String> = corpus
+    let texts: Vec<String> = client_reaching_fields(&corpus)
         .iter()
-        .flat_map(|r| r.options.iter())
-        .filter_map(|o| o.remediation.as_deref())
-        .map(str::to_ascii_lowercase)
+        .filter(|f| !is_identifier(&f.loc))
+        .map(|f| f.text.to_ascii_lowercase())
         .collect();
     for (phrase, what) in OTHER_SCANS {
         assert!(
-            remediations.iter().any(|t| t.contains(phrase)),
-            "{phrase:?} ({what}) is in no remediation: drop it"
+            texts.iter().any(|t| t.contains(phrase)),
+            "{phrase:?} ({what}) is in no client-reaching field: drop it"
         );
     }
+}
+
+#[tokio::test]
+async fn the_gate_reads_every_prose_field_and_skips_identifiers() {
+    // Planted in every slot of a synthetic rule: each prose slot must be reported, none of the
+    // identifier slots, and the source's linter (an identifier) must not be.
+    let (_dir, corpus) = common::load_planted("scan").await;
+    let found = offenders(&corpus);
+    for loc in common::PLANTED_LOCATIONS {
+        assert!(
+            found.iter().any(|o| o.starts_with(loc)),
+            "{loc} is not read by the gate: {found:?}"
+        );
+    }
+    assert!(
+        found.iter().all(|o| !o.contains("rule id")
+            && !o.contains("option id")
+            && !o.contains("source linter")),
+        "an identifier slot was reported: {found:?}"
+    );
 }
