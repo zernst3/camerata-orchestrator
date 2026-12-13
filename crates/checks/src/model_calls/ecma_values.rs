@@ -760,7 +760,7 @@ pub(super) fn recognized(
 /// The scope of a call, following the identity rule's conventions
 /// ([`crate::ai_app::inventory::Scope`]): classes and the objects that hold methods are a
 /// segment, a function bound to a name takes that name, a callback is named by its call.
-fn scope_of(node: Node<'_>, source: &str) -> Scope {
+pub(super) fn scope_of(node: Node<'_>, source: &str) -> Scope {
     let mut segments: Vec<String> = Vec::new();
     let mut current = node.parent();
     while let Some(n) = current {

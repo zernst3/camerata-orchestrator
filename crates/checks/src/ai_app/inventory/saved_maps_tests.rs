@@ -74,9 +74,10 @@ fn a_new_map_writes_its_unread_list_even_when_empty() {
 /// The owner's ruling on PR 1044: the unread list reads as "every file was read" when it is
 /// missing, so a build from before it (schema version 4) would read a map with unread files as
 /// complete. The list bumped the schema to 5, and a reader pinned to version 4 refuses the map.
+/// #459 and #460 moved it to 6, which `stores_status_tests.rs` pins.
 #[test]
 fn a_version_4_reader_refuses_a_map_this_build_writes() {
-    assert_eq!(SCHEMA_VERSION, 5, "the unread list is version 5 (#835)");
+    const { assert!(SCHEMA_VERSION >= 5, "the unread list is version 5 (#835)") };
     let map = AiInventory::build(Found {
         unread: vec![UnreadFile {
             file: "src/deep.ts".to_string(),
@@ -89,7 +90,10 @@ fn a_version_4_reader_refuses_a_map_this_build_writes() {
     let wire: AiInventoryWire = serde_json::from_str(&json).unwrap();
     assert_eq!(
         read_wire(wire, 4).unwrap_err(),
-        MapReadError::NewerSchema { found: 5, known: 4 },
+        MapReadError::NewerSchema {
+            found: SCHEMA_VERSION,
+            known: 4
+        },
         "a version 4 reader must refuse a map that may list unread files"
     );
 
