@@ -962,14 +962,54 @@ pub(crate) async fn onboard_draft_get(State(state): State<AppState>) -> axum::re
     Json(state.draft.load(&pid)).into_response()
 }
 
-/// Save/replace the active project's onboarding draft (opaque blob; the UI owns its shape).
+/// The sentence for a draft above the limit: its size when known, the limit, and what to do.
+pub(crate) fn draft_too_large_sentence(size: Option<u64>, limit: usize) -> String {
+    let mb = |n: f64| format!("{:.1} MB", n / (1024.0 * 1024.0));
+    let size = size.map_or_else(|| "more than the limit".to_string(), |n| mb(n as f64));
+    format!(
+        "This saved inspection is too large to keep: it is {size} and the most Camerata saves is {}. Narrow the inspection to fewer repositories or rules.",
+        mb(limit as f64)
+    )
+}
+
+/// Save/replace the active project's onboarding draft (opaque blob; the UI owns its shape). This
+/// route reads its own body, up to [`ONBOARD_DRAFT_BODY_LIMIT_BYTES`]: above it nothing is kept
+/// and the reply says why (413), never a bare framework error.
 pub(crate) async fn onboard_draft_save(
     State(state): State<AppState>,
-    Json(body): Json<serde_json::Value>,
-) -> Json<serde_json::Value> {
+    headers: axum::http::HeaderMap,
+    body: axum::body::Body,
+) -> axum::response::Response {
+    let declared = headers
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    let refuse = |size: Option<u64>| {
+        (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(serde_json::json!({
+                "ok": false,
+                "message": draft_too_large_sentence(size, ONBOARD_DRAFT_BODY_LIMIT_BYTES),
+            })),
+        )
+            .into_response()
+    };
+    if declared.is_some_and(|n| n > ONBOARD_DRAFT_BODY_LIMIT_BYTES as u64) {
+        return refuse(declared);
+    }
+    let Ok(bytes) = axum::body::to_bytes(body, ONBOARD_DRAFT_BODY_LIMIT_BYTES).await else {
+        return refuse(declared);
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "message": "The saved inspection could not be read as JSON, so nothing was kept." })),
+        )
+            .into_response();
+    };
     let pid = active_project_id(&state);
-    state.draft.save(&pid, body);
-    Json(serde_json::json!({ "ok": true }))
+    state.draft.save(&pid, value);
+    Json(serde_json::json!({ "ok": true })).into_response()
 }
 
 /// Drop the active project's onboarding draft (completed, or starting fresh).

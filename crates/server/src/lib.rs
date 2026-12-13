@@ -1933,10 +1933,9 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/onboard/draft",
             // An inspection of 10,000 findings is several megabytes; the framework's 2 MiB default
-            // refused its save, silently losing "Continue where you left off" (#1137).
-            get(onboard_draft_get).post(onboard_draft_save).layer(
-                axum::extract::DefaultBodyLimit::max(ONBOARD_DRAFT_BODY_LIMIT_BYTES),
-            ),
+            // refused its save, silently losing "Continue where you left off" (#1137). The handler reads
+            // the body itself with this route's own limit; no other route's limit moves.
+            get(onboard_draft_get).post(onboard_draft_save),
         )
         .route("/api/onboard/draft/clear", post(onboard_draft_clear))
         .route("/api/projects/:id/repo-health", get(project_repo_health))
