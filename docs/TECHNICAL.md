@@ -13271,14 +13271,10 @@ much as what the code costs. New tests follow the three patterns below. A loose 
 the expected time, which only stops a hang, is allowed (the 120 s bounds in
 `ai_only_tool_set_tests.rs` and `intel_refusal_tests.rs`, the 10 s and 20 s watchdogs over a
 300 ms probe deadline in the two `probe_deadline_tests.rs`, and the #994 watchdogs below). The
-checks #704, #629 and #994 named are converted. Tight wall-time checks remain elsewhere and are
-tracked in #1021, among them `key_reader.rs` and `cli_system_prompt_tests.rs` (under 6 s against a
-process the test started), `stream_tests.rs` (under 3 s), `rate_limit.rs` (four under 50 ms),
-`held_tree/tests.rs` (30,000 rows under 1.5 s), the operator stop `listener_tests.rs` and
-`inspect_stop_signal_e2e.rs` (under 10.5 s), `clickthrough/app_server.rs` (under 2 s), and the
+checks #704, #629 and #994 named are converted. The wall-time checks #1021 tracked are settled in the list below (the #1021 checks). The
 assertions of `Highlighted` at the 250 ms default budget in `highlight.rs`
-(`every_language_yields_keyword_string_and_comment_spans`) and `onboard/source_file.rs`. The #994
-conversions:
+(`every_language_yields_keyword_string_and_comment_spans`) and `onboard/source_file.rs` are still
+open and are not part of #1021. The #994 conversions:
 
 - `highlight.rs`: "skipped quickly" (two 1 s bounds) is a work count. A per-thread count of
   tree-sitter parses (test builds only) shows the structural guard skips deep nesting and a
@@ -13306,6 +13302,36 @@ conversions:
   `operator_stop_tests.rs` (`a_stop_with_no_submit_on_its_way_does_not_wait_out_the_drain`): time
   moves only when every task sleeps, so a stop that waited out the drain ends exactly `STOP_DRAIN`
   after the signal.
+
+**The #1021 checks.** Each listed check is either event based, or keeps its wall-time bound with
+a mutant proving the bound catches the fault it exists for. No bound was raised. A kept bound still
+measures wall time, so a busy machine can fail it; the mutant proof shows the bound is what catches
+the regression. The mutant results are in `docs/MUTATION_TESTING.md` (the #1021 row).
+
+- `rate_limit.rs`, four tests (event based): the clock is paused with `start_paused`. A call that
+  does not block completes on its first poll under a zero-length timeout, so no wall time is
+  measured. The parking test checks the third call is still parked 29 s in and is released by the
+  first refill token at 30 s. The keying test also checks that a third call of either spelling parks.
+- Kept bounds, each with a mutant:
+  - `key_reader.rs`, a hung helper under 6 s: with the deadline check removed the helper runs its
+    30 s sleep and the bound fails. The module is compiled on macOS only, so its proof was run on
+    Linux with the platform gates widened locally and not committed.
+  - `cli_system_prompt_tests.rs`, a stuck prompt writer under 6 s: a grace four times longer takes
+    9.2 s.
+  - `stream_tests.rs`, the header idle window under 3 s: a window ten times longer fails at the bound.
+  - `held_tree/tests.rs`, 30,000 rows under 1.5 s: a placement loop that rescans every placed row
+    takes 5.98 s.
+  - `listener_tests.rs`, the window plus 500 ms: a 1 s delay on the exit path ends at 3.02 s against
+    a 2.5 s window.
+  - `listener_tests.rs`, under 3.5 s after a third Ctrl+C: with the cut removed the forced exit
+    waits out the cancel and takes 7.0 s.
+  - `listener_tests.rs`, a second signal on a settled stop under 2 s: a 2.5 s delay fails at 2.50 s.
+  - `inspect_stop_signal_e2e.rs`, the three 10.5 s bounds: the same 1 s exit delay ends the stop at
+    11.04 to 11.05 s.
+  - `clickthrough/app_server.rs`, a call to the dead address under 2 s: a 2.5 s delay on the
+    response fails at 2.55 s.
+  - `clickthrough/app_server.rs`, the OpenRouter lookup inside its 2 s poll: a 2.5 s delay before
+    the lookup ends the poll with nothing recorded.
 
 The three patterns:
 
