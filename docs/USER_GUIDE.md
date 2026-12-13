@@ -2281,6 +2281,13 @@ would be refused, with the reason shown in the panel:
   start. The pre-flight says a real run would refuse to go on: the spend limit is under the
   projection..." followed by the amount a limit must reach.
 
+**With the AI review off** (**Checks to run** set to **Deterministic checks only**) the run calls no
+model, so the pre-flight shows no projected cost, no suggested spend limit and no cost warning, and it
+does not show the command line's text, which carries the projection. In their place it says **This run
+makes no model calls, so it has no cost to project.** It still shows the lines and the files admitted,
+each repo's files left out by reason, and the file warnings. Start is not affected: the server never
+checks a spend limit against a run that calls no model.
+
 Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) closes the
 pre-flight, so the inspection sent is always the one the pre-flight was shown for; press Inspect again.
 **Back** closes it without sending anything. The server makes the same two checks when a start reaches
