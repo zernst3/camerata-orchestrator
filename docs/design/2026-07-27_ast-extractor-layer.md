@@ -475,8 +475,8 @@ design's explicit FP-avoidance stance, EVERY resolution path fails false-negativ
   extension/index-file priority list (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, then
   `/index.*`). Bare specifiers only resolve through a `tsconfig.json` `compilerOptions.paths`
   alias (read from the same file slice, `serde_json`-parsed — already a crate dependency, no
-  new one needed); a malformed or JSONC-with-comments `tsconfig.json` degrades to "no aliases"
-  rather than erroring the whole resolver.
+  new one needed); a `tsconfig.json` with comments or trailing commas is read as JSONC (#1066); a
+  malformed one degrades to "no aliases" rather than erroring the whole resolver.
 - **Python**: leading-dot relative imports resolve by counting the dots and walking up the
   importing file's own directory tree (real Python package semantics: level 1 = the importing
   file's own containing directory, each extra dot one more level up). An absolute dotted

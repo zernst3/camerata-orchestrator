@@ -632,6 +632,55 @@ domain       = []
         assert!(ImportBoundaryChecker.check(&view(&f)).is_empty());
     }
 
+    /// #1066: a commented `tsconfig.json` (`tsc --init` writes comments) still carries its
+    /// aliases to the graph, so a handler reaching a repository through the alias is flagged.
+    #[test]
+    fn ts_alias_in_a_commented_tsconfig_still_gives_the_boundary_finding() {
+        let f = with_config(vec![
+            (
+                "tsconfig.json",
+                "{\n  // aliases\n  \"compilerOptions\": {\"baseUrl\": \".\", \"paths\": {\"@/*\": \
+                 [\"src/*\",]}},\n}\n",
+            ),
+            (
+                "src/routes/orders.ts",
+                "import { OrdersRepo } from '@/repositories/orders_repo';\nexport function f(r: OrdersRepo) {}\n",
+            ),
+            ("src/repositories/orders_repo.ts", "export class OrdersRepo {}\n"),
+        ]);
+        let vs = ImportBoundaryChecker.check(&view(&f));
+        let hits: Vec<_> = vs
+            .iter()
+            .filter(|v| v.rule_id == RULE_NO_CROSS_BOUNDARY_IMPORTS)
+            .collect();
+        assert_eq!(hits.len(), 1, "{vs:#?}");
+        assert_eq!(hits[0].file, "src/routes/orders.ts");
+    }
+
+    /// The twin: the same repo with a plain tsconfig gives the same finding.
+    #[test]
+    fn ts_alias_in_a_plain_tsconfig_gives_the_boundary_finding() {
+        let f = with_config(vec![
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["src/*"]}}}"#,
+            ),
+            (
+                "src/routes/orders.ts",
+                "import { OrdersRepo } from '@/repositories/orders_repo';\nexport function f(r: OrdersRepo) {}\n",
+            ),
+            ("src/repositories/orders_repo.ts", "export class OrdersRepo {}\n"),
+        ]);
+        let vs = ImportBoundaryChecker.check(&view(&f));
+        assert_eq!(
+            vs.iter()
+                .filter(|v| v.rule_id == RULE_NO_CROSS_BOUNDARY_IMPORTS)
+                .count(),
+            1,
+            "{vs:#?}"
+        );
+    }
+
     // ── D3: no-config repo abstains entirely ───────────────────────────────────
 
     #[test]

@@ -195,8 +195,11 @@ pub fn module_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
 }
 
 mod cargo_crates;
+mod jsonc;
 mod npm_packages;
 mod ts_extends;
+#[cfg(test)]
+mod tsconfig_jsonc_tests;
 mod workspace;
 
 pub use workspace::{
@@ -349,12 +352,22 @@ struct TsCompilerOptions {
     paths: HashMap<String, Vec<String>>,
 }
 
+/// A `tsconfig.json` as `tsc` reads it: JSON with `//` and `/* */` comments and trailing commas
+/// allowed (#1066). Plain JSON is read as it is; only a file that is not is read again without
+/// its comments and trailing commas. `None` when it still does not parse (never a guess).
+fn parse_tsconfig(text: &str) -> Option<TsConfigFile> {
+    if let Ok(config) = serde_json::from_str::<TsConfigFile>(text) {
+        return Some(config);
+    }
+    serde_json::from_str::<TsConfigFile>(&jsonc::strip_jsonc(text)?).ok()
+}
+
 /// Every parseable `tsconfig.json` in the file set, with the directory it governs. An importer
 /// is governed by the NEAREST ancestor tsconfig, and that tsconfig's `baseUrl` / `paths` are
 /// relative to ITS directory, as `tsc` reads them. (`extends` is not followed here: a nested
 /// config that inherits its `paths` resolves nothing in the graph, a false negative. The
-/// importer search alone follows it, in [`workspace_name_edges`].) An absent or malformed file
-/// (including the common JSONC-with-comments case, which `serde_json` rejects) is simply not an
+/// importer search alone follows it, in [`workspace_name_edges`].) A file with comments or
+/// trailing commas is read ([`parse_tsconfig`]); an absent or malformed one is simply not an
 /// entry: never a panic, never a hard error that would abort the whole resolver.
 #[derive(Debug, Default)]
 struct TsConfigs {
@@ -368,7 +381,7 @@ impl TsConfigs {
             .iter()
             .filter(|(p, _)| p == "tsconfig.json" || p.ends_with("/tsconfig.json"))
             .filter_map(|(p, c)| {
-                let cfg = serde_json::from_str::<TsConfigFile>(c).ok()?;
+                let cfg = parse_tsconfig(c)?;
                 Some((directory_of(p).to_string(), cfg))
             })
             .collect();

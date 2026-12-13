@@ -15,6 +15,7 @@
 use std::collections::HashSet;
 
 use super::cargo_crates::Crates;
+use super::jsonc::strip_jsonc;
 use super::npm_packages::Workspaces;
 use super::ts_extends::ExtendedTsConfigs;
 use super::{resolve_ecma, ResolvedImport, TsConfigs};
@@ -125,87 +126,18 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
 
 /// Why a `package.json` or `tsconfig.json` that `serde_json` rejects could not be read:
 /// [`COMMENTS_NOT_READ`] when the file would parse without its comments and trailing commas
-/// (JSONC, which `tsc --init` writes), else [`DOES_NOT_PARSE`]. Only names the reason: the file
-/// is still not read (reading JSONC is a follow-up, as the checks' graph shares the loader).
+/// (JSONC). Only names the reason: a `package.json` with comments is still not read (npm does not
+/// read one either). A `tsconfig.json` is read as JSONC ([`super::parse_tsconfig`], #1066), so a
+/// tsconfig file reaches this only when it does not parse even without its comments.
 pub(super) fn json_unread_reason(text: &str) -> &'static str {
     let plain_json = serde_json::from_str::<serde_json::Value>(text).is_ok();
-    if !plain_json && serde_json::from_str::<serde_json::Value>(&without_jsonc(text)).is_ok() {
+    let without_comments = strip_jsonc(text)
+        .and_then(|stripped| serde_json::from_str::<serde_json::Value>(&stripped).ok());
+    if !plain_json && without_comments.is_some() {
         COMMENTS_NOT_READ
     } else {
         DOES_NOT_PARSE
     }
-}
-
-/// `text` without its `//` and `/* */` comments and the commas that close a list or an object,
-/// strings left as written.
-fn without_jsonc(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => {
-                out.push(c);
-                while let Some(s) = chars.next() {
-                    out.push(s);
-                    match s {
-                        '\\' => out.extend(chars.next()),
-                        '"' => break,
-                        _ => {}
-                    }
-                }
-            }
-            '/' if chars.peek() == Some(&'/') => {
-                for s in chars.by_ref() {
-                    if s == '\n' {
-                        out.push('\n');
-                        break;
-                    }
-                }
-            }
-            '/' if chars.peek() == Some(&'*') => {
-                chars.next();
-                let mut prev = ' ';
-                for s in chars.by_ref() {
-                    if prev == '*' && s == '/' {
-                        break;
-                    }
-                    prev = s;
-                }
-                out.push(' ');
-            }
-            _ => out.push(c),
-        }
-    }
-    // A comma whose next non-blank character closes a list or an object is dropped. The
-    // comments are gone, so the only text left to skip is strings.
-    let mut cleaned = String::with_capacity(out.len());
-    let mut in_string = false;
-    let mut escaped = false;
-    let chars: Vec<char> = out.chars().collect();
-    for (i, &c) in chars.iter().enumerate() {
-        if in_string {
-            cleaned.push(c);
-            match (escaped, c) {
-                (true, _) => escaped = false,
-                (false, '\\') => escaped = true,
-                (false, '"') => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
-        if c == '"' {
-            in_string = true;
-        }
-        let closes = c == ','
-            && chars[i + 1..]
-                .iter()
-                .find(|n| !n.is_whitespace())
-                .is_some_and(|n| *n == '}' || *n == ']');
-        if !closes {
-            cleaned.push(c);
-        }
-    }
-    cleaned
 }
 
 #[cfg(test)]

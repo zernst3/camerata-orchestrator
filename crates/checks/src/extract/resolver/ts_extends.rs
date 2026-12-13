@@ -9,14 +9,17 @@
 //! repository the inspection reads (`./base` also reads `./base.json`). One that names a
 //! registry package, a missing file or a file that does not parse makes the whole chain unknown,
 //! and nothing is resolved through it: a later config the search could not read might have
-//! replaced the alias.
+//! replaced the alias. A config is read as `tsc` reads it, with `//` and `/* */` comments and
+//! trailing commas allowed (#1066); one that still does not parse is the unread file.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
 use super::workspace::{json_unread_reason, UnreadManifest};
-use super::{directory_of, normalize_join, resolve_paths_alias, TsConfigFile, TsConfigs};
+use super::{
+    directory_of, normalize_join, parse_tsconfig, resolve_paths_alias, TsConfigFile, TsConfigs,
+};
 
 /// How many configs deep `extends` is followed; deeper is not followed.
 const MAX_DEPTH: usize = 16;
@@ -55,7 +58,7 @@ impl<'f> ExtendedTsConfigs<'f> {
         let mut unread: BTreeMap<&str, &'static str> = BTreeMap::new();
         for (path, body) in &self.bodies {
             let is_tsconfig = *path == "tsconfig.json" || path.ends_with("/tsconfig.json");
-            if is_tsconfig && serde_json::from_str::<TsConfigFile>(body).is_err() {
+            if is_tsconfig && parse_tsconfig(body).is_none() {
                 unread.insert(path, json_unread_reason(body));
             }
         }
@@ -81,9 +84,9 @@ impl<'f> ExtendedTsConfigs<'f> {
                 let Some((key, body)) = self.bodies.get_key_value(path.as_str()) else {
                     continue;
                 };
-                match serde_json::from_str::<TsConfigFile>(body) {
-                    Ok(parsed) => walk.push((directory_of(&path).to_string(), parsed.extends)),
-                    Err(_) => {
+                match parse_tsconfig(body) {
+                    Some(parsed) => walk.push((directory_of(&path).to_string(), parsed.extends)),
+                    None => {
                         unread.insert(key, json_unread_reason(body));
                     }
                 }
@@ -144,7 +147,7 @@ impl<'f> ExtendedTsConfigs<'f> {
                 return None; // a cycle
             }
             let body = self.bodies.get(path.as_str())?;
-            let parsed: TsConfigFile = serde_json::from_str(body).ok()?;
+            let parsed: TsConfigFile = parse_tsconfig(body)?;
             let from_base = self.inherited(directory_of(&path), &parsed, seen, depth + 1)?;
             seen.remove(&path);
             if from_base.base_url.is_some() {
