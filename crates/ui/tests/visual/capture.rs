@@ -9,6 +9,8 @@
 //! why. The gallery pages themselves hold nothing to wait for: no script (only the `-show-next`
 //! copy carries one, which runs while the page parses), no image, no lazy content, no web font
 //! that can load (every hostname is unresolvable, see visual.rs) and no animation (`FREEZE_STYLE`).
+//! What they do have is tiles: a tile of a long page drawn before the page took its final shape
+//! can keep stale pixels, so the page is repainted before it is photographed (#1145).
 //!
 //! The steps here are the ones that command takes, in its order and with its own calls (a new
 //! target, the page loaded to its `load` event, `Browser.setContentsSize` to the exact size,
@@ -60,7 +62,15 @@ const READY_STEP: Duration = Duration::from_secs(2);
 ///    running at their end: the second runs after the first has been drawn, so a frame of the page
 ///    at this size exists, and no layout was pending. An animation or transition that started
 ///    during them makes the answer not ready (the next call settles it): the page is never
-///    photographed while something on it moves.
+///    photographed while something on it moves;
+///  - the whole page is then repainted (shifted one pixel, drawn, put back, drawn) and its layout
+///    is the same after: Chrome draws a long page in tiles, and a tile drawn while the page was
+///    still taking shape (its rows arriving, the window being resized) keeps what it drew when
+///    nothing asks it to redraw. Its pixels then differ by a few levels at the edges of rounded
+///    boxes and dotted underlines, in a different run of rows each time, more often the more
+///    loaded the machine is (#1145: `queue/30k @1440`, 5 of 8 shots at 20 times slower, none
+///    after). The page itself is laid out the same every time, so none of the other conditions
+///    sees it; the second look at the layout after the repaint is the proof it was put back.
 ///
 /// The gallery pages carry `FREEZE_STYLE`, so none of theirs ever runs and the settling leaves
 /// them as they are; it holds the capture still for a page whose motion the freeze does not reach
@@ -119,7 +129,25 @@ const READY_JS: &str = r#"(async (w, h, step, name) => {
   const started = moving();
   if (started.length > 0) return say('started moving while checked: ' + named(started));
   if (layout() !== before) return say('the layout was still changing');
-  return JSON.stringify({ ready: true });
+  // Repaint the whole page, so no tile keeps what it drew while the page was taking shape
+  // (#1145): shifted one pixel, drawn, put back, drawn. The layout must come back exactly.
+  if (!document.body) return say('the page has no body to repaint');
+  const own = document.body.style.marginTop;
+  document.body.style.marginTop = '1px';
+  for (let i = 0; i < 2; i++) {
+    if (await Promise.race([frame(), late]) === 'late') {
+      document.body.style.marginTop = own;
+      return say('no frame was drawn while repainting');
+    }
+  }
+  document.body.style.marginTop = own;
+  for (let i = 0; i < 2; i++) {
+    if (await Promise.race([frame(), late]) === 'late') return say('no frame was drawn after repainting');
+  }
+  const repainting = moving();
+  if (repainting.length > 0) return say('started moving while repainting: ' + named(repainting));
+  if (layout() !== before) return say('the layout did not come back after repainting');
+  return JSON.stringify({ ready: true, repainted: true });
 })"#;
 
 /// `CAMERATA_VISUAL_CPU_SLOWDOWN=<N>`: run every page N times slower than this machine can
@@ -365,6 +393,13 @@ impl Chrome {
                 .to_string();
             let seen: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
             if seen["ready"] == serde_json::Value::Bool(true) {
+                // Fail closed: a page that says it is ready without saying it was repainted
+                // is not photographed (#1145).
+                if seen["repainted"] != serde_json::Value::Bool(true) {
+                    return Err(format!(
+                        "the page said it was ready without saying it was repainted: {text}"
+                    ));
+                }
                 return Ok(answers);
             }
             answers.push(

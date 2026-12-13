@@ -364,6 +364,22 @@ by the same watchdog (`crates/ui/tests/common/watchdog.rs`). Each of their scree
 browser context of its own, disposed of after it even when the shot fails, so no page sees the
 storage, history or cache an earlier one left (`crates/ui/tests/visual/capture.rs`).
 
+**A visual shot is taken only after the page is repainted (#1145).** `queue/30k @1440` once failed the
+gate with no change to it: about 300 pixels at the edges of rounded boxes differed by a few levels.
+The page is laid out the same every time. Chrome draws a long page in tiles, and a tile drawn while
+the page was still taking shape (its rows arriving, the window being resized) keeps what it drew,
+because nothing asks it to redraw. Reproduced on Linux by running every page 20 times slower
+(`CAMERATA_VISUAL_CPU_SLOWDOWN=20`): 5 of 8 shots differed from the shot at speed, each in a
+different run of rows; with a full repaint before the shot, none did, and the pixels at speed did not
+change. The ready step in `capture.rs` (`READY_JS`) now ends by repainting the whole page and
+checking its layout came back exactly, and the Rust side refuses a page that does not say it was
+repainted. The tolerance is unchanged: no changed pixel. Two tests in `visual.rs` hold this:
+`queue_30k_is_photographed_the_same_pixels_loaded_or_not` (red before the fix) and its twin
+`a_one_pixel_style_change_on_the_ask_buttons_still_fails_the_check`, which shows a real one-pixel
+style change on the Ask buttons is still caught. When a visual state flakes, first photograph it
+repeatedly at `CAMERATA_VISUAL_CPU_SLOWDOWN=20` and compare the shots with each other before
+touching the tolerance or the page.
+
 ---
 
 ## What to test, in ROI order

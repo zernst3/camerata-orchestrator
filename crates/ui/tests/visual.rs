@@ -29,7 +29,7 @@
 //! images were checked identical to it). What changed: a page is photographed only once it is
 //! ready (loaded, its fonts loaded, the viewport at the size asked for, every running animation
 //! and transition settled, two animation frames run with the layout unchanged and nothing
-//! moving), never on a fixed sleep; a failure names the state, the step that
+//! moving, then the whole page repainted so no tile keeps stale pixels, #1145), never on a fixed sleep; a failure names the state, the step that
 //! failed and Chrome's own words; and a state that fails is tried once more on a fresh Chrome, as
 //! a failed launch was before. `CAMERATA_VISUAL_CPU_SLOWDOWN=<N>` slows every page N times
 //! (Chrome's CPU throttling) to show the capture holds on a loaded machine. A page is photographed
@@ -753,6 +753,86 @@ fn the_states_chrome_failed_on_are_photographed_the_same_twenty_times_slower() {
             );
         }
     }
+}
+
+/// The prepared `queue/30k` page of a rendered gallery, photographed at 1440 wide in the tall
+/// window by `photographer` into `out`.
+fn shoot_queue_30k(photographer: &mut Worker, page: &Path, out: &Path) {
+    if let Err(why) = photographer.shoot_with_retry(page, 1440, MAX_CAPTURE_HEIGHT, out) {
+        panic!("Chrome could not screenshot queue/30k: {why}");
+    }
+}
+
+/// #1145: `queue/30k @1440` failed a gate with no change to it: about 300 pixels of the rows' edges
+/// differed by a few levels. The page was laid out the same every time; its rows were drawn in
+/// tiles, and a tile drawn while the page was still taking shape kept what it drew, which
+/// nothing asked to redraw. Photographed right after "ready", on a loaded machine (every page 20
+/// times slower here), most shots differed from the one taken at speed, in a different run of rows
+/// each time. The capture now repaints the whole page before it photographs it. Eight loaded shots
+/// and one at speed must be the same pixels, and the tolerance stays at no changed pixel.
+#[test]
+fn queue_30k_is_photographed_the_same_pixels_loaded_or_not() {
+    let (chrome, _) = installed_chrome();
+    let gallery = render_gallery("queue-30k-loaded");
+    let page = gallery.join("queue/30k.html");
+    let mut fast = Worker::new(&chrome, &gallery, "fast".to_string(), None);
+    let mut slow = Worker::new(&chrome, &gallery, "slow".to_string(), Some(20.0));
+    let at_speed = gallery.join("queue-30k-fast.png");
+    shoot_queue_30k(&mut fast, &page, &at_speed);
+    let expected = pixels(&at_speed);
+    let mut drifted = Vec::new();
+    for i in 0..8 {
+        let out = gallery.join(format!("queue-30k-slow-{i}.png"));
+        shoot_queue_30k(&mut slow, &page, &out);
+        let (delta, changed) = pixel_stats(&expected, &pixels(&out), 0);
+        if changed > 0 {
+            drifted.push(format!(
+                "{}: {changed} pixels changed, largest channel delta {delta}",
+                out.display()
+            ));
+        }
+    }
+    assert!(
+        drifted.is_empty(),
+        "queue/30k photographed 20 times slower differs from the shot at speed (compare with {}):\n{}",
+        at_speed.display(),
+        drifted.join("\n")
+    );
+}
+
+/// #1145, the twin of the test above: making the capture steady must not make the check blind.
+/// The same page with the corner of its Ask buttons one pixel rounder than the app draws them is
+/// photographed the same way and must be flagged at the tolerance the gate uses.
+#[test]
+fn a_one_pixel_style_change_on_the_ask_buttons_still_fails_the_check() {
+    let (chrome, _) = installed_chrome();
+    let gallery = render_gallery("queue-30k-twin");
+    let page = gallery.join("queue/30k.html");
+    let html = std::fs::read_to_string(&page).unwrap();
+    // The app draws these corners 8px round (`.btn-edit-sm`); the changed copy draws them 9px.
+    let changed_page = gallery.join("queue/30k-ask-corner.html");
+    let style = "<style>.btn-ask { border-radius: 9px !important; }</style>";
+    let at = html.find("</head>").expect("the page has a head");
+    std::fs::write(
+        &changed_page,
+        format!("{}{style}{}", &html[..at], &html[at..]),
+    )
+    .unwrap();
+    let mut photographer = Worker::new(&chrome, &gallery, "twin".to_string(), None);
+    let (before, after) = (
+        gallery.join("ask-before.png"),
+        gallery.join("ask-after.png"),
+    );
+    shoot_queue_30k(&mut photographer, &page, &before);
+    shoot_queue_30k(&mut photographer, &changed_page, &after);
+    let (delta, changed) = pixel_stats(&pixels(&before), &pixels(&after), 0);
+    assert!(
+        delta > TOLERANCE.max_channel_delta && changed > TOLERANCE.max_changed_pixels,
+        "a 1px corner change on the Ask buttons went unseen: {changed} pixels changed, largest \
+         channel delta {delta} (compare {} with {})",
+        before.display(),
+        after.display()
+    );
 }
 
 /// Re-approve baselines. Driven by `scripts/visual-approve.sh`, never by the default run.
