@@ -148,14 +148,23 @@ fn the_tree_lane_has_no_cut_header_and_no_word_broken_mid_word() {
     let model = Model::load();
     let stack = Stack::open(Seed::Base);
     open_row(&stack, &model, "sql-02");
-    stack.wait_for("the site table", "T.count('.site-table th') >= 10");
+    // One header for the whole table, ten columns a reviewer reads.
+    stack.wait_for(
+        "the review table",
+        "T.count('.review-table thead th') >= 10",
+    );
     assert_eq!(
-        stack.js_string(&cut_headers_js(".site-table")),
+        stack.js("T.count('.review-table thead')").as_u64(),
+        Some(1),
+        "one header for the whole table"
+    );
+    assert_eq!(
+        stack.js_string(&cut_headers_js(".review-table")),
         "[]",
         "a header is cut off"
     );
     assert_eq!(
-        stack.js_string(&mid_word_breaks_js(".site-table")),
+        stack.js_string(&mid_word_breaks_js(".review-table")),
         "[]",
         "a word is broken in the middle"
     );
@@ -164,9 +173,14 @@ fn the_tree_lane_has_no_cut_header_and_no_word_broken_mid_word() {
 
 /// The width of the Queue's header cell that starts with `label`.
 fn header_width(stack: &Stack, label: &str) -> f64 {
+    header_width_in(stack, ".queue-split-table", label)
+}
+
+/// The width of the header cell that starts with `label` in `table`.
+fn header_width_in(stack: &Stack, table: &str, label: &str) -> f64 {
     stack
         .js(&format!(
-            "[...document.querySelectorAll('.queue-split-table thead th')]\
+            "[...document.querySelectorAll('{table} thead th')]\
          .find(t => t.textContent.trim().startsWith({}))\
          .getBoundingClientRect().width",
             support::js_str(label)
@@ -177,14 +191,19 @@ fn header_width(stack: &Stack, label: &str) -> f64 {
 
 /// The point on the right edge of the header cell that starts with `label` (its drag handle).
 fn handle_of(stack: &Stack, label: &str) -> (f64, f64) {
+    handle_in(stack, ".queue-split-table", label)
+}
+
+/// The drag handle of the header cell that starts with `label` in `table`.
+fn handle_in(stack: &Stack, table: &str, label: &str) -> (f64, f64) {
     // The header may sit below the first screen: bring it into view before aiming at it.
     stack.js(&format!(
-        "[...document.querySelectorAll('.queue-split-table thead th')]\
+        "[...document.querySelectorAll('{table} thead th')]\
          .find(t => t.textContent.trim().startsWith({})).scrollIntoView({{block: 'center'}})",
         support::js_str(label)
     ));
     let at = stack.js_string(&format!(
-        "(() => {{ const t = [...document.querySelectorAll('.queue-split-table thead th')]\
+        "(() => {{ const t = [...document.querySelectorAll('{table} thead th')]\
          .find(t => t.textContent.trim().startsWith({})); const r = t.getBoundingClientRect(); \
          return (r.right - 2) + ',' + (r.top + r.height / 2); }})()",
         support::js_str(label)
@@ -256,6 +275,64 @@ fn a_dragged_column_width_holds_over_a_reload_and_reset_widths_restores_the_defa
     stack.reload();
     reach_saved_queue(&stack);
     assert!((header_width(&stack, "Kind") - default).abs() < 4.0);
+    stack.assert_no_model_calls();
+}
+
+/// The review table (the Tree lane) keeps a dragged width over a reload and resets it, like the
+/// Queue does: one view, one name, one set of widths.
+#[test]
+fn the_review_table_keeps_a_dragged_width_over_a_reload_and_resets_it() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Base);
+    open_row(&stack, &model, "sql-02");
+    let table = ".review-table";
+    let key = "camerata.table-widths.review";
+    let stored = || stack.js_string(&format!("String(localStorage.getItem('{key}'))"));
+    assert_eq!(stored(), "null", "nothing kept before a drag");
+    assert!(
+        stack.js_bool("document.querySelector('[data-control=\"reset-widths\"]').disabled"),
+        "nothing dragged, nothing to reset"
+    );
+    let default = header_width_in(&stack, table, "Kind");
+    let (x, y) = handle_in(&stack, table, "Kind");
+    stack.drag((x, y), (x + 90.0, y));
+    stack.wait_for(
+        "the column wider",
+        &format!(
+            "[...document.querySelectorAll('{table} thead th')]\
+             .find(t => t.textContent.trim().startsWith('Kind')).getBoundingClientRect().width > {}",
+            default + 60.0
+        ),
+    );
+    let dragged = header_width_in(&stack, table, "Kind");
+    stack.wait_for(
+        "the width kept",
+        &format!("localStorage.getItem('{key}') !== null"),
+    );
+    stack.reload();
+    stack.wait_for(
+        "the review table",
+        "T.count('.review-table thead th') >= 10",
+    );
+    stack.wait_for(
+        "the dragged width restored",
+        &format!(
+            "Math.abs([...document.querySelectorAll('{table} thead th')]\
+             .find(t => t.textContent.trim().startsWith('Kind')).getBoundingClientRect().width - {dragged}) < 4"
+        ),
+    );
+    stack.click("[data-control=\"reset-widths\"]", "Reset widths");
+    stack.wait_for(
+        "the default width back",
+        &format!(
+            "Math.abs([...document.querySelectorAll('{table} thead th')]\
+             .find(t => t.textContent.trim().startsWith('Kind')).getBoundingClientRect().width - {default}) < 4"
+        ),
+    );
+    stack.wait_for(
+        "the kept width forgotten",
+        &format!("localStorage.getItem('{key}') === null"),
+    );
     stack.assert_no_model_calls();
 }
 

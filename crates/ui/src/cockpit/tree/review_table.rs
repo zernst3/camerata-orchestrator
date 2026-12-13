@@ -616,17 +616,19 @@ pub(crate) fn ReviewTable(
             .collect()
     };
     rsx! {
-        CamerataTable::<ReviewRow> {
-            handle,
-            open_groups,
-            sort_enabled: false,
-            resize_enabled: true,
-            group_by: vec![COL_CATEGORY, COL_RULE, COL_GROUP],
-            row_cell_renderers: review_renderers(),
-            row_class: RowClass::new(|r: &ReviewRow| Some(row_classes(r))),
-            on_row_click,
-            group_header_renderer: header,
-            widths_key: WIDTHS_KEY.to_string(),
+        div { class: "review-table",
+            CamerataTable::<ReviewRow> {
+                handle,
+                open_groups,
+                sort_enabled: false,
+                resize_enabled: true,
+                group_by: vec![COL_CATEGORY, COL_RULE, COL_GROUP],
+                row_cell_renderers: review_renderers(),
+                row_class: RowClass::new(|r: &ReviewRow| Some(row_classes(r))),
+                on_row_click,
+                group_header_renderer: header,
+                widths_key: WIDTHS_KEY.to_string(),
+            }
         }
     }
 }
