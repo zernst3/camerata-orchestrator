@@ -1,26 +1,29 @@
 #!/usr/bin/env bash
 # Checks an agent bundle before anything of it is pushed.
 #
-#   scripts/agent-build-check.sh <bundle> <base-ref> <issue> <run-id>
+#   scripts/agent-build-check.sh <bundle> <base-ref> <issue> <run-id> <start-sha>
 #
-# Run inside a clone that has <base-ref> (for example origin/feat/audit-report-export). The
-# bundle must hold exactly one ref, refs/heads/agent/<issue>-<run-id> (computed here from the
-# issue and run, never taken from the bundle); it may not name main, feat/* or any other ref.
-# Its commits must sit on top of <base-ref> (base is an ancestor of the tip: a fast-forward,
-# nothing rewritten), there must be at least one, and none may touch a protected path:
-# the workflows, the agent-build scripts and prompt, or the agent's scratch folder. A change
-# there could widen what the next run may do, so it needs a human PR, not an agent one.
+# Run inside a clone that has <base-ref> (for example origin/feat/audit-report-export).
+# <start-sha> is the base commit the agent started from, recorded by the agent job. The bundle
+# must hold exactly one ref, refs/heads/agent/<issue>-<run-id> (computed here from the issue and
+# run, never taken from the bundle). The start commit must be in the base's history and an
+# ancestor of the bundle's tip, and the bundle may only add commits after it: the base branch is
+# allowed to have moved on during the run (it often does), nothing is rewritten. There must be at
+# least one commit and none, in any commit, may touch a protected path: the workflows, the
+# agent-build scripts and prompt, or the agent's scratch folder. Paths are read with rename
+# detection off and quoting off, so a rename or a non-ASCII name cannot hide one.
 #
 # On success it fetches the tip into refs/agent-bundle/tip and prints the tip sha as the last
 # line. Tested by scripts/test-agent-build-publish.sh. Kept to bash 3.2.
 
 set -euo pipefail
 
-[ "$#" -eq 4 ] || { echo "usage: $0 <bundle> <base-ref> <issue> <run-id>" >&2; exit 2; }
+[ "$#" -eq 5 ] || { echo "usage: $0 <bundle> <base-ref> <issue> <run-id> <start-sha>" >&2; exit 2; }
 bundle="$1"
 base_ref="$2"
 issue="$3"
 run_id="$4"
+start="$5"
 
 refuse() {
   echo "agent-build-check: refused: $1" >&2
@@ -45,17 +48,25 @@ git update-ref -d refs/agent-bundle/tip 2> /dev/null || true
 git fetch --quiet "$bundle" "${expected}:refs/agent-bundle/tip"
 tip="$(git rev-parse refs/agent-bundle/tip)"
 
-if ! git merge-base --is-ancestor "$base_ref" "$tip"; then
-  refuse "not a fast-forward: the bundle's commits are not on top of ${base_ref}"
+[[ "$start" =~ ^[0-9a-f]{40}$ ]] || refuse "the start commit is not a full sha"
+git rev-parse --verify --quiet "${start}^{commit}" > /dev/null || refuse "the start commit is not in this clone"
+if ! git merge-base --is-ancestor "$start" "$base_ref"; then
+  refuse "the start commit is not in the history of ${base_ref}"
 fi
-count="$(git rev-list --count "${base_ref}..${tip}")"
+if ! git merge-base --is-ancestor "$start" "$tip"; then
+  refuse "the bundle's history does not sit on top of the start commit"
+fi
+count="$(git rev-list --count "${start}..${tip}")"
 [ "$count" -ge 1 ] || refuse "the bundle adds no commit"
 [ "$count" -le 500 ] || refuse "the bundle adds ${count} commits, over the limit of 500"
 
-bad="$(git diff --name-only "${base_ref}...${tip}" | grep -E '^(\.github/|scripts/agent-build|ci/agent-build/|\.agent-out/)' || true)"
+# Every commit, and the whole range: a path added in one commit and removed in a later one still counts.
+paths="$( { git -c core.quotePath=false log --no-renames -m --name-only --format= "${start}..${tip}"
+            git -c core.quotePath=false diff --no-renames --name-only "${start}" "${tip}"; } )"
+bad="$(printf '%s\n' "$paths" | grep -E '^(\.github/|scripts/agent-build|ci/agent-build/|\.agent-out/)' | sort -u || true)"
 if [ -n "$bad" ]; then
   refuse "protected path changed: $(printf '%s' "$bad" | tr '\n' ' ')"
 fi
 
-echo "agent-build-check: ok, ${count} commit(s) on top of ${base_ref}" >&2
+echo "agent-build-check: ok, ${count} commit(s) after ${start}" >&2
 echo "$tip"

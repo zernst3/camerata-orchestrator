@@ -1,8 +1,8 @@
 # Agent builds on GitHub
 
 `.github/workflows/agent-build.yml` runs a Claude Code builder agent on GitHub's servers, paid from
-an Anthropic API key, so a builder can harden Camerata (click-throughs, fixes) without loading the
-owner's Mac. It builds one issue and opens a draft pull request. It never merges anything.
+an Anthropic API key, so a builder can harden Camerata (click-throughs and fixes) without loading
+the owner's Mac. It builds one issue and opens a draft pull request. It never merges anything.
 
 ## Dispatch a run
 
@@ -19,13 +19,19 @@ comment event, and never `pull_request_target`.
      -f base=feat/audit-report-export -f max_turns=200 -f max_budget_usd=15
    ```
 
+Dispatch again for a retry; do not use "Re-run": a re-run keeps the run id, so the branch name
+repeats and the push is rejected.
+
 | Input | Default | Meaning |
 |---|---|---|
 | `issue` | required | The issue whose body is the brief. |
 | `model` | `claude-sonnet-5-5` | `claude-sonnet-5-5` or `claude-haiku-5-5`. Nothing else passes the gate. |
-| `base` | `feat/audit-report-export` | The branch the agent builds on and the draft PR targets. Never `main`. |
+| `base` | `feat/audit-report-export` | The branch the agent builds on and the draft PR targets. A plain branch name that exists; never `main`, never a `refs/` or `heads/` spelling. |
 | `max_turns` | 200 | Cap on agent turns, 1 to 1000. |
 | `max_budget_usd` | 15 | Cap on the run's spend, above 0 and at most 50. |
+| `smoke` | false | One turn, a fixed trivial prompt, no commits, no image build, budget 1. The first run to make: it confirms the model id and the flags for a few cents. Publish posts only the usage comment. |
+
+Every input is checked by the gate as a whole string on one line.
 
 **The workflow file must be on the default branch (`main`) before it can be dispatched.** GitHub
 lists a workflow for dispatch only once the file is on the default branch; `--ref` then picks which
@@ -36,60 +42,80 @@ goes through `feat/audit-report-export` first), there is nothing to dispatch.
 
 1. **gate** (no key, no environment). `scripts/agent-build-gate.sh` fails the run unless the issue is
    open and is an issue (not a pull request), its author is `zernst3`, it has the label
-   `agent-build`, and both `github.actor` and `github.triggering_actor` are `zernst3`. It also
-   validates the inputs. The brief saved for the agent is the issue **body only**. The gate never asks
-   for comments: anyone can comment on a public repository, so a comment is a prompt-injection path.
+   `agent-build` and both `github.actor` and `github.triggering_actor` are `zernst3`. It validates
+   the inputs and checks that `base` is a real branch. The brief saved for the agent is the issue
+   **body only**. The gate never asks for comments: anyone can comment on a public repository, so a
+   comment is a prompt-injection path.
 2. **agent** (environment `agent-pilot`, `contents: read`). Builds the test image, then runs
-   `claude --bare -p` at a pinned version (`CLAUDE_CODE_VERSION` in the workflow) with
-   `--model`, `--max-turns`, `--max-budget-usd` and `--output-format json`. Tools are Bash, Read,
-   Edit, Write, Glob and Grep; WebFetch and WebSearch are removed. The agent follows
-   `ci/agent-build/prompt.md` and runs every cargo, click-through and visual command through
-   `scripts/in-test-image.sh`. It commits on a local branch `agent/<issue>-<run_id>` and the job
-   uploads a git bundle of those commits, the agent's PR summary and the JSON result.
-3. **publish** (no key, no environment, write token). `scripts/agent-build-check.sh` checks that the
-   bundle holds only `agent/<issue>-<run_id>`, sits on top of `base` (a fast-forward), adds at least
-   one commit and touches no protected path (`.github/`, `scripts/agent-build*`, `ci/agent-build/`,
-   `.agent-out/`). `scripts/agent-build-publish.sh` then pushes only that branch, opens a **draft**
-   PR against `base` with the summary as the body, and comments the usage on the issue.
+   `claude --bare -p` at a pinned version (`CLAUDE_CODE_VERSION` in the workflow, the npm `stable`
+   tag) with `--model`, `--max-turns`, `--max-budget-usd` and `--output-format json`. Tools are
+   Bash, Read, Edit, Write, Glob and Grep; WebFetch and WebSearch are removed. The Bash tool's time
+   limits are raised to 60 minutes (`BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`) for a cold
+   build. The agent follows `ci/agent-build/prompt.md` and runs every cargo, click-through and
+   visual command through `scripts/in-test-image.sh`. It commits on a local branch
+   `agent/<issue>-<run_id>`. Claude is stopped at 150 minutes by `timeout`, so the next steps
+   always run. `scripts/agent-build-collect.sh` then bundles the branch by name (the commits after
+   the base commit the agent started from), and the job uploads the bundle, the PR summary, the
+   JSON result, claude's stderr and its exit code. The job ends red when claude's exit code was not
+   0, after the upload.
+3. **publish** (no key, no environment, write token). It runs even when the agent failed.
+   `scripts/agent-build-check.sh` checks that the bundle holds only `agent/<issue>-<run_id>`, that
+   the recorded start commit is in the history of `base` and under the bundle's tip (so the base may
+   have moved on during the run), that there is at least one commit and that no commit touches a
+   protected path (`.github/`, `scripts/agent-build*`, `ci/agent-build/`, `.agent-out/`; renames and
+   non-ASCII names are covered). `scripts/agent-build-publish.sh` pushes only that branch, opens a
+   **draft** PR against `base` with the summary as the body (by `--body-file`, cut to a safe size)
+   and comments the usage on the issue. A refused bundle, a rejected push, a failed PR creation or
+   a failed agent never skip the comment; they turn the run red after it.
 
 A PR opened with the workflow's own token does not start the repository's other workflows (a GitHub
-rule). Close and reopen the PR, or push to it, when you want CI to run on it.
+rule). Read the diff first, then close and reopen the PR when you want CI to run on it: CI then runs
+the agent's code.
 
 ## Trust model
 
-- The only spender is the owner: a dispatch needs write access, and the gate pins the actor, the
+- The only spender is the owner: a dispatch needs write access and the gate pins the actor, the
   issue author and the label to `zernst3`.
 - The model key lives in the `agent-pilot` environment and is read by one step of the `agent` job.
-  That step starts Claude Code through `env -i` with a short allow list, so the agent process has
-  `ANTHROPIC_API_KEY` and no GitHub token of any kind. The checkout keeps no credentials. The
-  agent cannot push, comment or open a PR.
-- The `publish` job has the write token and no key, and runs no agent code. It reads the bundle
-  with git and refuses anything but one new branch of the computed name on top of `base`.
-- The agent's Bash tool can read its own environment, so the key is visible to commands the agent
-  runs. The protection is that the brief is owner-written, that the key's balance is capped (below)
-  and that the agent has no tool that sends data out other than the runner's network. Claude Code
-  has no setting that blocks `curl` from Bash; the prompt forbids it and the cap bounds the loss.
+  That step starts Claude Code through `env -i` with a short allow list, so the agent's environment
+  holds `ANTHROPIC_API_KEY` and no GitHub token. The checkouts keep no credentials and the agent
+  has no push path.
+- **Residual risk, stated plainly.** The agent is the runner user with sudo and docker, which is
+  root on the runner for practical purposes. A prompt injection (for example through a file or a
+  web page the agent reads) could therefore reach the job's `GITHUB_TOKEN` (read-only on this job),
+  the Actions runtime token (this run's artifacts, and the Actions cache) and the API key, and Bash
+  has the runner's network. Claude Code cannot block `curl` from Bash; the prompt forbids it. The
+  brief is owner-written, but nothing sandboxes the agent. The money cap is the prepaid credit; use
+  a key made only for this pilot, in its own workspace, with a spend limit, and rotate it after.
+- The `publish` job has the write token and no key and runs no agent code. It reads the bundle with
+  git and refuses anything but one new branch of the computed name.
+- Everything the agent writes is treated as untrusted in publish: the usage numbers are coerced to
+  numbers, and the summary reaches GitHub only as the PR body file.
 - The trusted scripts and the prompt come from the workflow's own ref, not from the base branch the
   agent builds on.
 
 ## Cost cap
 
 - The credit on the API key is prepaid with auto-reload off: that is the hard ceiling.
-- `--max-budget-usd` (input `max_budget_usd`, default 15, hard limit 50 in the gate) stops the run
-  when Claude Code's estimate reaches it. It is a soft cap: the response that crosses it finishes,
-  and the estimate is client-side, so leave headroom.
-- `--max-turns` (default 200) and the job's 180 minute `timeout-minutes` stop a run that loops.
-- One run per issue at a time (`concurrency` group per issue, nothing cancelled). GitHub gives no
-  cheap cap on runs across different issues; dispatch one at a time unless you want several.
+- `--max-budget-usd` (input `max_budget_usd`, default 15, ceiling 50 in the gate) stops the run when
+  Claude Code's estimate reaches it. It is a soft cap: the response that crosses it finishes, and
+  the estimate is client-side, so leave headroom.
+- `--max-turns` (default 200), the 150 minute `timeout` on claude and the job's 180 minute
+  `timeout-minutes` stop a run that loops.
+- One run per issue at a time (a `concurrency` group per issue; nothing is cancelled). GitHub gives
+  no cheap cap on runs across different issues; dispatch one at a time unless you want several.
 
 ## Tokens and cost per feature
 
-After the run, `publish` comments on the issue: model, input, output, cache read and cache write
-tokens, turns and cost in USD, read from the JSON result (`modelUsage` summed over models, so
-subagents count; `total_cost_usd` for the cost). The cost is Claude Code's own estimate, not the
-bill; the Anthropic console has the bill. The comment is posted even when the agent made no commits.
+After the run, `publish` comments on the issue with the model, the input, output, cache read and
+cache write tokens, the turns and the cost in USD, read from the JSON result (`modelUsage` summed
+over models so subagents count; `total_cost_usd` for the cost). The cost is Claude Code's own
+estimate, not the bill; the Anthropic console has the bill. The comment is posted on every path:
+when the agent made no commits, when it failed or timed out (the comment then says so and gives the
+exit code) and when the push or the PR creation failed.
 
 ## Tests
 
 `scripts/test-agent-build-gate.sh` and `scripts/test-agent-build-publish.sh` run in the Script tests
-job (`scripts/ci-script-tests.sh` finds them by the glob). The workflow itself has not been run.
+job (`scripts/ci-script-tests.sh` finds them by the glob). The publish test builds its bundle with
+`scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.

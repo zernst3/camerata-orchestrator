@@ -15,6 +15,9 @@ cat > "$base/bin/gh" <<'STUB'
 echo "$*" >> "$STUB_GH_LOG"
 case "$*" in
   "api repos/o/r/issues/7") cat "$STUB_ISSUE_JSON" ;;
+  "api repos/o/r/git/ref/heads/feat/audit-report-export") echo '{"ref":"refs/heads/feat/audit-report-export"}' ;;
+  "api repos/o/r/git/ref/heads/main") echo '{"ref":"refs/heads/main"}' ;;
+  "api repos/o/r/git/ref/heads/"*) echo "Not Found" >&2; exit 1 ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 9 ;;
 esac
 STUB
@@ -33,7 +36,7 @@ run_gate() { # leaves exit status in $?; output in $base/out
   rm -rf "$base/outdir"
   ( cd "$base" && env REPO=o/r ISSUE="${ISSUE:-7}" ACTOR="${ACTOR:-zernst3}" TRIGGERING_ACTOR="${TRIGGERING:-zernst3}" \
       MODEL="${MODEL:-claude-sonnet-5-5}" BASE="${BASE:-feat/audit-report-export}" MAX_TURNS="${MAX_TURNS:-200}" \
-      MAX_BUDGET_USD="${BUDGET:-15}" OUT_DIR="$base/outdir" "$S" ) > "$base/out" 2>&1
+      MAX_BUDGET_USD="${BUDGET:-15}" SMOKE="${SMOKE:-false}" OUT_DIR="$base/outdir" "$S" ) > "$base/out" 2>&1
 }
 LABELS='[{"name":"agent-build"},{"name":"bug"}]'
 
@@ -43,7 +46,8 @@ run_gate || fail "all good case refused: $(cat "$base/out")"
 [ "$(head -n1 "$base/outdir/brief.md")" = "Build the thing." ] || fail "brief is not the issue body"
 [ "$(wc -l < "$base/outdir/brief.md" | tr -d ' ')" -eq 2 ] || fail "brief has extra lines"
 grep -q 'comments' "$base/gh.log" && fail "gate asked for issue comments"
-[ "$(wc -l < "$base/gh.log" | tr -d ' ')" -eq 1 ] || fail "gate made more than the one issue call"
+grep -c 'issues/7' "$base/gh.log" | grep -qx 1 || fail "gate read the issue more than once"
+grep -q 'comments' "$base/gh.log" && fail "gate asked for comments"
 
 # wrong author
 issue someone-else "$LABELS" open
@@ -79,6 +83,20 @@ BASE='a b' run_gate && fail "base with a space accepted"
 BUDGET=500 run_gate && fail "budget over the hard cap accepted"
 MAX_TURNS=abc run_gate && fail "non numeric turns accepted"
 MODEL=claude-haiku-5-5 run_gate || fail "haiku refused: $(cat "$base/out")"
+
+# strict whole-string inputs: multi-line values, refs spellings of main, a base that is no branch
+BASE=$'feat/x\n--evil' run_gate && fail "multi-line base accepted"
+BUDGET=$'15\n9999' run_gate && fail "multi-line budget accepted"
+BUDGET=50.01 run_gate && fail "budget over 50 accepted"
+BUDGET=0 run_gate && fail "zero budget accepted"
+BUDGET=50 run_gate || fail "budget 50 refused"
+MAX_TURNS=$'5\n6' run_gate && fail "multi-line turns accepted"
+BASE=refs/heads/main run_gate && fail "refs/heads/main accepted"
+BASE=refs/heads/feat/audit-report-export run_gate && fail "refs/ prefix accepted"
+BASE=heads/main run_gate && fail "heads/ prefix accepted"
+BASE=feat/not-a-branch run_gate && fail "nonexistent base accepted"
+SMOKE=maybe run_gate && fail "bad smoke value accepted"
+SMOKE=true run_gate || fail "smoke true refused"
 
 # an empty body is refused (no brief)
 printf '{"number":7,"state":"open","user":{"login":"zernst3"},"labels":%s,"body":null}\n' "$LABELS" > "$base/issue.json"

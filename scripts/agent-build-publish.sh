@@ -3,60 +3,84 @@
 # request against BASE, then comments the usage on the issue. Runs in the publish job, which has
 # the write token and never runs agent code.
 #
-# Environment: REPO ISSUE RUN_ID BASE MODEL, BUNDLE (may be absent: no commits), SUMMARY (the
-# agent's PR summary file), RESULT_JSON. Run inside a clone with origin/<BASE> fetched.
+# Environment: REPO ISSUE RUN_ID BASE MODEL START_SHA RESULT_JSON, and optionally BUNDLE, SUMMARY,
+# AGENT_EXIT (claude's exit code; default 0), SMOKE (true: a smoke run, usage comment only).
+# Run inside a clone with origin/<BASE> fetched.
 #
-# The usage comment is posted even when there is nothing to push, because the money was spent.
-# Refusing the bundle fails the job (red), after the usage comment, and pushes nothing.
-# Tested by scripts/test-agent-build-publish.sh (gh stubbed, origin a local bare repo). Bash 3.2.
+# The usage comment is ALWAYS posted: a refused bundle, a rejected push, a failed PR creation, a
+# dead agent and a missing result all fall through to it, because the money was spent. The job
+# then exits 1 if any of those happened or the agent's exit code was not 0, so the run is red.
+# Every file from the agent is data: the summary goes to the PR only through --body-file (cut to a
+# safe size), the result JSON only through agent-build-report.sh, and no agent text is ever a
+# command argument. Tested by scripts/test-agent-build-publish.sh (gh stubbed). Bash 3.2.
 
-set -euo pipefail
+set -uo pipefail
 
 : "${REPO:?}" "${ISSUE:?}" "${RUN_ID:?}" "${BASE:?}" "${MODEL:?}" "${RESULT_JSON:?}"
 here="$(cd "$(dirname "$0")" && pwd)"
 branch="agent/${ISSUE}-${RUN_ID}"
 footer='🤖 Generated with [Claude Code](https://claude.com/claude-code)'
+agent_exit="${AGENT_EXIT:-0}"
+[[ "$agent_exit" =~ ^[0-9]{1,3}$ ]] || agent_exit=999
 status=0
-note=""
+notes=""
+add_note() { notes="${notes}${1}"$'\n'; }
 
 report="$(mktemp)"
-trap 'rm -f "$report" "${body:-}"' EXIT
+body="$(mktemp)"
+trap 'rm -f "$report" "$body"' EXIT
 
-if [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
-  if tip="$("$here/agent-build-check.sh" "$BUNDLE" "origin/${BASE}" "$ISSUE" "$RUN_ID")"; then
+if [ "${SMOKE:-false}" = true ]; then
+  add_note "Smoke run: nothing was pushed and no pull request was opened."
+elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
+  if tip="$("$here/agent-build-check.sh" "$BUNDLE" "origin/${BASE}" "$ISSUE" "$RUN_ID" "${START_SHA:-none}")"; then
     # The only push: one explicit refspec, to the one computed branch name.
-    git push origin "${tip}:refs/heads/${branch}"
-    body="$(mktemp)"
-    {
-      if [ -s "${SUMMARY:-/nonexistent}" ]; then
-        # The summary's own final footer line is dropped and re-added once, so it appears once.
-        grep -vxF "$footer" "$SUMMARY" || true
+    if git push origin "${tip}:refs/heads/${branch}"; then
+      {
+        if [ -s "${SUMMARY:-/nonexistent}" ]; then
+          # Cut to a safe size; the summary's own footer is dropped and re-added once at the end.
+          head -c 50000 "$SUMMARY" | grep -vxF "$footer" || true
+        else
+          echo "The agent wrote no summary."
+        fi
+        echo
+        echo "Refs #${ISSUE}. Built by the agent-build workflow, run ${RUN_ID}. A draft: review it, nothing here is merged by itself."
+        echo
+        echo "$footer"
+      } > "$body"
+      if pr_url="$(gh pr create --repo "$REPO" --draft --base "$BASE" --head "$branch" \
+        --title "Agent build for issue #${ISSUE}" --body-file "$body")"; then
+        add_note "Draft pull request: ${pr_url}"
       else
-        echo "The agent wrote no summary."
+        status=1
+        add_note "The branch ${branch} was pushed but the pull request could not be opened. Open it by hand from that branch."
       fi
-      echo
-      echo "Refs #${ISSUE}. Built by the agent-build workflow, run ${RUN_ID}. A draft: review it, nothing here is merged by itself."
-      echo
-      echo "$footer"
-    } > "$body"
-    pr_url="$(gh pr create --repo "$REPO" --draft --base "$BASE" --head "$branch" \
-      --title "Agent build for issue #${ISSUE}" --body-file "$body")"
-    note="Draft pull request: ${pr_url}"
+    else
+      status=1
+      add_note "The push of ${branch} was rejected, so nothing was published (a re-run of the same run id? dispatch again instead)."
+    fi
   else
     status=1
-    note="The bundle was refused by the publish check, so nothing was pushed. See the run log."
+    add_note "The bundle was refused by the publish check, so nothing was pushed. See the run log."
   fi
 else
-  note="The agent made no commits, so there is no pull request."
+  add_note "The agent made no commits, so there is no work and no pull request."
+fi
+if [ "$agent_exit" -ne 0 ]; then
+  status=1
+  add_note "The agent process ended with exit code ${agent_exit} (124 is the step time limit). Its stderr is in the agent-out artifact."
 fi
 
 {
   "$here/agent-build-report.sh" "$RESULT_JSON" "$MODEL"
   echo
-  echo "$note"
+  printf '%s' "$notes"
   echo
   echo "Run: ${GITHUB_SERVER_URL:-https://github.com}/${REPO}/actions/runs/${RUN_ID}"
 } > "$report"
-gh issue comment "$ISSUE" --repo "$REPO" --body-file "$report"
+if ! gh issue comment "$ISSUE" --repo "$REPO" --body-file "$report"; then
+  echo "agent-build-publish: the usage comment could not be posted" >&2
+  status=1
+fi
 
 exit "$status"

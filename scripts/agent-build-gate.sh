@@ -30,30 +30,41 @@ refuse() {
   exit 1
 }
 
-# Inputs first: they are only ever used as data, but a bad value is a typo or an attack.
-case "$ISSUE" in '' | *[!0-9]*) refuse "the issue must be a number, not '$ISSUE'" ;; esac
-case "$MAX_TURNS" in '' | *[!0-9]*) refuse "max_turns must be a whole number" ;; esac
+# Inputs first: they are only ever used as data, but a bad value is a typo or an attack. Every
+# one is checked as a WHOLE string on one line: a pattern matched line by line would let a second
+# line through.
+one_line() { # name value
+  case "$2" in *$'\n'* | *$'\r'*) refuse "$1 must be one line" ;; esac
+}
+one_line issue "$ISSUE"; one_line model "$MODEL"; one_line base "$BASE"
+one_line max_turns "$MAX_TURNS"; one_line max_budget_usd "$MAX_BUDGET_USD"
+SMOKE="${SMOKE:-false}"; one_line smoke "$SMOKE"
+[[ "$ISSUE" =~ ^[0-9]{1,9}$ ]] || refuse "the issue must be a number"
+[[ "$MAX_TURNS" =~ ^[0-9]{1,4}$ ]] || refuse "max_turns must be a whole number"
 [ "$MAX_TURNS" -ge 1 ] && [ "$MAX_TURNS" -le 1000 ] || refuse "max_turns must be 1 to 1000"
 case "$MODEL" in
   claude-sonnet-5-5 | claude-haiku-5-5) ;;
   *) refuse "model '$MODEL' is not on the allowed list" ;;
 esac
-# A dollar amount with at most two decimals, and a hard ceiling of $50 whatever the input says.
-if ! printf '%s' "$MAX_BUDGET_USD" | grep -Eq '^[0-9]+(\.[0-9]{1,2})?$'; then
-  refuse "max_budget_usd must be a dollar amount"
-fi
-if [ "$(printf '%s\n' "$MAX_BUDGET_USD" | awk '{ print ($1 > 50 || $1 <= 0) ? 1 : 0 }')" -eq 1 ]; then
+case "$SMOKE" in true | false) ;; *) refuse "smoke must be true or false" ;; esac
+# A dollar amount with at most two decimals, above 0 and at most the $50 ceiling.
+[[ "$MAX_BUDGET_USD" =~ ^[0-9]{1,3}(\.[0-9]{1,2})?$ ]] || refuse "max_budget_usd must be a plain dollar amount"
+if [ "$(awk -v b="$MAX_BUDGET_USD" 'BEGIN { print (b > 50 || b <= 0) ? 1 : 0 }')" -eq 1 ]; then
   refuse "max_budget_usd must be above 0 and at most 50"
 fi
-# The base branch the work is built on and the PR is opened against: a plain branch name, never
-# main (an agent PR into main is the owner's call, not a dispatch input) and never with '..'.
-if ! printf '%s' "$BASE" | grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._/-]*$' || printf '%s' "$BASE" | grep -q '\.\.'; then
-  refuse "base '$BASE' is not a plain branch name"
-fi
-[ "$BASE" != main ] || refuse "base may not be main"
+# The base: a plain branch name, never a refs/ or heads/ spelling, never main, never with '..'.
+[[ "$BASE" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$ ]] || refuse "base '$BASE' is not a plain branch name"
+case "$BASE" in
+  *..* | */ | *//* | *.lock | refs/* | heads/* | */refs/heads/*) refuse "base '$BASE' is not a plain branch name" ;;
+  main | master) refuse "base may not be $BASE" ;;
+esac
 
 [ "$ACTOR" = "$owner" ] || refuse "the actor who dispatched this run is not $owner"
 [ "$TRIGGERING_ACTOR" = "$owner" ] || refuse "the triggering actor of this run is not $owner"
+
+# The base must be a real branch: one call, and the resolved name must be the name given.
+resolved="$(gh api "repos/${REPO}/git/ref/heads/${BASE}" 2> /dev/null | jq -r '.ref // empty' || true)"
+[ "$resolved" = "refs/heads/${BASE}" ] || refuse "base '$BASE' is not a branch of ${REPO}"
 
 # The issue itself, one call. Never the comments.
 issue_json="$(gh api "repos/${REPO}/issues/${ISSUE}")" || refuse "could not read issue #${ISSUE}"
