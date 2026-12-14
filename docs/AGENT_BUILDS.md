@@ -87,6 +87,14 @@ the agent's code.
   has the runner's network. Claude Code cannot block `curl` from Bash; the prompt forbids it. The
   brief is owner-written, but nothing sandboxes the agent. The money cap is the prepaid credit; use
   a key made only for this pilot, in its own workspace, with a spend limit, and rotate it after.
+- Owner decision, 2026-12-14: the ungated builder is accepted. AGENTS.md rule
+  CUSTOM-agents-locked-to-gate (agents run with file-writing built-ins stripped and tools limited to
+  the gated MCP server) does not apply to these dev builders, which run with Bash, Edit and Write and
+  no gate. It still applies to Camerata's product agents.
+- `--bare` turns off Claude Code's automatic loading of CLAUDE.md, hooks, skills and MCP servers
+  (https://code.claude.com/docs/en/headless, "Start faster with bare mode"), so nothing is loaded
+  for the agent. The first line of the `-p` prompt therefore names AGENTS.md and CONVENTIONS.md, and
+  the appended prompt repeats it.
 - The `publish` job has the write token and no key and runs no agent code. It reads the bundle with
   git and refuses anything but one new branch of the computed name.
 - Everything the agent writes is treated as untrusted in publish: the usage numbers are coerced to

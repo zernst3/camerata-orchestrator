@@ -188,11 +188,18 @@ jobs:
           STATUS_FILE: ${{ runner.temp }}/agent-exit-code
         run: |
           set +e
+          case "$MODEL" in
+            claude-haiku-5-5) MODEL_NAME="Claude Haiku 5.5" ;;
+            *) MODEL_NAME="Claude Sonnet 5.5" ;;
+          esac
+          # The first line of the prompt names the files to read first and the model for the trailer:
+          # --bare skips the automatic loading of CLAUDE.md, so nothing is loaded for you.
+          HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in the repository root first. The model running is ${MODEL_NAME} (${MODEL}): use it in the Co-Authored-By trailer."
           if [ "$SMOKE" = true ]; then
-            PROMPT="Reply with the single word ok. Use no tool and change no file."
+            PROMPT="Reply with the single word ok. Use no tool and change no file. (Smoke run: do not read any file.)"
             INPUT=/dev/null
           else
-            PROMPT="Build what the issue brief on stdin asks for, following your appended rules."
+            PROMPT="${HEAD_LINE} Then build what the issue brief on stdin asks for, following your appended rules."
             INPUT="$BRIEF"
           fi
           timeout --signal=INT --kill-after=60 150m \
