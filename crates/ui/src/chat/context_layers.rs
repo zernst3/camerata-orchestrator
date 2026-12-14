@@ -274,12 +274,70 @@ pub(crate) struct OpenProject {
 
 /// The project layers fetched for the open project: who it is, plus the three context sections
 /// (scan results 3c, selected rules 3d, committed ruleset 3e). Blank sections are `None`.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub(crate) struct ProjectCtx {
     pub project: OpenProject,
     pub scan: Option<String>,
     pub selected_rules: Option<String>,
     pub ruleset: Option<String>,
+    /// The project's approved learnings (#112, Layer 3), read from the existing
+    /// `GET /api/projects/active`. Empty when there are none or the read failed.
+    pub learnings: Vec<Learning>,
+}
+
+/// One approved project learning the chat can read (a `MemoryEntry` with status `approved`).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub(crate) struct Learning {
+    pub id: String,
+    /// `decision` | `pattern` | `gotcha` | `constraint`; blank reads as `note`.
+    pub kind: String,
+    pub text: String,
+}
+
+/// The slice of the active project the chat reads learnings from.
+#[derive(serde::Deserialize, Default)]
+struct ActiveProjectLite {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    memory: Vec<MemoryLite>,
+}
+
+#[derive(serde::Deserialize)]
+struct MemoryLite {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    status: String,
+}
+
+/// The approved learnings of project `project_id` from the existing `GET /api/projects/active`. A
+/// failed read, or an active project that is not `project_id` (it changed between the context
+/// read and this one), is an empty list: the chat then simply has no learnings source, and
+/// another project's learnings are never sent under this project's id and client flag.
+async fn fetch_learnings(project_id: &str) -> Vec<Learning> {
+    let Ok(resp) = reqwest::get(format!("{}/api/projects/active", crate::bff_base())).await else {
+        return Vec::new();
+    };
+    let Ok(Some(p)) = resp.json::<Option<ActiveProjectLite>>().await else {
+        return Vec::new();
+    };
+    if p.id != project_id {
+        return Vec::new();
+    }
+    p.memory
+        .into_iter()
+        .filter(|m| m.status == "approved" && !m.text.trim().is_empty() && !m.id.is_empty())
+        .map(|m| Learning {
+            id: m.id,
+            kind: m.kind,
+            text: m.text,
+        })
+        .collect()
 }
 
 /// Fetch the open project's identity and context sections from `GET /api/projects/active/context`
@@ -303,6 +361,7 @@ pub(super) async fn fetch_project_context() -> Option<ProjectCtx> {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| id.clone());
     let nonblank = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
+    let learnings = fetch_learnings(&id).await;
     Some(ProjectCtx {
         project: OpenProject {
             id,
@@ -314,6 +373,7 @@ pub(super) async fn fetch_project_context() -> Option<ProjectCtx> {
         scan: nonblank(ctx.scan_results_section),
         selected_rules: nonblank(ctx.selected_rules_section),
         ruleset: nonblank(ctx.ruleset_summary),
+        learnings,
     })
 }
 

@@ -20,8 +20,27 @@ use std::path::PathBuf;
 pub const DATA_DIR_ENV: &str = "CAMERATA_DATA_DIR";
 
 /// `CAMERATA_DATA_DIR` when set and non-blank, otherwise `dirs::data_dir()`.
+///
+/// While the process is a test, an override whose stores folder (`<override>/camerata`) is inside
+/// this machine's real app data folder fails the test (#1134): a cargo test binary panics and a
+/// binary a test started exits 86. The override is the one route to the real folder that a test
+/// controls, and it is checked as a place, not a spelling (`..`, a relative path, a link and, on
+/// macOS, letter case). See `state_dir` for the rule, which the state folder's override shares.
 pub fn data_dir() -> Option<PathBuf> {
-    data_dir_from(std::env::var_os(DATA_DIR_ENV).as_deref(), dirs::data_dir())
+    let override_dir = std::env::var_os(DATA_DIR_ENV);
+    let dir = data_dir_from(override_dir.as_deref(), dirs::data_dir());
+    let overridden = override_dir
+        .as_deref()
+        .is_some_and(|v| !v.to_string_lossy().trim().is_empty());
+    if let (true, Some(base)) = (overridden, dir.as_deref()) {
+        crate::state_dir::refuse_override_in_real_folder(
+            DATA_DIR_ENV,
+            "app data folder",
+            &base.join("camerata"),
+            &[crate::state_dir::real_app_data_folder()],
+        );
+    }
+    dir
 }
 
 /// The pure resolution behind [`data_dir`], so it is testable without touching the process

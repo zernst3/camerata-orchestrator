@@ -187,6 +187,7 @@ fn project_ctx(scan: Option<&str>, selected: Option<&str>, ruleset: Option<&str>
         scan: scan.map(str::to_string),
         selected_rules: selected.map(str::to_string),
         ruleset: ruleset.map(str::to_string),
+        ..ProjectCtx::default()
     }
 }
 
