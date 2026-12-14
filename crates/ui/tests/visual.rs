@@ -835,6 +835,115 @@ fn a_one_pixel_style_change_on_the_ask_buttons_still_fails_the_check() {
     );
 }
 
+/// A page for the repaint tests: a 20 pixel square at the top left that is green until `script`
+/// marks the page, then red (a mark stays once made, so the photograph shows what happened while
+/// the page was shifted for its repaint). `head` is extra CSS or script.
+fn repaint_page(head: &str, body: &str) -> String {
+    format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body {{ margin: 0; \
+         background: #121110; }} #m {{ width: 20px; height: 20px; background: #00ff00; }} \
+         html[data-marked] #m {{ background: #ff0000; }}</style>{head}</head>\
+         <body><div id=\"m\"></div>{body}</body></html>"
+    )
+}
+
+/// Write `html` as `name` under a fresh folder and photograph it at 1000 by `CAPTURE_HEIGHT`.
+fn photograph_repaint_page(tag: &str, html: &str) -> (PathBuf, Result<image::RgbaImage, String>) {
+    let (chrome, _) = installed_chrome();
+    let dir = target_dir().join("visual-run").join(tag);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let page = dir.join("page.html");
+    std::fs::write(&page, html).unwrap();
+    // A short patience: a page that never becomes ready must fail the shot in seconds.
+    let launched = capture::Chrome::launch(
+        &chrome,
+        &dir.join(".profile"),
+        &dir.join(".chrome.log"),
+        None,
+        Duration::from_secs(20),
+    )
+    .unwrap_or_else(|e| panic!("Chrome did not start: {e}"));
+    let out = dir.join("page.png");
+    let shot = launched
+        .shoot(&page, 1000, CAPTURE_HEIGHT, &out)
+        .map(|()| pixels(&out));
+    (dir, shot)
+}
+
+/// #1145 review: the repaint must really shift the page, or it repaints nothing and the shot
+/// would still say it was repainted. A page that puts the shift back at once (here a script, as a
+/// style it cannot be overridden by can stand for) is never photographed: the shot fails, naming
+/// why, instead of answering "repainted" for a page that was not.
+#[test]
+fn a_page_that_undoes_the_repaint_shift_is_not_photographed() {
+    let html = repaint_page(
+        "<script>addEventListener('DOMContentLoaded', () => { new MutationObserver(() => { \
+         if (document.body.style.marginTop) document.body.style.removeProperty('margin-top'); \
+         }).observe(document.body, { attributes: true, attributeFilter: ['style'] }); });</script>",
+        "",
+    );
+    let (dir, shot) = photograph_repaint_page("repaint-undone", &html);
+    let why = shot.err().unwrap_or_else(|| {
+        panic!(
+            "a page that undoes the repaint shift was photographed as repainted ({})",
+            dir.display()
+        )
+    });
+    assert!(
+        why.contains("the repaint shift did not take effect"),
+        "the shot failed, but not for the shift: {why}"
+    );
+}
+
+/// #1145 review: a stylesheet rule about the body's margin (even an `!important` one) must not
+/// stop the shift, or the page would be marked repainted without being so. The page marks itself
+/// when its body is shifted; the photograph must show the mark.
+#[test]
+fn an_important_stylesheet_margin_does_not_stop_the_repaint_shift() {
+    let html = repaint_page(
+        "<style>body { margin: 0 !important; }</style><script>\
+         const tick = () => { if (document.body && document.body.getBoundingClientRect().top >= 1) \
+         document.documentElement.setAttribute('data-marked', ''); requestAnimationFrame(tick); }; \
+         requestAnimationFrame(tick);</script>",
+        "",
+    );
+    let (dir, shot) = photograph_repaint_page("repaint-important", &html);
+    let img = shot.unwrap_or_else(|e| panic!("the page could not be photographed: {e}"));
+    assert_eq!(
+        img.get_pixel(10, 10).0,
+        PROBE_COLOUR,
+        "the body was never shifted for the repaint, so a stylesheet rule blocked it ({})",
+        dir.display()
+    );
+}
+
+/// #1145 review: a scroll container can be drawn as a layer of its own, and a layer that is only
+/// moved is not redrawn. The repaint therefore also shifts what is inside every container that
+/// scrolls (the queue's table sits in one). The page marks itself when its container's inside is
+/// shifted; the photograph must show the mark.
+#[test]
+fn the_repaint_shifts_the_inside_of_a_scroll_container_too() {
+    let html = repaint_page(
+        "<script>const tick = () => { const sc = document.getElementById('sc'); \
+         if (sc && sc.firstElementChild.getBoundingClientRect().top - sc.getBoundingClientRect().top \
+         >= 1) document.documentElement.setAttribute('data-marked', ''); \
+         requestAnimationFrame(tick); }; requestAnimationFrame(tick);</script>",
+        "<div id=\"sc\" style=\"overflow: auto; height: 50px; will-change: transform;\">\
+         <div style=\"height: 400px;\">rows</div></div>",
+    );
+    let (dir, shot) = photograph_repaint_page("repaint-container", &html);
+    let img = shot.unwrap_or_else(|e| panic!("the page could not be photographed: {e}"));
+    assert_eq!(
+        img.get_pixel(10, 10).0,
+        PROBE_COLOUR,
+        "the inside of the scroll container was never shifted for the repaint ({})",
+        dir.display()
+    );
+}
+
 /// Re-approve baselines. Driven by `scripts/visual-approve.sh`, never by the default run.
 /// `CAMERATA_VISUAL_APPROVE_STATES` is a space-separated list of `screen/state`; empty means all.
 /// A baseline is rewritten only when it is missing or its image differs past the tolerance (or

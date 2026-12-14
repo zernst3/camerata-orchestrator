@@ -371,13 +371,19 @@ the page was still taking shape (its rows arriving, the window being resized) ke
 because nothing asks it to redraw. Reproduced on Linux by running every page 20 times slower
 (`CAMERATA_VISUAL_CPU_SLOWDOWN=20`): 5 of 8 shots differed from the shot at speed, each in a
 different run of rows; with a full repaint before the shot, none did, and the pixels at speed did not
-change. The ready step in `capture.rs` (`READY_JS`) now ends by repainting the whole page and
-checking its layout came back exactly, and the Rust side refuses a page that does not say it was
-repainted. The tolerance is unchanged: no changed pixel. Two tests in `visual.rs` hold this:
-`queue_30k_is_photographed_the_same_pixels_loaded_or_not` (red before the fix) and its twin
-`a_one_pixel_style_change_on_the_ask_buttons_still_fails_the_check`, which shows a real one-pixel
-style change on the Ask buttons is still caught. When a visual state flakes, first photograph it
-repeatedly at `CAMERATA_VISUAL_CPU_SLOWDOWN=20` and compare the shots with each other before
+change. The ready step in `capture.rs` (`READY_JS`) now ends by repainting the whole page: the body
+and the inside of every scroll container are shifted one pixel by an inline `!important` style
+(no rule of the page can stop it), drawn, put back and drawn. A container Chrome draws as a layer
+of its own is only moved when the body shifts, and a layer that is only moved is not redrawn, so the
+inside of each is shifted too. The page is ready only if it really moved while shifted and its
+layout came back exactly, and the Rust side refuses a page that does not say it was repainted. The
+tolerance is unchanged: no changed pixel. Tests in `visual.rs` hold this:
+`queue_30k_is_photographed_the_same_pixels_loaded_or_not` (red before the fix), its twin
+`a_one_pixel_style_change_on_the_ask_buttons_still_fails_the_check` (a real one-pixel style change on
+the Ask buttons is still caught), `a_page_that_undoes_the_repaint_shift_is_not_photographed`,
+`an_important_stylesheet_margin_does_not_stop_the_repaint_shift` and
+`the_repaint_shifts_the_inside_of_a_scroll_container_too`. When a visual state flakes, first
+photograph it repeatedly at `CAMERATA_VISUAL_CPU_SLOWDOWN=20` and compare the shots with each other before
 touching the tolerance or the page.
 
 ---

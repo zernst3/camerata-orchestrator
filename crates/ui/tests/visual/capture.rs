@@ -63,8 +63,9 @@ const READY_STEP: Duration = Duration::from_secs(2);
 ///    at this size exists, and no layout was pending. An animation or transition that started
 ///    during them makes the answer not ready (the next call settles it): the page is never
 ///    photographed while something on it moves;
-///  - the whole page is then repainted (shifted one pixel, drawn, put back, drawn) and its layout
-///    is the same after: Chrome draws a long page in tiles, and a tile drawn while the page was
+///  - the whole page is then repainted (the body and the inside of every scroll container shifted
+///    one pixel by an inline `!important` style, drawn, put back, drawn), the page has really moved
+///    while shifted and its layout is the same after: Chrome draws a long page in tiles, and a tile drawn while the page was
 ///    still taking shape (its rows arriving, the window being resized) keeps what it drew when
 ///    nothing asks it to redraw. Its pixels then differ by a few levels at the edges of rounded
 ///    boxes and dotted underlines, in a different run of rows each time, more often the more
@@ -130,17 +131,34 @@ const READY_JS: &str = r#"(async (w, h, step, name) => {
   if (started.length > 0) return say('started moving while checked: ' + named(started));
   if (layout() !== before) return say('the layout was still changing');
   // Repaint the whole page, so no tile keeps what it drew while the page was taking shape
-  // (#1145): shifted one pixel, drawn, put back, drawn. The layout must come back exactly.
+  // (#1145): shifted one pixel, drawn, put back, drawn. The shift is an inline `!important`
+  // style, so no rule of the page's own can stop it. The body is shifted, and so is the inside of
+  // every container that scrolls: a container Chrome draws as a layer of its own is only moved by
+  // a shift of the body, and a layer that is only moved is not redrawn. The page must have
+  // really moved while shifted (else nothing was repainted and it is not ready), and its layout
+  // must come back exactly.
   if (!document.body) return say('the page has no body to repaint');
-  const own = document.body.style.marginTop;
-  document.body.style.marginTop = '1px';
+  const shifted = [[document.body, 'margin-top']];
+  for (const e of document.body.querySelectorAll('*')) {
+    const o = getComputedStyle(e);
+    if (/auto|scroll/.test(o.overflowX + ' ' + o.overflowY)) shifted.push([e, 'padding-top']);
+  }
+  const kept = shifted.map(([e, prop]) =>
+    [e.style.getPropertyValue(prop), e.style.getPropertyPriority(prop)]);
+  const putBack = () => shifted.forEach(([e, prop], i) => {
+    e.style.removeProperty(prop);
+    if (kept[i][0] !== '') e.style.setProperty(prop, kept[i][0], kept[i][1]);
+  });
+  shifted.forEach(([e, prop]) => e.style.setProperty(prop, '1px', 'important'));
   for (let i = 0; i < 2; i++) {
     if (await Promise.race([frame(), late]) === 'late') {
-      document.body.style.marginTop = own;
+      putBack();
       return say('no frame was drawn while repainting');
     }
   }
-  document.body.style.marginTop = own;
+  const moved = layout() !== before;
+  putBack();
+  if (!moved) return say('the repaint shift did not take effect');
   for (let i = 0; i < 2; i++) {
     if (await Promise.race([frame(), late]) === 'late') return say('no frame was drawn after repainting');
   }
