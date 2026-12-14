@@ -1738,6 +1738,13 @@ mod tests {
         let second = st.reload_under(&idx, &root);
         let epoch_b = second.iter().find(|r| r.node == sub).unwrap().epoch;
         assert_ne!(epoch_a, epoch_b);
+        // The first read fails after the second began: that says nothing about the second.
+        st.apply_failure_for(&sub, "down", epoch_a);
+        assert_eq!(
+            st.loaded[&sub].load,
+            Load::Loading,
+            "an older failure is ignored"
+        );
         // The first read lands: it names rows 0, 2, 3 (row 1 had moved down at that time).
         st.apply_page_for(&hand_page(&sub, &rows, 0, &[0, 2, 3], Some("c2")), epoch_a);
         assert!(
@@ -1758,6 +1765,9 @@ mod tests {
             "no live row is dropped"
         );
         assert_eq!(st.loaded[&sub].rows.len(), 4);
+        // A failure of the current stamp does count.
+        st.apply_failure_for(&sub, "down", epoch_b);
+        assert!(matches!(st.loaded[&sub].load, Load::Failed(_)));
     }
 
     /// #1137 round 6: a jump reads pages across a write. They carry the epoch it read under, so
@@ -1789,5 +1799,63 @@ mod tests {
             "its own first page is still out"
         );
         assert_eq!(st.loaded[&sub].next_cursor.as_deref(), Some("c1"));
+    }
+    /// #1137 round 7: a group opened before its first page arrived, a write, then Read them. The
+    /// refresh's next read is refused by the feed while the first read of the group is still in
+    /// line; the group must not be left on `Loading` with no read out.
+    #[test]
+    fn a_next_page_the_feed_refuses_is_asked_for_again_and_the_group_does_not_stay_loading() {
+        let (idx, sub, rows) = hand_rows();
+        let root = idx.path_to(&sub)[0].clone();
+        let mut st = TreeState::default();
+        // The lane's first read of the group is in line (stamp 0); the group is Loading.
+        st.loaded.insert(
+            sub.clone(),
+            LoadedSites {
+                load: Load::Loading,
+                ..LoadedSites::default()
+            },
+        );
+        st.feed.enqueue(SitesRequest {
+            node: sub.clone(),
+            cursor: None,
+            limit: SITES_PAGE_SIZE,
+            epoch: 0,
+        });
+        // The reviewer opens it (nothing to ask for: it is loading), then decides a row.
+        assert!(st.open_node(&idx, &sub).is_empty());
+        let direct = st.reload_under(&idx, &root);
+        let epoch = direct.iter().find(|r| r.node == sub).unwrap().epoch;
+        assert_eq!(epoch, 1);
+        st.apply_page_for(&hand_page(&sub, &rows, 0, &[0, 1, 2, 3], Some("c1")), epoch);
+        st.read_rest = true;
+        // Drain the line: the old stamp 0 read comes out and lands; the group's next page
+        // (cursor c1) must come out too.
+        let mut next_pages: Vec<SitesRequest> = Vec::new();
+        for _ in 0..3_000 {
+            let batch = crate::tree::table::first_pages_to_read(&idx, &mut st);
+            if batch.is_empty() {
+                break;
+            }
+            for r in batch {
+                st.feed.finished(&r.node);
+                if r.node != sub {
+                    continue;
+                }
+                if r.cursor.is_none() {
+                    // The old read lands: older than the refresh, it only adds rows.
+                    st.apply_page_for(
+                        &hand_page(&sub, &rows, 0, &[0, 1, 2, 3], Some("c1")),
+                        r.epoch,
+                    );
+                } else {
+                    next_pages.push(r);
+                }
+            }
+        }
+        assert_eq!(next_pages.len(), 1, "the group's next page is asked for");
+        assert_eq!(next_pages[0].cursor.as_deref(), Some("c1"));
+        st.apply_page_for(&hand_page(&sub, &rows, 4, &[4], None), next_pages[0].epoch);
+        assert_eq!(st.loaded[&sub].load, Load::Idle);
     }
 }

@@ -25,12 +25,20 @@ pub struct Feed {
 }
 
 impl Feed {
-    /// Put a read in line. A node already waiting or out is not put in twice.
-    pub fn enqueue(&mut self, request: SitesRequest) {
-        if self.out.contains(&request.node) || self.waiting.iter().any(|r| r.node == request.node) {
-            return;
+    /// Whether a read of the node is already waiting or out.
+    pub fn holds(&self, node: &str) -> bool {
+        self.out.contains(node) || self.waiting.iter().any(|r| r.node == node)
+    }
+
+    /// Put a read in line. A node already waiting or out is not put in twice: the answer says
+    /// whether this read was taken, so a caller does not change the node for a read that is not
+    /// coming.
+    pub fn enqueue(&mut self, request: SitesRequest) -> bool {
+        if self.holds(&request.node) {
+            return false;
         }
         self.waiting.push_back(request);
+        true
     }
 
     /// The reads to send now: as many as keep `FEED_WIDTH` out. Each is sent once.
@@ -81,8 +89,13 @@ impl SharedFeed {
         f(&mut guard)
     }
 
-    pub fn enqueue(&self, request: SitesRequest) {
-        self.with(|f| f.enqueue(request));
+    pub fn enqueue(&self, request: SitesRequest) -> bool {
+        self.with(|f| f.enqueue(request))
+    }
+
+    /// Whether a read of the node is already waiting or out.
+    pub fn holds(&self, node: &str) -> bool {
+        self.with(|f| f.holds(node))
     }
 
     pub fn take_ready(&self) -> Vec<SitesRequest> {

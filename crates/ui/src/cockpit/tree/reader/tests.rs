@@ -175,3 +175,38 @@ async fn the_readers_run_the_feeds_width_in_parallel_and_apply_every_page_once()
         })
         .await;
 }
+
+/// #1137 round 7: the stamp of a request comes back with its page and with its failure (the
+/// state tells a page asked for before a write from the refresh's own by it).
+#[tokio::test(start_paused = true)]
+async fn the_stamp_of_a_request_comes_back_with_its_page_and_with_its_failure() {
+    let mut req = request("n", None);
+    req.epoch = 7;
+    let ok = read_with_limit(
+        &|r: SitesRequest| async move { Ok(page(&r.node, 0, None)) },
+        Duration::from_secs(30),
+        &req,
+    )
+    .await;
+    assert_eq!(ok.expect("a page").1, 7, "the page carries the stamp");
+    let bad = read_with_limit(
+        &|_r: SitesRequest| async move {
+            Err(ReviewSourceError {
+                message: "down".into(),
+            })
+        },
+        Duration::from_secs(30),
+        &req,
+    )
+    .await;
+    assert_eq!(bad.expect_err("a failure").2, 7, "the failure carries it");
+    let slow = read_with_limit(
+        &|_r: SitesRequest| async move {
+            std::future::pending::<Result<SitesPage, ReviewSourceError>>().await
+        },
+        Duration::from_secs(30),
+        &req,
+    )
+    .await;
+    assert_eq!(slow.expect_err("a timeout").2, 7, "so does the time limit");
+}

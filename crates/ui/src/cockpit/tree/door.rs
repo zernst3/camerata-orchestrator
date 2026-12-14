@@ -99,13 +99,14 @@ pub(crate) async fn jump_to_site(
     });
     (host.fetch)(requests);
     // The first page is the feed's read (it may be in line, out or in the batch being held):
-    // wait for it, so it cannot arrive later and be read twice.
+    // wait for it, so it cannot arrive later and be read twice. A refresh that is on is waited
+    // for too: pages read now would be taken as its own and could end it early.
     let mut waited = Duration::ZERO;
     let step = Duration::from_millis(50);
     while !(host.snapshot)()
         .loaded
         .get(&sub)
-        .is_some_and(|l| l.first_page_in)
+        .is_some_and(|l| l.first_page_in && !l.rereading())
     {
         if waited >= host.limit {
             return Err(fail(

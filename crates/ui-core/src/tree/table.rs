@@ -78,24 +78,30 @@ pub fn first_pages_to_read(index: &TreeIndex, state: &mut TreeState) -> Vec<Site
                             ..LoadedSites::default()
                         },
                     );
-                    state.feed.enqueue(request);
+                    let _ = state.feed.enqueue(request);
                 }
-                // Read before a decision, closed since: read again in line, rows kept.
+                // Read before a decision, closed since: read again in line, rows kept. Only when
+                // the feed has no read of the group already: the entry changes for a read that is
+                // coming, and is asked about again on the next call otherwise.
                 Some(entry)
-                    if entry.stale && entry.load == Load::Idle && !state.open.contains(&sub) =>
+                    if entry.stale
+                        && entry.load == Load::Idle
+                        && !state.open.contains(&sub)
+                        && !state.feed.holds(&sub) =>
                 {
                     entry.begin_refresh();
                     request.epoch = entry.epoch;
-                    state.feed.enqueue(request);
+                    let _ = state.feed.enqueue(request);
                 }
                 // The reviewer asked for every page: the next one of each, in line.
                 Some(entry)
                     if (state.read_rest || entry.rereading())
                         && entry.load == Load::Idle
-                        && entry.next_cursor.is_some() =>
+                        && entry.next_cursor.is_some()
+                        && !state.feed.holds(&sub) =>
                 {
                     entry.load = Load::Loading;
-                    state.feed.enqueue(SitesRequest {
+                    let _ = state.feed.enqueue(SitesRequest {
                         node: sub,
                         cursor: entry.next_cursor.clone(),
                         limit: SITES_PAGE_SIZE,
@@ -117,7 +123,7 @@ pub fn retry_failed(index: &TreeIndex, state: &mut TreeState) -> Vec<SitesReques
             if let Some(entry) = state.loaded.get_mut(&sub) {
                 if matches!(entry.load, Load::Failed(_)) && !entry.first_page_in {
                     entry.load = Load::Loading;
-                    state.feed.enqueue(SitesRequest {
+                    let _ = state.feed.enqueue(SitesRequest {
                         node: sub,
                         cursor: None,
                         limit: SITES_PAGE_SIZE,

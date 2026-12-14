@@ -28,7 +28,7 @@ fn big(
             None => break,
         }
     }
-    let key = keys[at].clone();
+    let key = keys[at.min(keys.len() - 1)].clone();
     (index, sub, key)
 }
 
@@ -159,6 +159,124 @@ async fn the_door_fails_for_a_row_that_cannot_be_loaded() {
             let slow = jump_to_site(&never, &key, &rule, &sub).await;
             let fail = slow.expect_err("no first page, no jump");
             assert!(fail.message.contains("took too long"), "{}", fail.message);
+        })
+        .await;
+}
+
+/// A state that holds the first page of the largest sub-group and has begun a refresh of it (a
+/// decision was just made), with the sub-group, the key of a row past the first page and the
+/// data set.
+fn refreshing_state() -> (
+    camerata_ui_core::test_support::review_fixtures::ReviewDataSet,
+    TreeIndex,
+    String,
+    String,
+    TreeState,
+) {
+    let ds = dataset_30k();
+    let (index, sub, key) = big(&ds, usize::MAX);
+    let mut st = TreeState::default();
+    let _ = st.open_path(&index, &sub);
+    let first = ds.sites_page(&sub, None, SITES_PAGE_SIZE).unwrap();
+    st.apply_page(&first);
+    st.loaded.get_mut(&sub).unwrap().begin_refresh();
+    (ds, index, sub, key, st)
+}
+
+/// #1137 round 7: a jump that starts while a refresh is on waits for it. Its pages would be
+/// taken as the refresh's own and end it early, dropping the rows it has not named yet.
+#[tokio::test(start_paused = true)]
+async fn a_jump_waits_for_a_refresh_that_is_on_before_it_reads() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (ds, index, sub, key, st) = refreshing_state();
+            let rule = rule_of(&ds, &sub, &key);
+            let first_row = st.loaded[&sub].rows[0].site_key.clone();
+            let epoch = st.loaded[&sub].epoch;
+            let source = FixtureReviewSource::new(ds.clone());
+            let state = Rc::new(RefCell::new(st));
+            let (s1, s2, s3) = (state.clone(), state.clone(), state.clone());
+            // The refresh's own first page lands a little later.
+            let (ds2, sub2) = (ds.clone(), sub.clone());
+            tokio::task::spawn_local(async move {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                let page = ds2.sites_page(&sub2, None, SITES_PAGE_SIZE).unwrap();
+                s3.borrow_mut().apply_page_for(&page, epoch);
+            });
+            let host = JumpHost {
+                source: &source,
+                index: &index,
+                snapshot: &move || s1.borrow().clone(),
+                edit: &move |f| f(&mut s2.borrow_mut()),
+                fetch: &|_| {},
+                limit: Duration::from_secs(30),
+            };
+            let done = jump_to_site(&host, &key, &rule, &sub).await;
+            assert!(done.is_ok(), "the jump failed");
+            let held = state.borrow();
+            assert!(held.site(&sub, &key).is_some(), "the row is held");
+            assert!(
+                held.site(&sub, &first_row).is_some(),
+                "a row the refresh had not named yet was not dropped by the jump"
+            );
+        })
+        .await;
+}
+
+/// #1137 round 7: the door applies the pages under the epoch it read under, so a write that
+/// begins a refresh while it reads only has its rows added.
+#[tokio::test(start_paused = true)]
+async fn a_write_while_the_door_reads_leaves_the_rows_held_and_the_refresh_on() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let ds = dataset_30k();
+            // The last row of the group: the pages the door reads end the group's pages.
+            let (index, sub, key) = big(&ds, usize::MAX);
+            let rule = rule_of(&ds, &sub, &key);
+            let mut st = TreeState::default();
+            let _ = st.open_path(&index, &sub);
+            let first = ds.sites_page(&sub, None, SITES_PAGE_SIZE).unwrap();
+            st.apply_page(&first);
+            let first_row = st.loaded[&sub].rows[0].site_key.clone();
+            let source = FixtureReviewSource::new(ds.clone());
+            let state = Rc::new(RefCell::new(st));
+            let (s1, s2) = (state.clone(), state.clone());
+            let edits = Rc::new(std::cell::Cell::new(0));
+            let sub2 = sub.clone();
+            let host = JumpHost {
+                source: &source,
+                index: &index,
+                snapshot: &move || s1.borrow().clone(),
+                edit: &move |f| {
+                    edits.set(edits.get() + 1);
+                    // The second edit is the door applying what it read: a decision was made
+                    // while it read, so a refresh begins first.
+                    if edits.get() == 2 {
+                        s2.borrow_mut()
+                            .loaded
+                            .get_mut(&sub2)
+                            .unwrap()
+                            .begin_refresh();
+                    }
+                    f(&mut s2.borrow_mut());
+                },
+                fetch: &|_| {},
+                limit: Duration::from_secs(30),
+            };
+            let done = jump_to_site(&host, &key, &rule, &sub).await;
+            assert!(done.is_ok(), "the jump failed");
+            let held = state.borrow();
+            assert!(held.site(&sub, &key).is_some(), "the row is held");
+            assert!(
+                held.site(&sub, &first_row).is_some(),
+                "the rows held before are still held"
+            );
+            assert!(
+                held.loaded[&sub].rereading(),
+                "the refresh the write began is still on"
+            );
         })
         .await;
 }
