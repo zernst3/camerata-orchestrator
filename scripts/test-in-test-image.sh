@@ -181,6 +181,11 @@ case "$runline" in *"-v $T/repo:/work"*) ;; *) fail "the repo is not mounted at 
 case "$runline" in *"-w /work"*) ;; *) fail "the working folder is not /work: $runline" ;; esac
 case "$runline" in *"--user $(id -u):$(id -g)"*) ;; *) fail "the container does not run as the host user: $runline" ;; esac
 case "$runline" in *"CARGO_TARGET_DIR=/work/target/test-image"*) ;; *) fail "the container does not use its own target folder: $runline" ;; esac
+# The container's home must not be, or contain, the temp folder: the server refuses to delete under
+# a test's own home as "a real user location" (#1105: HOME=/tmp made three click-throughs fail).
+case "$runline" in *"-e HOME=/work/target/test-image/home"*) ;; *) fail "HOME is not a folder of its own under target/test-image: $runline" ;; esac
+case "$runline" in *"-e HOME=/tmp "*) fail "HOME is the temp folder: $runline" ;; esac
+[ -d "$T/repo/target/test-image/home" ] || fail "the home folder was not created before the run"
 case "$runline" in *"RUSTFLAGS=-D warnings"*) ;; *) fail "RUSTFLAGS was not passed through: $runline" ;; esac
 case "$runline" in *"CAMERATA_CLICK_CPU_SLOWDOWN=6"*) ;; *) fail "the click-through slowdown was not passed through: $runline" ;; esac
 case "$runline" in *"scripts/clickthrough.sh --no-fail-fast"*) ;; *) fail "clickthrough did not run scripts/clickthrough.sh with its arguments: $runline" ;; esac

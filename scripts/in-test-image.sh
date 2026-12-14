@@ -171,9 +171,11 @@ if [ "$mode" = image ]; then
   exit 0
 fi
 
-mkdir -p "${root}/target/test-image"
+# HOME is a folder of its own, never the temp folder: the server refuses to delete under a test's
+# home as a real user location, and a HOME of /tmp swallowed every temp folder the tests make.
+mkdir -p "${root}/target/test-image/home"
 env_args=(
-  -e HOME=/tmp
+  -e HOME=/work/target/test-image/home
   -e CARGO_HOME=/work/target/test-image/cargo-home
   -e CARGO_TARGET_DIR=/work/target/test-image
 )
