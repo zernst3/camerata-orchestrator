@@ -326,8 +326,14 @@ jobs:
           git config user.name "camerata-agent"
           git config user.email "noreply@anthropic.com"
           WITHHELD=false
-          if [ -e "${OUT}/withheld.txt" ]; then WITHHELD=true; fi
+          WITHHELD_CAUSE=found
+          OUTPUT_MISSING=false
+          if [ -e "${OUT}/withheld.txt" ]; then
+            WITHHELD=true
+            if [ "$(head -c 16 "${OUT}/withheld.txt" | tr -d '\n')" = unfinished ]; then WITHHELD_CAUSE=unfinished; fi
+          fi
+          if [ ! -d "$OUT" ] || [ -z "$(ls -A "$OUT" 2> /dev/null)" ]; then OUTPUT_MISSING=true; fi
           START_SHA="$(head -c 64 "${OUT}/start-sha.txt" 2> /dev/null || true)"
           AGENT_EXIT="$(head -c 8 "${OUT}/exit-code.txt" 2> /dev/null || echo 999)"
-          export START_SHA AGENT_EXIT WITHHELD
+          export START_SHA AGENT_EXIT WITHHELD WITHHELD_CAUSE OUTPUT_MISSING
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-publish.sh"

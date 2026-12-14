@@ -5,7 +5,8 @@
 #
 # Environment: REPO ISSUE RUN_ID BASE MODEL START_SHA RESULT_JSON, and optionally BUNDLE, SUMMARY,
 # AGENT_EXIT (claude's exit code; default 0), SMOKE (true: a smoke run, usage comment only),
-# WITHHELD (true: the key scan withheld the output; nothing is published).
+# WITHHELD (true: the key scan withheld the output; nothing is published) with WITHHELD_CAUSE
+# (found or unfinished), OUTPUT_MISSING (true: no output was uploaded at all).
 # Run inside a clone with origin/<BASE> fetched.
 #
 # The usage comment is ALWAYS posted: a refused bundle, a rejected push, a failed PR creation, a
@@ -35,7 +36,14 @@ trap 'rm -f "$report" "$body"' EXIT
 
 if [ "${WITHHELD:-false}" = true ]; then
   status=1
-  add_note "The key scan found the API key value in the agent output, so the artifact was withheld and nothing was pushed. Only the usage numbers are shown. Rotate the key."
+  if [ "${WITHHELD_CAUSE:-found}" = found ]; then
+    add_note "The key scan found the API key value in the agent output, so the output was withheld and nothing was pushed. Only the usage numbers are shown. Rotate the key."
+  else
+    add_note "The key scan could not finish, so the output was withheld and nothing was pushed. Only the usage numbers are shown. Check the scan step log; rotate the key unless the log shows the scan itself failed."
+  fi
+elif [ "${OUTPUT_MISSING:-false}" = true ]; then
+  status=1
+  add_note "The agent output was not uploaded (the key scan did not finish, or the agent job died before it). Nothing was pushed. See the run log."
 elif [ "${SMOKE:-false}" = true ]; then
   add_note "Smoke run: nothing was pushed and no pull request was opened."
 elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
@@ -74,7 +82,11 @@ else
 fi
 if [ "$agent_exit" -ne 0 ]; then
   status=1
-  add_note "The agent process ended with exit code ${agent_exit} (124 is the step time limit). Its stderr is in the agent-out artifact."
+  if [ "$agent_exit" -eq 999 ]; then
+    add_note "The agent process ended with an unknown exit code (none was recorded). See the run log."
+  else
+    add_note "The agent process ended with exit code ${agent_exit} (124 is the step time limit). Its stderr is in the agent-out artifact."
+  fi
 fi
 
 {

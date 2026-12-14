@@ -81,7 +81,7 @@ JSON
 check() { "$CHECK" "$base/a.bundle" "origin/$BASE" 7 555 "${1:-$START}" > "$base/out" 2>&1; }
 publish() {
   REPO=o/r ISSUE=7 RUN_ID=555 BASE="$BASE" MODEL=claude-sonnet-5-5 BUNDLE="$base/a.bundle" \
-    START_SHA="${START_SHA:-$START}" AGENT_EXIT="${AGENT_EXIT:-0}" SMOKE="${SMOKE:-false}" WITHHELD="${WITHHELD:-false}" \
+    START_SHA="${START_SHA:-$START}" AGENT_EXIT="${AGENT_EXIT:-0}" SMOKE="${SMOKE:-false}" WITHHELD="${WITHHELD:-false}" WITHHELD_CAUSE="${WITHHELD_CAUSE:-found}" OUTPUT_MISSING="${OUTPUT_MISSING:-false}" \
     SUMMARY="$base/summary.md" RESULT_JSON="${RESULT_JSON:-$base/result.json}" "$PUBLISH" > "$base/out" 2>&1
 }
 reset_origin() { # drop agent branches on origin
@@ -220,7 +220,18 @@ WITHHELD=true publish && fail "withheld run ended green"
 if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "withheld run opened a PR"; fi
 [ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "withheld run pushed"
 tail -n 20 "$base/comments.log" | grep -q 'withheld' || fail "withheld not named in the comment"
+tail -n 20 "$base/comments.log" | grep -q 'Rotate the key' || fail "found case does not say to rotate"
+: > "$base/comments.log"; WITHHELD=true WITHHELD_CAUSE=unfinished publish && fail "unfinished withhold ended green"
+tail -n 20 "$base/comments.log" | grep -q 'could not finish' || fail "unfinished case not named"
+tail -n 20 "$base/comments.log" | grep -q 'Rotate the key\.' && fail "unfinished case says rotate flatly" || true
 mv "$base/a.bundle" "$base/gone.bundle"
+# the upload was blocked: say so, not "no commits"; exit code 999 reads as unknown
+: > "$base/comments.log"; : > "$base/gh.log"
+OUTPUT_MISSING=true AGENT_EXIT=999 RESULT_JSON="$base/missing.json" BUNDLE="$base/none.bundle" publish && fail "blocked upload ended green"
+tail -n 20 "$base/comments.log" | grep -q 'not uploaded' || fail "blocked upload not named"
+tail -n 20 "$base/comments.log" | grep -q 'no commits' && fail "blocked upload says no commits" || true
+tail -n 20 "$base/comments.log" | grep -q 'unknown' || fail "999 not shown as unknown"
+tail -n 20 "$base/comments.log" | grep -q 'exit code 999' && fail "raw 999 shown" || true
 # smoke: only the usage comment, even with a bundle present
 mv "$base/gone.bundle" "$base/a.bundle"; reset_origin; : > "$base/gh.log"
 SMOKE=true publish || fail "smoke publish failed: $(cat "$base/out")"

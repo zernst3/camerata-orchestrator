@@ -105,6 +105,37 @@ unset GITHUB_OUTPUT
 fresh_out
 SCAN_SECRET="$KEY" "$SCAN" "$base/out" "$START" refs/heads/agent/9-999 > "$base/scan.out" 2>&1 || fail "missing branch refused: $(cat "$base/scan.out")"
 
+# a refs/replace ref that hides a key blob from cat-file but not from the bundle
+fresh_out; echo "k=$KEY" > r.txt; git add r.txt; git commit -q -m replaced
+KEYBLOB="$(git rev-parse HEAD:r.txt)"; HARMLESS="$(echo harmless | git hash-object -w --stdin)"
+git replace "$KEYBLOB" "$HARMLESS"
+check_withheld "replaced key blob"
+git replace -d "$KEYBLOB" > /dev/null; git reset -q --hard HEAD~1
+
+# a symlink in the output folder that points at a file holding the key
+fresh_out; echo "secret $KEY" > "$base/outside.txt"; ln -s "$base/outside.txt" "$base/out/link.txt"
+check_withheld "symlink to a key file"
+[ ! -e "$base/out/link.txt" ] || fail "symlink survived the withhold"
+[ -f "$base/outside.txt" ] || fail "the withhold deleted the symlink target"
+
+# the withheld marker says which case it was
+fresh_out; echo "$KEY" >> "$base/out/pr-summary.md"; scan >/dev/null || true
+[ "$(cat "$base/out/withheld.txt")" = found ] || fail "withheld marker should say found"
+fresh_out; if SCAN_SECRET=short "$SCAN" "$base/out" "$START" refs/heads/agent/7-555 > "$base/scan.out" 2>&1; then fail "short key accepted"; fi
+[ "$(cat "$base/out/withheld.txt")" = unfinished ] || fail "withheld marker should say unfinished"
+
+# a withhold that cannot empty the folder emits nothing, so the upload stays blocked (needs a non-root user)
+if [ "$(id -u)" -ne 0 ]; then
+  export GITHUB_OUTPUT="$base/gh-output3"; : > "$GITHUB_OUTPUT"
+  fresh_out; echo "$KEY" >> "$base/out/pr-summary.md"
+  mkdir "$base/out/locked"; echo x > "$base/out/locked/f"; chmod 555 "$base/out/locked"
+  if scan; then fail "partial withhold accepted"; fi
+  grep -q 'withheld=true' "$GITHUB_OUTPUT" && fail "withheld=true emitted with files left" || true
+  grep -q 'clean=true' "$GITHUB_OUTPUT" && fail "clean=true emitted with files left" || true
+  chmod 755 "$base/out/locked"
+  unset GITHUB_OUTPUT
+fi
+
 # fail closed: no key to scan for
 fresh_out; if scan ""; then fail "empty key accepted"; fi
 

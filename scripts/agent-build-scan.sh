@@ -24,6 +24,9 @@
 
 set -uo pipefail
 
+# A refs/replace ref makes cat-file read a different object than the bundle carries.
+export GIT_NO_REPLACE_OBJECTS=1
+
 [ "$#" -ge 3 ] || { echo "usage: $0 <out-dir> <start-sha> <branch-ref> [repo-dir]" >&2; exit 2; }
 out="$1"
 start="$2"
@@ -41,6 +44,7 @@ done
 
 emit() { [ -z "${GITHUB_OUTPUT:-}" ] || echo "$1" >> "$GITHUB_OUTPUT"; }
 
+cause=unfinished   # found (the key matched) or unfinished (the scan could not complete)
 hit=1          # fail closed: a hit until a clean "no match" proves otherwise
 tmpdir=""
 scan_all() {
@@ -49,9 +53,14 @@ scan_all() {
   local keyfile="$tmpdir/key" rc
   ( umask 077; printf '%s\n' "$key" > "$keyfile" ) || return 1
 
-  grep -rF -f "$keyfile" "$out" > /dev/null 2>&1
+  # Symlinks inside the folder are followed (find -L; upload-artifact may follow them too), and the
+  # files are read as one stream, so no grep flag differs between macOS and Linux. A find error (a
+  # symlink loop) is a hit.
+  find -L "$out" -type f -exec cat {} + > "$tmpdir/files" 2> /dev/null || return 1
+  grep -aF -f "$keyfile" "$tmpdir/files" > /dev/null 2>&1
   rc=$?
-  [ "$rc" -eq 1 ] || return 1                       # 0 = found, anything else = error: both a hit
+  if [ "$rc" -eq 0 ]; then cause=found; return 1; fi
+  [ "$rc" -eq 1 ] || return 1                       # anything else is an error: a hit
 
   git -C "$repo" rev-parse --verify --quiet "${branch}^{commit}" > /dev/null 2>&1
   rc=$?
@@ -62,10 +71,13 @@ scan_all() {
   git -C "$repo" cat-file --batch < "$tmpdir/shas" > "$tmpdir/dump" 2> /dev/null || return 1
   grep -aF -f "$keyfile" "$tmpdir/dump" > /dev/null 2>&1
   rc=$?
+  if [ "$rc" -eq 0 ]; then cause=found; return 1; fi
   [ "$rc" -eq 1 ] || return 1
   return 0
 }
 if scan_all; then hit=0; fi
+unset SCAN_SECRET
+key=""
 [ -z "$tmpdir" ] || rm -rf "$tmpdir"
 
 if [ "$hit" -eq 0 ]; then
@@ -79,7 +91,7 @@ code="$(head -c 8 "$out/exit-code.txt" 2> /dev/null | tr -d '\n\r')"
 [[ "$code" =~ ^[0-9]{1,3}$ ]] || code=999
 sha="$(head -c 64 "$out/start-sha.txt" 2> /dev/null | tr -d '\n\r')"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || sha=""
-sanitized="$(mktemp)" || { echo '{}' > /dev/null; sanitized="$out.sanitized"; }
+sanitized="$(mktemp)" || sanitized="$out.sanitized"
 if [ -s "$out/result.json" ] && jq -e 'type == "object"' "$out/result.json" > /dev/null 2>&1; then
   jq '
     def n: ((tonumber? // 0) | if . < 0 then 0 else . end);
@@ -96,10 +108,15 @@ else
   echo '{}' > "$sanitized"
 fi
 find "$out" -mindepth 1 -delete 2> /dev/null || true
-mkdir -p "$out"
-mv "$sanitized" "$out/result.json"
-printf '%s' "$code" > "$out/exit-code.txt"
-printf '%s' "$sha" > "$out/start-sha.txt"
-echo "withheld" > "$out/withheld.txt"
+# Only a really empty folder may be reported as withheld; otherwise emit nothing (upload stays blocked).
+if [ -n "$(find "$out" -mindepth 1 2> /dev/null | head -n 1)" ]; then
+  echo "agent-build-scan: the output folder could not be emptied; nothing is uploaded" >&2
+  exit 1
+fi
+mkdir -p "$out" || exit 1
+mv "$sanitized" "$out/result.json" || exit 1
+printf '%s' "$code" > "$out/exit-code.txt" || exit 1
+printf '%s' "$sha" > "$out/start-sha.txt" || exit 1
+printf '%s\n' "$cause" > "$out/withheld.txt" || exit 1
 emit "withheld=true"
 exit 1

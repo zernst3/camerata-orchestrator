@@ -108,6 +108,12 @@ the agent's code.
   the output, and the upload step runs only when the scan reports `clean` or `withheld`. **It
   catches accidents, not a deliberate leak:** an agent with Bash and network could send the key out
   another way. The money cap is the prepaid credit.
+
+  One assumption is not verified: a step writes `clean=true` or `withheld=true` to its output file
+  and then may exit 1 (a withhold fails the run), and GitHub keeps that output for later steps.
+  If it does not, the upload is skipped and the run is red with no artifact; publish then says the
+  output was not uploaded. That fails safe: nothing leaks, and the cost is only a missing usage
+  artifact. The first real run shows which it is.
 - Everything the agent writes is treated as untrusted in publish: the usage numbers are coerced to
   numbers, and the summary reaches GitHub only as the PR body file, with a zero-width space after every `@` so
   a mention pings nobody.
