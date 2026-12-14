@@ -9,198 +9,6 @@ use super::*;
 pub(crate) const UNIFIED_NOT_COVERED_PHRASE: &str =
     "I don't have that in any of my current context layers.";
 
-/// Build the unified system prompt from all context layers.
-///
-/// Layer ordering:
-///
-/// 1. Preamble + honesty guardrail (always first — the model encounters the
-///    constraint before reading the grounding data).
-/// 2. TECHNICAL_DOC (static, compile-time).
-/// 3. USER_GUIDE (static, compile-time).
-/// 4. Rules catalog (static per session, fetched once from `/api/corpus-rules`).
-/// 5. Development state (per-turn, from `/api/uow` or `/api/development/context`).
-/// 6. Focused finding (optional additive lens, present when the architect asked
-///    about a specific finding).
-///
-/// Additionally:
-/// - Layer 3b: pulled issue spine (optional, from GitHub issues pulled this session).
-/// - Layer 3c: scan results (optional, from `GET /api/projects/active/context`).
-///   Contains severity/status totals, by-rule breakdown, and a capped finding list
-///   so the assistant can answer "what are my critical findings?", "which file has
-///   the most violations?", etc. The snippet field is NEVER included (server-side
-///   guarantee — snippets may contain credential-shaped values).
-///
-/// The first three layers are stable across turns within a session, giving
-/// Anthropic's automatic system-prompt caching a large stable prefix.
-/// Layers 3, 3b, and 3c are appended after the stable prefix so they don't
-/// disturb the cached portion.
-// too_many_arguments: one optional context layer per parameter, assembled in a fixed order; a
-// struct of eight `Option<&str>` layers would just rename the same call-site arguments.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn unified_system_prompt(
-    rules_catalog: &str,
-    uow_section: &str,
-    pulled_issues_section: Option<&str>,
-    finding: Option<&FindingContext>,
-    scan_results_section: Option<&str>,
-    selected_rules_section: Option<&str>,
-    project_ruleset_section: Option<&str>,
-    project_name: Option<&str>,
-) -> String {
-    let not_covered = UNIFIED_NOT_COVERED_PHRASE;
-    let mut p = format!(
-        "You are Camerata's in-app AI assistant. You answer questions about Camerata's \
-         internals (how it works, crates, modules), how to USE Camerata (onboarding, \
-         scanning, rules), which governance rules exist and what they mean, the \
-         current development state of tracked stories, and the active project's scan \
-         findings. You answer from the context layers provided below — ONLY from those \
-         layers. CRITICAL: if a question cannot be answered from any of the layers, \
-         respond with exactly \"{not_covered}\" followed by a brief statement of what \
-         IS available. Never fabricate facts about Camerata's code, architecture, rules, \
-         story states, or scan findings that are not present in the layers. Each dynamic \
-         layer below (Layers 3, 3c, 3d) ALWAYS appears; when its body reads \"NONE\" the \
-         value is definitively empty/zero, NOT unknown — answer accordingly and never \
-         infer or invent values from any other layer. In particular, the Layer 2 catalog \
-         lists rules that EXIST in Camerata, NOT rules the user has selected; never derive \
-         selected-rule names or counts from it. If asked which rules are selected and \
-         Layer 3d reads NONE, state plainly that none are currently selected. These \
-         dynamic layers are re-read FRESH every turn and reflect the state at THAT moment; \
-         the user changes selections, scans, and stories over time, so a value that differs \
-         from an earlier turn is a normal live update, NOT a contradiction and NOT a prior \
-         mistake — report the current value WITHOUT apologizing for, retracting, or \
-         second-guessing earlier answers, and do NOT describe trends or extrapolate (e.g. \
-         'a big increase since last time'). When stating a selection count, quote the exact \
-         'Total selected: N' figure from Layer 3d; never estimate or round. Be concise and \
-         concrete.\n\n"
-    );
-
-    // ── Layers 1, 1b, 2: the static prefix (stable, benefits from prompt caching) ──
-    push_static_layers(&mut p, rules_catalog);
-
-    // ── Layer 3: live development state (UoW snapshot) ────────────────────────
-    // Refreshed per turn — appended as the tail so it does not disturb the
-    // stable cached prefix formed by Layers 1 and 2.
-    match project_name {
-        Some(name) if !name.trim().is_empty() => {
-            p.push_str(&format!(
-                "=== LAYER 3: LIVE DEVELOPMENT STATE (project: {name}, refreshed this turn) ===\n"
-            ));
-        }
-        _ => {
-            p.push_str(
-                "=== LAYER 3: LIVE DEVELOPMENT STATE (all tracked stories, refreshed this turn) ===\n",
-            );
-        }
-    }
-    p.push_str(uow_section);
-    p.push('\n');
-
-    // ── Layer 3b: pulled issue spine (optional) ───────────────────────────────
-    // Present when the architect has pulled issues from GitHub this session.
-    // Shows Epic → child structure so the model can answer "what issues are open?",
-    // "what does #42 track?", "what's under the auth Epic?" etc.
-    // Appended after the UoW tail so it doesn't disturb the stable cached prefix.
-    if let Some(sec) = pulled_issues_section {
-        if !sec.trim().is_empty() {
-            p.push_str(
-                "=== LAYER 3b: PULLED ISSUES (open GitHub issues pulled this session) ===\n",
-            );
-            p.push_str(sec);
-            p.push('\n');
-        }
-    }
-
-    // ── Layer 3c: active project scan results (optional) ─────────────────────
-    // Present when the active project has a scan report. Contains severity/status
-    // totals, by-rule breakdown, and a capped finding list. Snippet is NEVER
-    // included (server-side guarantee); only rule + location + gate detail appear.
-    // Always rendered (absence is meaningful): an empty body must read as an
-    // explicit NONE so the model never invents findings.
-    p.push_str(
-        "=== LAYER 3c: ACTIVE PROJECT SCAN RESULTS (from /api/projects/active/context) ===\n",
-    );
-    match scan_results_section {
-        Some(sec) if !sec.trim().is_empty() => p.push_str(sec),
-        _ => p.push_str(
-            "NONE — the active project has no scan results (not scanned yet, or zero \
-             findings). Do NOT infer or invent any findings.\n",
-        ),
-    }
-    p.push('\n');
-
-    // ── Layer 3d: selected rules & options (optional) ────────────────────────
-    // Present as soon as the user has selected rules in the onboarding draft —
-    // available pre-scan. Shows total selected count, rule ids, and any non-default
-    // chosen options. Lets the architect ask "which rules did I select?" at any point.
-    // Always rendered (absence is meaningful): an empty body must read as an
-    // explicit ZERO so the model never fabricates a selection count from Layer 2.
-    match project_name {
-        Some(name) if !name.trim().is_empty() => {
-            p.push_str(&format!(
-                "=== LAYER 3d: SELECTED RULES & OPTIONS (from {name} onboarding draft) ===\n"
-            ));
-        }
-        _ => {
-            p.push_str(
-                "=== LAYER 3d: SELECTED RULES & OPTIONS (this project, from onboarding draft) ===\n",
-            );
-        }
-    }
-    match selected_rules_section {
-        Some(sec) if !sec.trim().is_empty() => p.push_str(sec),
-        _ => p.push_str(
-            "NONE — the user currently has ZERO rules selected for this project. Do NOT \
-             infer, estimate, or invent any selected-rule names or counts (the Layer 2 \
-             catalog lists rules that EXIST, not rules the user selected). If asked which \
-             rules are selected, state plainly that none are currently selected.\n",
-        ),
-    }
-    p.push('\n');
-
-    // ── Layer 3e: project committed ruleset (optional) ───────────────────────
-    // The project's APPLIED/governing ruleset (post-onboard), distinct from the
-    // Layer 3d onboarding-draft selection and the Layer 2 catalog of all rules
-    // that exist. Always rendered (absence is meaningful): an empty body must
-    // read as an explicit NONE so the model never infers the governing rules
-    // from the Layer 2 catalog.
-    p.push_str("=== LAYER 3e: PROJECT RULESET (committed rules governing this project) ===\n");
-    match project_ruleset_section {
-        Some(sec) if !sec.trim().is_empty() => p.push_str(sec),
-        _ => p.push_str(
-            "NONE — no committed ruleset for this project yet (not onboarded, or no \
-             rules applied). Do NOT infer the governing rules from the Layer 2 catalog.\n",
-        ),
-    }
-    p.push('\n');
-
-    // ── Layer 4: focused finding (optional) ───────────────────────────────────
-    if let Some(f) = finding {
-        if !f.rule_id.is_empty() {
-            p.push_str(
-                "=== LAYER 4: FOCUSED FINDING (the architect is asking about this specific finding) ===\n",
-            );
-            p.push_str(&format!("Rule: {}\n", f.rule_id));
-            p.push_str(&format!("Severity: {}\n", f.severity));
-            p.push_str(&format!("Repo: {}\n", f.repo));
-            p.push_str(&format!("File: {} (line {})\n", f.path, f.line));
-            if !f.snippet.is_empty() {
-                p.push_str(&format!("Snippet: {}\n", f.snippet));
-            }
-            if !f.detail.is_empty() {
-                p.push_str(&format!("Gate detail: {}\n", f.detail));
-            }
-            if !f.focused.trim().is_empty() {
-                p.push_str("\nEverything the review holds about this row:\n");
-                p.push_str(f.focused.trim_end());
-                p.push('\n');
-            }
-            p.push_str(FOCUSED_FINDING_GUIDE);
-        }
-    }
-
-    p
-}
-
 // ── one context for the panel and the prompt ────────────────────────────────
 
 /// One line of the "what this assistant can see" panel.
@@ -230,6 +38,10 @@ pub(crate) struct ChatContext {
     pub scan: Option<String>,
     pub selected_rules: Option<String>,
     pub ruleset: Option<String>,
+    /// The open project's approved learnings (#112).
+    pub learnings: Vec<Learning>,
+    /// The finished turns of this chat, each with its summary (#1136); empty outside a send.
+    pub turns: Vec<super::turn_summary::TurnRecord>,
 }
 
 impl ChatContext {
@@ -266,6 +78,8 @@ impl ChatContext {
             scan: f.scan,
             selected_rules: f.selected_rules,
             ruleset: f.ruleset,
+            learnings: f.learnings,
+            turns: Vec::new(),
         }
     }
 
@@ -281,21 +95,33 @@ impl ChatContext {
         self.project.as_ref().map(|p| p.id.as_str())
     }
 
-    /// The system prompt for the next message.
-    pub(crate) fn system_prompt(&self) -> String {
-        match &self.project {
-            None => no_project_system_prompt(&self.rules_catalog),
-            Some(p) => unified_system_prompt(
-                &self.rules_catalog,
-                &render_uow_section(&self.uow),
-                self.pulled_issues.as_deref(),
-                self.finding.as_ref(),
-                self.scan.as_deref(),
-                self.selected_rules.as_deref(),
-                self.ruleset.as_deref(),
-                Some(&p.name),
-            ),
+    /// The system prompt for the next message: the fixed instructions, the directory and only the
+    /// pieces picked (plus the focused finding when one is asked about), never over `budget`.
+    /// Content enters ONLY as registry pieces.
+    pub(crate) fn routed_prompt(
+        &self,
+        picked: &[String],
+        question: &str,
+        budget: u64,
+    ) -> camerata_ui_core::chat_router::Assembled {
+        let registry = self.registry();
+        let allowed = self.client_allowed();
+        let mut ids: Vec<String> = Vec::new();
+        if self.finding.is_some() {
+            ids.push(FOCUSED_FINDING_PIECE.to_string());
         }
+        ids.extend(registry.expand(picked, question, 3));
+        let fetched = registry.fetch(&ids, allowed);
+        camerata_ui_core::chat_router::assemble(
+            &registry.directory_for_budget(allowed, budget),
+            &format!(
+                "{}{}",
+                fixed_instructions_for(self.project.as_ref().map(|p| p.name.as_str()), !allowed),
+                self.earlier_turns_block(budget)
+            ),
+            fetched.pieces(),
+            budget,
+        )
     }
 
     /// The panel's one-line statement of which project (if any) the answers come from.
@@ -314,71 +140,17 @@ impl ChatContext {
         }
     }
 
-    /// The panel rows: the layers in the next message, in prompt order, each with content. The
-    /// first three (technical reference, user guide, rules catalog) are always shown.
+    /// The panel rows: generated from the registry, so the panel and the directory are the same
+    /// list. A source with nothing to say has no row.
     pub(crate) fn rows(&self) -> Vec<ContextRow> {
-        let lit = |label: String| ContextRow { label, lit: true };
-        let mut rows = vec![
-            lit("Technical reference (docs/TECHNICAL.md)".to_string()),
-            lit("User guide (docs/USER_GUIDE.md)".to_string()),
-        ];
-        if rules_catalog_loaded(&self.rules_catalog) {
-            rows.push(lit("Governance rules catalog (live)".to_string()));
-        } else {
-            rows.push(ContextRow {
-                label: "Governance rules catalog (loading\u{2026})".to_string(),
-                lit: false,
-            });
-        }
-        let Some(p) = &self.project else {
-            return rows;
-        };
-        let name = &p.name;
-        if !self.uow.is_empty() {
-            rows.push(lit(format!(
-                "Development state ({} stories, {name})",
-                self.uow.len()
-            )));
-        }
-        if let Some(sec) = self.pulled_issues.as_deref() {
-            // An issue spine renders each item on a line starting with "#" or "- ".
-            let n = sec
-                .lines()
-                .map(|l| l.trim_start())
-                .filter(|l| l.starts_with('#') || l.starts_with("- "))
-                .count();
-            rows.push(lit(if n > 0 {
-                format!("Pulled issues ({n})")
-            } else {
-                "Pulled issues (loaded)".to_string()
-            }));
-        }
-        // The scan layer is the server's `scan_results_section` (the sealed review report when an
-        // inspection exists). The per-finding summary is not sent, so it is not claimed.
-        if self.scan.is_some() {
-            rows.push(lit(format!("Scan results ({name})")));
-        }
-        if let Some(sec) = &self.selected_rules {
-            // The first line is "Total selected: N rule(s)".
-            let n = sec
-                .lines()
-                .next()
-                .and_then(|l| l.strip_prefix("Total selected: "))
-                .and_then(|rest| rest.split_whitespace().next())
-                .and_then(|n| n.parse::<usize>().ok())
-                .unwrap_or(0);
-            rows.push(lit(format!("Selected rules ({n} selected, {name})")));
-        }
-        if self.ruleset.is_some() {
-            rows.push(lit(format!("Project ruleset (committed, {name})")));
-        }
-        if let Some(f) = &self.finding {
-            rows.push(lit(format!(
-                "Focused finding ({} at {}:{})",
-                f.rule_id, f.path, f.line
-            )));
-        }
-        rows
+        self.registry()
+            .panel_rows()
+            .into_iter()
+            .map(|r| ContextRow {
+                label: r.label,
+                lit: r.lit,
+            })
+            .collect()
     }
 
     /// Why Send must be disabled, or `None`. While a project is open the chat follows the
@@ -398,43 +170,6 @@ impl ChatContext {
         } else {
             None
         }
-    }
-}
-
-/// The system prompt when NO project is open: the guides and the rules catalog only. It carries
-/// no project layer (no development state, pulled issues, scan results, selected rules, ruleset
-/// or focused finding), so nothing of any client's can ride into a chat started on the home screen.
-pub(crate) fn no_project_system_prompt(rules_catalog: &str) -> String {
-    let not_covered = UNIFIED_NOT_COVERED_PHRASE;
-    let mut p = format!(
-        "You are Camerata's in-app AI assistant. No project is open, so you answer ONLY about \
-         Camerata's internals (how it works, crates, modules), how to USE Camerata (onboarding, \
-         scanning, rules), and which governance rules exist, from the context layers below and \
-         nothing else. If a question cannot be answered from those layers, respond with exactly \
-         \"{not_covered}\" followed by a brief statement of what IS available. You have NO \
-         information about any project's scan findings, selected rules, ruleset or development \
-         state: if asked, say that no project is open and that the user can open one to ask \
-         about it. The Layer 2 catalog lists rules that EXIST in Camerata, not rules anyone has \
-         selected. Never fabricate facts. Be concise and concrete.\n\n"
-    );
-    push_static_layers(&mut p, rules_catalog);
-    p
-}
-
-/// Layers 1, 1b and 2: the static prefix shared by every prompt.
-fn push_static_layers(p: &mut String, rules_catalog: &str) {
-    p.push_str("=== LAYER 1: CAMERATA TECHNICAL REFERENCE ===\n");
-    p.push_str(TECHNICAL_DOC);
-    p.push_str("\n\n");
-    p.push_str("=== LAYER 1b: CAMERATA USER GUIDE ===\n");
-    p.push_str(USER_GUIDE);
-    p.push_str("\n\n");
-    if !rules_catalog.trim().is_empty() {
-        p.push_str(
-            "=== LAYER 2: GOVERNANCE RULES CATALOG (every rule: domain · scope · enforcement kind, alternatives) ===\n",
-        );
-        p.push_str(rules_catalog);
-        p.push_str("\n\n");
     }
 }
 

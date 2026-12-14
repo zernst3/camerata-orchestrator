@@ -81,10 +81,14 @@ async fn send_chat_posts_prompt_model_system_and_history() {
         super::ChatHistoryTurn {
             role: "user",
             content: "hi".to_string(),
+            summary: None,
+            project: None,
         },
         super::ChatHistoryTurn {
             role: "assistant",
             content: "hello".to_string(),
+            summary: None,
+            project: None,
         },
     ];
     let res = super::send_chat(
@@ -349,12 +353,12 @@ async fn the_rules_catalog_names_each_rules_enforcement_kind() {
     ] {
         assert!(catalog.contains(line), "{line}\n{catalog}");
     }
-    // The layer's header says what the third field is, so the model reads it as the kind.
-    let prompt = unified_system_prompt(&catalog, "", None, None, None, None, None, None);
-    assert!(
-        prompt.contains("every rule: domain · scope · enforcement kind, alternatives"),
-        "the LAYER 2 header"
-    );
+    // The catalog is registered as one piece per domain, and a piece keeps the kind field.
+    let pieces = rules_pieces(&catalog);
+    assert!(pieces.iter().any(|p| p.id() == "rules:rust"
+        && p.body()
+            .contains("[rust \u{b7} repo-local \u{b7} mechanical]")));
+    assert!(pieces.iter().all(|p| p.description().contains("domain")));
 }
 
 // ── Tier-2: fetch_rules_catalog GETs /api/corpus-rules and renders a catalog ──

@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `two-sdks-mistral`, beside it in the same file: the same client lists its models, which calls no model. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-two-sdks-mistral"
+issue = 835
+file = "py-service/app/two_sdks.py"
+marker = "planted: no-entry-twin-of-two-sdks-mistral"
+expect = "no entry"
+twin_of = "two-sdks-mistral"

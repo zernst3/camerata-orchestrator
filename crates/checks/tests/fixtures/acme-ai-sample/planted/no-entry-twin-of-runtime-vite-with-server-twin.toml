@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `runtime-vite-with-server-twin`, beside it in the same file: the same client lists its models, which calls no model. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-runtime-vite-with-server-twin"
+issue = 835
+file = "vite-ssr/src/render.ts"
+marker = "planted: no-entry-twin-of-runtime-vite-with-server-twin"
+expect = "no entry"
+twin_of = "runtime-vite-with-server-twin"

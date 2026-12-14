@@ -46,32 +46,6 @@ fn make_uow_with_gate(story_id: &str, deny_count: u64, rules: Vec<&str>) -> UowS
     }
 }
 
-// ── compile-time doc constants ────────────────────────────────────────────
-
-#[test]
-fn technical_doc_constant_is_non_empty_and_contains_known_content() {
-    assert!(
-        !TECHNICAL_DOC.is_empty(),
-        "TECHNICAL_DOC is empty — include_str! path likely broken"
-    );
-    assert!(
-        TECHNICAL_DOC.contains("camerata"),
-        "TECHNICAL_DOC does not mention 'camerata' — file may be wrong"
-    );
-}
-
-#[test]
-fn user_guide_constant_is_non_empty_and_contains_known_content() {
-    assert!(
-        !USER_GUIDE.is_empty(),
-        "USER_GUIDE is empty — include_str! path likely broken"
-    );
-    assert!(
-        USER_GUIDE.contains("Camerata"),
-        "USER_GUIDE does not mention 'Camerata' — file may be wrong"
-    );
-}
-
 // ── UNIFIED_NOT_COVERED_PHRASE constant ──────────────────────────────────
 
 #[test]
@@ -89,391 +63,6 @@ fn unified_not_covered_phrase_is_well_formed() {
             .chars()
             .any(|c| c.is_alphabetic()),
         "UNIFIED_NOT_COVERED_PHRASE should contain at least one letter"
-    );
-}
-
-// ── unified_system_prompt — structural shape ──────────────────────────────
-
-#[test]
-fn unified_prompt_contains_technical_reference_layer() {
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        prompt.contains("=== LAYER 1: CAMERATA TECHNICAL REFERENCE ==="),
-        "Unified prompt missing LAYER 1 header"
-    );
-    assert!(
-        prompt.contains(TECHNICAL_DOC),
-        "Unified prompt does not contain TECHNICAL_DOC content"
-    );
-}
-
-#[test]
-fn unified_prompt_contains_user_guide_layer() {
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        prompt.contains("=== LAYER 1b: CAMERATA USER GUIDE ==="),
-        "Unified prompt missing LAYER 1b header"
-    );
-    assert!(
-        prompt.contains(USER_GUIDE),
-        "Unified prompt does not contain USER_GUIDE content"
-    );
-}
-
-#[test]
-fn unified_prompt_includes_rules_catalog_when_present() {
-    let catalog = "- RULE-1 [security · repo-local]: no hardcoded secrets\n";
-    let prompt =
-        unified_system_prompt(catalog, "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        prompt.contains("=== LAYER 2: GOVERNANCE RULES CATALOG"),
-        "Unified prompt missing LAYER 2 header"
-    );
-    assert!(
-        prompt.contains(catalog),
-        "Unified prompt does not contain the rules catalog"
-    );
-}
-
-#[test]
-fn unified_prompt_omits_rules_catalog_when_empty() {
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        !prompt.contains("=== LAYER 2: GOVERNANCE RULES CATALOG"),
-        "Unified prompt should omit LAYER 2 header when catalog is empty"
-    );
-}
-
-#[test]
-fn unified_prompt_omits_rules_catalog_for_whitespace_only_input() {
-    let prompt = unified_system_prompt(
-        "   \n\t  ",
-        "No stories.\n",
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    );
-    assert!(
-        !prompt.contains("=== LAYER 2: GOVERNANCE RULES CATALOG"),
-        "Unified prompt should omit LAYER 2 header for whitespace-only catalog"
-    );
-}
-
-#[test]
-fn unified_prompt_contains_layer3_dev_state_header() {
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        prompt.contains("=== LAYER 3: LIVE DEVELOPMENT STATE"),
-        "Unified prompt missing LAYER 3 header"
-    );
-}
-
-#[test]
-fn unified_prompt_layer3_header_names_active_project_when_present() {
-    let prompt = unified_system_prompt(
-        "",
-        "No stories.\n",
-        None,
-        None,
-        None,
-        None,
-        None,
-        Some("agora-api"),
-    );
-    assert!(
-        prompt.contains(
-            "=== LAYER 3: LIVE DEVELOPMENT STATE (project: agora-api, refreshed this turn) ==="
-        ),
-        "Layer 3 header must name the active project when a name is supplied"
-    );
-}
-
-#[test]
-fn unified_prompt_layer3_header_generic_when_no_project_name() {
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        prompt.contains(
-            "=== LAYER 3: LIVE DEVELOPMENT STATE (all tracked stories, refreshed this turn) ==="
-        ),
-        "Layer 3 header must fall back to the generic form when no project name is supplied"
-    );
-}
-
-#[test]
-fn unified_prompt_layer3d_header_names_active_project_when_present() {
-    let sel = "Total selected: 1 rule(s) across 1 repo(s)\nRules:\n  SEC-1 (all repos)\n";
-    let prompt = unified_system_prompt(
-        "",
-        "No stories.\n",
-        None,
-        None,
-        None,
-        Some(sel),
-        None,
-        Some("agora-api"),
-    );
-    assert!(
-        prompt.contains(
-            "=== LAYER 3d: SELECTED RULES & OPTIONS (from agora-api onboarding draft) ==="
-        ),
-        "Layer 3d header must name the active project when a name is supplied"
-    );
-}
-
-#[test]
-fn unified_prompt_layer3d_header_generic_when_no_project_name() {
-    let sel = "Total selected: 1 rule(s) across 1 repo(s)\nRules:\n  SEC-1 (all repos)\n";
-    let prompt =
-        unified_system_prompt("", "No stories.\n", None, None, None, Some(sel), None, None);
-    assert!(
-        prompt.contains(
-            "=== LAYER 3d: SELECTED RULES & OPTIONS (this project, from onboarding draft) ==="
-        ),
-        "Layer 3d header must fall back to the generic form when no project name is supplied"
-    );
-}
-
-// ── honesty guardrail ─────────────────────────────────────────────────────
-
-#[test]
-fn unified_prompt_contains_not_covered_phrase() {
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        prompt.contains(UNIFIED_NOT_COVERED_PHRASE),
-        "Unified prompt missing the not-covered phrase: {:?}",
-        UNIFIED_NOT_COVERED_PHRASE
-    );
-}
-
-#[test]
-fn unified_prompt_not_covered_phrase_survives_catalog_and_uow() {
-    let catalog = "- RULE-1 [security · repo-local]: no hardcoded secrets\n";
-    let uow = "- CAM-1: stage=development, gate=no run yet, sign-off=not signed off\n";
-    let prompt = unified_system_prompt(catalog, uow, None, None, None, None, None, None);
-    assert!(
-        prompt.contains(UNIFIED_NOT_COVERED_PHRASE),
-        "Unified prompt missing the not-covered phrase after adding catalog + uow"
-    );
-}
-
-#[test]
-fn unified_prompt_not_covered_phrase_marked_critical() {
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        prompt.contains("CRITICAL"),
-        "Unified prompt should mark the not-covered guardrail as CRITICAL"
-    );
-}
-
-/// The not-covered constraint must appear BEFORE the first layer header,
-/// so the model encounters the constraint before reading grounding data.
-#[test]
-fn unified_prompt_not_covered_phrase_appears_before_first_layer() {
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    let phrase_pos = prompt
-        .find(UNIFIED_NOT_COVERED_PHRASE)
-        .expect("UNIFIED_NOT_COVERED_PHRASE not found");
-    let layer1_pos = prompt
-        .find("=== LAYER 1: CAMERATA TECHNICAL REFERENCE ===")
-        .expect("LAYER 1 header not found");
-    assert!(
-        phrase_pos < layer1_pos,
-        "not-covered phrase must appear before LAYER 1 header \
-         (phrase at {phrase_pos}, layer at {layer1_pos})"
-    );
-}
-
-// ── Layer 3 ordering: UoW tail after static prefix ────────────────────────
-
-/// Layer 3 (UoW, refreshed per turn) must appear AFTER Layers 1+2 (static,
-/// cached prefix). This is the structural guarantee that adding a fresh UoW
-/// snapshot does not disturb the cached prefix.
-#[test]
-fn layer3_appears_after_layers_1_and_2() {
-    let catalog = "- RULE-1 [security · repo-local]: foo\n";
-    let uow = "- CAM-1: stage=development, gate=no run yet\n";
-    let prompt = unified_system_prompt(catalog, uow, None, None, None, None, None, None);
-    let layer1_pos = prompt
-        .find("=== LAYER 1: CAMERATA TECHNICAL REFERENCE ===")
-        .expect("LAYER 1 header not found");
-    let layer2_pos = prompt
-        .find("=== LAYER 2: GOVERNANCE RULES CATALOG")
-        .expect("LAYER 2 header not found");
-    let layer3_pos = prompt
-        .find("=== LAYER 3: LIVE DEVELOPMENT STATE")
-        .expect("LAYER 3 header not found");
-    assert!(
-        layer1_pos < layer2_pos,
-        "LAYER 1 must precede LAYER 2 (found at {layer1_pos} and {layer2_pos})"
-    );
-    assert!(
-        layer2_pos < layer3_pos,
-        "LAYER 2 must precede LAYER 3 (found at {layer2_pos} and {layer3_pos})"
-    );
-}
-
-// ── Layer 4: focused finding ──────────────────────────────────────────────
-
-#[test]
-fn unified_prompt_with_finding_includes_focused_finding_section() {
-    let f = make_finding();
-    let prompt = unified_system_prompt("", "No stories.\n", None, Some(&f), None, None, None, None);
-    assert!(
-        prompt.contains("=== LAYER 4: FOCUSED FINDING"),
-        "Prompt with finding missing LAYER 4 header"
-    );
-    assert!(
-        prompt.contains("SEC-NO-HARDCODED-SECRETS-1"),
-        "Prompt with finding must include the rule id"
-    );
-    assert!(
-        prompt.contains("high"),
-        "Prompt with finding must include severity"
-    );
-    assert!(
-        prompt.contains("src/main.rs"),
-        "Prompt with finding must include file path"
-    );
-    assert!(
-        prompt.contains("Hardcoded password literal found"),
-        "Prompt with finding must include the gate detail"
-    );
-}
-
-#[test]
-fn unified_prompt_without_finding_has_no_layer4() {
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        !prompt.contains("=== LAYER 4: FOCUSED FINDING"),
-        "Prompt without finding must not include LAYER 4"
-    );
-}
-
-#[test]
-fn unified_prompt_with_empty_finding_has_no_layer4() {
-    let empty = FindingContext::default();
-    let prompt = unified_system_prompt(
-        "",
-        "No stories.\n",
-        None,
-        Some(&empty),
-        None,
-        None,
-        None,
-        None,
-    );
-    assert!(
-        !prompt.contains("=== LAYER 4: FOCUSED FINDING"),
-        "Prompt with empty finding must not include LAYER 4"
-    );
-}
-
-#[test]
-fn unified_prompt_with_finding_retains_not_covered_guardrail() {
-    let f = make_finding();
-    let prompt = unified_system_prompt("", "No stories.\n", None, Some(&f), None, None, None, None);
-    assert!(
-        prompt.contains(UNIFIED_NOT_COVERED_PHRASE),
-        "Finding-scoped prompt must retain the not-covered guardrail"
-    );
-}
-
-/// Layer 4 (finding) must appear AFTER Layer 3 (UoW), so it is the
-/// innermost-focused additive context (closest to the conversation).
-#[test]
-fn layer4_appears_after_layer3() {
-    let f = make_finding();
-    let uow = "- CAM-1: stage=development\n";
-    let prompt = unified_system_prompt("", uow, None, Some(&f), None, None, None, None);
-    let layer3_pos = prompt
-        .find("=== LAYER 3: LIVE DEVELOPMENT STATE")
-        .expect("LAYER 3 header not found");
-    let layer4_pos = prompt
-        .find("=== LAYER 4: FOCUSED FINDING")
-        .expect("LAYER 4 header not found");
-    assert!(
-        layer3_pos < layer4_pos,
-        "LAYER 3 must precede LAYER 4 (found at {layer3_pos} and {layer4_pos})"
-    );
-}
-
-// ── Layer 3b: pulled issues section ──────────────────────────────────────
-
-#[test]
-fn unified_prompt_layer3b_present_when_pulled_issues_supplied() {
-    let issues = "- #10 [Epic, open]: Auth overhaul\n  - #11 [child, open]: Token refresh\n";
-    let prompt = unified_system_prompt(
-        "",
-        "No stories.\n",
-        Some(issues),
-        None,
-        None,
-        None,
-        None,
-        None,
-    );
-    assert!(
-        prompt.contains("=== LAYER 3b: PULLED ISSUES"),
-        "Layer 3b header must appear when pulled_issues_section is Some"
-    );
-    assert!(
-        prompt.contains(issues),
-        "Pulled issues content must appear verbatim"
-    );
-}
-
-#[test]
-fn unified_prompt_layer3b_absent_when_none() {
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        !prompt.contains("=== LAYER 3b:"),
-        "Layer 3b header must not appear when pulled_issues_section is None"
-    );
-}
-
-#[test]
-fn unified_prompt_layer3b_absent_when_whitespace_only() {
-    let prompt = unified_system_prompt(
-        "",
-        "No stories.\n",
-        Some("   \n "),
-        None,
-        None,
-        None,
-        None,
-        None,
-    );
-    assert!(
-        !prompt.contains("=== LAYER 3b:"),
-        "Layer 3b header must not appear for whitespace-only pulled_issues_section"
-    );
-}
-
-#[test]
-fn layer3b_appears_after_layer3_and_before_layer4() {
-    let f = make_finding();
-    let uow = "- CAM-1: stage=development\n";
-    let issues = "- #10 [Epic, open]: Auth\n";
-    let prompt = unified_system_prompt("", uow, Some(issues), Some(&f), None, None, None, None);
-    let layer3_pos = prompt
-        .find("=== LAYER 3: LIVE DEVELOPMENT STATE")
-        .expect("LAYER 3 not found");
-    let layer3b_pos = prompt
-        .find("=== LAYER 3b: PULLED ISSUES")
-        .expect("LAYER 3b not found");
-    let layer4_pos = prompt
-        .find("=== LAYER 4: FOCUSED FINDING")
-        .expect("LAYER 4 not found");
-    assert!(
-        layer3_pos < layer3b_pos,
-        "LAYER 3 must precede LAYER 3b ({layer3_pos} < {layer3b_pos})"
-    );
-    assert!(
-        layer3b_pos < layer4_pos,
-        "LAYER 3b must precede LAYER 4 ({layer3b_pos} < {layer4_pos})"
     );
 }
 
@@ -579,307 +168,6 @@ fn rules_catalog_loaded_returns_true_for_content() {
 
 // ── Layer 3c: scan results section ───────────────────────────────────────
 
-#[test]
-fn unified_prompt_layer3c_present_when_scan_results_supplied() {
-    let scan = "Total findings: 3\n  high: 2\n  medium: 1\n";
-    let prompt = unified_system_prompt(
-        "",
-        "No stories.\n",
-        None,
-        None,
-        Some(scan),
-        None,
-        None,
-        None,
-    );
-    assert!(
-        prompt.contains("=== LAYER 3c: ACTIVE PROJECT SCAN RESULTS"),
-        "Layer 3c header must appear when scan_results_section is Some, got no header in prompt"
-    );
-    assert!(
-        prompt.contains(scan),
-        "Scan results content must appear verbatim"
-    );
-}
-
-#[test]
-fn unified_prompt_layer3c_renders_none_marker_when_none() {
-    // Absence is meaningful: Layer 3c ALWAYS renders, with an explicit NONE
-    // marker when there are no scan results, so the model never invents findings.
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        prompt.contains("=== LAYER 3c:"),
-        "Layer 3c header must ALWAYS appear (absence is meaningful)"
-    );
-    assert!(
-        prompt.contains("NONE — the active project has no scan results"),
-        "Layer 3c must render an explicit NONE marker when scan results are absent"
-    );
-}
-
-#[test]
-fn unified_prompt_layer3c_renders_none_marker_when_whitespace_only() {
-    let prompt = unified_system_prompt(
-        "",
-        "No stories.\n",
-        None,
-        None,
-        Some("   \n "),
-        None,
-        None,
-        None,
-    );
-    assert!(
-        prompt.contains("NONE — the active project has no scan results"),
-        "whitespace-only scan results must render the explicit NONE marker"
-    );
-}
-
-#[test]
-fn layer3c_appears_after_layer3b_and_before_layer4() {
-    let f = make_finding();
-    let uow = "- CAM-1: stage=development\n";
-    let issues = "- #10 [Epic, open]: Auth\n";
-    let scan = "Total findings: 1\n  high: 1\n";
-    let prompt = unified_system_prompt(
-        "",
-        uow,
-        Some(issues),
-        Some(&f),
-        Some(scan),
-        None,
-        None,
-        None,
-    );
-    let layer3b_pos = prompt
-        .find("=== LAYER 3b: PULLED ISSUES")
-        .expect("LAYER 3b not found");
-    let layer3c_pos = prompt
-        .find("=== LAYER 3c: ACTIVE PROJECT SCAN RESULTS")
-        .expect("LAYER 3c not found");
-    let layer4_pos = prompt
-        .find("=== LAYER 4: FOCUSED FINDING")
-        .expect("LAYER 4 not found");
-    assert!(
-        layer3b_pos < layer3c_pos,
-        "LAYER 3b must precede LAYER 3c ({layer3b_pos} < {layer3c_pos})"
-    );
-    assert!(
-        layer3c_pos < layer4_pos,
-        "LAYER 3c must precede LAYER 4 ({layer3c_pos} < {layer4_pos})"
-    );
-}
-
-#[test]
-fn unified_prompt_preamble_mentions_scan_findings() {
-    // The preamble must tell the model it can answer questions about scan findings.
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        prompt.contains("scan findings") || prompt.contains("scan results"),
-        "Preamble must mention scan findings so the model knows it can answer about them; \
-         got preamble without mention"
-    );
-}
-
-// ── Layer 3d: selected rules section ─────────────────────────────────────
-
-#[test]
-fn unified_prompt_layer3d_present_when_selected_rules_supplied() {
-    let sel = "Total selected: 2 rule(s) across 1 repo(s)\nRules:\n  SEC-1 (all repos)\n";
-    let prompt =
-        unified_system_prompt("", "No stories.\n", None, None, None, Some(sel), None, None);
-    assert!(
-        prompt.contains("=== LAYER 3d: SELECTED RULES & OPTIONS"),
-        "Layer 3d header must appear when selected_rules_section is Some"
-    );
-    assert!(
-        prompt.contains("SEC-1"),
-        "Selected rule id must appear verbatim in Layer 3d"
-    );
-}
-
-#[test]
-fn unified_prompt_layer3d_renders_none_marker_when_none() {
-    // Absence is meaningful: Layer 3d ALWAYS renders, with an explicit ZERO
-    // marker, so the model never fabricates a selection count from Layer 2.
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        prompt.contains("=== LAYER 3d:"),
-        "Layer 3d header must ALWAYS appear (absence is meaningful)"
-    );
-    assert!(
-        prompt.contains("ZERO rules selected"),
-        "Layer 3d must render an explicit ZERO marker when no rules are selected"
-    );
-}
-
-#[test]
-fn unified_prompt_layer3d_renders_none_marker_when_whitespace_only() {
-    let prompt = unified_system_prompt(
-        "",
-        "No stories.\n",
-        None,
-        None,
-        None,
-        Some("  \n "),
-        None,
-        None,
-    );
-    assert!(
-        prompt.contains("ZERO rules selected"),
-        "whitespace-only selected rules must render the explicit ZERO marker"
-    );
-}
-
-// ── Layer 3e: project committed ruleset section ──────────────────────────
-
-#[test]
-fn unified_prompt_layer3e_present_when_ruleset_supplied() {
-    let ruleset = "SEC-NO-HARDCODED-SECRETS-1: all repos\nDOC-1: docs only\n";
-    let prompt = unified_system_prompt(
-        "",
-        "No stories.\n",
-        None,
-        None,
-        None,
-        None,
-        Some(ruleset),
-        None,
-    );
-    assert!(
-        prompt
-            .contains("=== LAYER 3e: PROJECT RULESET (committed rules governing this project) ==="),
-        "Layer 3e header must appear when project_ruleset_section is Some"
-    );
-    assert!(
-        prompt.contains("SEC-NO-HARDCODED-SECRETS-1"),
-        "committed ruleset content must appear verbatim in Layer 3e"
-    );
-}
-
-#[test]
-fn unified_prompt_layer3e_renders_none_marker_when_none() {
-    // Absence is meaningful: Layer 3e ALWAYS renders, with an explicit NONE
-    // marker when there is no committed ruleset, so the model never infers the
-    // governing rules from the Layer 2 catalog.
-    let prompt = unified_system_prompt("", "No stories.\n", None, None, None, None, None, None);
-    assert!(
-        prompt
-            .contains("=== LAYER 3e: PROJECT RULESET (committed rules governing this project) ==="),
-        "Layer 3e header must ALWAYS appear (absence is meaningful)"
-    );
-    assert!(
-        prompt.contains("NONE — no committed ruleset for this project yet"),
-        "Layer 3e must render an explicit NONE marker when no committed ruleset is present"
-    );
-}
-
-#[test]
-fn unified_prompt_layer3e_renders_none_marker_when_whitespace_only() {
-    let prompt = unified_system_prompt(
-        "",
-        "No stories.\n",
-        None,
-        None,
-        None,
-        None,
-        Some("  \n "),
-        None,
-    );
-    assert!(
-        prompt.contains("NONE — no committed ruleset for this project yet"),
-        "whitespace-only committed ruleset must render the explicit NONE marker"
-    );
-}
-
-#[test]
-fn layer3e_appears_after_layer3d() {
-    let sel = "Total selected: 1 rule(s) across 1 repo(s)\nRules:\n  SEC-1 (all repos)\n";
-    let ruleset = "SEC-1: all repos\n";
-    let prompt = unified_system_prompt(
-        "",
-        "No stories.\n",
-        None,
-        None,
-        None,
-        Some(sel),
-        Some(ruleset),
-        None,
-    );
-    let layer3d_pos = prompt.find("=== LAYER 3d:").expect("LAYER 3d not found");
-    let layer3e_pos = prompt.find("=== LAYER 3e:").expect("LAYER 3e not found");
-    assert!(
-        layer3d_pos < layer3e_pos,
-        "LAYER 3d must precede LAYER 3e ({layer3d_pos} < {layer3e_pos})"
-    );
-}
-
-#[test]
-fn unified_prompt_preamble_treats_changed_values_as_live_not_mistakes() {
-    // Calibration guardrail: differing counts across turns are live updates,
-    // not prior mistakes to apologize for; quote the exact count, no trends.
-    let prompt = unified_system_prompt(
-        "CATALOG",
-        "No stories.\n",
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    );
-    assert!(
-        prompt.contains("NOT a prior") && prompt.contains("WITHOUT apologizing"),
-        "preamble must tell the model that a changed value is a live update, not a mistake to apologize for"
-    );
-    assert!(
-        prompt.contains("Total selected: N") && prompt.contains("never estimate"),
-        "preamble must tell the model to quote the exact selection count, not estimate"
-    );
-}
-
-#[test]
-fn unified_prompt_preamble_forbids_inferring_selections_from_catalog() {
-    // Anti-fabrication guardrail: the preamble must tell the model the Layer 2
-    // catalog lists rules that EXIST, not rules the user selected.
-    let prompt = unified_system_prompt(
-        "CATALOG",
-        "No stories.\n",
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    );
-    assert!(
-        prompt.contains("NOT rules the user has selected"),
-        "preamble must forbid deriving selected-rule counts from the Layer 2 catalog"
-    );
-}
-
-#[test]
-fn layer3d_appears_after_layer3c() {
-    let scan = "Total findings: 1\n";
-    let sel = "Total selected: 1 rule(s) across 1 repo(s)\nRules:\n  SEC-1 (all repos)\n";
-    let prompt = unified_system_prompt(
-        "",
-        "No stories.\n",
-        None,
-        None,
-        Some(scan),
-        Some(sel),
-        None,
-        None,
-    );
-    let layer3c_pos = prompt.find("=== LAYER 3c:").expect("LAYER 3c not found");
-    let layer3d_pos = prompt.find("=== LAYER 3d:").expect("LAYER 3d not found");
-    assert!(
-        layer3c_pos < layer3d_pos,
-        "LAYER 3c must precede LAYER 3d ({layer3c_pos} < {layer3d_pos})"
-    );
-}
-
 // ── Parts 2 and 3: one context for the panel and the prompt; one project for context + lock ──
 
 use super::{ChatContext, OpenProject, ProjectCtx};
@@ -899,40 +187,49 @@ fn project_ctx(scan: Option<&str>, selected: Option<&str>, ruleset: Option<&str>
         scan: scan.map(str::to_string),
         selected_rules: selected.map(str::to_string),
         ruleset: ruleset.map(str::to_string),
+        ..ProjectCtx::default()
     }
 }
 
-const PROJECT_HEADERS: [(&str, &str); 6] = [
-    ("=== LAYER 3:", "Development state"),
-    ("=== LAYER 3b:", "Pulled issues"),
-    ("=== LAYER 3c:", "Scan results"),
-    ("=== LAYER 3d:", "Selected rules"),
-    ("=== LAYER 3e:", "Project ruleset"),
-    ("=== LAYER 4:", "Focused finding"),
+const PROJECT_LABELS: [&str; 6] = [
+    "Development state",
+    "Pulled issues",
+    "Inspection results",
+    "Selected rules",
+    "Project ruleset",
+    "Focused finding",
 ];
 
-/// The project layers that carry CONTENT in the prompt: the header is present and the body is
-/// not an explicit empty marker (NONE / no stories). Returns each layer's row-label prefix.
-fn prompt_layers_with_content(prompt: &str) -> Vec<&'static str> {
-    let mut out = Vec::new();
-    for (header, label) in PROJECT_HEADERS {
-        let Some(at) = prompt.find(header) else {
-            continue;
-        };
-        let body = prompt[at..].lines().nth(1).unwrap_or("");
-        if body.starts_with("NONE") || body.starts_with("No development stories") {
-            continue;
+/// The project sources whose pieces can reach the prompt: the ids of the registry's pieces from
+/// project sources, mapped back to the panel label of their source.
+fn prompt_layers_with_content(ctx: &ChatContext) -> Vec<&'static str> {
+    let registry = ctx.registry();
+    let mut ids: Vec<String> = Vec::new();
+    for s in registry.sources() {
+        if s.id() != "rules" && !CHAT_DOCS.iter().any(|d| d.0 == s.id()) {
+            ids.extend(s.pieces().iter().map(|p| p.id().to_string()));
         }
-        out.push(label);
     }
-    out
+    let prompt = ctx.routed_prompt(&ids, "", 1_000_000).system;
+    PROJECT_LABELS
+        .iter()
+        .copied()
+        .filter(|label| {
+            registry.sources().iter().any(|s| {
+                s.label().starts_with(label)
+                    && s.pieces()
+                        .iter()
+                        .any(|p| prompt.contains(&format!("=== {} (", p.id())))
+            })
+        })
+        .collect()
 }
 
 fn row_layers(ctx: &ChatContext) -> Vec<&'static str> {
     let rows = ctx.rows();
-    PROJECT_HEADERS
+    PROJECT_LABELS
         .iter()
-        .map(|(_, l)| *l)
+        .copied()
         .filter(|l| rows.iter().any(|r| r.lit && r.label.starts_with(l)))
         .collect()
 }
@@ -953,18 +250,29 @@ fn no_project_open_means_no_project_layer_and_the_panel_says_so() {
         Some("#1 an issue\n".into()),
         Some(make_finding()),
     );
-    let prompt = ctx.system_prompt();
-    for (header, _) in PROJECT_HEADERS {
-        assert!(!prompt.contains(header), "{header} must not be sent");
-    }
+    let registry = ctx.registry();
+    assert!(
+        registry
+            .sources()
+            .iter()
+            .all(|s| !PROJECT_LABELS.iter().any(|l| s.label().starts_with(l))),
+        "no project source is registered"
+    );
+    let prompt = ctx
+        .routed_prompt(&["rules".to_string()], "rules", 60_000)
+        .system;
     assert!(
         !prompt.contains("Faktura") && !prompt.contains("Total findings: 41"),
         "no project data"
     );
-    assert!(prompt.contains("=== LAYER 2:"), "the rules catalog stays");
+    assert!(prompt.contains("=== rules:"), "the rules catalog stays");
     assert_eq!(ctx.project_id(), None, "the request names no project");
     assert!(ctx.project_line().starts_with("No project open"));
-    assert_eq!(ctx.rows().len(), 3, "guides and catalog only");
+    assert_eq!(
+        ctx.rows().len(),
+        CHAT_DOCS.len() + 1,
+        "docs and catalog only"
+    );
     assert!(row_layers(&ctx).is_empty());
 }
 
@@ -1025,7 +333,7 @@ fn panel_rows_equal_the_prompts_layers_for_each_state() {
     for (name, ctx) in states {
         assert_eq!(
             row_layers(&ctx),
-            prompt_layers_with_content(&ctx.system_prompt()),
+            prompt_layers_with_content(&ctx),
             "{name}: the panel rows must be exactly the layers the prompt carries"
         );
     }
@@ -1043,7 +351,7 @@ fn rows_name_the_open_project_and_label_the_scan_from_what_is_sent() {
     );
     let labels: Vec<String> = with_scan.rows().into_iter().map(|r| r.label).collect();
     assert!(
-        labels.contains(&"Scan results (Faktura Test)".to_string()),
+        labels.contains(&"Inspection results (Faktura Test)".to_string()),
         "{labels:?}"
     );
     assert_eq!(with_scan.project_line(), "Project open: Faktura Test");
@@ -1060,7 +368,7 @@ fn rows_name_the_open_project_and_label_the_scan_from_what_is_sent() {
     assert!(without
         .rows()
         .iter()
-        .all(|r| !r.label.starts_with("Scan results")));
+        .all(|r| !r.label.starts_with("Inspection results")));
 }
 
 #[test]
@@ -1154,7 +462,7 @@ fn a_finding_is_dropped_unless_it_belongs_to_the_open_project() {
             Some(f),
         );
         assert!(ctx.finding.is_none());
-        assert!(!ctx.system_prompt().contains("=== LAYER 4:"));
+        assert!(!ctx.registry().sources().iter().any(|s| s.id() == "finding"));
     }
     let ctx = ChatContext::assemble(
         true,
@@ -1164,5 +472,5 @@ fn a_finding_is_dropped_unless_it_belongs_to_the_open_project() {
         None,
         Some(make_finding()),
     );
-    assert!(ctx.system_prompt().contains("=== LAYER 4:"));
+    assert!(ctx.registry().sources().iter().any(|s| s.id() == "finding"));
 }

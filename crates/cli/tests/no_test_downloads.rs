@@ -64,9 +64,9 @@ const NOT_CAMERATA: &[(&str, &str)] = &[
     // `cargo` itself (it builds the binaries; it never runs a scan).
     ("build_watch_list.rs", r#"env!("CARGO")"#),
     ("support.rs", "cargo"),
-    // The browser the visual tests drive.
+    // The browser the visual tests drive (its version check, and its launch for the screenshots).
     ("visual.rs", "&chrome"),
-    ("visual.rs", "chrome"),
+    ("capture.rs", "chrome"),
     // Inside a fixture string continued over lines (the scan cannot see the opening quote).
     ("anthropic_key_resolution.rs", "p"),
 ];

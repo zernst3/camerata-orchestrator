@@ -1,0 +1,7 @@
+# Twin: an axios call to the app's own endpoint with the visitor's session; the provider URL is only in the body.
+id = "browser-provider-axios-body-url-twin"
+issue = 754
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/src/components/AxiosRelay.tsx"
+marker = "planted: browser-provider-axios-body-url-twin"
+expect = "no finding"

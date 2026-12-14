@@ -31,6 +31,7 @@ fn build(call_sites: Vec<CallSite>) -> AiInventory {
     AiInventory::build(Found {
         call_sites,
         vector_stores: Vec::new(),
+        unread: Vec::new(),
     })
 }
 
@@ -79,6 +80,7 @@ fn filled_call() -> CallSite {
             line: 12,
         },
         write_capable: Fact::determined(false),
+        kind: Fact::determined(ToolKind::Function),
     }]);
     site.inputs = Traced::partial(
         vec![DataInput {
@@ -150,6 +152,7 @@ fn a_filled_map_survives_the_json_round_trip_unchanged() {
     let mut map = AiInventory::build(Found {
         call_sites: vec![filled_call()],
         vector_stores: vec![store],
+        unread: Vec::new(),
     });
     let store_id = map.vector_stores()[0].id().clone();
     map.call_sites_mut()[0].vector_stores = Traced::complete(vec![store_id]);
@@ -594,6 +597,7 @@ fn a_call_and_a_store_at_the_same_place_have_different_ids() {
             loc("src/rag.ts", 5, 1, &["ask"]),
             "chromadb",
         )],
+        unread: Vec::new(),
     });
     let call_id = map.call_sites()[0].id().as_str();
     let store_id = map.vector_stores()[0].id().as_str();
@@ -776,6 +780,7 @@ fn a_map_from_a_newer_build_or_with_an_unassigned_id_is_refused() {
     let map = AiInventory::build(Found {
         call_sites: vec![call("src/a.ts", 1, 1, &["f"])],
         vector_stores: vec![VectorStore::new(loc("src/a.ts", 2, 1, &["f"]), "chromadb")],
+        unread: Vec::new(),
     });
     let value: serde_json::Value = serde_json::from_str(&map.to_json().unwrap()).unwrap();
     let edited = |pointer: &str, to: serde_json::Value| {
@@ -852,6 +857,7 @@ fn a_map_written_before_a_nested_fact_existed_reads_it_as_not_extracted() {
     drop(&mut site["prompts"]["items"][0], "size");
     drop(&mut site["prompts"]["items"][0], "includes_input");
     drop(&mut site["tools"]["items"][0], "write_capable");
+    drop(&mut site["tools"]["items"][0], "kind");
 
     let older = AiInventory::from_json(&value.to_string()).expect("an older map must load");
     let site = &older.call_sites()[0];
@@ -877,6 +883,7 @@ fn a_map_written_before_a_nested_fact_existed_reads_it_as_not_extracted() {
     );
     let tool = &site.tools.items[0];
     assert_eq!(tool.write_capable.reason().map(Reason::as_str), unextracted);
+    assert_eq!(tool.kind.reason().map(Reason::as_str), unextracted);
     assert_eq!(
         site.limits.output_cap,
         filled_call().limits.output_cap,

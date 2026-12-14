@@ -1182,6 +1182,9 @@ async fn run_inspect_pipeline_as(
     // #592: every repo folder is absolute before anything reads or saves it, so a resume from
     // another folder reads (and the release gate checks) the folder this run read.
     let args = repo_folders::pinned(args, seams.resume.as_deref())?;
+    // #897: the folders the repo folders lead to as this attempt starts, kept as operator roots
+    // whatever a link in their path does later.
+    let resolved_at_start = repo_folders::resolved_folders(&args);
     validate_args(&args, has_api_key)?;
     let mut controls = args.run_controls()?;
     // A rerun makes no model call, so no spend gate may stop a stage of it: the run's limit is
@@ -1554,6 +1557,8 @@ async fn run_inspect_pipeline_as(
             exact,
             terse_output: controls.efficiency.terse_output,
             consensus: controls.consensus,
+            // `camerata inspect` has no project: every stage at its default effort, as it runs.
+            efforts: camerata_api_types::limits::StageEfforts::default(),
         };
         // The agent finder is priced by its own formula, never by the engine's scan passes, for
         // the model its finder runs.
@@ -1572,8 +1577,9 @@ async fn run_inspect_pipeline_as(
         controls.estimate_hint_usd = pf.estimate_usd;
         // The cost checkpoint's pre-flight plan, from the one producer `--plan-only` and the app's
         // scan job also call (#635). A repo that could not be read was refused above.
-        if let Some(plan) = camerata_server::preflight::checkpoint_plan_for_run(&controls, &facts)
-            .map_err(InspectError::Failed)?
+        if let Some(plan) =
+            camerata_server::preflight::checkpoint_plan_for_run(&controls, &preflight_inputs)
+                .map_err(InspectError::Failed)?
         {
             controls.checkpoint.plan = Some(plan);
         }
@@ -2239,7 +2245,10 @@ async fn run_inspect_pipeline_as(
         Some(model_record),
         &args.client,
         !args.client_engagement,
-        &args.repo_dirs(),
+        &repo_folders::operator_roots(
+            &args,
+            &repo_folders::resolved_folders_of_run(&resolved_at_start, store.as_ref()),
+        ),
     )
     .await
     {
