@@ -60,7 +60,7 @@ case "$1" in
     if [ "${2:-}" = imagetools ]; then
       echo "Name:      docker.io/library/ubuntu:24.04"
       echo "MediaType: application/vnd.oci.image.index.v1+json"
-      echo "Digest:    sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      echo "Digest:    sha256:2222222222222222222222222222222222222222222222222222222222222222"; echo "Name:      docker.io/library/ubuntu:24.04@sha256:3333"; echo "Platform:  linux/arm64"
     fi
     exit 0
     ;;

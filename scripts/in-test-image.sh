@@ -105,8 +105,11 @@ check_base_pin() {
   echo "in-test-image: the base image in ci/test-image/Dockerfile is not pinned by a digest: '${base}'." >&2
   local name="${base%%@*}"
   echo "in-test-image: '${name}' resolves today to:" >&2
-  docker buildx imagetools inspect "$name" >&2 || echo "in-test-image: (could not resolve ${name})" >&2
-  echo "in-test-image: review the digest of the ${platform} image in that list, then write it as ${name}@sha256:<digest> in the Dockerfile." >&2
+  # The index digest (what the Dockerfile pins) and the linux/arm64 manifest inside it.
+  echo "in-test-image:   index digest: $(docker buildx imagetools inspect "$name" --format '{{.Manifest.Digest}}' 2> /dev/null || echo unknown)" >&2
+  docker buildx imagetools inspect "$name" 2> /dev/null \
+    | awk '/^Name:/ { n = $2 } /^Platform: *linux\/arm64/ { print "in-test-image:   linux/arm64 manifest: " n }' >&2 || true
+  echo "in-test-image: check that the index lists a linux/arm64 manifest, then write the index digest as ${name}@sha256:<digest> in the Dockerfile." >&2
   exit 1
 }
 
