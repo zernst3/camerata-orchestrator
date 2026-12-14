@@ -488,11 +488,13 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    This holds for a first save too: when nothing is saved yet but another project reads the
    repository from the workspace's own checkout (`<workspace root>/acme/widgets`), picking a
    different clone asks the same way. When no project reads the repository from anywhere, nothing is
-   asked. Another project counts as having the repository when it lists it, when it has it in its
-   saved onboarding draft (a repository added on the Inspection screen, before any inspection has
-   finished) or when any inspection of that project covers it. A project made on the Inspection
-   screen lists no repositories, so the draft and the inspections are what Camerata reads; a project
-   that never touched the repository is never named. The same confirm appears on **Resolve…** on
+   asked. Another project counts as having the repository when it lists it, when its saved onboarding draft
+   lists it or when any inspection of that project covers it. A project made on the Inspection
+   screen lists no repositories, and Browse alone stores nothing for it: its draft is saved once the
+   scan of the repository has run and its results show (**Propose rules**), so that is the moment it
+   starts to count. A project that browsed a folder but never scanned is not counted yet, so a
+   folder change made in another project does not name it. A project that never touched the
+   repository is never named. The same confirm appears on **Resolve…** on
    the repo health panel, on **Select existing clone...** in the **Link this project's repo**
    dialog and on **Link to this folder...** in the Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
    picker with the reason. While a pick is being checked and saved its buttons are off, so a double

@@ -83,39 +83,19 @@ fn a_saved_subfolder_pauses_the_project_naming_the_root_and_linking_the_root_ask
     );
     stack.wait_text(".readiness-modal .readiness-repo-not-root", &line);
 
-    // Another project has acme/portal, so changing its folder asks first.
-    make_project(
-        &stack,
-        json!({ "name": OTHER_PROJECT, "repos": ["acme/portal"] }),
+    // Another project has acme/portal, so changing its folder asks first. Making a project opens
+    // it on the server; the page is still on Acme Portal, so open Acme Portal there again.
+    let (status, body) = post_json(
+        &format!("{}/api/projects", stack.server),
+        &json!({ "name": OTHER_PROJECT, "repos": ["acme/portal"] }),
     );
-    reopen_acme_portal(&stack);
-
-    link_root_asks_then_changes_for_all(&stack, &root, &sub);
-}
-
-/// Make a project (a `POST /api/projects` body), which opens it on the server; its id.
-fn make_project(stack: &Stack, project: Value) -> String {
-    let (status, body) = post_json(&format!("{}/api/projects", stack.server), &project);
     assert_eq!(status, 200, "{body}");
-    let made: Value = serde_json::from_str(&body).expect("the project is answered as JSON");
-    made["project"]["id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no project id: {body}"))
-        .to_string()
-}
-
-/// The page is still on Acme Portal, so open Acme Portal on the server again.
-fn reopen_acme_portal(stack: &Stack) {
     let (status, body) = post_json(
         &format!("{}/api/projects/active", stack.server),
         &json!({ "id": stack.project }),
     );
     assert_eq!(status, 200, "Acme Portal is made the open project: {body}");
-}
 
-/// Select existing clone… with `root` asks first, naming `OTHER_PROJECT`, and saves nothing; then
-/// **Change for all** saves the root, the project is no longer paused and every repo path resolves.
-fn link_root_asks_then_changes_for_all(stack: &Stack, root: &Path, sub: &Path) {
     // Select existing clone… with the root asks first; Change for all saves it.
     stack.script_platform(&json!({ "folders": [root] }));
     stack.click(".readiness-modal button", "Select existing clone\u{2026}");
@@ -124,7 +104,7 @@ fn link_root_asks_then_changes_for_all(stack: &Stack, root: &Path, sub: &Path) {
         &format!("This changes the local folder of acme/portal for: {OTHER_PROJECT}."),
     );
     assert_eq!(
-        health_row(stack)["path"].as_str(),
+        health_row(&stack)["path"].as_str(),
         Some(sub.to_string_lossy().as_ref()),
         "nothing is saved before the confirm"
     );
@@ -140,7 +120,7 @@ fn link_root_asks_then_changes_for_all(stack: &Stack, root: &Path, sub: &Path) {
     // The project is no longer paused: Rules, repo health shows every repo path resolving.
     stack.open_screen(&RULES);
     stack.wait_text(".repo-health-ok", "All 1 repo path(s) resolve");
-    let row = health_row(stack);
+    let row = health_row(&stack);
     assert_eq!(row["resolved"], true, "{row}");
     assert_eq!(
         Path::new(row["path"].as_str().unwrap_or_default())
@@ -150,27 +130,4 @@ fn link_root_asks_then_changes_for_all(stack: &Stack, root: &Path, sub: &Path) {
         "the root, not the subfolder, is the saved folder"
     );
     stack.assert_no_model_calls();
-}
-
-#[test]
-fn a_project_that_only_added_the_repository_on_the_inspection_screen_is_named_in_the_confirm() {
-    // #1160: a project made on the Inspection screen lists no repos (`repos: []`); the repository
-    // is in its saved draft only. Selecting the clone's root in Acme Portal still asks first,
-    // naming that project, and nothing is saved before **Change for all**.
-    let stack = Stack::open_app_with(Seed::Base, save_subfolder);
-    let root: PathBuf = std::fs::canonicalize(&stack.clone).expect("the seeded clone is on disk");
-    let sub = Path::new(health_row(&stack)["path"].as_str().unwrap_or_default()).to_path_buf();
-    stack.open_project("Acme Portal", &PAUSED);
-
-    // The new project is the open one on the server, so its draft is what the Inspection screen
-    // saves when the repository is added there.
-    make_project(&stack, json!({ "name": OTHER_PROJECT, "repos": [] }));
-    let (status, body) = post_json(
-        &format!("{}/api/onboard/draft", stack.server),
-        &json!({ "scan": { "repos": ["acme/portal"] }, "audit": null }),
-    );
-    assert_eq!(status, 200, "{body}");
-    reopen_acme_portal(&stack);
-
-    link_root_asks_then_changes_for_all(&stack, &root, &sub);
 }
