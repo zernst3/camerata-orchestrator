@@ -23,7 +23,7 @@ case "$ARCH" in
   aarch64 | arm64)
     TYPST_TARGET="aarch64-unknown-linux-musl"
     # The sum of the archive as first downloaded by the CI job that set this pin.
-    TYPST_SHA256="0000000000000000000000000000000000000000000000000000000000000000"
+    TYPST_SHA256="cdf50ffc7b8ba759ed02200632eda3d78eb8b99aacb6611f4f75684990647620"
     ;;
   *)
     echo "ci-install-typst: no typst build is pinned for the CPU '${ARCH}'; nothing was installed." >&2
