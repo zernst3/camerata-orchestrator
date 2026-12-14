@@ -56,7 +56,8 @@ pub(super) fn apply_grouping<TRow: Clone + 'static>(
     handle.set_grouping(group_by.to_vec());
     if load_all {
         handle.set_pagination_mode(PaginationMode::InfiniteScroll);
-        let _ = handle.set_page_size(LOAD_ALL_PAGE_SIZE);
+        let rows = handle.signal().peek().rows.len();
+        let _ = handle.set_page_size(page_size_for(rows));
     }
     handle.collapse_all_groups();
 }

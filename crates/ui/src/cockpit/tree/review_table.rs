@@ -37,6 +37,13 @@ use super::super::table::CamerataTable;
 use super::super::{CellValue, ColumnDef, ColumnId, RowCellRenderer, RowCellRenderers, RowClass};
 use super::super::{RowId, TableState};
 
+#[cfg(test)]
+thread_local! {
+    /// The table's handle, for a test that reads its state after the effects ran.
+    pub(crate) static TEST_HANDLE: std::cell::RefCell<Option<chorale_dioxus::UseTableHandle<ReviewRow>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// The name of this table's view for the saved column widths.
 pub(crate) const WIDTHS_KEY: &str = "review";
 
@@ -525,6 +532,8 @@ pub(crate) fn ReviewTable(
         let initial = initial.clone();
         move || {
             let mut table = TableState::new(initial.as_ref().clone(), review_columns());
+            // Rows read before the table mounts are all in one view; later reads grow it (below).
+            table.page_size = super::super::table::page_size_for(initial.len());
             // The three group columns hold the node ids the table groups by; they are not read.
             for col in [COL_CATEGORY, COL_RULE, COL_GROUP] {
                 table.column_visibility.insert(col, false);
@@ -532,6 +541,8 @@ pub(crate) fn ReviewTable(
             table
         }
     });
+    #[cfg(test)]
+    TEST_HANDLE.with(|h| *h.borrow_mut() = Some(handle));
     let mut agreed = use_signal(|| Option::<BTreeSet<String>>::None);
 
     // Keep the table's rows the tree's rows: the same rows are updated in place (the cursor, a

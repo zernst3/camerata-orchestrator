@@ -6,7 +6,7 @@ use std::rc::Rc;
 use camerata_api_types::decisions::{DecisionState, Scope};
 use camerata_api_types::edits::EditField;
 use camerata_api_types::review_view::{HoldReason, Marker};
-use camerata_ui_core::test_support::review_fixtures::dataset_base;
+use camerata_ui_core::test_support::review_fixtures::{dataset_30k, dataset_base};
 use camerata_ui_core::tree::state::{TreeIndex, TreeState};
 use camerata_ui_core::triage::PaneFocus;
 use dioxus::prelude::*;
@@ -1135,4 +1135,111 @@ mod undo_dock {
             "no second, hidden Undone: {said}"
         );
     }
+}
+
+// ── #1137 round 2: the lane lines, the unread remainder, the one view past 5,000 rows ─────────
+
+fn lane(state: TreeState) -> String {
+    screen(state, None, PaneFocus::Cursor)
+}
+
+/// One sub-group failed its first read, and reads are still in line: the lane says so in two
+/// lines, and has a Retry for the failed one.
+#[test]
+fn the_lane_says_how_far_the_reading_is_and_which_groups_could_not_be_read() {
+    use camerata_ui_core::tree::table::first_pages_to_read;
+    let ds = dataset_base();
+    let index = TreeIndex::new(&ds.tree);
+    let mut state = TreeState::default();
+    // The first three reads go out; one of them fails; the rest are still in line.
+    let out = first_pages_to_read(&index, &mut state);
+    assert_eq!(out.len(), camerata_ui_core::tree::feed::FEED_WIDTH);
+    for r in &out[1..] {
+        state.feed.finished(&r.node);
+        let page = ds.sites_page(&r.node, None, r.limit).unwrap();
+        state.apply_page(&page);
+    }
+    state.feed.finished(&out[0].node);
+    state.apply_failure(&out[0].node, "the server did not answer");
+    let html = lane(state.clone());
+    assert!(html.contains("review-feed-progress"), "a progress line");
+    assert!(html.contains("Loaded "), "{html}");
+    assert!(html.contains(" sites"), "the line names sites");
+    assert!(html.contains("1 group could not be read"), "a failure line");
+    assert!(html.contains("review-feed-retry"), "a Retry");
+    // Nothing failed and nothing is in line: no lane line at all.
+    let mut whole = TreeState::default();
+    camerata_ui_core::test_support::review_fixtures::read_first_pages(&ds, &index, &mut whole);
+    let quiet = lane(whole);
+    assert!(!quiet.contains("review-feed-progress"));
+    assert!(!quiet.contains("could not be read"));
+}
+
+/// A search or a tab sees only the sites read: the toolbar names the rest from the tree's totals.
+#[test]
+fn the_toolbar_names_the_sites_not_read_yet_and_a_control_to_read_them() {
+    let ds = dataset_30k();
+    let index = TreeIndex::new(&ds.tree);
+    let mut state = TreeState::default();
+    camerata_ui_core::test_support::review_fixtures::read_first_pages(&ds, &index, &mut state);
+    let status = camerata_ui_core::tree::table::feed_status(&index, &state);
+    assert!(
+        status.unread() > 0,
+        "the 30k set has sub-groups past one page"
+    );
+    let html = test_harness::render_props(
+        ScreenHarness,
+        ScreenProps {
+            index: Rc::new(index),
+            state,
+            prompt: None,
+            focus: PaneFocus::Cursor,
+        },
+    );
+    assert!(
+        html.contains(&format!(
+            "{} sites are not read yet and are not searched",
+            camerata_ui_core::tree::thousands(status.unread())
+        )),
+        "the unread count is named"
+    );
+    assert!(html.contains("review-read-rest"), "a control to read them");
+}
+
+/// The one view holds every row read: past 5,000 rows the view grows with them. Red without the
+/// `set_page_size` call in the table's effect.
+#[test]
+fn the_table_view_grows_past_five_thousand_rows() {
+    use super::review_table::TEST_HANDLE;
+    let ds = dataset_30k();
+    let index = Rc::new(TreeIndex::new(&ds.tree));
+    let mut state = TreeState::default();
+    camerata_ui_core::test_support::review_fixtures::read_first_pages(&ds, &index, &mut state);
+    // Every sub-group open, so every row is in an open group.
+    for root in index.roots().map(|n| n.id.clone()).collect::<Vec<_>>() {
+        state.open.insert(root.clone());
+        for sub in index.subgroups_under(&root) {
+            for id in index.path_to(&sub) {
+                state.open.insert(id);
+            }
+        }
+    }
+    let rows: usize = state.loaded.values().map(|l| l.rows.len()).sum();
+    assert!(rows > 5_000, "{rows} rows read");
+    let mut vdom = VirtualDom::new_with_props(
+        ScreenHarness,
+        ScreenProps {
+            index,
+            state,
+            prompt: None,
+            focus: PaneFocus::Cursor,
+        },
+    );
+    vdom.rebuild_in_place();
+    let handle = TEST_HANDLE.with(|h| h.borrow().expect("the table stored its handle"));
+    vdom.in_scope(ScopeId::APP, || {
+        let sig = handle.signal();
+        let size = sig.read().page_size;
+        assert!(size >= rows, "page size {size} holds {rows} rows");
+    });
 }
