@@ -1038,6 +1038,12 @@ pub(crate) fn TreeHost(
             spawn(async move {
                 match api.reads.tree().await {
                     Ok(t) => {
+                        // Closed sub-groups whose node changed are read again; the others are
+                        // left alone (a decision must not cost a read of every group).
+                        let before = index.peek().clone();
+                        state
+                            .write()
+                            .mark_changed_stale(&before, &TreeIndex::new(&t));
                         loaded_tree.set(Some(t));
                         tree_error.set(None);
                     }
@@ -1103,7 +1109,7 @@ pub(crate) fn TreeHost(
                                     Err((node, message)) => st.apply_failure(&node, &message),
                                 }
                             }
-                            if st.read_rest {
+                            if st.read_rest || st.rereading() {
                                 let idx = index.peek().clone();
                                 work.extend(camerata_ui_core::tree::table::first_pages_to_read(
                                     &idx, &mut st,

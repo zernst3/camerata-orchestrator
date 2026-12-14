@@ -166,9 +166,21 @@ pub struct LoadedSites {
     /// table holds the rows of closed groups too, so they are kept; opening the group reads the
     /// first page again.
     pub stale: bool,
+    /// After a write: how many of the rows held before are still to be read again, so a reload
+    /// keeps what was read past the first page (a jump's target, what "Read them" read).
+    pub reread_left: usize,
 }
 
 impl LoadedSites {
+    /// Start reading the sub-group again after a write: the rows stay, and as many are read
+    /// again as are held.
+    pub fn begin_refresh(&mut self) {
+        self.load = Load::Loading;
+        self.refreshing = true;
+        self.stale = false;
+        self.reread_left = self.rows.len();
+    }
+
     /// How many more sites the node has than are loaded.
     pub fn remaining(&self) -> usize {
         self.total.saturating_sub(self.rows.len())
@@ -373,9 +385,7 @@ impl TreeState {
             }
             // Rows read before a decision: keep them on screen and read the first page again.
             Some(entry) if entry.stale && entry.load != Load::Loading => {
-                entry.stale = false;
-                entry.load = Load::Loading;
-                entry.refreshing = true;
+                entry.begin_refresh();
                 vec![SitesRequest {
                     node: id.to_string(),
                     cursor: None,
@@ -442,19 +452,35 @@ impl TreeState {
     /// (a row already held is not added twice).
     pub fn apply_page(&mut self, page: &SitesPage) {
         let entry = self.loaded.entry(page.node.clone()).or_default();
-        if page.offset == 0 {
-            entry.rows.clear();
+        // A page replaces the rows it names and adds the ones it brings; it never drops a row
+        // read past it (a late first page must not undo a jump, a reload keeps the rows read
+        // past the first page).
+        let at: std::collections::HashMap<String, usize> = entry
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (r.site_key.clone(), i))
+            .collect();
+        for row in &page.rows {
+            let fresh = std::sync::Arc::new(row.clone());
+            match at.get(&row.site_key) {
+                Some(&i) => entry.rows[i] = fresh,
+                None => entry.rows.push(fresh),
+            }
         }
-        let have: BTreeSet<String> = entry.rows.iter().map(|r| r.site_key.clone()).collect();
-        entry.rows.extend(
-            page.rows
-                .iter()
-                .filter(|r| !have.contains(&r.site_key))
-                .cloned()
-                .map(std::sync::Arc::new),
-        );
         entry.total = page.total;
-        entry.next_cursor.clone_from(&page.next_cursor);
+        // A first page that arrives behind rows already held (late) leaves the cursor where it is.
+        let behind = page.offset == 0
+            && entry.rows.len() > page.rows.len()
+            && !entry.refreshing
+            && entry.reread_left == 0;
+        if !behind {
+            entry.next_cursor.clone_from(&page.next_cursor);
+        }
+        entry.reread_left = entry.reread_left.saturating_sub(page.rows.len());
+        if page.next_cursor.is_none() {
+            entry.reread_left = 0;
+        }
         entry.load = Load::Idle;
         entry.refreshing = false;
         entry.stale = false;
@@ -480,8 +506,9 @@ impl TreeState {
         }
     }
 
-    /// A decision changed rows at and under `id`: ask again for each sub-group that is open (one
-    /// page each) and mark the closed ones stale, so opening one reads it again.
+    /// A decision changed rows at and under `id`: ask again for each sub-group that is open (the
+    /// first page; the later ones follow while `reread_left` says so). Closed sub-groups are
+    /// marked by `mark_changed_stale` once the tree is read again.
     pub fn reload_under(&mut self, index: &TreeIndex, id: &str) -> Vec<SitesRequest> {
         let mut requests = Vec::new();
         for sub in index.subgroups_under(id) {
@@ -489,20 +516,38 @@ impl TreeState {
                 continue;
             };
             if self.open.contains(&sub) {
-                // The rows stay until the first page replaces them (`apply_page`).
-                kept.load = Load::Loading;
-                kept.refreshing = true;
-                kept.stale = false;
+                // The rows stay on screen and are replaced as the pages come back.
+                kept.begin_refresh();
                 requests.push(SitesRequest {
                     node: sub,
                     cursor: None,
                     limit: SITES_PAGE_SIZE,
                 });
-            } else {
-                kept.stale = true;
             }
         }
         requests
+    }
+
+    /// Whether some sub-group is still reading the pages it held before a write.
+    pub fn rereading(&self) -> bool {
+        self.loaded.values().any(|l| l.reread_left > 0)
+    }
+
+    /// The tree was read again after a write: mark stale each closed sub-group whose node changed
+    /// (and only those), so the lane reads it again in line.
+    pub fn mark_changed_stale(&mut self, old: &TreeIndex, new: &TreeIndex) {
+        for root in new.roots().map(|n| n.id.clone()).collect::<Vec<_>>() {
+            for sub in new.subgroups_under(&root) {
+                if old.node(&sub) == new.node(&sub) {
+                    continue;
+                }
+                if let Some(kept) = self.loaded.get_mut(&sub) {
+                    if !self.open.contains(&sub) {
+                        kept.stale = true;
+                    }
+                }
+            }
+        }
     }
 
     // ── the cursor ────────────────────────────────────────────────────────────────────────
@@ -558,7 +603,10 @@ impl TreeState {
             return None;
         };
         let all = self.stops(index, false);
-        let was = all.iter().position(|s| Some(s) == self.cursor.as_ref())?;
+        // The row is no longer held at all: its group, never the top of the table.
+        let Some(was) = all.iter().position(|s| Some(s) == self.cursor.as_ref()) else {
+            return Some(TreeRef::Node(node.clone()));
+        };
         let on_view: std::collections::HashSet<&TreeRef> = visible.iter().collect();
         let shown = |s: &&TreeRef| on_view.contains(*s);
         let near = match dir {
@@ -1146,6 +1194,15 @@ mod tests {
             st2.reload_under(&idx, &rule).is_empty(),
             "a closed rule group asks for nothing"
         );
+        // Marked stale only when the tree says the node changed (`mark_changed_stale`).
+        let mut tree = data().tree.clone();
+        tree.nodes
+            .iter_mut()
+            .find(|n| n.id == sub)
+            .unwrap()
+            .counts
+            .outliers += 1;
+        st2.mark_changed_stale(&idx, &TreeIndex::new(&tree));
         assert!(
             st2.loaded[&sub].stale,
             "and keeps its rows, marked stale (the table holds closed groups too, #1137)"
@@ -1199,6 +1256,99 @@ mod tests {
         st.apply_failure(&sub, "the server did not answer");
         assert_eq!(st.loaded[&sub].rows.len(), before.len());
         assert!(!st.loaded[&sub].refreshing);
+    }
+
+    /// The biggest sub-group of the 30k fixture, with every page of it read.
+    fn big_subgroup_held_whole() -> (
+        crate::test_support::review_fixtures::ReviewDataSet,
+        TreeIndex,
+        TreeState,
+        String,
+    ) {
+        use crate::test_support::review_fixtures::dataset_30k;
+        let ds = dataset_30k();
+        let idx = TreeIndex::new(&ds.tree);
+        let sub = idx
+            .roots()
+            .flat_map(|r| idx.subgroups_under(&r.id))
+            .max_by_key(|s| idx.node(s).map_or(0, |n| n.counts.sites))
+            .unwrap();
+        let mut st = TreeState::default();
+        let mut cursor: Option<String> = None;
+        let _ = st.open_path(&idx, &sub);
+        loop {
+            let page = ds
+                .sites_page(&sub, cursor.as_deref(), SITES_PAGE_SIZE)
+                .unwrap();
+            let next = page.next_cursor.clone();
+            st.apply_page(&page);
+            match next {
+                Some(c) => cursor = Some(c),
+                None => break,
+            }
+        }
+        assert!(st.loaded[&sub].rows.len() > SITES_PAGE_SIZE + 100);
+        (ds, idx, st, sub)
+    }
+
+    /// #1137 round 3: a decision reloads the first page of an open sub-group, and the rows read
+    /// past it (the row a jump landed on, everything "Read them" read) stay, and so does the
+    /// cursor on one of them.
+    #[test]
+    fn a_reload_keeps_the_rows_read_past_the_first_page_and_the_cursor_on_one() {
+        let (ds, idx, mut st, sub) = big_subgroup_held_whole();
+        // Every other sub-group has had its first read, so only this one is asked for below.
+        crate::test_support::review_fixtures::read_first_pages(&ds, &idx, &mut st);
+        let held = st.loaded[&sub].rows.len();
+        let key = st.loaded[&sub].rows[SITES_PAGE_SIZE + 50].site_key.clone();
+        st.focus_site(&sub, &key);
+        let root = idx.path_to(&sub)[0].clone();
+        // The write asks for the first page again, and only the first page is back yet.
+        let mut asked = st.reload_under(&idx, &root);
+        assert_eq!(asked.len(), 1);
+        let first = ds.sites_page(&sub, None, SITES_PAGE_SIZE).unwrap();
+        st.apply_page(&first);
+        assert!(
+            st.site(&sub, &key).is_some(),
+            "the row past the first page is still held"
+        );
+        assert_eq!(
+            st.cursor,
+            Some(TreeRef::Site {
+                node: sub.clone(),
+                key: key.clone()
+            })
+        );
+        // Down from there does not land on the top of the table.
+        st.move_cursor(&idx, FocusMove::Down);
+        assert_ne!(
+            st.cursor,
+            st.visible(&idx).first().cloned(),
+            "Down went to the top"
+        );
+        // The reload then asks for the pages it had, until it holds as many as before.
+        let mut rounds = 0;
+        loop {
+            let more = crate::tree::table::first_pages_to_read(&idx, &mut st);
+            asked.extend(more.clone());
+            if more.is_empty() {
+                break;
+            }
+            for r in more {
+                st.feed.finished(&r.node);
+                st.apply_page(
+                    &ds.sites_page(&r.node, r.cursor.as_deref(), r.limit)
+                        .unwrap(),
+                );
+            }
+            rounds += 1;
+            assert!(rounds < 50, "the reload does not end");
+        }
+        assert_eq!(st.loaded[&sub].rows.len(), held, "as many rows as before");
+        assert!(
+            asked.len() >= 2,
+            "the later pages were asked for again: {asked:?}"
+        );
     }
 
     #[test]

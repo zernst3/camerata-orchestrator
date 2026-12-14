@@ -83,14 +83,12 @@ pub fn first_pages_to_read(index: &TreeIndex, state: &mut TreeState) -> Vec<Site
                 Some(entry)
                     if entry.stale && entry.load == Load::Idle && !state.open.contains(&sub) =>
                 {
-                    entry.stale = false;
-                    entry.load = Load::Loading;
-                    entry.refreshing = true;
+                    entry.begin_refresh();
                     state.feed.enqueue(request);
                 }
                 // The reviewer asked for every page: the next one of each, in line.
                 Some(entry)
-                    if state.read_rest
+                    if (state.read_rest || entry.reread_left > 0)
                         && entry.load == Load::Idle
                         && entry.next_cursor.is_some() =>
                 {
@@ -414,5 +412,45 @@ mod tests {
     fn nothing_changed_means_nothing_to_do() {
         let sync = open_sync(&set(&["a"]), &set(&["a"]), &set(&["a"]));
         assert!(sync.to_state.is_empty() && sync.to_table.is_empty());
+    }
+    /// #1137 round 3: a decision marks stale only the closed sub-groups whose node the write
+    /// changed, so it does not put every sub-group of the lane back in line (about 2,300 reads
+    /// after one press on the 30k set).
+    #[test]
+    fn a_write_puts_only_the_changed_closed_sub_groups_back_in_line() {
+        use crate::test_support::review_fixtures::{dataset_30k, read_first_pages};
+        let ds = dataset_30k();
+        let index = TreeIndex::new(&ds.tree);
+        let mut state = TreeState::default();
+        read_first_pages(&ds, &index, &mut state);
+        let subs: Vec<String> = index
+            .roots()
+            .flat_map(|r| index.subgroups_under(&r.id))
+            .collect();
+        assert!(subs.len() > 10);
+        // The reloaded tree: one sub-group has one more decided site.
+        let mut tree = ds.tree.clone();
+        let changed = subs[3].clone();
+        let node = tree.nodes.iter_mut().find(|n| n.id == changed).unwrap();
+        node.counts.outliers += 1;
+        let after = TreeIndex::new(&tree);
+        state.mark_changed_stale(&index, &after);
+        let asked = first_pages_to_read(&after, &mut state);
+        let mut all: Vec<String> = asked.iter().map(|r| r.node.clone()).collect();
+        while state.feed.pending() > 0 {
+            for r in &asked {
+                state.feed.finished(&r.node);
+            }
+            let more = state.feed.take_ready();
+            all.extend(more.iter().map(|r| r.node.clone()));
+            for r in &more {
+                state.feed.finished(&r.node);
+            }
+        }
+        assert_eq!(
+            all,
+            vec![changed],
+            "only the node the write changed is read again"
+        );
     }
 }
