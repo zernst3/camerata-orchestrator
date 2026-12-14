@@ -16,13 +16,16 @@ pub(crate) struct JumpFail {
     pub message: String,
 }
 
+/// A change to the state, handed to the host to make.
+pub(crate) type StateEdit<'e> = &'e mut dyn FnMut(&mut TreeState);
+
 /// What the door touches. The state is reached through two closures so the lane's signal and a
 /// test's plain value both work.
 pub(crate) struct JumpHost<'a> {
     pub source: &'a dyn ReviewSource,
     pub index: &'a TreeIndex,
     pub snapshot: &'a dyn Fn() -> TreeState,
-    pub edit: &'a dyn Fn(&mut dyn FnMut(&mut TreeState)),
+    pub edit: &'a dyn Fn(StateEdit<'_>),
     pub fetch: &'a dyn Fn(Vec<SitesRequest>),
     /// How long a read, or the wait for a first page, may take.
     pub limit: Duration,

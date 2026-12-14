@@ -143,7 +143,7 @@ async fn the_door_fails_for_a_row_that_cannot_be_loaded() {
                 limit: Duration::from_secs(30),
             };
             let nothing = jump_to_site(&host, "no-such-site", &rule, &sub).await;
-            let fail = nothing.err().expect("a missing row fails");
+            let fail = nothing.expect_err("a missing row fails");
             assert!(fail.message.contains("not in the tree"), "{}", fail.message);
             // A first page that never comes: the wait ends at the limit, with words.
             let empty = Rc::new(RefCell::new(TreeState::default()));
@@ -157,7 +157,7 @@ async fn the_door_fails_for_a_row_that_cannot_be_loaded() {
                 limit: Duration::from_secs(2),
             };
             let slow = jump_to_site(&never, &key, &rule, &sub).await;
-            let fail = slow.err().expect("no first page, no jump");
+            let fail = slow.expect_err("no first page, no jump");
             assert!(fail.message.contains("took too long"), "{}", fail.message);
         })
         .await;
