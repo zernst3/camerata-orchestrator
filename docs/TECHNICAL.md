@@ -12987,8 +12987,14 @@ and the budget apply as for any piece.
 The UI crate registers its sources in `chat/registry_build.rs` (`ChatContext::registry`): the docs in
 `CHAT_DOCS` (every file under `docs/` is there or in `CHAT_DOCS_EXCLUDED` with a reason, held by
 `every_file_in_docs_is_registered_or_excluded_with_a_reason`), the rules catalog by domain, and the
-project's development state, pulled issues, inspection results, selected rules, ruleset and focused
-finding. The panel rows (`ChatContext::rows`) are generated from the same registry. `chat/routed_turn.rs`
+project's development state, pulled issues, inspection results, selected rules, ruleset, learnings and
+focused finding. The learnings (#112, project memory) are the `approved` entries of the project's
+`memory`, read by `fetch_learnings` (`chat/context_layers.rs`) from the existing
+`GET /api/projects/active` (no new endpoint; proposed and archived entries are never read). They
+register as the `learnings` source: one piece per learning (`learning:<mem-id>`), grouped by kind
+(`learnings:<kind>`) so a crowded directory lists four groups instead of every entry, marked client
+material when the project is a client engagement, and absent (no source, no panel row) when there
+are none. The panel rows (`ChatContext::rows`) are generated from the same registry. `chat/routed_turn.rs`
 runs a turn through a `ChatCaller` (the real one posts to `/api/chat`): the router call on the
 `chat_router_model` setting (counted in usage like any model call), the fetch, the answer and at most
 one follow-up. The router call has a fixed time-out, `ROUTER_TIMEOUT` (built from
@@ -13003,9 +13009,29 @@ server). `validate_chat_context_budget` is the one check: the route answers 400 
 names the range for any other number, the Settings field checks it before posting, and a stored value
 outside the range (an older settings file) reads as the default (`effective_chat_context_budget`).
 Not yet in the registry:
-the conversation's earlier turns (still sent whole in `history`), the project's learnings and
 per-finding server lookups for a very large inspection (the inspection section is split into
 pieces of the section the server already caps).
+
+**Turn summaries (#1136, `crates/ui/src/chat/turn_summary.rs`).** The conversation's earlier turns
+no longer ride whole. When a turn finishes, `TurnRun::summary` makes one small call through
+`ChatCaller` (so `/api/chat`, counted in usage) on the existing `chat_router_model` setting (no new
+setting or endpoint) with `SUMMARY_SYSTEM`: about 60 words, facts and decisions, no client code text
+beyond what the turn showed. The text is stored on the answer's `Turn::summary` (`store_summary`) and
+travels in `ChatHistoryTurn::summary` (`#[serde(skip)]`, never sent to the server), so it is never
+computed twice (`summary_for` returns a stored summary with no call). The next question pairs the
+history into exchanges (`history_to_records`); the last `WHOLE_TURNS` (2) ride whole as history, and
+every earlier exchange is a piece `turn:<n>` (1-based, absolute) in the `turn` source of
+`ChatContext::registry` (description = its summary, body = the whole exchange), so the router can pick
+one and the answering model can fetch it with `[[fetch: turn:<n>]]`. The summaries also ride in the
+system prompt (`earlier_turns_block`), newest first, within 20% of the Chat context budget; older ones
+stay in the directory only. `fallback_summary` is the fixed rule: the turn's first 60 words labelled
+"summary unavailable, first lines shown". It is used when the call fails or returns nothing, when the
+reply was an error, when a stored summary is missing at send time (a send before the call came back;
+no call is made then), and, for a client engagement on a backend that may not carry client material
+(`!ChatContext::client_allowed`), instead of a call. The `turn` source is client material when the
+project is a client engagement, so it follows the same refusal as the other client pieces. Tests:
+`tests_turn_summary.rs` and `tests_history_budget.rs` (a 50-turn chat of about 2,000 tokens a turn
+stays under the 60,000 budget). The `turn` source id is in `PROJECT_FREE_SOURCE_IDS` (the chat's own turns carry no project data); `learnings` is not, so a chat with no project cannot send project learnings. **Turn scope.** Each turn records the project its request named (`Turn::project`, `ChatHistoryTurn::project`, `#[serde(skip)]`). `scope_history` (`turn_summary.rs`) runs at the top of `routed_turn` and for the panel: an exchange that ran under a project rides only a request naming that same project, so when the send-time context could not be read (the request names no project) none of the project's turns go out as pieces, as summaries or as whole history. An exchange that ran under no project rides anywhere. The panel's `ChatContext` gets the same filtered turns, so "What this assistant can see" lists "Earlier turns of this chat (n)" exactly when the directory does. `fetch_learnings` takes the context's project id and returns nothing when `GET /api/projects/active` answers a different project.
 
 **The chat on the projects home.** A request that names no project may carry only the shipped docs
 and the rules catalog. The server's `chat_lock` checks the system prompt's `=== ` header lines by

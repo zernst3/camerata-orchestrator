@@ -78,7 +78,8 @@ pub const ROUTER_TIMEOUT_SECS: u64 = 20;
 /// The source ids a request that names no project may carry: the shipped docs and the rules
 /// catalog. The server's project-less check and the UI's registry share this one list, so a new
 /// doc cannot silently break the chat on the projects home. Every other source (`state`,
-/// `issues`, `inspection`, `selected-rules`, `ruleset`, `finding`) is project data and stays out.
+/// `issues`, `inspection`, `selected-rules`, `ruleset`, `finding`, `learnings`) is project data and
+/// stays out. `turn` is the chat's own earlier turns (`turn:<n>`), which carry no project data.
 pub const PROJECT_FREE_SOURCE_IDS: &[&str] = &[
     "technical",
     "user-guide",
@@ -101,6 +102,7 @@ pub const PROJECT_FREE_SOURCE_IDS: &[&str] = &[
     "vision",
     "worktracker-integration",
     "rules",
+    "turn",
 ];
 
 /// True when `line` is a piece header (`=== <id> (<description>) ===`) whose id belongs to a
