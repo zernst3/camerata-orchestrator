@@ -1534,12 +1534,14 @@ of whatever the cursor is on (a node or a place).
   and **Reset widths** above the table puts every column back to its default (it is off while
   nothing has been dragged). A cell that is longer than its column shows its full text when you
   hover it, and words are never broken in the middle. **File:line** is cut from the left when it
-  does not fit, so the file name and the line always show (`...rs/users13.ts:341`); hover it for the
-  full path and the repository. Every chip and button shows whole, and a header is never cut. The
-  columns have the width their content needs and **Headline** takes the room that is left, so a
-  wider window gives it more. In a window too narrow for all the columns (about 1100 pixels wide,
-  with the detail beside the table) the table scrolls sideways inside its own box; it never runs
-  under the detail and no column is cut off.
+  does not fit, so the end of the path and the line always show; hover it for the full path and the
+  repository. The file name shows whole from a window about 1440 pixels wide (for example
+  `api/src/users13.ts:341`), and more of the path shows the wider the window is. Every chip and
+  button shows whole, and a header is never cut. The other columns have the width their content
+  needs, and **File:line** and **Headline** share the room that is left, so a wider window gives
+  both more. In a window too narrow for all the columns (with the detail beside the table, from
+  1101 up to about 1240 pixels wide, and up to about 1265 with always-shown scroll bars) the table
+  scrolls sideways inside its own box; it never runs under the detail and no column is cut off.
 - **State tabs, chips and search.** Above the table, the tabs **All**, **Unresolved**,
   **Confirmed**, **Ignored**, **False positive**, **Tech debt**, **Merged** and **Held** show only
   the rows in that state (a row put back from the engine's thrown-out set is Unresolved until you

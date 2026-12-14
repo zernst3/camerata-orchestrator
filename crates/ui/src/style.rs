@@ -7259,8 +7259,8 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
    and the text inside is read left to right as written. */
 .site-row .col-loc { direction: rtl; text-align: left; }
 .site-row .col-loc .site-loc { direction: ltr; unicode-bidi: bidi-override; }
-/* The table is never narrower than its columns' minimums (the eight fixed ones, File:line and 80px of
-   Headline): a narrower box scrolls it sideways inside itself. */
+/* The table is never narrower than its columns' minimums (the eight fixed ones, 70px of File:line and
+   64px of Headline, its header): a narrower box scrolls it sideways inside itself. */
 /* The review table's side padding (chorale's is 16px a side) is 4px, so a chip or a button has the
    room of its column: the widths are the room a cell needs, not a cell's padding. */
 .review-table .col-tick input { margin: 0; }
@@ -7286,7 +7286,9 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 /* The review table is drawn at the size of the rest of the cockpit's tables (12px cells, 10px
    upper-case headers), so its default widths fit the lane beside the pane (#1137). A header is never
    cut: its column is as wide as the whole label. */
-.review-table table { font-size: 12px; min-width: 660px; }
+.review-table table { font-size: 12px; min-width: 666px; }
+/* A badge or a chip is never followed by an ellipsis drawn by its cell (it read as a stray dot). */
+.review-table td { text-overflow: clip !important; }
 /* The Kind chip is as wide as its widest word in this table ("Unspecified"); a longer kind ("Convention
    observed") wraps between words rather than being cut. */
 .review-table .col-kind { white-space: normal; text-overflow: clip; }

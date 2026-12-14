@@ -126,9 +126,10 @@ pub(crate) fn row_classes(r: &ReviewRow) -> String {
     class
 }
 
-/// Takes a drag of the Headline handle from chorale: the press is read here (before chorale sees
-/// it), the column's own width is the start, and each move sends the new width to the table. A
-/// double-click on the handle (reset) is still chorale's.
+/// Takes a drag of the File:line or Headline handle from chorale (a column with no width would
+/// start from 100px): the press is read here (before chorale sees it), the column's own width is
+/// the start, and each move sends the column and its new width to the table. A double-click on the
+/// handle (reset) is still chorale's.
 const HEADLINE_DRAG_JS: &str = r#"
 (function () {
   if (window.__camerataHeadlineDragOff) window.__camerataHeadlineDragOff();
@@ -137,13 +138,15 @@ const HEADLINE_DRAG_JS: &str = r#"
     if (e.button !== 0 || !e.target || !e.target.closest) return;
     const th = e.target.closest('.review-table thead th');
     if (!th || e.target.style.cursor !== 'col-resize') return;
-    if (!th.textContent.trim().startsWith('Headline')) return;
+    const text = th.textContent.trim();
+    const col = text.startsWith('Headline') ? 'headline' : text.startsWith('File:line') ? 'loc' : null;
+    if (!col) return;
     e.preventDefault();
     e.stopPropagation();
-    drag = { x: e.clientX, w: th.getBoundingClientRect().width };
+    drag = { col, x: e.clientX, w: th.getBoundingClientRect().width };
   };
   const move = (e) => {
-    if (drag) dioxus.send(Math.max(40, drag.w + e.clientX - drag.x));
+    if (drag) dioxus.send([drag.col, Math.max(40, drag.w + e.clientX - drag.x)]);
   };
   const up = () => { drag = null; };
   document.addEventListener('mousedown', down, true);
@@ -161,9 +164,9 @@ const HEADLINE_DRAG_JS: &str = r#"
 /// reviewer reads (#1137).
 ///
 /// Eight columns have the width their content needs (a chip or a button shows whole, a header is
-/// as wide as its label). Headline has none: the table is fixed-layout, so it takes whatever the
-/// box has left, which is the room an ordinary headline needs for two lines at 1440, and more in
-/// a wider box. File:line is a little wider than its minimum and is cut from the left. The table
+/// as wide as its label). File:line and Headline have none: the table is fixed-layout, so the two
+/// share whatever the box has left equally (the file name shows whole at 1440 and wider; the path is
+/// cut from the left). The table
 /// is never narrower than the sum of those (the `min-width` of `.review-table table` in the stylesheet): a narrower box scrolls the table
 /// sideways inside itself instead of clipping a column or painting under the pane. A width the
 /// reviewer drags still wins (it is saved by chorale under `WIDTHS_KEY`).
@@ -183,13 +186,13 @@ pub(crate) fn review_columns() -> Vec<ColumnDef<ReviewRow>> {
         text(COL_MARKERS, "Markers", Some(84.0), |r| {
             marker_cell(&r.row).fold_label().unwrap_or_default()
         }),
-        text(COL_SEVERITY, "Severity", Some(66.0), |r| {
+        text(COL_SEVERITY, "Severity", Some(72.0), |r| {
             r.row.severity.clone()
         }),
         text(COL_KIND, "Kind", Some(90.0), |r| {
             kind_tag_of(&r.row).to_string()
         }),
-        text(COL_LOC, "File:line", Some(70.0), |r| file_line(&r.row)),
+        text(COL_LOC, "File:line", None, |r| file_line(&r.row)),
         text(COL_HEADLINE, "Headline", None, |r| r.row.headline.clone()),
         text(COL_S1, "Stage 1", Some(66.0), |r| stage1_cell(&r.row)),
         text(COL_S2, "Stage 2", Some(66.0), |r| stage2_cell(&r.row)),
@@ -603,14 +606,15 @@ pub(crate) fn ReviewTable(
             table
         }
     });
-    // Headline has no default width (it takes what the others leave), so chorale would start a drag
-    // of its handle from a width of 100px and the column would first shrink. The drag is read here
-    // from the width the column has.
+    // File:line and Headline have no default width (they share what the others leave), so chorale
+    // would start a drag of their handles from 100px and the column would first shrink. The drag is
+    // read here from the width the column has.
     use_hook(move || {
         spawn(async move {
             let mut drag = dioxus::document::eval(HEADLINE_DRAG_JS);
-            while let Ok(width) = drag.recv::<f64>().await {
-                let _ = handle.set_column_width(COL_HEADLINE, width);
+            while let Ok((col, width)) = drag.recv::<(String, f64)>().await {
+                let col = if col == "loc" { COL_LOC } else { COL_HEADLINE };
+                let _ = handle.set_column_width(col, width);
             }
         });
     });

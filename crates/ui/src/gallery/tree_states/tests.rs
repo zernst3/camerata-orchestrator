@@ -223,7 +223,7 @@ fn the_decision_cell_is_not_cut_by_the_stylesheet_and_has_the_room_for_its_word(
     assert!(rule(".site-row .col-s1 { white-space: normal").contains("normal"));
 
     let html = page("tree/markers");
-    // #1137: nine columns have the pixel width their content needs and Headline has none (it takes
+    // #1137: eight columns have the pixel width their content needs; File:line and Headline have none (they take
     // what the box has left, so an ordinary headline has two lines at 1440 and more room in a wider
     // box). Read the header cells in order: the three hidden group columns are not drawn, then the
     // tick, Markers, Severity, Kind, File:line, Headline, Stage 1, Stage 2, Decision and Ask.
@@ -245,11 +245,12 @@ fn the_decision_cell_is_not_cut_by_the_stylesheet_and_has_the_room_for_its_word(
         })
         .collect();
     assert_eq!(widths.len(), 10, "ten drawn columns: {widths:?}");
+    assert_eq!(widths[4], None, "File:line takes room: {widths:?}");
     assert_eq!(widths[5], None, "Headline takes the room left: {widths:?}");
     let fixed: Vec<u32> = widths.iter().flatten().copied().collect();
-    assert_eq!(fixed.len(), 9, "the other nine have a width: {widths:?}");
-    // The table's own minimum is read from the stylesheet: it holds the nine fixed columns and at
-    // least 64px of Headline (its header), and it is no wider than the Tree lane has beside its pane at 1280
+    assert_eq!(fixed.len(), 8, "the other eight have a width: {widths:?}");
+    // The table's own minimum is read from the stylesheet: it holds the eight fixed columns and at
+    // least 70px of File:line and 64px of Headline (its header), and it is no wider than the Tree lane has beside its pane at 1280
     // with classic scrollbars (686 less 15px), so the table does not scroll sideways from there.
     let min_width: u32 = rule(".review-table table")
         .split("min-width: ")
@@ -259,11 +260,11 @@ fn the_decision_cell_is_not_cut_by_the_stylesheet_and_has_the_room_for_its_word(
         .expect("the table has a min-width in px");
     let sum = fixed.iter().sum::<u32>();
     assert!(
-        min_width >= sum + 64,
-        "the minimum ({min_width}) holds the fixed columns ({sum}) and 64px of Headline"
+        min_width >= sum + 70 + 64,
+        "the minimum ({min_width}) holds the fixed columns ({sum}) and 70px of File:line and 64px of Headline"
     );
     assert!(
-        min_width <= 686 - 15,
+        min_width <= 671,
         "the minimum ({min_width}) fits the lane at 1280 with classic scrollbars"
     );
     // Decision holds "Unresolved" whole; Markers hold a chip whole; Kind holds "Unspecified" (the
@@ -276,7 +277,7 @@ fn the_decision_cell_is_not_cut_by_the_stylesheet_and_has_the_room_for_its_word(
     assert!(widths[1] >= Some(84), "a chip reads whole: {widths:?}");
     assert!(widths[3] >= Some(90), "Kind holds Unspecified: {widths:?}");
     assert!(
-        widths[2] >= Some(66) && widths[6] >= Some(66) && widths[7] >= Some(66),
+        widths[2] >= Some(72) && widths[6] >= Some(66) && widths[7] >= Some(66),
         "Severity and the Stage headers fit: {widths:?}"
     );
     assert_eq!(

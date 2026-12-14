@@ -823,6 +823,15 @@ fn whole_cells_js(table: &str, tree: bool) -> String {
     return r.top >= box.top && r.bottom <= Math.min(box.bottom, innerHeight);
   }).slice(0, 12);
   if (rows.length === 0) return JSON.stringify(['no visible row']);
+  // A row with two markers is measured too, seen or not: its chips are the widest cell there is.
+  let twoMarkers = 0;
+  for (const tr of document.querySelectorAll('TABLE tbody tr.site-row')) {
+    if (tr.querySelectorAll('.mark-cell > *').length >= 2) {
+      twoMarkers++;
+      if (!rows.includes(tr) && twoMarkers <= 3) rows.push(tr);
+    }
+  }
+  if (tree && twoMarkers === 0) return JSON.stringify(['no row has two markers']);
   // The room a thing has to the right: its clipping box, inside the cell's padding when that is it.
   const room = (el, td) => {
     let c = el.parentElement;
@@ -853,16 +862,32 @@ fn whole_cells_js(table: &str, tree: bool) -> String {
       const last = rects[rects.length - 1];
       if (last && last.right > cell.right + 1) bad.push(name + ': File:line is cut from the right, so the line is hidden');
     }
+    // Room between a badge and the chip of the next cell: at least 4px, on the same line.
+    const gap = (from, to, what) => {
+      const a = tr.querySelector(from), b = tr.querySelector(to);
+      if (!a || !b) return;
+      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+      if (ra.width === 0 || rb.width === 0 || Math.abs(ra.top - rb.top) > ra.height) return;
+      if (rb.left - ra.right < 4) bad.push(name + ': ' + what + ' are ' + Math.round((rb.left - ra.right) * 10) / 10 + 'px apart');
+    };
+    if (tree) {
+      gap('.col-sev > *', '.col-kind > *', 'the Severity badge and the Kind chip');
+      const marks = tr.querySelectorAll('.mark-cell > *');
+      if (marks.length) {
+        const last = marks[marks.length - 1].getBoundingClientRect();
+        const sev = tr.querySelector('.col-sev > *').getBoundingClientRect();
+        if (Math.abs(last.top - sev.top) < last.height && sev.left - last.right < 4) bad.push(name + ': the last marker and the Severity badge are ' + Math.round((sev.left - last.right) * 10) / 10 + 'px apart');
+      }
+    }
     const s1 = tr.querySelector('.col-s1');
     if (tree && s1) {
       const line = parseFloat(getComputedStyle(s1).lineHeight) || 15;
       if (s1.getBoundingClientRect().height > 1.5 * line) bad.push(name + ': Stage 1 "' + s1.textContent.trim() + '" takes two lines');
     }
   }
-  // The check is not empty: some row of the table (seen or not) carries two markers, and the visible
-  // rows are the ones inspected above.
-  for (const tr of document.querySelectorAll('TABLE tbody tr.site-row')) widest = Math.max(widest, tr.querySelectorAll('.mark-cell > *').length);
-  if (tree && widest < 2) bad.push('no row has two markers (the most is ' + widest + ')');
+  // The check is not empty: a row with two markers is one of the rows measured above.
+  for (const tr of rows) widest = Math.max(widest, tr.querySelectorAll('.mark-cell > *').length);
+  if (tree && widest < 2) bad.push('no measured row has two markers (the most is ' + widest + ')');
   // What the seed's rows do not show, put into the first row for one script call and taken out.
   const first = rows[0];
   if (tree) {
@@ -878,9 +903,9 @@ fn whole_cells_js(table: &str, tree: bool) -> String {
     cell.innerHTML = saved;
     const s1cell = first.querySelector('.col-s1');
     const s1saved = s1cell.innerHTML;
-    s1cell.innerHTML = '<span>? medium</span>';
+    s1cell.innerHTML = '<span>N medium</span>';
     const line = parseFloat(getComputedStyle(s1cell).lineHeight) || 15;
-    if (s1cell.getBoundingClientRect().height > 1.5 * line) bad.push('Stage 1 "? medium" takes two lines');
+    if (s1cell.getBoundingClientRect().height > 1.5 * line) bad.push('Stage 1 "N medium" takes two lines');
     s1cell.innerHTML = s1saved;
   } else {
     const cell = first.querySelector('.col-reason');
@@ -906,10 +931,10 @@ fn path_order_js(table: &str) -> String {
   const cell = document.querySelector('TABLE tbody tr.site-row .col-loc');
   if (!cell) return JSON.stringify(['no File:line cell']);
   const box = cell.querySelector('.site-loc') || cell;
-  const saved = box.textContent;
+  const node = box.firstChild;
+  const saved = node.data;
   for (const path of ['.github/workflows/ci.yml:12', '2024/report.ts:3']) {
-    box.textContent = path;
-    const node = box.firstChild;
+    node.data = path;
     let before = -Infinity;
     for (let i = 0; i < path.length; i++) {
       const range = document.createRange();
@@ -920,7 +945,7 @@ fn path_order_js(table: &str) -> String {
       before = left;
     }
   }
-  box.textContent = saved;
+  node.data = saved;
   return JSON.stringify(bad);
 })()"#
         .replace("TABLE", table)
@@ -988,11 +1013,12 @@ fn group_header_problems_js(table: &str) -> String {
     .replace("TABLE", table)
 }
 
-/// The headlines of the first visible rows that run to more than two lines.
+/// The headlines of the first visible rows that run to more than three lines (File:line shares the
+/// spare room with Headline, so an ordinary headline takes three lines at 1440, not two).
 fn long_headlines_js(table: &str) -> String {
     r#"JSON.stringify([...document.querySelectorAll('TABLE tbody tr.site-row .col-headline')]
   .slice(0, 6)
-  .filter(h => h.getBoundingClientRect().height > 2 * parseFloat(getComputedStyle(h).lineHeight) + 2)
+  .filter(h => h.getBoundingClientRect().height > 3 * parseFloat(getComputedStyle(h).lineHeight) + 2)
   .map(h => h.textContent.trim() + ' is ' + Math.round(h.getBoundingClientRect().height) + 'px high'))"#
         .replace("TABLE", table)
 }
@@ -1042,13 +1068,13 @@ fn the_tree_group_header_keeps_its_content_on_the_chevrons_line() {
 }
 
 #[test]
-fn an_ordinary_headline_takes_two_lines_at_most_at_1440() {
+fn an_ordinary_headline_takes_three_lines_at_most_at_1440() {
     let stack = open_the_tree_table();
     at_width(&stack, 1440);
     assert_eq!(
         stack.js_string(&long_headlines_js(".review-table")),
         "[]",
-        "an ordinary headline runs past two lines at 1440"
+        "an ordinary headline runs past three lines at 1440"
     );
 }
 
@@ -1189,6 +1215,89 @@ fn the_tree_does_not_scroll_sideways_at_1280_with_always_shown_scrollbars() {
     );
     assert_eq!(
         stack.js_string(&fit_problems_js(".review-table", ".site-detail")),
+        "[]"
+    );
+}
+
+/// The file name (what follows the last slash) of a Tree path shows whole, not cut from the left:
+/// a long-ish path is put into the first visible File:line cell for one script call.
+fn file_name_whole_js(paths: &str) -> String {
+    r#"(() => {
+  const box = document.querySelector('.review-table').getBoundingClientRect();
+  const tr = [...document.querySelectorAll('.review-table tbody tr.site-row')].find(r => {
+    const b = r.getBoundingClientRect();
+    return b.top >= box.top && b.bottom <= Math.min(box.bottom, innerHeight);
+  });
+  if (!tr) return JSON.stringify(['no visible row']);
+  const cell = tr.querySelector('.col-loc');
+  const node = tr.querySelector('.site-loc').firstChild;
+  const saved = node.data;
+  const bad = [];
+  for (const path of PATHS) {
+    node.data = path;
+    const at = path.lastIndexOf('/') + 1;
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + 1);
+    const first = range.getBoundingClientRect().left;
+    const room = cell.getBoundingClientRect().left;
+    if (first < room - 0.5) bad.push(path + ': the file name starts ' + Math.round(room - first) + 'px left of the cell');
+  }
+  node.data = saved;
+  return JSON.stringify(bad);
+})()"#
+        .replace("PATHS", paths)
+}
+
+#[test]
+fn the_tree_shows_a_file_name_whole_at_1440_and_1000() {
+    let stack = open_the_tree_table();
+    for width in [1440, 1000] {
+        at_width(&stack, width);
+        // 1440 holds a name like `users13.ts:341` (14 characters); the stacked 1000 holds a longer one.
+        let names = if width == 1440 {
+            file_name_whole_js("['api/src/users13.ts:341']")
+        } else {
+            file_name_whole_js("['api/src/users13.ts:341', 'src/billing-handlers.ts:1207']")
+        };
+        assert_eq!(
+            stack.js_string(&names),
+            "[]",
+            "a file name is cut from the left in the Tree at {width} wide"
+        );
+    }
+}
+
+#[test]
+fn dragging_the_file_line_handle_right_only_grows_the_column() {
+    let stack = open_the_tree_table();
+    for width in [1440, 1000] {
+        at_width(&stack, width);
+        let table = ".review-table";
+        let start = header_width_in(&stack, table, "File:line");
+        let (x, y) = handle_in(&stack, table, "File:line");
+        stack.drag((x, y), (x + 30.0, y));
+        let after = header_width_in(&stack, table, "File:line");
+        assert!(
+            after >= start - 1.0 && (after - (start + 30.0)).abs() < 6.0,
+            "a drag of 30px to the right at {width} wide: File:line was {start}, now {after}"
+        );
+        stack.click("[data-control=\"reset-widths\"]", "Reset widths");
+    }
+}
+
+#[test]
+fn a_badge_or_chip_cell_in_the_tree_never_draws_an_ellipsis() {
+    // A cell that holds a badge or a chip must clip, not ellipsize: on a Mac a badge a pixel too
+    // wide drew a "..." that read as a stray dot between Medium and DEFECT.
+    let stack = open_the_tree_table();
+    at_width(&stack, 1440);
+    assert_eq!(
+        stack.js_string(
+            r#"JSON.stringify([...document.querySelectorAll('.review-table tbody tr.site-row td')]
+  .filter(td => td.querySelector('.col-sev, .col-kind, .col-markers, .col-dec, .col-s1, .col-ask') && getComputedStyle(td).textOverflow === 'ellipsis')
+  .map(td => td.querySelector('span').className).slice(0, 6))"#
+        ),
         "[]"
     );
 }
