@@ -34,8 +34,13 @@ UPDATE_RETRIES=3
 # Seconds between updates. The shell test sets it to 0.
 RETRY_WAIT_SECS="${CI_APT_RETRY_WAIT_SECS:-10}"
 
+# The listing is read whole before it is searched: `apt-cache policy | grep -q` closes the pipe at
+# the first match, the writer can die of SIGPIPE while it still has lines to write, and under
+# pipefail that read as "no candidate" on a healthy archive (seen in the test image's build, #1105).
 archive_listed() {
-  apt-cache policy "$ARCHIVE_PROBE" 2>/dev/null | grep -q '^ *Candidate: [^(]'
+  local listing
+  listing="$(apt-cache policy "$ARCHIVE_PROBE" 2>/dev/null)" || return 1
+  grep -q '^ *Candidate: [^(]' <<< "$listing"
 }
 
 # Update until the Ubuntu archive is listed, or fail naming the runner fault.
