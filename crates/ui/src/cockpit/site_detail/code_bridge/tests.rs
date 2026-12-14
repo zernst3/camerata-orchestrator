@@ -57,8 +57,8 @@ fn harness() -> Element {
     let (node, rows) = sub_group();
     let sites = use_memo(move || {
         rows.iter()
-            .map(|r| (node.clone(), r.clone()))
-            .collect::<Vec<(String, SiteRow)>>()
+            .map(|r| (node.clone(), std::sync::Arc::new(r.clone())))
+            .collect::<Vec<(String, std::sync::Arc<SiteRow>)>>()
     });
     let shas = use_signal(inspected_shas);
     let bridge = use_code_bridge(

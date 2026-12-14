@@ -205,6 +205,12 @@ pub(crate) fn TreeScreen(
     #[props(default)]
     on_view: Callback<camerata_ui_core::tree::views::ViewState>,
     #[props(default)] on_retry_node: Callback<String>,
+    /// Retry on "N groups could not be read" (#1137).
+    #[props(default)]
+    on_retry_feed: Callback<()>,
+    /// "Read them": every page that is left (#1137).
+    #[props(default)]
+    on_read_rest: Callback<()>,
     #[props(default)] on_retry: Callback<()>,
     #[props(default)] on_batch: Callback<TriageState>,
     #[props(default)] on_edit_summary: Callback<()>,
@@ -350,6 +356,8 @@ pub(crate) fn TreeScreen(
                             on_more,
                             on_view,
                             on_retry: on_retry_node,
+                            on_retry_feed,
+                            on_read_rest,
                         }
                     }
                     div { class: "pane-actions tree-keys",
@@ -1038,16 +1046,68 @@ pub(crate) fn TreeHost(
     });
     use_hook(|| reload_tree.call(()));
 
-    // Read what the state asks for, one page per request.
+    // Read what the state asks for, one page per request. A read has a time limit, and a reader
+    // that finishes frees its place in the feed and takes the next first-page read, so no more
+    // than `FEED_WIDTH` first reads are ever out. Pages that arrive are held and written to the
+    // state together (every write regroups the table), when twenty are in, or a third of a
+    // second has passed, or nothing else is in line (#1137).
+    let arrived = use_hook(|| {
+        std::rc::Rc::new(std::cell::RefCell::new((
+            Vec::<Result<camerata_api_types::review_view::SitesPage, (String, String)>>::new(),
+            std::time::Instant::now(),
+        )))
+    });
     let fetch = use_callback({
         let api = api.clone();
         move |requests: Vec<SitesRequest>| {
             for req in requests {
                 let api = api.clone();
+                let arrived = arrived.clone();
                 spawn(async move {
-                    match fetch_page(&*api.reads, &req).await {
-                        Ok(page) => state.write().apply_page(&page),
-                        Err(e) => state.write().apply_failure(&req.node, &e.message),
+                    let mut work = std::collections::VecDeque::from([req]);
+                    while let Some(req) = work.pop_front() {
+                        let limit = std::time::Duration::from_secs(
+                            camerata_ui_core::tree::feed::READ_TIMEOUT_SECONDS,
+                        );
+                        let read = tokio::time::timeout(limit, fetch_page(&*api.reads, &req)).await;
+                        let item = match read {
+                            Ok(Ok(page)) => Ok(page),
+                            Ok(Err(e)) => Err((req.node.clone(), e.message)),
+                            Err(_) => Err((
+                                req.node.clone(),
+                                "The read took too long and was stopped.".to_string(),
+                            )),
+                        };
+                        let feed = state.peek().feed.clone();
+                        feed.finished(&req.node);
+                        let flush = {
+                            let mut held = arrived.borrow_mut();
+                            held.0.push(item);
+                            held.0.len() >= 20
+                                || held.1.elapsed() >= std::time::Duration::from_millis(300)
+                                || feed.pending() == 0
+                        };
+                        if flush {
+                            let items = {
+                                let mut held = arrived.borrow_mut();
+                                held.1 = std::time::Instant::now();
+                                std::mem::take(&mut held.0)
+                            };
+                            let mut st = state.write();
+                            for item in items {
+                                match item {
+                                    Ok(page) => st.apply_page(&page),
+                                    Err((node, message)) => st.apply_failure(&node, &message),
+                                }
+                            }
+                            if st.read_rest {
+                                let idx = index.peek().clone();
+                                work.extend(camerata_ui_core::tree::table::first_pages_to_read(
+                                    &idx, &mut st,
+                                ));
+                            }
+                        }
+                        work.extend(feed.next());
                     }
                 });
             }
@@ -1135,7 +1195,7 @@ pub(crate) fn TreeHost(
             .loaded
             .iter()
             .flat_map(|(node, l)| l.rows.iter().map(move |r| (node.clone(), r.clone())))
-            .collect::<Vec<(String, SiteRow)>>()
+            .collect::<Vec<(String, std::sync::Arc<SiteRow>)>>()
     });
 
     let run_id = move || {
@@ -1841,6 +1901,19 @@ pub(crate) fn TreeHost(
             on_more: move |node: String| {
                 let request = state.write().request_more(&node);
                 fetch.call(request.into_iter().collect());
+            },
+            on_read_rest: move |()| {
+                let idx = index.peek().clone();
+                state.write().read_rest = true;
+                let requests =
+                    camerata_ui_core::tree::table::first_pages_to_read(&idx, &mut state.write());
+                fetch.call(requests);
+            },
+            on_retry_feed: move |()| {
+                let idx = index.peek().clone();
+                let requests =
+                    camerata_ui_core::tree::table::retry_failed(&idx, &mut state.write());
+                fetch.call(requests);
             },
             on_retry_node: move |node: String| {
                 let idx = index.peek().clone();

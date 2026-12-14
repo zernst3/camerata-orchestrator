@@ -8,6 +8,7 @@
 //! open sets are brought together when one of them changes.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use camerata_api_types::review_view::{SiteRow, SITES_PAGE_SIZE};
 
@@ -32,7 +33,7 @@ pub fn group_path(index: &TreeIndex, sub_group: &str) -> [String; 3] {
 /// Every loaded site the view shows, in tree order, with the sub-group it was read under. A sub-group counts
 /// whether or not it is open: the table holds the rows of closed groups too, so a jump to one
 /// has a row to land on.
-pub fn ordered_sites(index: &TreeIndex, state: &TreeState) -> Vec<(String, SiteRow)> {
+pub fn ordered_sites(index: &TreeIndex, state: &TreeState) -> Vec<(String, Arc<SiteRow>)> {
     let mut out = Vec::new();
     let mut stack: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
     stack.reverse();
@@ -55,30 +56,46 @@ pub fn ordered_sites(index: &TreeIndex, state: &TreeState) -> Vec<(String, SiteR
     out
 }
 
-/// The first page of every sub-group that has none yet, and the one it asks again for after a
-/// failed read. Each sub-group is marked as loading, so a second call asks for nothing.
+/// Put in line the first page of every sub-group that has none yet, and the first page of a
+/// closed one a decision made stale, then say which reads to send now: at most `FEED_WIDTH` are
+/// out at once (`Feed`). A first read that failed is put in line again only by `retry_failed`,
+/// asked for by the reviewer, so a down server is not asked 2,300 times by itself.
 pub fn first_pages_to_read(index: &TreeIndex, state: &mut TreeState) -> Vec<SitesRequest> {
-    let mut requests = Vec::new();
     for root in index.roots().map(|n| n.id.clone()).collect::<Vec<_>>() {
         for sub in index.subgroups_under(&root) {
+            let request = SitesRequest {
+                node: sub.clone(),
+                cursor: None,
+                limit: SITES_PAGE_SIZE,
+            };
             match state.loaded.get_mut(&sub) {
                 None => {
                     state.loaded.insert(
-                        sub.clone(),
+                        sub,
                         LoadedSites {
                             load: Load::Loading,
                             ..LoadedSites::default()
                         },
                     );
-                    requests.push(SitesRequest {
-                        node: sub,
-                        cursor: None,
-                        limit: SITES_PAGE_SIZE,
-                    });
+                    state.feed.enqueue(request);
                 }
-                Some(entry) if matches!(entry.load, Load::Failed(_)) => {
+                // Read before a decision, closed since: read again in line, rows kept.
+                Some(entry)
+                    if entry.stale && entry.load == Load::Idle && !state.open.contains(&sub) =>
+                {
+                    entry.stale = false;
                     entry.load = Load::Loading;
-                    requests.push(SitesRequest {
+                    entry.refreshing = true;
+                    state.feed.enqueue(request);
+                }
+                // The reviewer asked for every page: the next one of each, in line.
+                Some(entry)
+                    if state.read_rest
+                        && entry.load == Load::Idle
+                        && entry.next_cursor.is_some() =>
+                {
+                    entry.load = Load::Loading;
+                    state.feed.enqueue(SitesRequest {
                         node: sub,
                         cursor: entry.next_cursor.clone(),
                         limit: SITES_PAGE_SIZE,
@@ -88,7 +105,48 @@ pub fn first_pages_to_read(index: &TreeIndex, state: &mut TreeState) -> Vec<Site
             }
         }
     }
-    requests
+    state.feed.next()
+}
+
+/// The reviewer pressed Retry on "N groups could not be read": each sub-group whose first read
+/// failed goes back in line.
+pub fn retry_failed(index: &TreeIndex, state: &mut TreeState) -> Vec<SitesRequest> {
+    for root in index.roots().map(|n| n.id.clone()).collect::<Vec<_>>() {
+        for sub in index.subgroups_under(&root) {
+            if let Some(entry) = state.loaded.get_mut(&sub) {
+                if matches!(entry.load, Load::Failed(_)) && !entry.first_page_in {
+                    entry.load = Load::Loading;
+                    state.feed.enqueue(SitesRequest {
+                        node: sub,
+                        cursor: None,
+                        limit: SITES_PAGE_SIZE,
+                    });
+                }
+            }
+        }
+    }
+    state.feed.next()
+}
+
+/// What the lane says about the reading: the sites read of the tree's own total, the groups
+/// whose first read failed, and the reads still in line.
+pub fn feed_status(index: &TreeIndex, state: &TreeState) -> super::feed::FeedStatus {
+    let mut status = super::feed::FeedStatus {
+        pending: state.feed.pending(),
+        ..Default::default()
+    };
+    for root in index.roots().map(|n| n.id.clone()).collect::<Vec<_>>() {
+        for sub in index.subgroups_under(&root) {
+            status.sites_total += index.node(&sub).map_or(0, |n| n.counts.sites);
+            if let Some(entry) = state.loaded.get(&sub) {
+                status.sites_read += entry.rows.len();
+                if matches!(entry.load, Load::Failed(_)) && !entry.first_page_in {
+                    status.groups_failed += 1;
+                }
+            }
+        }
+    }
+    status
 }
 
 /// One outlier of a group, as a jump to its row.
@@ -189,7 +247,7 @@ mod tests {
                 sub,
                 LoadedSites {
                     total: rows.len(),
-                    rows,
+                    rows: rows.into_iter().map(Arc::new).collect(),
                     ..LoadedSites::default()
                 },
             );
@@ -292,15 +350,22 @@ mod tests {
             .roots()
             .map(|r| index.subgroups_under(&r.id).len())
             .sum();
-        let first = first_pages_to_read(&index, &mut state);
-        assert_eq!(first.len(), subs);
+        let mut first = Vec::new();
+        loop {
+            let batch = first_pages_to_read(&index, &mut state);
+            assert!(state.feed.in_flight() <= crate::tree::feed::FEED_WIDTH);
+            if batch.is_empty() {
+                break;
+            }
+            for r in &batch {
+                state.feed.finished(&r.node);
+            }
+            first.extend(batch);
+        }
+        assert_eq!(first.len(), subs, "each sub-group once, three at a time");
         assert!(first
             .iter()
             .all(|r| r.cursor.is_none() && r.limit == SITES_PAGE_SIZE));
-        assert!(
-            first_pages_to_read(&index, &mut state).is_empty(),
-            "asked once"
-        );
     }
 
     #[test]
@@ -310,7 +375,13 @@ mod tests {
         let mut state = loaded_state(&index);
         let failed = state.loaded.keys().next().unwrap().clone();
         state.loaded.get_mut(&failed).unwrap().load = Load::Failed("down".into());
-        let again = first_pages_to_read(&index, &mut state);
+        state.loaded.get_mut(&failed).unwrap().first_page_in = false;
+        assert!(
+            first_pages_to_read(&index, &mut state).is_empty(),
+            "a failure is asked again only when the reviewer presses Retry"
+        );
+        assert_eq!(feed_status(&index, &state).groups_failed, 1);
+        let again = retry_failed(&index, &mut state);
         assert_eq!(again.len(), 1);
         assert_eq!(again[0].node, failed);
     }

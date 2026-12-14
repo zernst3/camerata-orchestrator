@@ -250,7 +250,10 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
 
     rsx! {
         if resize_enabled && storage_key.is_some() {
-            div { class: "table-widths-bar",
+            div {
+                class: "table-widths-bar",
+                // A key pressed on this bar is the bar's: the lane's keys must not see it.
+                onkeydown: move |e: KeyboardEvent| e.stop_propagation(),
                 button {
                     class: "btn-edit-sm table-widths-reset",
                     "data-control": "reset-widths",

@@ -115,9 +115,20 @@ fn tree_30k_pages_a_big_sub_group_with_show_next_500_and_holds_one_page() {
     );
     let rows = html.matches("class=\"site-row").count();
     assert!((400..=500).contains(&rows), "one page of sites, got {rows}");
-    // Only the sub-group the fixture loaded has rows, so only its three headers are in the table
-    // (the live app reads the first page of every sub-group, so all of them show there).
-    assert_eq!(html.matches("aria-level=\"1\"").count(), 1, "one category");
+    // The page reads the first page of every sub-group as the live lane does, so every one of the
+    // set's 59 top-level categories has its header.
+    let categories = ds
+        .tree
+        .nodes
+        .iter()
+        .filter(|n| n.level == camerata_api_types::review_view::TreeLevel::Category)
+        .count();
+    assert_eq!(categories, 59);
+    assert_eq!(
+        html.matches("aria-level=\"1\"").count(),
+        categories,
+        "every category has its header"
+    );
     assert!(ds.tree.nodes.len() > 2_800);
     // The table never renders a closed node's children.
     let node_rows = html.matches("class=\"tree-node").count();

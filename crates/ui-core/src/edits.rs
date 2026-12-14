@@ -245,7 +245,7 @@ pub fn context_for(
         .loaded
         .values()
         .flat_map(|l| l.rows.iter())
-        .map(PoolSite::of)
+        .map(|r| PoolSite::of(r))
         .collect();
     DetailContext {
         crumbs,

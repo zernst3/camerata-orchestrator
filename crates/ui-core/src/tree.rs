@@ -17,6 +17,7 @@
 
 pub mod batch;
 pub mod export;
+pub mod feed;
 pub mod jump;
 pub mod keys;
 pub mod place;

@@ -41,7 +41,7 @@ pub(crate) struct CodeBridge {
 }
 
 /// The node a key was loaded under.
-fn node_of(sites: &[(String, SiteRow)], key: &str) -> Option<String> {
+fn node_of(sites: &[(String, std::sync::Arc<SiteRow>)], key: &str) -> Option<String> {
     sites
         .iter()
         .find(|(_, r)| r.site_key == key)
@@ -65,7 +65,7 @@ pub(crate) type RowsDecision = (Vec<(String, String)>, TriageState, String);
 ///   stack's close leave it where the reviewer ended);
 /// - `region_id`: the DOM id of the lane's focusable region, which takes the keyboard back.
 pub(crate) fn use_code_bridge(
-    sites: Memo<Vec<(String, SiteRow)>>,
+    sites: Memo<Vec<(String, std::sync::Arc<SiteRow>)>>,
     audited_shas: ReadSignal<BTreeMap<String, String>>,
     project_id: String,
     decide: Callback<(String, String, TriageState, String)>,
@@ -148,7 +148,7 @@ pub(crate) fn use_code_bridge(
 
     // The disposition map follows the sites' decisions.
     use_effect(move || {
-        let map = dispositions_of(sites.read().iter().map(|(_, r)| r));
+        let map = dispositions_of(sites.read().iter().map(|(_, r)| &**r));
         let mut dispositions = dispositions;
         dispositions.set(map);
     });
@@ -161,7 +161,7 @@ pub(crate) fn use_code_bridge(
             if state.requires_reason() && reason.trim().is_empty() {
                 return false;
             }
-            let Some(node) = node_of(&sites.peek(), &key) else {
+            let Some(node) = node_of(&sites.peek()[..], &key) else {
                 return false;
             };
             decide.call((node, key, state, reason));
@@ -183,7 +183,7 @@ pub(crate) fn use_code_bridge(
             let keyed: Vec<(String, String)> = rows
                 .iter()
                 .map(finding_key)
-                .filter_map(|key| Some((node_of(&at, &key)?, key)))
+                .filter_map(|key| Some((node_of(&at[..], &key)?, key)))
                 .collect();
             drop(at);
             if keyed.is_empty() {
@@ -197,7 +197,7 @@ pub(crate) fn use_code_bridge(
     // Closing: the lane's cursor goes to the site the reviewer ended on, and the lane's own
     // region takes the keyboard back.
     let land_on = use_callback(move |key: String| {
-        if let Some(node) = node_of(&sites.peek(), &key) {
+        if let Some(node) = node_of(&sites.peek()[..], &key) {
             focus_site.call((node, key));
         }
     });

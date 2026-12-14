@@ -1423,7 +1423,7 @@ fn the_context_names_the_crumbs_the_rules_the_other_sub_groups_and_the_loaded_si
                 .unwrap(),
         );
     }
-    let mut row = state.loaded[&sub.id].rows[0].clone();
+    let mut row = (*state.loaded[&sub.id].rows[0]).clone();
     row.new_since_decision = None;
     let ctx = context_for(&index, &state, &sub.id, &row);
 

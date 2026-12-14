@@ -405,18 +405,12 @@ fn the_table_rows_are_the_loaded_sites_and_only_the_cursor_row_is_focused() {
 fn thirty_thousand_sites_fill_the_table_and_search_and_a_tab_narrow_it() {
     use super::review_table::review_rows;
     use camerata_ui_core::test_support::review_fixtures::dataset_30k;
-    use camerata_ui_core::tree::table::first_pages_to_read;
     use camerata_ui_core::tree::views::{matches_query, StateTab, ViewState};
 
     let ds = dataset_30k();
     let index = Rc::new(TreeIndex::new(&ds.tree));
     let mut state = TreeState::default();
-    for r in first_pages_to_read(&index, &mut state) {
-        let page = ds
-            .sites_page(&r.node, r.cursor.as_deref(), r.limit)
-            .unwrap();
-        state.apply_page(&page);
-    }
+    camerata_ui_core::test_support::review_fixtures::read_first_pages(&ds, &index, &mut state);
     let loaded: usize = state.loaded.values().map(|l| l.rows.len()).sum();
     assert!(loaded >= 10_000, "{loaded} sites read");
     for (node, l) in &state.loaded {
@@ -749,8 +743,8 @@ fn a_carrier_row_shows_the_also_match_chip_a_carried_row_points_at_its_carrier_a
     }
     {
         let rows = &mut state.loaded.get_mut(&sub).unwrap().rows;
-        rows[0].place_id = "place:0123456789ab".to_string();
-        rows[0].carries = vec![CarriedRuleView {
+        std::sync::Arc::make_mut(&mut rows[0]).place_id = "place:0123456789ab".to_string();
+        std::sync::Arc::make_mut(&mut rows[0]).carries = vec![CarriedRuleView {
             rule_id: "SEC-OTHER-1".to_string(),
             site_key: "carried-key".to_string(),
             node_id: "sub:SEC-OTHER-1/0".to_string(),
@@ -764,8 +758,8 @@ fn a_carrier_row_shows_the_also_match_chip_a_carried_row_points_at_its_carrier_a
             needs_own_decision: false,
             decided_alone: false,
         }];
-        rows[1].markers = vec![Marker::Carried];
-        rows[1].carried_by = Some(CarriedByView {
+        std::sync::Arc::make_mut(&mut rows[1]).markers = vec![Marker::Carried];
+        std::sync::Arc::make_mut(&mut rows[1]).carried_by = Some(CarriedByView {
             site_key: rows[0].site_key.clone(),
             node_id: sub.clone(),
             rule_id: rows[0].rule_id.clone(),

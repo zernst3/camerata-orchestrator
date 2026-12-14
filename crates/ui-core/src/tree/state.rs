@@ -148,7 +148,8 @@ pub enum Load {
 /// The sites of one node that have been loaded so far.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LoadedSites {
-    pub rows: Vec<SiteRow>,
+    /// Shared, so a table that holds the same rows takes a pointer and not a copy (#1137).
+    pub rows: Vec<std::sync::Arc<SiteRow>>,
     /// Sites under the node in all, as the last page said.
     pub total: usize,
     /// Pass back for the next page; `None` once the last page is in (or before the first).
@@ -229,6 +230,10 @@ pub struct TreeState {
     /// The state tab, chips and search the table shows (#1137). A row the view hides is no stop of
     /// the cursor and no row of the table.
     pub view: super::views::ViewState,
+    /// The first-page reads in line and out (#1137).
+    pub feed: super::feed::SharedFeed,
+    /// The reviewer asked to read every page that is left (not only each sub-group's first).
+    pub read_rest: bool,
 }
 
 impl TreeState {
@@ -288,6 +293,7 @@ impl TreeState {
             .rows
             .iter()
             .find(|r| r.site_key == key)
+            .map(|r| &**r)
     }
 
     /// The site the cursor is on, when it is on one.
@@ -428,7 +434,8 @@ impl TreeState {
             page.rows
                 .iter()
                 .filter(|r| !have.contains(&r.site_key))
-                .cloned(),
+                .cloned()
+                .map(std::sync::Arc::new),
         );
         entry.total = page.total;
         entry.next_cursor.clone_from(&page.next_cursor);

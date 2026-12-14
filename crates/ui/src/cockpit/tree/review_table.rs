@@ -60,7 +60,7 @@ const COL_ASK: ColumnId = ColumnId("ask");
 pub(crate) struct ReviewRow {
     pub node: String,
     pub path: [String; 3],
-    pub row: SiteRow,
+    pub row: Arc<SiteRow>,
     pub ticked: bool,
     pub focused: bool,
 }
@@ -364,12 +364,35 @@ fn table_open(
 }
 
 /// The words of the footer in a group header that has more sites to read.
-fn more_text(loaded: &LoadedSites) -> String {
+fn more_text(loaded: &GroupLoad) -> String {
     format!(
         "{} of {} loaded",
-        thousands(loaded.rows.len()),
+        thousands(loaded.read),
         thousands(loaded.total)
     )
+}
+
+/// What a group header needs to know of its sub-group's reading, without the rows (a header is
+/// drawn for each of thousands of groups; the rows are the table's).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GroupLoad {
+    pub read: usize,
+    pub total: usize,
+    pub load: Load,
+    pub refreshing: bool,
+    pub more_label: Option<String>,
+}
+
+impl From<&LoadedSites> for GroupLoad {
+    fn from(l: &LoadedSites) -> Self {
+        Self {
+            read: l.rows.len(),
+            total: l.total,
+            load: l.load.clone(),
+            refreshing: l.refreshing,
+            more_label: l.show_more_label(),
+        }
+    }
 }
 
 /// The content of one group header, on one line (the chevron is chorale's).
@@ -377,7 +400,7 @@ fn more_text(loaded: &LoadedSites) -> String {
 fn GroupHeaderLine(
     node: TreeNodeView,
     focused: bool,
-    loaded: Option<LoadedSites>,
+    loaded: Option<GroupLoad>,
     on_focus: Callback<String>,
     on_more: Callback<String>,
     on_retry: Callback<String>,
@@ -394,7 +417,7 @@ fn GroupHeaderLine(
     let flags = node.flags.join("\n");
     let n_flags = node.flags.len();
     let id = node.id.clone();
-    let more_label = loaded.as_ref().and_then(LoadedSites::show_more_label);
+    let more_label = loaded.as_ref().and_then(|l| l.more_label.clone());
     let can_more = loaded
         .as_ref()
         .is_some_and(|l| l.load == Load::Idle || l.refreshing);
@@ -404,7 +427,7 @@ fn GroupHeaderLine(
     });
     let loading = loaded
         .as_ref()
-        .is_some_and(|l| l.rows.is_empty() && l.load == Load::Loading);
+        .is_some_and(|l| l.read == 0 && l.load == Load::Loading);
     let loaded_text = loaded.as_ref().map(more_text);
     let id_more = node.id.clone();
     let id_retry = node.id.clone();
@@ -484,9 +507,14 @@ pub(crate) fn ReviewTable(
     #[props(default)] on_more: Callback<String>,
     #[props(default)] on_retry: Callback<String>,
     #[props(default)] on_view: Callback<ViewState>,
+    #[props(default)] on_retry_feed: Callback<()>,
+    #[props(default)] on_read_rest: Callback<()>,
 ) -> Element {
     let rows = review_rows(&index, &state);
-    let initial: Vec<(RowId, ReviewRow)> = rows.iter().map(|r| (RowId::new(), r.clone())).collect();
+    let status = camerata_ui_core::tree::table::feed_status(&index, &state);
+    // The rows the table starts with are made once; later reads reach it through the effect below.
+    let initial: Rc<Vec<(RowId, ReviewRow)>> =
+        use_hook(|| Rc::new(rows.iter().map(|r| (RowId::new(), r.clone())).collect()));
     let mut row_ids = use_signal(|| {
         initial
             .iter()
@@ -496,7 +524,7 @@ pub(crate) fn ReviewTable(
     let handle = super::super::use_table({
         let initial = initial.clone();
         move || {
-            let mut table = TableState::new(initial.clone(), review_columns());
+            let mut table = TableState::new(initial.as_ref().clone(), review_columns());
             // The three group columns hold the node ids the table groups by; they are not read.
             for col in [COL_CATEGORY, COL_RULE, COL_GROUP] {
                 table.column_visibility.insert(col, false);
@@ -516,13 +544,28 @@ pub(crate) fn ReviewTable(
         let open = state.open.clone();
         use_effect(use_reactive((&rows, &open), move |(rows, open)| {
             let _ = table_collapsed.read();
-            let current: Vec<(RowId, ReviewRow)> = handle.signal().peek().rows.as_ref().clone();
-            let same_keys = current.len() == rows.len()
-                && current
-                    .iter()
-                    .zip(&rows)
-                    .all(|((_, a), b)| a.row.site_key == b.row.site_key && a.node == b.node);
-            let structure_changed = !same_keys;
+            // Compare with the table's own rows without copying them.
+            let (structure_changed, changed): (bool, Vec<(RowId, ReviewRow)>) = {
+                let sig = handle.signal();
+                let table = sig.peek();
+                let current = &table.rows;
+                let same_keys = current.len() == rows.len()
+                    && current
+                        .iter()
+                        .zip(&rows)
+                        .all(|((_, a), b)| a.row.site_key == b.row.site_key && a.node == b.node);
+                if same_keys {
+                    let changed = current
+                        .iter()
+                        .zip(&rows)
+                        .filter(|((_, a), b)| a != *b)
+                        .map(|((id, _), b)| (*id, b.clone()))
+                        .collect();
+                    (false, changed)
+                } else {
+                    (true, Vec::new())
+                }
+            };
             if structure_changed {
                 let mut ids = row_ids.write();
                 let next: Vec<(RowId, ReviewRow)> = rows
@@ -534,24 +577,21 @@ pub(crate) fn ReviewTable(
                     .collect();
                 drop(ids);
                 handle.set_rows(next);
-            } else {
-                let changed: Vec<(RowId, ReviewRow)> = current
-                    .iter()
-                    .zip(&rows)
-                    .filter(|((_, a), b)| a != *b)
-                    .map(|((id, _), b)| (*id, b.clone()))
-                    .collect();
-                if changed.len() > 200 {
-                    let next = current
+            } else if changed.len() > 200 {
+                let next: Vec<(RowId, ReviewRow)> = {
+                    let sig = handle.signal();
+                    let table = sig.peek();
+                    table
+                        .rows
                         .iter()
                         .zip(&rows)
                         .map(|((id, _), b)| (*id, b.clone()))
-                        .collect();
-                    handle.set_rows(next);
-                } else {
-                    for (id, row) in changed {
-                        handle.update_row(id, row);
-                    }
+                        .collect()
+                };
+                handle.set_rows(next);
+            } else {
+                for (id, row) in changed {
+                    handle.update_row(id, row);
                 }
             }
             // One view holds every row read: past the usual size the view grows with the rows, so
@@ -607,33 +647,41 @@ pub(crate) fn ReviewTable(
     });
 
     // A click on a row puts the cursor on it.
-    let on_row_click = {
-        let by_id: HashMap<RowId, (String, String)> = handle
+    let on_row_click = Callback::new(move |id: RowId| {
+        // Looked up when the click comes, not when the page drew: rows are added to the table
+        // after the draw (a page read, a tab changed back) and a map kept from the draw would
+        // not know them.
+        let found = handle
             .signal()
             .peek()
             .rows
             .iter()
-            .map(|(id, r)| (*id, (r.node.clone(), r.row.site_key.clone())))
-            .collect();
-        Callback::new(move |id: RowId| {
-            if let Some((node, key)) = by_id.get(&id).cloned() {
-                on_focus_site.call((node, key));
-            }
-        })
-    };
+            .find(|(rid, _)| *rid == id)
+            .map(|(_, r)| (r.node.clone(), r.row.site_key.clone()));
+        if let Some(found) = found {
+            on_focus_site.call(found);
+        }
+    });
 
     let header = {
         let index = index.clone();
-        let state = state.clone();
+        let cursor = state.cursor.clone();
+        let loads: Rc<HashMap<String, GroupLoad>> = Rc::new(
+            state
+                .loaded
+                .iter()
+                .map(|(k, l)| (k.clone(), GroupLoad::from(l)))
+                .collect(),
+        );
         Callback::new(move |ctx: GroupHeaderContext| -> Element {
             let Some(node) = index.node(&ctx.label).cloned() else {
                 return rsx! { span { "{ctx.label}" } };
             };
-            let focused = state.cursor
+            let focused = cursor
                 == Some(camerata_ui_core::tree::state::TreeRef::Node(
                     node.id.clone(),
                 ));
-            let loaded = state.loaded.get(&node.id).cloned();
+            let loaded = loads.get(&node.id).cloned();
             rsx! {
                 GroupHeaderLine { node, focused, loaded, on_focus: on_focus_node, on_more, on_retry }
             }
@@ -652,7 +700,30 @@ pub(crate) fn ReviewTable(
     };
     let loaded_total: usize = state.loaded.values().map(|l| l.rows.len()).sum();
     rsx! {
-        ReviewToolbar { view: state.view.clone(), shown: rows.len(), loaded: loaded_total, on_view }
+        if status.progress_line().is_some() || status.failure_line().is_some() {
+            div { class: "review-feed", role: "status",
+                if let Some(line) = status.progress_line() {
+                    span { class: "review-feed-progress", "data-control": "review-feed-progress", "{line}" }
+                }
+                if let Some(line) = status.failure_line() {
+                    span { class: "review-feed-failed", "data-control": "review-feed-failed", "{line}" }
+                    button {
+                        class: "btn-edit-sm review-feed-retry",
+                        "data-control": "review-feed-retry",
+                        onclick: move |_| on_retry_feed.call(()),
+                        "Retry"
+                    }
+                }
+            }
+        }
+        ReviewToolbar {
+            view: state.view.clone(),
+            shown: rows.len(),
+            loaded: loaded_total,
+            unread_line: status.unread_line(),
+            on_view,
+            on_read_rest,
+        }
         div { class: "review-table",
             CamerataTable::<ReviewRow> {
                 handle,
@@ -676,12 +747,18 @@ fn ReviewToolbar(
     view: ViewState,
     shown: usize,
     loaded: usize,
+    unread_line: Option<String>,
     on_view: Callback<ViewState>,
+    on_read_rest: Callback<()>,
 ) -> Element {
     let narrowed = !view.is_default();
     let v_search = view.clone();
     rsx! {
-        div { class: "review-toolbar",
+        div {
+            class: "review-toolbar",
+            // A key pressed on a tab, a chip, Clear filters or the search is theirs: the lane's
+            // Enter, Space and letter keys must not see it.
+            onkeydown: move |e: KeyboardEvent| e.stop_propagation(),
             div { class: "review-tabs", role: "tablist",
                 for tab in StateTab::ALL {
                     button {
@@ -731,6 +808,16 @@ fn ReviewToolbar(
             }
             span { class: "review-shown", "data-control": "review-shown",
                 "{thousands(shown)} of {thousands(loaded)} rows shown"
+            }
+            if let Some(line) = unread_line {
+                span { class: "review-unread", "data-control": "review-unread", "{line}" }
+                button {
+                    class: "btn-edit-sm review-read-rest",
+                    "data-control": "review-read-rest",
+                    title: "Read every page that is left, so a search and the tabs see all of it",
+                    onclick: move |_| on_read_rest.call(()),
+                    "Read them"
+                }
             }
             if narrowed {
                 button {

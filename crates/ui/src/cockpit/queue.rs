@@ -1144,9 +1144,9 @@ pub(crate) fn QueueHost(
                     .chain(&v.below)
                     .map(|r| {
                         let node = r.node_path.last().map(|c| c.id.clone()).unwrap_or_default();
-                        (node, r.site.clone())
+                        (node, std::sync::Arc::new(r.site.clone()))
                     })
-                    .collect::<Vec<(String, SiteRow)>>()
+                    .collect::<Vec<(String, std::sync::Arc<SiteRow>)>>()
             })
             .unwrap_or_default()
     });
