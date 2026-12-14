@@ -197,7 +197,7 @@ pub struct SitesRequest {
 // ── The cursor ────────────────────────────────────────────────────────────────────────────
 
 /// One stop of the keyboard cursor.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TreeRef {
     Node(String),
     Site { node: String, key: String },
@@ -240,6 +240,11 @@ impl TreeState {
     /// The stops of the cursor, top to bottom: every top level node, and under an open node its
     /// children (or, for a sub-group, its loaded sites).
     pub fn visible(&self, index: &TreeIndex) -> Vec<TreeRef> {
+        self.stops(index, true)
+    }
+
+    /// The stops with or without the view's filter (the second is where a hidden row was).
+    fn stops(&self, index: &TreeIndex, filtered: bool) -> Vec<TreeRef> {
         let mut out = Vec::new();
         let mut stack: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
         stack.reverse();
@@ -254,7 +259,7 @@ impl TreeState {
                         loaded
                             .rows
                             .iter()
-                            .filter(|r| super::views::visible_in(&self.view, r))
+                            .filter(|r| !filtered || super::views::visible_in(&self.view, r))
                             .map(|r| TreeRef::Site {
                                 node: id.clone(),
                                 key: r.site_key.clone(),
@@ -514,7 +519,13 @@ impl TreeState {
             .as_ref()
             .and_then(|c| visible.iter().position(|v| v == c));
         let Some(at) = on_screen else {
-            self.cursor = Some(visible[0].clone());
+            // A row a decision just hid (the cursor still names it): go to the next shown stop
+            // after where it was, or the one before it, or its group; never to the top.
+            if let Some(near) = self.stop_near_hidden_cursor(index, &visible, dir) {
+                self.cursor = Some(near);
+            } else {
+                self.cursor = Some(visible[0].clone());
+            }
             return;
         };
         let to = match dir {
@@ -522,6 +533,28 @@ impl TreeState {
             FocusMove::Down => (at + 1).min(visible.len() - 1),
         };
         self.cursor = Some(visible[to].clone());
+    }
+
+    /// Where the cursor goes from a row the view now hides: the next shown stop after it (Down)
+    /// or the one before it (Up), else its group. `None` when the cursor is on no known row.
+    fn stop_near_hidden_cursor(
+        &self,
+        index: &TreeIndex,
+        visible: &[TreeRef],
+        dir: FocusMove,
+    ) -> Option<TreeRef> {
+        let TreeRef::Site { node, .. } = self.cursor.as_ref()? else {
+            return None;
+        };
+        let all = self.stops(index, false);
+        let was = all.iter().position(|s| Some(s) == self.cursor.as_ref())?;
+        let on_view: std::collections::HashSet<&TreeRef> = visible.iter().collect();
+        let shown = |s: &&TreeRef| on_view.contains(*s);
+        let near = match dir {
+            FocusMove::Down => all[was + 1..].iter().find(shown),
+            FocusMove::Up => all[..was].iter().rev().find(shown),
+        };
+        Some(near.cloned().unwrap_or_else(|| TreeRef::Node(node.clone())))
     }
 
     /// Put the cursor on `node`.
@@ -723,6 +756,82 @@ mod tests {
         st.focus_site(&node, &key);
         st.set_view(ViewState::default());
         assert_eq!(st.cursor, Some(TreeRef::Site { node, key }));
+    }
+
+    fn st_decision_for_test() -> camerata_api_types::review_view::DecisionView {
+        let row = crate::test_support::review_fixtures::dataset_base()
+            .rows
+            .iter()
+            .find_map(|r| r.decision.clone())
+            .expect("the base set has a decided row");
+        row
+    }
+
+    /// #1137: working down the Unresolved tab, a decision hides the row the cursor is on; the
+    /// next Down goes to the next shown row after it, not to the top of the table.
+    #[test]
+    fn after_a_decision_hides_the_cursor_row_down_goes_to_the_next_shown_row() {
+        use super::super::views::{StateTab, ViewState};
+        let idx = index();
+        let sub = first_subgroup();
+        let mut st = TreeState::default();
+        let reqs = st.open_path(&idx, &sub);
+        fulfil(&mut st, &reqs[0]);
+        st.set_view(ViewState {
+            tab: StateTab::Unresolved,
+            ..ViewState::default()
+        });
+        let shown: Vec<String> = st
+            .visible(&idx)
+            .into_iter()
+            .filter_map(|r| match r {
+                TreeRef::Site { key, .. } => Some(key),
+                TreeRef::Node(_) => None,
+            })
+            .collect();
+        assert!(shown.len() >= 4, "{} undecided rows", shown.len());
+        st.focus_site(&sub, &shown[2]);
+        // The decision lands: the row is decided and the Unresolved tab hides it.
+        let decided = st.loaded.get_mut(&sub).unwrap();
+        let row = decided
+            .rows
+            .iter_mut()
+            .find(|r| r.site_key == shown[2])
+            .unwrap();
+        let template = std::sync::Arc::make_mut(row);
+        template.decision = Some(st_decision_for_test());
+        assert!(!st.visible(&idx).contains(&TreeRef::Site {
+            node: sub.clone(),
+            key: shown[2].clone()
+        }));
+        st.move_cursor(&idx, FocusMove::Down);
+        assert_eq!(
+            st.cursor,
+            Some(TreeRef::Site {
+                node: sub.clone(),
+                key: shown[3].clone()
+            }),
+            "the row after the decided one"
+        );
+        // Up from a hidden cursor row goes to the row before it.
+        st.focus_site(&sub, &shown[3]);
+        let row = st
+            .loaded
+            .get_mut(&sub)
+            .unwrap()
+            .rows
+            .iter_mut()
+            .find(|r| r.site_key == shown[3])
+            .unwrap();
+        std::sync::Arc::make_mut(row).decision = Some(st_decision_for_test());
+        st.move_cursor(&idx, FocusMove::Up);
+        assert_eq!(
+            st.cursor,
+            Some(TreeRef::Site {
+                node: sub,
+                key: shown[1].clone()
+            })
+        );
     }
 
     #[test]
