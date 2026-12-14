@@ -1547,7 +1547,7 @@ of whatever the cursor is on (a node or a place).
   the lane is still reading it says "Loaded 12,500 of 30,112 sites", and when a group could not be
   read it says "N groups could not be read" with **Retry**. A decision on a group or a batch
   covers every site of the group, including the ones the view hides, and its prompt says "including
-  N the view hides". An outlier you ticked is unticked when a view hides its row.
+  N the view hides". An outlier you ticked is unticked when a view hides its row. The keys keep working after you click a tab, a chip, **Clear filters**, **Read them** or a group's arrow: click the Confirmed tab, then work down it with the arrows and the letters (C, I, F, T act on the row the cursor is on). Only Enter and Space belong to the button that has the focus. A decision reloads only the groups it changed, and a group you read past its first 500 sites keeps those rows, with the cursor on them.
 - **Jumping to another finding.** These are links: "Possible duplicate of RULE at file:line", the
   other causes at the same place, "Go to carrier", a merged row's "Go to it" (and its Decision cell
   in the table) and each outlier listed in a group's detail. A jump opens the named finding's group,

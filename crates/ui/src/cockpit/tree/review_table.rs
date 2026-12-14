@@ -782,8 +782,10 @@ fn ReviewToolbar(
     rsx! {
         div {
             class: "review-toolbar",
-            // A key pressed on a tab, a chip, Clear filters or the search is theirs: the lane's
-            // Enter, Space and letter keys must not see it.
+            // The toolbar's own keydown does not rise to the lane's handler. The letters and
+            // arrows still reach the cursor row on purpose (click a tab, then work down it with
+            // the keys): the region's capture listener sends them there, and keeps only Enter and
+            // Space for the button that has the focus.
             onkeydown: move |e: KeyboardEvent| e.stop_propagation(),
             div { class: "review-tabs", role: "tablist",
                 for tab in StateTab::ALL {

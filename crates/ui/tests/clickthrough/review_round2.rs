@@ -17,6 +17,11 @@ impl Seed {
 /// presses. Generous for a loaded machine; a read that is not bounded takes far longer.
 const SCALE_BUDGET: Duration = Duration::from_secs(420);
 
+/// What the work after the load (open a group, search, a tab, twenty Down presses) may take.
+///
+/// Measured at 11.5 s on a loaded machine; the budget is about three times that.
+const AFTER_LOAD_BUDGET: Duration = Duration::from_secs(35);
+
 fn shown_line(stack: &Stack) -> String {
     stack.js_string("(document.querySelector('.review-shown') || {textContent: ''}).textContent")
 }
@@ -47,6 +52,7 @@ fn the_tree_at_ten_thousand_more_sites_loads_says_its_size_and_answers_keys() {
         "T.count('.review-feed-progress') === 0 && T.count('.review-table') === 1 \
          && /rows shown/.test((document.querySelector('.review-shown')||{textContent:''}).textContent)",
     );
+    let after_load = Instant::now();
     let (shown, loaded) = shown_of(&shown_line(&stack));
     assert!(
         loaded >= 10_000,
@@ -73,20 +79,26 @@ fn the_tree_at_ten_thousand_more_sites_loads_says_its_size_and_answers_keys() {
         &format!("parseInt(document.querySelector('.review-shown').textContent.replace(/,/g, ''), 10) < {loaded}"),
     );
     stack.click("[data-tab=\"all\"]", "");
-    // A run of Down presses moves the cursor.
+    // A run of Down presses moves the cursor twenty stops.
     stack.click(".tree-node .tree-label", "");
     stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
-    let before = stack.js_string("(document.querySelector('.tree-node.focused')||{getAttribute:()=>''}).getAttribute('data-node')");
+    let stop_index = "(() => { const stops = [...document.querySelectorAll('.review-table tr')].filter(tr => tr.querySelector('.tree-node') || tr.classList.contains('site-row')); return stops.findIndex(tr => tr.querySelector('.tree-node.focused') || tr.classList.contains('focused')); })()";
+    let begin = stack
+        .js(stop_index)
+        .as_i64()
+        .expect("a stop with the cursor");
     for _ in 0..20 {
         stack.key("ArrowDown");
     }
     stack.wait_for(
-        "the cursor moved",
-        &format!(
-            "(document.querySelector('.tree-node.focused, .site-row.focused') || null) !== null && \
-             (document.querySelector('.tree-node.focused') ? document.querySelector('.tree-node.focused').getAttribute('data-node') : 'row') !== {}",
-            support::js_str(&before)
-        ),
+        "the cursor twenty stops down",
+        &format!("{stop_index} === {}", begin + 20),
+    );
+    eprintln!("scale: after the load, {:?}", after_load.elapsed());
+    assert!(
+        after_load.elapsed() < AFTER_LOAD_BUDGET,
+        "opening a group, the search, a tab and twenty keys took {:?}",
+        after_load.elapsed()
     );
     assert!(
         started.elapsed() < SCALE_BUDGET,
@@ -134,38 +146,48 @@ fn after_confirming_a_row_on_the_unresolved_tab_down_goes_to_the_next_row_not_th
     );
     open_subgroup(&stack, &cat, &rule, &sub, rows);
     stack.click("[data-tab=\"unresolved\"]", "");
-    stack.wait_for("three unresolved rows", "T.count('.site-row') >= 3");
+    stack.wait_for("six unresolved rows", "T.count('.site-row') >= 6");
+    // A table that scrolls: held to 220 px tall, with the cursor row near its end.
+    stack.js("(() => { const t = document.querySelector('.review-table'); t.style.maxHeight = '220px'; t.style.overflow = 'auto'; return 1; })()");
     let places = stack
         .js_string("JSON.stringify(T.all('.site-row .col-loc').map(e => e.textContent.trim()))");
     let places: Vec<String> = serde_json::from_str(&places).unwrap();
-    // The second row is the cursor; the third is where Down should land once the second is gone.
-    stack.click(".site-row .col-loc", &places[1]);
+    let at = places.len() - 3;
+    // The row at `at` is the cursor; the one after it is where Down lands once it is gone.
+    stack.click(".site-row .col-loc", &places[at]);
     stack.wait_for("the key scope armed", "T.has('.pane-keys.armed', '')");
-    let scroller_top = |s: &Stack| {
-        s.js("(() => { const t = document.querySelector('.review-table'); let e = t; while (e && e.scrollHeight <= e.clientHeight) e = e.parentElement; return e ? e.scrollTop : 0; })()").as_f64().unwrap_or(0.0)
+    let scroll_top = |s: &Stack| {
+        s.js("document.querySelector('.review-table').scrollTop")
+            .as_f64()
+            .unwrap_or(0.0)
     };
+    let top_before = scroll_top(&stack);
+    assert!(
+        top_before > 20.0,
+        "the table is scrolled down before the decision ({top_before})"
+    );
     stack.key("c");
     stack.wait_for(
         "the confirmed row left the Unresolved tab",
         &format!(
             "!T.has('.site-row .col-loc', {})",
-            support::js_str(&places[1])
+            support::js_str(&places[at])
         ),
     );
-    let top_before = scroller_top(&stack);
+    // The decision itself left the scroll where it was, give or take a row.
+    let top_after = scroll_top(&stack);
+    assert!(
+        top_after > 20.0 && (top_after - top_before).abs() < 80.0,
+        "the decision moved the scroll from {top_before} to {top_after}"
+    );
     stack.key("ArrowDown");
     stack.wait_for(
         "the cursor on the row after the confirmed one",
         &format!(
             "T.has('.site-row.focused .col-loc', {})",
-            support::js_str(&places[2])
+            support::js_str(&places[at + 1])
         ),
     );
-    assert!(
-        (scroller_top(&stack) - top_before).abs() < 1.0 || top_before > 0.0,
-        "the table scrolled back to the top"
-    );
-    let _ = place_of;
 }
 
 #[test]
