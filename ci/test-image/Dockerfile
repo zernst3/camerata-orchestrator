@@ -23,7 +23,9 @@ ARG IMAGE_VERSION
 # archive, so a rebuild next month installs the same package versions. The service signs its
 # snapshots with the archive's own key; apt checks the signature.
 ARG APT_SNAPSHOT=20261210T000000Z
-ARG APT_SNAPSHOT_REPO=ubuntu-ports
+# `ubuntu`, not `ubuntu-ports`: the snapshot service answers 401 for the ports path, and its `ubuntu`
+# path lists arm64 (checked 2026-12-14: Architectures in noble's InRelease, and binary-arm64 indexes).
+ARG APT_SNAPSHOT_REPO=ubuntu
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
