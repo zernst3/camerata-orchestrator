@@ -169,6 +169,10 @@ pub struct LoadedSites {
     /// After a write: how many of the rows held before are still to be read again, so a reload
     /// keeps what was read past the first page (a jump's target, what "Read them" read).
     pub reread_left: usize,
+    /// After a write: the keys held before that the re-read has not named yet. A row the server
+    /// moved (a severity edit changes its place) is never named; once the pages end, or all are
+    /// named, what is left here is dropped.
+    pub unnamed: BTreeSet<String>,
 }
 
 impl LoadedSites {
@@ -179,6 +183,12 @@ impl LoadedSites {
         self.refreshing = true;
         self.stale = false;
         self.reread_left = self.rows.len();
+        self.unnamed = self.rows.iter().map(|r| r.site_key.clone()).collect();
+    }
+
+    /// A refresh is still reading.
+    pub fn rereading(&self) -> bool {
+        self.reread_left > 0 || !self.unnamed.is_empty()
     }
 
     /// How many more sites the node has than are loaded.
@@ -478,13 +488,32 @@ impl TreeState {
             entry.next_cursor.clone_from(&page.next_cursor);
         }
         entry.reread_left = entry.reread_left.saturating_sub(page.rows.len());
+        for row in &page.rows {
+            entry.unnamed.remove(&row.site_key);
+        }
+        let mut dropped_keys: Vec<String> = Vec::new();
         if page.next_cursor.is_none() {
             entry.reread_left = 0;
+            // The pages ended: a held row the re-read never named is not in the group any more
+            // at that place (a severity edit moved it), so it must not stay with its old values.
+            let never = std::mem::take(&mut entry.unnamed);
+            entry.rows.retain(|r| {
+                let keep = !never.contains(&r.site_key);
+                if !keep {
+                    dropped_keys.push(r.site_key.clone());
+                }
+                keep
+            });
         }
         entry.load = Load::Idle;
         entry.refreshing = false;
         entry.stale = false;
         entry.first_page_in = true;
+        if let Some(TreeRef::Site { node, key }) = &self.cursor {
+            if *node == page.node && dropped_keys.contains(key) {
+                self.cursor = Some(TreeRef::Node(page.node.clone()));
+            }
+        }
         if self.enter_when_loaded.as_deref() == Some(page.node.as_str()) {
             self.enter_when_loaded = None;
             if let Some(first) = page.rows.first() {
@@ -530,39 +559,47 @@ impl TreeState {
 
     /// Whether some sub-group is still reading the pages it held before a write.
     pub fn rereading(&self) -> bool {
-        self.loaded.values().any(|l| l.reread_left > 0)
+        self.loaded.values().any(|l| l.rereading())
     }
 
     /// The tree was read again after a write: mark stale each closed sub-group whose node changed
     /// (and only those), so the lane reads it again in line.
     pub fn mark_changed_stale(&mut self, old: &TreeIndex, new: &TreeIndex) {
-        // The places (repo, file, line) of the rows in open sub-groups: a decision there also
-        // changes the rows of other rules at the same place (a carried row is promoted), in
-        // sub-groups whose node counts did not move.
-        let places: BTreeSet<(String, String, usize)> = self
-            .open
+        let subs: Vec<String> = new
+            .roots()
+            .map(|n| n.id.clone())
+            .collect::<Vec<_>>()
             .iter()
-            .filter_map(|id| self.loaded.get(id))
+            .flat_map(|root| new.subgroups_under(root))
+            .collect();
+        let changed: BTreeSet<&String> = subs
+            .iter()
+            .filter(|sub| old.node(sub.as_str()) != new.node(sub.as_str()))
+            .collect();
+        // A decision on a row changes the rows of other rules at its place (a carried row is
+        // promoted), in groups whose own node did not move. The places are those of the held rows
+        // of the groups the decision changed, open or closed. Partial: a changed group with more
+        // sites than are held has rows at places that are not held, so a group sharing one of
+        // those is not found until the node counts say so.
+        let places: BTreeSet<(String, String, usize)> = changed
+            .iter()
+            .filter_map(|id| self.loaded.get(id.as_str()))
             .flat_map(|l| l.rows.iter())
             .map(|r| (r.repo.clone(), r.path.clone(), r.line))
             .collect();
-        for root in new.roots().map(|n| n.id.clone()).collect::<Vec<_>>() {
-            for sub in new.subgroups_under(&root) {
-                let open = self.open.contains(&sub);
-                let Some(kept) = self.loaded.get_mut(&sub) else {
-                    continue;
-                };
-                if open {
-                    continue;
-                }
-                let changed = old.node(&sub) != new.node(&sub)
-                    || kept
-                        .rows
-                        .iter()
-                        .any(|r| places.contains(&(r.repo.clone(), r.path.clone(), r.line)));
-                if changed {
-                    kept.stale = true;
-                }
+        for sub in &subs {
+            if self.open.contains(sub) {
+                continue;
+            }
+            let Some(kept) = self.loaded.get_mut(sub) else {
+                continue;
+            };
+            let at_a_place = kept
+                .rows
+                .iter()
+                .any(|r| places.contains(&(r.repo.clone(), r.path.clone(), r.line)));
+            if changed.contains(sub) || at_a_place {
+                kept.stale = true;
             }
         }
     }
@@ -1423,5 +1460,44 @@ mod tests {
             st.focus_site(&sub, &plain);
             assert_eq!(st.cursor_kind(), CursorKind::Site);
         }
+    }
+    /// #1137 round 4: a severity edit moves a row on the server, so a re-read of a partly read
+    /// sub-group no longer names it. The row must not stay on screen with its old severity.
+    #[test]
+    fn a_refresh_drops_a_held_row_the_re_read_never_named() {
+        let (ds, _idx, st0, sub) = big_subgroup_held_whole();
+        let rows: Vec<SiteRow> = st0.loaded[&sub]
+            .rows
+            .iter()
+            .take(4)
+            .map(|r| (**r).clone())
+            .collect();
+        let page = |offset: usize, keep: &[usize], next: Option<&str>| SitesPage {
+            run_id: "r".into(),
+            node: sub.clone(),
+            total: 10,
+            offset,
+            rows: keep.iter().map(|&i| rows[i].clone()).collect(),
+            next_cursor: next.map(str::to_string),
+        };
+        let mut st = TreeState::default();
+        st.apply_page(&page(0, &[0, 1, 2, 3], Some("c1")));
+        let gone = rows[1].site_key.clone();
+        st.loaded.get_mut(&sub).unwrap().begin_refresh();
+        // The re-read: row 1 moved away (its severity changed), rows 0 and 2 are named.
+        st.apply_page(&page(0, &[0, 2], Some("c2")));
+        assert!(
+            st.loaded[&sub].rereading(),
+            "two held rows are still not named, so the refresh reads on"
+        );
+        // The last page names row 3 and ends; row 1 was never named.
+        st.apply_page(&page(2, &[3], None));
+        assert!(!st.loaded[&sub].rereading());
+        assert!(
+            st.site(&sub, &gone).is_none(),
+            "the row the re-read never named is dropped"
+        );
+        assert_eq!(st.loaded[&sub].rows.len(), 3, "the named rows stay");
+        let _ = ds;
     }
 }

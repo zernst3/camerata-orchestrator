@@ -88,7 +88,7 @@ pub fn first_pages_to_read(index: &TreeIndex, state: &mut TreeState) -> Vec<Site
                 }
                 // The reviewer asked for every page: the next one of each, in line.
                 Some(entry)
-                    if (state.read_rest || entry.reread_left > 0)
+                    if (state.read_rest || entry.rereading())
                         && entry.load == Load::Idle
                         && entry.next_cursor.is_some() =>
                 {
@@ -434,6 +434,25 @@ mod tests {
         let node = tree.nodes.iter_mut().find(|n| n.id == changed).unwrap();
         node.counts.outliers += 1;
         let after = TreeIndex::new(&tree);
+        // The groups that may be read again: the changed one and those holding a row at a place
+        // of one of its rows (the fixture shares places between groups).
+        let places: std::collections::BTreeSet<_> = state.loaded[&changed]
+            .rows
+            .iter()
+            .map(|r| (r.repo.clone(), r.path.clone(), r.line))
+            .collect();
+        let expected: Vec<String> = subs
+            .iter()
+            .filter(|s| {
+                **s == changed
+                    || state.loaded[*s]
+                        .rows
+                        .iter()
+                        .any(|r| places.contains(&(r.repo.clone(), r.path.clone(), r.line)))
+            })
+            .cloned()
+            .collect();
+        assert!(expected.len() < 20, "a few groups, not all {}", subs.len());
         state.mark_changed_stale(&index, &after);
         let asked = first_pages_to_read(&after, &mut state);
         let mut all: Vec<String> = asked.iter().map(|r| r.node.clone()).collect();
@@ -447,17 +466,23 @@ mod tests {
                 state.feed.finished(&r.node);
             }
         }
+        all.sort();
+        let mut expected = expected;
+        expected.sort();
         assert_eq!(
-            all,
-            vec![changed],
-            "only the node the write changed is read again"
+            all, expected,
+            "only the node the write changed, and the groups at its places, are read again"
         );
     }
-    /// #1137 round 3: a decision on a row also changes the rows of other rules at its place (a
-    /// carried row is promoted), in other sub-groups whose node counts did not move. A closed
-    /// sub-group holding a row at the place of a row in an open one is marked stale too.
-    #[test]
-    fn a_closed_sub_group_with_a_row_at_the_place_of_an_open_one_goes_stale_too() {
+
+    /// The state with every sub-group read once, the index, and a helper that moves a row of
+    /// one sub-group to the place of the first row of another (a place shared by two rules).
+    fn shared_place_fixture() -> (
+        TreeIndex,
+        TreeState,
+        Vec<String>,
+        camerata_api_types::review_view::TreeView,
+    ) {
         use crate::test_support::review_fixtures::{dataset_30k, read_first_pages};
         let ds = dataset_30k();
         let index = TreeIndex::new(&ds.tree);
@@ -467,26 +492,70 @@ mod tests {
             .roots()
             .flat_map(|r| index.subgroups_under(&r.id))
             .collect();
-        let (open, same_place, other) = (subs[0].clone(), subs[1].clone(), subs[2].clone());
-        state.open.insert(open.clone());
-        // The first row of `same_place` sits at the place of the first row of `open`.
+        (index, state, subs, ds.tree.clone())
+    }
+
+    fn put_row_at_the_place_of(state: &mut TreeState, row_in: &str, place_of: &str) {
         let (repo, path, line) = {
-            let r = &state.loaded[&open].rows[0];
+            let r = &state.loaded[place_of].rows[0];
             (r.repo.clone(), r.path.clone(), r.line)
         };
-        let row = std::sync::Arc::make_mut(&mut state.loaded.get_mut(&same_place).unwrap().rows[0]);
+        let row = std::sync::Arc::make_mut(&mut state.loaded.get_mut(row_in).unwrap().rows[0]);
         row.repo = repo;
         row.path = path;
         row.line = line;
-        // No node changed; the tree is the same before and after.
-        state.mark_changed_stale(&index, &index);
-        assert!(
-            state.loaded[&same_place].stale,
-            "the place is shared with an open group"
-        );
+    }
+
+    /// #1137 round 4: a decision on a closed header changes a closed group (its node moved), and
+    /// another closed group holds a row at the place of one of its rows (a carried row is
+    /// promoted there): that one goes stale too.
+    #[test]
+    fn a_closed_group_at_the_place_of_a_changed_closed_group_goes_stale_too() {
+        let (index, mut state, subs, mut tree) = shared_place_fixture();
+        let (changed, same_place, other) = (subs[0].clone(), subs[1].clone(), subs[2].clone());
+        put_row_at_the_place_of(&mut state, &same_place, &changed);
+        tree.nodes
+            .iter_mut()
+            .find(|n| n.id == changed)
+            .unwrap()
+            .counts
+            .outliers += 1;
+        state.mark_changed_stale(&index, &TreeIndex::new(&tree));
+        assert!(state.loaded[&changed].stale, "the changed group");
+        assert!(state.loaded[&same_place].stale, "the group at its place");
         assert!(
             !state.loaded[&other].stale,
-            "an unrelated closed group is left alone"
+            "an unrelated group is left alone"
+        );
+    }
+
+    /// #1137 round 4: the places come from the groups the decision changed, not from every open
+    /// group: two open groups that only share a place with each other change nothing for a
+    /// closed group at their place.
+    #[test]
+    fn a_place_shared_by_other_open_groups_does_not_mark_a_group_the_decision_did_not_touch() {
+        let (index, mut state, subs, mut tree) = shared_place_fixture();
+        let (changed, open_a, open_b, closed_w) = (
+            subs[0].clone(),
+            subs[1].clone(),
+            subs[2].clone(),
+            subs[3].clone(),
+        );
+        state.open.insert(open_a.clone());
+        state.open.insert(open_b.clone());
+        put_row_at_the_place_of(&mut state, &open_b, &open_a);
+        put_row_at_the_place_of(&mut state, &closed_w, &open_a);
+        tree.nodes
+            .iter_mut()
+            .find(|n| n.id == changed)
+            .unwrap()
+            .counts
+            .outliers += 1;
+        state.mark_changed_stale(&index, &TreeIndex::new(&tree));
+        assert!(state.loaded[&changed].stale, "the changed group");
+        assert!(
+            !state.loaded[&closed_w].stale,
+            "a place only other open groups share is not a reason"
         );
     }
 }
