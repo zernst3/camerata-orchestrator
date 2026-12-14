@@ -45,6 +45,8 @@ fn chromes_in(dir: &Path) -> Vec<u32> {
 /// This test binary, run as a child that runs only `test`.
 fn run_child(test: &str) -> Child {
     Command::new(std::env::current_exe().expect("the test binary"))
+        // No test downloads (#587): every spawn that may be a Camerata binary runs offline.
+        .env("CAMERATA_OFFLINE", "1")
         .args(["--exact", test, "--test-threads=1"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
