@@ -2077,6 +2077,7 @@ fn open_summary(index: &TreeIndex, node: &str, mut prompt: Signal<Option<TreePro
 /// What a batch decision of `decision` at `node` would write. Reads every page of the node (500
 /// at a time), works out the plan and keeps none of the rows: the tree holds only the sites it
 /// has opened. `on_page` is told how many sites have been read so far.
+#[cfg(test)]
 pub(crate) async fn plan_batch(
     reads: &dyn camerata_ui::review_source::ReviewSource,
     node: &str,
