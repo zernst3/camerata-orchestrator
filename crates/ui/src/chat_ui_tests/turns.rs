@@ -15,8 +15,17 @@ async fn summary_posts(stub: &Stub) -> Vec<serde_json::Value> {
 }
 
 async fn ask(page: &mut Page, text: &str) {
+    ask_by(page, text, false).await;
+}
+
+/// Ask on the send path the test names: the Send button or Enter.
+async fn ask_by(page: &mut Page, text: &str, by_button: bool) {
     page.type_text(text).await;
-    page.press_enter().await;
+    if by_button {
+        page.click_send().await;
+    } else {
+        page.press_enter().await;
+    }
     // The answer, then the summary call that follows it.
     page.settle(700).await;
 }
@@ -148,7 +157,7 @@ async fn a_project_chat_whose_context_stops_loading_sends_none_of_its_turns(by_b
     page.click_fab().await;
     page.settle_until("Project open: Faktura Test", 5000).await;
     for q in ["earlier-q1 first", "earlier-q2 second", "earlier-q3 third"] {
-        ask(&mut page, q).await;
+        ask_by(&mut page, q, by_button).await;
     }
     let before = stub.requests_to("POST", "/api/chat").await.len();
     // From now on the context endpoint fails (the later mock wins by priority).
@@ -158,13 +167,7 @@ async fn a_project_chat_whose_context_stops_loading_sends_none_of_its_turns(by_b
         .with_priority(1)
         .mount(&stub.server)
         .await;
-    page.type_text("the fourth question").await;
-    if by_button {
-        page.click_send().await;
-    } else {
-        page.press_enter().await;
-    }
-    page.settle(700).await;
+    ask_by(&mut page, "the fourth question", by_button).await;
     let posts: Vec<serde_json::Value> = stub
         .requests_to("POST", "/api/chat")
         .await
@@ -179,15 +182,18 @@ async fn a_project_chat_whose_context_stops_loading_sends_none_of_its_turns(by_b
         assert!(b["project_id"].is_null(), "names no project: {b}");
         assert_eq!(b["history"], serde_json::json!([]), "no history: {b}");
         // The summary call that follows the fourth answer holds that turn's own question and
-        // answer by design; only the router and answering calls are held to the no-turns rule.
-        if crate::chat::tests_router::is_summary_post(b) {
-            continue;
-        }
+        // answer by design, so only the answer marker is allowed there; no earlier question may
+        // ride any call.
+        let summary = crate::chat::tests_router::is_summary_post(b);
         for field in ["system", "prompt"] {
             let text = b[field].as_str().unwrap_or_default();
             assert!(
-                !text.contains("earlier-q") && !text.contains("earlier-answer-marker"),
-                "an earlier turn rode the request in {field}: {b}"
+                !text.contains("earlier-q"),
+                "an earlier question rode the request in {field}: {b}"
+            );
+            assert!(
+                summary || !text.contains("earlier-answer-marker"),
+                "an earlier answer rode the request in {field}: {b}"
             );
         }
     }
