@@ -25,6 +25,9 @@ mod waits;
 #[path = "clickthrough/seed_copies.rs"]
 mod seed_copies;
 
+#[path = "clickthrough/cleanup.rs"]
+mod cleanup;
+
 #[path = "clickthrough/held_tree.rs"]
 mod held_tree;
 
@@ -1686,7 +1689,7 @@ fn changing_the_rate_moves_the_budget_sentence_and_the_ledger_block() {
         .collect();
     assert_eq!(posts.len(), 1, "one write: {posts:?}");
     assert!(posts[0].path().ends_with("/escalation-budget"), "{posts:?}");
-    let toast = stack.text(".toast-host");
+    let toast = stack.toasts().join("\n");
     assert!(
         toast.contains(&format!(
             "{} candidates moved above the line.",

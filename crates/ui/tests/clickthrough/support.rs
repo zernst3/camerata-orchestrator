@@ -35,7 +35,7 @@ use serde_json::{json, Value};
 use crate::app_server::AppServer;
 
 #[path = "../common/watchdog.rs"]
-mod watchdog;
+pub(crate) mod watchdog;
 use watchdog::{watchdog, Killed};
 #[path = "../common/wait.rs"]
 pub(crate) mod wait;
@@ -277,17 +277,34 @@ fn rewrite_folder_name(dir: &Path, old: &str, new: &str) {
     }
 }
 
-/// This run's scratch folder (Chrome's profile and the kept seeds): removed, with Chrome, by the
-/// watchdog once the test process is gone.
+/// This run's scratch folder (Chrome's profile and the kept seeds), and the watchdog that removes
+/// it, with Chrome, once the test process is gone, on every exit path. The watchdog starts with the
+/// folder, so a run that only seeds (never starts Chrome) leaves nothing behind either.
+struct Scratch {
+    dir: PathBuf,
+    _watch: Killed,
+}
+
+/// The name of a run's scratch folder starts with this and its process id, then `-`, then a random
+/// part of fixed width: no run's folder name is the beginning of another's.
+pub(crate) fn scratch_prefix(pid: u32) -> String {
+    format!("camerata-clickthrough-{pid}-")
+}
+
 fn run_scratch() -> &'static Path {
-    static SCRATCH: OnceLock<PathBuf> = OnceLock::new();
-    SCRATCH.get_or_init(|| {
-        let dir =
-            std::env::temp_dir().join(format!("camerata-clickthrough-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("this run's scratch folder");
-        dir
-    })
+    static SCRATCH: OnceLock<Scratch> = OnceLock::new();
+    &SCRATCH
+        .get_or_init(|| {
+            let dir = tempfile::Builder::new()
+                .prefix(&scratch_prefix(std::process::id()))
+                .rand_bytes(8)
+                .tempdir()
+                .expect("this run's scratch folder")
+                .keep();
+            let watch = watchdog("click-through-watchdog", &[], &dir);
+            Scratch { dir, _watch: watch }
+        })
+        .dir
 }
 
 fn liveview_binary() -> PathBuf {
@@ -346,14 +363,12 @@ impl SharedChrome {
             .idle_browser_timeout(Duration::from_secs(24 * 3600))
             .build()
             .expect("launch options");
-        // The watchdog is up before Chrome is: if this process dies between the two, the
-        // profile folder still names every Chrome process to kill.
-        let early_watch = watchdog("click-through-watchdog", &[], scratch);
+        // The scratch folder's watchdog has been up since the folder was made: if this process
+        // dies before Chrome's own watchdog, the profile folder still names every Chrome to kill.
         let browser = Browser::new(options).expect("Chrome starts");
         let pid = browser.get_process_id();
         let pids: Vec<u32> = pid.into_iter().collect();
         let watch = watchdog("click-through-watchdog", &pids, scratch);
-        drop(early_watch);
         let link = BrowserLink::open(&browser.get_ws_url(), PATIENCE)
             .unwrap_or_else(|e| panic!("the shared Chrome's browser link: {e}"));
         Self {
@@ -1393,6 +1408,20 @@ impl Stack {
             &format!("the page to draw {frames} more frames"),
             &format!("T.frames() >= {}", from + u64::from(frames)),
         );
+    }
+
+    /// Every toast the page has shown since it loaded, oldest first, whether or not it is still
+    /// on screen. Read what a toast said from here, never from the screen (#775).
+    #[allow(dead_code)]
+    pub fn toasts(&self) -> Vec<String> {
+        self.js("T.toasts()")
+            .as_array()
+            .map(|all| {
+                all.iter()
+                    .filter_map(|t| t.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Wait until a toast reading `text` has been shown since the page loaded, even if it has

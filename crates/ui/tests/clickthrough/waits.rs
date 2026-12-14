@@ -117,6 +117,12 @@ fn a_toast_the_page_showed_is_found_after_it_has_gone() {
         Duration::from_secs(20),
     );
     stack.wait_toast("Product export saved.");
+    assert_eq!(stack.toasts(), vec!["Product export saved.".to_string()]);
+    // The screen no longer has it: a read of the toast from the screen now would find nothing.
+    assert!(
+        !stack.text(".toast-host").contains("Product export saved."),
+        "the toast is still on screen"
+    );
     // The twin: a toast the page never showed is not found, and the failure says so.
     let panic = catch_unwind(AssertUnwindSafe(|| {
         stack.wait_for_within(

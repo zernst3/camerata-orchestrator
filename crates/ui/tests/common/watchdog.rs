@@ -20,16 +20,24 @@ impl Drop for Killed {
 /// is alive, then kills `pids` and every process started with `profile` (Chrome's helpers carry
 /// its profile folder on their command line), then removes the profile folder. It runs in its own
 /// process group, so a Ctrl-C or a test runner's kill of this process's group does not take it
-/// down first. In the normal case the
-/// owner's drop stops every process itself and then drops this shell, which has done nothing.
-/// `name` is the shell's name in a process listing.
+/// down first. In the normal case the owner's drop stops every process itself and then drops this
+/// shell, which has done nothing. `name` is the shell's name in a process listing.
+///
+/// The processes are matched on `--user-data-dir=<profile>` followed by the end of the argument
+/// or a `/` (Chrome is started with a folder inside `profile`, or `profile` itself), so a folder
+/// whose name only begins with `profile`'s (run 123 and run 1234) is never touched.
 pub(crate) fn watchdog(name: &str, pids: &[u32], profile: &Path) -> Killed {
+    watchdog_for(std::process::id(), name, pids, profile)
+}
+
+/// [`watchdog`] for the process `parent` (a test of the watchdog stands another process in for
+/// the test process).
+pub(crate) fn watchdog_for(parent: u32, name: &str, pids: &[u32], profile: &Path) -> Killed {
     use std::os::unix::process::CommandExt;
     let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
     let script = format!(
         "while kill -0 {parent} 2>/dev/null; do sleep 1; done; kill -9 {pids} 2>/dev/null; \
-         pkill -9 -f -- \"--user-data-dir=$1\"; rm -rf -- \"$1\"",
-        parent = std::process::id(),
+         pkill -9 -f -- \"--user-data-dir=$1(/| |$)\"; rm -rf -- \"$1\"",
         pids = pids.join(" ")
     );
     let child = Command::new("/bin/sh")

@@ -45,10 +45,7 @@ fn a_limit_changed_in_settings_is_saved_and_kept_after_a_reload() {
     stack.click(".limits-view-btn", "Run limits");
     stack.type_into(AGENTS_FIELD, "", "2");
     stack.click("[data-control='limits-save']", "Save limits");
-    stack.wait_text(
-        ".toast-msg",
-        "Limits saved. They apply from the next run start.",
-    );
+    stack.wait_toast("Limits saved. They apply from the next run start.");
     assert_eq!(agents_at_once(&stack)["value"], 2, "the server holds 2");
 
     // Reload the app: the 2 is read back from the server.
