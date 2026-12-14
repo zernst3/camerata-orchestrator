@@ -12,10 +12,11 @@
 # script knows. Window sizes and the device scale factor are fixed by the tests themselves
 # (1440x1000 and --force-device-scale-factor=1), not by the image.
 #
-# The base image: the digest below is the multi-platform index of ubuntu:24.04, so the arm64 image
+# The base image: the digest below is the multi-platform index of ubuntu:24.04 (checked against
+# Docker Hub on 2026-12-14: the same digest, listing a linux/arm64 manifest), so the arm64 image
 # is selected by --platform. In-test-image.sh refuses to build while it is the all-zero
 # placeholder, and prints the digest the tag resolves to so it can be reviewed and pinned.
-FROM ubuntu:24.04@sha256:0000000000000000000000000000000000000000000000000000000000000000
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ARG IMAGE_VERSION
 # The package archive as it was at this moment: apt reads Ubuntu's snapshot service, not the live

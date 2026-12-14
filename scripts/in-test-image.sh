@@ -111,11 +111,26 @@ check_base_pin() {
   listing="$(docker buildx imagetools inspect "$name" 2>&1 || true)"
   printf '%s\n' "$listing" | awk '
     /^Digest:/ && !seen { print "in-test-image:   index digest: " $2; seen = 1 }
-    /^Name:/ { n = $2 }
-    /^Platform:/ { print "in-test-image:   " $2 " manifest: " n }
+    /^ *Name:/ { n = $2 }
+    /^ *Platform:/ { print "in-test-image:   " $2 " manifest: " n }
     END { if (!seen) print "in-test-image:   the registry did not answer" }' >&2
   echo "in-test-image: check that the index lists a linux/arm64 manifest, then write the index digest as ${name}@sha256:<digest> in the Dockerfile." >&2
   exit 1
+}
+
+# The pinned base must list a linux/arm64 manifest: the digest is the index of the tag, and the
+# image is built for arm64. The listing is printed so a reviewer can see what was pinned.
+check_base_platform() {
+  local from base listing
+  from="$(grep -E '^FROM ' "${image_dir}/Dockerfile" | head -n 1)"
+  base="${from#FROM }"
+  base="${base%% *}"
+  listing="$(docker buildx imagetools inspect "$base" 2>&1 || true)"
+  printf '%s\n' "$listing" | awk '/^ *Platform:/ { print "in-test-image:   base platform: " $2 }'
+  if ! printf '%s\n' "$listing" | grep -Eq '^ *Platform: +linux/arm64'; then
+    echo "in-test-image: the base image ${base} lists no linux/arm64 manifest (or the registry did not answer); refusing to build." >&2
+    exit 1
+  fi
 }
 
 archive=""
@@ -129,6 +144,7 @@ if ! docker image inspect "$tag" > /dev/null 2>&1; then
     docker load -i "$archive"
   else
     check_base_pin
+    check_base_platform
     ctx="$(mktemp -d)"
     trap 'rm -rf "$ctx"' EXIT
     for f in "${image_files[@]}"; do

@@ -60,7 +60,10 @@ case "$1" in
     if [ "${2:-}" = imagetools ]; then
       echo "Name:      docker.io/library/ubuntu:24.04"
       echo "MediaType: application/vnd.oci.image.index.v1+json"
-      echo "Digest:    sha256:2222222222222222222222222222222222222222222222222222222222222222"; echo "Name:      docker.io/library/ubuntu:24.04@sha256:3333"; echo "Platform:  linux/arm64"
+      echo "Digest:    sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      echo "Manifests:"
+      echo "  Name:      docker.io/library/ubuntu:24.04@sha256:3333"
+      if [ -z "${STUB_NO_ARM:-}" ]; then echo "  Platform:  linux/arm64"; else echo "  Platform:  linux/riscv64"; fi
     fi
     exit 0
     ;;
@@ -158,6 +161,15 @@ grep -q "^build " "$T/docker.log" && fail "an image was built on an unpinned bas
 printf 'FROM ubuntu:24.04\n' > "$T/repo/ci/test-image/Dockerfile"
 run refuses-a-tag-only-base run echo hello
 [ "$status" -ne 0 ] || fail "exit 0 with a base that has no digest"
+
+# 6b. A pinned base whose index lists no linux/arm64 manifest is refused before any build.
+make_repo; mkdir -p "$T/bin"; cp "$T/docker" "$T/bin/docker"; : > "$T/images"
+STUB_NO_ARM=1 run refuses-a-base-without-arm64 run echo hello
+[ "$status" -ne 0 ] || fail "exit 0 although the base image has no linux/arm64 manifest"
+grep -q "linux/arm64" "$T/out" || fail "the failure does not name linux/arm64"
+grep -q "^build " "$T/docker.log" && fail "an image was built on a base without linux/arm64"
+run accepts-a-base-with-arm64 run echo hello
+grep -q "^build " "$T/docker.log" || fail "no build although the base lists linux/arm64"
 
 # 7. The run: repo mounted, separate target folder, host user, arm64, marker, flags passed through.
 make_repo; mkdir -p "$T/bin"; cp "$T/docker" "$T/bin/docker"; : > "$T/images"
