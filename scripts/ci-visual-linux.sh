@@ -5,7 +5,7 @@
 # the owner's Mac), and Linux draws text differently, so the check cannot run against them here.
 # This script keeps that set out of the way and works against a Linux set of its own:
 #
-#   1. empty the Linux baseline folder (target/visual-linux-baselines unless
+#   1. empty the Linux baseline folder (visual-linux-baselines under cargo's target folder, unless
 #      CAMERATA_VISUAL_BASELINES names another);
 #   2. approve into it (scripts/visual-approve.sh): render every gallery state at both widths with
 #      the pinned Chrome and store the images as the Linux baselines;
@@ -31,7 +31,7 @@ set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-export CAMERATA_VISUAL_BASELINES="${CAMERATA_VISUAL_BASELINES:-${root}/target/visual-linux-baselines}"
+export CAMERATA_VISUAL_BASELINES="${CAMERATA_VISUAL_BASELINES:-${CARGO_TARGET_DIR:-${root}/target}/visual-linux-baselines}"
 approve="${CI_VISUAL_APPROVE:-${root}/scripts/visual-approve.sh}"
 check="${CI_VISUAL_CHECK:-${root}/scripts/visual-check.sh}"
 

@@ -1,0 +1,90 @@
+# The pinned test image for the click-throughs and the visual check (#1105, stories 1a and 1c).
+#
+# Linux arm64 (it runs natively on an Apple silicon Mac through Docker or Colima, and on GitHub's
+# arm64 Linux runners). Everything that decides a pixel or a click is fixed here: the base image by
+# digest, the packages by an archive snapshot date, the locale, the time zone, the fonts (the
+# packages listed in scripts/ci-apt-deps.sh), the browser (Chrome for Testing, version and
+# checksums in scripts/ci-install-chrome.sh) and the Rust toolchain (rust-toolchain.toml).
+#
+# Built by scripts/in-test-image.sh, which gives it a context holding only the files copied
+# below (so nothing else in the repository reaches the image) and tags it with the hash of those
+# files. Never run `docker build` on it by hand: the image would carry no marker and no tag the
+# script knows. Window sizes and the device scale factor are fixed by the tests themselves
+# (1440x1000 and --force-device-scale-factor=1), not by the image.
+#
+# The base image: the digest below is the multi-platform index of ubuntu:24.04, so the arm64 image
+# is selected by --platform. In-test-image.sh refuses to build while it is the all-zero
+# placeholder, and prints the digest the tag resolves to so it can be reviewed and pinned.
+FROM ubuntu:24.04@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+ARG IMAGE_VERSION
+# The package archive as it was at this moment: apt reads Ubuntu's snapshot service, not the live
+# archive, so a rebuild next month installs the same package versions. The service signs its
+# snapshots with the archive's own key; apt checks the signature.
+ARG APT_SNAPSHOT=20261210T000000Z
+ARG APT_SNAPSHOT_REPO=ubuntu-ports
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    TZ=UTC
+
+RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources \
+ && printf '%s\n' \
+      "Types: deb" \
+      "URIs: http://snapshot.ubuntu.com/${APT_SNAPSHOT_REPO}/${APT_SNAPSHOT}" \
+      "Suites: noble noble-updates noble-security" \
+      "Components: main universe restricted multiverse" \
+      "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg" \
+    > /etc/apt/sources.list.d/snapshot.sources \
+ && ln -snf /usr/share/zoneinfo/UTC /etc/localtime \
+ && echo UTC > /etc/timezone
+
+COPY ci-apt-deps.sh ci-install-chrome.sh ci-install-typst.sh rust-toolchain.toml /opt/image-build/
+
+# Tools the build and the tests use that a GitHub runner has and a bare image has not, then the
+# workspace's own system packages (the same list the CI jobs install), then what Chrome needs.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl git sudo unzip xz-utils build-essential \
+ && /opt/image-build/ci-apt-deps.sh \
+ && apt-get install -y --no-install-recommends \
+      fontconfig libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 \
+      libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 \
+ && rm -rf /var/lib/apt/lists/*
+
+# Chrome for Testing, checked against its pinned checksums before it is unpacked.
+RUN CI_CHROME_DIR=/opt/chrome-for-testing /opt/image-build/ci-install-chrome.sh
+
+# typst, checked against its pinned checksum.
+RUN /opt/image-build/ci-install-typst.sh
+
+# The Rust toolchain named by rust-toolchain.toml, with its components, readable by any user.
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:${PATH}
+RUN set -eux; \
+    channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' /opt/image-build/rust-toolchain.toml)"; \
+    test -n "$channel"; \
+    url="https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init"; \
+    curl -fsSL --retry 3 -o /tmp/rustup-init "$url"; \
+    curl -fsSL --retry 3 -o /tmp/rustup-init.sha256 "${url}.sha256"; \
+    echo "$(cut -d' ' -f1 /tmp/rustup-init.sha256)  /tmp/rustup-init" | sha256sum -c -; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none; \
+    rustup toolchain install "$channel" --profile minimal -c rustfmt -c clippy; \
+    rustup default "$channel"; \
+    rm -f /tmp/rustup-init /tmp/rustup-init.sha256; \
+    chmod -R a+rX /usr/local/rustup /usr/local/cargo
+
+COPY chrome-in-image /usr/local/bin/chrome-in-image
+RUN chmod 0755 /usr/local/bin/chrome-in-image
+
+# The marker: the hash of the files this image was built from. scripts/in-test-image.sh refuses to
+# run in an image whose marker is not the version it asked for. Last, so a new version does not
+# rebuild the layers above.
+RUN test -n "${IMAGE_VERSION}"
+ENV CAMERATA_TEST_IMAGE=${IMAGE_VERSION} \
+    CAMERATA_CHROME=/usr/local/bin/chrome-in-image
+
+WORKDIR /work

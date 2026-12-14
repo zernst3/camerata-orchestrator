@@ -31,6 +31,14 @@ sha_of() {
   fi
 }
 
+md5_of() {
+  if command -v md5sum > /dev/null 2>&1; then
+    md5sum "$1" | cut -d' ' -f1
+  else
+    md5 -q "$1"
+  fi
+}
+
 VERSION="159.0.8154.59"
 
 # A zip with a fake Chrome that prints $1 as its version banner.
@@ -46,29 +54,32 @@ make_zip() { # $1 = banner version, $2 = zip path
 make_zip "$VERSION" "$T/good.zip"
 make_zip "158.0.1.1" "$T/wrong-version.zip"
 GOOD_SHA="$(sha_of "$T/good.zip")"
+GOOD_MD5="$(md5_of "$T/good.zip")"
+WRONG_VERSION_MD5="$(md5_of "$T/wrong-version.zip")"
 WRONG_VERSION_SHA="$(sha_of "$T/wrong-version.zip")"
 
 # The stub curl copies $STUB_ZIP to the -o path and counts its calls.
 cat > "$T/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 out=""
+args="$*"
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "-o" ]; then out="$2"; shift; fi
   shift
 done
-echo x >> "$STUB_CURL_CALLS"
+echo "$args" >> "$STUB_CURL_CALLS"
 [ -n "${STUB_CURL_FAIL:-}" ] && exit 22
 cp "$STUB_ZIP" "$out"
 STUB
 chmod +x "$T/bin/curl"
 
-# run <scenario> <zip> <pinned sha> <pinned version>
+# run <scenario> <zip> <pinned sha> <pinned version> <pinned md5>
 run() {
   scenario="$1"
   : > "$T/curl-calls"
   : > "$T/github-env"
   CI_CHROME_URL="https://example.invalid/chrome-linux64.zip" \
-    CI_CHROME_SHA256="$3" CI_CHROME_VERSION="$4" CI_CHROME_DIR="$T/install" \
+    CI_CHROME_SHA256="$3" CI_CHROME_MD5="${5:-$GOOD_MD5}" CI_CHROME_VERSION="$4" CI_CHROME_DIR="$T/install" \
     GITHUB_ENV="$T/github-env" STUB_ZIP="$2" STUB_CURL_CALLS="$T/curl-calls" \
     PATH="$T/bin:$PATH" bash "$SCRIPT" > "$T/out" 2>&1
   status=$?
@@ -80,8 +91,8 @@ rm -rf "$T/install"
 run installs-the-pinned-build "$T/good.zip" "$GOOD_SHA" "$VERSION"
 [ "$status" -eq 0 ] || fail "exit $status, want 0"
 [ "$downloads" -eq 1 ] || fail "$downloads downloads, want 1"
-[ -x "$T/install/$VERSION/chrome-linux64/chrome" ] || fail "no chrome binary under the install folder"
-grep -q "^CAMERATA_CHROME=$T/install/$VERSION/chrome-linux64/chrome\$" "$T/github-env" \
+[ -x "$T/install/$VERSION/browser/chrome" ] || fail "no chrome binary under the install folder"
+grep -q "^CAMERATA_CHROME=$T/install/$VERSION/browser/chrome\$" "$T/github-env" \
   || fail "CAMERATA_CHROME is not exported to GITHUB_ENV: $(cat "$T/github-env")"
 
 # 2. A second run finds the verified install (the cache hit) and downloads nothing.
@@ -101,7 +112,7 @@ grep -q "pinned" "$T/out" || fail "the failure does not say what the pin is"
 
 # 4. A zip that matches the pin but holds another Chrome version fails closed.
 rm -rf "$T/install"
-run refuses-a-version-mismatch "$T/wrong-version.zip" "$WRONG_VERSION_SHA" "$VERSION"
+run refuses-a-version-mismatch "$T/wrong-version.zip" "$WRONG_VERSION_SHA" "$VERSION" "$WRONG_VERSION_MD5"
 [ "$status" -ne 0 ] || fail "exit 0 when the installed Chrome is not the pinned version"
 grep -q "158.0.1.1" "$T/out" || fail "the failure does not show the version it found"
 [ ! -s "$T/github-env" ] || fail "CAMERATA_CHROME was exported after a failure"
@@ -119,6 +130,31 @@ rm -rf "$T/install"
 STUB_CURL_FAIL=1 run download-fails "$T/good.zip" "$GOOD_SHA" "$VERSION"
 [ "$status" -ne 0 ] || fail "exit 0 when the download failed"
 [ ! -e "$T/install/$VERSION" ] || fail "an install was left after a failed download"
+
+# 6b. A zip that matches the pinned SHA-256 but not the pinned MD5 (Google's own recorded hash of
+#     the object) is refused: the two pins are checked independently.
+rm -rf "$T/install"
+run refuses-an-md5-mismatch "$T/good.zip" "$GOOD_SHA" "$VERSION" "00000000000000000000000000000000"
+[ "$status" -ne 0 ] || fail "exit 0 on an MD5 mismatch"
+[ ! -e "$T/install/$VERSION" ] || fail "an install was left after an MD5 mismatch"
+grep -q "MD5" "$T/out" || fail "the failure does not name the MD5 pin"
+
+# 6c. The build is chosen by CPU: arm64 downloads the linux-arm64 zip, x86_64 the linux64 zip.
+rm -rf "$T/install"
+: > "$T/curl-calls"
+CI_CHROME_SHA256="$GOOD_SHA" CI_CHROME_MD5="$GOOD_MD5" CI_CHROME_ARCH=aarch64 CI_CHROME_DIR="$T/install" STUB_ZIP="$T/good.zip" STUB_CURL_CALLS="$T/curl-calls" \
+  PATH="$T/bin:$PATH" bash "$SCRIPT" > "$T/out" 2>&1
+scenario="arm64-url"
+grep -q "linux-arm64/chrome-linux-arm64.zip" "$T/curl-calls" || fail "arm64 did not ask for the linux-arm64 zip: $(cat "$T/curl-calls")"
+rm -rf "$T/install"
+: > "$T/curl-calls"
+CI_CHROME_SHA256="$GOOD_SHA" CI_CHROME_MD5="$GOOD_MD5" CI_CHROME_ARCH=x86_64 CI_CHROME_DIR="$T/install" STUB_ZIP="$T/good.zip" STUB_CURL_CALLS="$T/curl-calls" \
+  PATH="$T/bin:$PATH" bash "$SCRIPT" > "$T/out" 2>&1
+scenario="x86-url"
+grep -q "linux64/chrome-linux64.zip" "$T/curl-calls" || fail "x86_64 did not ask for the linux64 zip: $(cat "$T/curl-calls")"
+scenario="unknown-cpu"
+CI_CHROME_ARCH=riscv64 CI_CHROME_DIR="$T/install" PATH="$T/bin:$PATH" bash "$SCRIPT" > "$T/out" 2>&1
+[ "$?" -ne 0 ] || fail "exit 0 on a CPU with no pinned build"
 
 # 7. The pin is the Chrome the baselines were approved with: same version as baselines/CHROME_VERSION.
 scenario="pin-matches-the-baselines"

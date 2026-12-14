@@ -14,8 +14,8 @@ first:
    events at its listeners and assert what went to a stub server and what the screen then shows.
    Plain `cargo test -p camerata-ui`, no browser.
 5. **Tier 4, the click-through harness**: the real app in a real browser against a real seeded
-   server, for whole flows. `scripts/clickthrough.sh`, Google Chrome required. Runs on the Mac gate and on GitHub's Linux
-   runner (see "Linux CI" below).
+   server, for whole flows. `scripts/clickthrough.sh`, Google Chrome required. Runs on the Mac gate and, in the pinned test
+   container, on GitHub's arm64 Linux runner (see "Test container" below).
 
 Tiers 1 to 3 run in plain `cargo test -p camerata-ui` with no browser or wasm toolchain; their
 dev-deps live in `crates/ui/Cargo.toml`. A feature the owner clicks through gets a Tier 3 test for
@@ -153,8 +153,8 @@ file under `crates/ui/src` that calls `platform::install`.
 ## Tier 4: the click-through harness (whole flows)
 
 `crates/ui/tests/clickthrough.rs` and `crates/ui/tests/clickthrough/`, run by
-`scripts/clickthrough.sh` (feature `liveview-review`; the Mac gate runs it and so does the Linux
-UI checks job, see "Linux CI" below). Each
+`scripts/clickthrough.sh` (feature `liveview-review`; the Mac gate runs it and so does the UI checks
+job, in the test container, see "Test container" below). Each
 test seeds a fresh data folder with `camerata seed-review`, starts a server on it, starts the
 liveview build of the app in front of it (`camerata-ui liveview`: the real components, served to a
 browser on 127.0.0.1) and a headless Google Chrome on the page, then clicks and types like a person
@@ -368,59 +368,80 @@ storage, history or cache an earlier one left (`crates/ui/tests/visual/capture.r
 
 ---
 
-## Linux CI (#1105)
+## Test container (#1105, stories 1a and 1c)
 
-The workflow `.github/workflows/ui-checks.yml` ("UI checks on Linux") runs the click-throughs and
-the visual check on GitHub's Ubuntu runner for every pull request into `feat/audit-report-export`
-and `main`, and after each merge to either. It is **not a required check**, and `govern` in
-`ci.yml` does not wait for it: whether it blocks a merge is the owner's decision. Before this job,
-both ran only on the owner's Mac.
+The click-throughs and the visual check run in **one pinned container** so the same code draws the
+same pixels on GitHub, on the owner's Mac and on any builder's machine. The image is
+`ci/test-image/Dockerfile`, Linux arm64: it runs natively on an Apple silicon Mac (Docker or
+Colima) and on GitHub's arm64 Linux runners (`ubuntu-24.04-arm`), and under emulation on x86
+(slow; the click-throughs should pass there, the visual check there is unproven).
 
-What the job does, in order:
+**What is pinned in it.**
 
-1. System packages from `scripts/ci-apt-deps.sh` (GTK and WebKitGTK for the desktop crate's build).
-2. A pinned Chrome for Testing: `scripts/ci-install-chrome.sh` downloads the exact version the
-   baselines were approved with (`baselines/CHROME_VERSION`), checks the zip against a pinned
-   SHA-256 before it unpacks it and checks that the binary reports that version. Any difference
-   fails the job and installs nothing. The install folder rides in the cargo cache, so the browser
-   is downloaded once per cache; a cached install is used only when the checksum recorded beside it
-   is the pinned one. Moving the pin means editing the version and the sum in that script, and
-   `scripts/test-ci-install-chrome.sh` fails when the version stops matching `CHROME_VERSION`.
-3. One build of the server, the liveview build of the app and the test binaries.
-4. `scripts/clickthrough.sh`, the full suite. **A red click-through fails the job.** A click-through
-   that fails only on Linux gets a fix or an issue of its own; it is never skipped and no wait is
-   loosened for it.
-5. `scripts/ci-visual-linux.sh`, **report only**. The committed baselines are macOS renders, and
-   Linux draws text differently, so the job makes a Linux baseline set of its own (it approves into
-   `target/visual-linux-baselines` through `CAMERATA_VISUAL_BASELINES`, then checks a second render
-   against that set), uploads the set as the `visual-linux-baselines` artifact and the actual and
-   diff images as `visual-diff`. The step is `continue-on-error`. A green result shows only that
-   the Linux capture is stable from one render to the next; it cannot show that a screen changed,
-   because the baselines come from the same commit. Linux baselines that a person reviews and
-   commits are what will do that, and approving them waits for the review table rewrite (#1137) and
-   #1108. The committed macOS set is never read or rewritten by this step.
+| What | How |
+|---|---|
+| Base image | `ubuntu:24.04` by digest. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. |
+| Packages | apt reads a dated snapshot of Ubuntu's archive (`APT_SNAPSHOT` in the Dockerfile), not the live archive, so a rebuild installs the same versions. The list is `scripts/ci-apt-deps.sh`, the same one the CI jobs use, so it also installs the CJK and emoji fonts the page text can fall back to. |
+| Browser | Chrome for Testing, the version the baselines were approved with (`baselines/CHROME_VERSION`). `scripts/ci-install-chrome.sh` checks the zip against a pinned SHA-256 and a pinned MD5 (Google's own recorded hash of the object) and checks that the binary reports the pinned version. Any difference fails the build and installs nothing. |
+| Rust | The channel in `rust-toolchain.toml`, with its components. |
+| typst | `scripts/ci-install-typst.sh`, checked against a pinned SHA-256 (the export click-through reads a PDF). |
+| Locale, time zone | `LANG=LC_ALL=C.UTF-8`, `TZ=UTC`. |
+| Window size, device scale | Fixed by the tests: 1440x1000, `--force-device-scale-factor=1`. |
+| Marker | `CAMERATA_TEST_IMAGE` holds the image's version, the hash of every file it is built from. The runner script refuses to run in an image whose marker is not the version it asked for. |
 
-**Running on a Linux machine yourself.** Install Chrome (or the same pinned build with
-`scripts/ci-install-chrome.sh`, which exports `CAMERATA_CHROME` in CI) and run
-`scripts/clickthrough.sh`. With `CAMERATA_CHROME` unset the script uses `google-chrome`,
-`google-chrome-stable`, `chromium` or `chromium-browser` from `PATH`. Chrome's sandbox needs a
-kernel that lets an unprivileged user create a namespace; on Ubuntu 24.04 that is
-`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (the CI job does it). Do not run
-`scripts/visual-check.sh` on Linux against the committed baselines: it stops with "platform
-differs". Use `scripts/ci-visual-linux.sh` for a Linux run.
+`scripts/test-test-image-pins.sh` fails when one of these floats. The browser's own sandbox is off
+inside the image only (`ci/test-image/chrome-in-image`): a container cannot make the user namespace
+the sandbox needs without extra privileges, and the container is the sandbox.
 
-**What stays on the Mac, and why.** Only things outside the click-through harness:
+**Running the stages locally.** Docker (or Colima) must be running.
 
-| Piece | Why it needs macOS |
+```bash
+scripts/in-test-image.sh clickthrough                  # every click-through, in the image
+scripts/in-test-image.sh clickthrough the_owner_clicks # one test, by name filter
+scripts/in-test-image.sh visual                        # the visual check, in the image
+scripts/in-test-image.sh run bash                      # a shell in the image, repo mounted
+```
+
+The first run builds the image (several minutes) and tags it with the hash of its files, so it is
+rebuilt only when one changes. The repository is mounted at `/work`, the container runs as your
+user, and build output goes to `target/test-image`, never to the Mac's own `target/`. The first
+build of the workspace in the image is a full build.
+
+**What the visual check does today.** The committed baselines in
+`crates/ui/tests/visual/baselines/` are still macOS Chrome renders, so `scripts/visual-check.sh`
+inside the image stops at "platform differs" and `scripts/visual-approve.sh` still works outside
+the image. Both change with story 1b (bundled fonts, and re-approving all 198 baselines in the
+image, with the visual reviewer's per-image verdicts), which is also when `visual-approve.sh`
+starts refusing to run outside the image. Until then the CI job runs `scripts/ci-visual-linux.sh`
+in the image, **report only**: it approves a baseline set of its own into
+`target/test-image/visual-linux-baselines` (through `CAMERATA_VISUAL_BASELINES`), then checks a
+second render against it, and uploads the set as the `visual-linux-baselines` artifact and the
+actual and diff images as `visual-diff`. A green result shows only that the capture is stable from
+one render to the next; it cannot show that a screen changed, because the baselines come from the
+same commit. The committed macOS set is never read or rewritten by that step.
+
+**The CI job** is `.github/workflows/ui-checks.yml`. It runs for every pull request into
+`feat/audit-report-export` and `main` and after each merge to either. It is **not a required
+check** and `govern` in `ci.yml` does not wait for it (owner, 2026-12-14); the click-throughs
+become blocking only after about three green gates, a later owner call. It builds or loads the
+image (the archive rides in the cargo cache, keyed on the image's files), builds the server, the
+liveview binary and the test binaries inside it, runs `scripts/clickthrough.sh --no-fail-fast`
+there (**a red click-through fails the job**; a click-through that fails only in the container
+gets a fix or an issue of its own, never a skip or a looser wait) and then the report-only visual
+check.
+
+**What stays outside the container, and why.** Only things outside the click-through harness:
+
+| Piece | Why it is not in the container |
 |---|---|
 | Keychain (reading a stored provider key) | The macOS Keychain. Every click-through already runs with `CAMERATA_NO_KEYCHAIN=1`, so no test reads it. |
-| launchd (installing the scheduler entry) | `launchctl` and the LaunchAgents folder. The scheduler click-through (`scheduler_entry.rs`) runs against a recording stand-in, so it runs on Linux too. |
+| launchd (installing the scheduler entry) | `launchctl` and the LaunchAgents folder. The scheduler click-through (`scheduler_entry.rs`) runs against a recording stand-in, so it runs in the container too. |
 | Signing (`scripts/sign-dev.sh`, release signing) | `codesign` and a certificate in the login keychain. The script does nothing off macOS. |
 | The `.dmg` | Built and notarized on the Mac. No test builds it. |
-| The visual baselines | The committed set is macOS Chrome text rendering. Linux has its own, report only, until the Linux baselines are approved. |
+| How text looks under macOS's own rendering | The image checks that nothing changed, not how the app looks on a Mac. That stays with the visual reviewer, the owner's smoke pass and the smoke-week walk. |
 
-No click-through test is skipped on Linux. The harness compiles and runs the same test list on both
-platforms; if a test is ever excluded off the Mac, it must be named here with its reason.
+No click-through test is skipped in the container: it compiles and runs the same test list as on a
+Mac. If a test is ever excluded there, it must be named here with its reason.
 
 ---
 

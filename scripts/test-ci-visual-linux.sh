@@ -90,6 +90,15 @@ grep -q "dir=.*/target/visual-linux-baselines " "$T/log" || fail "the default fo
 grep -q "visual/baselines" "$T/log" && fail "the committed macOS baselines were named: $(cat "$T/log")"
 rm -rf "$(cd "$(dirname "$SCRIPT")/.." && pwd)/target/visual-linux-baselines"
 
+# 5. Where cargo's target folder is moved (the test image uses target/test-image), the Linux set
+#    goes beside it, where the visual test's own target_dir() writes its diffs.
+scenario="follows-the-target-folder"
+: > "$T/log"
+( unset CAMERATA_VISUAL_BASELINES
+  CARGO_TARGET_DIR="$T/elsewhere" CI_VISUAL_APPROVE="$T/stubs/approve" CI_VISUAL_CHECK="$T/stubs/check" \
+    GITHUB_STEP_SUMMARY="$T/summary" STUB_LOG="$T/log" bash "$SCRIPT" > "$T/out" 2>&1 )
+grep -q "dir=$T/elsewhere/visual-linux-baselines " "$T/log" || fail "the set is not beside CARGO_TARGET_DIR: $(cat "$T/log")"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
   exit 1

@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Shell test of the test image's pins (#1105): reads ci/test-image/ and the install scripts and
+# fails when something that decides a pixel or a click is left floating. It builds nothing and
+# needs no docker. What it checks:
+#   - the base image is pinned by a real digest (not a tag, not the all-zero placeholder);
+#   - packages come from a dated archive snapshot, never the live archive;
+#   - the locale and the time zone are fixed, and the image carries its version marker and the
+#     Chrome path the harness reads;
+#   - the Chrome build the image installs is the one the baselines were approved with, and each
+#     CPU has a SHA-256 and an MD5 pinned (the arm64 SHA-256 may not be a placeholder);
+#   - typst has a pinned SHA-256 for arm64 (not a placeholder);
+#   - every file the Dockerfile copies is one scripts/in-test-image.sh puts in its context;
+#   - the Chrome wrapper keeps the pid (exec) and turns the browser sandbox off only there.
+#
+#   scripts/test-test-image-pins.sh
+#
+# Kept to bash 3.2 (macOS).
+set -u
+root="$(cd "$(dirname "$0")/.." && pwd)"
+docker_file="${root}/ci/test-image/Dockerfile"
+failures=0
+scenario=""
+fail() {
+  echo "FAIL [$scenario]: $1" >&2
+  failures=$((failures + 1))
+}
+zeros="$(printf '0%.0s' $(seq 1 64))"
+
+scenario="base-image-digest"
+from="$(grep -E '^FROM ' "$docker_file" | head -n 1)"
+case "$from" in
+  *@sha256:*) ;;
+  *) fail "the base image is not pinned by a digest: $from" ;;
+esac
+digest="${from##*@sha256:}"
+[ "${#digest}" -eq 64 ] && [ -z "${digest//[0-9a-f]/}" ] || fail "the base digest is not 64 hex digits: $digest"
+[ "$digest" != "$zeros" ] || fail "the base digest is still the all-zero placeholder"
+[ "$(grep -cE '^FROM ' "$docker_file")" -eq 1 ] || fail "more than one FROM: every stage needs its own pin"
+
+scenario="packages-from-a-snapshot"
+grep -q 'snapshot.ubuntu.com' "$docker_file" || fail "apt does not read the snapshot service"
+grep -Eq '^ARG APT_SNAPSHOT=[0-9]{8}T[0-9]{6}Z$' "$docker_file" || fail "no dated APT_SNAPSHOT"
+grep -q 'archive.ubuntu.com\|ports.ubuntu.com' "$docker_file" && fail "the live archive is named in the Dockerfile"
+
+scenario="fixed-environment"
+grep -q 'LANG=C.UTF-8' "$docker_file" || fail "LANG is not C.UTF-8"
+grep -q 'LC_ALL=C.UTF-8' "$docker_file" || fail "LC_ALL is not C.UTF-8"
+grep -q 'TZ=UTC' "$docker_file" || fail "TZ is not UTC"
+grep -q 'CAMERATA_TEST_IMAGE=${IMAGE_VERSION}' "$docker_file" || fail "the image does not carry its version marker"
+grep -q 'CAMERATA_CHROME=/usr/local/bin/chrome-in-image' "$docker_file" || fail "CAMERATA_CHROME is not the wrapper"
+grep -q ':latest' "$docker_file" && fail "a :latest tag"
+
+scenario="chrome-matches-the-baselines"
+approved="$(head -n 1 "${root}/crates/ui/tests/visual/baselines/CHROME_VERSION")"
+grep -q "VERSION=\"\${CI_CHROME_VERSION:-${approved}}\"" "${root}/scripts/ci-install-chrome.sh" || fail "ci-install-chrome.sh does not pin ${approved}"
+grep -q 'ci-install-chrome.sh' "$docker_file" || fail "the Dockerfile does not run ci-install-chrome.sh"
+arm="$(sed -n '/aarch64 | arm64)/,/;;/p' "${root}/scripts/ci-install-chrome.sh")"
+case "$arm" in *"SHA256=\"${zeros}\""*) fail "the arm64 Chrome SHA-256 is still the placeholder" ;; esac
+case "$arm" in *'MD5="'*) ;; *) fail "no arm64 Chrome MD5" ;; esac
+
+scenario="typst-pinned-for-arm64"
+typst_arm="$(sed -n '/aarch64 | arm64)/,/;;/p' "${root}/scripts/ci-install-typst.sh")"
+case "$typst_arm" in *"TYPST_SHA256=\"${zeros}\""*) fail "the arm64 typst SHA-256 is still the placeholder" ;; esac
+grep -q 'ci-install-typst.sh' "$docker_file" || fail "the Dockerfile does not run ci-install-typst.sh"
+
+scenario="toolchain-from-the-file"
+grep -q 'rust-toolchain.toml' "$docker_file" || fail "the Dockerfile does not read rust-toolchain.toml"
+grep -q 'ci-apt-deps.sh' "$docker_file" || fail "the Dockerfile does not use ci-apt-deps.sh"
+
+scenario="copies-are-in-the-context"
+for f in $(grep -E '^COPY ' "$docker_file" | sed 's/^COPY //; s/ \/[^ ]*$//'); do
+  grep -q "$f" "${root}/scripts/in-test-image.sh" || fail "the Dockerfile copies $f but in-test-image.sh does not put it in the context"
+done
+
+scenario="chrome-wrapper"
+wrapper="${root}/ci/test-image/chrome-in-image"
+grep -q '^exec ' "$wrapper" || fail "the wrapper does not exec Chrome"
+grep -q -- '--no-sandbox' "$wrapper" || fail "the wrapper does not say where the sandbox is off"
+grep -rq -- '--no-sandbox' "${root}/crates/ui/tests" && fail "the tests start Chrome with --no-sandbox themselves"
+
+if [ "$failures" -ne 0 ]; then
+  echo "$failures failure(s)" >&2
+  exit 1
+fi
+echo "test-test-image-pins: all checks passed"

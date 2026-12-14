@@ -9,7 +9,7 @@
 //! major version differs from `baselines/CHROME_VERSION` are all failures, never skips.
 //!
 //! Run it with `scripts/visual-check.sh` (feature `visual-baselines`: the committed baselines are
-//! macOS Chrome renders, so the default GitHub CI does not build this target). The Linux UI checks
+//! macOS Chrome renders, so the default GitHub CI does not build this target). The UI checks
 //! job (#1105) points `CAMERATA_VISUAL_BASELINES` at a folder of its own and runs this same test
 //! against a Linux set it just approved, report only (`scripts/ci-visual-linux.sh`). After a reviewed change, re-approve
 //! with `scripts/visual-approve.sh [screen/state ...]`. The pure comparison it uses lives in

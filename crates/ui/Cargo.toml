@@ -27,7 +27,7 @@ path = "src/main.rs"
 # default build is the desktop app exactly as before.
 #
 # The committed pixel baselines (tests/visual.rs) are rendered by macOS Chrome and compared on that
-# platform only: the local release gate runs scripts/visual-check.sh. The Linux UI checks job
+# platform only: the local release gate runs scripts/visual-check.sh. The UI checks job
 # (#1105) builds this target too, but compares against a Linux baseline set of its own, report
 # only (scripts/ci-visual-linux.sh). The comparison's own unit tests (tests/visual_compare.rs) always run.
 [features]
