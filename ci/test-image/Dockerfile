@@ -43,14 +43,21 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources \
 
 COPY ci-apt-deps.sh ci-install-chrome.sh ci-install-typst.sh rust-toolchain.toml /opt/image-build/
 
+# The snapshot service redirects to https and the bare image has no certificates yet, so the first
+# update and the install of ca-certificates skip the TLS peer check. apt still checks the archive
+# key's signature on every index and package, which is what pins the content; after that the
+# check is on. `apt-get update` can exit 0 with only warnings when a source fails, so the step
+# checks that the snapshot lists a package and shows what the update said when it does not.
+RUN apt-get -o Acquire::https::Verify-Peer=false update 2>&1 | tail -n 15 \
+ && apt-cache policy ca-certificates | grep -Eq 'Candidate: [0-9]' \
+ && apt-get -o Acquire::https::Verify-Peer=false install -y --no-install-recommends ca-certificates \
+ && apt-get update 2>&1 | tail -n 15 \
+ && apt-cache policy curl | grep -Eq 'Candidate: [0-9]'
+
 # Tools the build and the tests use that a GitHub runner has and a bare image has not, then the
 # workspace's own system packages (the same list the CI jobs install), then what Chrome needs.
-# `apt-get update` can exit 0 with only warnings when a source answers 404, so the step checks
-# that the snapshot actually lists a package and shows what the update said when it does not.
-RUN apt-get update 2>&1 | tail -n 15 \
- && apt-cache policy ca-certificates | grep -Eq 'Candidate: [0-9]' \
- && apt-get install -y --no-install-recommends \
-      ca-certificates curl git sudo unzip xz-utils build-essential \
+RUN apt-get install -y --no-install-recommends \
+      curl git sudo unzip xz-utils build-essential \
  && /opt/image-build/ci-apt-deps.sh \
  && apt-get install -y --no-install-recommends \
       fontconfig libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 \
