@@ -9,6 +9,8 @@
 #   - the Chrome build the image installs is the one the baselines were approved with, and each
 #     CPU has a SHA-256 and an MD5 pinned (the arm64 SHA-256 may not be a placeholder);
 #   - typst has a pinned SHA-256 for arm64 (not a placeholder);
+#   - rustup-init is fetched by a versioned URL and checked against a SHA-256 written in the
+#     Dockerfile (the toolchain itself is pinned by version only; docs/UI_TESTING.md says so);
 #   - every file the Dockerfile copies is one scripts/in-test-image.sh puts in its context;
 #   - the Chrome wrapper keeps the pid (exec) and turns the browser sandbox off only there.
 #
@@ -62,6 +64,19 @@ scenario="typst-pinned-for-arm64"
 typst_arm="$(sed -n '/aarch64 | arm64)/,/;;/p' "${root}/scripts/ci-install-typst.sh")"
 case "$typst_arm" in *"TYPST_SHA256=\"${zeros}\""*) fail "the arm64 typst SHA-256 is still the placeholder" ;; esac
 grep -q 'ci-install-typst.sh' "$docker_file" || fail "the Dockerfile does not run ci-install-typst.sh"
+
+scenario="rustup-init-pinned"
+# rustup-init comes from a versioned URL with a SHA-256 written down here, never the moving
+# "latest" file with a checksum from the same server.
+ru_version="$(sed -n 's/^ARG RUSTUP_VERSION=\([0-9][0-9.]*\)$/\1/p' "$docker_file")"
+ru_sha="$(sed -n 's/^ARG RUSTUP_INIT_SHA256_AARCH64=\([0-9a-f]*\)$/\1/p' "$docker_file")"
+[ -n "$ru_version" ] || fail "no RUSTUP_VERSION pin (a version such as 1.29.3)"
+[ "${#ru_sha}" -eq 64 ] || fail "no 64 hex digit RUSTUP_INIT_SHA256_AARCH64 pin"
+[ "$ru_sha" != "$zeros" ] || fail "the rustup-init SHA-256 is the placeholder"
+grep -q 'rustup/archive/${RUSTUP_VERSION}/' "$docker_file" || fail "rustup-init is not fetched from the versioned archive URL"
+grep -q 'rustup/dist/' "$docker_file" && fail "rustup-init is fetched from the moving dist URL"
+grep -q 'rustup-init.sha256' "$docker_file" && fail "the checksum is fetched from the same server as the binary"
+grep -q 'sha256sum -c' "$docker_file" || fail "rustup-init is not checked against its pinned SHA-256"
 
 scenario="toolchain-from-the-file"
 grep -q 'rust-toolchain.toml' "$docker_file" || fail "the Dockerfile does not read rust-toolchain.toml"

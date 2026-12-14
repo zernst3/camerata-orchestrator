@@ -30,9 +30,18 @@ name: UI checks (Linux)
 #
 # Guard area: every action is pinned to a full commit SHA with its version in the trailing comment;
 # `permissions: contents: read`; no secrets; no `pull_request_target`; the checkout keeps no
-# credentials. The downloads are all inside the image build, each checked against a pin: the base
-# image by digest, the packages by a signed archive snapshot, Chrome for Testing and typst by
-# checksum.
+# credentials. What the image build downloads, and how each download is checked:
+#   - the base image, by digest;
+#   - the packages, from a signed archive snapshot (a date, not exact versions per package);
+#   - Chrome for Testing, typst and rustup-init, by SHA-256 pinned in the build (Chrome also by
+#     MD5, from Google's own header);
+#   - the Rust toolchain, by version only (the channel in rust-toolchain.toml): rustup checks each
+#     component against that release's manifest, and the image holds no checksum of its own.
+# The job needs no Rust toolchain on the host: nothing here runs cargo outside the image.
+#
+# Caches: the repository's Actions caches are near GitHub's 10 GB limit, and the image archive is
+# about 1.3 GB. So a run RESTORES the image archive everywhere but SAVES it only on a push to
+# main or the integration branch (or a run started by hand), never on a pull request.
 
 on:
   pull_request:
@@ -54,9 +63,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
-  # Where scripts/in-test-image.sh keeps the built image as an archive, so a run with the same
-  # image files loads it instead of building it (the cache below holds this folder).
-  CAMERATA_TEST_IMAGE_ARCHIVE_DIR: ${{ github.workspace }}/target/test-image-archive
 
 jobs:
   ui-checks:
@@ -74,22 +80,31 @@ jobs:
         run: echo "UI_CHECKS_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - name: Free disk space
         run: ./scripts/ci-free-disk.sh
-      # The host needs a Rust toolchain only for the cache step below; the build and the tests run
-      # in the image with the toolchain rust-toolchain.toml names.
-      - name: Read the pinned toolchain
-        id: toolchain
-        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95.0 branch
+      # The image archive lives outside target/, which a cache action may clean, in a folder of its
+      # own that only the cache step below touches. The key is the image's own tag (a hash of every
+      # file it is built from), so a changed image starts a fresh cache.
+      - name: Name the image archive folder and key
+        id: image
+        run: |
+          echo "CAMERATA_TEST_IMAGE_ARCHIVE_DIR=${RUNNER_TEMP}/test-image-archive" >> "$GITHUB_ENV"
+          echo "key=test-image-$(./scripts/in-test-image.sh tag | sed 's/^.*://')" >> "$GITHUB_OUTPUT"
+      - name: Restore the test image archive
+        id: image-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          toolchain: ${{ steps.toolchain.outputs.channel }}
-      # The cache holds the image archive and the build output in target/test-image. The key
-      # carries every file the image is built from, so a changed image starts a fresh cache.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: test-image-${{ hashFiles('ci/test-image/**', 'rust-toolchain.toml', 'scripts/ci-apt-deps.sh', 'scripts/ci-install-chrome.sh', 'scripts/ci-install-typst.sh') }}
-          cache-directories: ${{ github.workspace }}/target/test-image-archive
+          path: ${{ runner.temp }}/test-image-archive
+          key: ${{ steps.image.outputs.key }}
       - name: Build or load the test image
         run: ./scripts/ci-gate.sh "Test image" ./scripts/in-test-image.sh image
+      # Saved right after the image is there, so a red click-through later does not lose it. Only
+      # on a miss, and only on a push to main or the integration branch or a run started by hand:
+      # a pull request restores and never saves (see the header).
+      - name: Save the test image archive
+        if: ${{ steps.image-cache.outputs.cache-hit != 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/audit-report-export'))) }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-image-archive
+          key: ${{ steps.image.outputs.key }}
       # The server, the app and both test families are built here, once, so the two checks below
       # start straight away. The click-through harness builds `camerata` and `camerata-server`
       # itself on first use (same command, so up to date by then) and starts the liveview build

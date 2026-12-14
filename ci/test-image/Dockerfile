@@ -74,21 +74,29 @@ RUN rc=0; \
     exit $rc
 
 # The Rust toolchain named by rust-toolchain.toml, with its components, readable by any user.
+ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_INIT_SHA256_AARCH64=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:${PATH}
+# rustup-init is a numbered release fetched from the versioned archive path and checked against the
+# SHA-256 written here (the arm64 build, the image's only architecture). The sum is the one the
+# release page publishes beside the binary (the same URL with .sha256 added), copied here by hand.
+# The toolchain it installs is pinned by version (the channel in rust-toolchain.toml, a numbered
+# release); rustup checks every component against that release's manifest, but the image holds no
+# checksum of its own for the toolchain.
 RUN set -eux; \
     channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' /opt/image-build/rust-toolchain.toml)"; \
     test -n "$channel"; \
-    url="https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init"; \
-    curl -fsSL --retry 3 -o /tmp/rustup-init "$url"; \
-    curl -fsSL --retry 3 -o /tmp/rustup-init.sha256 "${url}.sha256"; \
-    echo "$(cut -d' ' -f1 /tmp/rustup-init.sha256)  /tmp/rustup-init" | sha256sum -c -; \
+    test "$(uname -m)" = aarch64; \
+    curl -fsSL --retry 3 -o /tmp/rustup-init \
+      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/aarch64-unknown-linux-gnu/rustup-init"; \
+    echo "${RUSTUP_INIT_SHA256_AARCH64}  /tmp/rustup-init" | sha256sum -c -; \
     chmod +x /tmp/rustup-init; \
     /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none; \
     rustup toolchain install "$channel" --profile minimal -c rustfmt -c clippy; \
     rustup default "$channel"; \
-    rm -f /tmp/rustup-init /tmp/rustup-init.sha256; \
+    rm -f /tmp/rustup-init; \
     chmod -R a+rX /usr/local/rustup /usr/local/cargo
 
 COPY chrome-in-image /usr/local/bin/chrome-in-image

@@ -193,6 +193,17 @@ STUB_EXPECTED_VERSION="$T/expected-version" run visual-mode visual
 runline="$(grep '^run ' "$T/docker.log" | grep -v printenv | tail -1)"
 case "$runline" in *"scripts/visual-check.sh"*) ;; *) fail "visual did not run scripts/visual-check.sh: $runline" ;; esac
 
+# 7b. A shell in the image (`run bash`) needs stdin open: -i always, and -t only when stdin is a
+# terminal (a CI step has none, and docker refuses -t without one).
+CAMERATA_STDIN_TTY=0 STUB_EXPECTED_VERSION="$T/expected-version" run no-tty run bash -c true
+runline="$(grep '^run ' "$T/docker.log" | grep -v printenv | tail -1)"
+case "$runline" in *" -i "*) ;; *) fail "no -i without a terminal, so a shell in the image would exit at once: $runline" ;; esac
+case "$runline" in *" -t "*) fail "-t without a terminal: $runline" ;; esac
+CAMERATA_STDIN_TTY=1 STUB_EXPECTED_VERSION="$T/expected-version" run with-tty run bash
+runline="$(grep '^run ' "$T/docker.log" | grep -v printenv | tail -1)"
+case "$runline" in *" -i "*) ;; *) fail "no -i with a terminal: $runline" ;; esac
+case "$runline" in *" -t "*) ;; *) fail "no -t with a terminal: $runline" ;; esac
+
 # 8. Unknown modes and no arguments are usage errors.
 run no-arguments
 [ "$status" -eq 2 ] || fail "exit $status with no arguments, want 2"

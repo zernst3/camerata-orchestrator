@@ -192,7 +192,15 @@ case "$mode" in
   run) cmd=("$@") ;;
 esac
 
-exec docker run --rm --init --platform "$platform" --shm-size=1g \
+# -i always: without it stdin is closed, so `run bash` (a shell in the image) exits at once. -t only
+# when stdin is a terminal: a CI step has none, and docker refuses -t without one.
+# CAMERATA_STDIN_TTY=0|1 is for scripts/test-in-test-image.sh, which has no terminal to give.
+tty_args=(-i)
+if [ "${CAMERATA_STDIN_TTY:-}" = 1 ] || { [ -z "${CAMERATA_STDIN_TTY:-}" ] && [ -t 0 ]; }; then
+  tty_args+=(-t)
+fi
+
+exec docker run --rm "${tty_args[@]}" --init --platform "$platform" --shm-size=1g \
   --user "$(id -u):$(id -g)" \
   -v "${root}:/work" -w /work \
   "${env_args[@]}" \
