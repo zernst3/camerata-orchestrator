@@ -243,17 +243,24 @@ fn the_decision_cell_is_not_cut_by_the_stylesheet_and_has_the_room_for_its_word(
         10,
         "one header row, ten cells"
     );
+    // The widths add up to what the Tree lane has beside its pane at 1440 (about 770px, the three
+    // hidden group columns included), so the table never runs under the pane or clips a column.
     assert!(
-        widths[8] >= 160,
+        widths.iter().sum::<u32>() + 30 <= 770,
+        "the default widths fit the lane beside the pane: {widths:?}"
+    );
+    // Decision holds "Unresolved" whole; Markers hold a chip whole; Severity and Stage 1 hold
+    // their headers; Ask holds its button.
+    assert!(
+        widths[8] >= 90,
         "Decision holds its words whole: {widths:?}"
     );
-    // Markers need room for two chips to read whole (wave 13 D8); Severity and Stage 1 hold their
-    // headers (D7).
-    assert!(widths[1] >= 150, "two chips read whole: {widths:?}");
+    assert!(widths[1] >= 84, "a chip reads whole: {widths:?}");
     assert!(
-        widths[2] >= 84 && widths[6] >= 100,
+        widths[2] >= 74 && widths[6] >= 66,
         "Severity and Stage 1 headers fit: {widths:?}"
     );
+    assert!(widths[9] >= 64, "the Ask button fits: {widths:?}");
     assert_eq!(
         html.matches("<thead>").count(),
         1,

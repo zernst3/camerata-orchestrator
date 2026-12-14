@@ -5,6 +5,7 @@
 //! * A column dragged wider keeps its width over a reload; "Reset widths" restores the defaults.
 //! * No header is cut and no word is broken mid-word in the default columns, at 1440 wide.
 
+use headless_chrome::protocol::cdp::Emulation;
 use serde_json::json;
 
 use super::queue_headers::{open_saved_queue, reach_saved_queue};
@@ -665,4 +666,121 @@ fn reach_saved_queue_any(stack: &Stack) {
     );
     stack.click(".kind-tab", "Queue");
     stack.wait_for("a rule header", "T.count('.queue-hdr') > 0");
+}
+
+// ── The table fits its lane (round 9) ──────────────────────────────────────────────────────
+
+/// Make the page `width` pixels wide (1,000 tall), as a window of that size would.
+fn at_width(stack: &Stack, width: u32) {
+    stack
+        .tab
+        .call_method(Emulation::SetDeviceMetricsOverride {
+            width,
+            height: 1000,
+            device_scale_factor: 1.0,
+            mobile: false,
+            scale: None,
+            screen_width: None,
+            screen_height: None,
+            position_x: None,
+            position_y: None,
+            dont_set_visible_size: None,
+            screen_orientation: None,
+            viewport: None,
+            display_feature: None,
+            device_posture: None,
+        })
+        .expect("Chrome resizes the page");
+    stack.wait_for(
+        "the page at the new width",
+        &format!("document.documentElement.clientWidth === {width}"),
+    );
+}
+
+/// Every problem of how `table` (the box the table scrolls in) holds its columns, as JSON: a
+/// header whose right edge is outside the box, or under the pane `pane` when the pane is beside
+/// the table; the first visible row's Ask button when it is outside the box, under the pane, or covered.
+/// Empty is the passing answer.
+fn fit_problems_js(table: &str, pane: &str) -> String {
+    r#"(() => {
+  const box = document.querySelector('TABLE').getBoundingClientRect();
+  const paneEl = document.querySelector('PANE');
+  const pane = paneEl ? paneEl.getBoundingClientRect() : null;
+  const beside = pane && pane.width > 0 && pane.left > box.left + 100 && pane.top < box.bottom;
+  const limit = beside ? Math.min(box.right, pane.left) : box.right;
+  const bad = [];
+  for (const th of document.querySelectorAll('TABLE thead th')) {
+    const r = th.getBoundingClientRect();
+    if (r.width === 0) continue;
+    if (r.left < box.left - 1 || r.right > limit + 1) {
+      bad.push('header ' + th.textContent.trim() + ' ends at ' + Math.round(r.right) + ', limit ' + Math.round(limit));
+    }
+  }
+  // The first row a reviewer can see: below the header, inside the box and inside the window.
+  const headBottom = Math.max(...[...document.querySelectorAll('TABLE thead th')].map(t => t.getBoundingClientRect().bottom), box.top);
+  const row = [...document.querySelectorAll('TABLE tbody tr.site-row, TABLE tbody tr.queue-row')].find(tr => {
+    const r = tr.getBoundingClientRect();
+    return r.top >= headBottom - 1 && r.bottom <= Math.min(box.bottom, innerHeight) + 1;
+  });
+  const ask = row && [...row.querySelectorAll('button')].find(b => b.textContent.trim() === 'Ask');
+  if (!ask) {
+    bad.push("no visible row has an Ask button");
+  } else {
+    const r = ask.getBoundingClientRect();
+    if (r.left < box.left - 1 || r.right > limit + 1) {
+      bad.push('Ask ends at ' + Math.round(r.right) + ', limit ' + Math.round(limit));
+    }
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!top || !(top === ask || ask.contains(top))) bad.push('Ask is covered by ' + (top ? top.tagName + '.' + top.className : 'nothing') + ' at ' + Math.round(r.left + r.width / 2) + ',' + Math.round(r.top + r.height / 2));
+  }
+  return JSON.stringify(bad);
+})()"#
+        .replace("TABLE", table)
+        .replace("PANE", pane)
+}
+
+#[test]
+fn the_tree_table_fits_beside_its_pane_at_1440_and_1000() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Base);
+    open_row(&stack, &model, "sql-02");
+    stack.wait_for(
+        "the review table",
+        "T.count('.review-table thead th') >= 10",
+    );
+    for width in [1440, 1000] {
+        at_width(&stack, width);
+        assert_eq!(
+            stack.js_string(&fit_problems_js(".review-table", ".site-detail")),
+            "[]",
+            "the Tree table does not fit at {width} wide"
+        );
+        assert_eq!(
+            stack.js_string(&cut_headers_js(".review-table")),
+            "[]",
+            "a header is cut off at {width} wide"
+        );
+    }
+}
+
+#[test]
+fn the_escalations_table_fits_beside_its_pane_at_1440_and_1000() {
+    let stack = Stack::open(Seed::Base);
+    stack.click(".triage-tab", "Escalations");
+    stack.wait_for("a queue row", "T.count('.queue-row') > 0");
+    stack.click(".queue-row .col-loc", "");
+    stack.wait_for("its pane", "T.count('.site-detail') > 0");
+    for width in [1440, 1000] {
+        at_width(&stack, width);
+        assert_eq!(
+            stack.js_string(&fit_problems_js(".queue-region", ".site-detail")),
+            "[]",
+            "the Escalations table does not fit at {width} wide"
+        );
+        assert_eq!(
+            stack.js_string(&cut_headers_js(".queue-region")),
+            "[]",
+            "a header is cut off at {width} wide"
+        );
+    }
 }

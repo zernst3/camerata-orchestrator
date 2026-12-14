@@ -417,15 +417,15 @@ fn QueueTable(
         table { class: "site-table queue-table",
             colgroup {
                 col { style: "width: 40px" }
-                col { style: "width: 18%" }
-                col { style: "width: 9%" }
                 col { style: "width: 15%" }
-                col { style: "width: 16%" }
-                col { style: "width: 11%" }
+                col { style: "width: 8%" }
                 col { style: "width: 12%" }
-                col { style: "width: 11%" }
+                col { style: "width: 13%" }
+                col { style: "width: 9%" }
+                col { style: "width: 12%" }
+                col { style: "width: 9%" }
                 col { style: "width: 64px" }
-                col { style: "width: 56px" }
+                col { style: "width: 64px" }
             }
             thead {
                 tr {

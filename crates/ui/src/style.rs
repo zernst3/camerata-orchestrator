@@ -7215,7 +7215,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
   border: 1px solid var(--warning-color); border-radius: 999px; padding: 0 6px; cursor: help;
 }
 .tree-sites { margin: 2px 0 6px; overflow-x: auto; }
-.site-table { width: 100%; min-width: 1120px; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+.site-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
 .site-table td { overflow: hidden; text-overflow: ellipsis; }
 /* A header is never cut (#1137): its column is as wide as the whole label, so there is no ellipsis. */
 .site-table th { overflow: visible; text-overflow: clip; }
@@ -7254,6 +7254,14 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-row .col-dec .merged-pointer { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .site-row .col-markers .mark-cell { display: flex; flex-wrap: wrap; gap: 2px 6px; }
 .site-row .col-loc, .site-row .col-kind { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The review table is drawn at the size of the rest of the cockpit's tables (12px cells, 10px
+   upper-case headers), so its default widths fit the lane beside the pane (#1137). A header is never
+   cut: its column is as wide as the whole label. */
+.review-table table { font-size: 12px; }
+.review-table th {
+  font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
+  white-space: nowrap; overflow: visible; text-overflow: clip;
+}
 .table-widths-bar { margin: 0 0 4px; }
 .review-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 6px; }
 .review-tabs, .review-chips { display: flex; flex-wrap: wrap; gap: 4px; }

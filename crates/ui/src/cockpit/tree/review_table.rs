@@ -127,7 +127,9 @@ pub(crate) fn row_classes(r: &ReviewRow) -> String {
 }
 
 /// The columns: three hidden group columns (the node ids the table groups by) and the ten a
-/// reviewer reads. Widths are the old fixed ones, in pixels, so no header is cut off.
+/// reviewer reads. The default widths add up to less than the Tree lane beside its pane at 1440
+/// (about 770px with its three hidden group columns), so the table fits its box with no sideways scroll and no column or control cut
+/// off (#1137); a header is as wide as its whole label and a cell shortens with an ellipsis.
 pub(crate) fn review_columns() -> Vec<ColumnDef<ReviewRow>> {
     let text = |id: ColumnId, label: &str, width: f64, f: fn(&ReviewRow) -> String| {
         ColumnDef::new(id, label, move |r: &ReviewRow| CellValue::Text(f(r))).initial_width(width)
@@ -136,20 +138,20 @@ pub(crate) fn review_columns() -> Vec<ColumnDef<ReviewRow>> {
         text(COL_CATEGORY, "Category", 10.0, |r| r.path[0].clone()),
         text(COL_RULE, "Rule", 10.0, |r| r.path[1].clone()),
         text(COL_GROUP, "Group", 10.0, |r| r.path[2].clone()),
-        text(COL_TICK, "", 34.0, |r| r.ticked.to_string()),
-        text(COL_MARKERS, "Markers", 150.0, |r| {
+        text(COL_TICK, "", 28.0, |r| r.ticked.to_string()),
+        text(COL_MARKERS, "Markers", 84.0, |r| {
             marker_cell(&r.row).fold_label().unwrap_or_default()
         }),
-        text(COL_SEVERITY, "Severity", 90.0, |r| r.row.severity.clone()),
-        text(COL_KIND, "Kind", 90.0, |r| kind_tag_of(&r.row).to_string()),
-        text(COL_LOC, "File:line", 220.0, |r| file_line(&r.row)),
-        text(COL_HEADLINE, "Headline", 320.0, |r| r.row.headline.clone()),
-        text(COL_S1, "Stage 1", 110.0, |r| stage1_cell(&r.row)),
-        text(COL_S2, "Stage 2", 120.0, |r| stage2_cell(&r.row)),
-        text(COL_DECISION, "Decision", 210.0, |r| {
+        text(COL_SEVERITY, "Severity", 74.0, |r| r.row.severity.clone()),
+        text(COL_KIND, "Kind", 48.0, |r| kind_tag_of(&r.row).to_string()),
+        text(COL_LOC, "File:line", 80.0, |r| file_line(&r.row)),
+        text(COL_HEADLINE, "Headline", 122.0, |r| r.row.headline.clone()),
+        text(COL_S1, "Stage 1", 66.0, |r| stage1_cell(&r.row)),
+        text(COL_S2, "Stage 2", 68.0, |r| stage2_cell(&r.row)),
+        text(COL_DECISION, "Decision", 92.0, |r| {
             decision_cell(&r.row).label
         }),
-        text(COL_ASK, "Ask", 64.0, |_| String::new()),
+        text(COL_ASK, "Ask", 66.0, |_| String::new()),
     ]
 }
 
