@@ -1060,66 +1060,19 @@ pub(crate) fn TreeHost(
     // than `FEED_WIDTH` first reads are ever out. Pages that arrive are held and written to the
     // state together (every write regroups the table), when twenty are in, or a third of a
     // second has passed, or nothing else is in line (#1137).
-    let arrived = use_hook(|| {
-        std::rc::Rc::new(std::cell::RefCell::new((
-            Vec::<Result<camerata_api_types::review_view::SitesPage, (String, String)>>::new(),
-            std::time::Instant::now(),
-        )))
-    });
+    let arrived = use_hook(reader::new_held);
     let fetch = use_callback({
         let api = api.clone();
         move |requests: Vec<SitesRequest>| {
-            for req in requests {
-                let api = api.clone();
-                let arrived = arrived.clone();
-                spawn(async move {
-                    let mut work = std::collections::VecDeque::from([req]);
-                    while let Some(req) = work.pop_front() {
-                        let limit = std::time::Duration::from_secs(
-                            camerata_ui_core::tree::feed::READ_TIMEOUT_SECONDS,
-                        );
-                        let read = tokio::time::timeout(limit, fetch_page(&*api.reads, &req)).await;
-                        let item = match read {
-                            Ok(Ok(page)) => Ok(page),
-                            Ok(Err(e)) => Err((req.node.clone(), e.message)),
-                            Err(_) => Err((
-                                req.node.clone(),
-                                "The read took too long and was stopped.".to_string(),
-                            )),
-                        };
-                        let feed = state.peek().feed.clone();
-                        feed.finished(&req.node);
-                        let flush = {
-                            let mut held = arrived.borrow_mut();
-                            held.0.push(item);
-                            held.0.len() >= 20
-                                || held.1.elapsed() >= std::time::Duration::from_millis(300)
-                                || feed.pending() == 0
-                        };
-                        if flush {
-                            let items = {
-                                let mut held = arrived.borrow_mut();
-                                held.1 = std::time::Instant::now();
-                                std::mem::take(&mut held.0)
-                            };
-                            let mut st = state.write();
-                            for item in items {
-                                match item {
-                                    Ok(page) => st.apply_page(&page),
-                                    Err((node, message)) => st.apply_failure(&node, &message),
-                                }
-                            }
-                            if st.read_rest || st.rereading() {
-                                let idx = index.peek().clone();
-                                work.extend(camerata_ui_core::tree::table::first_pages_to_read(
-                                    &idx, &mut st,
-                                ));
-                            }
-                        }
-                        work.extend(feed.take_ready());
-                    }
-                });
-            }
+            spawn_readers(
+                ReaderCtx {
+                    api: api.clone(),
+                    held: arrived.clone(),
+                    state,
+                    index,
+                },
+                requests,
+            );
         }
     });
 
@@ -2244,6 +2197,60 @@ pub(crate) async fn pages_until_row(
     Err("That row could not be loaded.".to_string())
 }
 
+/// What a reader of the Tree lane's feed needs (`reader::run_reader`).
+#[derive(Clone)]
+struct ReaderCtx {
+    api: ReviewApi,
+    held: reader::Held,
+    state: Signal<TreeState>,
+    index: Memo<Rc<TreeIndex>>,
+}
+
+/// Start a reader for each request. A reader that has more ready than it can take starts readers
+/// for the rest, so the feed's width is the number of readers (#1137).
+fn spawn_readers(ctx: ReaderCtx, requests: Vec<SitesRequest>) {
+    for req in requests {
+        let ctx = ctx.clone();
+        spawn(async move {
+            let feed = ctx.state.peek().feed.clone();
+            let source = ctx.api.reads.clone();
+            let limit =
+                std::time::Duration::from_secs(camerata_ui_core::tree::feed::READ_TIMEOUT_SECONDS);
+            let (state, index) = (ctx.state, ctx.index);
+            let more_ctx = ctx.clone();
+            reader::run_reader(
+                &move |req: SitesRequest| {
+                    let source = source.clone();
+                    async move { fetch_page(&*source, &req).await }
+                },
+                limit,
+                &feed,
+                &ctx.held,
+                req,
+                &move |items| {
+                    let mut state = state;
+                    let mut st = state.write();
+                    for item in items {
+                        match item {
+                            Ok(page) => st.apply_page(&page),
+                            Err((node, message)) => st.apply_failure(&node, &message),
+                        }
+                    }
+                    if st.read_rest || st.rereading() {
+                        let idx = index.peek().clone();
+                        camerata_ui_core::tree::table::first_pages_to_read(&idx, &mut st)
+                    } else {
+                        Vec::new()
+                    }
+                },
+                &move |rest| spawn_readers(more_ctx.clone(), rest),
+            )
+            .await;
+        });
+    }
+}
+
+mod reader;
 mod review_table;
 
 #[cfg(test)]
