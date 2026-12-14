@@ -862,6 +862,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
             clean: true,
             tree_at_start: "x".to_string(),
             tree_at_end: None,
+            resolved: None,
         }],
         models: models(),
         rules_fingerprint: "fp".to_string(),
