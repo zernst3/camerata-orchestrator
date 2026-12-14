@@ -7842,6 +7842,42 @@ built binary in a workspace test (`Command::new` of a built binary, the shared o
 `// not a Camerata binary`. A spawn that leaves the folder unset on purpose carries the comment
 `// deliberately unsets the state folder` and an `env_remove` of the variable on the same command.
 
+The overrides have a tripwire of their own (#1134). `CAMERATA_STATE_DIR` skips the guard above, so
+a test that pointed it inside this machine's real state folders (the app data folder or the cache
+folder, worked out from `HOME` and the XDG variables, whatever the override says:
+`state_dir::real_state_folders`) would still write a run there. While a process is a test (a cargo
+test binary, or a binary that carries the marks described above), `state_dir::dir`, `cache_dir` and
+`search_dirs` refuse an override inside either real folder. A cargo test binary panics, so only the
+test that got there fails. A binary a test started prints one line (`[camerata] Refused:
+CAMERATA_STATE_DIR puts the state folder at ..., inside this machine's real state folder ...`) and
+exits with 86 before it reads or writes anything. `CAMERATA_DATA_DIR` is checked the same way
+against the real app data folder (`data_dir::data_dir`, `state_dir::real_app_data_folder`) with the
+same sentence naming `CAMERATA_DATA_DIR`; only the override is checked there, the default data
+folder is the data folder guard's. Every run the run store creates, resumes or lists asks
+`state_dir::dir` first (`run_store::runs_dir`), so a test cannot start a run in a real folder
+through the state override.
+
+The rule compares places, not spellings (`state_dir/place.rs`). Each path gets two forms: the
+spelled form (absolute, a relative path taken from the working folder, `.` and `..` folded in the
+text) and the resolved form (walked one component at a time, a link followed wherever the part so
+far exists, a `..` taken after the link as the system takes it, the rest kept as spelled, so a
+folder that does not exist yet is placed by its nearest existing ancestor). A path is refused when
+either of its forms is inside either form of a real folder, so `..`, a relative path and a link
+reach the same refusal as the plain path. Letter case is ignored on macOS only. Not detected: a
+hard link, a bind mount, a volume that ignores case other than the macOS default and a link made
+after the check. A real folder that is itself inside the temp folder (also compared as a place,
+so the temp folder's own link, macOS `/var` for `/private/var`, does not matter) is a made-up home
+a test built and is not refused. The rule is the pure function `state_dir::real_folder_hit`; it is
+handed `state_dir::under_test()` and answers none for a process that is not a test, so an
+operator who sets either variable to the real folder is never refused (a spawn test with none of
+the three marks proves it). A doctest is outside the guard: its executable is not a cargo test
+binary and carries no mark. No doctest touches the state folder or the data folder.
+
+The guard's own tests never touch a real folder: they build a stand-in (a made-up home in a temp
+folder, with `TMPDIR` pointed at a sibling folder so the home counts as outside the temp folder, as
+a real home does) in `run_store/tests/real_state_guard.rs` and
+`crates/cli/tests/spawned_binary_refuses_a_real_state_override.rs`.
+
 The per call system prompt files (`tmp/system-prompts/`) are disposable and stay in the cache
 folder. The key `<key>` is `<name>-<fnv32 of the
 canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` for several.
@@ -11200,7 +11236,7 @@ processes whose current folder has been removed.
 | The dependency files osv-scanner and the code tools are given (what `git ls-files -z` gave in `scan_mirror.rs`) | `scan_mirror.rs` `dependency_files` | the same index read, so a committed lockfile under `vendor/` is given and an untracked or ignored one is not |
 | The code view of a finding at the inspected commit (what `git ls-tree -z <sha> -- <path>` and `git cat-file blob <sha>:<path>` gave) | `onboard/finding_context.rs` `read_git_blob_at` | `find_commit`, then the tree walked one stored name at a time (a name git's command line would read as a pathspec, such as `:colon.rs`, is that file: the earlier `ls-tree` missed it), a regular file only (mode 100644 or 100755), the size from `find_header` before `find_blob`. An object that cannot be read is "file not found", never an empty file |
 | The references to a symbol beside a finding (what `git grep -z -n -w -I -F --no-recurse-submodules` gave) | `onboard/symbol_search.rs` `grep_output` | the commit's tree (`traverse().breadthfirst`, sorted to git's path order) or the index read from the working tree; the `diff` attribute from `attributes_only`; git grep's binary rule and whole-word loop in process; git grep's output bytes, so the parser, caps and redaction are unchanged |
-| The resume's tree check (what `git rev-parse HEAD`, `git status --porcelain -z --untracked-files=all` and `git diff HEAD` gave) | `run_store/tree_state.rs` `tree_state` | `head_id` and `status(...).into_iter` with every untracked file and no rename pairing; a versioned digest (`tree-v2:`): per path its two status codes and the working tree's version (kind, executable bit under `core.fileMode`, a hash of the bytes or link target, a submodule's checked-out commit and whether a tracked file in it changed, git diff's `-dirty`; an untracked file inside a submodule changes its status code only). It changes exactly when the git output digest did. A digest saved before (bare hex) is recognised: the one of a clean tree is re-read as clean, any other is refused in plain words (git's bytes cannot be rebuilt). A repository that is there but cannot be read is refused, never compared |
+| The resume's tree check (what `git rev-parse HEAD`, `git status --porcelain -z --untracked-files=all` and `git diff HEAD` gave) | `run_store/tree_state.rs` `tree_state` | `head_id` and `status(...).into_iter` with every untracked file and no rename pairing; a versioned digest. Version 2 (`tree-v2:`): per path its two status codes and the working tree's version (kind, executable bit under `core.fileMode`, a hash of the bytes or link target, a submodule's checked-out commit and whether a tracked file in it changed, git diff's `-dirty`; an untracked file inside a submodule changes its status code only). It changes exactly when the git output digest did. Version 3 (`tree-v3:`, written since #987) adds the content of every untracked path, every submodule's own version 3 digest and the content of every tracked file the index marks assume-unchanged or skip-worktree (#1131), so it is stricter than git (see "The resume's tree digest is versioned" below). A digest saved before (bare hex) is recognised: the one of a clean tree is re-read as clean, any other is refused in plain words (git's bytes cannot be rebuilt). A repository that is there but cannot be read is refused, never compared |
 | The delta rescan's changed files (what `git diff --name-status -z -M <inspected> HEAD` and `git status --porcelain -z --untracked-files=all` gave) | `client_source/rescan.rs` `changed_paths` | `diff_tree_to_tree` between the two commits' trees and `status` with every untracked file. Renames are not paired: a rename is its deletion and its addition, the same two paths `-M` names. A submodule that changed between the commits, any submodule in the index and an untracked folder or nested repository are refused: each is one folder path to git, while the reader reads every file under it, so a list naming the folder would count those files as unchanged. Any submodule in the index is refused, not only a changed one, because a status follows the repository's own settings (`ignore = dirty`, `untracked` or `all` in `.gitmodules`, `diff.ignoreSubmodules`) and reads a nested submodule with its own, so it can hide an edit inside one. A repository with a submodule is therefore always rescanned in full. Every tracked file whose index entry carries `ASSUME_VALID` or `SKIP_WORKTREE` is named as changed whatever the status says (#1154): gix-status skips such an entry, so an edit to it would keep its old findings. Each is read again, edited or not, and that read is not free: the file is in the changed set, so every rescan pays an AI review of each flagged file, and a clone with any flagged file never reports "Nothing changed" (`anything_differs` is set). It can only add work, never miss an edit (a conflict's stages are one path; a submodule is refused earlier). Always reading was ruled over comparing content first, because a comparison could carry stale findings forward when an edit made while the file was hidden is later reverted. A sparse folder entry in a sparse index is one path for many files that are not on disk, so it refuses the delta and the repository is rescanned in full |
 
 HTTPS goes through gitoxide's reqwest transport: reqwest 0.13 (the major gitoxide pins, beside
@@ -11322,22 +11358,102 @@ was not found and falls back to the stored snippet with its reason, the referenc
 `unavailable` (never an empty list) and the tree check refuses the resume, naming the
 repository and why it could not be read.
 
-**The resume's tree digest is versioned** (#735). A saved run stores a digest of each repo's tree
-at its start and end. Runs saved before #735 hold a SHA-256 of git's own output bytes (bare hex,
-version 1); the gitoxide reader writes `tree-v2:<hex>`. `tree_state::compare` reads either: a
-version 2 digest is compared as is; the version 1 digest of an empty status and an empty diff (a
+**The resume's tree digest is versioned** (#735, #987). A saved run stores a digest of each repo's
+tree at its start and end. Runs saved before #735 hold a SHA-256 of git's own output bytes (bare
+hex, version 1); runs saved between #735 and #987 hold `tree-v2:<hex>`, which names an untracked
+file by its path only, as git's status does, so an untracked file edited between attempts left it
+unchanged and a resume went ahead on code the run never read. The reader now writes
+`tree-v3:<hex>` (#987, a stricter guard than git): version 2's input and, for every untracked
+path, its content (kind, executable bit under `core.fileMode`, a hash of the bytes read as a stream
+or of the link target; an untracked folder entry, entry by entry; an untracked repository inside
+the tree, which git names as one folder, its commit and its own version 3 digest). Every
+submodule in the index adds its own version 3 digest, whatever its `ignore` setting (#987 review
+round 3): the status follows `ignore` in `.gitmodules` (a file in the client's own tree) and
+`diff.ignoreSubmodules`, which can hide an edit inside a submodule or the whole submodule, and reads
+a nested submodule with its own settings, so the reader goes through the index itself and reads
+each submodule's repository with the same reader, at every level. A tracked edit and an untracked
+file inside a submodule both count by content. A submodule that is not what the index records is
+named in the changed paths. A real folder with no `.git` at a submodule's path counts by its
+files (an empty one, as a clone leaves a submodule it did not fetch, is unchanged). Tested in
+`run_store/tree_submodule_tests.rs` for `ignore = untracked | dirty | all`, `diff.ignoreSubmodules`
+and a nested submodule hidden by its own setting. A submodule's path is read without following a link (#987 review round 2): a link or a file
+in its place counts by its target or its bytes, and a folder on the way to it that is a link now
+counts by that link's target. Followed, a link back into the tree (`sub` linked to `.`) opened the
+outer repository, whose status names the submodule again, and a file in a submodule's place was
+never read, so editing it was no change. Ignored files still never count, and an untracked file that cannot be read makes the tree
+unread, which is refused. One pass computes both version 2 and version 3. `tree_state::compare`
+reads every version: a version 3 digest is compared as is; a version 2 digest is compared with the
+tree's version 2 digest now, then read under the content rule: it matches only when the tree has no
+untracked file now, and with one it is refused ("repository R has untracked files (not yet added to
+git), and run <id> was made by an earlier version of Camerata that recorded untracked files by name
+only, so whether one was edited since cannot be told; start a new run"), never called a change.
+A version 1 or version 2 digest is refused whenever the index holds a submodule, changed or not
+(EM ruling on #987 review round 4, as `client_source/rescan.rs` does): neither recorded the files
+in a submodule, only git's view of one (a commit and whether it is dirty, or nothing at all under an
+`ignore` setting), so a resume cannot prove nothing in it changed. The refusal says a new inspection
+is needed: "repository R has a submodule, and run <id> was made by an earlier version of Camerata
+that did not record the files in a submodule, so whether one changed since cannot be told. A new
+inspection is needed: start a new run". Tested in `tree_submodule_tests.rs` for both versions, with
+and without an `ignore` setting.
+**Assume-unchanged and skip-worktree files (#1131).** `gix-status` skips an index entry marked
+assume-unchanged (`git update-index --assume-unchanged`) or skip-worktree (`--skip-worktree`, which a
+sparse checkout sets), whatever is on disk, as git does. So an edit to such a tracked file was
+invisible to the tree check in every digest version, and a resume went ahead over a changed file.
+Version 3 now goes through the index after the submodules and, for every non-submodule entry whose
+flags hold `ASSUME_VALID` or `SKIP_WORKTREE` (a path in conflict once, not once per stage), adds
+`flagged`, the path and what is on disk there (`flagged_content`): absent, a link's target or a
+file's kind and bytes, read as a stream without following a link; a folder on the way that is a link
+now counts by that link's target. A skip-worktree file a sparse checkout left off the disk is
+`absent`, a content like any other, so it resumes while it stays off the disk and refuses when it
+appears. A flagged file that cannot be read makes the tree unread, which is refused. Because the
+content joins the digest, a file flagged or unflagged after the run is a change too. Version 2 keeps
+git's view, so it is untouched: a version 1 or version 2 digest recorded none of this content, and
+is refused (`Compared::EarlierFormFlagged`, before the version 2 and version 1 comparisons) while the
+index holds any such file, edited or not: "repository R has N tracked files marked assume-unchanged
+or skip-worktree, which git never looks at, and run <id> was made by an earlier version of Camerata
+that did not record their content, so whether one changed since cannot be told; start a new run"
+(`1 tracked file` for one). Tested in `run_store/tree_flagged_tests.rs`: one test per flag (flag set,
+run made, file edited: refused), the same order the other way (run made, then flag set and file
+edited: refused), the twins (flagged and unchanged, or written again with the same bytes: resumes;
+a skip-worktree file off the disk resumes until it appears) and a version 1 and a version 2 run
+over two flagged files (refused with the count) against the same runs once the flags are taken off
+(resume). A flagged file deleted after the run is a change too (its content goes from bytes to
+absent), and a flagged file inside a submodule counts through the nested digest, because
+`repository_content` reads the submodule with the same reader; both are tested, each with a twin
+(put back as it was, or left alone: resumes). A real `git sparse-checkout` in cone mode is tested
+both ways. Without a sparse index, git marks each file out of the cone skip-worktree and takes it
+off the disk, so the files count as absent: the unchanged checkout resumes, and a file that appears
+out of the cone is refused. With `--sparse-index`, the folder out of the cone is one directory entry,
+and gitoxide's status cannot diff such an index ("Cannot diff indices that contain sparse
+entries"): the tree is read as unread, which is refused before any comparison, so no resume goes
+ahead on a sparse index, changed or not (fail closed; the status fails the same way on every
+version, so this is not new).
+Version 2 never shipped in a client release, so client runs meet only versions 1 and 3. A run
+holding a version 1 or version 2 digest was saved before #897 and recorded no folder, so it reaches
+these comparisons only through the folder rule for such runs (refusal 3a below: its saved path has
+no link in it now). The version 1
+digest of an empty status and an empty diff (a
 clean tree, or a folder git could not read) matches a tree that is clean now (or still in no
 repository); any other version 1 digest is refused ("had uncommitted changes when run ... was
 made, and an earlier version of Camerata recorded them in a form this version cannot compare;
 start a new run"), because git's diff bytes cannot be rebuilt without git. So a run saved on a
-clean tree resumes across the upgrade, and one saved with changes is run again instead.
-`run_store/tree_state_tests.rs` holds the reader to git: over twenty-two tree states made in one
+clean tree, on a path with no link in it, resumes across the upgrade, and one saved with changes
+is run again instead. `run_store/tree_moves_tests.rs` builds version 1 and version 2 runs as a
+build before #897 wrote `run.json` (no `resolved` field) and resumes them through
+`open_for_resume`.
+`run_store/tree_state_tests.rs` holds the reader to git: over twenty-three tree states made in one
 repository with a submodule (an edit, a second edit, the edit put back, untracked files, an
-ignored file and folder, a staged file, an edit staged, another version staged with the working
-file kept, a mode change, a deletion, a staged deletion with the file left untracked, the
-submodule moved to another commit, that move staged, an untracked file inside the submodule, an
-edit inside it, both taken back, a file replaced by a link) two states share a version 2 digest
-exactly when they share the git digest, and the clean flag and changed paths agree. It also tests
+untracked file edited, an ignored file and folder, a staged file, an edit staged, another version
+staged with the working file kept, a mode change, a deletion, a staged deletion with the file left
+untracked, the submodule moved to another commit, that move staged, an untracked file inside the
+submodule, that file edited, an edit inside it, both taken back, a file replaced by a link) two
+states share a version 2 digest exactly when they share the git digest, two states share a version
+3 digest exactly when they share the git digest and the content of every untracked file git lists
+(the submodule's included), and the clean flag and changed paths agree.
+`run_store/tree_moves_tests.rs` resumes a run, edits an untracked file and is refused naming it,
+then resumes again with the file put back; reads version 2 digests (a tracked edit resumes, an
+untracked file is refused in the words above); and counts an untracked repository inside the tree
+by its content (an edit, a new file and a commit inside it each change version 3, never version 2). It also tests
 the reading of version 1 digests, refuses a repository that cannot be read (a garbage index, a
 `.git` file naming a gitdir that does not exist: before #735 the first resumed and the second was
 refused as "at commit (none)") and resumes a run in a child with an empty `PATH`.
@@ -12873,8 +12989,14 @@ and the budget apply as for any piece.
 The UI crate registers its sources in `chat/registry_build.rs` (`ChatContext::registry`): the docs in
 `CHAT_DOCS` (every file under `docs/` is there or in `CHAT_DOCS_EXCLUDED` with a reason, held by
 `every_file_in_docs_is_registered_or_excluded_with_a_reason`), the rules catalog by domain, and the
-project's development state, pulled issues, inspection results, selected rules, ruleset and focused
-finding. The panel rows (`ChatContext::rows`) are generated from the same registry. `chat/routed_turn.rs`
+project's development state, pulled issues, inspection results, selected rules, ruleset, learnings and
+focused finding. The learnings (#112, project memory) are the `approved` entries of the project's
+`memory`, read by `fetch_learnings` (`chat/context_layers.rs`) from the existing
+`GET /api/projects/active` (no new endpoint; proposed and archived entries are never read). They
+register as the `learnings` source: one piece per learning (`learning:<mem-id>`), grouped by kind
+(`learnings:<kind>`) so a crowded directory lists four groups instead of every entry, marked client
+material when the project is a client engagement, and absent (no source, no panel row) when there
+are none. The panel rows (`ChatContext::rows`) are generated from the same registry. `chat/routed_turn.rs`
 runs a turn through a `ChatCaller` (the real one posts to `/api/chat`): the router call on the
 `chat_router_model` setting (counted in usage like any model call), the fetch, the answer and at most
 one follow-up. The router call has a fixed time-out, `ROUTER_TIMEOUT` (built from
@@ -12889,9 +13011,29 @@ server). `validate_chat_context_budget` is the one check: the route answers 400 
 names the range for any other number, the Settings field checks it before posting, and a stored value
 outside the range (an older settings file) reads as the default (`effective_chat_context_budget`).
 Not yet in the registry:
-the conversation's earlier turns (still sent whole in `history`), the project's learnings and
 per-finding server lookups for a very large inspection (the inspection section is split into
 pieces of the section the server already caps).
+
+**Turn summaries (#1136, `crates/ui/src/chat/turn_summary.rs`).** The conversation's earlier turns
+no longer ride whole. When a turn finishes, `TurnRun::summary` makes one small call through
+`ChatCaller` (so `/api/chat`, counted in usage) on the existing `chat_router_model` setting (no new
+setting or endpoint) with `SUMMARY_SYSTEM`: about 60 words, facts and decisions, no client code text
+beyond what the turn showed. The text is stored on the answer's `Turn::summary` (`store_summary`) and
+travels in `ChatHistoryTurn::summary` (`#[serde(skip)]`, never sent to the server), so it is never
+computed twice (`summary_for` returns a stored summary with no call). The next question pairs the
+history into exchanges (`history_to_records`); the last `WHOLE_TURNS` (2) ride whole as history, and
+every earlier exchange is a piece `turn:<n>` (1-based, absolute) in the `turn` source of
+`ChatContext::registry` (description = its summary, body = the whole exchange), so the router can pick
+one and the answering model can fetch it with `[[fetch: turn:<n>]]`. The summaries also ride in the
+system prompt (`earlier_turns_block`), newest first, within 20% of the Chat context budget; older ones
+stay in the directory only. `fallback_summary` is the fixed rule: the turn's first 60 words labelled
+"summary unavailable, first lines shown". It is used when the call fails or returns nothing, when the
+reply was an error, when a stored summary is missing at send time (a send before the call came back;
+no call is made then), and, for a client engagement on a backend that may not carry client material
+(`!ChatContext::client_allowed`), instead of a call. The `turn` source is client material when the
+project is a client engagement, so it follows the same refusal as the other client pieces. Tests:
+`tests_turn_summary.rs` and `tests_history_budget.rs` (a 50-turn chat of about 2,000 tokens a turn
+stays under the 60,000 budget). The `turn` source id is in `PROJECT_FREE_SOURCE_IDS` (the chat's own turns carry no project data); `learnings` is not, so a chat with no project cannot send project learnings. **Turn scope.** Each turn records the project its request named (`Turn::project`, `ChatHistoryTurn::project`, `#[serde(skip)]`). `scope_history` (`turn_summary.rs`) runs at the top of `routed_turn` and for the panel: an exchange that ran under a project rides only a request naming that same project, so when the send-time context could not be read (the request names no project) none of the project's turns go out as pieces, as summaries or as whole history. An exchange that ran under no project rides anywhere. The panel's `ChatContext` gets the same filtered turns, so "What this assistant can see" lists "Earlier turns of this chat (n)" exactly when the directory does. `fetch_learnings` takes the context's project id and returns nothing when `GET /api/projects/active` answers a different project.
 
 **The chat on the projects home.** A request that names no project may carry only the shipped docs
 and the rules catalog. The server's `chat_lock` checks the system prompt's `=== ` header lines by
@@ -13691,12 +13833,46 @@ cockpit; each refusal is a plain sentence naming what differs). In the order the
    never ask a model, and they record both builds (section 6k). The run's pin itself is never
    rewritten, so a normal resume on another build stays refused.
 3. A repository of the saved run is not part of this one.
+3a. **A repository's folder leads elsewhere (#897).** A run records the folder each repo's path
+   led to when it started, every link followed (`RepoRecord::resolved`, from
+   `TreeState::resolved`). The check (`run_store::check_repo_folder`, called by
+   `check_repo_trees`, so a resume, a rerun, a recheck and the cockpit's **Run what remains** all
+   make it) refuses a repo that would be read in another folder now: "repository R was read in
+   the folder A when run <id> was made (its path was P), and it would be read in B now: a link in
+   its path was moved, or the repository moved. Point it back at A, or start a new run". A link
+   moved to a second clone of the same commit passes the tree digest, but the run never read that
+   clone. A path that leads to no folder now is refused the same way. A run saved before #897
+   recorded no folder (no `resolved`). Owner ruling on PR 1053: it is accepted only when its saved
+   path has no link in it now (the path resolves to itself, compared by `Path` components), and
+   nothing is recorded for it; the commit and digest checks then follow, so a version 1 run passes
+   only on a clean tree. One whose path goes through a link today is refused, naming the path:
+   "run <id> was saved before Camerata recorded the folder each repository path leads to, and the
+   path of repository R, P, goes through a link now (it leads to B), so whether that is the folder
+   the run read cannot be told. Start a new run". The rule is in `check_repo_trees`, so a resume,
+   a rerun (`open_for_rerun`), the cockpit's preview (`preview_resume`) and both tree checks of
+   `--recheck-saved` (`run_store/recheck.rs`) follow it. Tested both ways in
+   `run_store/tree_moves_tests.rs` on records written as the earlier build wrote them.
+   A nested repository is read only at its own folder (#987 review): `tree_state::repository_content`
+   refuses a repository whose working folder is not the folder it was asked about, because opening
+   searches upward and an empty `.git` folder or a `.git` file naming a missing gitdir would
+   otherwise open the outer repository again (an endless recursion through a staged submodule).
+   Such a tree is unread and refused. A nested repository is never opened through a link either
+   (round 2): `repository_content` refuses a path that is a link, and `submodule_content` reads a
+   link or a file at a submodule's path by its target or its bytes (`tree_moves_tests.rs`).
 4. **A repository's commit differs:** "repository R is at commit C now; run <id> was made at commit D.
    Check out that commit to resume it, or start a new run".
-5. **The files changed.** The tree's digest (status and diff) must equal the one at the start of the
-   run or the one at the end of its last attempt (the inspection's own build step can leave files
-   behind): "repository R has changes that were not there when run <id> was made (an edited or new
-   file); put the tree back as it was, or start a new run".
+5. **The files changed.** The tree's digest (status, diff and the content of every untracked file;
+   see "The resume's tree digest is versioned") must equal the one at the start of the run or the
+   one at the end of its last attempt (the inspection's own build step can leave files behind):
+   "repository R has changes that were not there when run <id> was made (an edited or new file);
+   put the tree back as it was, or start a new run". An untracked file edited between attempts is
+   such a change (#987), and so is an edit to a tracked file marked assume-unchanged or
+   skip-worktree, which git's status never reports and the digest reads by content (#1131). A run
+   saved with a version 1 or version 2 digest is refused instead, with the count of such files,
+   while the index holds any ("repository R has N tracked files marked assume-unchanged or
+   skip-worktree, which git never looks at, and run <id> was made by an earlier version of Camerata
+   that did not record their content, so whether one changed since cannot be told; start a new
+   run").
 5a. **Excluded by agreement differs.** The list is a part of the run: its stored replies cover the files that list left out.
 6. **The models or mode differ.** The scan, calibration and fix models, the backend and the mode must
    equal the saved ones (resolved ids, so a changed built-in default is noticed). The group review
@@ -13731,6 +13907,19 @@ folder P, which is not there now, so the run cannot be resumed, rerun or recheck
 back where it was or start a new run". `--repo ..` keeps the name `repo`: joined, its last part is
 still `..`, which names nothing. The saved `--export` is kept as typed, not joined: a resume from
 another folder with no `--export` writes the package relative to the folder it runs in.
+
+**A `--repo` reached through a symbolic link (#897).** The saved folder is joined, not resolved, so
+it may go through a link. The run also records, in `run.json`, the folder each repo folder led to
+when it started, every link followed (`repos[].resolved`). The release gate is given both forms as
+operator roots, with the folder each leads to at export added by the gate itself
+(`repo_folders::operator_roots`): the saved folder, the folders read as the attempt started
+(`repo_folders::resolved_folders`, read right after `pinned`) and the folders the run recorded
+(`repo_folders::recorded_folders`); a recheck passes the saved and recorded ones. So the folder the
+run read stays covered when the link is moved, even during a run. A resume, a rerun or a recheck
+whose link was moved is refused by refusal 3a below, naming the link and both folders.
+`run_store/tree_moves_tests.rs` and `cli/tests/inspect_repo_root_on_resume.rs` move a link to a
+second clone of the same commit between start and resume; `repo_folders_tests.rs` moves one after
+the start and checks the gate's roots.
 
 A resume is also refused for a run started in the other place: a cockpit run is resumed in the
 cockpit (**Run what remains**), a command line run with `--resume`. `--resume latest` picks the newest

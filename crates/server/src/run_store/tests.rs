@@ -862,6 +862,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
             clean: true,
             tree_at_start: "x".to_string(),
             tree_at_end: None,
+            resolved: None,
         }],
         models: models(),
         rules_fingerprint: "fp".to_string(),
@@ -4441,6 +4442,10 @@ mod state_dir_migration;
 /// a live holder reads as none.
 #[path = "tests/lock_order.rs"]
 mod lock_order;
+
+/// #1134: a test that would write a run into a real state folder fails, even through the override.
+#[path = "tests/real_state_guard.rs"]
+mod real_state_guard;
 
 /// #889: the cleanup removes a run's Claude Code session files before the run's folder.
 #[path = "tests/prune_sessions.rs"]
