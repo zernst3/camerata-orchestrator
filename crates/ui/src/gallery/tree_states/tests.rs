@@ -223,44 +223,49 @@ fn the_decision_cell_is_not_cut_by_the_stylesheet_and_has_the_room_for_its_word(
     assert!(rule(".site-row .col-s1 { white-space: normal").contains("normal"));
 
     let html = page("tree/markers");
-    // #1137: the columns are pixel widths, not shares of the window, so a header and a word fit
-    // at any lane width. Read the header cells' widths in order: the three hidden group columns
-    // are not drawn, then the tick, Markers, Severity, Kind, File:line, Headline, Stage 1,
-    // Stage 2, Decision and Ask.
+    // #1137: nine columns have the pixel width their content needs and Headline has none (it takes
+    // what the box has left, so an ordinary headline has two lines at 1440 and more room in a wider
+    // box). Read the header cells in order: the three hidden group columns are not drawn, then the
+    // tick, Markers, Severity, Kind, File:line, Headline, Stage 1, Stage 2, Decision and Ask.
     let head = html
         .split("<thead>")
         .nth(1)
         .and_then(|h| h.split("</thead>").next())
         .unwrap();
-    let widths: Vec<u32> = head
+    let widths: Vec<Option<u32>> = head
         .split("<th ")
         .skip(1)
-        .filter_map(|c| c.split("width: ").nth(1)?.split("px").next()?.parse().ok())
+        .map(|c| {
+            c.split("min-width: ")
+                .nth(1)?
+                .split("px")
+                .next()?
+                .parse()
+                .ok()
+        })
         .collect();
     assert_eq!(widths.len(), 10, "ten drawn columns: {widths:?}");
-    assert_eq!(
-        head.matches("<th ").count(),
-        10,
-        "one header row, ten cells"
-    );
-    // The widths add up to what the Tree lane has beside its pane at 1440 (about 770px, the three
-    // hidden group columns included), so the table never runs under the pane or clips a column.
+    assert_eq!(widths[5], None, "Headline takes the room left: {widths:?}");
+    let fixed: Vec<u32> = widths.iter().flatten().copied().collect();
+    assert_eq!(fixed.len(), 9, "the other nine have a width: {widths:?}");
+    // The fixed columns, the 80px Headline needs at least and the stylesheet's table minimum add up
+    // to what the Tree lane has beside its pane at 1280 (about 686px), so the table fits from there.
     assert!(
-        widths.iter().sum::<u32>() + 30 <= 770,
-        "the default widths fit the lane beside the pane: {widths:?}"
+        fixed.iter().sum::<u32>() + 80 <= 686,
+        "the minimums fit the lane beside the pane: {widths:?}"
     );
     // Decision holds "Unresolved" whole; Markers hold a chip whole; Severity and Stage 1 hold
     // their headers; Ask holds its button.
     assert!(
-        widths[8] >= 90,
+        widths[9].is_some() && widths[8] >= Some(84),
         "Decision holds its words whole: {widths:?}"
     );
-    assert!(widths[1] >= 84, "a chip reads whole: {widths:?}");
+    assert!(widths[1] >= Some(84), "a chip reads whole: {widths:?}");
     assert!(
-        widths[2] >= 74 && widths[6] >= 66,
+        widths[2] >= Some(72) && widths[6] >= Some(56),
         "Severity and Stage 1 headers fit: {widths:?}"
     );
-    assert!(widths[9] >= 64, "the Ask button fits: {widths:?}");
+    assert!(widths[9] >= Some(56), "the Ask button fits: {widths:?}");
     assert_eq!(
         html.matches("<thead>").count(),
         1,

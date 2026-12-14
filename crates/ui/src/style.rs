@@ -7254,10 +7254,35 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-row .col-dec .merged-pointer { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .site-row .col-markers .mark-cell { display: flex; flex-wrap: wrap; gap: 2px 6px; }
 .site-row .col-loc, .site-row .col-kind { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* File:line is cut from the LEFT ("...rs/users13.ts:341"), so the file name and the line always show;
+   the full path is its hover. The outer box runs right to left so the ellipsis sits at the left end,
+   and the text inside is read left to right as written. */
+.site-row .col-loc { direction: rtl; text-align: left; }
+.site-row .col-loc .site-loc { direction: ltr; unicode-bidi: bidi-override; }
+/* The table is never narrower than its columns' minimums (the eight fixed ones, File:line and 80px of
+   Headline): a narrower box scrolls it sideways inside itself. */
+/* The review table's side padding (chorale's is 16px a side) is 4px, so a chip or a button has the
+   room of its column: the widths are the room a cell needs, not a cell's padding. */
+.review-table .col-tick input { margin: 0; }
+/* A marker chip wraps between words inside its column rather than being cut ("Possible false positive"). */
+.review-table .col-markers .mark-cell > span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; max-width: 100%; }
+.review-table thead th,
+.review-table tr:not(.chorale-group-header) > td { padding-left: 4px !important; padding-right: 4px !important; }
+/* A group header keeps its content on the chevron's line, like the Queue's (#800): chorale sets the
+   content `inline-block` with an inline max-width, so the width is bound here with `!important`. What
+   does not fit the line wraps inside the node's own box; nothing is clipped. */
+.review-table .chorale-group-header-content {
+  display: inline-block !important; width: calc(100% - 2.75rem); max-width: none !important; min-width: 0;
+  vertical-align: middle; overflow: visible !important; white-space: normal !important;
+}
+.review-table .chorale-group-header-content .tree-node { flex-wrap: wrap; width: 100%; box-sizing: border-box; min-width: 0; }
+.review-table .chorale-group-header-content .tree-label { flex: 1 1 8em; }
+.review-table .chorale-group-header-content .sites-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.review-table .chorale-group-header-content .sites-more button { flex: none; white-space: nowrap; }
 /* The review table is drawn at the size of the rest of the cockpit's tables (12px cells, 10px
    upper-case headers), so its default widths fit the lane beside the pane (#1137). A header is never
    cut: its column is as wide as the whole label. */
-.review-table table { font-size: 12px; }
+.review-table table { font-size: 12px; min-width: 680px; }
 .review-table th {
   font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
   white-space: nowrap; overflow: visible; text-overflow: clip;

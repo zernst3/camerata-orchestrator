@@ -127,31 +127,45 @@ pub(crate) fn row_classes(r: &ReviewRow) -> String {
 }
 
 /// The columns: three hidden group columns (the node ids the table groups by) and the ten a
-/// reviewer reads. The default widths add up to less than the Tree lane beside its pane at 1440
-/// (about 770px with its three hidden group columns), so the table fits its box with no sideways scroll and no column or control cut
-/// off (#1137); a header is as wide as its whole label and a cell shortens with an ellipsis.
+/// reviewer reads (#1137).
+///
+/// Eight columns have the width their content needs (a chip or a button shows whole, a header is
+/// as wide as its label). Headline has none: the table is fixed-layout, so it takes whatever the
+/// box has left, which is the room an ordinary headline needs for two lines at 1440, and more in
+/// a wider box. File:line is a little wider than its minimum and is cut from the left. The table
+/// is never narrower than the sum of those (the `min-width` of `.review-table table` in the stylesheet): a narrower box scrolls the table
+/// sideways inside itself instead of clipping a column or painting under the pane. A width the
+/// reviewer drags still wins (it is saved by chorale under `WIDTHS_KEY`).
 pub(crate) fn review_columns() -> Vec<ColumnDef<ReviewRow>> {
-    let text = |id: ColumnId, label: &str, width: f64, f: fn(&ReviewRow) -> String| {
-        ColumnDef::new(id, label, move |r: &ReviewRow| CellValue::Text(f(r))).initial_width(width)
+    let text = |id: ColumnId, label: &str, width: Option<f64>, f: fn(&ReviewRow) -> String| {
+        let col = ColumnDef::new(id, label, move |r: &ReviewRow| CellValue::Text(f(r)));
+        match width {
+            Some(px) => col.initial_width(px),
+            None => col,
+        }
     };
     vec![
-        text(COL_CATEGORY, "Category", 10.0, |r| r.path[0].clone()),
-        text(COL_RULE, "Rule", 10.0, |r| r.path[1].clone()),
-        text(COL_GROUP, "Group", 10.0, |r| r.path[2].clone()),
-        text(COL_TICK, "", 28.0, |r| r.ticked.to_string()),
-        text(COL_MARKERS, "Markers", 84.0, |r| {
+        text(COL_CATEGORY, "Category", Some(10.0), |r| r.path[0].clone()),
+        text(COL_RULE, "Rule", Some(10.0), |r| r.path[1].clone()),
+        text(COL_GROUP, "Group", Some(10.0), |r| r.path[2].clone()),
+        text(COL_TICK, "", Some(26.0), |r| r.ticked.to_string()),
+        text(COL_MARKERS, "Markers", Some(84.0), |r| {
             marker_cell(&r.row).fold_label().unwrap_or_default()
         }),
-        text(COL_SEVERITY, "Severity", 74.0, |r| r.row.severity.clone()),
-        text(COL_KIND, "Kind", 48.0, |r| kind_tag_of(&r.row).to_string()),
-        text(COL_LOC, "File:line", 80.0, |r| file_line(&r.row)),
-        text(COL_HEADLINE, "Headline", 122.0, |r| r.row.headline.clone()),
-        text(COL_S1, "Stage 1", 66.0, |r| stage1_cell(&r.row)),
-        text(COL_S2, "Stage 2", 68.0, |r| stage2_cell(&r.row)),
-        text(COL_DECISION, "Decision", 92.0, |r| {
+        text(COL_SEVERITY, "Severity", Some(72.0), |r| {
+            r.row.severity.clone()
+        }),
+        text(COL_KIND, "Kind", Some(72.0), |r| {
+            kind_tag_of(&r.row).to_string()
+        }),
+        text(COL_LOC, "File:line", Some(96.0), |r| file_line(&r.row)),
+        text(COL_HEADLINE, "Headline", None, |r| r.row.headline.clone()),
+        text(COL_S1, "Stage 1", Some(56.0), |r| stage1_cell(&r.row)),
+        text(COL_S2, "Stage 2", Some(52.0), |r| stage2_cell(&r.row)),
+        text(COL_DECISION, "Decision", Some(84.0), |r| {
             decision_cell(&r.row).label
         }),
-        text(COL_ASK, "Ask", 66.0, |_| String::new()),
+        text(COL_ASK, "Ask", Some(56.0), |_| String::new()),
     ]
 }
 
@@ -223,7 +237,7 @@ pub(crate) fn review_renderers() -> RowCellRenderers<ReviewRow> {
                 class: "site-loc",
                 "data-site": "{token}",
                 "data-node": "{node}",
-                title: "{r.row.repo}",
+                title: "{file_line(&r.row)} ({r.row.repo})",
                 "{file_line(&r.row)}"
             }
         }

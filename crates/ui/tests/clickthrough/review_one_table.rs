@@ -709,10 +709,15 @@ fn fit_problems_js(table: &str, pane: &str) -> String {
   const beside = pane && pane.width > 0 && pane.left > box.left + 100 && pane.top < box.bottom;
   const limit = beside ? Math.min(box.right, pane.left) : box.right;
   const bad = [];
+  // A table narrower than its columns may scroll sideways inside its own box: then it is checked at
+  // the end of that scroll (the last header and the Ask button must be reachable), never past the box.
+  const scroller = [...document.querySelector('TABLE').querySelectorAll('*')].find(e =>
+    e.scrollWidth > e.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowX));
+  if (scroller) scroller.scrollLeft = scroller.scrollWidth;
   for (const th of document.querySelectorAll('TABLE thead th')) {
     const r = th.getBoundingClientRect();
     if (r.width === 0) continue;
-    if (r.left < box.left - 1 || r.right > limit + 1) {
+    if ((!scroller && r.left < box.left - 1) || r.right > limit + 1) {
       bad.push('header ' + th.textContent.trim() + ' ends at ' + Math.round(r.right) + ', limit ' + Math.round(limit));
     }
   }
@@ -740,7 +745,7 @@ fn fit_problems_js(table: &str, pane: &str) -> String {
 }
 
 #[test]
-fn the_tree_table_fits_beside_its_pane_at_1440_and_1000() {
+fn the_tree_table_fits_beside_its_pane_from_1440_down_to_1000() {
     let model = Model::load();
     let stack = Stack::open(Seed::Base);
     open_row(&stack, &model, "sql-02");
@@ -748,7 +753,7 @@ fn the_tree_table_fits_beside_its_pane_at_1440_and_1000() {
         "the review table",
         "T.count('.review-table thead th') >= 10",
     );
-    for width in [1440, 1000] {
+    for width in [1440, 1280, 1101, 1000] {
         at_width(&stack, width);
         assert_eq!(
             stack.js_string(&fit_problems_js(".review-table", ".site-detail")),
@@ -764,13 +769,13 @@ fn the_tree_table_fits_beside_its_pane_at_1440_and_1000() {
 }
 
 #[test]
-fn the_escalations_table_fits_beside_its_pane_at_1440_and_1000() {
+fn the_escalations_table_fits_beside_its_pane_from_1440_down_to_1000() {
     let stack = Stack::open(Seed::Base);
     stack.click(".triage-tab", "Escalations");
     stack.wait_for("a queue row", "T.count('.queue-row') > 0");
     stack.click(".queue-row .col-loc", "");
     stack.wait_for("its pane", "T.count('.site-detail') > 0");
-    for width in [1440, 1000] {
+    for width in [1440, 1280, 1101, 1000] {
         at_width(&stack, width);
         assert_eq!(
             stack.js_string(&fit_problems_js(".queue-region", ".site-detail")),
@@ -783,4 +788,186 @@ fn the_escalations_table_fits_beside_its_pane_at_1440_and_1000() {
             "a header is cut off at {width} wide"
         );
     }
+}
+
+// ── Every chip and button shows whole; the group header keeps one line (round 10) ─────────
+
+/// The cells of the first visible rows that spill past their column, as JSON. A chip or a button is
+/// whole when its cell has nothing hidden (`scrollWidth <= clientWidth`) and nothing of it lies right
+/// of the cell. Headline and Stage 2 may shorten with an ellipsis, so they are left out; File:line
+/// must show its tail (the file name and the line) when the path is cut.
+fn whole_cells_js(table: &str) -> String {
+    r#"(() => {
+  const bad = [];
+  const box = document.querySelector('TABLE').getBoundingClientRect();
+  const rows = [...document.querySelectorAll('TABLE tbody tr.site-row')].filter(tr => {
+    const r = tr.getBoundingClientRect();
+    return r.top >= box.top && r.bottom <= Math.min(box.bottom, innerHeight);
+  }).slice(0, 6);
+  if (rows.length === 0) bad.push('no visible row');
+  let widest = 0;
+  for (const tr of rows) {
+    const name = (tr.querySelector('.col-loc') || tr).textContent.trim().slice(-24);
+    for (const td of tr.querySelectorAll('td')) {
+      const t = td.getBoundingClientRect();
+      if (td.scrollWidth > td.clientWidth + 1) bad.push(name + ': a cell has hidden content (' + td.className + td.querySelector('span')?.className + ')');
+      for (const el of td.querySelectorAll('.col-kind > *, .col-sev > *, .mark-cell > *, .col-ask button, .col-dec, .col-s1')) {
+        const r = el.getBoundingClientRect();
+        if (el.scrollWidth > el.clientWidth + 1 || r.right > t.right + 1) {
+          bad.push(name + ': ' + el.className + ' "' + el.textContent.trim() + '" is cut');
+        }
+      }
+    }
+    const chips = tr.querySelectorAll('.mark-cell > *').length;
+    widest = Math.max(widest, chips);
+    const loc = tr.querySelector('.site-loc');
+    if (loc) {
+      const cell = tr.querySelector('.col-loc').getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(loc);
+      const rects = range.getClientRects();
+      const last = rects[rects.length - 1];
+      if (last && last.right > cell.right + 1) bad.push(name + ': File:line is cut from the right, so the line is hidden');
+    }
+  }
+  if (widest < 2) bad.push('no visible row has two markers (the most is ' + widest + ')');
+  return JSON.stringify(bad);
+})()"#
+    .replace("TABLE", table)
+}
+
+/// A group header whose content is not on its chevron's line, or whose "Show next" button is cut.
+fn group_header_problems_js(table: &str) -> String {
+    r#"(() => {
+  const bad = [];
+  // The headers are at the top of the table: scroll its own box there first.
+  for (const e of document.querySelector('TABLE').querySelectorAll('*')) {
+    if (e.scrollHeight > e.clientHeight + 1 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowY)) e.scrollTop = 0;
+  }
+  const box = document.querySelector('TABLE').getBoundingClientRect();
+  let seen = 0;
+  const injected = [];
+  for (const tr of document.querySelectorAll('TABLE tr.chorale-group-header')) {
+    const row = tr.getBoundingClientRect();
+    if (row.bottom < box.top || row.top > box.bottom) continue;
+    seen++;
+    const chevron = tr.querySelector('button[id*="-tg-"]');
+    const content = tr.querySelector('.chorale-group-header-content');
+    // The widest header there is: a group with unread sites says "Show next" and how much is loaded
+    // (the seed has no group that big). It is added here, measured, and taken away again below.
+    const node = tr.querySelector('.tree-node');
+    if (node && !node.querySelector('.sites-more')) {
+      const more = document.createElement('span');
+      more.className = 'sites-more';
+      more.innerHTML = '<button class="btn-edit-sm">Show next 500 of 854 remaining</button><span>500 of 1,354 loaded</span>';
+      node.appendChild(more);
+      injected.push(more);
+    }
+    const name = (tr.querySelector('.tree-label') || tr).textContent.trim().slice(0, 24);
+    if (!chevron || !content) { bad.push(name + ': no chevron or no content'); continue; }
+    const c = chevron.getBoundingClientRect();
+    const t = content.getBoundingClientRect();
+    if (t.top > c.bottom - 1) bad.push(name + ': the content is on a line below its chevron');
+    if (t.right > row.right + 1) bad.push(name + ': the content ends at ' + Math.round(t.right) + ', past the row at ' + Math.round(row.right));
+    for (const b of tr.querySelectorAll('.sites-more button, .sites-error button')) {
+      const r = b.getBoundingClientRect();
+      if (b.scrollWidth > b.clientWidth + 1 || r.right > row.right + 1) bad.push(name + ': "' + b.textContent.trim() + '" is cut');
+    }
+  }
+  if (seen === 0) bad.push('no group header in view');
+  for (const more of injected) more.remove();
+  return JSON.stringify(bad);
+})()"#
+    .replace("TABLE", table)
+}
+
+/// The headlines of the first visible rows that run to more than two lines.
+fn long_headlines_js(table: &str) -> String {
+    r#"JSON.stringify([...document.querySelectorAll('TABLE tbody tr.site-row .col-headline')]
+  .slice(0, 6)
+  .filter(h => h.getBoundingClientRect().height > 2 * parseFloat(getComputedStyle(h).lineHeight) + 2)
+  .map(h => h.textContent.trim() + ' is ' + Math.round(h.getBoundingClientRect().height) + 'px high'))"#
+        .replace("TABLE", table)
+}
+
+/// Whether `table` scrolls sideways inside its box.
+fn scrolls_sideways_js(table: &str) -> String {
+    r#"String([...document.querySelector('TABLE').querySelectorAll('*')].some(e =>
+  e.scrollWidth > e.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowX)))"#
+        .replace("TABLE", table)
+}
+
+fn open_the_tree_table() -> Stack {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Base);
+    open_row(&stack, &model, "sql-02");
+    stack.wait_for(
+        "the review table",
+        "T.count('.review-table thead th') >= 10",
+    );
+    stack
+}
+
+#[test]
+fn the_tree_shows_every_chip_button_and_path_end_whole() {
+    let stack = open_the_tree_table();
+    for width in [1440, 1280, 1101, 1000] {
+        at_width(&stack, width);
+        assert_eq!(
+            stack.js_string(&whole_cells_js(".review-table")),
+            "[]",
+            "a chip, a button or a path is cut at {width} wide"
+        );
+    }
+}
+
+#[test]
+fn the_tree_group_header_keeps_its_content_on_the_chevrons_line() {
+    let stack = open_the_tree_table();
+    for width in [1440, 1280, 1101, 1000] {
+        at_width(&stack, width);
+        assert_eq!(
+            stack.js_string(&group_header_problems_js(".review-table")),
+            "[]",
+            "a group header breaks at {width} wide"
+        );
+    }
+}
+
+#[test]
+fn an_ordinary_headline_takes_two_lines_at_most_at_1440() {
+    let stack = open_the_tree_table();
+    at_width(&stack, 1440);
+    assert_eq!(
+        stack.js_string(&long_headlines_js(".review-table")),
+        "[]",
+        "an ordinary headline runs past two lines at 1440"
+    );
+}
+
+#[test]
+fn the_tree_columns_share_the_box_and_scroll_only_when_it_is_narrower_than_their_minimums() {
+    let stack = open_the_tree_table();
+    for width in [1440, 1280] {
+        at_width(&stack, width);
+        assert_eq!(
+            stack.js_string(&scrolls_sideways_js(".review-table")),
+            "false",
+            "the table scrolls sideways at {width} wide though its minimums fit the box"
+        );
+    }
+    // A wider box hands its spare room to File:line and Headline, so the path shows more of itself.
+    at_width(&stack, 1000);
+    let wide = stack.js_string(
+        "String(document.querySelector('.review-table .col-headline').getBoundingClientRect().width)",
+    );
+    at_width(&stack, 1440);
+    let narrow = stack.js_string(
+        "String(document.querySelector('.review-table .col-headline').getBoundingClientRect().width)",
+    );
+    let (wide, narrow): (f64, f64) = (wide.parse().unwrap(), narrow.parse().unwrap());
+    assert!(
+        wide > narrow + 25.0,
+        "the stacked table (965 wide) gives Headline more than the beside one: {wide} against {narrow}"
+    );
 }
