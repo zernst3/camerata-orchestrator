@@ -248,6 +248,7 @@ fn a_piece_header_is_project_free_only_for_a_known_source() {
         "=== technical:1.0-x (Technical reference) ===",
         "=== user-guide (a whole source) ===",
         "=== rules:security (Governance rules) ===",
+        "=== turn:1 (Earlier turn 1) ===",
         "  === architecture:3.2-y (indented) ===",
     ] {
         assert!(is_project_free_piece_header(ok), "{ok}");
@@ -259,6 +260,9 @@ fn a_piece_header_is_project_free_only_for_a_known_source() {
         "=== selected-rules:1 (x) ===",
         "=== ruleset:1 (x) ===",
         "=== issues:1 (x) ===",
+        "=== learnings:note (x) ===",
+        "=== learning:mem-1 (x) ===",
+        "=== turns:1 (lookalike) ===",
         "=== technical-x:1 (lookalike) ===",
         "=== rulesx:1 (lookalike) ===",
         "=== rules: (no piece) ===",

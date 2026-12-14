@@ -904,8 +904,24 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved
-   by an earlier version of Camerata on a clean tree still resumes; one saved while the tree had
-   uncommitted changes is refused with a message saying so (start it again instead).
+   by an earlier version of Camerata did not record which folder its repository path led to. It
+   is read only while that path has no symbolic link in it; when the path goes through a link
+   today, it is refused, naming the path (start a new run). On a path with no link, a run saved
+   on a clean tree still resumes, and one saved while the tree had uncommitted changes is refused
+   with a message saying so (start it again instead). A run saved by a development build that
+   recorded untracked files by name only resumes when the tree has no untracked file; with one it
+   is refused, because whether it was edited cannot be told. An earlier version never recorded
+   the files in a submodule, so a run it saved of a repository with a submodule is refused, even
+   when nothing changed: a new inspection is needed. The same holds for a repository with files
+   marked "assume-unchanged" or "skip-worktree" (git's own switches for files it should not look
+   at, which a sparse checkout also sets): git never reports an edit to one, so Camerata reads
+   each by its content when it checks the tree, and a run saved by an earlier version, which did
+   not, is refused while the repository has any, with their count (start a new run). A resume is
+   refused when such a file was edited, deleted or added since the run, as it is for any other
+   file. A repository cut down with a "sparse index" (`git sparse-checkout init --sparse-index`)
+   cannot be read by Camerata's tree check, so a run on it is never resumed: start a new run. The same rules apply to a rerun
+   (`--rerun-deterministic`), a recheck (`--recheck-saved`) and the app's **Run what remains**,
+   including its preview.
 
    Other parts of the app still use the git on this computer when it is there: deleting a
    repository's source from disk and the connected repository's branches, commits and pushes.
@@ -3594,9 +3610,11 @@ A **"What this assistant can see"** strip at the top of the panel lists its cont
 2. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session), split by domain: every rule with its domain, scope, enforcement kind (mechanical, architectural, structured or prose, or "kind not stated") and alternatives, so a question such as "which of my rules are architectural?" is answered from the rule's own field.
 3. **Development state**, fetched from `GET /api/uow` and refreshed each turn: every Unit of Work with its lifecycle stage, gate/bounce status and sign-off state.
 
-More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Inspection results** (the active project), **Selected rules** (from the onboarding draft) and **Project ruleset (committed)**. A row without its data reads "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and that row's focused context (above) always goes with the question.
+More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Inspection results** (the active project), **Selected rules** (from the onboarding draft), **Project ruleset (committed)** and **Project learnings** (the approved entries of the project's memory; proposed and archived ones are not shared, and the row is absent when there are none). Learnings follow the same client-material rule as the other project rows. A row without its data reads "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and that row's focused context (above) always goes with the question.
 
 **The router.** The router model is a setting (**Chat router model** in Settings, default Claude Haiku 5.5). If the router call fails, does not answer within 20 seconds or returns something unusable, the app picks pieces by a plain keyword match against the directory and the answer starts with a line saying so, so the chat never goes dead. The answering model can ask for more once: if the pieces it got do not answer the question, it names more pieces from the directory and the app fetches them for one more try. The model picker in the chat header always decides the answering model once you have picked one in this chat; until then the router may choose a model by the question's difficulty. A piece that holds client material follows the project's Backend rule: on a client engagement whose Backend is CLI the chat cannot send, and such pieces are neither listed to the router nor fetched. The answer cites the pieces it used.
+
+**Earlier turns.** The assistant does not resend the whole conversation with each question. When a turn finishes, the app makes one small extra model call to write a short summary of it (about 60 words), on the **Chat router model**, so it is counted in usage like any model call and adds no setting. The summary is kept with the turn and is not written again. A new question carries the last two turns whole and the earlier ones as their summaries; when a question needs an earlier turn in full, the assistant fetches it by its id (`turn:1`, `turn:2` and so on). If the summary call fails, the turn's first 60 words are used and marked "summary unavailable, first lines shown", so the chat never fails because of it. On a client engagement whose Backend may not carry client material, no summary call is made and the first words are used.
 
 **Chat context budget.** A setting (Settings, **Chat context budget**, default 60,000 tokens, accepted from 16,000 to 400,000) caps what the app adds to one question: the fixed instructions, the directory and the fetched pieces together. A number outside that range is refused with a sentence that names the range; leave the field blank for the default. A piece that does not fit is left out and the answer says so. The directory itself is held to half of the budget by a test, so growing documents or a large inspection cannot break the chat. If the server still refuses a question as too large, the chat says whose doing it is: when the question alone is over the budget it shows the server's text; when the earlier turns of the chat are the bulk it says the chat is too long and to start a new one; otherwise it says "This is a Camerata bug: the assistant's context grew past its limit. Please report it." and names this setting.
 
@@ -4329,7 +4347,10 @@ In the app, **Run what remains** shows the plan with "Cannot resume now:" and th
 Everything else is the saved run's.
 
 A resume refuses, in plain words, when its stored answers would no longer fit: the repository is at
-another commit; a file was edited or added; the models or the rules differ; or this is another
+another commit; a file was edited or added (an untracked file, one not yet added to git, counts by
+its content too, so editing it between attempts refuses the resume, though git itself shows no
+change; a file inside a submodule counts by its content too, whatever the submodule's `ignore`
+setting, and so does a link or a file put where a submodule was); the repository's folder leads to another folder than the one the run read (a link moved); the models or the rules differ; or this is another
 build of Camerata (the build that starts an inspection must finish it: a different commit, a build
 with uncommitted changes where the run began clean, or changed prompts or rule library all refuse). It also refuses while another process works on the same run. A run that is
 already complete says so and does nothing.
@@ -4346,6 +4367,13 @@ pattern is refused with the pattern and the name to write instead.
 name it.
 The saved `--export` is kept as typed: a resume from another folder with no `--export` writes the
 package relative to the folder it runs in, so give `--export` as a full path or again on the resume.
+
+When `--repo` is, or goes through, a symbolic link, the run also records the folder the link led to
+when it started. That folder stays one the client files may not name, whatever the link does later.
+If the link is moved to another folder before a resume, a rerun or a recheck, it is refused, naming
+the link and both folders: point the link back, or start a new run. A run saved by an older build
+did not record that folder: it is accepted only while its saved `--repo` path has no link in it,
+and refused, naming the path, when the path goes through a link today (start a new run).
 
 **`--repo` must be the repository's own folder, never a folder inside it.** git reads a subfolder
 (`src/api` inside a clone of `acme/widgets`, say) as the whole repository, so an inspection of it

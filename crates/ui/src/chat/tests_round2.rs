@@ -300,12 +300,22 @@ async fn a_router_call_that_never_returns_falls_back_to_the_keyword_answer() {
 /// project, so a new doc cannot re-break the chat on the projects home.
 #[test]
 fn every_source_with_no_project_open_is_in_the_shared_project_free_list() {
+    // Three finished turns, so the earlier-turns source (`turn:<n>`) exists too (#1136 part 2).
+    let turn = |n: usize| crate::chat::turn_summary::TurnRecord {
+        user: format!("question {n}"),
+        assistant: format!("answer {n}"),
+        summary: None,
+    };
     let ctx = ChatContext {
         rules_catalog: catalog(),
+        // Learnings belong to a project; with none open they must not appear at all.
+        learnings: vec![],
         ..ChatContext::default()
-    };
+    }
+    .with_turns(vec![turn(1), turn(2), turn(3)]);
     let registry = ctx.registry();
-    assert_eq!(registry.sources().len(), CHAT_DOCS.len() + 1);
+    assert_eq!(registry.sources().len(), CHAT_DOCS.len() + 2);
+    assert!(registry.sources().iter().all(|s| s.id() != "learnings"));
     for s in registry.sources() {
         assert!(
             PROJECT_FREE_SOURCE_IDS.contains(&s.id()),
