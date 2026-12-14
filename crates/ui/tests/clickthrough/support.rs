@@ -1414,14 +1414,9 @@ impl Stack {
     /// on screen. Read what a toast said from here, never from the screen (#775).
     #[allow(dead_code)]
     pub fn toasts(&self) -> Vec<String> {
-        self.js("T.toasts()")
-            .as_array()
-            .map(|all| {
-                all.iter()
-                    .filter_map(|t| t.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
+        // An array comes back from the page as a handle, not a value: ask for its JSON.
+        serde_json::from_str(&self.js_string("JSON.stringify(T.toasts())"))
+            .expect("the page's toast record is a JSON list of strings")
     }
 
     /// Wait until a toast reading `text` has been shown since the page loaded, even if it has
