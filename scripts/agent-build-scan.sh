@@ -35,7 +35,9 @@ else
   printf '%s\n' "$key" > "$keyfile"
   if grep -rqF -f "$keyfile" "$out" 2> /dev/null; then hit=1; fi
   if [ "$hit" -eq 0 ] && git -C "$repo" rev-parse --verify --quiet "${branch}^{commit}" > /dev/null; then
-    if git -C "$repo" log -p --no-color -m "${start}..${branch}" 2> /dev/null | grep -qF -f "$keyfile"; then hit=1; fi
+    # No -q: grep -q exits at the first match, git log then dies of SIGPIPE and pipefail would read
+    # a match as "no match". The output is discarded instead.
+    if git -C "$repo" log -p --no-color -m "${start}..${branch}" 2> /dev/null | grep -F -f "$keyfile" > /dev/null; then hit=1; fi
   fi
   if [ "$hit" -eq 1 ]; then
     echo "agent-build-scan: the API key value was found in the agent output; the output is withheld" >&2
