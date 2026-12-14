@@ -417,13 +417,13 @@ fn QueueTable(
         table { class: "site-table queue-table",
             colgroup {
                 col { style: "width: 40px" }
-                col { style: "width: 15%" }
-                col { style: "width: 8%" }
+                col { style: "width: 14%" }
+                col { style: "width: 10%" }
+                col { style: "width: 10%" }
                 col { style: "width: 12%" }
+                col { style: "width: 9%" }
                 col { style: "width: 13%" }
-                col { style: "width: 9%" }
-                col { style: "width: 12%" }
-                col { style: "width: 9%" }
+                col { style: "width: 10%" }
                 col { style: "width: 64px" }
                 col { style: "width: 64px" }
             }
@@ -578,7 +578,10 @@ fn QueueRowView(
                     "{node_cell(&row)}"
                 }
             }
-            td { class: "col-loc", title: "{site.repo}", "{file_line(site)}" }
+            td { class: "col-loc", title: "{site.repo}",
+                // Cut from the left like the Tree's: the file name and the line always show.
+                span { class: "site-loc", "{file_line(site)}" }
+            }
             td { class: "col-s1", title: "{site.stage1.reason}", "{stage1_cell(site)}" }
             td { class: "col-why", title: "{why}", "{why}" }
             td { class: "col-dec",

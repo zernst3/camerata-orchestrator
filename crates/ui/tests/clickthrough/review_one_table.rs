@@ -38,13 +38,27 @@ const MID_WORD_BREAKS_JS: &str = r#"(() => {
   return JSON.stringify(bad);
 })()"#;
 
-/// The text of every header cell of `table` that is wider than its cell (cut off), as JSON.
+/// The text of every header cell of `table` whose label does not show whole, as JSON. A label is
+/// cut when the cell or anything inside it hides some of it (`scrollWidth > clientWidth`, no
+/// tolerance) or when its text is wider than the room inside the cell's padding, even by a pixel
+/// (a one to four pixel overrun draws "STAG..." with an ellipsis or a clipped letter).
 fn cut_headers_js(table: &str) -> String {
-    format!(
-        "JSON.stringify([...document.querySelectorAll('{table} th')]\
-         .filter(th => th.scrollWidth > th.clientWidth + 1)\
-         .map(th => th.textContent.trim()))"
-    )
+    r#"JSON.stringify([...document.querySelectorAll('TABLE th')].filter(th => {
+  if (th.getBoundingClientRect().width === 0) return false;
+  for (const e of [th, ...th.querySelectorAll('*')]) {
+    if (e.scrollWidth > e.clientWidth) return true;
+    const cs = getComputedStyle(e);
+    const room = e.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    for (const n of e.childNodes) {
+      if (n.nodeType !== 3 || !n.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      if (range.getBoundingClientRect().width > room + 0.25) return true;
+    }
+  }
+  return false;
+}).map(th => th.textContent.trim()))"#
+        .replace("TABLE", table)
 }
 
 /// Open the sub-group that holds the site `id` in the tree lane, and its row's pane.
@@ -794,34 +808,44 @@ fn the_escalations_table_fits_beside_its_pane_from_1440_down_to_1000() {
 
 /// The cells of the first visible rows that spill past their column, as JSON. A chip or a button is
 /// whole when its cell has nothing hidden (`scrollWidth <= clientWidth`) and nothing of it lies right
-/// of the cell. Headline and Stage 2 may shorten with an ellipsis, so they are left out; File:line
-/// must show its tail (the file name and the line) when the path is cut.
-fn whole_cells_js(table: &str) -> String {
+/// of the box that clips it (the nearest ancestor with an overflow, else the cell inside its padding:
+/// a chip can be cut by its own span a few pixels before the cell's edge). Headline and Stage 2 may
+/// shorten with an ellipsis, so they are left out. In the Tree, File:line must show its tail (the
+/// file name and the line) when the path is cut, Stage 1 must read on one line, and every kind the UI
+/// can show must fit the Kind column; in both tables a "Possible false positive" chip must fit.
+fn whole_cells_js(table: &str, tree: bool) -> String {
     r#"(() => {
   const bad = [];
+  const tree = TREE;
   const box = document.querySelector('TABLE').getBoundingClientRect();
   const rows = [...document.querySelectorAll('TABLE tbody tr.site-row')].filter(tr => {
     const r = tr.getBoundingClientRect();
     return r.top >= box.top && r.bottom <= Math.min(box.bottom, innerHeight);
-  }).slice(0, 6);
-  if (rows.length === 0) bad.push('no visible row');
+  }).slice(0, 12);
+  if (rows.length === 0) return JSON.stringify(['no visible row']);
+  // The room a thing has to the right: its clipping box, inside the cell's padding when that is it.
+  const room = (el, td) => {
+    let c = el.parentElement;
+    while (c !== td && getComputedStyle(c).overflowX === 'visible') c = c.parentElement;
+    const cs = getComputedStyle(c);
+    return c.getBoundingClientRect().right - (c === td ? parseFloat(cs.paddingRight) : 0);
+  };
+  const whole = (el, td, what) => {
+    const r = el.getBoundingClientRect();
+    if (el.scrollWidth > el.clientWidth + 1 || r.right > room(el, td) + 0.5) bad.push(what + ' "' + el.textContent.trim() + '" is cut');
+  };
   let widest = 0;
   for (const tr of rows) {
     const name = (tr.querySelector('.col-loc') || tr).textContent.trim().slice(-24);
     for (const td of tr.querySelectorAll('td')) {
-      const t = td.getBoundingClientRect();
-      if (td.scrollWidth > td.clientWidth + 1) bad.push(name + ': a cell has hidden content (' + td.className + td.querySelector('span')?.className + ')');
-      for (const el of td.querySelectorAll('.col-kind > *, .col-sev > *, .mark-cell > *, .col-ask button, .col-dec, .col-s1')) {
-        const r = el.getBoundingClientRect();
-        if (el.scrollWidth > el.clientWidth + 1 || r.right > t.right + 1) {
-          bad.push(name + ': ' + el.className + ' "' + el.textContent.trim() + '" is cut');
-        }
+      const ellipsis = !tree && ['col-node', 'col-loc', 'col-why'].some(c => td.classList.contains(c));
+      if (!ellipsis && td.scrollWidth > td.clientWidth + 1) bad.push(name + ': a cell has hidden content (' + td.className + ' ' + (td.querySelector('span') || {}).className + ')');
+      for (const el of td.querySelectorAll('.col-kind > *, .col-sev > *, .mark-cell > *, .col-ask button, .col-dec, .col-s1, .col-reason > span[class^="mark-"]')) {
+        whole(el, td, name + ': ' + el.className);
       }
     }
-    const chips = tr.querySelectorAll('.mark-cell > *').length;
-    widest = Math.max(widest, chips);
     const loc = tr.querySelector('.site-loc');
-    if (loc) {
+    if (tree && loc) {
       const cell = tr.querySelector('.col-loc').getBoundingClientRect();
       const range = document.createRange();
       range.selectNodeContents(loc);
@@ -829,11 +853,77 @@ fn whole_cells_js(table: &str) -> String {
       const last = rects[rects.length - 1];
       if (last && last.right > cell.right + 1) bad.push(name + ': File:line is cut from the right, so the line is hidden');
     }
+    const s1 = tr.querySelector('.col-s1');
+    if (tree && s1) {
+      const line = parseFloat(getComputedStyle(s1).lineHeight) || 15;
+      if (s1.getBoundingClientRect().height > 1.5 * line) bad.push(name + ': Stage 1 "' + s1.textContent.trim() + '" takes two lines');
+    }
   }
-  if (widest < 2) bad.push('no visible row has two markers (the most is ' + widest + ')');
+  // The check is not empty: some row of the table (seen or not) carries two markers, and the visible
+  // rows are the ones inspected above.
+  for (const tr of document.querySelectorAll('TABLE tbody tr.site-row')) widest = Math.max(widest, tr.querySelectorAll('.mark-cell > *').length);
+  if (tree && widest < 2) bad.push('no row has two markers (the most is ' + widest + ')');
+  // What the seed's rows do not show, put into the first row for one script call and taken out.
+  const first = rows[0];
+  if (tree) {
+    const kinds = [['kind-defect', 'Defect'], ['kind-deviation', 'Deviation'], ['kind-unspecified', 'Unspecified'],
+      ['kind-informational', 'Convention observed'], ['kind-informational', 'No convention'], ['kind-informational', 'Not assessed']];
+    const cell = first.querySelector('.col-kind');
+    const td = cell.closest('td');
+    const saved = cell.innerHTML;
+    for (const [cls, label] of kinds) {
+      cell.innerHTML = '<span class="kind-chip ' + cls + '">' + label + '</span>';
+      whole(cell.firstChild, td, 'Kind chip');
+    }
+    cell.innerHTML = saved;
+    const s1cell = first.querySelector('.col-s1');
+    const s1saved = s1cell.innerHTML;
+    s1cell.innerHTML = '<span>? medium</span>';
+    const line = parseFloat(getComputedStyle(s1cell).lineHeight) || 15;
+    if (s1cell.getBoundingClientRect().height > 1.5 * line) bad.push('Stage 1 "? medium" takes two lines');
+    s1cell.innerHTML = s1saved;
+  } else {
+    const cell = first.querySelector('.col-reason');
+    const chip = document.createElement('span');
+    chip.className = 'mark-fp';
+    chip.textContent = 'Possible false positive';
+    cell.appendChild(chip);
+    whole(chip, cell, 'Reason chip');
+    chip.remove();
+  }
   return JSON.stringify(bad);
 })()"#
     .replace("TABLE", table)
+    .replace("TREE", if tree { "true" } else { "false" })
+}
+
+/// Whether paths are drawn in the order written, in the first row of `table`: for a path that starts
+/// with a dot and one that starts with a number folder, every character's box must lie right of the
+/// one before it. The text is put into the cell for one script call and taken out again.
+fn path_order_js(table: &str) -> String {
+    r#"(() => {
+  const bad = [];
+  const cell = document.querySelector('TABLE tbody tr.site-row .col-loc');
+  if (!cell) return JSON.stringify(['no File:line cell']);
+  const box = cell.querySelector('.site-loc') || cell;
+  const saved = box.textContent;
+  for (const path of ['.github/workflows/ci.yml:12', '2024/report.ts:3']) {
+    box.textContent = path;
+    const node = box.firstChild;
+    let before = -Infinity;
+    for (let i = 0; i < path.length; i++) {
+      const range = document.createRange();
+      range.setStart(node, i);
+      range.setEnd(node, i + 1);
+      const left = range.getBoundingClientRect().left;
+      if (left < before - 0.5) { bad.push(path + ': character ' + i + ' is drawn left of the one before it'); break; }
+      before = left;
+    }
+  }
+  box.textContent = saved;
+  return JSON.stringify(bad);
+})()"#
+        .replace("TABLE", table)
 }
 
 /// A group header whose content is not on its chevron's line, or whose "Show next" button is cut.
@@ -847,6 +937,7 @@ fn group_header_problems_js(table: &str) -> String {
   const box = document.querySelector('TABLE').getBoundingClientRect();
   let seen = 0;
   const injected = [];
+  const kept = [];
   for (const tr of document.querySelectorAll('TABLE tr.chorale-group-header')) {
     const row = tr.getBoundingClientRect();
     if (row.bottom < box.top || row.top > box.bottom) continue;
@@ -863,7 +954,22 @@ fn group_header_problems_js(table: &str) -> String {
       node.appendChild(more);
       injected.push(more);
     }
-    const name = (tr.querySelector('.tree-label') || tr).textContent.trim().slice(0, 24);
+    // A name of about forty characters beside "Show next": it wraps onto a second line whole, never
+    // an ellipsis ("Handlers that s...").
+    const label = tr.querySelector('.tree-label');
+    if (label && !label.dataset.camerataKept) {
+      label.dataset.camerataKept = label.textContent;
+      label.textContent = 'Handlers that should validate every input';
+      kept.push(label);
+    }
+    const name = (label || tr).textContent.trim().slice(0, 24);
+    if (label) {
+      const ls = getComputedStyle(label);
+      if (label.scrollWidth > label.clientWidth + 1 || label.scrollHeight > label.clientHeight + 1) bad.push(name + ': the group name is cut');
+      if (ls.textOverflow === 'ellipsis' && ls.whiteSpace === 'nowrap') bad.push(name + ': the group name can end in an ellipsis');
+      const lr = label.getBoundingClientRect();
+      if (lr.right > row.right + 1) bad.push(name + ': the group name runs past the row');
+    }
     if (!chevron || !content) { bad.push(name + ': no chevron or no content'); continue; }
     const c = chevron.getBoundingClientRect();
     const t = content.getBoundingClientRect();
@@ -876,6 +982,7 @@ fn group_header_problems_js(table: &str) -> String {
   }
   if (seen === 0) bad.push('no group header in view');
   for (const more of injected) more.remove();
+  for (const l of kept) { l.textContent = l.dataset.camerataKept; delete l.dataset.camerataKept; }
   return JSON.stringify(bad);
 })()"#
     .replace("TABLE", table)
@@ -914,7 +1021,7 @@ fn the_tree_shows_every_chip_button_and_path_end_whole() {
     for width in [1440, 1280, 1101, 1000] {
         at_width(&stack, width);
         assert_eq!(
-            stack.js_string(&whole_cells_js(".review-table")),
+            stack.js_string(&whole_cells_js(".review-table", true)),
             "[]",
             "a chip, a button or a path is cut at {width} wide"
         );
@@ -969,5 +1076,119 @@ fn the_tree_columns_share_the_box_and_scroll_only_when_it_is_narrower_than_their
     assert!(
         wide > narrow + 25.0,
         "the stacked table (965 wide) gives Headline more than the beside one: {wide} against {narrow}"
+    );
+}
+
+#[test]
+fn the_tree_draws_a_path_in_the_order_it_is_written() {
+    let stack = open_the_tree_table();
+    for width in [1440, 1000] {
+        at_width(&stack, width);
+        assert_eq!(
+            stack.js_string(&path_order_js(".review-table")),
+            "[]",
+            "a path is drawn out of order in the Tree at {width} wide"
+        );
+    }
+}
+
+/// Open the Escalations queue with a row's pane beside it.
+fn open_the_queue() -> Stack {
+    let stack = Stack::open(Seed::Base);
+    stack.click(".triage-tab", "Escalations");
+    stack.wait_for("a queue row", "T.count('.queue-row') > 0");
+    stack.click(".queue-row .col-loc", "");
+    stack.wait_for("its pane", "T.count('.site-detail') > 0");
+    stack
+}
+
+#[test]
+fn the_queue_draws_a_path_in_the_order_it_is_written_and_cuts_it_from_the_left() {
+    let stack = open_the_queue();
+    for width in [1440, 1000] {
+        at_width(&stack, width);
+        assert_eq!(
+            stack.js_string(&path_order_js(".queue-region")),
+            "[]",
+            "a path is drawn out of order in the queue at {width} wide (a dot or a number folder moved to the end)"
+        );
+    }
+}
+
+#[test]
+fn the_queue_shows_every_chip_and_button_whole() {
+    let stack = open_the_queue();
+    for width in [1440, 1280, 1101, 1000] {
+        at_width(&stack, width);
+        assert_eq!(
+            stack.js_string(&whole_cells_js(".queue-region", false)),
+            "[]",
+            "a chip or a button is cut in the queue at {width} wide"
+        );
+    }
+}
+
+#[test]
+fn the_queue_decision_sits_in_the_middle_of_its_row_like_the_other_cells() {
+    let stack = open_the_queue();
+    at_width(&stack, 1440);
+    assert_eq!(
+        stack.js_string(
+            r#"(() => {
+  const tr = [...document.querySelectorAll('.queue-region tr.queue-row')][0];
+  const mid = el => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
+  const dec = tr.querySelector('.col-dec');
+  const sev = tr.querySelector('.col-sev');
+  const row = tr.getBoundingClientRect();
+  const d = Math.abs(mid(dec.firstElementChild || dec) - mid(tr));
+  const bad = [];
+  if (getComputedStyle(dec).verticalAlign !== getComputedStyle(sev).verticalAlign) bad.push('Decision aligns ' + getComputedStyle(dec).verticalAlign + ', Severity ' + getComputedStyle(sev).verticalAlign);
+  if (d > 3) bad.push('the Decision text is ' + Math.round(d) + 'px off the middle of its row');
+  if (getComputedStyle(dec).display !== getComputedStyle(sev).display) bad.push('Decision is display ' + getComputedStyle(dec).display + ', Severity ' + getComputedStyle(sev).display);
+  return JSON.stringify(bad);
+})()"#
+        ),
+        "[]"
+    );
+}
+
+#[test]
+fn dragging_the_headline_handle_right_only_grows_the_column() {
+    let stack = open_the_tree_table();
+    at_width(&stack, 1440);
+    let table = ".review-table";
+    let start = header_width_in(&stack, table, "Headline");
+    let (x, y) = handle_in(&stack, table, "Headline");
+    // Press, then move right in steps: the column is never narrower than where it started.
+    stack.drag((x, y), (x + 40.0, y));
+    let after = header_width_in(&stack, table, "Headline");
+    assert!(
+        after >= start - 1.0,
+        "a drag to the right made Headline narrower: {start} before, {after} after"
+    );
+    assert!(
+        (after - (start + 40.0)).abs() < 6.0,
+        "a drag of 40px should move the edge 40px: {start} before, {after} after"
+    );
+}
+
+#[test]
+fn the_tree_does_not_scroll_sideways_at_1280_with_always_shown_scrollbars() {
+    let stack = open_the_tree_table();
+    // Classic scrollbars take 15px of the box (a Mac with a mouse, or "always show scroll bars").
+    stack.js(
+        "(() => { const s = document.createElement('style'); s.id = 'classic-scrollbars'; \
+         s.textContent = '*::-webkit-scrollbar { width: 15px; height: 15px; -webkit-appearance: none } \
+         *::-webkit-scrollbar-thumb { background: #888 }'; document.head.appendChild(s); })()",
+    );
+    at_width(&stack, 1280);
+    assert_eq!(
+        stack.js_string(&scrolls_sideways_js(".review-table")),
+        "false",
+        "the table scrolls sideways at 1280 with classic scrollbars"
+    );
+    assert_eq!(
+        stack.js_string(&fit_problems_js(".review-table", ".site-detail")),
+        "[]"
     );
 }

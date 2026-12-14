@@ -7276,13 +7276,21 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
   vertical-align: middle; overflow: visible !important; white-space: normal !important;
 }
 .review-table .chorale-group-header-content .tree-node { flex-wrap: wrap; width: 100%; box-sizing: border-box; min-width: 0; }
-.review-table .chorale-group-header-content .tree-label { flex: 1 1 8em; }
+/* The name wraps onto a second line (the chevron stays on the first) rather than ending in an ellipsis;
+   its full text is its hover either way. */
+.review-table .chorale-group-header-content .tree-label {
+  flex: 1 1 8em; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word;
+}
 .review-table .chorale-group-header-content .sites-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .review-table .chorale-group-header-content .sites-more button { flex: none; white-space: nowrap; }
 /* The review table is drawn at the size of the rest of the cockpit's tables (12px cells, 10px
    upper-case headers), so its default widths fit the lane beside the pane (#1137). A header is never
    cut: its column is as wide as the whole label. */
-.review-table table { font-size: 12px; min-width: 680px; }
+.review-table table { font-size: 12px; min-width: 660px; }
+/* The Kind chip is as wide as its widest word in this table ("Unspecified"); a longer kind ("Convention
+   observed") wraps between words rather than being cut. */
+.review-table .col-kind { white-space: normal; text-overflow: clip; }
+.review-table .col-kind .kind-chip { white-space: normal; padding: 1px 3px; letter-spacing: .02em; text-align: center; }
 .review-table th {
   font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
   white-space: nowrap; overflow: visible; text-overflow: clip;
@@ -7364,6 +7372,14 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .queue-region:focus, .queue-region:focus-within { outline: 2px solid #4a90e2; outline-offset: 2px; border-radius: 3px; }
 .queue-table .col-rank { text-align: right; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .queue-table td.col-reason { white-space: normal; overflow-wrap: anywhere; }
+/* A chip in the Reason cell wraps between its words ("Possible false positive") rather than being cut. */
+.queue-table td.col-reason > span[class^="mark-"] { white-space: normal; max-width: 100%; }
+/* Decision and File:line are cells again here (the shared `.site-row .col-dec` makes a block of them,
+   which put the Decision at the top of its row): the same middle as every other cell. */
+.queue-table td.col-dec, .queue-table td.col-loc { display: table-cell; vertical-align: middle; line-height: 1.25; }
+.queue-table th { padding-left: 4px; padding-right: 4px; }
+.queue-table td { padding-left: 4px; padding-right: 4px; }
+.queue-table .tree-badge { padding: 1px 5px; }
 .queue-table td.col-node { white-space: nowrap; }
 .queue-table th.col-need { letter-spacing: 0; }
 /* Stage 1 wraps rather than clips ("Y medi..." reads as a different value); the Stage 2 why gives

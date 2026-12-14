@@ -1517,9 +1517,10 @@ The tree is the main place to work. The left column is the tree and the right co
 of whatever the cursor is on (a node or a place).
 
 - **One table.** The Tree lane is one table with one header for the whole table. The area, the
-  rule and the rule group are nested group rows of one line each: an arrow (Open or Close), a green
+  rule and the rule group are nested group rows: an arrow (Open or Close), a green
   check when every place under it is decided, its label, a "N flags" tag when the group reviewer
-  flagged it, and a counts line such as `312 sites · 4 esc · 2 outl · 12 new · 298 decided`. The
+  flagged it, and a counts line such as `312 sites · 4 esc · 2 outl · 12 new · 298 decided`. A long
+  title or counts line wraps onto a second line of the row, and the arrow stays on the first. The
   words are: `esc` escalated, `outl` outliers, `new` new since a decision, `stale` stale, `held`
   held, `decided` decided. The review screens call a place a "site".
 - **Opening a group** shows its sites in the same table. The first page of every group is read
@@ -1532,7 +1533,13 @@ of whatever the cursor is on (a node or a place).
   dragged wider by the border of its header. The widths are kept for this table across reloads,
   and **Reset widths** above the table puts every column back to its default (it is off while
   nothing has been dragged). A cell that is longer than its column shows its full text when you
-  hover it, and words are never broken in the middle.
+  hover it, and words are never broken in the middle. **File:line** is cut from the left when it
+  does not fit, so the file name and the line always show (`...rs/users13.ts:341`); hover it for the
+  full path and the repository. Every chip and button shows whole, and a header is never cut. The
+  columns have the width their content needs and **Headline** takes the room that is left, so a
+  wider window gives it more. In a window too narrow for all the columns (about 1100 pixels wide,
+  with the detail beside the table) the table scrolls sideways inside its own box; it never runs
+  under the detail and no column is cut off.
 - **State tabs, chips and search.** Above the table, the tabs **All**, **Unresolved**,
   **Confirmed**, **Ignored**, **False positive**, **Tech debt**, **Merged** and **Held** show only
   the rows in that state (a row put back from the engine's thrown-out set is Unresolved until you
@@ -1563,7 +1570,8 @@ of whatever the cursor is on (a node or a place).
   the widths are kept across reloads, **Reset widths** puts them back, and no header is cut off.
   Double-click a border to reset one column.
 - **What changed (#1137), the merge.** The Tree lane's table is now one table with one header (it
-  was a table for every group), with columns you can drag and reset, group rows of one line, state
+  was a table for every group), with columns you can drag and reset, group rows whose title, counts and buttons start on the
+  line of the arrow (they wrap onto a second line when the window is narrow), state
   tabs, chips and a search box, and links that jump (with Back to) from a possible duplicate, a
   merged row, a "decided with" pointer and a group's outliers. A jump that the view would hide
   switches the tab or clears the filter. The Escalations and the Flat view lanes are still their

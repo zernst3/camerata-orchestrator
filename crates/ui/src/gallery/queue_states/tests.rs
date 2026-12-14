@@ -248,7 +248,7 @@ fn the_stage_1_cell_wraps_and_the_why_gives_up_the_room() {
     // leave the table no wider than its lane, so it never runs under the pane (#1137).
     assert!(
         html.contains(
-            "<col style=\"width: 9%\"/><col style=\"width: 12%\"/><col style=\"width: 9%\"/>"
+            "<col style=\"width: 9%\"/><col style=\"width: 13%\"/><col style=\"width: 10%\"/>"
         ),
         "Stage 1, the why and the decision keep their widths"
     );

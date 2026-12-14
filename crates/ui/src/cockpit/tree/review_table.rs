@@ -126,6 +126,37 @@ pub(crate) fn row_classes(r: &ReviewRow) -> String {
     class
 }
 
+/// Takes a drag of the Headline handle from chorale: the press is read here (before chorale sees
+/// it), the column's own width is the start, and each move sends the new width to the table. A
+/// double-click on the handle (reset) is still chorale's.
+const HEADLINE_DRAG_JS: &str = r#"
+(function () {
+  if (window.__camerataHeadlineDragOff) window.__camerataHeadlineDragOff();
+  let drag = null;
+  const down = (e) => {
+    if (e.button !== 0 || !e.target || !e.target.closest) return;
+    const th = e.target.closest('.review-table thead th');
+    if (!th || e.target.style.cursor !== 'col-resize') return;
+    if (!th.textContent.trim().startsWith('Headline')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    drag = { x: e.clientX, w: th.getBoundingClientRect().width };
+  };
+  const move = (e) => {
+    if (drag) dioxus.send(Math.max(40, drag.w + e.clientX - drag.x));
+  };
+  const up = () => { drag = null; };
+  document.addEventListener('mousedown', down, true);
+  document.addEventListener('mousemove', move, true);
+  document.addEventListener('mouseup', up, true);
+  window.__camerataHeadlineDragOff = () => {
+    document.removeEventListener('mousedown', down, true);
+    document.removeEventListener('mousemove', move, true);
+    document.removeEventListener('mouseup', up, true);
+  };
+})();
+"#;
+
 /// The columns: three hidden group columns (the node ids the table groups by) and the ten a
 /// reviewer reads (#1137).
 ///
@@ -148,21 +179,21 @@ pub(crate) fn review_columns() -> Vec<ColumnDef<ReviewRow>> {
         text(COL_CATEGORY, "Category", Some(10.0), |r| r.path[0].clone()),
         text(COL_RULE, "Rule", Some(10.0), |r| r.path[1].clone()),
         text(COL_GROUP, "Group", Some(10.0), |r| r.path[2].clone()),
-        text(COL_TICK, "", Some(26.0), |r| r.ticked.to_string()),
+        text(COL_TICK, "", Some(24.0), |r| r.ticked.to_string()),
         text(COL_MARKERS, "Markers", Some(84.0), |r| {
             marker_cell(&r.row).fold_label().unwrap_or_default()
         }),
-        text(COL_SEVERITY, "Severity", Some(72.0), |r| {
+        text(COL_SEVERITY, "Severity", Some(66.0), |r| {
             r.row.severity.clone()
         }),
-        text(COL_KIND, "Kind", Some(72.0), |r| {
+        text(COL_KIND, "Kind", Some(90.0), |r| {
             kind_tag_of(&r.row).to_string()
         }),
-        text(COL_LOC, "File:line", Some(96.0), |r| file_line(&r.row)),
+        text(COL_LOC, "File:line", Some(70.0), |r| file_line(&r.row)),
         text(COL_HEADLINE, "Headline", None, |r| r.row.headline.clone()),
-        text(COL_S1, "Stage 1", Some(56.0), |r| stage1_cell(&r.row)),
-        text(COL_S2, "Stage 2", Some(52.0), |r| stage2_cell(&r.row)),
-        text(COL_DECISION, "Decision", Some(84.0), |r| {
+        text(COL_S1, "Stage 1", Some(66.0), |r| stage1_cell(&r.row)),
+        text(COL_S2, "Stage 2", Some(66.0), |r| stage2_cell(&r.row)),
+        text(COL_DECISION, "Decision", Some(74.0), |r| {
             decision_cell(&r.row).label
         }),
         text(COL_ASK, "Ask", Some(56.0), |_| String::new()),
@@ -571,6 +602,17 @@ pub(crate) fn ReviewTable(
             }
             table
         }
+    });
+    // Headline has no default width (it takes what the others leave), so chorale would start a drag
+    // of its handle from a width of 100px and the column would first shrink. The drag is read here
+    // from the width the column has.
+    use_hook(move || {
+        spawn(async move {
+            let mut drag = dioxus::document::eval(HEADLINE_DRAG_JS);
+            while let Ok(width) = drag.recv::<f64>().await {
+                let _ = handle.set_column_width(COL_HEADLINE, width);
+            }
+        });
     });
     #[cfg(test)]
     TEST_HANDLE.with(|h| *h.borrow_mut() = Some(handle));

@@ -248,22 +248,40 @@ fn the_decision_cell_is_not_cut_by_the_stylesheet_and_has_the_room_for_its_word(
     assert_eq!(widths[5], None, "Headline takes the room left: {widths:?}");
     let fixed: Vec<u32> = widths.iter().flatten().copied().collect();
     assert_eq!(fixed.len(), 9, "the other nine have a width: {widths:?}");
-    // The fixed columns, the 80px Headline needs at least and the stylesheet's table minimum add up
-    // to what the Tree lane has beside its pane at 1280 (about 686px), so the table fits from there.
+    // The table's own minimum is read from the stylesheet: it holds the nine fixed columns and at
+    // least 64px of Headline (its header), and it is no wider than the Tree lane has beside its pane at 1280
+    // with classic scrollbars (686 less 15px), so the table does not scroll sideways from there.
+    let min_width: u32 = rule(".review-table table")
+        .split("min-width: ")
+        .nth(1)
+        .and_then(|t| t.split("px").next())
+        .and_then(|t| t.trim().parse().ok())
+        .expect("the table has a min-width in px");
+    let sum = fixed.iter().sum::<u32>();
     assert!(
-        fixed.iter().sum::<u32>() + 80 <= 686,
-        "the minimums fit the lane beside the pane: {widths:?}"
+        min_width >= sum + 64,
+        "the minimum ({min_width}) holds the fixed columns ({sum}) and 64px of Headline"
     );
-    // Decision holds "Unresolved" whole; Markers hold a chip whole; Severity and Stage 1 hold
-    // their headers; Ask holds its button.
     assert!(
-        widths[9].is_some() && widths[8] >= Some(84),
+        min_width <= 686 - 15,
+        "the minimum ({min_width}) fits the lane at 1280 with classic scrollbars"
+    );
+    // Decision holds "Unresolved" whole; Markers hold a chip whole; Kind holds "Unspecified" (the
+    // widest chip word, with the table's 3px chip padding); Severity and the Stage columns hold their
+    // headers; Stage 1 holds "N medium" on one line; Ask holds its button.
+    assert!(
+        widths[8] >= Some(74),
         "Decision holds its words whole: {widths:?}"
     );
     assert!(widths[1] >= Some(84), "a chip reads whole: {widths:?}");
+    assert!(widths[3] >= Some(90), "Kind holds Unspecified: {widths:?}");
     assert!(
-        widths[2] >= Some(72) && widths[6] >= Some(56),
-        "Severity and Stage 1 headers fit: {widths:?}"
+        widths[2] >= Some(66) && widths[6] >= Some(66) && widths[7] >= Some(66),
+        "Severity and the Stage headers fit: {widths:?}"
+    );
+    assert_eq!(
+        widths[6], widths[7],
+        "Stage 1 and Stage 2 are equal: {widths:?}"
     );
     assert!(widths[9] >= Some(56), "the Ask button fits: {widths:?}");
     assert_eq!(
