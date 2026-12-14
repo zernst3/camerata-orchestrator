@@ -29,7 +29,7 @@
 //! images were checked identical to it). What changed: a page is photographed only once it is
 //! ready (loaded, its fonts loaded, the viewport at the size asked for, every running animation
 //! and transition settled, two animation frames run with the layout unchanged and nothing
-//! moving, then the whole page repainted so no tile keeps stale pixels, #1145), never on a fixed sleep; a failure names the state, the step that
+//! moving, then the page revealed: every page is hidden from its first paint and drawn once, #1145), never on a fixed sleep; a failure names the state, the step that
 //! failed and Chrome's own words; and a state that fails is tried once more on a fresh Chrome, as
 //! a failed launch was before. `CAMERATA_VISUAL_CPU_SLOWDOWN=<N>` slows every page N times
 //! (Chrome's CPU throttling) to show the capture holds on a loaded machine. A page is photographed
@@ -768,8 +768,9 @@ fn shoot_queue_30k(photographer: &mut Worker, page: &Path, out: &Path) {
 /// tiles, and a tile drawn while the page was still taking shape kept what it drew, which
 /// nothing asked to redraw. Photographed right after "ready", on a loaded machine (every page 20
 /// times slower here), most shots differed from the one taken at speed, in a different run of rows
-/// each time. The capture now repaints the whole page before it photographs it. Eight loaded shots
-/// and one at speed must be the same pixels, and the tolerance stays at no changed pixel.
+/// each time. Every page is now hidden from its first paint and revealed once ready, so it is
+/// drawn once in its final layout. Eight loaded shots and one at speed must be the same pixels,
+/// and the tolerance stays at no changed pixel.
 #[test]
 fn queue_30k_is_photographed_the_same_pixels_loaded_or_not() {
     let (chrome, _) = installed_chrome();
@@ -835,20 +836,22 @@ fn a_one_pixel_style_change_on_the_ask_buttons_still_fails_the_check() {
     );
 }
 
-/// A page for the repaint tests: a 20 pixel square at the top left that is green until `script`
-/// marks the page, then red (a mark stays once made, so the photograph shows what happened while
-/// the page was shifted for its repaint). `head` is extra CSS or script.
-fn repaint_page(head: &str, body: &str) -> String {
+/// The style `prepare_page` adds so a page paints nothing until the capture reveals it (#1145),
+/// written out here so a test page is hidden whatever `prepare_page` does.
+const HIDE: &str = "<style id=\"camerata-hide-until-ready\">*, *::before, *::after \
+    { visibility: hidden !important; }</style>";
+
+/// A page with a green 20 pixel square at the top left, `head` extra head markup.
+fn square_page(head: &str) -> String {
     format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body {{ margin: 0; \
-         background: #121110; }} #m {{ width: 20px; height: 20px; background: #00ff00; }} \
-         html[data-marked] #m {{ background: #ff0000; }}</style>{head}</head>\
-         <body><div id=\"m\"></div>{body}</body></html>"
+         background: #121110; }} #m {{ width: 20px; height: 20px; background: #00ff00; }}</style>\
+         {head}</head><body><div id=\"m\"></div></body></html>"
     )
 }
 
-/// Write `html` as `name` under a fresh folder and photograph it at 1000 by `CAPTURE_HEIGHT`.
-fn photograph_repaint_page(tag: &str, html: &str) -> (PathBuf, Result<image::RgbaImage, String>) {
+/// Write `html` as `page.html` under a fresh folder and photograph it at 1000 by `CAPTURE_HEIGHT`.
+fn photograph_test_page(tag: &str, html: &str) -> (PathBuf, Result<image::RgbaImage, String>) {
     let (chrome, _) = installed_chrome();
     let dir = target_dir().join("visual-run").join(tag);
     if dir.exists() {
@@ -873,74 +876,78 @@ fn photograph_repaint_page(tag: &str, html: &str) -> (PathBuf, Result<image::Rgb
     (dir, shot)
 }
 
-/// #1145 review: the repaint must really shift the page, or it repaints nothing and the shot
-/// would still say it was repainted. A page that puts the shift back at once (here a script, as a
-/// style it cannot be overridden by can stand for) is never photographed: the shot fails, naming
-/// why, instead of answering "repainted" for a page that was not.
+/// #1145 round 3: a page is hidden from its first paint and revealed once, when it is ready, so
+/// everything is drawn once in its final layout. (Round 2 repainted the page in place by shifting
+/// it; on a Mac that left four corner pixels of one panel drawn two ways, at random. Nothing is
+/// shifted or redrawn now.) The page here is hidden by `HIDE`; the photograph must show it.
 #[test]
-fn a_page_that_undoes_the_repaint_shift_is_not_photographed() {
-    let html = repaint_page(
-        "<script>addEventListener('DOMContentLoaded', () => { new MutationObserver(() => { \
-         if (document.body.style.marginTop) document.body.style.removeProperty('margin-top'); \
-         }).observe(document.body, { attributes: true, attributeFilter: ['style'] }); });</script>",
-        "",
+fn a_page_hidden_until_ready_is_photographed_revealed() {
+    let (dir, shot) = photograph_test_page("hidden-revealed", &square_page(HIDE));
+    let img = shot.unwrap_or_else(|e| panic!("the page could not be photographed: {e}"));
+    assert_eq!(
+        img.get_pixel(10, 10).0,
+        [0, 255, 0, 255],
+        "the page was photographed while still hidden ({})",
+        dir.display()
     );
-    let (dir, shot) = photograph_repaint_page("repaint-undone", &html);
+}
+
+/// #1145 round 3, fail closed: a page that cannot be revealed (here a script puts its hiding
+/// style back) is not photographed: the shot fails, naming why, instead of photographing blank.
+#[test]
+fn a_page_that_cannot_be_revealed_is_not_photographed() {
+    let html = square_page(&format!(
+        "{HIDE}<script>new MutationObserver(() => {{ if (!document.getElementById(\
+         'camerata-hide-until-ready')) {{ document.head.insertAdjacentHTML('beforeend', \
+         {HIDE:?}); }} }}).observe(document.head, {{ childList: true }});</script>"
+    ));
+    let (dir, shot) = photograph_test_page("hidden-stuck", &html);
     let why = shot.err().unwrap_or_else(|| {
         panic!(
-            "a page that undoes the repaint shift was photographed as repainted ({})",
+            "a page that cannot be revealed was photographed ({})",
             dir.display()
         )
     });
     assert!(
-        why.contains("the repaint shift did not take effect"),
-        "the shot failed, but not for the shift: {why}"
+        why.contains("could not be revealed"),
+        "the shot failed, but not for the reveal: {why}"
     );
 }
 
-/// #1145 review: a stylesheet rule about the body's margin (even an `!important` one) must not
-/// stop the shift, or the page would be marked repainted without being so. The page marks itself
-/// when its body is shifted; the photograph must show the mark.
+/// #1145 round 3: `findings/held-rows @1000` came out two ways at random on a Mac (four pixels at
+/// the corner of the detail panel, where it meets the right edge of the viewport, a delta of 1).
+/// It is stable on Linux, so this cannot be red here; it is the check that fails on the Mac while
+/// the state is unstable: eight shots in one run, each in a fresh tab, all the same pixels.
 #[test]
-fn an_important_stylesheet_margin_does_not_stop_the_repaint_shift() {
-    let html = repaint_page(
-        "<style>body { margin: 0 !important; }</style><script>\
-         const tick = () => { if (document.body && document.body.getBoundingClientRect().top >= 1) \
-         document.documentElement.setAttribute('data-marked', ''); requestAnimationFrame(tick); }; \
-         requestAnimationFrame(tick);</script>",
-        "",
-    );
-    let (dir, shot) = photograph_repaint_page("repaint-important", &html);
-    let img = shot.unwrap_or_else(|e| panic!("the page could not be photographed: {e}"));
-    assert_eq!(
-        img.get_pixel(10, 10).0,
-        PROBE_COLOUR,
-        "the body was never shifted for the repaint, so a stylesheet rule blocked it ({})",
-        dir.display()
-    );
-}
-
-/// #1145 review: a scroll container can be drawn as a layer of its own, and a layer that is only
-/// moved is not redrawn. The repaint therefore also shifts what is inside every container that
-/// scrolls (the queue's table sits in one). The page marks itself when its container's inside is
-/// shifted; the photograph must show the mark.
-#[test]
-fn the_repaint_shifts_the_inside_of_a_scroll_container_too() {
-    let html = repaint_page(
-        "<script>const tick = () => { const sc = document.getElementById('sc'); \
-         if (sc && sc.firstElementChild.getBoundingClientRect().top - sc.getBoundingClientRect().top \
-         >= 1) document.documentElement.setAttribute('data-marked', ''); \
-         requestAnimationFrame(tick); }; requestAnimationFrame(tick);</script>",
-        "<div id=\"sc\" style=\"overflow: auto; height: 50px; will-change: transform;\">\
-         <div style=\"height: 400px;\">rows</div></div>",
-    );
-    let (dir, shot) = photograph_repaint_page("repaint-container", &html);
-    let img = shot.unwrap_or_else(|e| panic!("the page could not be photographed: {e}"));
-    assert_eq!(
-        img.get_pixel(10, 10).0,
-        PROBE_COLOUR,
-        "the inside of the scroll container was never shifted for the repaint ({})",
-        dir.display()
+fn findings_held_rows_at_1000_is_photographed_the_same_pixels_every_time() {
+    let (chrome, _) = installed_chrome();
+    let gallery = render_gallery("held-rows-repeat");
+    let page = gallery.join("findings/held-rows.html");
+    let mut photographer = Worker::new(&chrome, &gallery, "held".to_string(), None);
+    let first = gallery.join("held-rows-0.png");
+    if let Err(why) = photographer.shoot_with_retry(&page, 1000, MAX_CAPTURE_HEIGHT, &first) {
+        panic!("Chrome could not screenshot findings/held-rows: {why}");
+    }
+    let expected = pixels(&first);
+    let mut drifted = Vec::new();
+    for i in 1..8 {
+        let out = gallery.join(format!("held-rows-{i}.png"));
+        if let Err(why) = photographer.shoot_with_retry(&page, 1000, MAX_CAPTURE_HEIGHT, &out) {
+            panic!("Chrome could not screenshot findings/held-rows: {why}");
+        }
+        let (delta, changed) = pixel_stats(&expected, &pixels(&out), 0);
+        if changed > 0 {
+            drifted.push(format!(
+                "{}: {changed} pixels changed, largest channel delta {delta}",
+                out.display()
+            ));
+        }
+    }
+    assert!(
+        drifted.is_empty(),
+        "findings/held-rows at 1000 is photographed more than one way (compare with {}):\n{}",
+        first.display(),
+        drifted.join("\n")
     );
 }
 

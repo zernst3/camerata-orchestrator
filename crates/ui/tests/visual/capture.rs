@@ -10,7 +10,7 @@
 //! copy carries one, which runs while the page parses), no image, no lazy content, no web font
 //! that can load (every hostname is unresolvable, see visual.rs) and no animation (`FREEZE_STYLE`).
 //! What they do have is tiles: a tile of a long page drawn before the page took its final shape
-//! can keep stale pixels, so the page is repainted before it is photographed (#1145).
+//! can keep stale pixels, so each page is hidden from its first paint and revealed once ready (#1145).
 //!
 //! The steps here are the ones that command takes, in its order and with its own calls (a new
 //! target, the page loaded to its `load` event, `Browser.setContentsSize` to the exact size,
@@ -34,6 +34,8 @@ use watchdog::{watchdog, Killed};
 
 #[path = "browser_link.rs"]
 mod browser_link;
+
+use crate::compare::HIDE_STYLE_ID;
 use browser_link::BrowserLink;
 
 /// The watchdog shell's name in a process listing.
@@ -63,20 +65,21 @@ const READY_STEP: Duration = Duration::from_secs(2);
 ///    at this size exists, and no layout was pending. An animation or transition that started
 ///    during them makes the answer not ready (the next call settles it): the page is never
 ///    photographed while something on it moves;
-///  - the whole page is then repainted (the body and the inside of every scroll container shifted
-///    one pixel by an inline `!important` style, drawn, put back, drawn), the page has really moved
-///    while shifted and its layout is the same after: Chrome draws a long page in tiles, and a tile drawn while the page was
-///    still taking shape (its rows arriving, the window being resized) keeps what it drew when
-///    nothing asks it to redraw. Its pixels then differ by a few levels at the edges of rounded
-///    boxes and dotted underlines, in a different run of rows each time, more often the more
-///    loaded the machine is (#1145: `queue/30k @1440`, 5 of 8 shots at 20 times slower, none
-///    after). The page itself is laid out the same every time, so none of the other conditions
-///    sees it; the second look at the layout after the repaint is the proof it was put back.
+///  - the page is then revealed: `prepare_page` hides every gallery page from its first paint
+///    (`HIDE_STYLE`), and the hiding style is removed here, once everything above holds, so the
+///    page is drawn once in its final layout and never redrawn in place. Chrome draws a long page
+///    in tiles, and a tile drawn while the page was still taking shape kept what it drew, which
+///    differed by a few levels at the edges of rounded boxes and dotted underlines, in a different
+///    run of rows each time, more often the more loaded the machine was (#1145: `queue/30k @1440`,
+///    5 of 8 shots at 20 times slower). Repainting the page in place after the fact (round 2: a
+///    one pixel shift and back) fixed that, but on a Mac it left four pixels at one panel's corner
+///    drawn two ways at random, so nothing is repainted now. The page must have lost its hiding
+///    style and its layout must be unchanged. A page that never had the style is ready as it is.
 ///
 /// The gallery pages carry `FREEZE_STYLE`, so none of theirs ever runs and the settling leaves
 /// them as they are; it holds the capture still for a page whose motion the freeze does not reach
 /// (a script's animation, a style with higher precedence).
-const READY_JS: &str = r#"(async (w, h, step, name) => {
+const READY_JS: &str = r#"(async (w, h, step, name, hideId) => {
   const late = new Promise((done) => setTimeout(() => done('late'), step));
   const frame = () => new Promise((done) => requestAnimationFrame(() => done('frame')));
   const say = (why) => JSON.stringify({ ready: false, why });
@@ -130,42 +133,25 @@ const READY_JS: &str = r#"(async (w, h, step, name) => {
   const started = moving();
   if (started.length > 0) return say('started moving while checked: ' + named(started));
   if (layout() !== before) return say('the layout was still changing');
-  // Repaint the whole page, so no tile keeps what it drew while the page was taking shape
-  // (#1145): shifted one pixel, drawn, put back, drawn. The shift is an inline `!important`
-  // style, so no rule of the page's own can stop it. The body is shifted, and so is the inside of
-  // every container that scrolls: a container Chrome draws as a layer of its own is only moved by
-  // a shift of the body, and a layer that is only moved is not redrawn. The page must have
-  // really moved while shifted (else nothing was repainted and it is not ready), and its layout
-  // must come back exactly.
-  if (!document.body) return say('the page has no body to repaint');
-  const shifted = [[document.body, 'margin-top']];
-  for (const e of document.body.querySelectorAll('*')) {
-    const o = getComputedStyle(e);
-    if (/auto|scroll/.test(o.overflowX + ' ' + o.overflowY)) shifted.push([e, 'padding-top']);
-  }
-  const kept = shifted.map(([e, prop]) =>
-    [e.style.getPropertyValue(prop), e.style.getPropertyPriority(prop)]);
-  const putBack = () => shifted.forEach(([e, prop], i) => {
-    e.style.removeProperty(prop);
-    if (kept[i][0] !== '') e.style.setProperty(prop, kept[i][0], kept[i][1]);
-  });
-  shifted.forEach(([e, prop]) => e.style.setProperty(prop, '1px', 'important'));
-  for (let i = 0; i < 2; i++) {
-    if (await Promise.race([frame(), late]) === 'late') {
-      putBack();
-      return say('no frame was drawn while repainting');
+  // Reveal the page (#1145): `prepare_page` hides it from its first paint, so nothing has been
+  // drawn yet, and it is drawn once, now, in the layout every check above has just seen. Nothing
+  // is shifted or redrawn in place. A page that still has its hiding style after that is not
+  // ready: it would be photographed blank.
+  // The check is asked again until it answers ready, so a reveal made by an earlier ask is kept
+  // on the window: this ask may find the hiding style already gone.
+  const hide = document.getElementById(hideId);
+  if (hide) {
+    hide.remove();
+    window.__camerataRevealed = true;
+    for (let i = 0; i < 2; i++) {
+      if (await Promise.race([frame(), late]) === 'late') return say('no frame was drawn after revealing');
     }
+    if (document.getElementById(hideId)) return say('the page could not be revealed');
+    const revealing = moving();
+    if (revealing.length > 0) return say('started moving while revealing: ' + named(revealing));
+    if (layout() !== before) return say('the layout changed when the page was revealed');
   }
-  const moved = layout() !== before;
-  putBack();
-  if (!moved) return say('the repaint shift did not take effect');
-  for (let i = 0; i < 2; i++) {
-    if (await Promise.race([frame(), late]) === 'late') return say('no frame was drawn after repainting');
-  }
-  const repainting = moving();
-  if (repainting.length > 0) return say('started moving while repainting: ' + named(repainting));
-  if (layout() !== before) return say('the layout did not come back after repainting');
-  return JSON.stringify({ ready: true, repainted: true });
+  return JSON.stringify({ ready: true, revealed: window.__camerataRevealed === true });
 })"#;
 
 /// `CAMERATA_VISUAL_CPU_SLOWDOWN=<N>`: run every page N times slower than this machine can
@@ -395,10 +381,15 @@ impl Chrome {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let call = format!(
-            "{READY_JS}({width}, {height}, {}, {})",
+            "{READY_JS}({width}, {height}, {}, {}, {})",
             READY_STEP.as_millis(),
-            serde_json::Value::String(name)
+            serde_json::Value::String(name),
+            serde_json::Value::String(HIDE_STYLE_ID.to_string())
         );
+        // A page prepared to be hidden must come back revealed: fail closed (#1145).
+        let must_be_revealed = std::fs::read_to_string(page)
+            .map(|html| html.contains(HIDE_STYLE_ID))
+            .unwrap_or(false);
         loop {
             let answer = tab
                 .evaluate(&call, true)
@@ -411,11 +402,11 @@ impl Chrome {
                 .to_string();
             let seen: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
             if seen["ready"] == serde_json::Value::Bool(true) {
-                // Fail closed: a page that says it is ready without saying it was repainted
-                // is not photographed (#1145).
-                if seen["repainted"] != serde_json::Value::Bool(true) {
+                // Fail closed: a hidden page that says it is ready without saying it was
+                // revealed is not photographed (#1145).
+                if must_be_revealed && seen["revealed"] != serde_json::Value::Bool(true) {
                     return Err(format!(
-                        "the page said it was ready without saying it was repainted: {text}"
+                        "the page said it was ready without saying it was revealed: {text}"
                     ));
                 }
                 return Ok(answers);
