@@ -508,7 +508,11 @@ pub async fn recheck_saved_inspect(
         Some(model_record),
         &args.client,
         !args.client_engagement,
-        &args.repo_dirs(),
+        // #897: the folders the run recorded its repo folders leading to stay roots too.
+        &super::repo_folders::operator_roots(
+            &args,
+            &super::repo_folders::recorded_folders(&store.record().repos),
+        ),
     )
     .await
     {

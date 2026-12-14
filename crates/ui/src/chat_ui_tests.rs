@@ -432,7 +432,10 @@ impl Stub {
         self.requests_to("POST", "/api/chat")
             .await
             .into_iter()
-            .filter(|b| !crate::chat::tests_router::is_router_post(b))
+            .filter(|b| {
+                !crate::chat::tests_router::is_router_post(b)
+                    && !crate::chat::tests_router::is_summary_post(b)
+            })
             .collect()
     }
 
@@ -1196,3 +1199,5 @@ async fn a_reply_in_flight_when_leaving_the_project_is_dropped_enter_path() {
 async fn a_reply_in_flight_when_leaving_the_project_is_dropped_send_button_path() {
     leave_while_the_model_is_thinking(true).await;
 }
+
+mod turns;
