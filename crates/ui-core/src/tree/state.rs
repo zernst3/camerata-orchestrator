@@ -536,15 +536,32 @@ impl TreeState {
     /// The tree was read again after a write: mark stale each closed sub-group whose node changed
     /// (and only those), so the lane reads it again in line.
     pub fn mark_changed_stale(&mut self, old: &TreeIndex, new: &TreeIndex) {
+        // The places (repo, file, line) of the rows in open sub-groups: a decision there also
+        // changes the rows of other rules at the same place (a carried row is promoted), in
+        // sub-groups whose node counts did not move.
+        let places: BTreeSet<(String, String, usize)> = self
+            .open
+            .iter()
+            .filter_map(|id| self.loaded.get(id))
+            .flat_map(|l| l.rows.iter())
+            .map(|r| (r.repo.clone(), r.path.clone(), r.line))
+            .collect();
         for root in new.roots().map(|n| n.id.clone()).collect::<Vec<_>>() {
             for sub in new.subgroups_under(&root) {
-                if old.node(&sub) == new.node(&sub) {
+                let open = self.open.contains(&sub);
+                let Some(kept) = self.loaded.get_mut(&sub) else {
+                    continue;
+                };
+                if open {
                     continue;
                 }
-                if let Some(kept) = self.loaded.get_mut(&sub) {
-                    if !self.open.contains(&sub) {
-                        kept.stale = true;
-                    }
+                let changed = old.node(&sub) != new.node(&sub)
+                    || kept
+                        .rows
+                        .iter()
+                        .any(|r| places.contains(&(r.repo.clone(), r.path.clone(), r.line)));
+                if changed {
+                    kept.stale = true;
                 }
             }
         }

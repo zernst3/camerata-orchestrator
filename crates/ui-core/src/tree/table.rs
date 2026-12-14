@@ -453,4 +453,40 @@ mod tests {
             "only the node the write changed is read again"
         );
     }
+    /// #1137 round 3: a decision on a row also changes the rows of other rules at its place (a
+    /// carried row is promoted), in other sub-groups whose node counts did not move. A closed
+    /// sub-group holding a row at the place of a row in an open one is marked stale too.
+    #[test]
+    fn a_closed_sub_group_with_a_row_at_the_place_of_an_open_one_goes_stale_too() {
+        use crate::test_support::review_fixtures::{dataset_30k, read_first_pages};
+        let ds = dataset_30k();
+        let index = TreeIndex::new(&ds.tree);
+        let mut state = TreeState::default();
+        read_first_pages(&ds, &index, &mut state);
+        let subs: Vec<String> = index
+            .roots()
+            .flat_map(|r| index.subgroups_under(&r.id))
+            .collect();
+        let (open, same_place, other) = (subs[0].clone(), subs[1].clone(), subs[2].clone());
+        state.open.insert(open.clone());
+        // The first row of `same_place` sits at the place of the first row of `open`.
+        let (repo, path, line) = {
+            let r = &state.loaded[&open].rows[0];
+            (r.repo.clone(), r.path.clone(), r.line)
+        };
+        let row = std::sync::Arc::make_mut(&mut state.loaded.get_mut(&same_place).unwrap().rows[0]);
+        row.repo = repo;
+        row.path = path;
+        row.line = line;
+        // No node changed; the tree is the same before and after.
+        state.mark_changed_stale(&index, &index);
+        assert!(
+            state.loaded[&same_place].stale,
+            "the place is shared with an open group"
+        );
+        assert!(
+            !state.loaded[&other].stale,
+            "an unrelated closed group is left alone"
+        );
+    }
 }
