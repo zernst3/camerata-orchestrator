@@ -4,7 +4,8 @@
 # the write token and never runs agent code.
 #
 # Environment: REPO ISSUE RUN_ID BASE MODEL START_SHA RESULT_JSON, and optionally BUNDLE, SUMMARY,
-# AGENT_EXIT (claude's exit code; default 0), SMOKE (true: a smoke run, usage comment only).
+# AGENT_EXIT (claude's exit code; default 0), SMOKE (true: a smoke run, usage comment only),
+# WITHHELD (true: the key scan withheld the output; nothing is published).
 # Run inside a clone with origin/<BASE> fetched.
 #
 # The usage comment is ALWAYS posted: a refused bundle, a rejected push, a failed PR creation, a
@@ -30,7 +31,10 @@ report="$(mktemp)"
 body="$(mktemp)"
 trap 'rm -f "$report" "$body"' EXIT
 
-if [ "${SMOKE:-false}" = true ]; then
+if [ "${WITHHELD:-false}" = true ]; then
+  status=1
+  add_note "The key scan found the API key value in the agent output, so the artifact was withheld and nothing was pushed. Only the usage numbers are shown. Rotate the key."
+elif [ "${SMOKE:-false}" = true ]; then
   add_note "Smoke run: nothing was pushed and no pull request was opened."
 elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
   if tip="$("$here/agent-build-check.sh" "$BUNDLE" "origin/${BASE}" "$ISSUE" "$RUN_ID" "${START_SHA:-none}")"; then
@@ -39,7 +43,7 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
       {
         if [ -s "${SUMMARY:-/nonexistent}" ]; then
           # Cut to a safe size; the summary's own footer is dropped and re-added once at the end.
-          head -c 50000 "$SUMMARY" | grep -vxF "$footer" || true
+          head -c 50000 "$SUMMARY" | iconv -c -f UTF-8 -t UTF-8 | grep -vxF "$footer" || true
         else
           echo "The agent wrote no summary."
         fi

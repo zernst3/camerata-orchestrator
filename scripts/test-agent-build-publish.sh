@@ -76,7 +76,7 @@ JSON
 check() { "$CHECK" "$base/a.bundle" "origin/$BASE" 7 555 "${1:-$START}" > "$base/out" 2>&1; }
 publish() {
   REPO=o/r ISSUE=7 RUN_ID=555 BASE="$BASE" MODEL=claude-sonnet-5-5 BUNDLE="$base/a.bundle" \
-    START_SHA="${START_SHA:-$START}" AGENT_EXIT="${AGENT_EXIT:-0}" SMOKE="${SMOKE:-false}" \
+    START_SHA="${START_SHA:-$START}" AGENT_EXIT="${AGENT_EXIT:-0}" SMOKE="${SMOKE:-false}" WITHHELD="${WITHHELD:-false}" \
     SUMMARY="$base/summary.md" RESULT_JSON="${RESULT_JSON:-$base/result.json}" "$PUBLISH" > "$base/out" 2>&1
 }
 reset_origin() { # drop agent branches on origin
@@ -151,6 +151,7 @@ git checkout -q --orphan fake-start; git commit -q --allow-empty -m fake; FAKE="
 if check "$FAKE"; then fail "start commit outside base history accepted"; fi
 
 # protected paths: plain, renamed away, renamed into, non-ASCII, added then removed
+mkname() { mkdir -p "$(dirname "$1")"; echo p > "$1"; }
 protected() { # label  setup-commands...
   git checkout -q -B agent/7-555 "$START"
   eval "$2"
@@ -166,6 +167,14 @@ protected "scratch folder" 'mkdir -p .agent-out; echo p > .agent-out/pr-summary.
 protected "rename out of a protected path" 'git mv scripts/agent-build-gate.sh scripts/moved.sh; git commit -qm c'
 protected "rename into a protected path" 'git mv f .github/f; git commit -qm c'
 protected "non-ASCII name under .github" 'echo p > ".github/é.yml"; git add -A; git commit -qm c'
+protected "double quote in the name" 'mkname ".github/a\"b.yml"; git add -A; git commit -qm c'
+protected "tab in the name" 'mkname "$(printf ".github/a\tb.yml")"; git add -A; git commit -qm c'
+protected "newline in the name" 'mkname "$(printf ".github/a\nb.yml")"; git add -A; git commit -qm c'
+protected "backslash in the name" 'mkname "scripts/agent-build\\x.sh"; git add -A; git commit -qm c'
+protected "root CODEOWNERS" 'mkname CODEOWNERS; git add -A; git commit -qm c'
+protected "in-test-image script" 'mkdir -p scripts; echo p >> scripts/in-test-image.sh; git add -A; git commit -qm c'
+protected "free-disk script" 'echo p >> scripts/ci-free-disk.sh; git add -A; git commit -qm c'
+protected "test image folder" 'mkname ci/test-image/Dockerfile; git add -A; git commit -qm c'
 protected "added then removed" 'echo p > .github/tmp.yml; git add -A; git commit -qm a; git rm -q .github/tmp.yml; git commit -qm b'
 
 # failure paths still comment, and the run ends red
@@ -195,6 +204,13 @@ BUNDLE_SAVE="$base/a.bundle"; mv "$base/a.bundle" "$base/gone.bundle"
 AGENT_EXIT=1 RESULT_JSON="$base/missing.json" publish && fail "dead agent ended green"
 grep -q 'no result' "$base/comments.log" || fail "no 'no result' note in the comment"
 tail -n 20 "$base/comments.log" | grep -q 'no work' || fail "no 'no work' note in the comment"
+# withheld by the key scan: no push, no PR, a comment that says so, a red run
+mv "$base/gone.bundle" "$base/a.bundle"; reset_origin; : > "$base/gh.log"
+WITHHELD=true publish && fail "withheld run ended green"
+if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "withheld run opened a PR"; fi
+[ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "withheld run pushed"
+tail -n 20 "$base/comments.log" | grep -q 'withheld' || fail "withheld not named in the comment"
+mv "$base/a.bundle" "$base/gone.bundle"
 # smoke: only the usage comment, even with a bundle present
 mv "$base/gone.bundle" "$base/a.bundle"; reset_origin; : > "$base/gh.log"
 SMOKE=true publish || fail "smoke publish failed: $(cat "$base/out")"

@@ -10,8 +10,9 @@
 # ancestor of the bundle's tip, and the bundle may only add commits after it: the base branch is
 # allowed to have moved on during the run (it often does), nothing is rewritten. There must be at
 # least one commit and none, in any commit, may touch a protected path: the workflows, the
-# agent-build scripts and prompt, or the agent's scratch folder. Paths are read with rename
-# detection off and quoting off, so a rename or a non-ASCII name cannot hide one.
+# agent-build scripts and prompt, the test image and the two scripts the agent job runs, CODEOWNERS
+# or the agent's scratch folder. Paths are read NUL separated with rename detection off, so a
+# rename or any file name (quotes, tabs, newlines, non-ASCII) cannot hide one.
 #
 # On success it fetches the tip into refs/agent-bundle/tip and prints the tip sha as the last
 # line. Tested by scripts/test-agent-build-publish.sh. Kept to bash 3.2.
@@ -46,7 +47,7 @@ git bundle verify "$bundle" > /dev/null 2>&1 || refuse "the bundle does not veri
 
 git update-ref -d refs/agent-bundle/tip 2> /dev/null || true
 git fetch --quiet "$bundle" "${expected}:refs/agent-bundle/tip"
-tip="$(git rev-parse refs/agent-bundle/tip)"
+tip="$(git rev-parse --verify --quiet "refs/agent-bundle/tip^{commit}")" || refuse "the bundle's ref is not a commit"
 
 [[ "$start" =~ ^[0-9a-f]{40}$ ]] || refuse "the start commit is not a full sha"
 git rev-parse --verify --quiet "${start}^{commit}" > /dev/null || refuse "the start commit is not in this clone"
@@ -61,11 +62,22 @@ count="$(git rev-list --count "${start}..${tip}")"
 [ "$count" -le 500 ] || refuse "the bundle adds ${count} commits, over the limit of 500"
 
 # Every commit, and the whole range: a path added in one commit and removed in a later one still counts.
-paths="$( { git -c core.quotePath=false log --no-renames -m --name-only --format= "${start}..${tip}"
-            git -c core.quotePath=false diff --no-renames --name-only "${start}" "${tip}"; } )"
-bad="$(printf '%s\n' "$paths" | grep -E '^(\.github/|scripts/agent-build|ci/agent-build/|\.agent-out/)' | sort -u || true)"
+# NUL separated (-z): git then prints every name raw, with no quoting of quotes, tabs, newlines or
+# backslashes. Read with a NUL-safe loop; a name with a newline stays one name.
+bad=""
+names="$(mktemp)"
+trap 'rm -f "$names"' EXIT
+# A failing git here aborts the script (set -e) instead of reading as "no protected path".
+{ git -c core.quotePath=false log -z --no-renames -m --name-only --format= "${start}..${tip}"
+  git -c core.quotePath=false diff -z --no-renames --name-only "${start}" "${tip}"; } > "$names"
+while IFS= read -r -d '' p; do
+  case "$p" in
+    .github/* | CODEOWNERS | docs/CODEOWNERS | scripts/agent-build* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/test-image/* | .agent-out/*)
+      bad="${bad}${p} " ;;
+  esac
+done < "$names"
 if [ -n "$bad" ]; then
-  refuse "protected path changed: $(printf '%s' "$bad" | tr '\n' ' ')"
+  refuse "protected path changed: $(printf '%s' "$bad" | tr '\n\t' '  ')"
 fi
 
 echo "agent-build-check: ok, ${count} commit(s) after ${start}" >&2

@@ -62,8 +62,9 @@ goes through `feat/audit-report-export` first), there is nothing to dispatch.
    `scripts/agent-build-check.sh` checks that the bundle holds only `agent/<issue>-<run_id>`, that
    the recorded start commit is in the history of `base` and under the bundle's tip (so the base may
    have moved on during the run), that there is at least one commit and that no commit touches a
-   protected path (`.github/`, `scripts/agent-build*`, `ci/agent-build/`, `.agent-out/`; renames and
-   non-ASCII names are covered). `scripts/agent-build-publish.sh` pushes only that branch, opens a
+   protected path (`.github/`, `CODEOWNERS`, `scripts/agent-build*`, `scripts/in-test-image.sh`,
+   `scripts/ci-free-disk.sh`, `ci/agent-build/`, `ci/test-image/`, `.agent-out/`; paths are read NUL
+   separated with renames off, so a rename or any file name is covered). `scripts/agent-build-publish.sh` pushes only that branch, opens a
    **draft** PR against `base` with the summary as the body (by `--body-file`, cut to a safe size)
    and comments the usage on the issue. A refused bundle, a rejected push, a failed PR creation or
    a failed agent never skip the comment; they turn the run red after it.
@@ -86,7 +87,7 @@ the agent's code.
   the Actions runtime token (this run's artifacts, and the Actions cache) and the API key, and Bash
   has the runner's network. Claude Code cannot block `curl` from Bash; the prompt forbids it. The
   brief is owner-written, but nothing sandboxes the agent. The money cap is the prepaid credit; use
-  a key made only for this pilot, in its own workspace, with a spend limit, and rotate it after.
+  a key made only for this pilot in its own workspace with a spend limit. Rotate it after.
 - Owner decision, 2026-12-14: the ungated builder is accepted. AGENTS.md rule
   CUSTOM-agents-locked-to-gate (agents run with file-writing built-ins stripped and tools limited to
   the gated MCP server) does not apply to these dev builders, which run with Bash, Edit and Write and
@@ -97,6 +98,11 @@ the agent's code.
   the appended prompt repeats it.
 - The `publish` job has the write token and no key and runs no agent code. It reads the bundle with
   git and refuses anything but one new branch of the computed name.
+- The repository is public, so an artifact can be downloaded by any GitHub user. Before the upload,
+  `scripts/agent-build-scan.sh` searches every output file and every agent commit for the literal
+  key. On a match it removes everything except the exit code, the start commit and a numbers-only
+  usage file, fails the run and publish comments that the output was withheld (no push, no PR).
+  Rotate the key then. The key never appears in the scan's output.
 - Everything the agent writes is treated as untrusted in publish: the usage numbers are coerced to
   numbers, and the summary reaches GitHub only as the PR body file.
 - The trusted scripts and the prompt come from the workflow's own ref, not from the base branch the
@@ -112,6 +118,19 @@ the agent's code.
   `timeout-minutes` stop a run that loops.
 - One run per issue at a time (a `concurrency` group per issue; nothing is cancelled). GitHub gives
   no cheap cap on runs across different issues; dispatch one at a time unless you want several.
+
+## First runs
+
+1. `smoke=true`: one turn, no docker, no commits. It proves the install, the model id, the flags and
+   the usage comment for a few cents. Do it once per model id.
+2. One tiny real brief (for example "add one sentence to a doc") with `max_turns` 15 and
+   `max_budget_usd` 2. Smoke does not exercise docker, the bundle, the push or the PR creation; this
+   run does. It needs the test container PR's scripts (`scripts/in-test-image.sh`,
+   `ci/test-image/`) on the base branch first.
+
+When you review an agent PR, look first at `CODEOWNERS`, `scripts/in-test-image.sh`,
+`scripts/ci-free-disk.sh` and `ci/test-image/` even though the check refuses them: they run in the
+next agent job.
 
 ## Tokens and cost per feature
 

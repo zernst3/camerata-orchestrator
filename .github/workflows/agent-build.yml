@@ -241,6 +241,22 @@ jobs:
           if [ -z "$START_SHA" ]; then START_SHA="$(git rev-parse HEAD)"; fi
           export START_SHA
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-collect.sh"
+      # The repository is public: any GitHub user can download an artifact. Before the upload, every
+      # file and every commit is searched for the literal key (scripts/agent-build-scan.sh). On a
+      # match the output is withheld (only a numbers-only usage file is kept), this step fails the
+      # run and publish says so in its comment. The key is in this step's env only; it is never
+      # printed.
+      - name: Scan the output for the API key
+        if: ${{ always() }}
+        working-directory: work
+        env:
+          SCAN_SECRET: ${{ secrets.ANTHROPIC_API_KEY }}
+          ISSUE: ${{ inputs.issue }}
+          RUN_ID: ${{ github.run_id }}
+          OUT: ${{ runner.temp }}/agent-out
+        run: |
+          START_SHA="$(cat "${RUNNER_TEMP}/start-sha" 2> /dev/null || git rev-parse HEAD)"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-scan.sh" "$OUT" "$START_SHA" "refs/heads/agent/${ISSUE}-${RUN_ID}"
       - name: Upload the agent output
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -306,7 +322,9 @@ jobs:
         run: |
           git config user.name "camerata-agent"
           git config user.email "noreply@anthropic.com"
+          WITHHELD=false
+          if [ -e "${OUT}/withheld.txt" ]; then WITHHELD=true; fi
           START_SHA="$(head -c 64 "${OUT}/start-sha.txt" 2> /dev/null || true)"
           AGENT_EXIT="$(head -c 8 "${OUT}/exit-code.txt" 2> /dev/null || echo 999)"
-          export START_SHA AGENT_EXIT
+          export START_SHA AGENT_EXIT WITHHELD
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-publish.sh"
