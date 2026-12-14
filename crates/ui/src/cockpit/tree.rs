@@ -2172,8 +2172,10 @@ fn spawn_readers(ctx: ReaderCtx, requests: Vec<SitesRequest>) {
                     let mut st = state.write();
                     for item in items {
                         match item {
-                            Ok(page) => st.apply_page(&page),
-                            Err((node, message)) => st.apply_failure(&node, &message),
+                            Ok((page, epoch)) => st.apply_page_for(&page, epoch),
+                            Err((node, message, epoch)) => {
+                                st.apply_failure_for(&node, &message, epoch);
+                            }
                         }
                     }
                     if st.read_rest || st.rereading() {

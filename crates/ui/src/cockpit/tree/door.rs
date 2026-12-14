@@ -117,12 +117,14 @@ pub(crate) async fn jump_to_site(
         waited += step;
     }
     let held = (host.snapshot)();
+    // The pages are read under this epoch: across a write they only add rows.
+    let epoch = held.loaded.get(&sub).map_or(0, |l| l.epoch);
     let pages = pages_until_row(host, &held, &sub, key)
         .await
         .map_err(|m| fail(ToastKind::Error, format!("Could not open that row: {m}")))?;
     (host.edit)(&mut |st| {
         for page in &pages {
-            st.apply_page(page);
+            st.apply_page_for(page, epoch);
         }
         st.focus_site(&sub, key);
     });

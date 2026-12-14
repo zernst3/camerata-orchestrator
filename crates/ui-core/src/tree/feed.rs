@@ -163,6 +163,7 @@ mod tests {
             node: node.to_string(),
             cursor: None,
             limit: 500,
+            epoch: 0,
         }
     }
 

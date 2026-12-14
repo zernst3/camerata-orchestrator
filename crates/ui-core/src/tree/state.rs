@@ -173,10 +173,9 @@ pub struct LoadedSites {
     /// moved (a severity edit changes its place) is never named; once the pages end, or all are
     /// named, what is left here is dropped.
     pub unnamed: BTreeSet<String>,
-    /// After a write: the offset the refresh's own next page starts at. Only a page that starts
-    /// there is of the refresh; a page asked for before the write (Read them, Show next) that
-    /// lands during it only adds its rows.
-    pub reread_at: Option<usize>,
+    /// Raised by each `begin_refresh`; stamped on the reads made from the entry. A page whose
+    /// stamp is older was asked for before the last write: it only adds rows.
+    pub epoch: u64,
 }
 
 impl LoadedSites {
@@ -188,7 +187,7 @@ impl LoadedSites {
         self.stale = false;
         self.reread_left = self.rows.len();
         self.unnamed = self.rows.iter().map(|r| r.site_key.clone()).collect();
-        self.reread_at = Some(0);
+        self.epoch += 1;
     }
 
     /// A refresh is still reading.
@@ -219,6 +218,9 @@ pub struct SitesRequest {
     pub node: String,
     pub cursor: Option<String>,
     pub limit: usize,
+    /// The entry's `epoch` when the read was made. The page that comes back carries it, so a page
+    /// asked for before a write is told from the refresh's own (client side only, not the wire).
+    pub epoch: u64,
 }
 
 // ── The cursor ────────────────────────────────────────────────────────────────────────────
@@ -388,14 +390,24 @@ impl TreeState {
                     node: id.to_string(),
                     cursor: None,
                     limit: SITES_PAGE_SIZE,
+                    epoch: 0,
                 }]
             }
             Some(entry) if matches!(entry.load, Load::Failed(_)) => {
-                entry.load = Load::Loading;
+                // A refresh that did not finish starts again from the first page: the cursor
+                // held is from before the write, so it is not the refresh's to go on from.
+                let cursor = if entry.rereading() {
+                    entry.begin_refresh();
+                    None
+                } else {
+                    entry.load = Load::Loading;
+                    entry.next_cursor.clone()
+                };
                 vec![SitesRequest {
                     node: id.to_string(),
-                    cursor: entry.next_cursor.clone(),
+                    cursor,
                     limit: SITES_PAGE_SIZE,
+                    epoch: entry.epoch,
                 }]
             }
             // Rows read before a decision: keep them on screen and read the first page again.
@@ -405,6 +417,7 @@ impl TreeState {
                     node: id.to_string(),
                     cursor: None,
                     limit: SITES_PAGE_SIZE,
+                    epoch: entry.epoch,
                 }]
             }
             Some(_) => Vec::new(),
@@ -454,28 +467,54 @@ impl TreeState {
         if entry.load == Load::Loading {
             return None;
         }
-        let cursor = entry.next_cursor.clone()?;
-        entry.load = Load::Loading;
+        let cursor = if matches!(entry.load, Load::Failed(_)) && entry.rereading() {
+            // Same as `open_node`: a failed refresh starts again from its first page.
+            entry.begin_refresh();
+            None
+        } else {
+            let cursor = entry.next_cursor.clone()?;
+            entry.load = Load::Loading;
+            Some(cursor)
+        };
         Some(SitesRequest {
             node: node.to_string(),
-            cursor: Some(cursor),
+            cursor,
             limit: SITES_PAGE_SIZE,
+            epoch: entry.epoch,
         })
     }
 
     /// A page came back. The first page replaces what was there; a later page is appended
     /// (a row already held is not added twice).
     pub fn apply_page(&mut self, page: &SitesPage) {
+        let epoch = self.loaded.get(&page.node).map_or(0, |l| l.epoch);
+        self.apply_page_for(page, epoch);
+    }
+
+    /// A page that came back for a read made at `epoch` (the stamp of its request).
+    pub fn apply_page_for(&mut self, page: &SitesPage, epoch: u64) {
         let entry = self.loaded.entry(page.node.clone()).or_default();
-        // A page replaces the rows it names and adds the ones it brings; it never drops a row
-        // read past it (a late first page must not undo a jump, a reload keeps the rows read
-        // past the first page).
         let at: std::collections::HashMap<String, usize> = entry
             .rows
             .iter()
             .enumerate()
             .map(|(i, r)| (r.site_key.clone(), i))
             .collect();
+        if epoch < entry.epoch {
+            // Asked for before the last write (Read them, Show next, a jump): the rows it brings
+            // that are not held are added, and nothing else moves. It is not the refresh's own,
+            // so it cannot end it, take from `unnamed`, replace a row a newer page brought or
+            // leave the cursor at `None`.
+            for row in &page.rows {
+                if !at.contains_key(&row.site_key) {
+                    entry.rows.push(std::sync::Arc::new(row.clone()));
+                }
+            }
+            return;
+        }
+        // A page replaces the rows it names and adds the ones it brings; it never drops a row
+        // read past it (a late first page must not undo a jump, a reload keeps the rows read
+        // past the first page).
         for row in &page.rows {
             let fresh = std::sync::Arc::new(row.clone());
             match at.get(&row.site_key) {
@@ -485,13 +524,7 @@ impl TreeState {
         }
         entry.total = page.total;
         let mut dropped_keys: Vec<String> = Vec::new();
-        if entry.reread_at.is_some() && entry.reread_at != Some(page.offset) {
-            // A page from before the write: its rows are in, nothing else of the refresh moves.
-            // (It is not the refresh's own, so it cannot end it, take from `unnamed` or leave the
-            // cursor at `None`.)
-            return;
-        }
-        let in_refresh = entry.reread_at.is_some();
+        let in_refresh = entry.rereading();
         // A first page that arrives behind rows already held (late) leaves the cursor where it is.
         let behind = page.offset == 0
             && entry.rows.len() > page.rows.len()
@@ -518,11 +551,6 @@ impl TreeState {
                 keep
             });
         }
-        entry.reread_at = if in_refresh && entry.rereading() {
-            Some(page.offset + page.rows.len())
-        } else {
-            None
-        };
         entry.load = Load::Idle;
         entry.refreshing = false;
         entry.stale = false;
@@ -545,6 +573,16 @@ impl TreeState {
 
     /// A read failed. The sites that did load stay; the node shows the reason and a Retry.
     pub fn apply_failure(&mut self, node: &str, message: &str) {
+        let epoch = self.loaded.get(node).map_or(0, |l| l.epoch);
+        self.apply_failure_for(node, message, epoch);
+    }
+
+    /// A read made at `epoch` failed. A read asked for before the last write that fails says
+    /// nothing about the refresh, whose own read is still out.
+    pub fn apply_failure_for(&mut self, node: &str, message: &str, epoch: u64) {
+        if self.loaded.get(node).is_some_and(|l| epoch < l.epoch) {
+            return;
+        }
         let entry = self.loaded.entry(node.to_string()).or_default();
         entry.load = Load::Failed(message.to_string());
         entry.refreshing = false;
@@ -569,6 +607,7 @@ impl TreeState {
                     node: sub,
                     cursor: None,
                     limit: SITES_PAGE_SIZE,
+                    epoch: kept.epoch,
                 });
             }
         }
@@ -1564,8 +1603,21 @@ mod tests {
             "as many rows came as were held"
         );
         assert!(st.loaded[&sub].rereading(), "row 1 is not named yet");
-        let asked = crate::tree::table::first_pages_to_read(&idx, &mut st);
-        let mine: Vec<_> = asked.iter().filter(|r| r.node == sub).collect();
+        // The reads go out in line with the other groups' first pages (this state holds only
+        // `sub`, the biggest sub-group, picked by `hand_rows`): drain the line and keep ours.
+        let mut mine: Vec<SitesRequest> = Vec::new();
+        loop {
+            let batch = crate::tree::table::first_pages_to_read(&idx, &mut st);
+            if batch.is_empty() {
+                break;
+            }
+            for r in batch {
+                st.feed.finished(&r.node);
+                if r.node == sub {
+                    mine.push(r);
+                }
+            }
+        }
         assert_eq!(mine.len(), 1, "the next page of the refresh is asked for");
         assert_eq!(mine[0].cursor.as_deref(), Some("c2"));
         // The page that names it, with the new severity.
@@ -1610,7 +1662,7 @@ mod tests {
         st.apply_page(&hand_page(&sub, &rows, 0, &[0, 1, 2, 3], Some("c1")));
         st.loaded.get_mut(&sub).unwrap().begin_refresh();
         // The old last page (offset 4) lands first: one new key, no next cursor.
-        st.apply_page(&hand_page(&sub, &rows, 4, &[4], None));
+        st.apply_page_for(&hand_page(&sub, &rows, 4, &[4], None), 0);
         for (i, row) in rows.iter().take(4).enumerate() {
             assert!(
                 st.site(&sub, &row.site_key).is_some(),
@@ -1621,5 +1673,121 @@ mod tests {
         // Then page 0 of the refresh: its cursor is kept.
         st.apply_page(&hand_page(&sub, &rows, 0, &[0, 1], Some("c9")));
         assert_eq!(st.loaded[&sub].next_cursor.as_deref(), Some("c9"));
+    }
+    /// #1137 round 6: the first page of a refresh failed and the reviewer pressed Retry. The
+    /// cursor held is from before the write, so Retry starts the refresh again from the first
+    /// page, and the group leaves `Loading` whatever the offsets of the pages say.
+    #[test]
+    fn retry_after_the_refreshs_first_page_failed_starts_it_again_and_the_group_leaves_loading() {
+        let (idx, sub, rows) = hand_rows();
+        let mut st = TreeState::default();
+        st.apply_page(&hand_page(&sub, &rows, 0, &[0, 1, 2, 3], Some("c1")));
+        st.loaded.get_mut(&sub).unwrap().begin_refresh();
+        st.apply_failure(&sub, "down");
+        let asked = st.open_node(&idx, &sub);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(
+            asked[0].cursor, None,
+            "the refresh starts from its first page"
+        );
+        // Its answer, whatever offset the server counted.
+        st.apply_page_for(
+            &hand_page(&sub, &rows, 0, &[0, 1, 2, 3], None),
+            asked[0].epoch,
+        );
+        assert_eq!(st.loaded[&sub].load, Load::Idle);
+        assert!(!st.loaded[&sub].rereading());
+        assert_eq!(st.loaded[&sub].rows.len(), 4);
+    }
+
+    /// #1137 round 6: a page whose offset is not "the rows before it" (a row moved between two
+    /// reads) is still the refresh's own: the group does not stay on `Loading`.
+    #[test]
+    fn a_refresh_page_whose_offset_drifted_still_ends_the_refresh() {
+        let (idx, sub, rows) = hand_rows();
+        let mut st = TreeState::default();
+        st.open.insert(sub.clone());
+        st.apply_page(&hand_page(&sub, &rows, 0, &[0, 1, 2, 3], Some("c1")));
+        let asked = st.reload_under(&idx, &idx.path_to(&sub)[0].clone());
+        let epoch = asked.iter().find(|r| r.node == sub).unwrap().epoch;
+        st.apply_page_for(&hand_page(&sub, &rows, 0, &[0, 1], Some("c2")), epoch);
+        st.feed.finished(&sub);
+        let next = st
+            .request_more(&sub)
+            .expect("the refresh asks for its next page");
+        // One row moved up between the reads: the page starts at 3, not 2.
+        st.apply_page_for(&hand_page(&sub, &rows, 3, &[2, 3], None), next.epoch);
+        assert_eq!(st.loaded[&sub].load, Load::Idle);
+        assert!(!st.loaded[&sub].rereading());
+        assert_eq!(st.loaded[&sub].rows.len(), 4);
+    }
+
+    /// #1137 round 6: two refreshes back to back (a severity edit between them). The first one's
+    /// page lands after the second began: it only adds rows; the second's pages carry the refresh,
+    /// and a row the first did not name but the second does is held.
+    #[test]
+    fn two_refreshes_back_to_back_end_cleanly_and_drop_no_live_row() {
+        let (idx, sub, rows) = hand_rows();
+        let root = idx.path_to(&sub)[0].clone();
+        let mut st = TreeState::default();
+        st.open.insert(sub.clone());
+        st.apply_page(&hand_page(&sub, &rows, 0, &[0, 1, 2, 3], Some("c1")));
+        let first = st.reload_under(&idx, &root);
+        let epoch_a = first.iter().find(|r| r.node == sub).unwrap().epoch;
+        // The second write, before the first read lands.
+        let second = st.reload_under(&idx, &root);
+        let epoch_b = second.iter().find(|r| r.node == sub).unwrap().epoch;
+        assert_ne!(epoch_a, epoch_b);
+        // The first read lands: it names rows 0, 2, 3 (row 1 had moved down at that time).
+        st.apply_page_for(&hand_page(&sub, &rows, 0, &[0, 2, 3], Some("c2")), epoch_a);
+        assert!(
+            st.loaded[&sub].rereading(),
+            "still waiting for its own first page"
+        );
+        assert_eq!(
+            st.loaded[&sub].load,
+            Load::Loading,
+            "the second read is still out"
+        );
+        // The second read lands: row 1 is back near the top and the pages end.
+        st.apply_page_for(&hand_page(&sub, &rows, 0, &[0, 1, 2, 3], None), epoch_b);
+        assert_eq!(st.loaded[&sub].load, Load::Idle);
+        assert!(!st.loaded[&sub].rereading());
+        assert!(
+            st.site(&sub, &rows[1].site_key).is_some(),
+            "no live row is dropped"
+        );
+        assert_eq!(st.loaded[&sub].rows.len(), 4);
+    }
+
+    /// #1137 round 6: a jump reads pages across a write. They carry the epoch it read under, so
+    /// they only add rows: the refresh's state is not moved by them.
+    #[test]
+    fn a_jump_read_across_a_write_only_adds_rows() {
+        let (idx, sub, rows) = hand_rows();
+        let root = idx.path_to(&sub)[0].clone();
+        let mut st = TreeState::default();
+        st.open.insert(sub.clone());
+        st.apply_page(&hand_page(&sub, &rows, 0, &[0, 1, 2, 3], Some("c1")));
+        let before_write = st.loaded[&sub].epoch;
+        st.reload_under(&idx, &root);
+        // The jump's page, read under the epoch before the write: the last page. The server
+        // counted its offset as 0 (every row before it had moved), which is where the refresh's
+        // own first page starts: only the stamp tells them apart.
+        st.apply_page_for(&hand_page(&sub, &rows, 0, &[4], None), before_write);
+        assert!(st.site(&sub, &rows[4].site_key).is_some(), "its row is in");
+        for (i, row) in rows.iter().take(4).enumerate() {
+            assert!(
+                st.site(&sub, &row.site_key).is_some(),
+                "row {i} is still held"
+            );
+        }
+        assert!(st.loaded[&sub].rereading(), "the refresh is still on");
+        assert_eq!(
+            st.loaded[&sub].load,
+            Load::Loading,
+            "its own first page is still out"
+        );
+        assert_eq!(st.loaded[&sub].next_cursor.as_deref(), Some("c1"));
     }
 }

@@ -12,8 +12,9 @@ use camerata_ui::review_source::ReviewSourceError;
 use camerata_ui_core::tree::feed::SharedFeed;
 use camerata_ui_core::tree::state::SitesRequest;
 
-/// A page that arrived, or the node whose read failed and why.
-pub(crate) type Arrived = Result<SitesPage, (String, String)>;
+/// A page that arrived, or the node whose read failed and why, each with the stamp (`epoch`) of
+/// the request it answers.
+pub(crate) type Arrived = Result<(SitesPage, u64), (String, String, u64)>;
 
 /// The pages held back before they are written to the state, and when they were last written.
 pub(crate) type Held = Rc<RefCell<(Vec<Arrived>, Instant)>>;
@@ -37,11 +38,12 @@ where
     Fut: Future<Output = Result<SitesPage, ReviewSourceError>>,
 {
     match tokio::time::timeout(limit, read(req.clone())).await {
-        Ok(Ok(page)) => Ok(page),
-        Ok(Err(e)) => Err((req.node.clone(), e.message)),
+        Ok(Ok(page)) => Ok((page, req.epoch)),
+        Ok(Err(e)) => Err((req.node.clone(), e.message, req.epoch)),
         Err(_) => Err((
             req.node.clone(),
             "The read took too long and was stopped.".to_string(),
+            req.epoch,
         )),
     }
 }

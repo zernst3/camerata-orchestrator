@@ -46,6 +46,7 @@ fn page(node: &str, offset: usize, next: Option<String>) -> SitesPage {
 
 fn request(node: &str, cursor: Option<&str>) -> SitesRequest {
     SitesRequest {
+        epoch: 0,
         node: node.to_string(),
         cursor: cursor.map(str::to_string),
         limit: 500,
@@ -135,7 +136,7 @@ async fn the_readers_run_the_feeds_width_in_parallel_and_apply_every_page_once()
                 held: new_held(),
                 write: Box::new(move |items| {
                     for item in items {
-                        let p = item.expect("a page");
+                        let (p, _epoch) = item.expect("a page");
                         sink.borrow_mut().push((p.node.clone(), p.offset));
                         later.borrow_mut().insert(p.node.clone(), p.next_cursor);
                     }

@@ -63,10 +63,11 @@ pub fn ordered_sites(index: &TreeIndex, state: &TreeState) -> Vec<(String, Arc<S
 pub fn first_pages_to_read(index: &TreeIndex, state: &mut TreeState) -> Vec<SitesRequest> {
     for root in index.roots().map(|n| n.id.clone()).collect::<Vec<_>>() {
         for sub in index.subgroups_under(&root) {
-            let request = SitesRequest {
+            let mut request = SitesRequest {
                 node: sub.clone(),
                 cursor: None,
                 limit: SITES_PAGE_SIZE,
+                epoch: state.loaded.get(&sub).map_or(0, |l| l.epoch),
             };
             match state.loaded.get_mut(&sub) {
                 None => {
@@ -84,6 +85,7 @@ pub fn first_pages_to_read(index: &TreeIndex, state: &mut TreeState) -> Vec<Site
                     if entry.stale && entry.load == Load::Idle && !state.open.contains(&sub) =>
                 {
                     entry.begin_refresh();
+                    request.epoch = entry.epoch;
                     state.feed.enqueue(request);
                 }
                 // The reviewer asked for every page: the next one of each, in line.
@@ -97,6 +99,7 @@ pub fn first_pages_to_read(index: &TreeIndex, state: &mut TreeState) -> Vec<Site
                         node: sub,
                         cursor: entry.next_cursor.clone(),
                         limit: SITES_PAGE_SIZE,
+                        epoch: entry.epoch,
                     });
                 }
                 Some(_) => {}
@@ -118,6 +121,7 @@ pub fn retry_failed(index: &TreeIndex, state: &mut TreeState) -> Vec<SitesReques
                         node: sub,
                         cursor: None,
                         limit: SITES_PAGE_SIZE,
+                        epoch: entry.epoch,
                     });
                 }
             }
