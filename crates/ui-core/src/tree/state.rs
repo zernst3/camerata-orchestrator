@@ -173,6 +173,10 @@ pub struct LoadedSites {
     /// moved (a severity edit changes its place) is never named; once the pages end, or all are
     /// named, what is left here is dropped.
     pub unnamed: BTreeSet<String>,
+    /// After a write: the offset the refresh's own next page starts at. Only a page that starts
+    /// there is of the refresh; a page asked for before the write (Read them, Show next) that
+    /// lands during it only adds its rows.
+    pub reread_at: Option<usize>,
 }
 
 impl LoadedSites {
@@ -184,6 +188,7 @@ impl LoadedSites {
         self.stale = false;
         self.reread_left = self.rows.len();
         self.unnamed = self.rows.iter().map(|r| r.site_key.clone()).collect();
+        self.reread_at = Some(0);
     }
 
     /// A refresh is still reading.
@@ -479,11 +484,20 @@ impl TreeState {
             }
         }
         entry.total = page.total;
+        let mut dropped_keys: Vec<String> = Vec::new();
+        if entry.reread_at.is_some() && entry.reread_at != Some(page.offset) {
+            // A page from before the write: its rows are in, nothing else of the refresh moves.
+            // (It is not the refresh's own, so it cannot end it, take from `unnamed` or leave the
+            // cursor at `None`.)
+            return;
+        }
+        let in_refresh = entry.reread_at.is_some();
         // A first page that arrives behind rows already held (late) leaves the cursor where it is.
         let behind = page.offset == 0
             && entry.rows.len() > page.rows.len()
             && !entry.refreshing
-            && entry.reread_left == 0;
+            && entry.reread_left == 0
+            && !in_refresh;
         if !behind {
             entry.next_cursor.clone_from(&page.next_cursor);
         }
@@ -491,7 +505,6 @@ impl TreeState {
         for row in &page.rows {
             entry.unnamed.remove(&row.site_key);
         }
-        let mut dropped_keys: Vec<String> = Vec::new();
         if page.next_cursor.is_none() {
             entry.reread_left = 0;
             // The pages ended: a held row the re-read never named is not in the group any more
@@ -505,6 +518,11 @@ impl TreeState {
                 keep
             });
         }
+        entry.reread_at = if in_refresh && entry.rereading() {
+            Some(page.offset + page.rows.len())
+        } else {
+            None
+        };
         entry.load = Load::Idle;
         entry.refreshing = false;
         entry.stale = false;
@@ -1499,5 +1517,109 @@ mod tests {
         );
         assert_eq!(st.loaded[&sub].rows.len(), 3, "the named rows stay");
         let _ = ds;
+    }
+    /// The hand-made rows and pages of the refresh tests: five rows of one sub-group.
+    fn hand_rows() -> (TreeIndex, String, Vec<SiteRow>) {
+        let (_ds, idx, st0, sub) = big_subgroup_held_whole();
+        let rows = st0.loaded[&sub]
+            .rows
+            .iter()
+            .take(5)
+            .map(|r| (**r).clone())
+            .collect();
+        (idx, sub, rows)
+    }
+
+    fn hand_page(
+        sub: &str,
+        rows: &[SiteRow],
+        offset: usize,
+        keep: &[usize],
+        next: Option<&str>,
+    ) -> SitesPage {
+        SitesPage {
+            run_id: "r".into(),
+            node: sub.to_string(),
+            total: 10,
+            offset,
+            rows: keep.iter().map(|&i| rows[i].clone()).collect(),
+            next_cursor: next.map(str::to_string),
+        }
+    }
+
+    /// #1137 round 5: the first page of the refresh brings as many rows as were held (so
+    /// `reread_left` is 0) but not the row a severity edit moved; the refresh must go on and take
+    /// that row, with its new severity, from a later page.
+    #[test]
+    fn a_refresh_reads_on_until_the_edited_row_is_named_and_it_carries_the_new_severity() {
+        let (idx, sub, rows) = hand_rows();
+        let mut st = TreeState::default();
+        st.open.insert(sub.clone());
+        st.apply_page(&hand_page(&sub, &rows, 0, &[0, 1, 2, 3], Some("c1")));
+        st.loaded.get_mut(&sub).unwrap().begin_refresh();
+        // Page 0 of the refresh: rows 0, 2, 3 and a new row 4; row 1 sorts later now.
+        st.apply_page(&hand_page(&sub, &rows, 0, &[0, 2, 3, 4], Some("c2")));
+        assert_eq!(
+            st.loaded[&sub].reread_left, 0,
+            "as many rows came as were held"
+        );
+        assert!(st.loaded[&sub].rereading(), "row 1 is not named yet");
+        let asked = crate::tree::table::first_pages_to_read(&idx, &mut st);
+        let mine: Vec<_> = asked.iter().filter(|r| r.node == sub).collect();
+        assert_eq!(mine.len(), 1, "the next page of the refresh is asked for");
+        assert_eq!(mine[0].cursor.as_deref(), Some("c2"));
+        // The page that names it, with the new severity.
+        let mut moved = rows.clone();
+        moved[1].severity = "low".into();
+        st.apply_page(&hand_page(&sub, &moved, 4, &[1], Some("c3")));
+        assert!(!st.loaded[&sub].rereading());
+        assert_eq!(st.loaded[&sub].rows.len(), 5, "held once");
+        assert_eq!(st.site(&sub, &rows[1].site_key).unwrap().severity, "low");
+        st.feed.finished(&sub);
+        let more = crate::tree::table::first_pages_to_read(&idx, &mut st);
+        assert!(
+            more.iter().all(|r| r.node != sub),
+            "nothing more is asked for it"
+        );
+    }
+
+    /// #1137 round 5: when the row under the cursor is dropped, the cursor goes to the group.
+    #[test]
+    fn the_cursor_goes_to_the_group_when_its_row_is_dropped_by_a_refresh() {
+        let (_idx, sub, rows) = hand_rows();
+        let mut st = TreeState::default();
+        st.open.insert(sub.clone());
+        st.apply_page(&hand_page(&sub, &rows, 0, &[0, 1, 2, 3], Some("c1")));
+        st.cursor = Some(TreeRef::Site {
+            node: sub.clone(),
+            key: rows[1].site_key.clone(),
+        });
+        st.loaded.get_mut(&sub).unwrap().begin_refresh();
+        st.apply_page(&hand_page(&sub, &rows, 0, &[0, 2, 3], None));
+        assert!(st.site(&sub, &rows[1].site_key).is_none());
+        assert_eq!(st.cursor, Some(TreeRef::Node(sub)));
+    }
+
+    /// #1137 round 5: a page asked for before the write (Read them, Show next) that lands during
+    /// the refresh must not end it, drop held rows or leave the cursor at `None`.
+    #[test]
+    fn an_old_page_landing_during_a_refresh_changes_nothing_of_the_refresh() {
+        let (_idx, sub, rows) = hand_rows();
+        let mut st = TreeState::default();
+        st.open.insert(sub.clone());
+        st.apply_page(&hand_page(&sub, &rows, 0, &[0, 1, 2, 3], Some("c1")));
+        st.loaded.get_mut(&sub).unwrap().begin_refresh();
+        // The old last page (offset 4) lands first: one new key, no next cursor.
+        st.apply_page(&hand_page(&sub, &rows, 4, &[4], None));
+        for (i, row) in rows.iter().take(4).enumerate() {
+            assert!(
+                st.site(&sub, &row.site_key).is_some(),
+                "row {i} is still held"
+            );
+        }
+        assert!(st.loaded[&sub].rereading(), "the refresh is still on");
+        // Then page 0 of the refresh: its cursor is kept.
+        st.apply_page(&hand_page(&sub, &rows, 0, &[0, 1], Some("c9")));
+        assert_eq!(st.loaded[&sub].next_cursor.as_deref(), Some("c9"));
     }
 }
