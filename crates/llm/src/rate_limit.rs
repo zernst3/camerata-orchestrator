@@ -205,7 +205,11 @@ mod tests {
             Duration::ZERO,
             "both case variants must hit the 2-token bucket and both return at once"
         );
-        limiter.acquire("openrouter").await;
+        // A hang stop on the paused clock (#1021): a refill that never comes fails at 60 s instead
+        // of advancing the clock forever.
+        tokio::time::timeout(Duration::from_secs(60), limiter.acquire("openrouter"))
+            .await
+            .expect("the third call is released by a refill within a minute");
         assert_eq!(
             t.elapsed(),
             Duration::from_secs(30),
@@ -242,7 +246,12 @@ mod tests {
             !third.is_finished(),
             "3rd acquire must park (bucket exhausted) until the refill"
         );
-        let got_at = third.await.unwrap();
+        // A hang stop on the paused clock (#1021): a refill that never comes fails at 60 s instead
+        // of advancing the clock forever.
+        let got_at = tokio::time::timeout(Duration::from_secs(60), third)
+            .await
+            .expect("the third acquire is released by a refill within a minute")
+            .expect("the task did not panic");
         assert_eq!(
             got_at - t,
             Duration::from_secs(30),

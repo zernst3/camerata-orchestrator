@@ -395,9 +395,15 @@ async fn complete_cli_backend_still_kills_a_genuinely_wedged_process() {
         "message: {msg}"
     );
 
-    let pids = std::fs::read_to_string(fake.dir.join("pids")).expect("each try wrote its pid");
+    // The four tries are proven by the retry waits above. A try's shell may not reach its `echo`
+    // inside its 1 s window on a loaded machine, so 1 to 4 pids are written; each one written
+    // must be gone (#1021, as `brand_template_review.rs` does).
+    let pids = std::fs::read_to_string(fake.dir.join("pids")).expect("a try wrote its pid");
     let pids: Vec<&str> = pids.lines().collect();
-    assert_eq!(pids.len(), 4, "four tries: {pids:?}");
+    assert!(
+        (1..=4).contains(&pids.len()),
+        "one pid per try that started: {pids:?}"
+    );
     // A loose watchdog over the reaping only; what the test proves is that each pid goes.
     let watchdog = std::time::Instant::now() + std::time::Duration::from_secs(60);
     for pid in pids {
