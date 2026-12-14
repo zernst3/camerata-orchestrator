@@ -160,7 +160,7 @@ fn has_seeds(folder: &Path) -> bool {
 }
 
 #[test]
-#[serial_test::serial(cleanup)]
+#[serial_test::serial(process_env)]
 fn a_run_that_ends_normally_leaves_no_chrome_and_no_scratch_folder() {
     let (appeared, folders, chromes) = left_after(OPENS_CHROME, false, has_chrome);
     assert!(appeared, "the child run never started a Chrome");
@@ -168,7 +168,7 @@ fn a_run_that_ends_normally_leaves_no_chrome_and_no_scratch_folder() {
 }
 
 #[test]
-#[serial_test::serial(cleanup)]
+#[serial_test::serial(process_env)]
 fn a_run_killed_with_kill_9_leaves_no_chrome_and_no_scratch_folder() {
     let (appeared, folders, chromes) = left_after(OPENS_CHROME, true, has_chrome);
     assert!(appeared, "the child run never started a Chrome");
@@ -176,7 +176,7 @@ fn a_run_killed_with_kill_9_leaves_no_chrome_and_no_scratch_folder() {
 }
 
 #[test]
-#[serial_test::serial(cleanup)]
+#[serial_test::serial(process_env)]
 fn a_run_that_only_seeds_leaves_no_scratch_folder_after_a_normal_exit() {
     let (appeared, folders, chromes) = left_after(ONLY_SEEDS, false, has_seeds);
     assert!(appeared, "the child run never kept a seed");
@@ -184,7 +184,7 @@ fn a_run_that_only_seeds_leaves_no_scratch_folder_after_a_normal_exit() {
 }
 
 #[test]
-#[serial_test::serial(cleanup)]
+#[serial_test::serial(process_env)]
 fn a_run_that_only_seeds_leaves_no_scratch_folder_after_kill_9() {
     let (appeared, folders, chromes) = left_after(ONLY_SEEDS, true, has_seeds);
     assert!(appeared, "the child run never kept a seed");
@@ -192,7 +192,7 @@ fn a_run_that_only_seeds_leaves_no_scratch_folder_after_kill_9() {
 }
 
 #[test]
-#[serial_test::serial(cleanup)]
+#[serial_test::serial(process_env)]
 fn a_run_killed_with_kill_9_leaves_none_of_its_tests_work_data_or_log_folders() {
     // The folders of the test that is running are inside the run's scratch folder when the kill
     // comes, so the watchdog that removes the scratch folder removes them too.
@@ -224,7 +224,7 @@ fn decoy_chrome(profile: &Path) -> Killed {
 }
 
 #[test]
-#[serial_test::serial(cleanup)]
+#[serial_test::serial(process_env)]
 fn a_runs_watchdog_leaves_the_chrome_of_a_run_whose_folder_name_begins_the_same() {
     let base = tempfile::tempdir().expect("a folder");
     // Run 123 and run 1234: the first folder's name is the beginning of the second's.

@@ -393,8 +393,8 @@ headless Chrome and no folder of the run's own outlives it, even a run that only
 The folder is named `camerata-clickthrough-<pid>-<random>` and the watchdog matches a profile
 only up to the end of its argument or a `/`, so one run's watchdog never touches another run's
 Chrome. `cleanup::` runs the test binary as a child and checks nothing is left after a normal exit
-and after `kill -9` (its tests are `serial(cleanup)`, since they count processes). Another
-watchdog kills a test's own processes if the test process is killed before its drop can run.
+and after `kill -9` (its tests are `serial(process_env)`, the workspace's one serial key, since
+they count processes). Another watchdog kills a test's own processes if the test process is killed before its drop can run.
 The visual
 gate's screenshot Chromes (`scripts/visual-check.sh`, one per worker for its whole share) are watched
 by the same watchdog (`crates/ui/tests/common/watchdog.rs`). Each of their screenshots runs in a
