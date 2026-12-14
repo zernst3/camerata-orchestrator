@@ -1250,16 +1250,43 @@ pub(crate) fn TreeHost(
                             }
                             let requests = state.write().open_path(&idx, &sub);
                             fetch.call(requests);
-                            state.write().focus_site(&sub, &key);
+                            // The row may sit past the first page of its sub-group: read pages
+                            // until it is held, then focus it. If that cannot be done, say so
+                            // and leave no "Back to".
+                            let held = state.peek().clone();
+                            match pages_until_row(&*api.reads, &held, &sub, &key).await {
+                                Ok(pages) => {
+                                    {
+                                        let mut st = state.write();
+                                        for page in &pages {
+                                            st.apply_page(page);
+                                        }
+                                    }
+                                    state.write().focus_site(&sub, &key);
+                                }
+                                Err(message) => {
+                                    jump_origin.set(None);
+                                    toast.call((
+                                        crate::toast::ToastKind::Error,
+                                        format!("Could not open that row: {message}"),
+                                    ));
+                                }
+                            }
                         }
-                        Ok(None) => toast.call((
-                            crate::toast::ToastKind::Info,
-                            "That row is not in the tree any more.".to_string(),
-                        )),
-                        Err(message) => toast.call((
-                            crate::toast::ToastKind::Error,
-                            format!("Could not read the sites to find that row: {message}"),
-                        )),
+                        Ok(None) => {
+                            jump_origin.set(None);
+                            toast.call((
+                                crate::toast::ToastKind::Info,
+                                "That row is not in the tree any more.".to_string(),
+                            ));
+                        }
+                        Err(message) => {
+                            jump_origin.set(None);
+                            toast.call((
+                                crate::toast::ToastKind::Error,
+                                format!("Could not read the sites to find that row: {message}"),
+                            ));
+                        }
                     },
                 }
                 door_slot.set(None);
@@ -1445,20 +1472,28 @@ pub(crate) fn TreeHost(
             spawn(async move {
                 let progress_node = node.clone();
                 let ticked = state.peek().ticked.clone();
-                let planned = plan_batch(&*api.reads, &node, &decision, &ticked, |read, total| {
-                    let still_planning = matches!(
-                        prompt.peek().as_ref(),
-                        Some(TreePrompt::Planning { node: n, .. }) if *n == progress_node
-                    );
-                    if still_planning {
-                        prompt.set(Some(TreePrompt::Planning {
-                            node: progress_node.clone(),
-                            state: st,
-                            read,
-                            total,
-                        }));
-                    }
-                })
+                let view = state.peek().view.clone();
+                let planned = plan_batch_in_view(
+                    &*api.reads,
+                    &node,
+                    &decision,
+                    &ticked,
+                    &view,
+                    |read, total| {
+                        let still_planning = matches!(
+                            prompt.peek().as_ref(),
+                            Some(TreePrompt::Planning { node: n, .. }) if *n == progress_node
+                        );
+                        if still_planning {
+                            prompt.set(Some(TreePrompt::Planning {
+                                node: progress_node.clone(),
+                                state: st,
+                                read,
+                                total,
+                            }));
+                        }
+                    },
+                )
                 .await;
                 // The reviewer may have closed the prompt while the sites were coming.
                 if !matches!(prompt.peek().as_ref(), Some(TreePrompt::Planning { node: n, .. }) if *n == node)
@@ -2046,10 +2081,33 @@ pub(crate) async fn plan_batch(
     ticked: &BTreeSet<String>,
     on_page: impl FnMut(usize, usize),
 ) -> Result<BatchPlan, String> {
+    plan_batch_in_view(
+        reads,
+        node,
+        decision,
+        ticked,
+        &camerata_ui_core::tree::views::ViewState::default(),
+        on_page,
+    )
+    .await
+}
+
+/// The same plan, with a count of the rows `view` hides that the decision still covers: the
+/// prompt says "including N the view hides" (#1137).
+pub(crate) async fn plan_batch_in_view(
+    reads: &dyn camerata_ui::review_source::ReviewSource,
+    node: &str,
+    decision: &camerata_api_types::decisions::DecisionState,
+    ticked: &BTreeSet<String>,
+    view: &camerata_ui_core::tree::views::ViewState,
+    on_page: impl FnMut(usize, usize),
+) -> Result<BatchPlan, String> {
     let rows = read_all_sites(reads, node, on_page)
         .await
         .map_err(|e| e.message)?;
-    Ok(batch_plan(node, decision, &rows, ticked))
+    let mut plan = batch_plan(node, decision, &rows, ticked);
+    camerata_ui_core::tree::batch::note_hidden_by_view(&mut plan, &rows, view);
+    Ok(plan)
 }
 
 /// Record the batch decision. Returns the id of the node record (the one the undo bar revokes).
@@ -2141,6 +2199,39 @@ pub(crate) async fn locate_site_row(
         };
         cursor = Some(next);
     }
+}
+
+/// The pages of `sub` still to read before the row `key` is loaded (it may sit past the first
+/// 500 sites). Empty when the row is already held; `Err` when the pages end without it or a
+/// page cannot be read, so the jump can say so and leave no "Back to" (#1137).
+pub(crate) async fn pages_until_row(
+    source: &dyn camerata_ui::review_source::ReviewSource,
+    state: &TreeState,
+    sub: &str,
+    key: &str,
+) -> Result<Vec<camerata_api_types::review_view::SitesPage>, String> {
+    if state.site(sub, key).is_some() {
+        return Ok(Vec::new());
+    }
+    let held = state.loaded.get(sub);
+    let mut next: Option<Option<String>> = match held {
+        Some(l) if l.first_page_in => l.next_cursor.clone().map(Some),
+        _ => Some(None),
+    };
+    let mut pages = Vec::new();
+    while let Some(cursor) = next.take() {
+        let page = source
+            .sites_page(sub, cursor.as_deref(), SITES_PAGE_SIZE)
+            .await
+            .map_err(|e| e.message)?;
+        let found = page.rows.iter().any(|r| r.site_key == key);
+        next = page.next_cursor.clone().map(Some);
+        pages.push(page);
+        if found {
+            return Ok(pages);
+        }
+    }
+    Err("That row could not be loaded.".to_string())
 }
 
 mod review_table;

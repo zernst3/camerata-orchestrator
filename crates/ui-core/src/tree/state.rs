@@ -277,6 +277,17 @@ impl TreeState {
     /// Show another view. A cursor on a row the new view hides goes to the row's group.
     pub fn set_view(&mut self, view: super::views::ViewState) {
         self.view = view;
+        // A tick on a row the new view hides would go into the next batch unseen: untick it.
+        if !self.ticked.is_empty() {
+            let hidden: BTreeSet<String> = self
+                .loaded
+                .values()
+                .flat_map(|l| l.rows.iter())
+                .filter(|r| !super::views::visible_in(&self.view, r))
+                .map(|r| r.site_key.clone())
+                .collect();
+            self.ticked.retain(|k| !hidden.contains(k));
+        }
         if let Some(TreeRef::Site { node, key }) = self.cursor.clone() {
             let hidden = self
                 .site(&node, &key)
@@ -726,6 +737,39 @@ mod tests {
                 key: r.site_key.clone()
             }));
         }
+    }
+
+    /// #1137: an outlier ticked into the next batch is unticked when a view hides its row.
+    #[test]
+    fn a_view_that_hides_a_ticked_outlier_unticks_it() {
+        use super::super::views::{StateTab, ViewState};
+        let idx = index();
+        let sub = first_subgroup();
+        let mut st = TreeState::default();
+        let reqs = st.open_path(&idx, &sub);
+        fulfil(&mut st, &reqs[0]);
+        let decided = st.loaded[&sub]
+            .rows
+            .iter()
+            .find(|r| r.decision.is_some())
+            .unwrap()
+            .site_key
+            .clone();
+        let open_row = st.loaded[&sub]
+            .rows
+            .iter()
+            .find(|r| r.decision.is_none())
+            .unwrap()
+            .site_key
+            .clone();
+        st.ticked.insert(decided.clone());
+        st.ticked.insert(open_row.clone());
+        st.set_view(ViewState {
+            tab: StateTab::Unresolved,
+            ..ViewState::default()
+        });
+        assert!(!st.ticked.contains(&decided), "hidden, so unticked");
+        assert!(st.ticked.contains(&open_row), "shown, so still ticked");
     }
 
     #[test]
