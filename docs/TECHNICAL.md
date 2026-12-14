@@ -13486,7 +13486,9 @@ same patterns; none keeps a wall time, and each new check fails on the regressio
 - `rate_limit.rs` (four "under 50 ms"): tokio's paused clock. An acquire that never waits for a
   refill takes exactly no time, and one that waits takes exactly the refill interval (30 s for a
   2 RPM bucket). The keying test now also takes a third token under a third spelling and must wait
-  that refill; the old test passed a limiter that did not lowercase the provider.
+  that refill; the old test passed a limiter that did not lowercase the provider. Both waits for a
+  refill sit under a 60 s paused-clock timeout, so a refill that never comes fails at once instead
+  of advancing the clock until the CI job limit.
 - `PromptWriter::finish` and `cli_system_prompt_tests.rs` (under 6 s against a started process):
   a paused-clock test in `claude_cli.rs` holds a stuck writer to exactly `PROMPT_WRITE_GRACE`. The
   process test proves "not for long" by order: the grandchild holding the pipe lives ten minutes,
@@ -13540,7 +13542,8 @@ same patterns; none keeps a wall time, and each new check fails on the regressio
 - `part_c_tests.rs` (`complete_cli_backend_still_kills_a_genuinely_wedged_process`, under 15 s
   across four 1 s windows): order. Each try of the fake `claude` writes its pid and sleeps 600 s,
   so a call that returns before the 120 s watchdog was ended by its own window, and every written
-  pid must be gone afterwards (the kill).
+  pid must be gone afterwards (the kill). The four tries are proven by the retry waits; 1 to 4 pids
+  are accepted, since a try's shell may not reach its `echo` inside its 1 s window under load.
 - `review_tree/scale_tests.rs` (30,000 rows within 3.5 times the wall time of 15,000):
   the work meter. Both sizes are metered (the cheapest of three runs each), and 30,000 rows must
   cost under 3.5 times the reference units of 15,000 (about 2.0 when quiet: 4,754 against 2,350).
