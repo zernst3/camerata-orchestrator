@@ -166,6 +166,21 @@ fn cell_title(r: &ReviewRow, class: &str) -> String {
         "col-loc" => format!("{} ({})", file_line(&r.row), r.row.repo),
         "col-headline" => r.row.headline.clone(),
         "col-kind" => kind_chip_parts(kind_tag_of(&r.row)).2.to_string(),
+        "col-s1" => format!("{} ({})", stage1_cell(&r.row), r.row.stage1.reason),
+        "col-s2" => r
+            .row
+            .stage2
+            .as_ref()
+            .map(|s| format!("{} ({})", stage2_cell(&r.row), s.why))
+            .unwrap_or_default(),
+        "col-sev" => severity_label(&r.row.severity).to_string(),
+        "col-markers" => r
+            .row
+            .markers
+            .iter()
+            .map(|m| format!("{m:?}"))
+            .collect::<Vec<_>>()
+            .join(", "),
         _ => String::new(),
     }
 }

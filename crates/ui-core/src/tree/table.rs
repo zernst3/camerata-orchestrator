@@ -338,7 +338,14 @@ mod tests {
             .iter()
             .any(|l| l.key == outlier.site_key));
         // A row the view hides is not listed: it is not in the table to jump to.
-        assert!(group_outliers(&index, &TreeState::default(), &sub).is_empty());
+        let mut hiding = state.clone();
+        hiding.set_view(super::super::views::ViewState {
+            query: "no-row-contains-this-zzzz".to_string(),
+            ..Default::default()
+        });
+        assert!(group_outliers(&index, &hiding, &sub).is_empty());
+        // The same state with no view still lists them.
+        assert!(!group_outliers(&index, &state, &sub).is_empty());
     }
 
     #[test]

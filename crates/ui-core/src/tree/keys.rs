@@ -118,7 +118,7 @@ pub fn tree_command(
 /// names, so what the page claims and what the handler does cannot drift apart. Tab, Escape and
 /// every key not in the map are never in it.
 pub fn claimed_keys(focus: PaneFocus, at: CursorKind) -> Vec<String> {
-    const CANDIDATES: [&str; 21] = [
+    const CANDIDATES: [&str; 26] = [
         "ArrowDown",
         "ArrowUp",
         "ArrowRight",
@@ -140,6 +140,11 @@ pub fn claimed_keys(focus: PaneFocus, at: CursorKind) -> Vec<String> {
         "o",
         "b",
         "E",
+        "M",
+        "A",
+        "U",
+        "O",
+        "B",
     ];
     let plain = KeyMods::none();
     let shifted = KeyMods {

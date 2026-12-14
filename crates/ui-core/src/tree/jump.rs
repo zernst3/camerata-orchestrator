@@ -38,7 +38,8 @@ impl JumpOrigin {
 }
 
 /// The lane a door from another lane left, kept by the shell so every lane has a way back
-/// (#1137). It is one step: using it, or opening a lane from the tabs, drops it.
+/// (#1137). It is one step: using it, or arriving in the lane it names (by the control or by the tabs),
+/// drops it; a tab switch to some other lane leaves it standing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaneOrigin {
     pub lane: super::shell::Lane,
