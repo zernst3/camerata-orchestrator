@@ -167,7 +167,13 @@ serves the whole run, and each test opens a **browser context of its own** in it
 storage, history and cache, and is disposed of when the test's stack drops, so tests stay isolated
 as they were with a Chrome each
 (`waits::two_tests_in_one_chrome_cannot_see_each_others_storage`). What a test does not share is
-its data folder: each still seeds a fresh one.
+its data folder: each still gets a fresh one. `camerata seed-review` takes 7 to 10 seconds in a
+debug build (a third of a test), so each seed variant is run once per test binary run and the
+folder is copied for every test, with the one path the seed writes (the data folder's own, in
+`settings.json`) rewritten to the copy's. A copy is a folder of its own, and
+`seed_copies::a_copied_seed_is_what_a_fresh_seed_writes` checks it holds what a fresh seed writes,
+apart from the moments the seed stamped from the wall clock. A page in a context is laid out in
+the 1440 by 913 viewport every page had in the one-window-per-test Chrome.
 
 Two mounts:
 
