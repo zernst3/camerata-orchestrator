@@ -14091,3 +14091,33 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
 - **Wire.** `DuplicateView.group_id` and `MergedIntoView.rule_id` and `.group_id` are additive,
   optional fields (empty is skipped); the wire-shape snapshot has the added lines only.
 
+
+### The onboarding draft's size limit (#1137)
+
+`POST /api/onboard/draft` is the one route that reads its own body (`onboard_draft_save` in
+`crates/server/src/routes/onboarding.rs`), up to `ONBOARD_DRAFT_BODY_LIMIT_BYTES` (64 MiB). No layer
+was added and no other route's limit moved (`another_route_keeps_the_ordinary_limit` proves it). A
+declared `Content-Length` over the limit is refused before the body is read; a body with none is cut
+at the limit. Both answer 413 with `{"ok": false, "message": ...}`, the sentence from
+`draft_too_large_sentence` (the size when known, the limit, what to do). A body that is not JSON is a
+400 with words. Nothing is kept on either refusal. The app's `save_onboarding_draft` returns the
+reply's `message` on any non-success status (`refusal_message` names the status when there is none),
+and the draft's auto-save shows it once as an error toast, so a draft that will not be restored is
+not lost without a word. A network failure stays quiet; the next save tries again.
+
+### How the Tree lane reads its sites (#1137, round 2)
+
+The table needs every sub-group's first page before it can draw that group's header, so the lane
+reads them through `tree::feed::Feed` (held by the state as `SharedFeed`): at most `FEED_WIDTH` (3,
+the design's number, not measured against another) reads are out at once, each is sent once, and
+each has `READ_TIMEOUT_SECONDS` (30) before it counts as failed. A reader that finishes frees its
+place and takes the next read without writing the state; pages that arrive are held and written to the
+state together (twenty, or 300 ms, or nothing left in line), because every write regroups the
+table. `FeedStatus` (from the tree's own totals) gives the lane its lines: "Loaded N of M sites"
+while reads are out, "N groups could not be read" with Retry (`retry_failed`) when a first read
+failed, and the toolbar's "N sites are not read yet and are not searched" with **Read them**
+(`TreeState::read_rest`). A closed group a decision made stale goes through the same line.
+Rows are held as `Arc<SiteRow>` so the table, the headers and the detail share them. A jump to a
+row past the first page reads pages until the row is held (`pages_until_row`), or says it could not
+and leaves no "Back to". After a decision hides the cursor's row, Up and Down go to the next shown
+stop around where it was (`stop_near_hidden_cursor`), never the top.

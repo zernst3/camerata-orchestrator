@@ -1540,7 +1540,14 @@ of whatever the cursor is on (a node or a place).
   positives** narrow the tab further; with two on, a row must carry both. The search box takes
   words and shows the rows that contain every one of them in their rule, file and line, headline or
   detail, in any order. "N of M rows shown" says how many of the rows read are shown, and **Clear
-  filters** brings every row back. The keys skip a row the view hides.
+  filters** brings every row back. The keys skip a row the view hides. The tabs, the chips and the
+  search see only the sites that have been read: a group reads its first 500 sites and the rest on
+  **Show next**. Whenever some are not read, a line under the tabs says so ("2,112 sites are not
+  read yet and are not searched") with **Read them**, which reads every page that is left. While
+  the lane is still reading it says "Loaded 12,500 of 30,112 sites", and when a group could not be
+  read it says "N groups could not be read" with **Retry**. A decision on a group or a batch
+  covers every site of the group, including the ones the view hides, and its prompt says "including
+  N the view hides". An outlier you ticked is unticked when a view hides its row.
 - **Jumping to another finding.** These are links: "Possible duplicate of RULE at file:line", the
   other causes at the same place, "Go to carrier", a merged row's "Go to it" (and its Decision cell
   in the table) and each outlier listed in a group's detail. A jump opens the named finding's group,
@@ -5859,9 +5866,11 @@ above. A control not listed has its own heading in the section named for its scr
 | Review screen | Lane tabs and `1` to `5`, progress strip | 3a |
 | Tree lane | Node arrows, counts, flags, Summary **Edit**, two "why" **Edit** buttons | 3a |
 | Tree lane | **Confirm all**, **Ignore all**, **False positive all**, **Tech debt all**, outlier checkboxes, **Apply to them too**, **Keep their own** | 3a |
-| Tree lane | Site table, markers, **Undo**, **Retry** | 3a |
+| Tree lane | The one table (group rows, rows, markers), column drag, **Reset widths**, **Undo**, **Retry** | 3a |
+| Tree lane | State tabs (All, Unresolved, Confirmed, Ignored, False positive, Tech debt, Merged, Held), the four chips, the search box, **Clear filters**, **Read them**, **Retry** on "groups could not be read" | 3a |
+| Tree lane | **Back to** (row), **Back to** (lane: Escalations or Engine Check) | 3a |
 | Site detail | Fields' **edit** buttons, **Merge into**, **Add finding**, move to rule group | 3a |
-| Site detail | **Possible duplicate of**, **merge into**, **Also matches**, **Decide alone**, **Carried by**, **Go to carrier** | 3a |
+| Site detail | **Possible duplicate of**, **merge into** and **Go to it**, **Also matches**, **Decide alone**, **Carried by**, **Go to carrier**, the outlier links of a group | 3a |
 | Site detail | **Possible false positive** | 3a, 20 |
 | Site detail | **Reapply**, **Discard**, **record acknowledgement** | 3a |
 | Escalations lane | **Change**, two looks, **Show below the line**, **Hide the candidates**, **Show N more** | 3a |
