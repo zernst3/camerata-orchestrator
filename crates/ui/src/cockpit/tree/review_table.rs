@@ -145,7 +145,7 @@ const HEADLINE_DRAG_JS: &str = r#"
     e.stopPropagation();
     // The other column with no width takes what this one gives up: it keeps its own minimum.
     const other = [...th.parentElement.children].find(t => t !== th && (/^(Headline|File:line)/).test(t.textContent.trim()));
-    const spare = other ? other.getBoundingClientRect().width - (col === 'loc' ? 64 : 70) : 0;
+    const spare = other ? other.getBoundingClientRect().width - 67 : 0;
     drag = { col, x: e.clientX, w: th.getBoundingClientRect().width, max: th.getBoundingClientRect().width + Math.max(0, spare) };
   };
   const move = (e) => {
@@ -162,6 +162,39 @@ const HEADLINE_DRAG_JS: &str = r#"
   };
 })();
 "#;
+
+/// The eight columns that have a width of their own (File:line and Headline have none).
+const FIXED_WIDTHS: [(ColumnId, f64); 8] = [
+    (COL_TICK, 24.0),
+    (COL_MARKERS, 84.0),
+    (COL_SEVERITY, 72.0),
+    (COL_KIND, 90.0),
+    (COL_S1, 66.0),
+    (COL_S2, 66.0),
+    (COL_DECISION, 74.0),
+    (COL_ASK, 56.0),
+];
+/// The least File:line and Headline are ever drawn at: 67px each, which is what two columns with no
+/// width get from the 666px minimum (equal shares of 134px); Headline's header needs 64.
+const LOC_FLOOR: f64 = 67.0;
+const HEADLINE_FLOOR: f64 = 67.0;
+
+fn fixed_width(id: ColumnId) -> Option<f64> {
+    FIXED_WIDTHS.iter().find(|(c, _)| *c == id).map(|(_, w)| *w)
+}
+
+/// The table's minimum width for the widths in use: each fixed column at its dragged width (else its
+/// default), File:line and Headline at their dragged width when it is above their floor, else at the
+/// floor. A box narrower than this scrolls the table sideways instead of squeezing a column that has
+/// no width of its own under its floor. Reset widths gives 666.
+pub(crate) fn review_min_width(dragged: &HashMap<ColumnId, f64>) -> f64 {
+    let fixed: f64 = FIXED_WIDTHS
+        .iter()
+        .map(|(id, w)| dragged.get(id).copied().unwrap_or(*w))
+        .sum();
+    let flexible = |id: ColumnId, floor: f64| dragged.get(&id).copied().unwrap_or(0.0).max(floor);
+    fixed + flexible(COL_LOC, LOC_FLOOR) + flexible(COL_HEADLINE, HEADLINE_FLOOR)
+}
 
 /// The columns: three hidden group columns (the node ids the table groups by) and the ten a
 /// reviewer reads (#1137).
@@ -185,24 +218,30 @@ pub(crate) fn review_columns() -> Vec<ColumnDef<ReviewRow>> {
         text(COL_CATEGORY, "Category", Some(10.0), |r| r.path[0].clone()),
         text(COL_RULE, "Rule", Some(10.0), |r| r.path[1].clone()),
         text(COL_GROUP, "Group", Some(10.0), |r| r.path[2].clone()),
-        text(COL_TICK, "", Some(24.0), |r| r.ticked.to_string()),
-        text(COL_MARKERS, "Markers", Some(84.0), |r| {
+        text(COL_TICK, "", fixed_width(COL_TICK), |r| {
+            r.ticked.to_string()
+        }),
+        text(COL_MARKERS, "Markers", fixed_width(COL_MARKERS), |r| {
             marker_cell(&r.row).fold_label().unwrap_or_default()
         }),
-        text(COL_SEVERITY, "Severity", Some(72.0), |r| {
+        text(COL_SEVERITY, "Severity", fixed_width(COL_SEVERITY), |r| {
             r.row.severity.clone()
         }),
-        text(COL_KIND, "Kind", Some(90.0), |r| {
+        text(COL_KIND, "Kind", fixed_width(COL_KIND), |r| {
             kind_tag_of(&r.row).to_string()
         }),
         text(COL_LOC, "File:line", None, |r| file_line(&r.row)),
         text(COL_HEADLINE, "Headline", None, |r| r.row.headline.clone()),
-        text(COL_S1, "Stage 1", Some(66.0), |r| stage1_cell(&r.row)),
-        text(COL_S2, "Stage 2", Some(66.0), |r| stage2_cell(&r.row)),
-        text(COL_DECISION, "Decision", Some(74.0), |r| {
+        text(COL_S1, "Stage 1", fixed_width(COL_S1), |r| {
+            stage1_cell(&r.row)
+        }),
+        text(COL_S2, "Stage 2", fixed_width(COL_S2), |r| {
+            stage2_cell(&r.row)
+        }),
+        text(COL_DECISION, "Decision", fixed_width(COL_DECISION), |r| {
             decision_cell(&r.row).label
         }),
-        text(COL_ASK, "Ask", Some(56.0), |_| String::new()),
+        text(COL_ASK, "Ask", fixed_width(COL_ASK), |_| String::new()),
     ]
 }
 
@@ -621,6 +660,8 @@ pub(crate) fn ReviewTable(
             }
         });
     });
+    // The table's minimum follows the widths in use (a dragged column counts at its dragged width).
+    let min_width = review_min_width(&handle.signal().read().column_widths);
     #[cfg(test)]
     TEST_HANDLE.with(|h| *h.borrow_mut() = Some(handle));
     let mut agreed = use_signal(|| Option::<BTreeSet<String>>::None);
@@ -815,7 +856,7 @@ pub(crate) fn ReviewTable(
             on_view,
             on_read_rest,
         }
-        div { class: "review-table",
+        div { class: "review-table", style: "--review-min-width: {min_width}px",
             CamerataTable::<ReviewRow> {
                 handle,
                 open_groups,
@@ -922,5 +963,30 @@ fn ReviewToolbar(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod min_width_tests {
+    use super::*;
+
+    #[test]
+    fn the_minimum_follows_the_widths_in_use_and_resets_to_666() {
+        let none = HashMap::new();
+        assert_eq!(review_min_width(&none), 666.0, "the default minimum");
+        let kind = HashMap::from([(COL_KIND, 340.0)]);
+        assert_eq!(
+            review_min_width(&kind),
+            666.0 + 250.0,
+            "Kind +250 counts whole"
+        );
+        let loc = HashMap::from([(COL_LOC, 300.0)]);
+        assert_eq!(review_min_width(&loc), 666.0 - 67.0 + 300.0);
+        let small = HashMap::from([(COL_LOC, 40.0), (COL_HEADLINE, 40.0)]);
+        assert_eq!(
+            review_min_width(&small),
+            666.0,
+            "a flexible column never counts below its floor"
+        );
     }
 }

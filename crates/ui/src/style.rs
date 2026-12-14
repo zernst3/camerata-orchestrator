@@ -7259,8 +7259,9 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
    and the text inside is read left to right as written. */
 .site-row .col-loc { direction: rtl; text-align: left; }
 .site-row .col-loc .site-loc { direction: ltr; unicode-bidi: bidi-override; }
-/* The table is never narrower than its columns' minimums (the eight fixed ones, 70px of File:line and
-   64px of Headline, its header): a narrower box scrolls it sideways inside itself. */
+/* The table is never narrower than its columns' minimums (the eight fixed ones, 67px of File:line and
+   67px of Headline, whose header needs 64): a narrower box scrolls it sideways inside itself. The
+   Rust side sets `--review-min-width` from the widths in use (a dragged column counts at its width). */
 /* The review table's side padding (chorale's is 16px a side) is 4px, so a chip or a button has the
    room of its column: the widths are the room a cell needs, not a cell's padding. */
 .review-table .col-tick input { margin: 0; }
@@ -7286,12 +7287,12 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 /* The review table is drawn at the size of the rest of the cockpit's tables (12px cells, 10px
    upper-case headers), so its default widths fit the lane beside the pane (#1137). A header is never
    cut: its column is as wide as the whole label. */
-.review-table table { font-size: 12px; min-width: 666px; }
+.review-table table { font-size: 12px; min-width: var(--review-min-width, 666px); }
 /* A badge or a chip is never followed by an ellipsis drawn by its cell (it read as a stray dot). */
 .review-table td { text-overflow: clip !important; }
 /* Stage 2 is the one text cell that may end in an ellipsis (its full text is the hover): its own block
-   draws it, since the cell no longer does. */
-.review-table .col-s2 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+   draws it, since the cell no longer does, and it is as wide as its column (not the 150px of the old rule). */
+.review-table .col-s2 { display: block; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The Kind chip is as wide as its widest word in this table ("Unspecified"); a longer kind ("Convention
    observed") wraps between words rather than being cut. */
 .review-table .col-kind { white-space: normal; text-overflow: clip; }

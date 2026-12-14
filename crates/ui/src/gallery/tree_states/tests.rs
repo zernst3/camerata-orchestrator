@@ -250,18 +250,18 @@ fn the_decision_cell_is_not_cut_by_the_stylesheet_and_has_the_room_for_its_word(
     let fixed: Vec<u32> = widths.iter().flatten().copied().collect();
     assert_eq!(fixed.len(), 8, "the other eight have a width: {widths:?}");
     // The table's own minimum is read from the stylesheet: it holds the eight fixed columns and at
-    // least 70px of File:line and 64px of Headline (its header), and it is no wider than the Tree lane has beside its pane at 1280
+    // least 67px of File:line and 67px of Headline (its header), and it is no wider than the Tree lane has beside its pane at 1280
     // with classic scrollbars (686 less 15px), so the table does not scroll sideways from there.
     let min_width: u32 = rule(".review-table table")
-        .split("min-width: ")
+        .split("min-width: var(--review-min-width, ")
         .nth(1)
         .and_then(|t| t.split("px").next())
         .and_then(|t| t.trim().parse().ok())
         .expect("the table has a min-width in px");
     let sum = fixed.iter().sum::<u32>();
     assert!(
-        min_width >= sum + 70 + 64,
-        "the minimum ({min_width}) holds the fixed columns ({sum}) and 70px of File:line and 64px of Headline"
+        min_width >= sum + 67 + 67,
+        "the minimum ({min_width}) holds the fixed columns ({sum}) and 67px of File:line and 67px of Headline"
     );
     assert!(
         min_width <= 671,

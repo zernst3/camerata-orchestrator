@@ -1308,8 +1308,8 @@ fn a_long_drag_of_one_flexible_column_leaves_the_other_its_minimum() {
     at_width(&stack, 1440);
     let table = ".review-table";
     for (label, other, min) in [
-        ("File:line", "Headline", 64.0),
-        ("Headline", "File:line", 70.0),
+        ("File:line", "Headline", 67.0),
+        ("Headline", "File:line", 67.0),
     ] {
         let (x, y) = handle_in(&stack, table, label);
         stack.drag((x, y), (x + 400.0, y));
@@ -1343,5 +1343,91 @@ fn a_long_stage_2_phrase_ends_in_an_ellipsis_and_not_a_silent_cut() {
 })()"#
         ),
         "ok"
+    );
+}
+
+/// The widths of the two flexible columns, and whether the table scrolls sideways.
+fn flexible_widths(stack: &Stack) -> (f64, f64, bool) {
+    let table = ".review-table";
+    (
+        header_width_in(stack, table, "File:line"),
+        header_width_in(stack, table, "Headline"),
+        stack.js_string(&scrolls_sideways_js(table)) == "true",
+    )
+}
+
+fn assert_floors(stack: &Stack, what: &str) {
+    let (loc, head, _) = flexible_widths(stack);
+    assert!(loc >= 66.0, "{what}: File:line is {loc}px (floor 67)");
+    assert!(head >= 66.0, "{what}: Headline is {head}px (floor 67)");
+}
+
+#[test]
+fn a_wide_file_line_drag_keeps_both_floors_when_the_window_gets_narrower() {
+    let stack = open_the_tree_table();
+    at_width(&stack, 1440);
+    let (x, y) = handle_in(&stack, ".review-table", "File:line");
+    stack.drag((x, y), (x + 400.0, y));
+    assert_floors(&stack, "after the drag at 1440");
+    at_width(&stack, 1280);
+    assert_floors(&stack, "after the window got narrower (1280)");
+    assert!(
+        flexible_widths(&stack).2,
+        "the table scrolls sideways when the dragged widths do not fit"
+    );
+    stack.click("[data-control=\"reset-widths\"]", "Reset widths");
+    stack.wait_for(
+        "the default minimum back",
+        "getComputedStyle(document.querySelector('.review-table table')).minWidth === '666px'",
+    );
+}
+
+#[test]
+fn a_saved_file_line_width_keeps_both_floors_after_a_reload_at_1280() {
+    let stack = open_the_tree_table();
+    at_width(&stack, 1440);
+    let (x, y) = handle_in(&stack, ".review-table", "File:line");
+    stack.drag((x, y), (x + 400.0, y));
+    stack.wait_for(
+        "the width kept",
+        "localStorage.getItem('camerata.table-widths.review') !== null",
+    );
+    stack.reload();
+    stack.wait_for(
+        "the review table",
+        "T.count('.review-table thead th') >= 10",
+    );
+    at_width(&stack, 1280);
+    stack.wait_for(
+        "the saved width restored",
+        "getComputedStyle(document.querySelector('.review-table table')).minWidth !== '666px'",
+    );
+    assert_floors(&stack, "after a reload at 1280");
+    assert!(flexible_widths(&stack).2, "the table scrolls sideways");
+}
+
+#[test]
+fn a_wide_kind_drag_keeps_both_flexible_floors() {
+    let stack = open_the_tree_table();
+    at_width(&stack, 1440);
+    let (x, y) = handle_in(&stack, ".review-table", "Kind");
+    stack.drag((x, y), (x + 250.0, y));
+    stack.wait_for(
+        "the Kind column wider",
+        "getComputedStyle(document.querySelector('.review-table table')).minWidth !== '666px'",
+    );
+    assert_floors(&stack, "after a Kind drag of 250px at 1440");
+}
+
+#[test]
+fn a_stage_2_dragged_wide_shows_its_text_past_150px() {
+    let stack = open_the_tree_table();
+    at_width(&stack, 1440);
+    assert_eq!(
+        stack.js_string(
+            "getComputedStyle(document.querySelector('.review-table .col-s2')).maxWidth"
+        ),
+        "none",
+        "the old 150px limit must not apply to the Stage 2 block"
     );
 }

@@ -14088,12 +14088,20 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
   draws "Reset widths". Eight columns have a fixed width (`review_columns`); File:line and Headline
   have none and share what the box has left (a fixed-layout table splits the unsized columns
   equally). The table's minimum (`.review-table table { min-width }` in the stylesheet) is the eight
-  fixed widths, 70px of File:line and 64px of Headline (its header); a narrower box scrolls the
+  fixed widths, 67px of File:line and 67px of Headline (its header needs 64); a narrower box scrolls the
   table sideways inside itself. chorale starts the drag of a column that has no width from 100px, so
   the column would first shrink: `HEADLINE_DRAG_JS` (a gap in chorale, worked around here and not
   hidden) reads the press on those two handles in the capture phase, stops it before chorale,
   starts from the column's drawn width and sends each width to `set_column_width`. A double-click
   reset is still chorale's. When chorale starts a drag from the drawn width, the script goes.
+  The floors (67px each, the equal shares two unsized columns get from the 666px minimum) hold at every window width: the table's minimum is not
+  a constant but `--review-min-width` on `.review-table` (`review_min_width`: the eight fixed columns
+  at their dragged or default width, plus File:line and Headline at the larger of their dragged width
+  and their floor; 666px with nothing dragged, the stylesheet's fallback). A box narrower than that
+  scrolls the table sideways inside itself, so no drag (of a flexible column, or a wide drag of Kind
+  or Stage 2) and no saved width in a narrower window squeezes a column that has no width of its own
+  under its floor. The script also caps a flexible drag at the press, which is cheap and keeps the
+  other flexible column from being dragged to nothing in a box that is not scrolling.
 - **Back.** `JumpOrigin` (row level, in `TreeHost`) and `LaneOrigin` (the lane a door left, kept by
   the shell in `review_shell.rs`).
 - **Wire.** `DuplicateView.group_id` and `MergedIntoView.rule_id` and `.group_id` are additive,
