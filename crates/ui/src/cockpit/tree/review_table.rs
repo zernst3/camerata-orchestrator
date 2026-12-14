@@ -143,10 +143,13 @@ const HEADLINE_DRAG_JS: &str = r#"
     if (!col) return;
     e.preventDefault();
     e.stopPropagation();
-    drag = { col, x: e.clientX, w: th.getBoundingClientRect().width };
+    // The other column with no width takes what this one gives up: it keeps its own minimum.
+    const other = [...th.parentElement.children].find(t => t !== th && (/^(Headline|File:line)/).test(t.textContent.trim()));
+    const spare = other ? other.getBoundingClientRect().width - (col === 'loc' ? 64 : 70) : 0;
+    drag = { col, x: e.clientX, w: th.getBoundingClientRect().width, max: th.getBoundingClientRect().width + Math.max(0, spare) };
   };
   const move = (e) => {
-    if (drag) dioxus.send([drag.col, Math.max(40, drag.w + e.clientX - drag.x)]);
+    if (drag) dioxus.send([drag.col, Math.min(drag.max, Math.max(40, drag.w + e.clientX - drag.x))]);
   };
   const up = () => { drag = null; };
   document.addEventListener('mousedown', down, true);

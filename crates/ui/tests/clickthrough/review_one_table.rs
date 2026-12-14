@@ -1301,3 +1301,47 @@ fn a_badge_or_chip_cell_in_the_tree_never_draws_an_ellipsis() {
         "[]"
     );
 }
+
+#[test]
+fn a_long_drag_of_one_flexible_column_leaves_the_other_its_minimum() {
+    let stack = open_the_tree_table();
+    at_width(&stack, 1440);
+    let table = ".review-table";
+    for (label, other, min) in [
+        ("File:line", "Headline", 64.0),
+        ("Headline", "File:line", 70.0),
+    ] {
+        let (x, y) = handle_in(&stack, table, label);
+        stack.drag((x, y), (x + 400.0, y));
+        let left = header_width_in(&stack, table, other);
+        assert!(
+            left >= min - 1.0,
+            "dragging {label} 400px right left {other} only {left}px (minimum {min})"
+        );
+        stack.click("[data-control=\"reset-widths\"]", "Reset widths");
+    }
+}
+
+#[test]
+fn a_long_stage_2_phrase_ends_in_an_ellipsis_and_not_a_silent_cut() {
+    let stack = open_the_tree_table();
+    at_width(&stack, 1440);
+    assert_eq!(
+        stack.js_string(
+            r#"(() => {
+  const span = document.querySelector('.review-table tbody tr.site-row .col-s2');
+  if (!span) return 'no Stage 2 cell';
+  const node = span.firstElementChild ? span.firstElementChild.firstChild : span.firstChild;
+  const saved = node.data;
+  node.data = 'Unauthenticated reach of a privileged route';
+  const cs = getComputedStyle(span);
+  const td = span.closest('td');
+  const cut = span.scrollWidth > span.clientWidth + 1 || td.scrollWidth > td.clientWidth + 1 || span.getBoundingClientRect().right > td.getBoundingClientRect().right;
+  const ok = !cut || (cs.textOverflow === 'ellipsis' && cs.display !== 'inline');
+  node.data = saved;
+  return ok ? 'ok' : 'a long Stage 2 phrase is cut with no ellipsis (' + cs.display + ', ' + cs.textOverflow + ')';
+})()"#
+        ),
+        "ok"
+    );
+}

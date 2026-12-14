@@ -7289,6 +7289,9 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-table table { font-size: 12px; min-width: 666px; }
 /* A badge or a chip is never followed by an ellipsis drawn by its cell (it read as a stray dot). */
 .review-table td { text-overflow: clip !important; }
+/* Stage 2 is the one text cell that may end in an ellipsis (its full text is the hover): its own block
+   draws it, since the cell no longer does. */
+.review-table .col-s2 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The Kind chip is as wide as its widest word in this table ("Unspecified"); a longer kind ("Convention
    observed") wraps between words rather than being cut. */
 .review-table .col-kind { white-space: normal; text-overflow: clip; }
