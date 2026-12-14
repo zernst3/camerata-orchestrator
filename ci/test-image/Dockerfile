@@ -45,7 +45,10 @@ COPY ci-apt-deps.sh ci-install-chrome.sh ci-install-typst.sh rust-toolchain.toml
 
 # Tools the build and the tests use that a GitHub runner has and a bare image has not, then the
 # workspace's own system packages (the same list the CI jobs install), then what Chrome needs.
-RUN apt-get update \
+# `apt-get update` can exit 0 with only warnings when a source answers 404, so the step checks
+# that the snapshot actually lists a package and shows what the update said when it does not.
+RUN apt-get update 2>&1 | tail -n 15 \
+ && apt-cache policy ca-certificates | grep -Eq 'Candidate: [0-9]' \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl git sudo unzip xz-utils build-essential \
  && /opt/image-build/ci-apt-deps.sh \
