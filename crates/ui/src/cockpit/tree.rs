@@ -1200,56 +1200,29 @@ pub(crate) fn TreeHost(
                         key,
                         rule_id,
                         node_id,
-                    } => match locate_site_row(&*api.reads, &idx, &node_id, &rule_id, &key).await {
-                        Ok(Some(row)) => {
-                            let sub = row.group_path.get(2).cloned().unwrap_or_default();
-                            // A row the tab, a chip or the search hides is shown first: the
-                            // jump switches the tab or clears the filter that hides it.
-                            let (next, changed) =
-                                camerata_ui_core::tree::views::reveal(&state.peek().view, &row);
-                            if changed {
-                                state.write().set_view(next);
-                            }
-                            let requests = state.write().open_path(&idx, &sub);
-                            fetch.call(requests);
-                            // The row may sit past the first page of its sub-group: read pages
-                            // until it is held, then focus it. If that cannot be done, say so
-                            // and leave no "Back to".
-                            let held = state.peek().clone();
-                            match pages_until_row(&*api.reads, &held, &sub, &key).await {
-                                Ok(pages) => {
-                                    {
-                                        let mut st = state.write();
-                                        for page in &pages {
-                                            st.apply_page(page);
-                                        }
-                                    }
-                                    state.write().focus_site(&sub, &key);
-                                }
-                                Err(message) => {
-                                    jump_origin.set(None);
-                                    toast.call((
-                                        crate::toast::ToastKind::Error,
-                                        format!("Could not open that row: {message}"),
-                                    ));
-                                }
-                            }
-                        }
-                        Ok(None) => {
+                    } => {
+                        let source = api.reads.clone();
+                        let limit = std::time::Duration::from_secs(
+                            camerata_ui_core::tree::feed::READ_TIMEOUT_SECONDS,
+                        );
+                        let host = door::JumpHost {
+                            source: &*source,
+                            index: &idx,
+                            snapshot: &|| state.peek().clone(),
+                            edit: &|f| {
+                                let mut state = state;
+                                f(&mut state.write());
+                            },
+                            fetch: &|requests| fetch.call(requests),
+                            limit,
+                        };
+                        if let Err(fail) = door::jump_to_site(&host, &key, &rule_id, &node_id).await
+                        {
+                            // No row to go back from: the control must not stay.
                             jump_origin.set(None);
-                            toast.call((
-                                crate::toast::ToastKind::Info,
-                                "That row is not in the tree any more.".to_string(),
-                            ));
+                            toast.call((fail.kind, fail.message));
                         }
-                        Err(message) => {
-                            jump_origin.set(None);
-                            toast.call((
-                                crate::toast::ToastKind::Error,
-                                format!("Could not read the sites to find that row: {message}"),
-                            ));
-                        }
-                    },
+                    }
                 }
                 door_slot.set(None);
             });
@@ -2164,39 +2137,6 @@ pub(crate) async fn locate_site_row(
     }
 }
 
-/// The pages of `sub` still to read before the row `key` is loaded (it may sit past the first
-/// 500 sites). Empty when the row is already held; `Err` when the pages end without it or a
-/// page cannot be read, so the jump can say so and leave no "Back to" (#1137).
-pub(crate) async fn pages_until_row(
-    source: &dyn camerata_ui::review_source::ReviewSource,
-    state: &TreeState,
-    sub: &str,
-    key: &str,
-) -> Result<Vec<camerata_api_types::review_view::SitesPage>, String> {
-    if state.site(sub, key).is_some() {
-        return Ok(Vec::new());
-    }
-    let held = state.loaded.get(sub);
-    let mut next: Option<Option<String>> = match held {
-        Some(l) if l.first_page_in => l.next_cursor.clone().map(Some),
-        _ => Some(None),
-    };
-    let mut pages = Vec::new();
-    while let Some(cursor) = next.take() {
-        let page = source
-            .sites_page(sub, cursor.as_deref(), SITES_PAGE_SIZE)
-            .await
-            .map_err(|e| e.message)?;
-        let found = page.rows.iter().any(|r| r.site_key == key);
-        next = page.next_cursor.clone().map(Some);
-        pages.push(page);
-        if found {
-            return Ok(pages);
-        }
-    }
-    Err("That row could not be loaded.".to_string())
-}
-
 /// What a reader of the Tree lane's feed needs (`reader::run_reader`).
 #[derive(Clone)]
 struct ReaderCtx {
@@ -2250,6 +2190,7 @@ fn spawn_readers(ctx: ReaderCtx, requests: Vec<SitesRequest>) {
     }
 }
 
+mod door;
 mod reader;
 mod review_table;
 
