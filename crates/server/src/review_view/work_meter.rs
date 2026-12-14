@@ -64,6 +64,14 @@ struct FreeRunning {
     stop: AtomicBool,
 }
 
+impl FreeRunning {
+    fn new() -> Self {
+        Self {
+            stop: AtomicBool::new(false),
+        }
+    }
+}
+
 impl MeterPace for FreeRunning {
     fn next_unit(&self) -> bool {
         !self.stop.load(Ordering::Acquire)
@@ -75,12 +83,17 @@ impl MeterPace for FreeRunning {
 
 /// Run `work` on this thread while a meter thread counts reference units over the same window.
 pub(crate) fn metered<R>(work: impl FnOnce() -> R) -> Metered<R> {
-    metered_with(
-        &FreeRunning {
-            stop: AtomicBool::new(false),
-        },
-        |_| work(),
-    )
+    metered_with(&FreeRunning::new(), |_| work())
+}
+
+/// Tells the meter to stop when it is dropped, so a panic in the work (which unwinds past the
+/// normal call to `finish`) cannot leave the meter thread running and the scope waiting for it.
+struct FinishOnDrop<'a, P: MeterPace>(&'a P);
+
+impl<P: MeterPace> Drop for FinishOnDrop<'_, P> {
+    fn drop(&mut self) {
+        self.0.finish();
+    }
 }
 
 /// The counting loop, with the pace as a parameter. `work` gets the pace so a test can allow
@@ -98,11 +111,12 @@ pub(crate) fn metered_with<P: MeterPace, R>(pace: &P, work: impl FnOnce(&P) -> R
             }
             units
         });
+        let stop_meter = FinishOnDrop(pace);
         both_running.wait();
         let started = Instant::now();
         let value = work(pace);
         let elapsed = started.elapsed();
-        pace.finish();
+        drop(stop_meter);
         let units = meter.join().expect("the meter thread finished");
         Metered {
             value,
@@ -192,9 +206,7 @@ fn work_that_grants_nothing_is_counted_as_nothing() {
 #[test]
 fn the_free_running_pace_runs_until_finished_and_then_stops() {
     // Deterministic: no unit count is read, only the gate the production meter uses.
-    let pace = FreeRunning {
-        stop: AtomicBool::new(false),
-    };
+    let pace = FreeRunning::new();
     assert!(
         pace.next_unit(),
         "a meter that was not stopped keeps running"
@@ -208,4 +220,71 @@ fn the_production_meter_hands_back_the_value_of_the_work() {
     // The count of a free running meter depends on the machine, so only the value is checked.
     let metered = metered(|| 7);
     assert_eq!(metered.value, 7);
+}
+
+/// The free running pace with a count of its own, so a test can wait on units and not on a clock.
+#[cfg(test)]
+struct CountedFreeRunning {
+    inner: FreeRunning,
+    /// Units the meter thread has been allowed to start.
+    started: std::sync::atomic::AtomicU64,
+    /// The meter thread was told to stop (or was never allowed to run).
+    ended: AtomicBool,
+}
+
+#[cfg(test)]
+impl MeterPace for CountedFreeRunning {
+    fn next_unit(&self) -> bool {
+        let go = self.inner.next_unit();
+        if go {
+            self.started.fetch_add(1, Ordering::AcqRel);
+        } else {
+            self.ended.store(true, Ordering::Release);
+        }
+        go
+    }
+    fn finish(&self) {
+        self.inner.finish();
+    }
+}
+
+#[test]
+fn the_production_pace_counts_at_least_the_units_it_was_waited_for() {
+    // The free running meter is the one the speed checks use. The work waits on a count and not
+    // on a clock: it ends once the meter has started 40 units, or once the meter has ended (a
+    // meter that never runs must fail the assert below, not hang the test). Every unit started is
+    // finished before the meter thread returns, so the count is at least 40.
+    let pace = CountedFreeRunning {
+        inner: FreeRunning::new(),
+        started: std::sync::atomic::AtomicU64::new(0),
+        ended: AtomicBool::new(false),
+    };
+    let metered = metered_with(&pace, |pace| {
+        while pace.started.load(Ordering::Acquire) < 40 && !pace.ended.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+    });
+    assert!(
+        metered.units >= 40,
+        "{} units for a work that waited for 40",
+        metered.units
+    );
+}
+
+#[test]
+fn a_panic_in_the_work_fails_the_call_and_does_not_hang_it() {
+    // The meter thread must be told to stop when the work panics, or the scope waits for it for
+    // ever. The call runs on its own thread so a hang is reported as a failure. The wait is a
+    // watchdog far above the instant a working call takes; it is never part of what is counted.
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let outcome = std::panic::catch_unwind(|| {
+            metered_with(&Granted::new(), |_| -> u64 { panic!("the work failed") })
+        });
+        let _ = done.send(outcome.is_err());
+    });
+    let panicked = finished
+        .recv_timeout(Duration::from_secs(60))
+        .expect("a panic in the work hung the meter instead of failing the call");
+    assert!(panicked, "the panic of the work reached the caller");
 }

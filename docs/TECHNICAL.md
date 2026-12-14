@@ -13338,7 +13338,13 @@ The three patterns:
   40 units of work read exactly 40 and 80 read exactly 80 on any machine. An earlier version
   compared two free running counts and one slow run flipped the order under load. The test stays
   strict (an exact count, no margin, no retry), and a meter that counts twice, nothing or one unit
-  short fails it (`docs/MUTATION_TESTING.md`, the #1102 row).
+  short fails it (`docs/MUTATION_TESTING.md`, the #1102 row). The free running pace has its own
+  test that waits on a count and not on a clock (the work ends once the meter has started 40
+  units, or once the meter has ended, so a meter that never runs fails the assert and does not
+  hang), so a production meter that reads 0 cannot pass. A drop guard tells the meter to stop when
+  the work panics; without it the scope would wait for the meter for ever, so the panic test runs
+  the call on its own thread and fails at a 60 s watchdog that is far above the instant a working
+  call takes and never part of a count.
 
 Under induced load (16 busy loops on 4 cores, the test process at a lower priority) the old tests
 failed with the symptoms seen on the gate and the new ones passed; each new check still fails when
