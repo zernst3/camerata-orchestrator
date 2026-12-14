@@ -105,7 +105,7 @@ pub fn first_pages_to_read(index: &TreeIndex, state: &mut TreeState) -> Vec<Site
             }
         }
     }
-    state.feed.next()
+    state.feed.take_ready()
 }
 
 /// The reviewer pressed Retry on "N groups could not be read": each sub-group whose first read
@@ -125,7 +125,7 @@ pub fn retry_failed(index: &TreeIndex, state: &mut TreeState) -> Vec<SitesReques
             }
         }
     }
-    state.feed.next()
+    state.feed.take_ready()
 }
 
 /// What the lane says about the reading: the sites read of the tree's own total, the groups

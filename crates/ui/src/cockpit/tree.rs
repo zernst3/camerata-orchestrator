@@ -249,7 +249,10 @@ pub(crate) fn TreeScreen(
                region.addEventListener('keydown', e => {{
                  if (e.__camerataCopy || e.ctrlKey || e.altKey || e.metaKey) return;
                  const tag = (e.target && e.target.nodeName) || '';
-                 if (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(tag)) return;
+                 if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+                 // A button keeps Enter and Space (they press it); the arrows and letters are the
+                 // cursor's even after a click left the focus on a group's arrow.
+                 if (tag === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;
                  if (!(window.__camerataClaimed || []).includes(e.key)) return;
                  e.preventDefault();
                  e.stopPropagation();
@@ -1107,7 +1110,7 @@ pub(crate) fn TreeHost(
                                 ));
                             }
                         }
-                        work.extend(feed.next());
+                        work.extend(feed.take_ready());
                     }
                 });
             }

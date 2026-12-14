@@ -348,7 +348,7 @@ fn the_reload_after_a_decision_keeps_the_table_and_the_pane_on_the_page() {
         "T.count('.site-detail-decision .site-detail-line-action') === 2",
     );
     stack.settle(stack.mark(), &[]);
-    // Note every table and pane taken off the page, and every loading or empty line put on it,
+    // Note every table, site row and pane taken off the page, and every loading or empty line put on it,
     // from here on.
     stack.js(
         "(() => {
@@ -358,6 +358,7 @@ fn the_reload_after_a_decision_keeps_the_table_and_the_pane_on_the_page() {
                 for (const m of ms) {
                     for (const n of m.removedNodes) {
                         if (named(n, '.review-table')) window.__left.push('the review table left');
+                        if (named(n, '.site-row')) window.__left.push('a site row left the open group');
                         if (named(n, '.site-detail')) window.__left.push('the pane left');
                     }
                     for (const n of m.addedNodes) {

@@ -34,7 +34,7 @@ impl Feed {
     }
 
     /// The reads to send now: as many as keep `FEED_WIDTH` out. Each is sent once.
-    pub fn next(&mut self) -> Vec<SitesRequest> {
+    pub fn take_ready(&mut self) -> Vec<SitesRequest> {
         let mut sent = Vec::new();
         while self.out.len() < FEED_WIDTH {
             let Some(request) = self.waiting.pop_front() else {
@@ -85,8 +85,8 @@ impl SharedFeed {
         self.with(|f| f.enqueue(request));
     }
 
-    pub fn next(&self) -> Vec<SitesRequest> {
-        self.with(Feed::next)
+    pub fn take_ready(&self) -> Vec<SitesRequest> {
+        self.with(Feed::take_ready)
     }
 
     pub fn finished(&self, node: &str) {
@@ -175,7 +175,7 @@ mod tests {
         let mut sent = Vec::new();
         let mut max_out = 0;
         loop {
-            let batch = feed.next();
+            let batch = feed.take_ready();
             max_out = max_out.max(feed.in_flight());
             if batch.is_empty() && feed.in_flight() == 0 {
                 break;
@@ -204,7 +204,7 @@ mod tests {
         feed.enqueue(request("a"));
         feed.enqueue(request("a"));
         assert_eq!(feed.pending(), 1);
-        assert_eq!(feed.next().len(), 1);
+        assert_eq!(feed.take_ready().len(), 1);
         feed.enqueue(request("a"));
         assert_eq!(feed.pending(), 1, "out, so not queued again");
         feed.finished("a");

@@ -109,6 +109,11 @@ mod anchor;
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
 
+/// #1137, round 2: bounded reading, keys after a decision, the jump into a closed group, Enter on
+/// a toolbar button, and the Tree at 10,000 more sites.
+#[path = "clickthrough/review_round2.rs"]
+mod review_round2;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;
