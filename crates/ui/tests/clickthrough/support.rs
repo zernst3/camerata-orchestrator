@@ -277,7 +277,7 @@ fn rewrite_folder_name(dir: &Path, old: &str, new: &str) {
     }
 }
 
-/// This run's scratch folder (Chrome's profile and the kept seeds), and the watchdog that removes
+/// This run's scratch folder (Chrome's profile, the kept seeds and each test's folders), and the watchdog that removes
 /// it, with Chrome, once the test process is gone, on every exit path. The watchdog starts with the
 /// folder, so a run that only seeds (never starts Chrome) leaves nothing behind either.
 struct Scratch {
@@ -305,6 +305,17 @@ fn run_scratch() -> &'static Path {
             Scratch { dir, _watch: watch }
         })
         .dir
+}
+
+/// A folder for one test (its work, data or log folder), inside this run's scratch folder so the
+/// run's watchdog removes it too when the test process is killed before the folder's drop runs.
+fn test_folder(kind: &str) -> tempfile::TempDir {
+    let parent = run_scratch().join("tests");
+    std::fs::create_dir_all(&parent).expect("the folder for the tests' folders");
+    tempfile::Builder::new()
+        .prefix(&format!("{kind}-"))
+        .tempdir_in(&parent)
+        .expect("a folder for one test")
 }
 
 fn liveview_binary() -> PathBuf {
@@ -1023,9 +1034,9 @@ impl Stack {
         // folder, so every exit path removes it.
         let _ = shared_chrome();
         let (_camerata, server_bin) = binaries();
-        let work = tempfile::tempdir().expect("a work folder");
-        let data = tempfile::tempdir().expect("a data folder");
-        let logs = tempfile::tempdir().expect("a log folder");
+        let work = test_folder("work");
+        let data = test_folder("data");
+        let logs = test_folder("logs");
         let data_dir = data.path().join("seed");
         let state_dir = data.path().join("state");
 

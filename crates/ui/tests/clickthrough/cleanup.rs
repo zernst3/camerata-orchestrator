@@ -27,13 +27,17 @@ fn scratch_of(pid: u32) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// The ids of the processes started with a profile folder at or inside `dir`.
-fn chromes_in(dir: &Path) -> Vec<u32> {
+/// The ids of the processes using `dir`: started with a Chrome profile folder at or inside it
+/// (`--user-data-dir=`) or with it as their data folder (`--data-dir `, as the seed command is).
+fn users_of(dir: &Path) -> Vec<u32> {
     // not a Camerata binary: pgrep.
     let out = Command::new("pgrep")
         .arg("-f")
         .arg("--")
-        .arg(format!("--user-data-dir={}(/| |$)", dir.display()))
+        .arg(format!(
+            "(--user-data-dir=|--data-dir ){}(/| |$)",
+            dir.display()
+        ))
         .output()
         .expect("pgrep runs");
     String::from_utf8_lossy(&out.stdout)
@@ -57,7 +61,8 @@ fn run_child(test: &str) -> Child {
 
 /// Run `test` in a child until `seen` says what it was waiting for has appeared (`kill` it then
 /// with `kill -9`) or until it exits on its own, then say what the child left behind once its
-/// watchdog has had its time: every scratch folder it made and every process still using one.
+/// watchdog has had its time: every scratch folder it made and every process still using one (the
+/// seed command the child had running when it was killed is one).
 /// Fails if the child never showed what `seen` looks for.
 fn left_after(
     test: &str,
@@ -102,10 +107,19 @@ fn left_after(
         "the child's leftovers to go",
         Duration::from_secs(30),
         Duration::from_millis(100),
-        || scratch_of(pid).is_empty() && folders.iter().all(|f| chromes_in(f).is_empty()),
+        || scratch_of(pid).is_empty() && folders.iter().all(|f| users_of(f).is_empty()),
     );
+    // A process the watchdog left running could make its folder again: look once more after a
+    // moment in which nothing is using one.
+    let _ = wait_on(
+        "nothing to use the child's scratch folders",
+        Duration::from_secs(30),
+        Duration::from_millis(100),
+        || folders.iter().all(|f| users_of(f).is_empty()),
+    );
+    std::thread::sleep(Duration::from_secs(2));
     let left_folders = scratch_of(pid);
-    let left_chromes: Vec<u32> = folders.iter().flat_map(|f| chromes_in(f)).collect();
+    let left_chromes: Vec<u32> = folders.iter().flat_map(|f| users_of(f)).collect();
     // Whatever is left is cleared here so a failure does not leave it for the next run.
     for id in &left_chromes {
         let _ = Command::new("kill").args(["-9", &id.to_string()]).status();
@@ -123,7 +137,22 @@ const OPENS_CHROME: &str =
 const ONLY_SEEDS: &str = "seed_copies::a_seed_runs_once_and_each_test_gets_a_folder_of_its_own";
 
 fn has_chrome(folder: &Path) -> bool {
-    !chromes_in(folder).is_empty()
+    !users_of(folder).is_empty()
+}
+
+/// Whether a test of the run has its work, data and log folders (in `tests/`).
+fn has_test_folders(folder: &Path) -> bool {
+    let names: Vec<String> = std::fs::read_dir(folder.join("tests"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    ["work-", "data-", "logs-"]
+        .iter()
+        .all(|kind| names.iter().any(|n| n.starts_with(kind)))
 }
 
 fn has_seeds(folder: &Path) -> bool {
@@ -131,6 +160,7 @@ fn has_seeds(folder: &Path) -> bool {
 }
 
 #[test]
+#[serial_test::serial(cleanup)]
 fn a_run_that_ends_normally_leaves_no_chrome_and_no_scratch_folder() {
     let (appeared, folders, chromes) = left_after(OPENS_CHROME, false, has_chrome);
     assert!(appeared, "the child run never started a Chrome");
@@ -138,6 +168,7 @@ fn a_run_that_ends_normally_leaves_no_chrome_and_no_scratch_folder() {
 }
 
 #[test]
+#[serial_test::serial(cleanup)]
 fn a_run_killed_with_kill_9_leaves_no_chrome_and_no_scratch_folder() {
     let (appeared, folders, chromes) = left_after(OPENS_CHROME, true, has_chrome);
     assert!(appeared, "the child run never started a Chrome");
@@ -145,6 +176,7 @@ fn a_run_killed_with_kill_9_leaves_no_chrome_and_no_scratch_folder() {
 }
 
 #[test]
+#[serial_test::serial(cleanup)]
 fn a_run_that_only_seeds_leaves_no_scratch_folder_after_a_normal_exit() {
     let (appeared, folders, chromes) = left_after(ONLY_SEEDS, false, has_seeds);
     assert!(appeared, "the child run never kept a seed");
@@ -152,9 +184,23 @@ fn a_run_that_only_seeds_leaves_no_scratch_folder_after_a_normal_exit() {
 }
 
 #[test]
+#[serial_test::serial(cleanup)]
 fn a_run_that_only_seeds_leaves_no_scratch_folder_after_kill_9() {
     let (appeared, folders, chromes) = left_after(ONLY_SEEDS, true, has_seeds);
     assert!(appeared, "the child run never kept a seed");
+    assert_eq!((folders, chromes), (vec![], vec![]));
+}
+
+#[test]
+#[serial_test::serial(cleanup)]
+fn a_run_killed_with_kill_9_leaves_none_of_its_tests_work_data_or_log_folders() {
+    // The folders of the test that is running are inside the run's scratch folder when the kill
+    // comes, so the watchdog that removes the scratch folder removes them too.
+    let (appeared, folders, chromes) = left_after(OPENS_CHROME, true, has_test_folders);
+    assert!(
+        appeared,
+        "the child run never made the work, data and log folders of its test inside its scratch folder"
+    );
     assert_eq!((folders, chromes), (vec![], vec![]));
 }
 
@@ -162,9 +208,12 @@ fn a_run_that_only_seeds_leaves_no_scratch_folder_after_kill_9() {
 /// when dropped.
 fn decoy_chrome(profile: &Path) -> Killed {
     // not a Camerata binary: a shell that only sleeps, with a Chrome's flag on its command line.
+    // The script is a loop and not a lone command: a shell that is given one command (`sh -c
+    // "sleep 300"`) replaces itself with it on some systems (macOS), and the flag on the shell's
+    // command line goes with it.
     Killed(
         Command::new("/bin/sh")
-            .args(["-c", "sleep 300", "decoy-chrome"])
+            .args(["-c", "while :; do sleep 1; done", "decoy-chrome"])
             .arg(format!("--user-data-dir={}", profile.display()))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -175,6 +224,7 @@ fn decoy_chrome(profile: &Path) -> Killed {
 }
 
 #[test]
+#[serial_test::serial(cleanup)]
 fn a_runs_watchdog_leaves_the_chrome_of_a_run_whose_folder_name_begins_the_same() {
     let base = tempfile::tempdir().expect("a folder");
     // Run 123 and run 1234: the first folder's name is the beginning of the second's.
@@ -187,6 +237,20 @@ fn a_runs_watchdog_leaves_the_chrome_of_a_run_whose_folder_name_begins_the_same(
     }
     let mut chrome_of_short = decoy_chrome(&short.join("chrome"));
     let mut chrome_of_long = decoy_chrome(&long.join("chrome"));
+    // Both decoys show with their flag, as a Chrome does, before the watchdog is asked anything:
+    // a decoy that lost its flag would be spared by any pattern and prove nothing.
+    for (decoy, profile) in [
+        (&chrome_of_short, short.join("chrome")),
+        (&chrome_of_long, long.join("chrome")),
+    ] {
+        wait_on(
+            &format!("a decoy with --user-data-dir={} to show", profile.display()),
+            Duration::from_secs(30),
+            Duration::from_millis(50),
+            || users_of(&profile) == vec![decoy.0.id()],
+        )
+        .expect("the decoy shows with its flag");
+    }
     // The test process of run 123, stood in for by a process this test ends.
     let mut parent = Command::new("sleep").arg("300").spawn().expect("a parent");
     let _watch = watchdog_for(parent.id(), "click-through-watchdog-test", &[], &short);

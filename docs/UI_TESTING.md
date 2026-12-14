@@ -385,15 +385,17 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
 
 **Nothing is left running.** Every process a stack starts (the server when it is a process, the
 liveview build) is killed by the stack's drop, which also runs on a panic, and its browser context
-is disposed of. The run's scratch folder (Chrome's profile and the kept seeds) has a watchdog from the
-moment it is made: a shell in its own process group that kills Chrome and removes the folder once
-the test process is gone, however it ended (a normal exit, a stopped gate, a runner's timeout,
-Ctrl-C), so no headless Chrome and no folder outlives its run, even a run that only seeds (#775).
+is disposed of. The run's scratch folder holds Chrome's profile, the kept seeds and every test's
+work, data and log folders (`tests/`). It has a watchdog from the moment it is made: a shell in
+its own process group that kills Chrome and removes the folder once the test process is gone,
+however it ended (a normal exit, a stopped gate, a runner's timeout, Ctrl-C, `kill -9`), so no
+headless Chrome and no folder of the run's own outlives it, even a run that only seeds (#775).
 The folder is named `camerata-clickthrough-<pid>-<random>` and the watchdog matches a profile
 only up to the end of its argument or a `/`, so one run's watchdog never touches another run's
 Chrome. `cleanup::` runs the test binary as a child and checks nothing is left after a normal exit
-and after `kill -9`. Another watchdog kills a test's own processes if the test process is killed before its drop
-can run. The visual
+and after `kill -9` (its tests are `serial(cleanup)`, since they count processes). Another
+watchdog kills a test's own processes if the test process is killed before its drop can run.
+The visual
 gate's screenshot Chromes (`scripts/visual-check.sh`, one per worker for its whole share) are watched
 by the same watchdog (`crates/ui/tests/common/watchdog.rs`). Each of their screenshots runs in a
 browser context of its own, disposed of after it even when the shot fails, so no page sees the
