@@ -100,6 +100,41 @@ async fn a_flagged_file_deleted_from_the_folder_is_named() {
     assert_eq!(got, Ok(vec!["src/hidden.rs".to_string()]));
 }
 
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_skip_worktree_file_deleted_from_the_folder_is_named() {
+    if !have_git() {
+        eprintln!("SKIPPED: it needs a system git to build its fixture");
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (dir, head) = app(tmp.path());
+    git(&dir, &["update-index", "--skip-worktree", "src/hidden.rs"]);
+    std::fs::remove_file(dir.join("src/hidden.rs")).unwrap();
+
+    let got = changed_paths(&dir, &head, &head).await.map(|p| sorted(&p));
+    assert_eq!(got, Ok(vec!["src/hidden.rs".to_string()]));
+}
+
+/// A skip-worktree file nobody edited is read again (named), and an unmarked untouched file is
+/// not.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_skip_worktree_file_nobody_edited_is_read_again() {
+    if !have_git() {
+        eprintln!("SKIPPED: it needs a system git to build its fixture");
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (dir, head) = app(tmp.path());
+    git(&dir, &["update-index", "--skip-worktree", "src/hidden.rs"]);
+
+    let got = changed_paths(&dir, &head, &head).await.map(|p| sorted(&p));
+    assert_eq!(got, Ok(vec!["src/hidden.rs".to_string()]));
+}
+
 /// The twin: an edit to an unmarked file is named as before, and a flagged file nobody edited is
 /// read again (named) rather than skipped, while an unmarked untouched file is not named.
 #[tokio::test]
