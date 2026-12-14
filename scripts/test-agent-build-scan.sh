@@ -57,6 +57,54 @@ fresh_out; git checkout -q agent/7-555; echo "token=$KEY" >> f; git commit -q -a
 check_withheld "commit"
 git reset -q --hard HEAD~1
 
+git checkout -q agent/7-555; git reset -q --hard "$START"; git checkout -q -B agent/7-555 "$START"; echo clean >> f; git commit -q -am agent
+
+# raw objects: a binary file with a NUL byte, a file with the -diff attribute, a committer name
+fresh_out; printf 'a\0%s\0b' "$KEY" > blob.bin; git add blob.bin; git commit -q -m bin
+check_withheld "NUL byte file"; git reset -q --hard HEAD~1
+fresh_out; echo '*.dat -diff' > .gitattributes; echo "k=$KEY" > x.dat; git add .gitattributes x.dat; git commit -q -m attr
+check_withheld "-diff attribute file"; git reset -q --hard HEAD~1
+fresh_out; echo more >> f; GIT_COMMITTER_NAME="$KEY" git commit -q -am named
+check_withheld "committer name"; git reset -q --hard HEAD~1
+
+# the withheld exit-code and start-sha files hold validated values only
+fresh_out; echo "zzz $KEY" > "$base/out/exit-code.txt"; echo "not a sha" > "$base/out/start-sha.txt"; echo "$KEY" >> "$base/out/pr-summary.md"
+scan && fail "leak not detected (validated files)"
+[ "$(cat "$base/out/exit-code.txt")" = 999 ] || fail "exit code not validated"
+[ ! -s "$base/out/start-sha.txt" ] || fail "start sha not validated"
+fresh_out; echo "$KEY" >> "$base/out/pr-summary.md"; scan && fail "leak not detected (valid files)"
+[ "$(cat "$base/out/exit-code.txt")" = 0 ] || fail "valid exit code lost"
+[ "$(cat "$base/out/start-sha.txt")" = "$START" ] || fail "valid start sha lost"
+
+# a trailing newline or carriage return on the secret must not defeat the scan
+fresh_out; echo "leak $KEY" >> "$base/out/pr-summary.md"
+if scan "$KEY"$'\n'; then fail "key with a trailing newline not detected"; fi
+fresh_out; echo "leak $KEY" >> "$base/out/pr-summary.md"
+if scan "$KEY"$'\r\n'; then fail "key with a trailing CRLF not detected"; fi
+
+# explicit outputs: clean=true on a clean run, withheld=true after a withhold, nothing when it dies
+export GITHUB_OUTPUT="$base/gh-output"
+: > "$GITHUB_OUTPUT"; fresh_out; scan || fail "clean refused (outputs)"
+grep -qx 'clean=true' "$GITHUB_OUTPUT" || fail "no clean=true output"
+: > "$GITHUB_OUTPUT"; fresh_out; echo "$KEY" >> "$base/out/pr-summary.md"; scan && fail "leak accepted (outputs)"
+grep -qx 'withheld=true' "$GITHUB_OUTPUT" || fail "no withheld=true output"
+grep -q 'clean=true' "$GITHUB_OUTPUT" && fail "clean=true after a withhold" || true
+
+# fail closed: a grep error and a git failure are hits, never a clean pass
+mkdir "$base/badbin"; printf '#!/bin/sh\nexit 2\n' > "$base/badbin/grep"; chmod +x "$base/badbin/grep"
+: > "$GITHUB_OUTPUT"; fresh_out
+badpath="$base/badbin:$PATH"
+if PATH="$badpath" SCAN_SECRET="$KEY" "$SCAN" "$base/out" "$START" refs/heads/agent/7-555 > "$base/scan.out" 2>&1; then fail "a grep error read as clean"; fi
+[ -f "$base/out/withheld.txt" ] || fail "grep error: not withheld"
+grep -q 'clean=true' "$GITHUB_OUTPUT" && fail "grep error: clean output" || true
+fresh_out
+if SCAN_SECRET="$KEY" "$SCAN" "$base/out" "$START" refs/heads/agent/7-555 "$base/not-a-repo" > "$base/scan.out" 2>&1; then fail "a git failure read as clean"; fi
+[ -f "$base/out/withheld.txt" ] || fail "git failure: not withheld"
+unset GITHUB_OUTPUT
+# no agent branch at all (the agent made no commit): nothing to scan, still clean
+fresh_out
+SCAN_SECRET="$KEY" "$SCAN" "$base/out" "$START" refs/heads/agent/9-999 > "$base/scan.out" 2>&1 || fail "missing branch refused: $(cat "$base/scan.out")"
+
 # fail closed: no key to scan for
 fresh_out; if scan ""; then fail "empty key accepted"; fi
 

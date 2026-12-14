@@ -4,15 +4,22 @@
 #   SCAN_SECRET=<key> scripts/agent-build-scan.sh <out-dir> <start-sha> <branch-ref> [repo-dir]
 #
 # The repository is public, so an artifact can be downloaded by any GitHub user. Every file in
-# <out-dir> (the bundle's source, the summary, the result JSON, the stderr tail) and every commit
-# in <start-sha>..<branch-ref> (the bundle itself is compressed, so its commits are read with git)
-# is searched for the key value. The key comes from the environment only and is never printed;
-# grep reads it from a file descriptor, not an argument. An empty or short key fails closed.
+# <out-dir> and every git object in <start-sha>..<branch-ref> is searched for the key value. The
+# objects are read RAW (rev-list --objects into cat-file --batch, searched with grep -a), so binary
+# files, files with a diff attribute, tree entries and author and committer names are covered and no
+# agent-set textconv or diff driver runs. The key comes from the environment only and is never
+# printed; grep reads it from a file, not an argument. One trailing newline or carriage return on
+# the secret is stripped. The scan catches accidents (a key pasted into a log, a file or a commit
+# message), not a deliberate leak: an agent with Bash and network could send the key out another way.
 #
-# On a match it removes everything from <out-dir> except exit-code.txt and start-sha.txt, writes
-# withheld.txt and replaces result.json with a numbers-only usage file (every value coerced to a
-# number, no free text), then exits 1: the run is red, nothing leaked is uploaded and publish can
-# still post the usage comment, saying the output was withheld.
+# FAIL CLOSED: only a clean "no match" (grep exit 1) counts as clean. A grep error, a git failure, a
+# failed mktemp, an empty or short key all count as a hit.
+#
+# On a hit it removes everything from <out-dir> except exit-code.txt and start-sha.txt (rewritten to
+# validated values), writes withheld.txt and replaces result.json with a numbers-only usage file,
+# then exits 1. Explicit outputs for the workflow (to $GITHUB_OUTPUT when set): clean=true on a
+# clean scan, withheld=true once the withhold is done. A scan that dies writes neither, and the
+# upload step is gated on them.
 # Tested by scripts/test-agent-build-scan.sh. Kept to bash 3.2.
 
 set -uo pipefail
@@ -23,31 +30,56 @@ start="$2"
 branch="$3"
 repo="${4:-.}"
 key="${SCAN_SECRET:-}"
+# One trailing newline or carriage return pair must not defeat the search.
+while [ -n "$key" ]; do
+  case "$key" in
+    *$'\n') key="${key%$'\n'}" ;;
+    *$'\r') key="${key%$'\r'}" ;;
+    *) break ;;
+  esac
+done
 
-if [ "${#key}" -lt 12 ]; then
-  echo "agent-build-scan: no usable key to scan for, so nothing is uploaded (failing closed)" >&2
-  hit=1
-else
-  hit=0
-  keyfile="$(mktemp)"
-  trap 'rm -f "$keyfile"' EXIT
-  chmod 600 "$keyfile"
-  printf '%s\n' "$key" > "$keyfile"
-  if grep -rqF -f "$keyfile" "$out" 2> /dev/null; then hit=1; fi
-  if [ "$hit" -eq 0 ] && git -C "$repo" rev-parse --verify --quiet "${branch}^{commit}" > /dev/null; then
-    # No -q: grep -q exits at the first match, git log then dies of SIGPIPE and pipefail would read
-    # a match as "no match". The output is discarded instead.
-    if git -C "$repo" log -p --no-color -m "${start}..${branch}" 2> /dev/null | grep -F -f "$keyfile" > /dev/null; then hit=1; fi
-  fi
-  if [ "$hit" -eq 1 ]; then
-    echo "agent-build-scan: the API key value was found in the agent output; the output is withheld" >&2
-  fi
+emit() { [ -z "${GITHUB_OUTPUT:-}" ] || echo "$1" >> "$GITHUB_OUTPUT"; }
+
+hit=1          # fail closed: a hit until a clean "no match" proves otherwise
+tmpdir=""
+scan_all() {
+  [ "${#key}" -ge 12 ] || { echo "agent-build-scan: no usable key to scan for (failing closed)" >&2; return 1; }
+  tmpdir="$(mktemp -d)" || return 1
+  local keyfile="$tmpdir/key" rc
+  ( umask 077; printf '%s\n' "$key" > "$keyfile" ) || return 1
+
+  grep -rF -f "$keyfile" "$out" > /dev/null 2>&1
+  rc=$?
+  [ "$rc" -eq 1 ] || return 1                       # 0 = found, anything else = error: both a hit
+
+  git -C "$repo" rev-parse --verify --quiet "${branch}^{commit}" > /dev/null 2>&1
+  rc=$?
+  if [ "$rc" -eq 1 ]; then return 0; fi             # no agent branch: no commits to scan
+  [ "$rc" -eq 0 ] || return 1
+  git -C "$repo" rev-list --objects "${start}..${branch}" > "$tmpdir/objs" 2> /dev/null || return 1
+  cut -d' ' -f1 < "$tmpdir/objs" > "$tmpdir/shas" || return 1
+  git -C "$repo" cat-file --batch < "$tmpdir/shas" > "$tmpdir/dump" 2> /dev/null || return 1
+  grep -aF -f "$keyfile" "$tmpdir/dump" > /dev/null 2>&1
+  rc=$?
+  [ "$rc" -eq 1 ] || return 1
+  return 0
+}
+if scan_all; then hit=0; fi
+[ -z "$tmpdir" ] || rm -rf "$tmpdir"
+
+if [ "$hit" -eq 0 ]; then
+  emit "clean=true"
+  exit 0
 fi
+echo "agent-build-scan: the key was found or the scan could not finish; the output is withheld" >&2
 
-[ "$hit" -eq 0 ] && exit 0
-
-# Withhold: keep only the numbers.
-sanitized="$(mktemp)"
+# Withhold: keep only validated numbers.
+code="$(head -c 8 "$out/exit-code.txt" 2> /dev/null | tr -d '\n\r')"
+[[ "$code" =~ ^[0-9]{1,3}$ ]] || code=999
+sha="$(head -c 64 "$out/start-sha.txt" 2> /dev/null | tr -d '\n\r')"
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || sha=""
+sanitized="$(mktemp)" || { echo '{}' > /dev/null; sanitized="$out.sanitized"; }
 if [ -s "$out/result.json" ] && jq -e 'type == "object"' "$out/result.json" > /dev/null 2>&1; then
   jq '
     def n: ((tonumber? // 0) | if . < 0 then 0 else . end);
@@ -63,7 +95,11 @@ if [ -s "$out/result.json" ] && jq -e 'type == "object"' "$out/result.json" > /d
 else
   echo '{}' > "$sanitized"
 fi
-find "$out" -mindepth 1 ! -name exit-code.txt ! -name start-sha.txt -delete 2> /dev/null || true
+find "$out" -mindepth 1 -delete 2> /dev/null || true
+mkdir -p "$out"
 mv "$sanitized" "$out/result.json"
+printf '%s' "$code" > "$out/exit-code.txt"
+printf '%s' "$sha" > "$out/start-sha.txt"
 echo "withheld" > "$out/withheld.txt"
+emit "withheld=true"
 exit 1

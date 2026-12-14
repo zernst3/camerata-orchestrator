@@ -102,9 +102,15 @@ the agent's code.
   `scripts/agent-build-scan.sh` searches every output file and every agent commit for the literal
   key. On a match it removes everything except the exit code, the start commit and a numbers-only
   usage file, fails the run and publish comments that the output was withheld (no push, no PR).
-  Rotate the key then. The key never appears in the scan's output.
+  Rotate the key then. The key never appears in the scan's output. The scan reads raw git objects
+  (binary files, files with a diff attribute and author or committer names included) and fails
+  closed: only a clean "no match" passes, so a grep error, a git failure or an empty key withholds
+  the output, and the upload step runs only when the scan reports `clean` or `withheld`. **It
+  catches accidents, not a deliberate leak:** an agent with Bash and network could send the key out
+  another way. The money cap is the prepaid credit.
 - Everything the agent writes is treated as untrusted in publish: the usage numbers are coerced to
-  numbers, and the summary reaches GitHub only as the PR body file.
+  numbers, and the summary reaches GitHub only as the PR body file, with a zero-width space after every `@` so
+  a mention pings nobody.
 - The trusted scripts and the prompt come from the workflow's own ref, not from the base branch the
   agent builds on.
 

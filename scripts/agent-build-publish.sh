@@ -27,6 +27,8 @@ status=0
 notes=""
 add_note() { notes="${notes}${1}"$'\n'; }
 
+# A zero-width space after every @ in agent text, so "@name" pings nobody.
+zwsp="$(printf '\342\200\213')"
 report="$(mktemp)"
 body="$(mktemp)"
 trap 'rm -f "$report" "$body"' EXIT
@@ -43,7 +45,7 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
       {
         if [ -s "${SUMMARY:-/nonexistent}" ]; then
           # Cut to a safe size; the summary's own footer is dropped and re-added once at the end.
-          head -c 50000 "$SUMMARY" | iconv -c -f UTF-8 -t UTF-8 | grep -vxF "$footer" || true
+          head -c 50000 "$SUMMARY" | iconv -c -f UTF-8 -t UTF-8 | grep -vxF "$footer" | sed "s/@/@${zwsp}/g" || true
         else
           echo "The agent wrote no summary."
         fi

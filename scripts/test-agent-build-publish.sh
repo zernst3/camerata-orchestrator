@@ -30,6 +30,10 @@ case "$1 $2" in
     done ;;
   "pr create")
     [ -z "${STUB_FAIL_PR:-}" ] || { echo "stub: pr create failed" >&2; exit 1; }
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --body-file ]; then cat "$2" >> "$STUB_PR_BODY_LOG"; fi
+      shift
+    done
     echo "https://github.com/o/r/pull/99" ;;
 esac
 STUB
@@ -37,6 +41,7 @@ chmod +x "$base/bin/gh"
 export PATH="$base/bin:$PATH"
 export STUB_GH_LOG="$base/gh.log"
 export STUB_COMMENT_LOG="$base/comments.log"
+export STUB_PR_BODY_LOG="$base/prbody.log"
 
 git init -q --bare -b main "$base/origin.git"
 git clone -q "$base/origin.git" "$base/repo" 2>/dev/null
@@ -64,7 +69,7 @@ make_bundle() {
 cat > "$base/summary.md" <<'MD'
 Did the thing.
 
-Smoke test: ran it.
+Smoke test: ran it. Thanks @name for the idea.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 MD
@@ -110,6 +115,11 @@ grep -q '\[--head\] \[agent/7-555\]' "$base/gh.log" || fail "PR head wrong"
 grep -q '\[--body-file\]' "$base/gh.log" || fail "PR body not passed by file"
 grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "no issue comment"
 START="$NEW_TIP"   # later bundles are cut from the new tip
+
+# @mentions in the summary ping nobody: a zero-width space follows every @ in the PR body
+grep -q '@name' "$base/prbody.log" && fail "a raw @name reached the PR body"
+grep -q "@$(printf '\342\200\213')name" "$base/prbody.log" || fail "the @ was not broken with a zero-width space"
+grep -q 'Did the thing' "$base/prbody.log" || fail "summary text lost"
 
 # report: tokens, model, turns, cost; whole-run totals
 "$REPORT" "$base/result.json" claude-sonnet-5-5 > "$base/report.md"
