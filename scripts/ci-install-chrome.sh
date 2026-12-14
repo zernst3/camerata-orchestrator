@@ -45,7 +45,7 @@ case "$ARCH" in
   aarch64 | arm64)
     PLATFORM="linux-arm64"
     ZIP="chrome-linux-arm64.zip"
-    SHA256="0000000000000000000000000000000000000000000000000000000000000000"
+    SHA256="fe56e982b4c76a71884a0ebc624ad8c0e47a8b64675bca90e588036adfac3fe9"
     MD5="7b4c33435fe90173e68d9ef878c51dcf"
     ;;
   *)

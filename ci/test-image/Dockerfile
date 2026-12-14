@@ -66,11 +66,12 @@ RUN apt-get install -y --no-install-recommends \
       libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 \
  && rm -rf /var/lib/apt/lists/*
 
-# Chrome for Testing, checked against its pinned checksums before it is unpacked.
-RUN CI_CHROME_DIR=/opt/chrome-for-testing /opt/image-build/ci-install-chrome.sh
-
-# typst, checked against its pinned checksum.
-RUN /opt/image-build/ci-install-typst.sh
+# Chrome for Testing and typst, each checked against its pinned checksums before it is unpacked.
+# Both run even when the first fails, so a build with a bad pin names every bad pin at once.
+RUN rc=0; \
+    CI_CHROME_DIR=/opt/chrome-for-testing /opt/image-build/ci-install-chrome.sh || rc=1; \
+    /opt/image-build/ci-install-typst.sh || rc=1; \
+    exit $rc
 
 # The Rust toolchain named by rust-toolchain.toml, with its components, readable by any user.
 ENV RUSTUP_HOME=/usr/local/rustup \
