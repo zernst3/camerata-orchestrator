@@ -2835,6 +2835,23 @@ pub fn check_repo_trees(
                 saved.name, record.run_id
             ));
         }
+        if let Some(count) = compared.iter().find_map(|c| match c {
+            tree_state::Compared::EarlierFormFlagged(count) => Some(*count),
+            _ => None,
+        }) {
+            let files = if count == 1 {
+                "1 tracked file".to_string()
+            } else {
+                format!("{count} tracked files")
+            };
+            return refuse(format!(
+                "repository {} has {files} marked assume-unchanged or skip-worktree, which git \
+                 never looks at, and run {} was made by an earlier version of Camerata that did \
+                 not record their content, so whether one changed since cannot be told; start a \
+                 new run",
+                saved.name, record.run_id
+            ));
+        }
         if compared.contains(&tree_state::Compared::EarlierFormWithChanges) {
             return refuse(format!(
                 "repository {} had uncommitted changes when run {} was made, and an earlier \
@@ -3378,6 +3395,9 @@ pub fn prune_runs_in_with(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "run_store/tree_flagged_tests.rs"]
+mod tree_flagged_tests;
 #[cfg(test)]
 #[path = "run_store/tree_moves_tests.rs"]
 mod tree_moves_tests;
