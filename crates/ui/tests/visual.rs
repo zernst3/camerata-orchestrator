@@ -31,7 +31,7 @@
 //! images were checked identical to it). What changed: a page is photographed only once it is
 //! ready (loaded, its fonts loaded, the viewport at the size asked for, every running animation
 //! and transition settled, two animation frames run with the layout unchanged and nothing
-//! moving), never on a fixed sleep; a failure names the state, the step that
+//! moving, then the page revealed: every page is hidden from its first paint and drawn once, #1145), never on a fixed sleep; a failure names the state, the step that
 //! failed and Chrome's own words; and a state that fails is tried once more on a fresh Chrome, as
 //! a failed launch was before. `CAMERATA_VISUAL_CPU_SLOWDOWN=<N>` slows every page N times
 //! (Chrome's CPU throttling) to show the capture holds on a loaded machine. A page is photographed
@@ -792,6 +792,202 @@ fn the_states_chrome_failed_on_are_photographed_the_same_twenty_times_slower() {
             );
         }
     }
+}
+
+/// The prepared `queue/30k` page of a rendered gallery, photographed at 1440 wide in the tall
+/// window by `photographer` into `out`.
+fn shoot_queue_30k(photographer: &mut Worker, page: &Path, out: &Path) {
+    if let Err(why) = photographer.shoot_with_retry(page, 1440, MAX_CAPTURE_HEIGHT, out) {
+        panic!("Chrome could not screenshot queue/30k: {why}");
+    }
+}
+
+/// #1145: `queue/30k @1440` failed a gate with no change to it: about 300 pixels of the rows' edges
+/// differed by a few levels. The page was laid out the same every time; its rows were drawn in
+/// tiles, and a tile drawn while the page was still taking shape kept what it drew, which
+/// nothing asked to redraw. Photographed right after "ready", on a loaded machine (every page 20
+/// times slower here), most shots differed from the one taken at speed, in a different run of rows
+/// each time. Every page is now hidden from its first paint and revealed once ready, so it is
+/// drawn once in its final layout. Eight loaded shots and one at speed must be the same pixels,
+/// and the tolerance stays at no changed pixel.
+#[test]
+fn queue_30k_is_photographed_the_same_pixels_loaded_or_not() {
+    let (chrome, _) = installed_chrome();
+    let gallery = render_gallery("queue-30k-loaded");
+    let page = gallery.join("queue/30k.html");
+    let mut fast = Worker::new(&chrome, &gallery, "fast".to_string(), None);
+    let mut slow = Worker::new(&chrome, &gallery, "slow".to_string(), Some(20.0));
+    let at_speed = gallery.join("queue-30k-fast.png");
+    shoot_queue_30k(&mut fast, &page, &at_speed);
+    let expected = pixels(&at_speed);
+    let mut drifted = Vec::new();
+    for i in 0..8 {
+        let out = gallery.join(format!("queue-30k-slow-{i}.png"));
+        shoot_queue_30k(&mut slow, &page, &out);
+        let (delta, changed) = pixel_stats(&expected, &pixels(&out), 0);
+        if changed > 0 {
+            drifted.push(format!(
+                "{}: {changed} pixels changed, largest channel delta {delta}",
+                out.display()
+            ));
+        }
+    }
+    assert!(
+        drifted.is_empty(),
+        "queue/30k photographed 20 times slower differs from the shot at speed (compare with {}):\n{}",
+        at_speed.display(),
+        drifted.join("\n")
+    );
+}
+
+/// #1145, the twin of the test above: making the capture steady must not make the check blind.
+/// The same page with the corner of its Ask buttons one pixel rounder than the app draws them is
+/// photographed the same way and must be flagged at the tolerance the gate uses.
+#[test]
+fn a_one_pixel_style_change_on_the_ask_buttons_still_fails_the_check() {
+    let (chrome, _) = installed_chrome();
+    let gallery = render_gallery("queue-30k-twin");
+    let page = gallery.join("queue/30k.html");
+    let html = std::fs::read_to_string(&page).unwrap();
+    // The app draws these corners 8px round (`.btn-edit-sm`); the changed copy draws them 9px.
+    let changed_page = gallery.join("queue/30k-ask-corner.html");
+    let style = "<style>.btn-ask { border-radius: 9px !important; }</style>";
+    let at = html.find("</head>").expect("the page has a head");
+    std::fs::write(
+        &changed_page,
+        format!("{}{style}{}", &html[..at], &html[at..]),
+    )
+    .unwrap();
+    let mut photographer = Worker::new(&chrome, &gallery, "twin".to_string(), None);
+    let (before, after) = (
+        gallery.join("ask-before.png"),
+        gallery.join("ask-after.png"),
+    );
+    shoot_queue_30k(&mut photographer, &page, &before);
+    shoot_queue_30k(&mut photographer, &changed_page, &after);
+    let (delta, changed) = pixel_stats(&pixels(&before), &pixels(&after), 0);
+    assert!(
+        delta > TOLERANCE.max_channel_delta && changed > TOLERANCE.max_changed_pixels,
+        "a 1px corner change on the Ask buttons went unseen: {changed} pixels changed, largest \
+         channel delta {delta} (compare {} with {})",
+        before.display(),
+        after.display()
+    );
+}
+
+/// The style `prepare_page` adds so a page paints nothing until the capture reveals it (#1145),
+/// written out here so a test page is hidden whatever `prepare_page` does.
+const HIDE: &str = "<style id=\"camerata-hide-until-ready\">*, *::before, *::after \
+    { visibility: hidden !important; }</style>";
+
+/// A page with a green 20 pixel square at the top left, `head` extra head markup.
+fn square_page(head: &str) -> String {
+    format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body {{ margin: 0; \
+         background: #121110; }} #m {{ width: 20px; height: 20px; background: #00ff00; }}</style>\
+         {head}</head><body><div id=\"m\"></div></body></html>"
+    )
+}
+
+/// Write `html` as `page.html` under a fresh folder and photograph it at 1000 by `CAPTURE_HEIGHT`.
+fn photograph_test_page(tag: &str, html: &str) -> (PathBuf, Result<image::RgbaImage, String>) {
+    let (chrome, _) = installed_chrome();
+    let dir = target_dir().join("visual-run").join(tag);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let page = dir.join("page.html");
+    std::fs::write(&page, html).unwrap();
+    // A short patience: a page that never becomes ready must fail the shot in seconds.
+    let launched = capture::Chrome::launch(
+        &chrome,
+        &dir.join(".profile"),
+        &dir.join(".chrome.log"),
+        None,
+        Duration::from_secs(20),
+    )
+    .unwrap_or_else(|e| panic!("Chrome did not start: {e}"));
+    let out = dir.join("page.png");
+    let shot = launched
+        .shoot(&page, 1000, CAPTURE_HEIGHT, &out)
+        .map(|()| pixels(&out));
+    (dir, shot)
+}
+
+/// #1145 round 3: a page is hidden from its first paint and revealed once, when it is ready, so
+/// everything is drawn once in its final layout. (Round 2 repainted the page in place by shifting
+/// it; on a Mac that left four corner pixels of one panel drawn two ways, at random. Nothing is
+/// shifted or redrawn now.) The page here is hidden by `HIDE`; the photograph must show it.
+#[test]
+fn a_page_hidden_until_ready_is_photographed_revealed() {
+    let (dir, shot) = photograph_test_page("hidden-revealed", &square_page(HIDE));
+    let img = shot.unwrap_or_else(|e| panic!("the page could not be photographed: {e}"));
+    assert_eq!(
+        img.get_pixel(10, 10).0,
+        [0, 255, 0, 255],
+        "the page was photographed while still hidden ({})",
+        dir.display()
+    );
+}
+
+/// #1145 round 3, fail closed: a page that cannot be revealed (here a script puts its hiding
+/// style back) is not photographed: the shot fails, naming why, instead of photographing blank.
+#[test]
+fn a_page_that_cannot_be_revealed_is_not_photographed() {
+    let html = square_page(&format!(
+        "{HIDE}<script>new MutationObserver(() => {{ if (!document.getElementById(\
+         'camerata-hide-until-ready')) {{ document.head.insertAdjacentHTML('beforeend', \
+         {HIDE:?}); }} }}).observe(document.head, {{ childList: true }});</script>"
+    ));
+    let (dir, shot) = photograph_test_page("hidden-stuck", &html);
+    let why = shot.err().unwrap_or_else(|| {
+        panic!(
+            "a page that cannot be revealed was photographed ({})",
+            dir.display()
+        )
+    });
+    assert!(
+        why.contains("could not be revealed"),
+        "the shot failed, but not for the reveal: {why}"
+    );
+}
+
+/// #1145 round 3: `findings/held-rows @1000` came out two ways at random on a Mac (four pixels at
+/// the corner of the detail panel, where it meets the right edge of the viewport, a delta of 1).
+/// It is stable on Linux, so this cannot be red here; it is the check that fails on the Mac while
+/// the state is unstable: eight shots in one run, each in a fresh tab, all the same pixels.
+#[test]
+fn findings_held_rows_at_1000_is_photographed_the_same_pixels_every_time() {
+    let (chrome, _) = installed_chrome();
+    let gallery = render_gallery("held-rows-repeat");
+    let page = gallery.join("findings/held-rows.html");
+    let mut photographer = Worker::new(&chrome, &gallery, "held".to_string(), None);
+    let first = gallery.join("held-rows-0.png");
+    if let Err(why) = photographer.shoot_with_retry(&page, 1000, MAX_CAPTURE_HEIGHT, &first) {
+        panic!("Chrome could not screenshot findings/held-rows: {why}");
+    }
+    let expected = pixels(&first);
+    let mut drifted = Vec::new();
+    for i in 1..8 {
+        let out = gallery.join(format!("held-rows-{i}.png"));
+        if let Err(why) = photographer.shoot_with_retry(&page, 1000, MAX_CAPTURE_HEIGHT, &out) {
+            panic!("Chrome could not screenshot findings/held-rows: {why}");
+        }
+        let (delta, changed) = pixel_stats(&expected, &pixels(&out), 0);
+        if changed > 0 {
+            drifted.push(format!(
+                "{}: {changed} pixels changed, largest channel delta {delta}",
+                out.display()
+            ));
+        }
+    }
+    assert!(
+        drifted.is_empty(),
+        "findings/held-rows at 1000 is photographed more than one way (compare with {}):\n{}",
+        first.display(),
+        drifted.join("\n")
+    );
 }
 
 /// Re-approve baselines. Driven by `scripts/visual-approve.sh`, never by the default run.

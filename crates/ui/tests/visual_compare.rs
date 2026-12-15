@@ -312,6 +312,23 @@ fn every_page_gets_its_animations_frozen_inside_the_head() {
     assert!(prepare_page("<p>no head</p>", "tree").starts_with("<style>"));
 }
 
+/// #1145: a page paints nothing until the capture reveals it, so it is drawn once, in its final
+/// layout, and never redrawn in place.
+#[test]
+fn every_page_is_hidden_until_the_capture_reveals_it() {
+    for screen in ["shell", "tree", "queue"] {
+        let page = prepare_page(HTML, screen);
+        assert_eq!(
+            page.matches("camerata-hide-until-ready").count(),
+            1,
+            "{screen}"
+        );
+        assert!(page.find(HIDE_STYLE_ID).unwrap() < page.find("</head>").unwrap());
+    }
+    assert!(prepare_page("<p>no head</p>", "tree").contains(HIDE_STYLE_ID));
+    assert!(HIDE_STYLE.contains(&format!("id=\"{HIDE_STYLE_ID}\"")));
+}
+
 #[test]
 fn a_page_off_the_shell_screen_gets_a_flat_background() {
     let page = prepare_page(HTML, "queue");

@@ -160,7 +160,10 @@ If a project is set to **API** and no Anthropic API key is configured, AI steps 
 (scan, decomposition, clarification questions, story and design authoring, diagrams, mockups,
 escalation chat, code review) do not run and report why; they never fall back to the Claude Code
 subscription: the scan/audit page shows an **"AI review did not run"** banner explaining why, and
-the deterministic security floor still runs on its own. To unblock it, add an **Anthropic API
+the deterministic security floor still runs on its own. This applies to a run that asked for the AI
+review. An inspection set to **Deterministic checks only** asks for none, so a project with no key
+still runs it, the run ends **complete** with no failed part and no banner, and **Export product**
+builds its package; the report says the AI review was not requested. To unblock it, add an **Anthropic API
 Key** in **Settings** (stored in the OS keychain, never in files or the repo; it takes effect on
 the next run, no restart needed) or switch that project's backend back to **CLI**.
 
@@ -2270,7 +2273,7 @@ This is the order of a paid run, with every control the scan screen shows.
 |---|---|
 | **Audit model** | The model for the scan passes of this run (hint: "Faster models finish sooner; stronger models catch more."). Wins over the project's Audit model for this run only. |
 | **Calibration model** | The model for stage 1 of this run ("Recalibrates severity + flags low-confidence findings. Default = the scan model; pick a stronger one for cheap-scan-plus-smart-verify."). Also wins for this run only. Not used by the agent finder. |
-| **What to scan** | Two checkboxes, both on by default: **AI architectural review** and **Deterministic scans (floor + linters)**. Untick AI for a free, token-free pass. At least one must be ticked; unticking both runs both. |
+| **What to scan** | Two checkboxes, both on by default: **AI architectural review** and **Deterministic scans (floor + linters)**. Untick AI for a free, token-free pass. At least one must be ticked; unticking both runs both. With **Checks to run** on **Deterministic checks only** no key is needed: the run calls no model, plans no AI review part, ends complete and its package exports. |
 | **Scan mode** | A select: **Default (batch on the API backend, else parallel)**, **Parallel (real time)**, **Sequential (real time, slower, gentlest)**, **Background job (walk away, default mode)** or **Batch (50% off, async, API key required)**. The app picks for the scan's size and marks it "✓ auto-selected for this scan's size": Background job for more than one repo or more than 150 files, otherwise Default. The agent finder is not batched (each piece is a live conversation). |
 | **Full scan** | Tick **Re-scan every file (ignore the incremental cache)**. Off by default: a re-scan sends only files changed since the last scan and reuses the rest. The first scan is full regardless. It has no effect when the finder is Agent: an Agent run always reviews every file. |
 | **Spend limit (USD)** | Required for a client inspection; optional when **Client engagement** is off, where blank is "no limit". See step 4. A value that is not a positive amount is refused with "The spend limit "x" is not a positive dollar amount. Enter a number such as 25, or clear the field for no limit." A leading `$` and thousands commas are accepted. The pre-flight (step 3a) suggests a limit. |
@@ -5673,7 +5676,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | Message or symptom | What it means | What to do |
 |---|---|---|
 | "Scan not run" or "Scan blocked", with "Add an Anthropic API key in Settings, or enable "Allow Claude CLI (personal subscription)" for this project, to run this scan." | The scan could not start; the usual cause is an API backend with no key saved. | Add the Anthropic API key in Settings. The "Allow Claude CLI" checkbox the message names no longer exists: the choice is now the project's **Backend** (CLI or API) in Settings, and CLI is for the operator's own development with **Client engagement** off. Camerata never falls back to the CLI silently. |
-| "AI review did not run" (with a reason) | The AI part was blocked (no key, or the project is API only). The deterministic floor still ran. | Fix the reason (usually add the key), re-run the audit. |
+| "AI review did not run" (with a reason) | The AI part was asked for and blocked (no key, or the project is API only). The deterministic floor still ran. A run set to **Deterministic checks only** never shows this: it asks for no AI review, ends complete and exports. | Fix the reason (usually add the key), re-run the audit. |
 | "AI review failed" | The AI pass hit a hard failure (a bad model id, an API or login error). | Check the model id and the key or CLI setup, then re-run. |
 | "Scan failed: The background scan stopped before it could finish..." | The background job died. | Check the backend setup, then retry the scan. |
 | "This is a client engagement, so it runs only on the Anthropic API under Anthropic's commercial terms. The `cli` backend ... is refused for client work. Nothing was read and no model was called." | A client engagement with the CLI backend. | Set the project's Backend to API with a key, or (own development only) turn **Client engagement** off. |
