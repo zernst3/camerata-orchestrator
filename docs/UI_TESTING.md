@@ -183,6 +183,27 @@ Two mounts:
   in the seed makes the app read that provider's model list, which is listed but allowed).
   `full_app.rs` is the smoke test: open Projects, open the seeded project, click every nav tab,
   start an inspection and land on Review.
+  `golden_path.rs` (#1192) is the one test that walks the operator's whole client path in order,
+  from an app with no project to an exported client package: see **The golden path** below.
+
+**The golden path (#1192).** `crates/ui/tests/clickthrough/golden_path.rs`, one test
+(`golden_path::the_golden_path`), run with
+`cargo test -p camerata-ui --features liveview-review --test clickthrough golden_path` or by
+`scripts/clickthrough.sh golden_path`. It starts on `Seed::FreshApp` (the base project removed
+through the app's own delete route after its clone is copied aside as the local test remote, so
+the app lists no project) and runs one named function per step of the client path: open a fresh
+app, Settings and create the project (a client engagement by default), add a repository, propose
+rules and set the inspection, estimate and pre-flight and run, review (merge the duplicate and
+decide every row the release gate holds) and export the client package, then check its members.
+Each step asserts what the operator sees (the text, the counts and the enabled state), and every
+move between screens goes through `Screen`, `open_screen`, `wait_for_screen`, `create_project` and
+`open_review` in `support.rs`. A step that does not work today is not faked: a `STEP MARKER` comment
+sits where the story that builds it adds its own step function and its call (A0 the packaged app,
+A1 the Anthropic key row, A3 clone by URL, A4 a failed Propose rules, A7 crash and resume, A8
+every major problem decided, A10 open an earlier inspection after a restart). `A11_LOG` in the
+file lists every point where the path asked the operator something with no default, needed the
+docs or waited without saying why; each becomes a story under #1190. The client engagement refuses
+a build with uncommitted changes, so commit before running it.
 
 **Settling.** A screen draws before its first reads return, so a test that clicks or marks the
 request log right after a screen opens can race those reads (#747). `Stack::open`,

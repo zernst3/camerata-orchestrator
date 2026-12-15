@@ -555,6 +555,14 @@ pub const PROJECTS_HOME: Screen = Screen {
     boot_reads: &["/api/projects"],
 };
 
+/// Settings on the Projects home: the keys and options that apply to every project (the in-project
+/// Settings tab is a different screen with its own reads).
+pub const HOME_SETTINGS: Screen = Screen {
+    tab: "Settings",
+    shows: (".h1", "Settings"),
+    boot_reads: &["/api/credentials"],
+};
+
 // ── The stack ─────────────────────────────────────────────────────────────────────────────
 
 /// What the page serves.
@@ -998,6 +1006,26 @@ impl Stack {
         );
         self.wait_for_screen(screen);
         self.settle(before, screen.boot_reads);
+    }
+
+    /// Create a project from the Projects home with its name field and **Create & open**, and wait
+    /// for the screen it lands on (`landing`) to show and settle (#1192).
+    pub fn create_project(&self, name: &str, landing: &Screen) {
+        self.type_into(".pg-create .addressee-input", "", name);
+        let before = self.mark();
+        self.click(".pg-create .btn-run", "Create & open");
+        self.wait_for_screen(landing);
+        self.settle(before, landing.boot_reads);
+    }
+
+    /// Open the review shell on the inspection that has just finished (the **Review** button of
+    /// the finished run) and wait for its tree to draw (#1192).
+    pub fn open_review(&self) {
+        let before = self.mark();
+        self.click("#review-open", "Review");
+        self.wait_text(".triage-tab", "Tree");
+        self.wait_for("the review tree", "T.count('.tree-node') > 0");
+        self.settle(before, &["/review/tree"]);
     }
 
     /// The in-process server of a whole-app stack: what the recorded judgments were asked.
