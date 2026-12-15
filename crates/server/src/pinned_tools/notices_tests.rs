@@ -120,7 +120,10 @@ fn the_notices_and_the_readme_note_spell_license_the_american_way() {
 fn the_bundled_fonts_are_in_the_notices_with_their_license() {
     let text = notices();
     for (name, license_file) in [
-        ("Inter (Regular, Italic, SemiBold, SemiBold Italic)", "Inter-OFL.txt"),
+        (
+            "Inter (Regular, Italic, SemiBold, SemiBold Italic)",
+            "Inter-OFL.txt",
+        ),
         ("JetBrains Mono (Regular)", "JetBrainsMono-OFL.txt"),
     ] {
         let line = text
@@ -134,6 +137,9 @@ fn the_bundled_fonts_are_in_the_notices_with_their_license() {
                 .join(license_file),
         )
         .unwrap_or_else(|e| panic!("{license_file} must ship with the font: {e}"));
-        assert!(license.contains("SIL Open Font License, Version 1.1"), "{license_file}");
+        assert!(
+            license.contains("SIL Open Font License, Version 1.1"),
+            "{license_file}"
+        );
     }
 }

@@ -91,9 +91,8 @@ fn no_rule_names_a_system_or_unbundled_font() {
     let mut wrong = Vec::new();
     for (path, text) in ui_sources() {
         for value in font_family_values(&text) {
-            let allowed = value == "inherit"
-                || value == MONO_STACK
-                || value.starts_with(SANS_STACK_START);
+            let allowed =
+                value == "inherit" || value == MONO_STACK || value.starts_with(SANS_STACK_START);
             if !allowed {
                 wrong.push(format!("{}: {value}", path.display()));
             }
@@ -130,15 +129,26 @@ fn the_system_monospace_list_no_longer_appears_anywhere_in_the_ui() {
 fn no_font_is_loaded_from_the_network() {
     let mut found = Vec::new();
     for (path, text) in ui_sources() {
-        for needle in ["fonts.googleapis.com", "fonts.gstatic.com", "GOOGLE_FONTS_LINK"] {
+        for needle in [
+            "fonts.googleapis.com",
+            "fonts.gstatic.com",
+            "GOOGLE_FONTS_LINK",
+        ] {
             if text.contains(needle) {
                 found.push(format!("{}: {needle}", path.display()));
             }
         }
     }
-    assert!(found.is_empty(), "a network font load remains:\n{}", found.join("\n"));
+    assert!(
+        found.is_empty(),
+        "a network font load remains:\n{}",
+        found.join("\n")
+    );
     for css in [font_face_css("/x/"), font_face_css_inline()] {
-        assert!(!css.contains("http"), "no @font-face url is a network address");
+        assert!(
+            !css.contains("http"),
+            "no @font-face url is a network address"
+        );
     }
 }
 
@@ -187,13 +197,26 @@ fn font_face_rules_name_every_face_once_with_its_weight_and_style() {
             .lines()
             .find(|l| l.contains(&format!("{}\")", f.file)))
             .unwrap_or_else(|| panic!("no rule for {}", f.file));
-        assert!(rule.contains(&format!("font-family: \"{}\"", f.family)), "{rule}");
-        assert!(rule.contains(&format!("font-weight: {}", f.weight)), "{rule}");
         assert!(
-            rule.contains(if f.italic { "font-style: italic" } else { "font-style: normal" }),
+            rule.contains(&format!("font-family: \"{}\"", f.family)),
             "{rule}"
         );
-        assert!(rule.contains(&format!("url(\"{LIVEVIEW_PREFIX}{}\")", f.file)), "{rule}");
+        assert!(
+            rule.contains(&format!("font-weight: {}", f.weight)),
+            "{rule}"
+        );
+        assert!(
+            rule.contains(if f.italic {
+                "font-style: italic"
+            } else {
+                "font-style: normal"
+            }),
+            "{rule}"
+        );
+        assert!(
+            rule.contains(&format!("url(\"{LIVEVIEW_PREFIX}{}\")", f.file)),
+            "{rule}"
+        );
         assert!(rule.contains("font-display: block"), "{rule}");
     }
 }
@@ -203,7 +226,11 @@ fn inline_css_carries_every_file_as_base64_that_decodes_back() {
     let css = font_face_css_inline();
     for f in &FONTS {
         let encoded = base64(f.bytes);
-        assert!(css.contains(&format!("data:font/ttf;base64,{encoded}\"")), "{}", f.file);
+        assert!(
+            css.contains(&format!("data:font/ttf;base64,{encoded}\"")),
+            "{}",
+            f.file
+        );
     }
 }
 
@@ -234,7 +261,14 @@ fn asset_serves_the_fonts_and_licenses_and_nothing_else() {
             Some(("text/plain; charset=utf-8", text.as_bytes()))
         );
     }
-    for other in ["", "../Cargo.toml", "Inter-Regular.ttf/", "README.md", "fonts.css", "Courier-Prime.ttf"] {
+    for other in [
+        "",
+        "../Cargo.toml",
+        "Inter-Regular.ttf/",
+        "README.md",
+        "fonts.css",
+        "Courier-Prime.ttf",
+    ] {
         assert!(asset(other).is_none(), "{other}");
     }
 }
@@ -245,7 +279,10 @@ fn write_font_files_writes_every_font_and_license() {
     let _ = std::fs::remove_dir_all(&dir);
     write_font_files(&dir.join("fonts")).unwrap();
     for f in &FONTS {
-        assert_eq!(std::fs::read(dir.join("fonts").join(f.file)).unwrap(), f.bytes);
+        assert_eq!(
+            std::fs::read(dir.join("fonts").join(f.file)).unwrap(),
+            f.bytes
+        );
     }
     for (name, _) in &LICENSES {
         assert!(dir.join("fonts").join(name).is_file());

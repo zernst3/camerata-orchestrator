@@ -774,7 +774,9 @@ fn the_states_chrome_failed_on_are_photographed_the_same_twenty_times_slower() {
 #[test]
 #[ignore = "re-approves baselines; run it through scripts/visual-approve.sh"]
 fn visual_approve() {
-    if let Err(why) = check_approval_environment(std::env::var("CAMERATA_TEST_IMAGE").ok().as_deref()) {
+    if let Err(why) =
+        check_approval_environment(std::env::var("CAMERATA_TEST_IMAGE").ok().as_deref())
+    {
         panic!("{why}");
     }
     let (chrome, version) = installed_chrome();

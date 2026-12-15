@@ -456,9 +456,11 @@ pub fn platform() -> String {
 pub fn check_approval_environment(marker: Option<&str>) -> Result<(), String> {
     match marker.map(str::trim) {
         Some(m) if !m.is_empty() => Ok(()),
-        _ => Err("refusing to approve baselines outside the pinned test image: they are the \
+        _ => Err(
+            "refusing to approve baselines outside the pinned test image: they are the \
                   image's renders. Run scripts/in-test-image.sh run scripts/visual-approve.sh"
-            .to_string()),
+                .to_string(),
+        ),
     }
 }
 
