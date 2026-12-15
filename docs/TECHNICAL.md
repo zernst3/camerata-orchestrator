@@ -8794,6 +8794,11 @@ the route and released by the gate, with `carrier` naming B on the second record
   `rule_on_a_left_out_head_by_name` as a ruling does, so the plan writes the head's own site
   decision (`by_name`, no `ruling_scope`) and the prompt says so. Only a held head: a held member
   that is not the head, a merged member and a head decided alone stay left out as before.
+  When the plan also writes other ticked rules (`keys` not empty), the head is not folded into
+  that record: `BatchPlan::head_by_name` holds its key and rule, `batch::head_by_name_request`
+  builds its site decision (same reason), the head stays in the place record's `except`, and
+  `commit_batch_recorded` posts the head's decision first, then the place record (the record the
+  undo bar revokes).
 
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every

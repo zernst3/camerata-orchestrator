@@ -2268,6 +2268,13 @@ pub(crate) async fn commit_batch_recorded(
     run_id: &str,
 ) -> Result<camerata_api_types::decisions::DecisionRecorded, String> {
     let req = decision_request(plan, reason, run_id).map_err(|e| e.message().to_string())?;
+    // #1200: a held head the place decision also rules on by name is written first, so a refusal
+    // of it leaves the place record unwritten. The record answered (and undone) is the place's.
+    if let Some(head) = camerata_ui_core::tree::batch::head_by_name_request(plan, reason, run_id)
+        .map_err(|e| e.message().to_string())?
+    {
+        writes.post_decision(head).await.map_err(|e| e.message)?;
+    }
     writes.post_decision(req).await.map_err(|e| e.message)
 }
 

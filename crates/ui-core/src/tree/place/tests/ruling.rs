@@ -160,3 +160,33 @@ fn confirmed_on_a_held_carrier_leaves_a_held_member_out() {
     assert_eq!(plan.keys, vec!["key0".to_string()], "{plan:?}");
     assert_eq!(plan.excluded_held, vec!["key1".to_string()], "{plan:?}");
 }
+
+/// #1200: a held carrier that also carries ticked open rules. Confirmed writes those rules in the
+/// place record AND rules on the carrier by name, so the row Confirmed was pressed on is not left
+/// held. The prompt counts the head's by-name record.
+#[test]
+fn confirmed_on_a_held_carrier_with_open_rules_also_rules_on_the_carrier_by_name() {
+    use crate::tree::batch::head_by_name_request;
+    let mut c = carrier();
+    c.held = Some(HoldReason::EvidenceUnverified);
+    let (plan, _) = place_ruling(&c, &DecisionState::Confirmed, &BTreeSet::new());
+    assert_eq!(plan.keys, ["key1", "key2", "key3"], "{plan:?}");
+    assert_eq!(plan.by_name, None, "{plan:?}");
+    assert_eq!(plan.head_by_name.as_ref().map(|h| h.0.as_str()), Some("key0"));
+    let place = decision_request(&plan, "a real finding", "run-1").unwrap();
+    assert_eq!(place.scope, Scope::Node("place:abc".to_string()));
+    assert!(place.except.contains(&"key0".to_string()), "{place:?}");
+    let head = head_by_name_request(&plan, "a real finding", "run-1")
+        .unwrap()
+        .expect("the head's own request");
+    assert_eq!(head.scope, Scope::Site);
+    assert_eq!(head.key, "key0");
+    assert_eq!(head.state, DecisionState::Confirmed);
+    assert!(head_by_name_request(&plan, "  ", "run-1").is_err());
+    let sentence = place_sentence(&plan);
+    assert!(
+        sentence.contains("also writes a ruling on SEC-0 (critical, defect) by name"),
+        "{sentence}"
+    );
+    assert!(!sentence.contains("Held and left out"), "{sentence}");
+}

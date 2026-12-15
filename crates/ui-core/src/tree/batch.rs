@@ -71,6 +71,10 @@ pub struct BatchPlan {
     /// decided on the row itself). The ruling is then written on that row by name, as a site
     /// decision, which is the ruling its hold needs; a place record would write nothing.
     pub by_name: Option<String>,
+    /// A Confirmed place decision on a held head that also writes other ticked rules (#1200): the
+    /// head's site key and rule, ruled on by name in a second record beside the place record, so
+    /// the row the reviewer pressed Confirmed on does not stay held.
+    pub head_by_name: Option<(String, PlanRule)>,
 }
 
 /// Whether a Fix or rule group decision covers a row the gate needs a decision on: not one the
@@ -188,6 +192,7 @@ pub fn batch_plan(
         covers_needing_decision: 0,
         decided_alone: Vec::new(),
         by_name: None,
+        head_by_name: None,
     };
     let covers = covers_needing_decision(node);
     for row in rows {
@@ -387,6 +392,27 @@ pub fn decision_request(
         run_id: run_id.to_string(),
         decided_at: String::new(),
     })
+}
+
+/// The second request of a Confirmed place decision on a held head that also writes other rules
+/// (#1200): the head's own decision, by name, with the same reason. `None` for any other plan.
+pub fn head_by_name_request(
+    plan: &BatchPlan,
+    reason: &str,
+    run_id: &str,
+) -> Result<Option<NewDecisionReq>, BatchError> {
+    let Some((key, _)) = &plan.head_by_name else {
+        return Ok(None);
+    };
+    if reason.trim().is_empty() {
+        return Err(BatchError::ReasonRequired);
+    }
+    Ok(Some(site_decision_request(
+        key,
+        plan.state.clone(),
+        reason,
+        run_id,
+    )))
 }
 
 /// The request that records one site's decision from the keyboard or the pane.

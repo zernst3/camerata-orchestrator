@@ -157,6 +157,7 @@ pub fn place_plan(
         ruling_scope: None,
         decided_alone: Vec::new(),
         by_name: None,
+        head_by_name: None,
     };
     // The carrier, then what it carries, each as (key, rule, held, decision, may be unticked).
     struct Member<'a> {
@@ -260,7 +261,19 @@ pub fn place_plan_ruling(
         // row's own decision. Only a HELD head: a head the reviewer already decided alone keeps
         // its decision, and a held member that is not the head stays left out.
         if *state == DecisionState::Confirmed && plan.excluded_held.contains(&carrier.site_key) {
-            rule_on_a_left_out_head_by_name(&mut plan, carrier);
+            if plan.keys.is_empty() {
+                rule_on_a_left_out_head_by_name(&mut plan, carrier);
+            } else {
+                // The place decision also writes other ticked rules: the head is ruled on by name
+                // in a second record, so the row Confirmed was pressed on does not stay held. It
+                // stays in the place record's `except` (a place record never covers a held row).
+                if let Some(at) = plan.left_out.iter().position(|(r, why)| {
+                    r.rule_id == carrier.rule_id && matches!(why, LeftOutWhy::Held(_))
+                }) {
+                    let (rule, _) = plan.left_out.remove(at);
+                    plan.head_by_name = Some((carrier.site_key.clone(), rule));
+                }
+            }
         }
         return plan;
     }
@@ -453,6 +466,12 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
     };
     if plan.by_name.is_some() {
         s.push_str(" It is a ruling on that rule by name, the ruling its hold needs.");
+    }
+    if let Some((_, head)) = &plan.head_by_name {
+        s.push_str(&format!(
+            " It also writes a ruling on {} by name, the ruling its hold needs.",
+            rule_text(head)
+        ));
     }
     for (what, pick) in [
         ("held", 0usize),
