@@ -276,8 +276,8 @@ fn site_id_in(zip_bytes: &[u8], rule: &str, place: &str) -> String {
 
 #[allow(non_upper_case_globals)]
 impl Seed {
-    /// The clean client engagement, with the place's carrier (`auth-05`) rated Critical: the gate
-    /// holds it for a ruling by name, as it holds the critical rows of a real inspection.
+    /// The clean client engagement, with the place's carrier (`auth-05`) rated Critical and
+    /// held (an Engine Check No with no ruling since): the gate needs a ruling on it by name.
     pub const HeldCarrier: Seed = Seed::variant("clean").then(make_the_carrier_critical);
 }
 
@@ -334,6 +334,14 @@ fn make_the_carrier_critical(project: &SeededProject) {
         }),
     );
     assert!(edited.is_object(), "{edited}");
+    // A severity edit is a decision of its own, so the carrier is held by the Engine Check
+    // instead: its card is answered No with no correction, which the gate holds until the row is
+    // ruled on.
+    let encoded: String = key.bytes().map(|b| format!("%{b:02X}")).collect();
+    project.post(
+        &format!("/api/projects/{id}/review/engine-check/{encoded}"),
+        &json!({ "right": false, "wrong": "not_a_real_issue", "by": "zach" }),
+    );
 }
 
 /// #1200, the issue's steps 2 to 4: the held critical carrier takes a merged duplicate, then
@@ -348,6 +356,8 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
     assert_eq!(stack.gate_held().len(), 1, "the gate holds it");
 
     // Step 2: merge the duplicate (the carried rule at the place) into the carrier.
+    // The merge candidates are the rows loaded in the tree: open the carrier's group first.
+    let carrier_sub = open_the_rule_of(&stack, &carrier);
     let carried_sub = open_the_rule_of(&stack, &carried);
     stack.js(&format!(
         "[...document.querySelectorAll('.site-row[data-node=\"{}\"] .col-loc')].find(e => \
@@ -379,7 +389,6 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
     );
 
     // Step 3: the carrier, still held, shows the chip; Confirmed opens the place prompt.
-    let carrier_sub = open_the_rule_of(&stack, &carrier);
     let (_, chip, _) = row_of_rule(&stack, &carrier_sub, &place);
     assert!(chip.contains("also match"), "{chip}");
     stack.js(&format!(
