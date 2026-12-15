@@ -195,6 +195,31 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // view (a running audit job keeps going server-side; the scan shouldn't vanish).
     let mut scan = use_context::<Signal<Option<ScanReportView>>>();
     let mut scanning = use_signal(|| false);
+    // Why the last Propose rules attempt failed (#1187), until the next attempt starts. The scan
+    // above and the saved draft are left exactly as they were by a failure, so every rule the
+    // operator chose before it is still chosen.
+    let mut propose_failure =
+        use_signal(|| Option::<camerata_ui_core::propose_failure::ProposeFailure>::None);
+    // Propose rules, from the button and from Retry: one path. A press that follows a failure is a
+    // Retry, so the saved draft (which holds the rules chosen before the failure) is kept; a failure
+    // leaves the scan on screen and the draft as they were.
+    let start_propose = EventHandler::new(move |repos: Vec<String>| {
+        let retry = propose_failure.peek().is_some();
+        propose_failure.set(None);
+        scanning.set(true);
+        spawn(async move {
+            match super::propose::propose_rules(&repos).await {
+                Ok(report) => {
+                    if !retry {
+                        clear_onboarding_draft().await;
+                    }
+                    scan.set(Some(report));
+                }
+                Err(failure) => propose_failure.set(Some(failure)),
+            }
+            scanning.set(false);
+        });
+    });
     let connected = connection.as_ref().map(|c| c.live).unwrap_or(false);
     // The part of the project's deleted-source block that touches the repos listed to scan.
     let scan_scope: Vec<String> = repo()
@@ -515,14 +540,17 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                         repos: scan_scope.clone(),
                         scanning: scanning(),
                         blocked: scan_blocked.clone(),
-                        on_scan: move |repos: Vec<String>| {
-                            scanning.set(true);
-                            spawn(async move {
-                                clear_onboarding_draft().await;
-                                scan.set(scan_repos(&repos).await);
-                                scanning.set(false);
-                            });
-                        },
+                        on_scan: start_propose,
+                    }
+                    if let Some(failure) = propose_failure() {
+                        ProposeFailureNotice {
+                            failure,
+                            busy: scanning(),
+                            on_retry: {
+                                let repos = scan_scope.clone();
+                                move |_| start_propose.call(repos.clone())
+                            },
+                        }
                     }
                 }
             }
@@ -642,6 +670,30 @@ pub(super) fn ScanReposButton(
                 }
             },
             if scanning { "Proposing rules\u{2026}" } else { "Propose rules" }
+        }
+    }
+}
+
+/// Why Propose rules failed, in plain words, with a Retry (#1187). Never shown for a success, and
+/// shown for every failure: a cause the desktop cannot place still has its sentence and its Retry.
+#[component]
+pub(super) fn ProposeFailureNotice(
+    failure: camerata_ui_core::propose_failure::ProposeFailure,
+    busy: bool,
+    on_retry: EventHandler<()>,
+) -> Element {
+    rsx! {
+        div {
+            class: "propose-failure",
+            role: "alert",
+            "data-cause": failure.cause(),
+            p { class: "propose-failure-text", "{failure.message()}" }
+            button {
+                class: "btn-edit-sm propose-retry",
+                disabled: busy,
+                onclick: move |_| on_retry.call(()),
+                "Retry"
+            }
         }
     }
 }
