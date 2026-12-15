@@ -95,6 +95,13 @@ name = "clickthrough_resume_refusal"
 path = "tests/clickthrough_resume_refusal.rs"
 required-features = ["liveview-review"]
 
+# #1159: a deterministic only inspection of a client engagement with no key ends complete and its
+# package exports. Its own binary, so it adds no lines to tests/clickthrough.rs.
+[[test]]
+name = "clickthrough_det_only_no_key"
+path = "tests/clickthrough_det_only_no_key.rs"
+required-features = ["liveview-review"]
+
 [[test]]
 name = "visual"
 path = "tests/visual.rs"

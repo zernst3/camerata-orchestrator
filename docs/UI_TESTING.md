@@ -390,6 +390,34 @@ by the same watchdog (`crates/ui/tests/common/watchdog.rs`). Each of their scree
 browser context of its own, disposed of after it even when the shot fails, so no page sees the
 storage, history or cache an earlier one left (`crates/ui/tests/visual/capture.rs`).
 
+**A visual page is hidden until it is ready, then drawn once (#1145).** `queue/30k @1440` once failed
+the gate with no change to it: about 300 pixels at the edges of rounded boxes differed by a few
+levels. The page is laid out the same every time. Chrome draws a long page in tiles, and a tile drawn
+while the page was still taking shape (its rows arriving, the window being resized) keeps what it
+drew, because nothing asks it to redraw. Reproduced on Linux by running every page 20 times slower
+(`CAMERATA_VISUAL_CPU_SLOWDOWN=20`): 5 of 8 shots differed from the shot at speed, each in a
+different run of rows. `prepare_page` therefore hides every page from its first paint
+(`HIDE_STYLE`: `visibility: hidden` on everything, no layout change) and the ready step
+(`READY_JS` in `capture.rs`) removes that style only after every other check holds, so the page is
+drawn once, in its final layout, and never redrawn in place. A hidden page that cannot be revealed,
+or that is not reported as revealed, is not photographed. The tolerance is unchanged: no changed
+pixel, and a sample of 16 shots (8 states at both widths) is pixel-identical to the single-paint
+capture it replaces.
+
+Round 2 of #1145 repainted the page in place instead (shift the body and every scroll container one
+pixel, then put them back). On a Mac that left `findings/held-rows @1000` drawn two ways at random:
+four anti-aliased pixels at the corner of the detail panel, where it meets the right edge of the
+viewport, differed by 1 in 13 of 20 runs. A redraw over pixels already drawn can blend an edge pixel
+twice, so nothing is redrawn now. Tests: `queue_30k_is_photographed_the_same_pixels_loaded_or_not`
+(red before the fix) and its twin `a_one_pixel_style_change_on_the_ask_buttons_still_fails_the_check`,
+`a_page_hidden_until_ready_is_photographed_revealed`, `a_page_that_cannot_be_revealed_is_not_photographed`,
+`every_page_is_hidden_until_the_capture_reveals_it` and
+`findings_held_rows_at_1000_is_photographed_the_same_pixels_every_time`, which photographs the
+state eight times in one run and fails while it is unstable (stable on Linux, so it can only be red
+on a Mac). When a visual state flakes, first photograph it repeatedly at
+`CAMERATA_VISUAL_CPU_SLOWDOWN=20` and compare the shots with each other before touching the
+tolerance or the page.
+
 ---
 
 ## What to test, in ROI order
