@@ -21,8 +21,9 @@
 # The baselines it made are uploaded as a workflow artifact, and on a difference the actual and
 # diff images are under target/visual-diff/.
 #
-# CI_VISUAL_APPROVE and CI_VISUAL_CHECK replace the two commands for the shell test
-# (scripts/test-ci-visual-linux.sh); the workflow sets neither.
+# CI_VISUAL_APPROVE and CI_VISUAL_CHECK replace the two commands: the shell test
+# (scripts/test-ci-visual-linux.sh) stubs them, and the sharded workflow points them at
+# scripts/ui-shard-run.sh, which runs the prebuilt visual test binary instead of building it.
 #
 # Kept to bash 3.2, so the script test runs in the Script tests job.
 
@@ -32,8 +33,19 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
 export CAMERATA_VISUAL_BASELINES="${CAMERATA_VISUAL_BASELINES:-${CARGO_TARGET_DIR:-${root}/target}/visual-linux-baselines}"
-approve="${CI_VISUAL_APPROVE:-${root}/scripts/visual-approve.sh}"
-check="${CI_VISUAL_CHECK:-${root}/scripts/visual-check.sh}"
+# Each is a command and its arguments ("scripts/ui-shard-run.sh visual-check"): read into words, so
+# the sharded workflow can name the prebuilt runner and its mode. The repository path has no spaces
+# (the image mounts it at /work).
+read -r -a approve <<< "${CI_VISUAL_APPROVE:-${root}/scripts/visual-approve.sh}"
+read -r -a check <<< "${CI_VISUAL_CHECK:-${root}/scripts/visual-check.sh}"
+
+# A visual shard (CAMERATA_VISUAL_SHARD=<i>/<n>, #1105 story 2) takes its own slice of the states
+# and approves and checks only that slice; its summary says which, so the shards' lines on the run
+# page can be told apart.
+shard_note=""
+if [ -n "${CAMERATA_VISUAL_SHARD:-}" ]; then
+  shard_note=" (visual shard ${CAMERATA_VISUAL_SHARD})"
+fi
 
 summary() {
   echo "$1"
@@ -45,17 +57,17 @@ summary() {
 rm -rf "$CAMERATA_VISUAL_BASELINES"
 
 echo "ci-visual-linux: approving Linux baselines into ${CAMERATA_VISUAL_BASELINES}"
-if ! "$approve"; then
-  summary "Linux visual check (report only): the Linux baselines could not be generated, so nothing was compared. See the step log."
+if ! "${approve[@]}"; then
+  summary "Linux visual check (report only)${shard_note}: the Linux baselines could not be generated, so nothing was compared. See the step log."
   exit 1
 fi
 
 echo "ci-visual-linux: checking against the Linux baselines"
-if "$check"; then
-  summary "Linux visual check (report only): a second render matched the Linux baselines made in this job, so the Linux capture is stable. The committed macOS baselines were not used."
+if "${check[@]}"; then
+  summary "Linux visual check (report only)${shard_note}: a second render matched the Linux baselines made in this job, so the Linux capture is stable. The committed macOS baselines were not used."
   exit 0
 else
   status=$?
-  summary "Linux visual check (report only): a second render differed from the Linux baselines made in this job, or the check could not run (exit ${status}). Actual and diff images are in the visual-diff artifact. This step never blocks a merge."
+  summary "Linux visual check (report only)${shard_note}: a second render differed from the Linux baselines made in this job, or the check could not run (exit ${status}). Actual and diff images are in the visual-diff artifact. This step never blocks a merge."
   exit "$status"
 fi

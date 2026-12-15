@@ -444,6 +444,79 @@ pub fn baselines_dir_from(
     }
 }
 
+/// One slice of the gallery's states: shard `index` of `of`, counted from 1 (#1105, story 2). The
+/// CI job runs the visual check on several runners at once, each given `CAMERATA_VISUAL_SHARD=i/n`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shard {
+    pub index: usize,
+    pub of: usize,
+}
+
+/// Read `CAMERATA_VISUAL_SHARD` (`None` when the variable is not set: the whole gallery). Anything
+/// that is not `<i>/<n>` with whole numbers and 1 <= i <= n is an error that names the variable: a
+/// variable meant to pick a slice must never fall back to the whole gallery or to an empty slice.
+pub fn parse_shard(value: Option<&str>) -> Result<Option<Shard>, String> {
+    let Some(text) = value else { return Ok(None) };
+    let refuse = |why: &str| {
+        Err(format!(
+            "CAMERATA_VISUAL_SHARD is '{text}': {why}; write it as <shard>/<shards>, for example 2/3"
+        ))
+    };
+    let Some((index, of)) = text.split_once('/') else {
+        return refuse("it has no '/'");
+    };
+    let whole = |part: &str| -> Option<usize> {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        part.parse().ok()
+    };
+    let (Some(index), Some(of)) = (whole(index), whole(of)) else {
+        return refuse("both parts must be whole numbers");
+    };
+    if of == 0 || index == 0 || index > of {
+        return refuse("the shard must be between 1 and the number of shards");
+    }
+    Ok(Some(Shard { index, of }))
+}
+
+/// The states one shard takes: the states sorted, then dealt out in turn (the 1st to shard 1, the
+/// 2nd to shard 2, shard `of` + 1 to shard 1 again). Every shard sorts the same gallery the same
+/// way, so together the shards take every state exactly once, whatever order they read it in.
+pub fn shard_states(all: &[(String, String)], shard: Shard) -> Vec<(String, String)> {
+    let mut sorted = all.to_vec();
+    sorted.sort();
+    sorted
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| i % shard.of == shard.index - 1)
+        .map(|(_, state)| state)
+        .collect()
+}
+
+/// The lines a shard prints before it photographs anything: every state of the gallery (`all`) and
+/// the ones this shard takes (`mine`). `scripts/ui-shards.sh states` reads the logs of all the
+/// shards and fails unless they saw the same gallery and each state is in exactly one of them.
+pub fn shard_report(
+    shard: Shard,
+    all: &[(String, String)],
+    mine: &[(String, String)],
+) -> Vec<String> {
+    let line = |kind: &str, (screen, state): &(String, String)| {
+        format!(
+            "visual-shard: {}/{} {kind} {screen}/{state}",
+            shard.index, shard.of
+        )
+    };
+    let mut sorted = all.to_vec();
+    sorted.sort();
+    sorted
+        .iter()
+        .map(|s| line("all", s))
+        .chain(mine.iter().map(|s| line("mine", s)))
+        .collect()
+}
+
 /// The platform half of `CHROME_VERSION`: fonts and anti-aliasing differ per OS and CPU.
 pub fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)

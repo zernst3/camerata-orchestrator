@@ -48,6 +48,13 @@
 //! every process started with its profile folder) once the test process is gone, however it was
 //! stopped. No screenshot Chrome outlives a stopped run.
 //!
+//! # Shards (#1105)
+//!
+//! `CAMERATA_VISUAL_SHARD=<i>/<n>` makes a run photograph only the `i`th of `n` slices of the sorted
+//! states (`shard_states` in `visual/compare.rs`); the CI job runs the slices on several runners.
+//! Each shard prints the whole gallery and its own slice (`visual-shard:` lines), and
+//! `scripts/ui-shards.sh states` proves from the logs that every state was in exactly one shard.
+//!
 //! # Parallel launches
 //!
 //! Chrome on macOS copies its own app bundle into a temporary folder at every start
@@ -441,10 +448,34 @@ fn capture(tag: &str) -> (Vec<(String, String)>, PathBuf, Vec<String>) {
             );
         }
     }
-    let states = gallery_states(&gallery);
+    let states = states_of_this_run(gallery_states(&gallery));
     let shots = gallery.join("shots");
     let failed = screenshot_all(&chrome, &gallery, &shots, &states, windows);
     (states, shots, failed)
+}
+
+/// `CAMERATA_VISUAL_SHARD=<i>/<n>` (#1105, story 2): this run photographs, approves and checks only
+/// its own slice of the gallery, so the CI job can run the slices on several runners at once. Unset
+/// is the whole gallery; a value that is not a shard of the form `2/3` fails the run. The slice
+/// is read against a baseline folder that holds only that slice (the CI job approves into one of its
+/// own first), never against the committed set, whose other states would read as stale.
+fn shard_from_env() -> Option<Shard> {
+    parse_shard(std::env::var("CAMERATA_VISUAL_SHARD").ok().as_deref())
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// All of `states`, or this shard's slice of them. A shard prints the whole gallery and its own
+/// slice first (`shard_report`): `scripts/ui-shards.sh states` reads those lines from every shard's
+/// log and proves each state is in exactly one shard.
+fn states_of_this_run(all: Vec<(String, String)>) -> Vec<(String, String)> {
+    let Some(shard) = shard_from_env() else {
+        return all;
+    };
+    let mine = shard_states(&all, shard);
+    for line in shard_report(shard, &all, &mine) {
+        println!("{line}");
+    }
+    mine
 }
 
 fn assert_environment_matches_baselines() -> String {

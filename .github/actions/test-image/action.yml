@@ -1,0 +1,49 @@
+name: Test image
+description: >
+  Restore, load or build the pinned UI test image (#1105) so the job can run commands in it. Used by
+  every job of .github/workflows/ui-checks.yml, which checks the repository out first.
+
+# One definition of the image steps for the build jobs and the shard jobs. It is a composite action
+# of this repository (reviewed with the workflow that uses it), and the one action it uses is pinned
+# to a full commit SHA with its version in the trailing comment. It reads no secret.
+#
+# The image archive (about 850 MB in the cache, 1.3 GB unpacked) is RESTORED by every job and SAVED
+# by at most one: the job that passes `save: "true"`. It saves only after a miss, and only on a push to
+# main or the integration branch or on a run started by hand that asks for it (`save_image_cache`). A pull request restores and never saves, so
+# pull requests add nothing to the repository's 10 GB cache budget. After a miss every job builds the
+# image itself (3 min 40 s) and nothing is cached until the next push to the integration branch.
+
+inputs:
+  save:
+    description: 'Pass "true" in the one job that may save the archive to the cache (after a miss, on a push to main or the integration branch or a run started by hand that asks for it).'
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # The archive lives outside target/, which a cache action may clean, in a folder of its own that
+    # only the cache steps touch. The key is the image's own tag (a hash of every file it is built
+    # from), so a changed image starts a fresh cache.
+    - name: Name the image archive folder and key
+      id: image
+      shell: bash
+      run: |
+        echo "CAMERATA_TEST_IMAGE_ARCHIVE_DIR=${RUNNER_TEMP}/test-image-archive" >> "$GITHUB_ENV"
+        echo "key=test-image-$(./scripts/in-test-image.sh tag | sed 's/^.*://')" >> "$GITHUB_OUTPUT"
+    - name: Restore the test image archive
+      id: image-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/test-image-archive
+        key: ${{ steps.image.outputs.key }}
+    - name: Build or load the test image
+      shell: bash
+      run: ./scripts/ci-gate.sh "Test image" ./scripts/in-test-image.sh image
+    # Saved right after the image is there, so a red test later does not lose it.
+    - name: Save the test image archive
+      if: ${{ inputs.save == 'true' && steps.image-cache.outputs.cache-hit != 'true' && ((github.event_name == 'workflow_dispatch' && github.event.inputs.save_image_cache == 'true') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/audit-report-export'))) }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/test-image-archive
+        key: ${{ steps.image.outputs.key }}

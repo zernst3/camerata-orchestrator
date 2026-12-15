@@ -204,6 +204,17 @@ runline="$(grep '^run ' "$T/docker.log" | grep -v printenv | tail -1)"
 case "$runline" in *" -i "*) ;; *) fail "no -i with a terminal: $runline" ;; esac
 case "$runline" in *" -t "*) ;; *) fail "no -t with a terminal: $runline" ;; esac
 
+# 7c. The visual shard jobs (#1105, story 2) pass the visual shard and the two visual commands in:
+# a variable that is not passed in never reaches the container, and a shard would then run the
+# whole visual gallery.
+CAMERATA_VISUAL_SHARD=2/3 CI_VISUAL_APPROVE="scripts/ui-shard-run.sh visual-approve" \
+  CI_VISUAL_CHECK="scripts/ui-shard-run.sh visual-check" \
+  STUB_EXPECTED_VERSION="$T/expected-version" run shard-env run bash -c true
+runline="$(grep '^run ' "$T/docker.log" | grep -v printenv | tail -1)"
+case "$runline" in *"CAMERATA_VISUAL_SHARD=2/3"*) ;; *) fail "CAMERATA_VISUAL_SHARD was not passed through: $runline" ;; esac
+case "$runline" in *"CI_VISUAL_APPROVE=scripts/ui-shard-run.sh visual-approve"*) ;; *) fail "CI_VISUAL_APPROVE was not passed through: $runline" ;; esac
+case "$runline" in *"CI_VISUAL_CHECK=scripts/ui-shard-run.sh visual-check"*) ;; *) fail "CI_VISUAL_CHECK was not passed through: $runline" ;; esac
+
 # 8. Unknown modes and no arguments are usage errors.
 run no-arguments
 [ "$status" -eq 2 ] || fail "exit $status with no arguments, want 2"

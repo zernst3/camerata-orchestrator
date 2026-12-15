@@ -476,3 +476,99 @@ fn an_empty_baseline_folder_name_is_refused_rather_than_read_as_the_default() {
     assert!(err.contains("CAMERATA_VISUAL_BASELINES"), "{err}");
     assert!(err.contains("empty"), "{err}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// The visual shards (#1105, story 2): each shard takes its own slice of the gallery's states
+// ---------------------------------------------------------------------------------------------
+
+fn gallery(n: usize) -> Vec<(String, String)> {
+    (0..n)
+        .map(|i| (format!("screen{}", i % 3), format!("state{i:02}")))
+        .collect()
+}
+
+#[test]
+fn no_shard_variable_takes_the_whole_gallery() {
+    assert_eq!(parse_shard(None).unwrap(), None);
+}
+
+#[test]
+fn a_shard_is_one_of_n_and_anything_else_is_refused() {
+    assert_eq!(
+        parse_shard(Some("2/3")).unwrap(),
+        Some(Shard { index: 2, of: 3 })
+    );
+    assert_eq!(
+        parse_shard(Some("1/1")).unwrap(),
+        Some(Shard { index: 1, of: 1 })
+    );
+    // A variable that was meant to select a slice must never fall back to the whole gallery or to
+    // an empty one: each of these is an error that names the variable.
+    for bad in [
+        "", "2", "0/3", "4/3", "2/0", "a/3", "2/b", "-1/3", "2/3/4", " 2/3", "2 /3",
+    ] {
+        let err = parse_shard(Some(bad)).unwrap_err();
+        assert!(err.contains("CAMERATA_VISUAL_SHARD"), "{bad:?}: {err}");
+    }
+}
+
+#[test]
+fn every_state_is_in_exactly_one_shard_whatever_the_shard_count() {
+    for states in [1usize, 2, 7, 10, 99] {
+        let all = gallery(states);
+        for of in 1..=8usize {
+            let mut seen: Vec<(String, String)> = Vec::new();
+            let mut sizes = Vec::new();
+            for index in 1..=of {
+                let mine = shard_states(&all, Shard { index, of });
+                sizes.push(mine.len());
+                seen.extend(mine);
+            }
+            let mut sorted = seen.clone();
+            sorted.sort();
+            let mut want = all.clone();
+            want.sort();
+            assert_eq!(
+                sorted, want,
+                "{states} states in {of} shards: every state must be in one shard, once"
+            );
+            let (min, max) = (sizes.iter().min().unwrap(), sizes.iter().max().unwrap());
+            assert!(
+                max - min <= 1,
+                "{states} states in {of} shards: sizes {sizes:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_shard_takes_the_same_states_whatever_order_the_gallery_was_read_in() {
+    let all = gallery(10);
+    let mut shuffled = all.clone();
+    shuffled.reverse();
+    for index in 1..=3 {
+        let shard = Shard { index, of: 3 };
+        assert_eq!(shard_states(&all, shard), shard_states(&shuffled, shard));
+    }
+}
+
+#[test]
+fn the_shard_report_lists_the_whole_gallery_and_the_shards_own_states() {
+    let all = vec![
+        ("detail".to_string(), "plain".to_string()),
+        ("tree".to_string(), "30k".to_string()),
+        ("tree".to_string(), "markers".to_string()),
+    ];
+    let shard = Shard { index: 2, of: 2 };
+    let mine = shard_states(&all, shard);
+    let report = shard_report(shard, &all, &mine);
+    assert_eq!(
+        report,
+        vec![
+            "visual-shard: 2/2 all detail/plain",
+            "visual-shard: 2/2 all tree/30k",
+            "visual-shard: 2/2 all tree/markers",
+            "visual-shard: 2/2 mine tree/30k",
+        ]
+    );
+}
