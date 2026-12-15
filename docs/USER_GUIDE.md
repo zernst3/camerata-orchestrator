@@ -63,7 +63,7 @@ paths the operator uses:
      a subprocess (`ClaudeCliDriver`). No key needed. Set `CAMERATA_LIVE_BUILD=1` to activate the
      live fleet.
    - **API path (OpenRouter or Anthropic API):** set an **OpenRouter API key** in Settings, or an
-     **Anthropic API key** in Settings (Chat backend, API). The Anthropic key saved in the app is
+     **Anthropic API key** in Settings (the Anthropic API Key row, always shown). The Anthropic key saved in the app is
      the one every model call uses, in the app and in the `camerata` command line, and a key the operator saves or replaces
      takes effect on the next call with no restart. The `ANTHROPIC_API_KEY`
      environment variable is only a fallback (for CI and existing `.env` setups) and is used only
@@ -161,8 +161,9 @@ If a project is set to **API** and no Anthropic API key is configured, AI steps 
 escalation chat, code review) do not run and report why; they never fall back to the Claude Code
 subscription: the scan/audit page shows an **"AI review did not run"** banner explaining why, and
 the deterministic security floor still runs on its own. To unblock it, add an **Anthropic API
-Key** in **Settings** (stored in the OS keychain, never in files or the repo; it takes effect on
-the next run, no restart needed) or switch that project's backend back to **CLI**.
+Key** in **Settings** (the row is always there, whatever the Chat backend is; the pre-flight links
+to it when the key is missing; the key is stored in the OS keychain, never in files or the repo; it
+takes effect on the next run, no restart needed) or switch that project's backend back to **CLI**.
 
 **Chat backend (a separate, global setting).** One global toggle in **Settings**, labeled **Chat
 backend**, controls only the project-less chat assistant (the chatbox that lives outside any
@@ -2283,7 +2284,7 @@ checkbox) to inspect against."
 
 **3a. The pre-flight before Start.** The panel headed **Pre-flight** shows what
 `camerata inspect --plan-only` prints for the same inspection, worked out by the server with no model
-call and no credential read: the lines and the files admitted, each repo's files left out by reason,
+call (the one credential it looks at is whether an Anthropic API key is saved, never its value): the lines and the files admitted, each repo's files left out by reason,
 the projected cost (projected, API prices), the suggested spend limit (the one `camerata count
 --estimate` gives: 1.5 times its full-scan figure), the spend limit the run would go under and every
 warning (a file over the read limit is one). **The plan as the command line prints it** opens the full
@@ -2296,10 +2297,16 @@ would be refused, with the reason shown in the panel:
 - a spend limit under the projection, refused as the command line refuses it: "This inspection did not
   start. The pre-flight says a real run would refuse to go on: the spend limit is under the
   projection..." followed by the amount a limit must reach.
+- no Anthropic API key saved, on a project whose Backend is **API** with the AI review on: "This
+  inspection needs an Anthropic API key and none is saved. Add the Anthropic API key in Settings,
+  then start again. Nothing was sent to a model." The panel shows the **Go to the Anthropic API key**
+  button under it: it opens Settings with the **Anthropic API Key** row in view and its field ready
+  to type in. Paste the key and press **Save**; press **Inspect** again and the pre-flight no longer
+  names it. A project on **CLI** needs no key, and neither does a run with the AI review off.
 
 Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) closes the
 pre-flight, so the inspection sent is always the one the pre-flight was shown for; press Inspect again.
-**Back** closes it without sending anything. The server makes the same two checks when a start reaches
+**Back** closes it without sending anything. The server makes the same checks when a start reaches
 it (`POST /api/onboard/audit/start`, the only scan start), so a start from
 any client is refused the same way. The pre-flight itself is `POST /api/onboard/plan`, with the same
 body as a start.
@@ -4985,8 +4992,12 @@ scopes.
 
 - **OpenRouter API key**: for API-path model access. Stored in the system keychain; shown masked.
 - **Anthropic API key**: needed by any project whose own Backend is set to **API** (see below), and
-  by the chat assistant when the **Chat backend** is set to API. Stored in the system keychain;
-  shown masked. A key saved or replaced here is used by the very next call, in the app and in the
+  by the chat assistant when the **Chat backend** is set to API. Its row, **Anthropic API Key**, is
+  always in Settings, in the cross-project section, whatever the Chat backend is: a new project
+  runs inspections on the API, so the key is not hidden until the backend is switched. Stored in
+  the system keychain; shown masked. When an inspection needs the key and none is saved, the
+  pre-flight names it and its **Go to the Anthropic API key** button opens Settings with the row in
+  view and the cursor in its field; Start stays off until the key is saved. A key saved or replaced here is used by the very next call, in the app and in the
   `camerata` command line, with no restart. The `ANTHROPIC_API_KEY` environment variable is only a
   fallback when no key is saved here.
 - **GitHub token**: for push, PR and Issues operations. Stored in the system keychain; shown masked.
@@ -5017,7 +5028,7 @@ scopes.
 
 #### The credential rows and the other cross-project controls (in screen order)
 
-- **Credential rows** (OpenRouter API Key, GitHub Token, Anthropic API Key). Each shows **Saved:
+- **Credential rows** (Anthropic API Key, OpenRouter API Key, GitHub Token), all always shown. Each shows **Saved:
   <first four characters>...** or **Not set**, a password field ("Paste value here..." or "Enter new
   value to update"), **Save** and, when saved, **Remove** (hover: "Remove the saved value. A value
   saved here takes precedence over the environment variable."). The full value is write-only: only
@@ -5031,7 +5042,7 @@ scopes.
   check the server connection." On any error the Anthropic picker falls back to the built-in Claude
   list, so it is never empty.
 - **Chat backend** (CLI or API): §0. With API and no key: "The chat needs an Anthropic API key to run
-  on the API backend. Until one is saved below, the chat will not run, it does not fall back to CLI."
+  on the API backend. Until one is saved above, the chat will not run, it does not fall back to CLI."
 - **Data safety** (OpenRouter only): two buttons, **SAFE MODE** and **TESTING MODE**. "Safe mode
   restricts every OpenRouter request to providers that neither train on nor retain your prompts. This
   is the only mode safe for client repositories." Turning safe mode off asks first ("This sends
