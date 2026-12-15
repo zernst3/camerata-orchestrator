@@ -15,6 +15,9 @@ mod settings;
 #[path = "inspection_ready/preflight.rs"]
 mod preflight;
 
+#[path = "inspection_ready/suggested_limit.rs"]
+mod suggested_limit;
+
 #[path = "inspection_ready/stop_resume.rs"]
 mod stop_resume;
 
@@ -23,3 +26,6 @@ mod triage;
 
 #[path = "inspection_ready/export.rs"]
 mod export;
+
+#[path = "inspection_ready/export_after_run.rs"]
+mod export_after_run;
