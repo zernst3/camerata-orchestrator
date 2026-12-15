@@ -443,8 +443,23 @@ runs in the test image, on the arm64 runner.
 | `verify` | Proves every planned test ran exactly once and every visual state was in exactly one shard. |
 | `ui-checks` | Green only if all of the above are. |
 
-The shard counts are `UI_CLICK_SHARDS` and `UI_VISUAL_SHARDS` at the top of the workflow; the
-matrices are made from them. Nothing is built twice: a shard restores the binaries and runs them.
+The shard counts are `UI_CLICK_SHARDS` (6) and `UI_VISUAL_SHARDS` (2) at the top of the workflow; the
+matrices are made from them, and a run started by hand can set its own through the `click_shards` and
+`visual_shards` inputs. The defaults are the smallest counts that bring the longest chain of jobs
+(image, build, slowest shard, proof) to about 20 minutes, because every job counts against the
+account's concurrent job limit. Measured with a warm image cache (job run times along the longest
+chain, without the time a job waited for a free runner, which depends on what else is running):
+
+| Click-through and visual shards | Peak jobs at once | Longest chain |
+|---|---|---|
+| 10 and 3 | 13 | 15.5 min |
+| 8 and 2 | 10 | 14.9 min |
+| 6 and 2 (the default) | 8 | 19.0 min |
+| 5 and 2 | 7 | 22.0 min |
+
+The click-throughs take about 50 min of test time in all, split across the shards, so fewer shards
+means longer ones. The visual states are never the longest chain (the visual shards finish before the
+last click-through shard). Nothing is built twice: a shard restores the binaries and runs them.
 The test binaries run from `crates/ui` as `cargo test` runs them, each given its tests by exact name.
 The harness builds `camerata` and `camerata-server` itself with `$CARGO build`; in a shard `CARGO` is
 `scripts/ci-prebuilt-cargo.sh`, which checks the prebuilt binaries are in place and refuses (naming the

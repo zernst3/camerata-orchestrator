@@ -103,9 +103,11 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
   # How many shards each stage is split across. The matrices below are made from these numbers.
-  # The numbers after || are the defaults; a run started by hand can set its own (the inputs above).
-  UI_CLICK_SHARDS: ${{ inputs.click_shards || 10 }}
-  UI_VISUAL_SHARDS: ${{ inputs.visual_shards || 3 }}
+  # The numbers after || are the defaults: the smallest counts that bring the longest chain of jobs
+  # to about 20 minutes (docs/UI_TESTING.md, "Shards", has the measured table). A run started by hand
+  # can set its own through the inputs above.
+  UI_CLICK_SHARDS: ${{ inputs.click_shards || 6 }}
+  UI_VISUAL_SHARDS: ${{ inputs.visual_shards || 2 }}
 
 jobs:
   # GitHub's arm64 Linux runner (free on a public repository, 4 CPUs and 16 GB, 100+ GB of disk) is
