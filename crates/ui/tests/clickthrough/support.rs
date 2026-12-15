@@ -1085,8 +1085,21 @@ impl Stack {
     /// types it (#1193). The pre-flight must be closed.
     #[allow(dead_code)]
     pub fn set_spend_limit(&self, limit: &str) {
-        self.js("(() => { document.querySelector('#inspection-spend-limit').value = ''; return true; })()");
-        self.type_into("#inspection-spend-limit", "", limit);
+        if limit.is_empty() {
+            // Focusing selects what the field holds, and Backspace removes it, as a person
+            // clearing the field does (typing nothing would send no key at all).
+            self.wait_for(
+                "the Spend limit field to clear",
+                "T.focus('#inspection-spend-limit', '')",
+            );
+            self.key("Backspace");
+            self.wait_for(
+                "the Spend limit field to be empty",
+                "document.querySelector('#inspection-spend-limit').value === ''",
+            );
+        } else {
+            self.type_into("#inspection-spend-limit", "", limit);
+        }
     }
 
     /// Close the pre-flight (**Back**), set the Spend limit field to `limit` (blank clears it) and
