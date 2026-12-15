@@ -407,8 +407,8 @@ however it ended (a normal exit, a stopped gate, a runner's timeout, Ctrl-C, `ki
 headless Chrome and no folder of the run's own outlives it, even a run that only seeds (#775).
 The folder is named `camerata-clickthrough-<pid>-<random>` and the watchdog matches a profile
 only up to the end of its argument or a `/`, so one run's watchdog never touches another run's
-Chrome. The tests and the watchdog need no `pgrep`, `pkill` or `kill` program (a minimal container
-has none): the tests read `/proc` and the watchdog falls back to it
+Chrome. The tests and the watchdog do not depend on `procps` (the test image has it, but a machine
+without it works the same): the tests read `/proc` and the watchdog falls back to it
 (`cleanup::a_watchdog_on_a_machine_without_pkill_still_stops_what_uses_its_folder`).
 `cleanup::` runs the test binary as a child and checks nothing is left after a normal exit
 and after `kill -9` (its tests are `serial(process_env)`, the workspace's one serial key, since

@@ -6,8 +6,8 @@
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
-/// Send `kill -9` to the process `pid` with the shell's own `kill` (a minimal container has no
-/// `kill` program, only the shell's). A process that is not there is not an error.
+/// Send `kill -9` to the process `pid` with the shell's own `kill`, so no `kill` program from
+/// `procps` is needed. A process that is not there is not an error.
 pub(crate) fn kill_9(pid: u32) {
     // not a Camerata binary: the shell.
     let _ = Command::new("/bin/sh")
@@ -50,8 +50,8 @@ pub(crate) fn watchdog_for(parent: u32, name: &str, pids: &[u32], profile: &Path
 }
 
 /// The shell script of a watchdog: wait for `parent`, kill `pids`, kill what uses the folder `$1`
-/// (with `pkill`, or by reading `/proc` where `pkill` is not installed, as in a minimal
-/// container), then remove `$1` until it is gone.
+/// (with `pkill`, or by reading `/proc` where `pkill` is not installed), then remove `$1` until
+/// it is gone.
 fn watchdog_script(parent: u32, pids: &[u32]) -> String {
     let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
     // What uses the folder: `--user-data-dir=<folder>` or `--data-dir <folder>`, then the end or

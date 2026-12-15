@@ -45,7 +45,7 @@ fn uses_folder(command_line: &str, dir: &Path) -> bool {
 }
 
 /// The ids of the processes using `dir` (see [`uses_folder`]). Read from `/proc` where there is
-/// one (a minimal container has no `pgrep`) and from `pgrep` where there is not (a Mac).
+/// one (so the tests do not depend on `procps`) and from `pgrep` where there is not (a Mac).
 fn users_of(dir: &Path) -> Vec<u32> {
     if Path::new("/proc/self/cmdline").exists() {
         let mut ids = Vec::new();
@@ -333,7 +333,7 @@ fn program(name: &str) -> PathBuf {
 #[serial_test::serial(process_env)]
 fn a_watchdog_on_a_machine_without_pkill_still_stops_what_uses_its_folder() {
     let base = tempfile::tempdir().expect("a folder");
-    // A `PATH` of what the watchdog's shell needs and no `pkill` (a minimal container has none).
+    // A `PATH` of what the watchdog's shell needs and no `pkill` (the test image has it, but the watchdog must not depend on it).
     let bin = base.path().join("bin");
     std::fs::create_dir_all(&bin).expect("a bin folder");
     for tool in ["sleep", "tr", "grep", "rm"] {
