@@ -64,7 +64,11 @@ pub enum Reading {
     /// Finished: `repo` is `owner/repository`, `path` the folder it is in.
     Done { repo: String, path: String },
     /// Ended without a clone, in the server's sentence.
-    Failed { message: String },
+    /// `code` is the server's short name for the failure (`no_token`, `network`...), when it gave one.
+    Failed {
+        message: String,
+        code: Option<String>,
+    },
 }
 
 /// "Downloading the repository (120 of 300)", or the stage alone when git gave no total.
@@ -81,6 +85,7 @@ pub fn read_progress(answer: Option<&Value>) -> Reading {
     let Some(v) = answer else {
         return Reading::Failed {
             message: UNREADABLE.to_string(),
+            code: None,
         };
     };
     match v.get("state").and_then(Value::as_str) {
@@ -95,16 +100,26 @@ pub fn read_progress(answer: Option<&Value>) -> Reading {
             (Some(repo), Some(path)) => Reading::Done { repo, path },
             _ => Reading::Failed {
                 message: UNREADABLE.to_string(),
+                code: None,
             },
         },
         Some("failed") => Reading::Failed {
             message: text(v, "error").unwrap_or_else(|| UNREADABLE.to_string()),
+            code: text(v, "code"),
         },
         // `unknown_clone` and anything else: the clone is not listed any more.
         _ => Reading::Failed {
             message: text(v, "error").unwrap_or_else(|| UNREADABLE.to_string()),
+            code: None,
         },
     }
+}
+
+/// True when a failure is fixed on the GitHub Token row in Settings: no token is saved (`no_token`)
+/// or GitHub did not accept the saved one (`token_rejected`). The screen then offers a button that
+/// opens that row.
+pub fn fixed_in_settings(code: Option<&str>) -> bool {
+    matches!(code, Some("no_token" | "token_rejected"))
 }
 
 /// The toast after a clone is added.
@@ -201,7 +216,8 @@ mod tests {
         assert_eq!(
             read_progress(None),
             Reading::Failed {
-                message: UNREADABLE.into()
+                message: UNREADABLE.into(),
+                code: None
             }
         );
     }
@@ -259,7 +275,8 @@ mod tests {
         assert_eq!(
             failed,
             Reading::Failed {
-                message: "The connection to GitHub failed.".into()
+                message: "The connection to GitHub failed.".into(),
+                code: Some("network".into())
             }
         );
         let gone = read_progress(Some(
@@ -268,8 +285,32 @@ mod tests {
         assert_eq!(
             gone,
             Reading::Failed {
-                message: "That clone is not running any more.".into()
+                message: "That clone is not running any more.".into(),
+                code: None
             }
         );
+    }
+
+    #[test]
+    fn only_a_missing_or_refused_token_is_fixed_on_the_settings_row() {
+        let failed = read_progress(Some(
+            &json!({ "state": "failed", "code": "no_token", "error": "no GitHub token is saved." }),
+        ));
+        let Reading::Failed { code, .. } = failed else {
+            panic!("a failed clone reads as failed");
+        };
+        assert!(fixed_in_settings(code.as_deref()));
+        assert!(fixed_in_settings(Some("token_rejected")));
+        for other in [
+            "network",
+            "not_found",
+            "already_exists",
+            "empty",
+            "local",
+            "stopped",
+        ] {
+            assert!(!fixed_in_settings(Some(other)), "{other}");
+        }
+        assert!(!fixed_in_settings(None));
     }
 }

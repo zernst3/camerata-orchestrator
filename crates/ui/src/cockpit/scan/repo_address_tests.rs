@@ -20,11 +20,16 @@ const CLONED: &str = "/work/acme/portal";
 fn Harness() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     let repo = use_signal(String::new);
+    let view = use_signal(|| CockpitView::Onboard);
+    use_context_provider(|| view);
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let said: Vec<String> = toasts.read().iter().map(|t| t.message.clone()).collect();
     rsx! {
         RepoAddress { repo, project: "proj-7".to_string() }
         p { id: "rows", "rows=[{repo}]" }
+        if view() == CockpitView::Credentials {
+            p { id: "settings-open", "settings-open" }
+        }
         for t in said {
             p { class: "toast", "{t}" }
         }
@@ -198,6 +203,44 @@ async fn a_clone_that_fails_shows_why_and_adds_nothing() {
         "still showing progress: {html}"
     );
     assert!(posted(&server, "/api/repo-path").await.is_empty());
+
+    // A missing token is fixed on the GitHub Token row: the sentence comes with a button that
+    // opens Settings (a plain error with no new field to type into).
+    assert!(html.contains(mark::OPEN_TOKEN_ROW), "{html}");
+    assert!(html.contains("Go to the GitHub Token"), "{html}");
+    assert!(!html.contains("settings-open"), "{html}");
+    ui.click(mark::OPEN_TOKEN_ROW);
+    ui.until("Settings", |h| h.contains("settings-open")).await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_failure_that_settings_cannot_fix_has_no_settings_button() {
+    let server = MockServer::start().await;
+    answer(
+        &server,
+        "POST",
+        "/api/git/clone",
+        200,
+        json!({ "ok": true, "id": "clone-3", "repo": "acme/portal" }),
+    )
+    .await;
+    answer(&server, "GET", "/api/git/clone/clone-3", 200, json!({
+        "state": "failed", "repo": "acme/portal", "code": "network",
+        "error": "The connection to GitHub failed, so nothing was cloned and nothing was changed. Check the network, then try again.",
+    }))
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+
+    let mut ui = mount();
+    type_and_clone(&ui);
+    let html = ui
+        .until("the reason", |h| {
+            h.contains("The connection to GitHub failed")
+        })
+        .await;
+    assert!(html.contains(mark::ERROR), "{html}");
+    assert!(!html.contains(mark::OPEN_TOKEN_ROW), "{html}");
 }
 
 #[tokio::test]

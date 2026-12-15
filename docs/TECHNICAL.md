@@ -2418,7 +2418,7 @@ puts the token in its request address (#1197); this module does not use it.
 
 **UI.** `crates/ui/src/cockpit/scan/repo_address.rs` is the address row under the folder picker. It polls
 the job every 300 ms through `crates/ui-core/src/add_by_address.rs` (the readers, the progress line and
-the toast), and with no workspace folder shows the offer and saves the suggestion through the existing
+the toast), and a failure coded `no_token` or `token_rejected` (`fixed_in_settings`) adds a **Go to the GitHub Token** button that opens Settings. With no workspace folder it shows the offer and saves the suggestion through the existing
 workspace setting only when accepted. A clone that ends adds the repository through the same
 `/api/repo-path` save as a picked folder, so its notices (inside a repository, a changed shared folder)
 apply unchanged.

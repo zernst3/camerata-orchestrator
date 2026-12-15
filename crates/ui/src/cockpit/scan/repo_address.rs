@@ -13,7 +13,7 @@
 //!   repo folder…** (a folder another project uses asks first).
 
 use camerata_ui_core::add_by_address::{
-    added_toast, read_progress, read_started, Reading, Started, UNREADABLE,
+    added_toast, fixed_in_settings, read_progress, read_started, Reading, Started, UNREADABLE,
 };
 use serde_json::{json, Value};
 
@@ -29,6 +29,7 @@ pub(crate) mod mark {
     pub const OFFER: &str = "suggested-folder-offer";
     pub const USE_SUGGESTED: &str = "use-suggested-folder";
     pub const CHOOSE_OTHER: &str = "choose-other-folder";
+    pub const OPEN_TOKEN_ROW: &str = "open-github-token-row";
 }
 
 /// How long between two reads of a running clone.
@@ -45,8 +46,12 @@ enum Phase {
         message: String,
         suggested: Option<String>,
     },
-    /// Refused or failed, in the server's sentence.
-    Failed(String),
+    /// Refused or failed, in the server's sentence. `settings` is true when the fix is on the
+    /// GitHub Token row in Settings: the sentence then comes with a button that opens Settings.
+    Failed {
+        message: String,
+        settings: bool,
+    },
 }
 
 async fn send(request: reqwest::RequestBuilder) -> Option<Value> {
@@ -123,6 +128,7 @@ async fn adopt_clone(
 #[component]
 pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<String>) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    let nav = try_consume_context::<Signal<CockpitView>>();
     let mut address = use_signal(String::new);
     let mut phase = use_signal(|| Phase::Idle);
     let mut notice = use_signal(|| Option::<PathNotice>::None);
@@ -144,7 +150,10 @@ pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<Stri
                 body["folder"] = json!(folder);
             }
             match start(body).await {
-                Started::Refused { message } => phase.set(Phase::Failed(message)),
+                Started::Refused { message } => phase.set(Phase::Failed {
+                    message,
+                    settings: false,
+                }),
                 Started::NeedsFolder { suggested, message } => {
                     phase.set(Phase::Offer { message, suggested });
                 }
@@ -152,8 +161,9 @@ pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<Stri
                     tokio::time::sleep(POLL).await;
                     match read(&id).await {
                         Reading::Running { line } => phase.set(Phase::Working(line)),
-                        Reading::Failed { message } => {
-                            phase.set(Phase::Failed(message));
+                        Reading::Failed { message, code } => {
+                            let settings = fixed_in_settings(code.as_deref());
+                            phase.set(Phase::Failed { message, settings });
                             break;
                         }
                         Reading::Done { repo: found, path } => {
@@ -204,8 +214,20 @@ pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<Stri
                 Phase::Working(line) => rsx! {
                     p { class: "onboard-address-progress", "data-control": mark::PROGRESS, "{line}" }
                 },
-                Phase::Failed(message) => rsx! {
+                Phase::Failed { message, settings } => rsx! {
                     p { class: "src-refusal", "data-control": mark::ERROR, "{message}" }
+                    if settings {
+                        button {
+                            class: "btn-edit-sm",
+                            "data-control": mark::OPEN_TOKEN_ROW,
+                            onclick: move |_| {
+                                if let Some(mut nav) = nav {
+                                    nav.set(CockpitView::Credentials);
+                                }
+                            },
+                            "Go to the GitHub Token"
+                        }
+                    }
                 },
                 Phase::Offer { message, suggested } => rsx! {
                     div { class: "onboard-address-offer", "data-control": mark::OFFER,
@@ -226,7 +248,10 @@ pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<Stri
                                                     phase.set(Phase::Idle);
                                                     go(None, true);
                                                 } else {
-                                                    phase.set(Phase::Failed(UNREADABLE.to_string()));
+                                                    phase.set(Phase::Failed {
+                                                        message: UNREADABLE.to_string(),
+                                                        settings: false,
+                                                    });
                                                 }
                                             });
                                         },

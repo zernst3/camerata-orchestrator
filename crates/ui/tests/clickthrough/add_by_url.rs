@@ -27,6 +27,7 @@ const ADDRESS_INPUT: &str = "[data-control='repo-address-input']";
 const CLONE_BUTTON: &str = "[data-control='clone-repo-address']";
 const CLONE_ERROR: &str = "[data-control='clone-error']";
 const OFFER: &str = "[data-control='suggested-folder-offer']";
+const OPEN_TOKEN_ROW: &str = "[data-control='open-github-token-row']";
 const USE_SUGGESTED: &str = "[data-control='use-suggested-folder']";
 
 /// The app, with `remote` as where the repositories `acme/widgets` and `acme/ghost` live and
@@ -245,6 +246,10 @@ fn each_way_the_clone_can_fail_says_so_and_leaves_nothing_behind() {
     let said = reads(&stack, CLONE_ERROR, "no GitHub token is saved");
     assert!(said.contains("Settings"), "{said}");
     nothing_left("a clone with no token");
+    // The sentence comes with a button that opens Settings, where the token is saved.
+    stack.click(OPEN_TOKEN_ROW, "");
+    stack.wait_text(".credentials-field-section", "GitHub Token");
+    stack.open_screen(&INSPECTION);
 
     // A token GitHub does not accept: named, never shown.
     let wrong = made_up_secret(&["ghp"]);
