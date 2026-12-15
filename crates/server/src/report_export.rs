@@ -341,6 +341,9 @@ pub(crate) fn sanitize_finding_text(finding: &Finding) -> Finding {
 /// parameter with the sanitized value and leave every other line in the function unchanged.
 pub(crate) fn sanitize_report_findings(report: &ScanReport) -> ScanReport {
     let mut report = report.clone();
+    // An inspection saved before PR 1123 keeps the sentences its producers wrote then; the
+    // client reads them in today's words ([`crate::saved_words`]).
+    crate::saved_words::put_report_in_todays_words(&mut report);
     for f in report.findings.iter_mut() {
         *f = sanitize_finding_text(f);
         // A report built in this process can still hold an old word; no client surface prints one.

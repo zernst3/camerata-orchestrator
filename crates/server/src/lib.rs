@@ -155,6 +155,7 @@ pub mod run_plan;
 pub mod run_store;
 mod run_target;
 pub mod runtime_audit;
+pub(crate) mod saved_words;
 pub mod scan_cache;
 mod scan_cli_version;
 pub mod scan_mirror;

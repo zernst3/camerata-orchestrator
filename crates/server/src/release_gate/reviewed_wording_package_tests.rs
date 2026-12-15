@@ -227,6 +227,28 @@ fn guard_report() -> ScanReport {
             0,
         );
     }
+    // A real detector row: the Supabase RLS checker's informational finding for a policy on a
+    // platform-managed table (`storage.objects`), run through the same path an inspection takes
+    // (`audit_architectural`). Its message becomes the row's detail word for word, so a detector
+    // message that says "scan" fails this guard.
+    let migrations = vec![(
+        "supabase/migrations/20240412_storage.sql".to_string(),
+        "create policy \"avatar access\" on storage.objects for select using (bucket_id = 'avatars');\n"
+            .to_string(),
+    )];
+    let armed: std::collections::HashSet<&str> =
+        [camerata_checks::supabase::rls_checker::RULE_RLS_POLICY_DISABLED]
+            .into_iter()
+            .collect();
+    let detector_rows =
+        crate::onboard::architectural::audit_architectural(REPO, &migrations, &armed);
+    assert!(
+        detector_rows.iter().any(|f| f.rule_id
+            == camerata_checks::supabase::rls_checker::RULE_RLS_POLICY_DISABLED
+            && f.detail.contains("storage.objects")),
+        "anti-vacuity: the checker's platform-managed table row is in the report: {detector_rows:#?}"
+    );
+    report.findings.extend(detector_rows);
     let (convention, ruling) = remainder_convention();
     let mut conventions = vec![convention];
     crate::conventions::resolve(&mut report.findings, &mut conventions, &[ruling]);
@@ -419,4 +441,96 @@ async fn no_file_of_the_public_sample_package_says_signed_off_or_scan() {
         "{:?}",
         retired_hits(&texts)
     );
+}
+
+/// Today's sentence and the sentence a run saved before this build carries in its place, word
+/// for word from the producers at `feat/audit-report-export` 2cc52b7e. Each is written into the
+/// saved run's text where today's producers wrote the new one.
+const SAVED_BEFORE_THIS_BUILD: [(&str, &str); 6] = [
+    ("this inspection's file set", "this scan's file set"),
+    (
+        crate::scan_ledger::ADVISORY_UNAVAILABLE_NOTE,
+        crate::scan_ledger::ADVISORY_UNAVAILABLE_NOTE_BEFORE_1129,
+    ),
+    (
+        crate::scan_ledger::ADVISORY_PARTIAL_NOTE,
+        crate::scan_ledger::ADVISORY_PARTIAL_NOTE_BEFORE_1129,
+    ),
+    (
+        "deterministic check deselected for this run",
+        "deterministic scan deselected for this run",
+    ),
+    (
+        "were not assessed in this inspection (over the limit or no answer)",
+        "were not assessed this scan (over the limit or no answer)",
+    ),
+    (
+        "This inspection cannot confirm the live RLS state",
+        "This scan cannot confirm the live RLS state",
+    ),
+];
+
+/// A runtime feed note as a run saved before this build wrote it.
+const SAVED_RUNTIME_NOTE: &str = "Runtime end-of-life data unavailable in this scan: \
+     endoflife.date could not be reached for node. This report does not say whether those are \
+     still supported.";
+
+/// The guard report as a run saved before this build holds it: saved to JSON, with the old
+/// sentences where today's producers write the new ones, and read back as a stored run is.
+fn report_saved_before_this_build() -> ScanReport {
+    let mut saved = serde_json::to_string(&guard_report()).expect("the report saves");
+    for (today, before) in SAVED_BEFORE_THIS_BUILD {
+        let today_json = serde_json::to_string(today).expect("a JSON string");
+        let before_json = serde_json::to_string(before).expect("a JSON string");
+        let (today_json, before_json) = (
+            today_json.trim_matches('"').to_string(),
+            before_json.trim_matches('"').to_string(),
+        );
+        assert!(
+            saved.contains(&today_json),
+            "anti-vacuity: the guard report holds {today:?}"
+        );
+        saved = saved.replace(&today_json, &before_json);
+    }
+    let mut report: ScanReport = serde_json::from_str(&saved).expect("the saved run reads");
+    report.coverage_notes.push(crate::onboard::CoverageNote {
+        tool_failed: false,
+        repo: None,
+        tool: crate::runtime_audit::EOL_NOTE_TOOL.to_string(),
+        message: SAVED_RUNTIME_NOTE.to_string(),
+    });
+    report
+}
+
+/// PR 1123 round 5 (EM ruling): exporting an inspection saved before this build is a bar step
+/// (A10), so its saved sentences reach the client in today's words.
+#[tokio::test]
+async fn an_inspection_saved_before_this_build_exports_in_todays_words() {
+    let report = report_saved_before_this_build();
+    let saved = serde_json::to_string(&report).expect("the report saves");
+    for (_, before) in SAVED_BEFORE_THIS_BUILD {
+        let before_json = serde_json::to_string(before).expect("a JSON string");
+        assert!(
+            saved.contains(before_json.trim_matches('"')),
+            "anti-vacuity: the saved run carries {before:?}"
+        );
+    }
+    let texts = client_texts_of(report, &HashMap::new(), &guard_options()).await;
+    assert!(
+        retired_hits(&texts).is_empty(),
+        "{:#?}",
+        retired_hits(&texts)
+    );
+    let all = texts
+        .values()
+        .map(|t| collapsed(t))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for expected in [
+        "no rust files matched this inspection's file set",
+        "This inspection cannot confirm the live RLS state",
+        "Runtime end-of-life data unavailable in this inspection",
+    ] {
+        assert!(all.contains(expected), "the package says {expected:?}");
+    }
 }

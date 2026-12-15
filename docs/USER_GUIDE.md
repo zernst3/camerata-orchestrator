@@ -3955,9 +3955,11 @@ and a monthly inspection of what changed. The evidence comment Camerata posts on
 an inspection (#1129): a run with no problems reads "The inspection found no problems to review in
 this run.", the disclaimer speaks of the code "at the time of the inspection", the cover counts
 **Files inspected**, and a check that did not run says it did not run "in this inspection". A run
-saved before this change keeps the words it was saved with in a few lines written during the
-inspection (a preview tool's row, a convention row, a runtime feed that could not be reached) until
-it is inspected again.
+saved before this change keeps the words it was saved with in the lines written during the
+inspection (a preview tool's row, a convention row, a runtime feed that could not be reached, the
+reason a rule did not run, the Supabase note on a platform-managed table), but its export prints
+them in today's words, so a package from an earlier inspection says "inspection" too. The saved run
+itself is not changed.
 
 **Confidentiality marking.** Every PDF page footer and every workbook sheet footer reads
 "Confidential, prepared for <client> on <date>" and the first page of the PDF carries a short

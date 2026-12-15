@@ -228,6 +228,9 @@ pub async fn build_product_package_with_stem(
     options: &ReportOptions,
     stem: &str,
 ) -> anyhow::Result<ProductPackage> {
+    // Every member reads one copy with a saved run's old sentences in today's words (PR 1123:
+    // exporting an earlier inspection is a bar step, A10).
+    let reviewed = &reviewed.in_todays_words();
     let report = reviewed.report();
     // #628: no package from an inspection whose rule corpus did not load in full (a rule file
     // that did not parse, or no corpus folder). Its rules are short of the rules that did not

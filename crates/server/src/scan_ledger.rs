@@ -2190,6 +2190,28 @@ impl ScanLedger {
         self.merged = OnceLock::new();
     }
 
+    /// The ledger's saved text in today's words ([`crate::saved_words`]): each rule's skip reason
+    /// and coverage note, and the notes it keeps for the reader. The export reads a run saved
+    /// before PR 1123 through this; the stored run is never rewritten.
+    pub(crate) fn put_saved_texts_in_todays_words(&mut self) {
+        for entry in self.rules.values_mut() {
+            for text in [&mut entry.skip_reason, &mut entry.coverage_note]
+                .into_iter()
+                .flatten()
+            {
+                crate::saved_words::put_in_todays_words(text);
+            }
+        }
+        for text in self
+            .runner_notes
+            .iter_mut()
+            .chain(self.not_a_problem_notes.iter_mut())
+        {
+            crate::saved_words::put_in_todays_words(text);
+        }
+        self.merged = OnceLock::new();
+    }
+
     /// The rules merged over their repos, one entry per rule id. See [`merge_rule_entries`].
     fn merged_rules(&self) -> &BTreeMap<String, RuleLedgerEntry> {
         self.merged.get_or_init(|| {

@@ -3805,8 +3805,10 @@ names) and the template's fixed text (the dependency card, the dirty-tree note a
 reviewed in this inspection" card). Sentences written during the inspection and saved with the run:
 the preview tool's row detail (`scan_tools::parsers::preview_finding`), the observed-convention
 row (`conventions.rs` and `ai_audit/routing.rs`, "Zero violations were observed in this inspection.")
-and the two runtime feed notes (`runtime_audit.rs`). A saved run keeps its old words in those until
-it is inspected again; no code matches them by text. The reasons a rule did not run, which the
+and the two runtime feed notes (`runtime_audit.rs`). The Supabase RLS checker's note on a
+platform-managed table (`camerata-checks` `supabase/rls_checker.rs`, "This inspection cannot confirm
+the live RLS state ...") becomes the row's detail word for word, so it says "inspection" too (PR 1123
+round 5). The reasons a rule did not run, which the
 workbook's rules sheet, the not-checked CSV and JSON and the not-assessed rows print, say
 "inspection" too (#1129 round 4): the router's notes (`ai_audit::no_files_note`, "this inspection's
 file set"), the clone judgment's rows and reasons (`onboard/clone_advisory.rs`, with
@@ -3818,7 +3820,20 @@ text in saved runs, so this is the expand half of an expand-then-contract change
 today's words and the words a saved run carries (`ADVISORY_*_NOTE_BEFORE_1129`,
 `is_advisory_note`, `is_out_of_scope_skip`), and a saved run classifies as it did
 (`scan_ledger/saved_words_tests.rs`). The old words are dropped from the readers once no saved run
-carries them. The ledger's coverage notes for the operator (`CONFIG_GATED_NOTE`,
+carries them. A saved run keeps its old words, but its export prints today's (PR 1123 round 5:
+exporting an earlier inspection is a bar step, A10). `saved_words::BEFORE_THIS_BUILD` lists each
+saved sentence or phrase word for word with today's words, and `saved_words::put_report_in_todays_words`
+applies it to a copy of the report: every finding's detail, a not-assessed row's reason and snippet
+(its site key is fixed first, so the row keeps its decisions), the coverage notes, the run's
+messages and the ledger's skip reasons, coverage notes and reader notes
+(`ScanLedger::put_saved_texts_in_todays_words`). `build_product_package_with_stem` reads every
+member from that copy (`ReviewedReport::in_todays_words`, `SealedReport::in_todays_words`), and
+`report_export::sanitize_report_findings` applies it as well. The saved data's shape is unchanged
+and the stored run is never rewritten. `release_gate/reviewed_wording_package_tests.rs`
+(`an_inspection_saved_before_this_build_exports_in_todays_words`) releases a saved run that carries
+each old sentence and refuses any "scan" word in the package; its guard report also carries the
+RLS checker's real row (`audit_architectural` over a `storage.objects` policy), so a detector
+message that says "scan" fails it. The ledger's coverage notes for the operator (`CONFIG_GATED_NOTE`,
 `INCOMPLETE_SCAN_NOTE`) are not client text and keep their words. Tests: `report_export/inspection_wording_tests.rs` (every sentence built
 at export, and the printed template refuses the words through `scan_words`), the producer tests
 beside each saved sentence, and `release_gate/reviewed_wording_package_tests.rs`, which refuses the

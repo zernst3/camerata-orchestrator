@@ -1859,6 +1859,16 @@ impl SealedReport {
         SealedReport(copy)
     }
 
+    /// A COPY of this report with the text a run saved before PR 1123 in today's words
+    /// ([`crate::saved_words`]), wrapped as sealed again WITHOUT re-sealing: only engine-written
+    /// sentences change, never a row, a count or a key. The package builder reads this copy, so
+    /// every member of an export prints today's words.
+    pub(crate) fn in_todays_words(&self) -> SealedReport {
+        let mut copy = self.0.clone();
+        crate::saved_words::put_report_in_todays_words(&mut copy);
+        SealedReport(copy)
+    }
+
     /// Unwrap back into an owned [`ScanReport`]. Only ever needed by code that must hand the
     /// report to something requiring ownership (e.g. storing it back into a cache keyed by
     /// project id) — never use this to regain a mutable findings vector and keep adding to it
