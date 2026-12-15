@@ -1035,6 +1035,22 @@ fn set_scrollbars(stack: &Stack, classic: bool) {
     ));
 }
 
+/// The width the table's vertical scroller gives to its scrollbar (`offsetWidth - clientWidth`), or
+/// -1 when no element of the table scrolls vertically (the seed must overflow for the check to mean
+/// anything).
+fn vertical_scrollbar_width(stack: &Stack) -> f64 {
+    stack
+        .js(
+            r#"(() => {
+  const e = [...document.querySelectorAll('.review-table *')].find(e =>
+    e.scrollHeight > e.clientHeight + 1 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowY));
+  return e ? e.offsetWidth - e.clientWidth : -1;
+})()"#,
+        )
+        .as_f64()
+        .expect("a width")
+}
+
 /// Whether `table` scrolls sideways inside its box.
 fn scrolls_sideways_js(table: &str) -> String {
     r#"String([...document.querySelector('TABLE').querySelectorAll('*')].some(e =>
@@ -1085,6 +1101,11 @@ fn with_overlay_scrollbars_an_ordinary_headline_takes_three_lines_at_most_at_144
     set_scrollbars(&stack, false);
     at_width(&stack, 1440);
     assert_eq!(
+        vertical_scrollbar_width(&stack),
+        0.0,
+        "overlay scrollbars take no room"
+    );
+    assert_eq!(
         stack.js_string(&long_headlines_js(".review-table", 3)),
         "[]",
         "an ordinary headline runs past three lines at 1440 with overlay scrollbars"
@@ -1096,6 +1117,11 @@ fn with_classic_scrollbars_an_ordinary_headline_takes_four_lines_at_most_at_1440
     let stack = open_the_tree_table();
     set_scrollbars(&stack, true);
     at_width(&stack, 1440);
+    assert_eq!(
+        vertical_scrollbar_width(&stack),
+        15.0,
+        "classic scrollbars take 15px"
+    );
     assert_eq!(
         stack.js_string(&long_headlines_js(".review-table", 4)),
         "[]",
@@ -1116,13 +1142,16 @@ fn a_clicked_headline_cell_keeps_its_text_clear_of_the_outline_and_under_its_hea
   const s = span.getBoundingClientRect(), t = td.getBoundingClientRect();
   const th = [...document.querySelectorAll('.review-table thead th')].find(h => h.textContent.trim().startsWith('Headline'));
   const range = document.createRange();
-  range.selectNodeContents(th);
   const first = [...th.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
   range.selectNodeContents(first);
   const h = range.getBoundingClientRect();
   const bad = [];
-  if (s.left < t.left + 2) bad.push('the text starts ' + (s.left - t.left) + 'px inside the cell (the outline is 2px)');
-  if (s.right > t.right - 2) bad.push('the text ends ' + (t.right - s.right) + 'px inside the cell');
+  // The active cell's outline, read from the page (it also proves the click made the cell active).
+  const outline = Math.max(0, ...[...document.querySelectorAll('.review-table td, .review-table td *')]
+    .map(e => getComputedStyle(e)).filter(c => c.outlineStyle !== 'none').map(c => parseFloat(c.outlineWidth)));
+  if (!(outline >= 1)) bad.push('no active cell outline (' + outline + 'px)');
+  if (s.left < t.left + outline) bad.push('the text starts ' + (s.left - t.left) + 'px inside the cell (the outline is ' + outline + 'px)');
+  if (s.right > t.right - outline) bad.push('the text ends ' + (t.right - s.right) + 'px inside the cell');
   if (Math.abs(s.left - h.left) > 1.5) bad.push('the text is ' + Math.round((s.left - h.left) * 10) / 10 + 'px off its header');
   return JSON.stringify(bad);
 })()"#
@@ -1255,11 +1284,7 @@ fn dragging_the_headline_handle_right_only_grows_the_column() {
 fn the_tree_does_not_scroll_sideways_at_1280_with_always_shown_scrollbars() {
     let stack = open_the_tree_table();
     // Classic scrollbars take 15px of the box (a Mac with a mouse, or "always show scroll bars").
-    stack.js(
-        "(() => { const s = document.createElement('style'); s.id = 'classic-scrollbars'; \
-         s.textContent = '*::-webkit-scrollbar { width: 15px; height: 15px; -webkit-appearance: none } \
-         *::-webkit-scrollbar-thumb { background: #888 }'; document.head.appendChild(s); })()",
-    );
+    set_scrollbars(&stack, true);
     at_width(&stack, 1280);
     assert_eq!(
         stack.js_string(&scrolls_sideways_js(".review-table")),
