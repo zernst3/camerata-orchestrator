@@ -25,6 +25,9 @@ mod waits;
 #[path = "clickthrough/seed_copies.rs"]
 mod seed_copies;
 
+#[path = "clickthrough/shared_chrome.rs"]
+mod shared_chrome;
+
 #[path = "clickthrough/cleanup.rs"]
 mod cleanup;
 

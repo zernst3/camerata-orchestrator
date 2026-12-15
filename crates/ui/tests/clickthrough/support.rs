@@ -23,7 +23,9 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{
+    Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
+};
 use std::time::{Duration, Instant};
 
 use headless_chrome::browser::tab::ModifierKey;
@@ -36,7 +38,7 @@ use crate::app_server::AppServer;
 
 #[path = "../common/watchdog.rs"]
 pub(crate) mod watchdog;
-use watchdog::{watchdog, Killed};
+use watchdog::{kill_9, watchdog, Killed};
 #[path = "../common/wait.rs"]
 pub(crate) mod wait;
 use wait::wait_on;
@@ -249,9 +251,52 @@ fn template_for(camerata: &Path, variant: &'static str) -> &'static Template {
     let state_dir = root.join("state");
     std::fs::create_dir_all(&root).expect("a folder for the seed");
     let stdout = run_seed(camerata, variant, &data_dir, &state_dir, &root);
+    // A copy carries the data folder only: each test's server gets an empty state folder. A seed
+    // that wrote to its state folder would have that lost in every copy, and no test would say so.
+    if let Err(why) = seed_left_state_folder_empty(variant, &state_dir) {
+        panic!("{why}");
+    }
     let template: &'static Template = Box::leak(Box::new(Template { data_dir, stdout }));
     templates.insert(variant, template);
     template
+}
+
+/// Every file under `dir`, as a path relative to it, sorted.
+fn files_under(dir: &Path) -> Vec<String> {
+    fn walk(dir: &Path, base: &Path, into: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, base, into);
+            } else {
+                let name = path.strip_prefix(base).unwrap_or(&path);
+                into.push(name.display().to_string());
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files);
+    files.sort();
+    files
+}
+
+/// Fails, naming the files, if the seed of `variant` wrote anything to its state folder: the copy
+/// of a seed (`seeded_copy`) carries the data folder and not that one (#1105).
+pub(crate) fn seed_left_state_folder_empty(variant: &str, state_dir: &Path) -> Result<(), String> {
+    let written = files_under(state_dir);
+    if written.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "the {variant} seed wrote to its state folder ({}): {}. A seed is copied once per test \
+         and the copy does not carry the state folder, so a test would not see what the seed \
+         wrote there; make the seed write it to the data folder or stop copying the seed.",
+        state_dir.display(),
+        written.join(", ")
+    ))
 }
 
 /// Write `new` where the copied folder's text names `old` (the seed's own folder): the one place
@@ -331,11 +376,13 @@ fn chrome_path() -> PathBuf {
     PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 }
 
-/// The one Chrome of this test binary run (#1105). It starts when the first test needs it and
-/// stays up for the run; every test opens its own browser context in it (`Target.createBrowserContext`),
+/// The Chrome of this test binary run (#1105). It starts when the first test needs it and stays
+/// up for the run; every test opens its own browser context in it (`Target.createBrowserContext`),
 /// so no test sees another's cookies, storage, history or cache, and disposes of the context
-/// when its stack drops. A static is never dropped: the watchdog kills Chrome (and removes its
-/// profile folder) once this process is gone, on every exit path.
+/// when its stack drops. It is replaceable: if it crashes, hangs or loses its browser link, the
+/// next test finds that out before it opens a page and gets a new one, and the report says which
+/// test last had a page in the old one. The watchdog kills every Chrome (and removes the scratch
+/// folder with their profiles) once this process is gone, on every exit path.
 pub(crate) struct SharedChrome {
     browser: Browser,
     /// The browser-level connection that makes and disposes of each test's context.
@@ -344,14 +391,105 @@ pub(crate) struct SharedChrome {
     _watch: Killed,
 }
 
-/// The shared Chrome, started on first use.
-pub(crate) fn shared_chrome() -> &'static SharedChrome {
-    static CHROME: OnceLock<SharedChrome> = OnceLock::new();
-    CHROME.get_or_init(SharedChrome::start)
+/// Which Chrome the run has now and who last used it.
+struct ChromeHolder {
+    chrome: Option<Arc<SharedChrome>>,
+    /// How many Chromes this run has started.
+    started: u32,
+    /// The test that last asked for a page in the current Chrome.
+    last_user: String,
+}
+
+static HOLDER: Mutex<ChromeHolder> = Mutex::new(ChromeHolder {
+    chrome: None,
+    started: 0,
+    last_user: String::new(),
+});
+
+/// Tests that check things about the run's Chrome itself share this: a test that needs it to stay
+/// the same Chrome between two calls holds it for reading, and a test that kills or replaces
+/// Chrome holds it for writing, so the two never overlap. (A plain stack needs neither: the
+/// replacement happens before its page is opened.)
+static CHROME_USERS: RwLock<()> = RwLock::new(());
+
+/// Held by a test that needs the run's Chrome to stay the same Chrome for as long as it lives.
+#[allow(dead_code)]
+pub(crate) fn keeping_this_chrome() -> RwLockReadGuard<'static, ()> {
+    CHROME_USERS.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Held by a test that kills or replaces the run's Chrome: no test that keeps it is running.
+#[allow(dead_code)]
+pub(crate) fn replacing_chrome() -> RwLockWriteGuard<'static, ()> {
+    CHROME_USERS.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn holder() -> MutexGuard<'static, ChromeHolder> {
+    HOLDER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The name of the test that runs on this thread (the test runner names its threads after them).
+fn running_test() -> String {
+    std::thread::current()
+        .name()
+        .unwrap_or("a thread without a name")
+        .to_string()
+}
+
+/// The run's Chrome: started on first use, and replaced (with a report) if it is no longer
+/// answering.
+pub(crate) fn shared_chrome() -> Arc<SharedChrome> {
+    let mut holder = holder();
+    let asking = running_test();
+    if let Some(chrome) = holder.chrome.clone() {
+        match chrome.alive() {
+            Ok(()) => {
+                holder.last_user = asking;
+                return chrome;
+            }
+            Err(why) => report_dead(&chrome, &why, &holder.last_user, &asking),
+        }
+    }
+    holder.started += 1;
+    let fresh = Arc::new(SharedChrome::start(holder.started));
+    holder.chrome = Some(fresh.clone());
+    holder.last_user = asking;
+    fresh
+}
+
+/// Replace `dead` (a Chrome that gave `why` when a page was asked of it) with a new one, unless
+/// another caller already has.
+fn replace_chrome(dead: &Arc<SharedChrome>, why: &str) -> Arc<SharedChrome> {
+    let mut holder = holder();
+    let asking = running_test();
+    if let Some(current) = holder.chrome.clone() {
+        if !Arc::ptr_eq(&current, dead) {
+            return current;
+        }
+    }
+    report_dead(dead, why, &holder.last_user, &asking);
+    holder.started += 1;
+    let fresh = Arc::new(SharedChrome::start(holder.started));
+    holder.chrome = Some(fresh.clone());
+    holder.last_user = asking;
+    fresh
+}
+
+/// Say which Chrome went and which test had it, then stop it for good (its processes too).
+fn report_dead(chrome: &SharedChrome, why: &str, last_user: &str, asking: &str) {
+    eprintln!(
+        "click-through: the run's Chrome (process {:?}) is not usable ({why}). The last test to \
+         open a page in it was `{last_user}`: if that test failed with a page that went away, \
+         Chrome died there. `{asking}` gets a new Chrome.",
+        chrome.pid
+    );
+    chrome.stop();
 }
 
 impl SharedChrome {
-    fn start() -> Self {
+    /// Start Chrome number `n` of this run, with a profile folder of its own inside the scratch
+    /// folder (a Chrome that was killed leaves its lock in the old profile).
+    fn start(n: u32) -> Self {
         let chrome = chrome_path();
         assert!(
             chrome.exists(),
@@ -361,7 +499,7 @@ impl SharedChrome {
         );
         // The scratch folder is what the watchdog removes; Chrome's profile is inside it.
         let scratch = run_scratch();
-        let profile = scratch.join("chrome");
+        let profile = scratch.join(format!("chrome-{n}"));
         let options = LaunchOptionsBuilder::default()
             .path(Some(chrome))
             .headless(true)
@@ -390,6 +528,19 @@ impl SharedChrome {
         }
     }
 
+    /// Whether Chrome answers on its browser link now (a crashed Chrome, a hung one and a lost
+    /// link all say no, the hung one after [`PATIENCE`]).
+    fn alive(&self) -> Result<(), String> {
+        self.link.contexts().map(|_| ())
+    }
+
+    /// Kill this Chrome's main process (its helpers go with it or with the run's watchdog).
+    fn stop(&self) {
+        if let Some(pid) = self.pid {
+            kill_9(pid);
+        }
+    }
+
     /// The process id of this run's Chrome: the same for every test.
     #[allow(dead_code)]
     pub(crate) fn pid(&self) -> Option<u32> {
@@ -397,31 +548,33 @@ impl SharedChrome {
     }
 
     /// A tab in a browser context of its own. The context is disposed of when the guard drops.
-    fn open_context(&self) -> (Arc<Tab>, Context<'_>) {
-        let id = self.link.create_context().unwrap_or_else(|e| {
-            panic!("the shared Chrome would not make a browser context for the test (is it still up?): {e}")
-        });
+    /// Tests run one at a time, so every context that exists before this one is made was left by
+    /// an earlier test (its disposal failed): such a context is disposed of first, because its
+    /// page could still reach a later test's server on a reused port. A context that will not go
+    /// is an error, and the caller restarts Chrome.
+    fn try_open_context(self: &Arc<Self>) -> Result<(Arc<Tab>, Context), String> {
+        for left in self.link.contexts()? {
+            eprintln!(
+                "click-through: a browser context an earlier test left open ({left}) is disposed of"
+            );
+            self.link.dispose_context(&left).map_err(|e| {
+                format!("the context {left} an earlier test left open will not go: {e}")
+            })?;
+        }
+        let still = self.link.contexts()?;
+        if !still.is_empty() {
+            return Err(format!(
+                "contexts are still open after they were disposed of: {still:?}"
+            ));
+        }
+        let id = self.link.create_context()?;
         let context = Context {
-            link: &self.link,
+            chrome: self.clone(),
             id,
         };
         let tab = self
-            .browser
-            .new_tab_with_options(CreateTarget {
-                url: "about:blank".to_string(),
-                left: None,
-                top: None,
-                width: Some(WINDOW.0),
-                height: Some(WINDOW.1),
-                window_state: None,
-                browser_context_id: Some(context.id.clone()),
-                enable_begin_frame_control: None,
-                new_window: None,
-                background: None,
-                for_tab: None,
-                hidden: None,
-            })
-            .expect("a tab in the test's browser context");
+            .new_tab_in(&context.id)
+            .map_err(|e| format!("no tab in the test's browser context: {e}"))?;
         // A page in a browser context of its own gets the default window, not the size the
         // browser was started with: lay it out in the viewport the 1440 by 1000 window gave
         // every page before (its height less the browser's own bar).
@@ -441,8 +594,35 @@ impl SharedChrome {
             device_posture: None,
             viewport: None,
         })
-        .expect("Chrome sizes the test's page");
-        (tab, context)
+        .map_err(|e| format!("Chrome would not size the test's page: {e}"))?;
+        Ok((tab, context))
+    }
+
+    /// A tab in the browser context `context_id`.
+    fn new_tab_in(&self, context_id: &str) -> anyhow::Result<Arc<Tab>> {
+        self.browser.new_tab_with_options(CreateTarget {
+            url: "about:blank".to_string(),
+            left: None,
+            top: None,
+            width: Some(WINDOW.0),
+            height: Some(WINDOW.1),
+            window_state: None,
+            browser_context_id: Some(context_id.to_string()),
+            enable_begin_frame_control: None,
+            new_window: None,
+            background: None,
+            for_tab: None,
+            hidden: None,
+        })
+    }
+
+    /// Make a browser context with a page in it and never dispose of it, as a test whose disposal
+    /// failed leaves one: for the test that the next stack clears it. Returns its id.
+    #[allow(dead_code)]
+    pub(crate) fn leave_a_page_open(&self) -> String {
+        let id = self.link.create_context().expect("a context to leave open");
+        self.new_tab_in(&id).expect("a page in the context");
+        id
     }
 
     /// The browser contexts open now, apart from the default one.
@@ -466,15 +646,42 @@ const WINDOW: (u32, u32) = (1440, 1000);
 /// The height a page is laid out in inside that window (the browser's own bar takes the rest).
 const VIEWPORT_HEIGHT: u32 = 913;
 
-/// A test's browser context: disposed of when it drops, on every path, a panic included.
-struct Context<'a> {
-    link: &'a BrowserLink,
+/// A page in a browser context of its own in the run's Chrome. If the Chrome does not give one
+/// (it died, or a context left by an earlier test would not go), the Chrome is replaced and the
+/// page asked of the new one; the report names the test that last had the old one.
+fn open_page() -> (Arc<Tab>, Context) {
+    let chrome = shared_chrome();
+    match chrome.try_open_context() {
+        Ok(page) => page,
+        Err(why) => {
+            let fresh = replace_chrome(&chrome, &why);
+            fresh.try_open_context().unwrap_or_else(|again| {
+                panic!(
+                    "no page in the run's Chrome, and none in a new one: first ({why}), then \
+                     ({again})"
+                )
+            })
+        }
+    }
+}
+
+/// A test's browser context: disposed of when it drops, on every path, a panic included. A
+/// disposal that fails is said aloud, and the next page asked of Chrome clears the context or
+/// replaces Chrome.
+struct Context {
+    chrome: Arc<SharedChrome>,
     id: String,
 }
 
-impl Drop for Context<'_> {
+impl Drop for Context {
     fn drop(&mut self) {
-        let _ = self.link.dispose_context(&self.id);
+        if let Err(why) = self.chrome.link.dispose_context(&self.id) {
+            eprintln!(
+                "click-through: the browser context {} could not be disposed of ({why}); the \
+                 next test clears it or gets a new Chrome",
+                self.id
+            );
+        }
     }
 }
 
@@ -932,7 +1139,7 @@ pub struct Stack {
     // Drop order matters: the tab and its browser context first, then the processes and the
     // proxy. Chrome itself is the run's (`shared_chrome`). The watchdog goes last, once
     // everything it watches is gone.
-    _context: Context<'static>,
+    _context: Context,
     _liveview: Killed,
     _proxy: Proxy,
     _server: Server,
@@ -1155,7 +1362,7 @@ impl Stack {
         });
 
         // Chrome: the run's one, and a browser context of this test's own in it.
-        let (tab, context) = shared_chrome().open_context();
+        let (tab, context) = open_page();
         let mut pids = vec![lv_guard.0.id()];
         if let Server::Process(child) = &server_guard {
             pids.push(child.0.id());
@@ -1422,7 +1629,7 @@ impl Stack {
     }
 
     /// Every toast the page has shown since it loaded, oldest first, whether or not it is still
-    /// on screen. Read what a toast said from here, never from the screen (#775).
+    /// on screen (one entry for each toast, so two with the same words are two entries). Read what a toast said from here, never from the screen (#775).
     #[allow(dead_code)]
     pub fn toasts(&self) -> Vec<String> {
         // An array comes back from the page as a handle, not a value: ask for its JSON.
@@ -1438,6 +1645,17 @@ impl Stack {
         self.wait_for(
             &format!("a toast reading {text:?} to have been shown"),
             &format!("T.sawToast({})", js_str(text)),
+        );
+    }
+
+    /// Wait until `count` toasts reading `text` have been shown since the page loaded. A toast
+    /// that shows the same words as an earlier one is another toast: waiting for the second one
+    /// does not pass on the first.
+    #[allow(dead_code)]
+    pub fn wait_toast_count(&self, text: &str, count: usize) {
+        self.wait_for(
+            &format!("{count} toasts reading {text:?} to have been shown"),
+            &format!("T.toastCount({}) >= {count}", js_str(text)),
         );
     }
 
@@ -2024,12 +2242,18 @@ const HELPERS_JS: &str = r#"
 if (!window.__recording) {
   window.__recording = true;
   window.__toastsSeen = [];
+  // Each toast element is recorded once for each text it shows, so a second toast with the same
+  // words is a second entry: a wait for the second one does not pass on the first.
+  const recorded = new WeakMap();
   window.__frames = 0;
   (function frame() { window.__frames += 1; requestAnimationFrame(frame); })();
   new MutationObserver(() => {
     for (const m of document.querySelectorAll('.toast-msg')) {
       const text = (m.textContent || '').trim();
-      if (text && !window.__toastsSeen.includes(text)) window.__toastsSeen.push(text);
+      if (text && recorded.get(m) !== text) {
+        recorded.set(m, text);
+        window.__toastsSeen.push(text);
+      }
     }
   }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
 }
@@ -2037,6 +2261,7 @@ window.T = {
   frames: () => window.__frames,
   toasts: () => [...window.__toastsSeen],
   sawToast: (text) => window.__toastsSeen.some((t) => t.includes(text)),
+  toastCount: (text) => window.__toastsSeen.filter((t) => t.includes(text)).length,
   all: (sel) => [...document.querySelectorAll(sel)],
   // Matches on the DOM's own text, which a stylesheet's `text-transform` does not change.
   find: (sel, text) => [...document.querySelectorAll(sel)].find(

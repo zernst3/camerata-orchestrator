@@ -170,10 +170,23 @@ as they were with a Chrome each
 its data folder: each still gets a fresh one. `camerata seed-review` takes 7 to 10 seconds in a
 debug build (a third of a test), so each seed variant is run once per test binary run and the
 folder is copied for every test, with the one path the seed writes (the data folder's own, in
-`settings.json`) rewritten to the copy's. A copy is a folder of its own, and
+`settings.json`) rewritten to the copy's. The copy carries the data folder only (each test's server
+gets an empty state folder), so a seed that writes anything to its state folder fails when it is
+first run, naming the file (`seed_copies::a_seed_that_wrote_to_its_state_folder_fails_naming_the_file`).
+A copy is a folder of its own, and
 `seed_copies::a_copied_seed_is_what_a_fresh_seed_writes` checks it holds what a fresh seed writes,
 apart from the moments the seed stamped from the wall clock. A page in a context is laid out in
 the 1440 by 913 viewport every page had in the one-window-per-test Chrome.
+
+The run's Chrome is **replaceable**. A stack asks for its page through `open_page`: if Chrome no
+longer answers on its browser link (it crashed, hung or lost the link) it is stopped and a new one
+started with a profile folder of its own, and the report names the test that last had a page in the
+old one, so a failure is not left to look like the next test's
+(`shared_chrome::a_chrome_killed_mid_run_is_replaced_and_the_next_stack_opens`). A context whose
+disposal failed is said aloud when it fails, and the next stack lists the contexts before it makes
+its own and disposes of any that is left (a page left in one could reach the next test's server on
+a reused port); if one will not go, Chrome is replaced
+(`shared_chrome::a_context_left_open_is_cleared_before_the_next_stack_gets_its_own`).
 
 Two mounts:
 
@@ -241,7 +254,9 @@ nothing listens on) is pressed again. Wait on what stays, not on a toast: a toas
 seconds and a burst of others pushes it out sooner, so a loaded machine can look for it too late. A
 save or copy is waited on through the platform's call log (`Stack::wait_for_platform_call`). A
 toast that was shown is waited on with `Stack::wait_toast`: the page records every toast the moment
-it appears, so a loaded machine that looks late still finds it (#775). What a toast said is read
+it appears, so a loaded machine that looks late still finds it (#775). The record has one entry for
+each toast, so two toasts with the same words are two entries and a wait for the second one
+(`Stack::wait_toast_count(text, 2)`) does not pass on the first. What a toast said is read
 from that record (`Stack::toasts`), never from the screen, where it may already be gone. Never widen `PATIENCE` to get
 a test through: a wait that runs out is a bug to find.
 
@@ -392,7 +407,10 @@ however it ended (a normal exit, a stopped gate, a runner's timeout, Ctrl-C, `ki
 headless Chrome and no folder of the run's own outlives it, even a run that only seeds (#775).
 The folder is named `camerata-clickthrough-<pid>-<random>` and the watchdog matches a profile
 only up to the end of its argument or a `/`, so one run's watchdog never touches another run's
-Chrome. `cleanup::` runs the test binary as a child and checks nothing is left after a normal exit
+Chrome. The tests and the watchdog need no `pgrep`, `pkill` or `kill` program (a minimal container
+has none): the tests read `/proc` and the watchdog falls back to it
+(`cleanup::a_watchdog_on_a_machine_without_pkill_still_stops_what_uses_its_folder`).
+`cleanup::` runs the test binary as a child and checks nothing is left after a normal exit
 and after `kill -9` (its tests are `serial(process_env)`, the workspace's one serial key, since
 they count processes). Another watchdog kills a test's own processes if the test process is killed before its drop can run.
 The visual

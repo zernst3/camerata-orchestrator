@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::support::{seed_afresh, seed_runs, seeded_copy};
+use crate::support::{seed_afresh, seed_left_state_folder_empty, seed_runs, seeded_copy};
 
 /// `text` with each moment the seed stamped from the wall clock (`2026-12-13T22:52:03Z`) written
 /// as `@TIME@`: two fresh seeds differ by exactly these, so a copy may too.
@@ -155,4 +155,20 @@ fn a_copied_seed_is_what_a_fresh_seed_writes() {
         without_the_clock(&said_fresh.replace(fresh.to_string_lossy().as_ref(), "@DATA@")),
         "the copy's account of itself differs from a fresh seed's"
     );
+}
+
+#[test]
+fn a_seed_that_wrote_to_its_state_folder_fails_naming_the_file() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let state = folder.path().join("state");
+    // The twin: a seed that wrote nothing (the folder was never made, or is empty) passes.
+    assert_eq!(seed_left_state_folder_empty("base", &state), Ok(()));
+    std::fs::create_dir_all(&state).expect("a state folder");
+    assert_eq!(seed_left_state_folder_empty("base", &state), Ok(()));
+    // A seed that wrote a file, however deep, fails and the failure names the file and the seed.
+    std::fs::create_dir_all(state.join("keys")).expect("a folder in the state folder");
+    std::fs::write(state.join("keys").join("device.json"), "{}").expect("a file");
+    let failure = seed_left_state_folder_empty("base", &state).expect_err("a written file fails");
+    assert!(failure.contains("keys/device.json"), "{failure}");
+    assert!(failure.contains("base seed"), "{failure}");
 }

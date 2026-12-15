@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crate::support::scratch_prefix;
 use crate::support::wait::wait_on;
-use crate::support::watchdog::{watchdog_for, Killed};
+use crate::support::watchdog::{kill_9, spawn_watchdog, watchdog_for, Killed};
 
 /// The scratch folders the process `pid` made in the temp folder.
 fn scratch_of(pid: u32) -> Vec<PathBuf> {
@@ -27,9 +27,45 @@ fn scratch_of(pid: u32) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// The ids of the processes using `dir`: started with a Chrome profile folder at or inside it
-/// (`--user-data-dir=`) or with it as their data folder (`--data-dir `, as the seed command is).
+/// Whether `command_line` (the arguments joined by spaces) has `dir` after one of the flags that
+/// give a process a folder (`--user-data-dir=` for a Chrome's profile, `--data-dir ` for the seed
+/// command's data folder), and then the end of the text, a space or a `/`: the folder itself or
+/// one inside it, never a folder whose name only begins with it (run 123 and run 1234).
+fn uses_folder(command_line: &str, dir: &Path) -> bool {
+    let dir = dir.display().to_string();
+    ["--user-data-dir=", "--data-dir "].iter().any(|flag| {
+        let wanted = format!("{flag}{dir}");
+        command_line.match_indices(&wanted).any(|(at, _)| {
+            matches!(
+                command_line[at + wanted.len()..].chars().next(),
+                None | Some('/' | ' ')
+            )
+        })
+    })
+}
+
+/// The ids of the processes using `dir` (see [`uses_folder`]). Read from `/proc` where there is
+/// one (a minimal container has no `pgrep`) and from `pgrep` where there is not (a Mac).
 fn users_of(dir: &Path) -> Vec<u32> {
+    if Path::new("/proc/self/cmdline").exists() {
+        let mut ids = Vec::new();
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return ids;
+        };
+        for entry in entries.flatten() {
+            let Ok(id) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            let Ok(raw) = std::fs::read(entry.path().join("cmdline")) else {
+                continue; // it ended while we looked
+            };
+            let line = String::from_utf8_lossy(&raw).replace('\0', " ");
+            if id != std::process::id() && uses_folder(&line, dir) {
+                ids.push(id);
+            }
+        }
+        return ids;
+    }
     // not a Camerata binary: pgrep.
     let out = Command::new("pgrep")
         .arg("-f")
@@ -122,7 +158,7 @@ fn left_after(
     let left_chromes: Vec<u32> = folders.iter().flat_map(|f| users_of(f)).collect();
     // Whatever is left is cleared here so a failure does not leave it for the next run.
     for id in &left_chromes {
-        let _ = Command::new("kill").args(["-9", &id.to_string()]).status();
+        kill_9(*id);
     }
     for folder in &left_folders {
         let _ = std::fs::remove_dir_all(folder);
@@ -279,4 +315,66 @@ fn a_runs_watchdog_leaves_the_chrome_of_a_run_whose_folder_name_begins_the_same(
         long.exists(),
         "run 123's watchdog removed run 1234's folder"
     );
+}
+
+/// The system's own program `name` (not a wrapper some environment puts earlier on the `PATH`).
+#[cfg(target_os = "linux")]
+fn program(name: &str) -> PathBuf {
+    ["/usr/bin", "/bin"]
+        .iter()
+        .map(|dir| Path::new(dir).join(name))
+        .find(|path| path.exists())
+        .unwrap_or_else(|| panic!("{name} is not in /usr/bin or /bin"))
+}
+
+// Only where there is a `/proc` to read: elsewhere `pkill` is there to use.
+#[cfg(target_os = "linux")]
+#[test]
+#[serial_test::serial(process_env)]
+fn a_watchdog_on_a_machine_without_pkill_still_stops_what_uses_its_folder() {
+    let base = tempfile::tempdir().expect("a folder");
+    // A `PATH` of what the watchdog's shell needs and no `pkill` (a minimal container has none).
+    let bin = base.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("a bin folder");
+    for tool in ["sleep", "tr", "grep", "rm"] {
+        std::os::unix::fs::symlink(program(tool), bin.join(tool)).expect("a link");
+    }
+    let (run, other) = (
+        base.path().join("camerata-clickthrough-12"),
+        base.path().join("camerata-clickthrough-123"),
+    );
+    for folder in [&run, &other] {
+        std::fs::create_dir_all(folder.join("chrome")).expect("a profile folder");
+    }
+    let mut using_run = decoy_chrome(&run.join("chrome"));
+    let mut using_other = decoy_chrome(&other.join("chrome"));
+    let mut parent = Command::new("sleep").arg("300").spawn().expect("a parent");
+    let _watch = spawn_watchdog(
+        parent.id(),
+        "click-through-watchdog-test",
+        &[],
+        &run,
+        Some(bin.as_os_str()),
+    );
+    parent.kill().expect("the parent ends");
+    let _ = parent.wait();
+    wait_on(
+        "the watchdog to remove the folder of the run that ended",
+        Duration::from_secs(30),
+        Duration::from_millis(50),
+        || !run.exists(),
+    )
+    .expect("the watchdog ran");
+    wait_on(
+        "the process that used the folder to be stopped",
+        Duration::from_secs(30),
+        Duration::from_millis(50),
+        || using_run.0.try_wait().expect("asked").is_some(),
+    )
+    .expect("the process is stopped without pkill");
+    assert!(
+        using_other.0.try_wait().expect("asked").is_none(),
+        "the watchdog stopped a process of a folder whose name only begins like its own"
+    );
+    assert!(other.exists(), "the watchdog removed another run's folder");
 }

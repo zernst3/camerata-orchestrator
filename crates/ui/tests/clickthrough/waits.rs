@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::support::wait::{wait_on, TimedOut};
-use crate::support::{shared_chrome, Seed, Stack};
+use crate::support::{keeping_this_chrome, shared_chrome, Seed, Stack};
 
 /// The text a panic carried.
 fn said(panic: Box<dyn std::any::Any + Send>) -> String {
@@ -203,6 +203,8 @@ fn open_blank(stack: &Stack, site: &BlankSite) {
 
 #[test]
 fn two_tests_in_one_chrome_cannot_see_each_others_storage() {
+    // The two stacks below must be in the same Chrome: no test replaces it in between.
+    let _same_chrome = keeping_this_chrome();
     let site = BlankSite::start();
     let (first_context, first_chrome);
     {
@@ -257,4 +259,41 @@ fn a_page_in_the_shared_chrome_gets_the_viewport_every_page_had_before() {
     let stack = Stack::open(Seed::Base);
     assert_eq!(stack.js("window.innerWidth"), 1440);
     assert_eq!(stack.js("window.innerHeight"), 913);
+}
+
+#[test]
+fn a_second_toast_with_the_same_words_is_a_second_toast() {
+    let stack = Stack::open(Seed::Base);
+    // The app's toast host shows the same words twice, one toast after the other.
+    let show_one = "(() => { const host = document.querySelector('.toast-host') || \
+         document.body.appendChild(Object.assign(document.createElement('div'), \
+         { className: 'toast-host' })); \
+         const m = document.createElement('span'); m.className = 'toast-msg'; \
+         m.textContent = 'Saved.'; host.appendChild(m); \
+         setTimeout(() => m.remove(), 50); return true; })()";
+    stack.js(show_one);
+    stack.wait_toast_count("Saved.", 1);
+    stack.wait_for_within(
+        "the first toast to have left",
+        "!T.has('.toast-host', 'Saved.')",
+        Duration::from_secs(20),
+    );
+    // Nothing has shown a second one yet: waiting for two must not pass on the first.
+    let panic = catch_unwind(AssertUnwindSafe(|| {
+        stack.wait_for_within(
+            "2 toasts reading \"Saved.\" to have been shown",
+            "T.toastCount('Saved.') >= 2",
+            Duration::from_millis(800),
+        );
+    }))
+    .expect_err("one toast is not two");
+    assert!(said(panic).contains("2 toasts reading"));
+    assert_eq!(stack.toasts(), vec!["Saved.".to_string()]);
+    // The second one comes and the wait for two passes, the record holding both.
+    stack.js(show_one);
+    stack.wait_toast_count("Saved.", 2);
+    assert_eq!(
+        stack.toasts(),
+        vec!["Saved.".to_string(), "Saved.".to_string()]
+    );
 }
