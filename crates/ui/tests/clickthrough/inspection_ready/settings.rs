@@ -100,7 +100,7 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
     );
     assert_eq!(select_value(&stack, "#is-model-finder_model"), finder_model);
 
-    // The rows only the Engine finder uses are hidden until asked for, and then say they are not
+    // The rows only the Engine choice uses are hidden until asked for, and then say they are not
     // used by the Agent finder.
     assert!(
         stack.js_bool("!document.querySelector('#is-model-audit')"),
@@ -200,7 +200,7 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
         .contains("API selected. Runs on the Anthropic API."));
 
     // The run's own controls come with the proposed rules: checks, spend limit (and run mode,
-    // for the Engine finder).
+    // for the Engine choice).
     stack.propose_rules();
     stack.wait_for(
         "the run block",
@@ -226,7 +226,7 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
         stack.js_string("document.querySelector('#inspection-spend-limit').value"),
         "12.5"
     );
-    // Run mode belongs to the Engine finder: not shown for the Agent finder.
+    // Run mode belongs to the Engine choice: not shown for the Agent choice.
     assert!(stack.js_bool("!document.querySelector('#inspection-run-mode')"));
 
     // No placeholder on this path: nothing on the Inspection screen says a setting takes effect
