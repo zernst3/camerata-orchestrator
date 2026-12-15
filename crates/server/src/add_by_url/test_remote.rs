@@ -191,9 +191,10 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-fn read_request(
-    stream: &mut TcpStream,
-) -> std::io::Result<(String, Vec<(String, String)>, Vec<u8>)> {
+/// The request line, the headers and the body of one request.
+type ParsedRequest = (String, Vec<(String, String)>, Vec<u8>);
+
+fn read_request(stream: &mut TcpStream) -> std::io::Result<ParsedRequest> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let head_end = loop {

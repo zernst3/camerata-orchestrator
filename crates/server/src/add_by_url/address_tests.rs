@@ -101,7 +101,7 @@ fn no_refusal_repeats_what_was_typed() {
         format!("https://github.com/{token}"),
         format!("https://github.com/acme/portal?access_token={token}"),
         format!("https://example.com/{token}/portal"),
-        format!("{token}"),
+        token.to_string(),
     ];
     for typed in typed {
         let error = parse_github_address(&typed).expect_err("none of them is an address to add");
