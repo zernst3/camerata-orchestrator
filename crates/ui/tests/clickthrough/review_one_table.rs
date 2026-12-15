@@ -1318,6 +1318,7 @@ fn a_long_drag_of_one_flexible_column_leaves_the_other_its_minimum() {
             left >= min - 1.0,
             "dragging {label} 400px right left {other} only {left}px (minimum {min})"
         );
+        stack.js("document.querySelector('[data-control=\"reset-widths\"]').scrollIntoView({block: 'center', inline: 'center'})");
         stack.click("[data-control=\"reset-widths\"]", "Reset widths");
     }
 }
@@ -1429,5 +1430,24 @@ fn a_stage_2_dragged_wide_shows_its_text_past_150px() {
         ),
         "none",
         "the old 150px limit must not apply to the Stage 2 block"
+    );
+}
+
+#[test]
+fn at_1280_a_file_line_drag_of_100px_grows_it_and_the_table_scrolls_sideways() {
+    let stack = open_the_tree_table();
+    at_width(&stack, 1280);
+    let start = header_width_in(&stack, ".review-table", "File:line");
+    let (x, y) = handle_in(&stack, ".review-table", "File:line");
+    stack.drag((x, y), (x + 100.0, y));
+    let (loc, head, scrolls) = flexible_widths(&stack);
+    assert!(
+        (loc - (start + 100.0)).abs() < 8.0,
+        "File:line was {start}px and a drag of 100px made it {loc}px"
+    );
+    assert!(head >= 66.0, "Headline is {head}px (floor 67)");
+    assert!(
+        scrolls,
+        "the table scrolls sideways once the dragged width does not fit"
     );
 }

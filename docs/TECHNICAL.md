@@ -14100,8 +14100,8 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
   and their floor; 666px with nothing dragged, the stylesheet's fallback). A box narrower than that
   scrolls the table sideways inside itself, so no drag (of a flexible column, or a wide drag of Kind
   or Stage 2) and no saved width in a narrower window squeezes a column that has no width of its own
-  under its floor. The script also caps a flexible drag at the press, which is cheap and keeps the
-  other flexible column from being dragged to nothing in a box that is not scrolling.
+  under its floor. The script does not cap a drag: the minimum already holds the floors, and a cap
+  would stop File:line and Headline from widening in a box that scrolls.
 - **Back.** `JumpOrigin` (row level, in `TreeHost`) and `LaneOrigin` (the lane a door left, kept by
   the shell in `review_shell.rs`).
 - **Wire.** `DuplicateView.group_id` and `MergedIntoView.rule_id` and `.group_id` are additive,
