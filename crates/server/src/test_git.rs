@@ -119,10 +119,20 @@ pub fn clone_as(url: &str, dest: &Path, origin_url: &str) -> String {
 /// excludes file, no filter the machine set up), so the comparison gives the same answer on
 /// every machine. Hold the returned guards for the test's length; the test must be
 /// `#[serial_test::serial(process_env)]`.
+///
+/// Its global configuration holds one setting: `maintenance.auto = false`. Git 2.47 and later
+/// start automatic maintenance in the background after a commit, and that process takes and drops
+/// a lock file under `.git/objects` after the commit has returned. With it off, a fixture
+/// repository is settled once the git command that made it returns.
 #[cfg(test)]
 pub fn isolated_git_config() -> (tempfile::TempDir, Vec<camerata_test_env::EnvGuard>) {
     use camerata_test_env::EnvGuard;
     let home = tempfile::TempDir::new().expect("an empty home");
+    std::fs::write(
+        home.path().join(".gitconfig"),
+        "[maintenance]\n\tauto = false\n",
+    )
+    .expect("write the isolated global configuration");
     let mut guards = vec![
         EnvGuard::set("HOME", home.path()),
         EnvGuard::set("XDG_CONFIG_HOME", home.path().join(".config")),
@@ -161,5 +171,28 @@ mod tests {
         );
         let second = push_commit(tmp.path(), "b.txt", "two\n", "second");
         assert_ne!(first, second);
+    }
+
+    /// Git 2.47 and later start `git maintenance run --auto` in the background after a commit. It
+    /// takes and drops a lock file under `.git/objects` while the test goes on, so a test that
+    /// copies a fresh fixture repository could list that file and then not find it (seen in CI
+    /// with git 2.56: `run_store::tree_moves_tests::a_repository_link_moved_to_another_folder_is_refused`).
+    /// The isolated configuration turns automatic maintenance off, so nothing changes a fixture
+    /// after the git command that made it returns.
+    #[test]
+    #[serial_test::serial(process_env)]
+    fn the_isolated_configuration_turns_background_maintenance_off() {
+        let (_home, _guards) = isolated_git_config();
+        let tmp = TempDir::new().unwrap();
+        let out = std::process::Command::new("git")
+            .current_dir(tmp.path())
+            .args(["config", "--get", "maintenance.auto"])
+            .output()
+            .expect("git runs");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "false",
+            "automatic maintenance is off under the isolated configuration"
+        );
     }
 }
