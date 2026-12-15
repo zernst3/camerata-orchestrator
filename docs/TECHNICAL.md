@@ -8789,6 +8789,12 @@ So High A ruled out by name, then the whole place ruled on from the promoted Med
 the route and released by the gate, with `carrier` naming B on the second record (A on the first).
 `decisions/place_head_tests.rs` goes from the route through the real export to the real gate.
 
+- **Confirmed on a held head (#1200)**: `place_plan_ruling` for a non-closing state calls
+  `place_plan`; when the state is Confirmed and the head row is held, it applies
+  `rule_on_a_left_out_head_by_name` as a ruling does, so the plan writes the head's own site
+  decision (`by_name`, no `ruling_scope`) and the prompt says so. Only a held head: a held member
+  that is not the head, a merged member and a head decided alone stay left out as before.
+
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every
   member whose live record already closes it (a rule ruled out by name keeps its ruling). Over what

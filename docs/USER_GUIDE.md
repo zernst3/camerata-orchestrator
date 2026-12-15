@@ -1608,7 +1608,11 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   refuses a package whose records say otherwise. **Apply to them too** is never offered for a False
   positive or an Ignored at a place: it is about the rules it names, so a rule you decided on its
   own keeps its own decision (decide it by name to change it). Confirm and
-  Tech debt are not closing and still cover every ticked rule.
+  Tech debt are not closing and still cover every ticked rule. One exception: **Confirmed** on a
+  held row that heads its place (a critical carrier, with or without merged duplicates) is a ruling
+  on that row by name, with the reason you type, because its hold needs a ruling on the row itself;
+  the plan line says so. A held row that does not head the place stays left out, and a merged
+  duplicate keeps its merge.
 - **The promoted row.** Once the row that headed a place is ruled out by name, the rules left open
   there show as ONE row in the Queue, the tree and the row's detail: the next rule in the place's
   own order heads the place, with "+N also match" for the others, which now say "carried by" that

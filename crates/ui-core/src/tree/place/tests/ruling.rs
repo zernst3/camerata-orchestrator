@@ -113,3 +113,50 @@ fn no_apply_offer_follows_a_closing_place_ruling() {
         DecisionState::Confirmed
     )));
 }
+
+/// #1200: a held critical carrier with one merged duplicate. Confirmed with a reason is a ruling
+/// on the carrier by name: exactly one decision, for the carrier, and nothing is held any more.
+#[test]
+fn confirmed_on_a_held_carrier_with_a_merged_duplicate_rules_on_the_carrier_by_name() {
+    let mut c = carrier();
+    c.held = Some(HoldReason::EvidenceUnverified);
+    c.carries.truncate(1);
+    c.carries[0].decision = Some(decided(DecisionState::MergedInto("key0".to_string())));
+    let (plan, _) = place_ruling(&c, &DecisionState::Confirmed, &BTreeSet::new());
+    assert_eq!(plan.keys, vec!["key0".to_string()], "{plan:?}");
+    assert!(plan.excluded_held.is_empty(), "Held drops to 0: {plan:?}");
+    assert_eq!(plan.excluded_merged, vec!["key1".to_string()], "{plan:?}");
+    let req = decision_request(&plan, "a real finding", "run-1").unwrap();
+    assert_eq!(req.scope, Scope::Site);
+    assert_eq!(req.key, "key0");
+    assert_eq!(req.state, DecisionState::Confirmed);
+    let sentence = place_sentence(&plan);
+    assert!(!sentence.contains("writes no rule records"), "{sentence}");
+    assert!(sentence.contains("by name"), "{sentence}");
+}
+
+/// #1200: the hold is not loosened. A held member that is not the head stays left out, and a
+/// Confirmed place decision never writes it.
+#[test]
+fn confirmed_on_an_open_carrier_still_leaves_a_held_member_out() {
+    let mut c = carrier();
+    c.carries.truncate(1);
+    c.carries[0].held = Some(HoldReason::EvidenceUnverified);
+    let plan = place_plan_ruling(&c, &DecisionState::Confirmed, &BTreeSet::new(), false);
+    assert_eq!(plan.keys, vec!["key0".to_string()], "{plan:?}");
+    assert_eq!(plan.excluded_held, vec!["key1".to_string()], "{plan:?}");
+    assert_eq!(plan.by_name, None, "{plan:?}");
+}
+
+/// #1200: a held head whose only other member is a held member is not decided by name for the
+/// member: the member stays left out.
+#[test]
+fn confirmed_on_a_held_carrier_leaves_a_held_member_out() {
+    let mut c = carrier();
+    c.held = Some(HoldReason::EvidenceUnverified);
+    c.carries.truncate(1);
+    c.carries[0].held = Some(HoldReason::JunkContent);
+    let plan = place_plan_ruling(&c, &DecisionState::Confirmed, &BTreeSet::new(), false);
+    assert_eq!(plan.keys, vec!["key0".to_string()], "{plan:?}");
+    assert_eq!(plan.excluded_held, vec!["key1".to_string()], "{plan:?}");
+}

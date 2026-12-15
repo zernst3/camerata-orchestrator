@@ -3,9 +3,9 @@
 //! The clean seed's one place is `src/api/profile.rs:33`: SEC-AUTHZ-4 (Medium, `auth-05`) heads
 //! it and carries SEC-NO-HARDCODED-SECRETS-1 (Low, `sec-07`).
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use super::support::{self, Seed, Stack};
+use super::support::{self, Seed, SeededProject, Stack};
 use super::{export_zip, node_path_of, open_subgroup, token, Model};
 
 /// The place's two rows as the seed holds them: (carrier, carried, "path:line").
@@ -270,4 +270,157 @@ fn site_id_in(zip_bytes: &[u8], rule: &str, place: &str) -> String {
         })
         .and_then(|r| r["site_id"].as_str().map(str::to_string))
         .unwrap_or_else(|| panic!("the package has no row of {rule} at {place}"))
+}
+
+// ── #1200: Confirmed on a held carrier that carries a merged duplicate ─────────────────────
+
+#[allow(non_upper_case_globals)]
+impl Seed {
+    /// The clean client engagement, with the place's carrier (`auth-05`) rated Critical: the gate
+    /// holds it for a ruling by name, as it holds the critical rows of a real inspection.
+    pub const HeldCarrier: Seed = Seed::variant("clean").then(make_the_carrier_critical);
+}
+
+/// The site key of the row of `rule` at `path:line`, from the review's own pages.
+fn key_of_row(project: &SeededProject, rule: &str, path: &str, line: u64) -> String {
+    let tree = support::get_json(&format!("{}/review/tree", project.api));
+    let rule_node = format!("rule:{rule}");
+    for sub in tree["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .filter(|n| n["parent"] == rule_node.as_str())
+    {
+        let id = sub["id"].as_str().unwrap();
+        let page = support::get_json(&format!(
+            "{}/review/sites?node={id}&limit=500",
+            project.api
+        ));
+        if let Some(row) = page["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["path"] == path && r["line"] == line)
+        {
+            return row["site_key"].as_str().unwrap().to_string();
+        }
+    }
+    panic!("no row of {rule} at {path}:{line}");
+}
+
+fn make_the_carrier_critical(project: &SeededProject) {
+    let id = project.project;
+    let answer = project.post(
+        &format!("/api/projects/{id}/client-engagement"),
+        &json!({ "client_engagement": true }),
+    );
+    assert_eq!(answer["project"]["client_engagement"], true, "{answer}");
+    let model = Model::load();
+    let (carrier, _, _) = the_place(&model);
+    let key = key_of_row(
+        project,
+        carrier["rule_id"].as_str().unwrap(),
+        carrier["path"].as_str().unwrap(),
+        carrier["line"].as_u64().unwrap(),
+    );
+    let edited = project.post(
+        &format!("/api/projects/{id}/edits"),
+        &json!({
+            "key": key,
+            "field": "severity",
+            "new": "critical",
+            "reason": "the missing owner check reaches every profile",
+            "by": "zach"
+        }),
+    );
+    assert!(edited.is_object(), "{edited}");
+}
+
+/// #1200, the issue's steps 2 to 4: the held critical carrier takes a merged duplicate, then
+/// Confirmed on the carrier writes its own ruling. Held drops to 0 and Export is no longer
+/// blocked by that row.
+#[test]
+fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ruling() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::HeldCarrier);
+    let (carrier, carried, place) = the_place(&model);
+    assert_eq!(stack.strip().held, 1, "the critical carrier is held");
+    assert_eq!(stack.gate_held().len(), 1, "the gate holds it");
+
+    // Step 2: merge the duplicate (the carried rule at the place) into the carrier.
+    let carried_sub = open_the_rule_of(&stack, &carried);
+    stack.js(&format!(
+        "[...document.querySelectorAll('.site-row[data-node=\"{}\"] .col-loc')].find(e => \
+         e.textContent.includes({})).click()",
+        token(&carried_sub),
+        support::js_str(&place)
+    ));
+    stack.wait_for(
+        "the pane of the duplicate",
+        &format!(
+            "T.has('.site-detail .site-detail-where', {})",
+            support::js_str(&place)
+        ),
+    );
+    stack.click(".site-detail-merge", "");
+    stack.wait_for("the merge form", "T.count('.site-detail-merge-form') === 1");
+    stack.type_into(".site-detail-merge-form .site-detail-input", "", &place);
+    stack.click(".site-detail-candidate", &place);
+    stack.wait_for("the pick", "T.count('.site-detail-candidate.picked') === 1");
+    stack.type_into(
+        ".site-detail-merge-form .queue-reason-input",
+        "",
+        "the same owner check",
+    );
+    stack.click(".site-detail-merge-form .queue-prompt-commit", "");
+    stack.wait_for(
+        "the merge on the row",
+        "T.has('.site-row .col-dec', 'Merged into')",
+    );
+
+    // Step 3: the carrier, still held, shows the chip; Confirmed opens the place prompt.
+    let carrier_sub = open_the_rule_of(&stack, &carrier);
+    let (_, chip, _) = row_of_rule(&stack, &carrier_sub, &place);
+    assert!(chip.contains("also match"), "{chip}");
+    stack.js(&format!(
+        "[...document.querySelectorAll('.site-row[data-node=\"{}\"] .col-loc')].find(e => \
+         e.textContent.includes({})).click()",
+        token(&carrier_sub),
+        support::js_str(&place)
+    ));
+    stack.wait_for(
+        "the pane of the carrier",
+        "T.has('.site-detail .site-detail-label', 'Also matches at this place')",
+    );
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    stack.wait_for("the place prompt", "T.count('.batch-sentence') === 1");
+
+    // Step 4: the prompt says what will happen, a ruling on the carrier by name; a reason commits.
+    let sentence = stack.text(".batch-sentence");
+    assert!(
+        !sentence.contains("writes no rule records") && sentence.contains("by name"),
+        "{sentence}"
+    );
+    stack.type_into(
+        ".queue-reason-prompt .queue-reason-input",
+        "",
+        "a real missing owner check",
+    );
+    stack.click(".queue-reason-prompt .queue-prompt-commit", "");
+
+    // One decision, on the carrier row by name; nothing is held and the export is on offer.
+    stack.wait_for("the export button", "T.count('.export-clear .btn-run') === 1");
+    assert_eq!(stack.js("T.count('.export-blocked')").as_u64(), Some(0));
+    assert_eq!(stack.strip().held, 0, "{:?}", stack.strip());
+    assert!(stack.gate_held().is_empty());
+    let decisions = stack.store("decisions");
+    let confirmed: Vec<&Value> = decisions["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["state"] == "confirmed" && d["reason"] == "a real missing owner check")
+        .collect();
+    assert_eq!(confirmed.len(), 1, "{decisions}");
+    assert_eq!(confirmed[0]["scope"], "site", "{}", confirmed[0]);
+    stack.assert_no_model_calls();
 }

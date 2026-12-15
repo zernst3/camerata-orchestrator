@@ -254,7 +254,15 @@ pub fn place_plan_ruling(
 ) -> BatchPlan {
     use camerata_api_types::decisions::RulingScope;
     if !state.is_closing() {
-        return place_plan(carrier, state, unticked);
+        let mut plan = place_plan(carrier, state, unticked);
+        // #1200: Confirmed is a ruling too. A held head (the carrier, with or without merged
+        // duplicates) needs a ruling on the row itself, by name, so Confirmed there writes that
+        // row's own decision. Only a HELD head: a head the reviewer already decided alone keeps
+        // its decision, and a held member that is not the head stays left out.
+        if *state == DecisionState::Confirmed && plan.excluded_held.contains(&carrier.site_key) {
+            rule_on_a_left_out_head_by_name(&mut plan, carrier);
+        }
+        return plan;
     }
     let (effective, scope): (BTreeSet<String>, RulingScope) = if whole_place {
         let mut left = unticked.clone();
