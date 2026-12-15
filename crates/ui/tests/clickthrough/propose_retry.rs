@@ -66,16 +66,49 @@ fn what_was_chosen(draft: &serde_json::Value) -> serde_json::Value {
     })
 }
 
-/// Wait until the screen has saved an onboarding draft.
-fn wait_for_draft(stack: &Stack) {
+/// Wait until the screen has saved an onboarding draft and stopped changing what it holds (it
+/// saves once when the proposal arrives and again when the recommended selection is applied), and
+/// return what was chosen in it.
+fn settled_draft(stack: &Stack) -> serde_json::Value {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while saved_draft(stack).is_null() {
+    let mut last = serde_json::Value::Null;
+    let mut same = 0;
+    loop {
+        let draft = saved_draft(stack);
+        let now = if draft.is_null() {
+            serde_json::Value::Null
+        } else {
+            what_was_chosen(&draft)
+        };
+        if !now.is_null() && now == last {
+            same += 1;
+            if same >= 4 {
+                return now;
+            }
+        } else {
+            same = 0;
+            last = now;
+        }
         assert!(
             std::time::Instant::now() < until,
-            "the screen never saved an onboarding draft"
+            "the saved onboarding draft never settled: {last}"
         );
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(std::time::Duration::from_millis(400));
     }
+}
+
+/// Say which parts of what was chosen differ, so a failure names them.
+fn assert_same_choices(now: &serde_json::Value, before: &serde_json::Value, what: &str) {
+    let differing: Vec<&str> = ["repos", "proposed_rules", "repo_selection", "chosen"]
+        .into_iter()
+        .filter(|k| now[*k] != before[*k])
+        .collect();
+    assert!(
+        differing.is_empty(),
+        "{what}: these parts of the saved draft changed: {differing:?}\nbefore: {}\nnow: {}",
+        before["repo_selection"],
+        now["repo_selection"]
+    );
 }
 
 /// What the page shows for a failed attempt: the cause the notice carries and its sentence.
@@ -176,11 +209,11 @@ fn the_rules_on_screen_and_the_saved_draft_survive_a_failed_propose_and_its_retr
         "T.count('[data-tour=\"run-inspection\"]') > 0",
     );
     // The screen saves the draft as the operator works: wait until it holds the proposal.
-    wait_for_draft(&stack);
-    let before = saved_draft(&stack);
+    let before = settled_draft(&stack);
     assert!(
-        before["repo_selection"].is_object() && !before["scan"]["proposed_rules"].is_null(),
-        "the draft holds the proposal and its selection: {before}"
+        before["repo_selection"].is_object() && before["proposed_rules"].is_array(),
+        "the draft holds the proposal and its selection: {}",
+        before["repo_selection"]
     );
 
     // Propose again, and it fails: the notice shows and nothing the operator had is lost.
@@ -191,10 +224,10 @@ fn the_rules_on_screen_and_the_saved_draft_survive_a_failed_propose_and_its_retr
         stack.js_bool("T.count('[data-tour=\"run-inspection\"]') > 0"),
         "the proposed rules are still on screen"
     );
-    assert_eq!(
-        what_was_chosen(&saved_draft(&stack)),
-        what_was_chosen(&before),
-        "the saved draft still holds the proposal and the choices"
+    assert_same_choices(
+        &settled_draft(&stack),
+        &before,
+        "after the failed Propose rules",
     );
 
     // Retry succeeds, and the draft still holds what was chosen.
@@ -204,10 +237,6 @@ fn the_rules_on_screen_and_the_saved_draft_survive_a_failed_propose_and_its_retr
         "T.count('.propose-failure') === 0 && !document.querySelector('.onboard-cta[disabled]')",
     );
     assert!(stack.js_bool("T.count('[data-tour=\"run-inspection\"]') > 0"));
-    assert_eq!(
-        what_was_chosen(&saved_draft(&stack)),
-        what_was_chosen(&before),
-        "the chosen rules are the same after the retry"
-    );
+    assert_same_choices(&settled_draft(&stack), &before, "after the retry");
     stack.assert_no_model_calls();
 }
