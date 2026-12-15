@@ -59,7 +59,7 @@ RUN apt-get -o Acquire::https::Verify-Peer=false update 2>&1 | tail -n 15 \
 # Tools the build and the tests use that a GitHub runner has and a bare image has not, then the
 # workspace's own system packages (the same list the CI jobs install), then what Chrome needs.
 RUN apt-get install -y --no-install-recommends \
-      curl git sudo unzip xz-utils build-essential \
+      curl git sudo unzip xz-utils build-essential procps \
  && /opt/image-build/ci-apt-deps.sh \
  && apt-get install -y --no-install-recommends \
       fontconfig libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 \

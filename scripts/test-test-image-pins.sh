@@ -65,6 +65,11 @@ typst_arm="$(sed -n '/aarch64 | arm64)/,/;;/p' "${root}/scripts/ci-install-typst
 case "$typst_arm" in *"TYPST_SHA256=\"${zeros}\""*) fail "the arm64 typst SHA-256 is still the placeholder" ;; esac
 grep -q 'ci-install-typst.sh' "$docker_file" || fail "the Dockerfile does not run ci-install-typst.sh"
 
+scenario="process-tools-installed"
+# pgrep and pkill (the click-through cleanup tests use them) come from procps, which the
+# minimized Ubuntu base does not have.
+grep -Eq '^ +.*procps( |$)' "$docker_file" || fail "procps (pgrep, pkill) is not in the image's package list"
+
 scenario="rustup-init-pinned"
 # rustup-init comes from a versioned URL with a SHA-256 written down here, never the moving
 # "latest" file with a checksum from the same server.
