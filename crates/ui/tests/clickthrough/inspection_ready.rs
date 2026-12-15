@@ -8,3 +8,18 @@
 
 #[path = "inspection_ready/create_project.rs"]
 mod create_project;
+
+#[path = "inspection_ready/settings.rs"]
+mod settings;
+
+#[path = "inspection_ready/preflight.rs"]
+mod preflight;
+
+#[path = "inspection_ready/stop_resume.rs"]
+mod stop_resume;
+
+#[path = "inspection_ready/triage.rs"]
+mod triage;
+
+#[path = "inspection_ready/export.rs"]
+mod export;

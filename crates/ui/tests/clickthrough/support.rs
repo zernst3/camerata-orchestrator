@@ -1012,16 +1012,26 @@ impl Stack {
         self.settle(before, landing.boot_reads);
     }
 
-    /// Walk the Inspection screen to its pre-flight as a person does, up to but not including the
-    /// Start press (#1193): browse to the seeded repository (the folder dialog answers with the
-    /// seed's clone), **Propose rules**, **Inspect code against selected rules**, and wait for the
-    /// pre-flight to finish working out its figures. The Inspection screen must be showing.
+    /// Add the seeded repository and propose rules, as a person does (#1193): browse to the
+    /// repository's folder (the folder dialog answers with the seed's clone) and press **Propose
+    /// rules**. The Inspection screen must be showing. The "This run" block comes up with the
+    /// proposed rules.
     #[allow(dead_code)]
-    pub fn open_preflight(&self) {
+    pub fn propose_rules(&self) {
         self.script_platform(&json!({ "folders": [self.clone] }));
         self.click("[data-tour='repo-add']", "");
         self.wait_text(".onboard-repo-chip-name", "acme/portal");
         self.click(".onboard-cta", "Propose rules");
+        self.wait_for(
+            "the rules to be proposed",
+            "T.has('[data-tour=\\'run-inspection\\']', 'Inspect code against selected rules')",
+        );
+    }
+
+    /// Press **Inspect code against selected rules** and wait for the pre-flight to show its
+    /// figures (#1193). The rules must be proposed ([`Self::propose_rules`]).
+    #[allow(dead_code)]
+    pub fn press_inspect(&self) {
         self.click(
             "[data-tour='run-inspection']",
             "Inspect code against selected rules",
@@ -1029,6 +1039,80 @@ impl Stack {
         self.wait_for(
             "the pre-flight to show its figures",
             "T.has('#inspection-preflight .preflight-figures', 'Spend limit')",
+        );
+    }
+
+    /// [`Self::propose_rules`], then [`Self::press_inspect`]: the Inspection screen walked to its
+    /// pre-flight, up to but not including the Start press.
+    #[allow(dead_code)]
+    pub fn open_preflight(&self) {
+        self.propose_rules();
+        self.press_inspect();
+    }
+
+    /// The pre-flight's figure lines, one per line of text (#1193).
+    #[allow(dead_code)]
+    pub fn preflight_figures(&self) -> Vec<String> {
+        self.js_string(
+            "T.all('#inspection-preflight .preflight-figures li').map(e => e.textContent.trim()).join('\\n')",
+        )
+        .lines()
+        .map(str::to_string)
+        .collect()
+    }
+
+    /// The dollars on the pre-flight's figure line that holds `prefix` (`Suggested spend limit: $`).
+    #[allow(dead_code)]
+    pub fn preflight_dollars(&self, prefix: &str) -> f64 {
+        let line = self
+            .preflight_figures()
+            .into_iter()
+            .find(|l| l.contains(prefix))
+            .unwrap_or_else(|| panic!("no {prefix:?} line in the pre-flight"));
+        line.split(prefix)
+            .nth(1)
+            .and_then(|rest| {
+                rest.trim_start_matches('$')
+                    .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+                    .next()
+                    .map(|n| n.replace(',', ""))
+            })
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("no dollar figure on {line:?}"))
+    }
+
+    /// Set the Spend limit field of the "This run" block to `limit` (blank clears it), as a person
+    /// types it (#1193). The pre-flight must be closed.
+    #[allow(dead_code)]
+    pub fn set_spend_limit(&self, limit: &str) {
+        self.js("(() => { document.querySelector('#inspection-spend-limit').value = ''; return true; })()");
+        self.type_into("#inspection-spend-limit", "", limit);
+    }
+
+    /// Close the pre-flight (**Back**), set the Spend limit field to `limit` (blank clears it) and
+    /// open the pre-flight again (#1193).
+    #[allow(dead_code)]
+    pub fn inspect_with_limit(&self, limit: &str) {
+        self.click("#preflight-back", "Back");
+        self.wait_for(
+            "the pre-flight to close",
+            "!document.querySelector('#inspection-preflight')",
+        );
+        self.set_spend_limit(limit);
+        self.press_inspect();
+    }
+
+    /// Press **Start inspection** on the pre-flight and wait for the run to end on its results,
+    /// with the actual cost the run's own meter recorded (#1193). The estimate before the run
+    /// uses the same value class, so the wait reads the label: the estimate is on screen from the
+    /// start and would not wait for the run at all.
+    #[allow(dead_code)]
+    pub fn start_and_finish(&self) {
+        self.click("#preflight-start", "Start inspection");
+        self.wait_for(
+            "the run's actual cost on the results",
+            "[...document.querySelectorAll('.audit-cost-label')].some(e => \
+             e.textContent.trim() === 'Actual cost')",
         );
     }
 

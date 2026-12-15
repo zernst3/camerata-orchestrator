@@ -49,9 +49,7 @@ fn a_new_project_opens_on_the_brownfield_inspection_with_client_engagement_on() 
         "the Greenfield path is not"
     );
     assert!(
-        stack
-            .text(".onboard-repos-empty")
-            .contains("No repos yet"),
+        stack.text(".onboard-repos-empty").contains("No repos yet"),
         "the new project has no repository: {}",
         stack.text(".onboard-repos-empty")
     );
@@ -73,6 +71,15 @@ fn a_new_project_opens_on_the_brownfield_inspection_with_client_engagement_on() 
         stack.text(".client-engagement-editor")
     );
 
+    // The client name is blank, and the screen says it is required before export.
+    assert!(
+        stack
+            .text(".inspection-client-row")
+            .contains("Required before export"),
+        "a new project's blank client name says it is required before export: {}",
+        stack.text(".inspection-client-row")
+    );
+
     // The server holds the same project: client engagement on, nothing linked.
     let project = listed(&stack).expect("the server lists the new project");
     assert_eq!(project["client_engagement"], true, "{project}");
@@ -89,11 +96,11 @@ fn a_new_project_opens_on_the_brownfield_inspection_with_client_engagement_on() 
         &format!("T.has('.pg-card', {})", js_str(NAME)),
     );
     let card = stack.js_string(&format!(
-        "(T.find('.pg-card', {}) || {{ innerText: '' }}).innerText",
+        "(T.find('.pg-card', {}) || {{ textContent: '' }}).textContent",
         js_str(NAME)
     ));
     assert!(
-        card.contains("0 repo(s)") && card.contains("not yet onboarded"),
+        card.contains("0 repo(s)") && card.to_lowercase().contains("not yet onboarded"),
         "the new project's card shows no repository and nothing onboarded: {card}"
     );
     assert!(
