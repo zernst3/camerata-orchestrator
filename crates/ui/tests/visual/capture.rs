@@ -32,7 +32,7 @@ use headless_chrome::{Browser, Tab};
 mod watchdog;
 use watchdog::{watchdog, Killed};
 
-#[path = "browser_link.rs"]
+#[path = "../common/browser_link.rs"]
 mod browser_link;
 
 use crate::compare::HIDE_STYLE_ID;

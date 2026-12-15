@@ -23,19 +23,28 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{
+    Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
+};
 use std::time::{Duration, Instant};
 
 use headless_chrome::browser::tab::ModifierKey;
 use headless_chrome::protocol::cdp::Emulation;
+use headless_chrome::protocol::cdp::Target::CreateTarget;
 use headless_chrome::{Browser, LaunchOptionsBuilder, Tab};
 use serde_json::{json, Value};
 
 use crate::app_server::AppServer;
 
 #[path = "../common/watchdog.rs"]
-mod watchdog;
-use watchdog::{watchdog, Killed};
+pub(crate) mod watchdog;
+use watchdog::{kill_9, watchdog, Killed};
+#[path = "../common/wait.rs"]
+pub(crate) mod wait;
+use wait::wait_on;
+#[path = "../common/browser_link.rs"]
+mod browser_link;
+use browser_link::BrowserLink;
 #[path = "press.rs"]
 mod press;
 use press::{Unpressed, PRESS_JS};
@@ -51,6 +60,9 @@ fn workspace_root() -> PathBuf {
 
 /// How long a test waits for the page or a server before it gives up and says what it saw.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How often a wait looks at its condition.
+const POLL: Duration = Duration::from_millis(40);
 
 /// What a screen shows while a read it is waiting on has not landed. [`Stack::settle`] waits
 /// until none is on the page.
@@ -134,6 +146,223 @@ fn binaries() -> &'static (PathBuf, PathBuf) {
     })
 }
 
+/// How many times `camerata seed-review` has run for each variant in this process.
+static SEED_RUNS: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
+
+/// How many times the seed command has run for `variant` in this test binary run: a seed is run
+/// once and copied for each test (#1105), so this stays at one however many tests open it.
+#[allow(dead_code)]
+pub(crate) fn seed_runs(variant: &str) -> usize {
+    SEED_RUNS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(variant)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Run `camerata seed-review` over the fixture for `variant` into `data_dir` and return what it
+/// said.
+fn run_seed(
+    camerata: &Path,
+    variant: &str,
+    data_dir: &Path,
+    state_dir: &Path,
+    cwd: &Path,
+) -> String {
+    *SEED_RUNS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(variant.to_string())
+        .or_default() += 1;
+    let seeded = Command::new(camerata)
+        // No test downloads (#587): every Camerata binary a test starts runs offline.
+        .env("CAMERATA_OFFLINE", "1")
+        .args(["seed-review"])
+        .arg(fixture_dir())
+        .arg("--data-dir")
+        .arg(data_dir)
+        .args(["--variant", variant])
+        .current_dir(cwd)
+        .env("CAMERATA_NO_KEYCHAIN", "1")
+        // Every spawned binary gets a temp state folder: it never resolves (or moves) the
+        // real state folders of the machine running the tests (issue 342).
+        .env("CAMERATA_STATE_DIR", state_dir)
+        .output()
+        .expect("the seed command runs");
+    let stdout = String::from_utf8_lossy(&seeded.stdout).into_owned();
+    assert!(
+        seeded.status.success(),
+        "seed-review failed: {stdout}{}",
+        String::from_utf8_lossy(&seeded.stderr)
+    );
+    stdout
+}
+
+/// A fresh seed of `variant` into `data_dir`, run now whatever has been seeded before: for the
+/// test that checks a copy against it.
+#[allow(dead_code)]
+pub(crate) fn seed_afresh(variant: &str, data_dir: &Path, state_dir: &Path) -> String {
+    let (camerata, _) = binaries();
+    std::fs::create_dir_all(state_dir).expect("a state folder");
+    run_seed(camerata, variant, data_dir, state_dir, state_dir)
+}
+
+/// The seeded folder for one test, at `data_dir`: a copy of the variant's template, which is
+/// seeded the first time the variant is asked for and kept for the run. Returns what the seed
+/// command said, as if it had just run into `data_dir`. A test's copy is a folder of its own:
+/// the template is never handed out, so nothing a test writes reaches another.
+pub(crate) fn seeded_copy(variant: &'static str, data_dir: &Path, cwd: &Path) -> String {
+    let (camerata, _) = binaries();
+    let template = template_for(camerata, variant);
+    let status = Command::new("cp")
+        .arg("-a")
+        .arg(&template.data_dir)
+        .arg(data_dir)
+        .status()
+        .expect("cp runs");
+    assert!(
+        status.success(),
+        "copying the {variant} seed to {} failed",
+        data_dir.display()
+    );
+    let _ = cwd;
+    let old = template.data_dir.to_string_lossy().into_owned();
+    let new = data_dir.to_string_lossy().into_owned();
+    rewrite_folder_name(data_dir, &old, &new);
+    template.stdout.replace(&old, &new)
+}
+
+/// A variant's seed, kept for the run.
+struct Template {
+    data_dir: PathBuf,
+    stdout: String,
+}
+
+fn template_for(camerata: &Path, variant: &'static str) -> &'static Template {
+    static TEMPLATES: Mutex<BTreeMap<&'static str, &'static Template>> =
+        Mutex::new(BTreeMap::new());
+    let mut templates = TEMPLATES.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(template) = templates.get(variant) {
+        return template;
+    }
+    let root = run_scratch().join("seeds").join(variant);
+    let data_dir = root.join("seed");
+    let state_dir = root.join("state");
+    std::fs::create_dir_all(&root).expect("a folder for the seed");
+    let stdout = run_seed(camerata, variant, &data_dir, &state_dir, &root);
+    // A copy carries the data folder only: each test's server gets an empty state folder. A seed
+    // that wrote to its state folder would have that lost in every copy, and no test would say so.
+    if let Err(why) = seed_left_state_folder_empty(variant, &state_dir) {
+        panic!("{why}");
+    }
+    let template: &'static Template = Box::leak(Box::new(Template { data_dir, stdout }));
+    templates.insert(variant, template);
+    template
+}
+
+/// Every file under `dir`, as a path relative to it, sorted.
+fn files_under(dir: &Path) -> Vec<String> {
+    fn walk(dir: &Path, base: &Path, into: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, base, into);
+            } else {
+                let name = path.strip_prefix(base).unwrap_or(&path);
+                into.push(name.display().to_string());
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files);
+    files.sort();
+    files
+}
+
+/// Fails, naming the files, if the seed of `variant` wrote anything to its state folder: the copy
+/// of a seed (`seeded_copy`) carries the data folder and not that one (#1105).
+pub(crate) fn seed_left_state_folder_empty(variant: &str, state_dir: &Path) -> Result<(), String> {
+    let written = files_under(state_dir);
+    if written.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "the {variant} seed wrote to its state folder ({}): {}. A seed is copied once per test \
+         and the copy does not carry the state folder, so a test would not see what the seed \
+         wrote there; make the seed write it to the data folder or stop copying the seed.",
+        state_dir.display(),
+        written.join(", ")
+    ))
+}
+
+/// Write `new` where the copied folder's text names `old` (the seed's own folder): the one place
+/// the seed writes its own path is the settings file, and a copy that kept the template's path
+/// would point at the template. Folders named `.git` hold no folder name and are left alone.
+fn rewrite_folder_name(dir: &Path, old: &str, new: &str) {
+    for entry in std::fs::read_dir(dir).expect("a readable folder").flatten() {
+        let path = entry.path();
+        if entry.file_name() == ".git" {
+            continue;
+        }
+        if path.is_dir() {
+            rewrite_folder_name(&path, old, new);
+            continue;
+        }
+        let bytes = std::fs::read(&path).expect("a readable file");
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+        if text.contains(old) {
+            std::fs::write(&path, text.replace(old, new)).expect("a writable file");
+        }
+    }
+}
+
+/// This run's scratch folder (Chrome's profile, the kept seeds and each test's folders), and the watchdog that removes
+/// it, with Chrome, once the test process is gone, on every exit path. The watchdog starts with the
+/// folder, so a run that only seeds (never starts Chrome) leaves nothing behind either.
+struct Scratch {
+    dir: PathBuf,
+    _watch: Killed,
+}
+
+/// The name of a run's scratch folder starts with this and its process id, then `-`, then a random
+/// part of fixed width: no run's folder name is the beginning of another's.
+pub(crate) fn scratch_prefix(pid: u32) -> String {
+    format!("camerata-clickthrough-{pid}-")
+}
+
+fn run_scratch() -> &'static Path {
+    static SCRATCH: OnceLock<Scratch> = OnceLock::new();
+    &SCRATCH
+        .get_or_init(|| {
+            let dir = tempfile::Builder::new()
+                .prefix(&scratch_prefix(std::process::id()))
+                .rand_bytes(8)
+                .tempdir()
+                .expect("this run's scratch folder")
+                .keep();
+            let watch = watchdog("click-through-watchdog", &[], &dir);
+            Scratch { dir, _watch: watch }
+        })
+        .dir
+}
+
+/// A folder for one test (its work, data or log folder), inside this run's scratch folder so the
+/// run's watchdog removes it too when the test process is killed before the folder's drop runs.
+fn test_folder(kind: &str) -> tempfile::TempDir {
+    let parent = run_scratch().join("tests");
+    std::fs::create_dir_all(&parent).expect("the folder for the tests' folders");
+    tempfile::Builder::new()
+        .prefix(&format!("{kind}-"))
+        .tempdir_in(&parent)
+        .expect("a folder for one test")
+}
+
 fn liveview_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_camerata-ui"))
 }
@@ -145,6 +374,324 @@ fn chrome_path() -> PathBuf {
         return PathBuf::from(p);
     }
     PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+}
+
+/// Say a line on the process's standard error, past the test runner's capture. `eprintln!` is
+/// captured per test and dropped when the test passes, and nothing in the click-through scripts
+/// passes `--nocapture`; the report of a Chrome that died has to survive a green test.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        let _ = writeln!(std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
+/// The Chrome of this test binary run (#1105). It starts when the first test needs it and stays
+/// up for the run; every test opens its own browser context in it (`Target.createBrowserContext`),
+/// so no test sees another's cookies, storage, history or cache, and disposes of the context
+/// when its stack drops. It is replaceable: if it crashes, hangs or loses its browser link, the
+/// next test finds that out before it opens a page and gets a new one, and the report says which
+/// test last had a page in the old one. The watchdog kills every Chrome (and removes the scratch
+/// folder with their profiles) once this process is gone, on every exit path.
+pub(crate) struct SharedChrome {
+    browser: Browser,
+    /// The browser-level connection that makes and disposes of each test's context.
+    link: BrowserLink,
+    pid: Option<u32>,
+    _watch: Killed,
+}
+
+/// Which Chrome the run has now and who last used it.
+struct ChromeHolder {
+    chrome: Option<Arc<SharedChrome>>,
+    /// How many Chromes this run has started.
+    started: u32,
+    /// The test that last asked for a page in the current Chrome.
+    last_user: String,
+}
+
+static HOLDER: Mutex<ChromeHolder> = Mutex::new(ChromeHolder {
+    chrome: None,
+    started: 0,
+    last_user: String::new(),
+});
+
+/// Tests that check things about the run's Chrome itself share this: a test that needs it to stay
+/// the same Chrome between two calls holds it for reading, and a test that kills or replaces
+/// Chrome holds it for writing, so the two never overlap. (A plain stack needs neither: the
+/// replacement happens before its page is opened.)
+static CHROME_USERS: RwLock<()> = RwLock::new(());
+
+/// Held by a test that needs the run's Chrome to stay the same Chrome for as long as it lives.
+#[allow(dead_code)]
+pub(crate) fn keeping_this_chrome() -> RwLockReadGuard<'static, ()> {
+    CHROME_USERS.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Held by a test that kills or replaces the run's Chrome: no test that keeps it is running.
+#[allow(dead_code)]
+pub(crate) fn replacing_chrome() -> RwLockWriteGuard<'static, ()> {
+    CHROME_USERS.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn holder() -> MutexGuard<'static, ChromeHolder> {
+    HOLDER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The name of the test that runs on this thread (the test runner names its threads after them).
+fn running_test() -> String {
+    std::thread::current()
+        .name()
+        .unwrap_or("a thread without a name")
+        .to_string()
+}
+
+/// The run's Chrome: started on first use, and replaced (with a report) if it is no longer
+/// answering.
+pub(crate) fn shared_chrome() -> Arc<SharedChrome> {
+    let mut holder = holder();
+    let asking = running_test();
+    if let Some(chrome) = holder.chrome.clone() {
+        match chrome.alive() {
+            Ok(()) => {
+                holder.last_user = asking;
+                return chrome;
+            }
+            Err(why) => report_dead(&chrome, &why, &holder.last_user, &asking),
+        }
+    }
+    holder.started += 1;
+    let fresh = Arc::new(SharedChrome::start(holder.started));
+    holder.chrome = Some(fresh.clone());
+    holder.last_user = asking;
+    fresh
+}
+
+/// Replace `dead` (a Chrome that gave `why` when a page was asked of it) with a new one, unless
+/// another caller already has.
+fn replace_chrome(dead: &Arc<SharedChrome>, why: &str) -> Arc<SharedChrome> {
+    let mut holder = holder();
+    let asking = running_test();
+    if let Some(current) = holder.chrome.clone() {
+        if !Arc::ptr_eq(&current, dead) {
+            return current;
+        }
+    }
+    report_dead(dead, why, &holder.last_user, &asking);
+    holder.started += 1;
+    let fresh = Arc::new(SharedChrome::start(holder.started));
+    holder.chrome = Some(fresh.clone());
+    holder.last_user = asking;
+    fresh
+}
+
+/// Say which Chrome went and which test had it, then stop it for good (its processes too).
+fn report_dead(chrome: &SharedChrome, why: &str, last_user: &str, asking: &str) {
+    say!(
+        "click-through: the run's Chrome (process {:?}) is not usable ({why}). The last test to \
+         open a page in it was `{last_user}`: if that test failed with a page that went away, \
+         Chrome died there. `{asking}` gets a new Chrome.",
+        chrome.pid
+    );
+    chrome.stop();
+}
+
+impl SharedChrome {
+    /// Start Chrome number `n` of this run, with a profile folder of its own inside the scratch
+    /// folder (a Chrome that was killed leaves its lock in the old profile).
+    fn start(n: u32) -> Self {
+        let chrome = chrome_path();
+        assert!(
+            chrome.exists(),
+            "Google Chrome is not at {} (set CAMERATA_CHROME to its binary). The click-through \
+             tests never skip.",
+            chrome.display()
+        );
+        // The scratch folder is what the watchdog removes; Chrome's profile is inside it.
+        let scratch = run_scratch();
+        let profile = scratch.join(format!("chrome-{n}"));
+        let options = LaunchOptionsBuilder::default()
+            .path(Some(chrome))
+            .headless(true)
+            .window_size(Some(WINDOW))
+            .user_data_dir(Some(profile.clone()))
+            // No background traffic: Chrome's update, sync and safe-browsing calls go nowhere
+            // from a test machine, and each refused one costs startup time and noise.
+            .args(QUIET_CHROME.iter().map(std::ffi::OsStr::new).collect())
+            // Tests wait on servers for minutes at a time and Chrome serves the whole run.
+            .idle_browser_timeout(Duration::from_secs(24 * 3600))
+            .build()
+            .expect("launch options");
+        // The scratch folder's watchdog has been up since the folder was made: if this process
+        // dies before Chrome's own watchdog, the profile folder still names every Chrome to kill.
+        let browser = Browser::new(options).expect("Chrome starts");
+        let pid = browser.get_process_id();
+        let pids: Vec<u32> = pid.into_iter().collect();
+        let watch = watchdog("click-through-watchdog", &pids, scratch);
+        let link = BrowserLink::open(&browser.get_ws_url(), PATIENCE)
+            .unwrap_or_else(|e| panic!("the shared Chrome's browser link: {e}"));
+        Self {
+            browser,
+            link,
+            pid,
+            _watch: watch,
+        }
+    }
+
+    /// Whether Chrome answers on its browser link now (a crashed Chrome, a hung one and a lost
+    /// link all say no, the hung one after [`PATIENCE`]).
+    fn alive(&self) -> Result<(), String> {
+        self.link.contexts().map(|_| ())
+    }
+
+    /// Kill this Chrome's main process (its helpers go with it or with the run's watchdog).
+    fn stop(&self) {
+        if let Some(pid) = self.pid {
+            kill_9(pid);
+        }
+    }
+
+    /// The process id of this run's Chrome: the same for every test.
+    #[allow(dead_code)]
+    pub(crate) fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
+    /// A tab in a browser context of its own. The context is disposed of when the guard drops.
+    /// Tests run one at a time, so every context that exists before this one is made was left by
+    /// an earlier test (its disposal failed): such a context is disposed of first, because its
+    /// page could still reach a later test's server on a reused port. A context that will not go
+    /// is an error, and the caller restarts Chrome.
+    fn try_open_context(self: &Arc<Self>) -> Result<(Arc<Tab>, Context), String> {
+        for left in self.link.contexts()? {
+            say!(
+                "click-through: a browser context an earlier test left open ({left}) is disposed of"
+            );
+            self.link.dispose_context(&left).map_err(|e| {
+                format!("the context {left} an earlier test left open will not go: {e}")
+            })?;
+        }
+        let still = self.link.contexts()?;
+        if !still.is_empty() {
+            return Err(format!(
+                "contexts are still open after they were disposed of: {still:?}"
+            ));
+        }
+        let id = self.link.create_context()?;
+        let context = Context {
+            chrome: self.clone(),
+            id,
+        };
+        let tab = self
+            .new_tab_in(&context.id)
+            .map_err(|e| format!("no tab in the test's browser context: {e}"))?;
+        // A page in a browser context of its own gets the default window, not the size the
+        // browser was started with: lay it out in the viewport the 1440 by 1000 window gave
+        // every page before (its height less the browser's own bar).
+        tab.call_method(Emulation::SetDeviceMetricsOverride {
+            width: WINDOW.0,
+            height: VIEWPORT_HEIGHT,
+            device_scale_factor: 0.0,
+            mobile: false,
+            scale: None,
+            screen_width: None,
+            screen_height: None,
+            position_x: None,
+            position_y: None,
+            dont_set_visible_size: None,
+            screen_orientation: None,
+            display_feature: None,
+            device_posture: None,
+            viewport: None,
+        })
+        .map_err(|e| format!("Chrome would not size the test's page: {e}"))?;
+        Ok((tab, context))
+    }
+
+    /// A tab in the browser context `context_id`.
+    fn new_tab_in(&self, context_id: &str) -> anyhow::Result<Arc<Tab>> {
+        self.browser.new_tab_with_options(CreateTarget {
+            url: "about:blank".to_string(),
+            left: None,
+            top: None,
+            width: Some(WINDOW.0),
+            height: Some(WINDOW.1),
+            window_state: None,
+            browser_context_id: Some(context_id.to_string()),
+            enable_begin_frame_control: None,
+            new_window: None,
+            background: None,
+            for_tab: None,
+            hidden: None,
+        })
+    }
+
+    /// Make a browser context with a page in it and never dispose of it, as a test whose disposal
+    /// failed leaves one: for the test that the next stack clears it. Returns its id.
+    #[allow(dead_code)]
+    pub(crate) fn leave_a_page_open(&self) -> String {
+        let id = self.link.create_context().expect("a context to leave open");
+        self.new_tab_in(&id).expect("a page in the context");
+        id
+    }
+
+    /// The browser contexts open now, apart from the default one.
+    #[allow(dead_code)]
+    pub(crate) fn open_contexts(&self) -> Vec<String> {
+        self.link.contexts().expect("Chrome lists its contexts")
+    }
+}
+
+/// Chrome flags that keep it off the network it does not need.
+const QUIET_CHROME: &[&str] = &[
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--no-default-browser-check",
+];
+
+/// The window Chrome starts with.
+const WINDOW: (u32, u32) = (1440, 1000);
+
+/// The height a page is laid out in inside that window (the browser's own bar takes the rest).
+const VIEWPORT_HEIGHT: u32 = 913;
+
+/// A page in a browser context of its own in the run's Chrome. If the Chrome does not give one
+/// (it died, or a context left by an earlier test would not go), the Chrome is replaced and the
+/// page asked of the new one; the report names the test that last had the old one.
+fn open_page() -> (Arc<Tab>, Context) {
+    let chrome = shared_chrome();
+    match chrome.try_open_context() {
+        Ok(page) => page,
+        Err(why) => {
+            let fresh = replace_chrome(&chrome, &why);
+            fresh.try_open_context().unwrap_or_else(|again| {
+                panic!(
+                    "no page in the run's Chrome, and none in a new one: first ({why}), then \
+                     ({again})"
+                )
+            })
+        }
+    }
+}
+
+/// A test's browser context: disposed of when it drops, on every path, a panic included. A
+/// disposal that fails is said aloud, and the next page asked of Chrome clears the context or
+/// replaces Chrome.
+struct Context {
+    chrome: Arc<SharedChrome>,
+    id: String,
+}
+
+impl Drop for Context {
+    fn drop(&mut self) {
+        if let Err(why) = self.chrome.link.dispose_context(&self.id) {
+            say!(
+                "click-through: the browser context {} could not be disposed of ({why}); the \
+                 next test clears it or gets a new Chrome",
+                self.id
+            );
+        }
+    }
 }
 
 // ── Small helpers ─────────────────────────────────────────────────────────────────────────
@@ -598,9 +1145,10 @@ pub struct Stack {
     /// What the liveview build asked of the server, oldest first.
     log: Log,
     pub tab: Arc<Tab>,
-    // Drop order matters: the tab and browser first, then the processes and the proxy. The
-    // watchdog goes last, once everything it watches is gone.
-    _browser: Browser,
+    // Drop order matters: the tab and its browser context first, then the processes and the
+    // proxy. Chrome itself is the run's (`shared_chrome`). The watchdog goes last, once
+    // everything it watches is gone.
+    _context: Context,
     _liveview: Killed,
     _proxy: Proxy,
     _server: Server,
@@ -698,34 +1246,17 @@ impl Stack {
 
     fn open_with(seed: Seed, hold: Hold, prepare: impl FnOnce(&Path), mount: Mount) -> Self {
         let serial = serial();
-        let (camerata, server_bin) = binaries();
-        let work = tempfile::tempdir().expect("a work folder");
-        let data = tempfile::tempdir().expect("a data folder");
-        let logs = tempfile::tempdir().expect("a log folder");
+        // Chrome and its watchdog are up before anything else is written to the run's scratch
+        // folder, so every exit path removes it.
+        let _ = shared_chrome();
+        let (_camerata, server_bin) = binaries();
+        let work = test_folder("work");
+        let data = test_folder("data");
+        let logs = test_folder("logs");
         let data_dir = data.path().join("seed");
         let state_dir = data.path().join("state");
 
-        let seeded = Command::new(camerata)
-            // No test downloads (#587): every Camerata binary a test starts runs offline.
-            .env("CAMERATA_OFFLINE", "1")
-            .args(["seed-review"])
-            .arg(fixture_dir())
-            .arg("--data-dir")
-            .arg(&data_dir)
-            .args(["--variant", seed.variant])
-            .current_dir(work.path())
-            .env("CAMERATA_NO_KEYCHAIN", "1")
-            // Every spawned binary gets a temp state folder: it never resolves (or moves) the
-            // real state folders of the machine running the tests (issue 342).
-            .env("CAMERATA_STATE_DIR", &state_dir)
-            .output()
-            .expect("the seed command runs");
-        let stdout = String::from_utf8_lossy(&seeded.stdout).into_owned();
-        assert!(
-            seeded.status.success(),
-            "seed-review failed: {stdout}{}",
-            String::from_utf8_lossy(&seeded.stderr)
-        );
+        let stdout = seeded_copy(seed.variant, &data_dir, work.path());
         let project = stdout
             .split("Seeded project ")
             .nth(1)
@@ -755,13 +1286,13 @@ impl Stack {
             }
         };
         let server = format!("http://127.0.0.1:{server_port}");
-        wait_until(PATIENCE, || {
+        wait_until("the server to answer /api/health", PATIENCE, || {
             std::net::TcpStream::connect(("127.0.0.1", server_port)).is_ok()
                 && reqwest_ok(&format!("{server}/api/health"))
         })
-        .unwrap_or_else(|()| {
+        .unwrap_or_else(|timed_out| {
             panic!(
-                "the server did not come up:\n{}",
+                "the server did not come up ({timed_out}):\n{}",
                 read_log(logs.path(), "server.log")
             )
         });
@@ -817,53 +1348,40 @@ impl Stack {
             .expect("the liveview build starts");
         let lv_guard = Killed(lv_child);
         let mut page = String::new();
-        wait_until(PATIENCE, || {
-            let out = read_log(logs.path(), "liveview.log");
-            match out.split("listening on ").nth(1) {
-                Some(rest) if rest.contains('\n') => {
-                    page = rest.lines().next().unwrap_or_default().trim().to_string();
-                    true
+        wait_until(
+            "the liveview build to say where it listens",
+            PATIENCE,
+            || {
+                let out = read_log(logs.path(), "liveview.log");
+                match out.split("listening on ").nth(1) {
+                    Some(rest) if rest.contains('\n') => {
+                        page = rest.lines().next().unwrap_or_default().trim().to_string();
+                        true
+                    }
+                    _ => false,
                 }
-                _ => false,
-            }
-        })
-        .unwrap_or_else(|()| {
+            },
+        )
+        .unwrap_or_else(|timed_out| {
             panic!(
-                "the liveview build did not come up:\n{}{}",
+                "the liveview build did not come up ({timed_out}):\n{}{}",
                 read_log(logs.path(), "liveview.log"),
                 read_log(logs.path(), "liveview.err")
             )
         });
 
-        // Chrome.
-        let chrome = chrome_path();
-        assert!(
-            chrome.exists(),
-            "Google Chrome is not at {} (set CAMERATA_CHROME to its binary). The click-through \
-             tests never skip.",
-            chrome.display()
-        );
-        let profile = logs.path().join("chrome-profile");
-        let options = LaunchOptionsBuilder::default()
-            .path(Some(chrome))
-            .headless(true)
-            .window_size(Some((1440, 1000)))
-            .user_data_dir(Some(profile.clone()))
-            .idle_browser_timeout(Duration::from_secs(300))
-            .build()
-            .expect("launch options");
-        // The watchdog is up before Chrome is: if this process dies between the two, the
-        // profile folder still names every Chrome process to kill.
+        // Chrome: the run's one, and a browser context of this test's own in it.
+        let (tab, context) = open_page();
         let mut pids = vec![lv_guard.0.id()];
         if let Server::Process(child) = &server_guard {
             pids.push(child.0.id());
         }
-        let early_watch = watchdog("click-through-watchdog", &pids, &profile);
-        let browser = Browser::new(options).expect("Chrome starts");
-        pids.extend(browser.get_process_id());
-        let watch = watchdog("click-through-watchdog", &pids, &profile);
-        drop(early_watch);
-        let tab = browser.new_tab().expect("a tab");
+        // The watchdog of this test's processes (Chrome has its own, for the whole run).
+        let watch = watchdog(
+            "click-through-watchdog",
+            &pids,
+            &logs.path().join("no-profile"),
+        );
         tab.set_default_timeout(PATIENCE);
         if let Some(rate) = cpu_slowdown() {
             tab.call_method(Emulation::SetCPUThrottlingRate { rate })
@@ -880,7 +1398,7 @@ impl Stack {
             log,
             tab,
             data,
-            _browser: browser,
+            _context: context,
             _liveview: lv_guard,
             _proxy: proxy,
             _server: server_guard,
@@ -1000,6 +1518,13 @@ impl Stack {
         self.settle(before, screen.boot_reads);
     }
 
+    /// The id of this test's browser context in the run's Chrome (disposed of when the stack
+    /// drops).
+    #[allow(dead_code)]
+    pub fn browser_context(&self) -> &str {
+        &self._context.id
+    }
+
     /// The in-process server of a whole-app stack: what the recorded judgments were asked.
     pub fn app_server(&self) -> &AppServer {
         match &self._server {
@@ -1070,21 +1595,77 @@ impl Stack {
     /// Wait until `expr` is true in the page. On timeout, panic with what the page said, so the
     /// failure reads as an assertion about the screen.
     pub fn wait_for(&self, what: &str, expr: &str) {
-        let start = Instant::now();
-        loop {
-            if self.js_bool(expr) {
-                return;
-            }
-            if start.elapsed() > PATIENCE {
-                let text = self.page_text();
-                panic!(
-                    "timed out waiting for {what} ({expr}). The page said:\n{}\n--- liveview log ---\n{}",
-                    text.chars().take(2500).collect::<String>(),
-                    read_log(self._logs.path(), "liveview.err")
-                );
-            }
-            std::thread::sleep(Duration::from_millis(40));
+        self.wait_for_within(what, expr, PATIENCE);
+    }
+
+    /// [`Self::wait_for`] with its own deadline: the failure says how long it waited, for what,
+    /// what the page said and what the liveview build logged.
+    #[allow(dead_code)]
+    pub fn wait_for_within(&self, what: &str, expr: &str, limit: Duration) {
+        if let Err(timed_out) = wait_on(what, limit, POLL, || self.js_bool(expr)) {
+            panic!(
+                "{timed_out} ({expr}). The page said:\n{}\n--- liveview log ---\n{}",
+                self.page_text().chars().take(2500).collect::<String>(),
+                read_log(self._logs.path(), "liveview.err")
+            );
         }
+    }
+
+    /// Wait until `what` is true of the stack itself (the server's files, the request log): for
+    /// a condition no page expression can see. Fails with `what` and `context()`'s answer.
+    #[allow(dead_code)]
+    pub fn wait_on_state(
+        &self,
+        what: &str,
+        done: impl FnMut() -> bool,
+        context: impl Fn() -> String,
+    ) {
+        if let Err(timed_out) = wait_on(what, PATIENCE, POLL, done) {
+            panic!("{timed_out}: {}", context());
+        }
+    }
+
+    /// Wait until the page has drawn `frames` more animation frames, with nothing in flight at
+    /// the proxy: a quiet stretch measured in the page's own frames, not in wall time. A loaded
+    /// machine draws fewer frames a second, so the stretch grows with the load (#775) and a late
+    /// request still has the same number of frames to show itself in.
+    pub fn wait_frames(&self, frames: u32) {
+        let from = self.js("T.frames()").as_u64().unwrap_or(0);
+        self.wait_for(
+            &format!("the page to draw {frames} more frames"),
+            &format!("T.frames() >= {}", from + u64::from(frames)),
+        );
+    }
+
+    /// Every toast the page has shown since it loaded, oldest first, whether or not it is still
+    /// on screen (one entry for each toast, so two with the same words are two entries). Read what a toast said from here, never from the screen (#775).
+    #[allow(dead_code)]
+    pub fn toasts(&self) -> Vec<String> {
+        // An array comes back from the page as a handle, not a value: ask for its JSON.
+        serde_json::from_str(&self.js_string("JSON.stringify(T.toasts())"))
+            .expect("the page's toast record is a JSON list of strings")
+    }
+
+    /// Wait until a toast reading `text` has been shown since the page loaded, even if it has
+    /// left since. The page records every toast the moment it appears (`T.toasts`), so a loaded
+    /// machine that looks late still finds it; waiting on what is on screen now does not (#775).
+    #[allow(dead_code)]
+    pub fn wait_toast(&self, text: &str) {
+        self.wait_for(
+            &format!("a toast reading {text:?} to have been shown"),
+            &format!("T.sawToast({})", js_str(text)),
+        );
+    }
+
+    /// Wait until `count` toasts reading `text` have been shown since the page loaded. A toast
+    /// that shows the same words as an earlier one is another toast: waiting for the second one
+    /// does not pass on the first.
+    #[allow(dead_code)]
+    pub fn wait_toast_count(&self, text: &str, count: usize) {
+        self.wait_for(
+            &format!("{count} toasts reading {text:?} to have been shown"),
+            &format!("T.toastCount({}) >= {count}", js_str(text)),
+        );
     }
 
     /// Wait until `selector` has an element whose text contains `text`.
@@ -1149,8 +1730,9 @@ impl Stack {
         let mut first_failure: Option<String> = None;
         for attempt in 0..=CLICK_RETRIES {
             self.wait_for(&format!("{what} to click"), mark_expr);
-            // Let the page answer the focus (if the mark gave one) before the press.
-            std::thread::sleep(Duration::from_millis(120));
+            // Let the page answer the focus (if the mark gave one) before the press: it draws
+            // two frames, and the press itself then waits for the page to hold still.
+            self.wait_frames(2);
             // `retry` is judged on the browser's own error text, never on our prefix.
             let (failure, retry) = match self.tab.find_element("[data-t-click]") {
                 Err(e) => {
@@ -1215,14 +1797,13 @@ impl Stack {
     /// time Chrome answers, but the page's listeners are read in a later call, so this waits up
     /// to [`PRESS_LANDS`] for a press to be recorded at all.
     fn press_verdict(&self) -> String {
-        let start = Instant::now();
-        loop {
-            let verdict = self.js_string("T.verdict()");
-            if verdict != "none" || start.elapsed() > PRESS_LANDS {
-                return verdict;
-            }
-            std::thread::sleep(Duration::from_millis(40));
-        }
+        let mut verdict = String::new();
+        // A press that was never recorded is an answer too ("none"), so the wait ends either way.
+        let _ = wait_on("the page to record the press", PRESS_LANDS, POLL, || {
+            verdict = self.js_string("T.verdict()");
+            verdict != "none"
+        });
+        verdict
     }
 
     /// Press one key (a name from the US keyboard layout: `ArrowDown`, `Enter`, `a`, `Escape`).
@@ -1270,19 +1851,21 @@ impl Stack {
 
     /// Wait for the strip to read `expected`, then say so: the end of every test.
     pub fn assert_shell_counts(&self, expected: &Strip) {
-        let start = Instant::now();
-        loop {
-            let seen = self.strip();
-            if &seen == expected {
-                break;
-            }
-            if start.elapsed() > PATIENCE {
-                panic!(
-                    "the strip reads {seen:?}, expected {expected:?}\nstrip text: {:?}",
-                    self.text(".review-strip")
-                );
-            }
-            std::thread::sleep(Duration::from_millis(60));
+        let mut seen = self.strip();
+        let waited = wait_on(
+            "the strip to read the expected counts",
+            PATIENCE,
+            POLL,
+            || {
+                seen = self.strip();
+                &seen == expected
+            },
+        );
+        if let Err(timed_out) = waited {
+            panic!(
+                "{timed_out}: the strip reads {seen:?}, expected {expected:?}\nstrip text: {:?}",
+                self.text(".review-strip")
+            );
         }
         // And the server agrees with the screen: the strip is the server's counts, not a copy
         // of a stale read.
@@ -1423,21 +2006,31 @@ impl Stack {
     /// it. The call log keeps what the app asked; a toast saying the same leaves after a few
     /// seconds, so a loaded machine can look for it too late.
     pub fn wait_for_platform_call(&self, what: &str, after: usize, call: &str) -> Value {
-        let start = Instant::now();
-        loop {
-            let calls = self.platform_calls();
-            if let Some(found) = calls.iter().skip(after).find(|c| c["call"] == call) {
-                return found.clone();
-            }
-            if start.elapsed() > PATIENCE {
-                panic!(
-                    "timed out waiting for {what} (a {call} call after the first {after}). \
-                     The calls: {calls:?}. The page said:\n{}\n--- liveview log ---\n{}",
-                    self.page_text().chars().take(2500).collect::<String>(),
-                    read_log(self._logs.path(), "liveview.err")
-                );
-            }
-            std::thread::sleep(Duration::from_millis(100));
+        let mut found = None;
+        let waited = wait_on(
+            &format!("{what} (a {call} call after the first {after})"),
+            PATIENCE,
+            Duration::from_millis(100),
+            || {
+                found = self
+                    .platform_calls()
+                    .into_iter()
+                    .skip(after)
+                    .find(|c| c["call"] == call);
+                found.is_some()
+            },
+        );
+        match (waited, found) {
+            (Ok(_), Some(found)) => found,
+            (waited, _) => panic!(
+                "{}. The calls: {:?}. The page said:\n{}\n--- liveview log ---\n{}",
+                waited
+                    .err()
+                    .map_or_else(|| "no call found".to_string(), |e| e.to_string()),
+                self.platform_calls(),
+                self.page_text().chars().take(2500).collect::<String>(),
+                read_log(self._logs.path(), "liveview.err")
+            ),
         }
     }
 
@@ -1550,15 +2143,13 @@ fn read_log(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).unwrap_or_default()
 }
 
-fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> Result<(), ()> {
-    let start = Instant::now();
-    while start.elapsed() < limit {
-        if done() {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    Err(())
+/// [`wait_on`] for the processes a stack starts: `what` names the one it waits for.
+fn wait_until(
+    what: &str,
+    limit: Duration,
+    done: impl FnMut() -> bool,
+) -> Result<(), wait::TimedOut> {
+    wait_on(what, limit, Duration::from_millis(50), done).map(|_| ())
 }
 
 /// A string as a JS literal.
@@ -1654,7 +2245,32 @@ impl Strip {
 
 /// Installed into the page after each load. `T.mark` tags the element a real click then targets.
 const HELPERS_JS: &str = r#"
+// Every toast the page showed, and a count of its animation frames, both kept from the first
+// load of this page: the waits on them (`wait_toast`, `wait_frames`) read what happened, not what
+// is on screen at the moment they look (#775).
+if (!window.__recording) {
+  window.__recording = true;
+  window.__toastsSeen = [];
+  // Each toast element is recorded once for each text it shows, so a second toast with the same
+  // words is a second entry: a wait for the second one does not pass on the first.
+  const recorded = new WeakMap();
+  window.__frames = 0;
+  (function frame() { window.__frames += 1; requestAnimationFrame(frame); })();
+  new MutationObserver(() => {
+    for (const m of document.querySelectorAll('.toast-msg')) {
+      const text = (m.textContent || '').trim();
+      if (text && recorded.get(m) !== text) {
+        recorded.set(m, text);
+        window.__toastsSeen.push(text);
+      }
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+}
 window.T = {
+  frames: () => window.__frames,
+  toasts: () => [...window.__toastsSeen],
+  sawToast: (text) => window.__toastsSeen.some((t) => t.includes(text)),
+  toastCount: (text) => window.__toastsSeen.filter((t) => t.includes(text)).length,
   all: (sel) => [...document.querySelectorAll(sel)],
   // Matches on the DOM's own text, which a stylesheet's `text-transform` does not change.
   find: (sel, text) => [...document.querySelectorAll(sel)].find(
