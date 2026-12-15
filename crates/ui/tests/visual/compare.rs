@@ -49,9 +49,13 @@ pub const CAPTURE_HEIGHT: u32 = 1400;
 /// rows (`queue/30k` at 1000); `tree/30k` paints at least 12,000 (a long generated list of
 /// near-identical rows) and keeps only its first rows. Raised from 4800 on 2026-12-10, when the
 /// review lanes' always-drawn undo dock (PR 977) took `queue/30k` at 1000 from 4654 rows past
-/// 4800: its bottom stays compared rather than being cut. The cap is never silent: a state
+/// 4800: its bottom stays compared rather than being cut. Raised again from 5600 on 2026-12-14:
+/// `queue/30k` at 1000 now paints 5558 rows (4833 at 1440; the next tallest state paints 3324),
+/// because the queue lane's narrower Reason column (#1137, round 11) wraps "Unauthenticated
+/// reach" onto two lines, so queue rows are taller. The Queue lane is removed in #1137 part 2,
+/// which takes this state away. The cap is never silent: a state
 /// whose content reaches it fails unless it is named in `CAPPED`.
-pub const MAX_CAPTURE_HEIGHT: u32 = 5600;
+pub const MAX_CAPTURE_HEIGHT: u32 = 6400;
 
 /// A page whose painted content ends within this many rows of `MAX_CAPTURE_HEIGHT` counts as
 /// reaching the cap: a list cut by the window ends on a row boundary, not exactly on the last
