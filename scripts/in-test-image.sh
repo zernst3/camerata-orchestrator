@@ -175,6 +175,15 @@ if [ "$marker" != "$ver" ]; then
   echo "in-test-image: ${tag} carries the marker '${marker}', not its own version '${ver}'; refusing to run in it." >&2
   exit 1
 fi
+# The tools the click-through cleanup tests call must be there: pgrep and pkill come from procps,
+# which the Dockerfile lists so the image always has them. A missing one fails here, by name, not
+# inside a test.
+for tool in pgrep pkill; do
+  if ! docker run --rm --platform "$platform" "$tag" sh -c "command -v ${tool}" > /dev/null 2>&1; then
+    echo "in-test-image: ${tag} has no ${tool} (procps); refusing to run in it." >&2
+    exit 1
+  fi
+done
 if [ "$mode" = image ]; then
   echo "in-test-image: ${tag} is ready"
   exit 0

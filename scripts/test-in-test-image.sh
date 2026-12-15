@@ -77,6 +77,11 @@ case "$1" in
   run)
     # The marker check: docker run --rm <tag> printenv CAMERATA_TEST_IMAGE
     case " $* " in
+      *"command -v"*)
+        # The tools check: the stub image lacks the tool named in STUB_MISSING_TOOL.
+        case " $* " in *"command -v ${STUB_MISSING_TOOL:-no-such-tool}"*) echo "${STUB_MISSING_TOOL}"; exit 1 ;; esac
+        exit 0
+        ;;
       *" printenv CAMERATA_TEST_IMAGE"*)
         echo "${STUB_MARKER:-$(cat "$STUB_EXPECTED_VERSION" 2>/dev/null)}"
         exit 0
@@ -142,6 +147,19 @@ STUB_MARKER="not-the-version" run refuses-a-wrong-marker run echo hello
 [ "$status" -ne 0 ] || fail "exit 0 although the image's marker is not its version"
 grep -q "marker" "$T/out" || fail "the failure does not mention the marker"
 grep -q "^run .* echo hello" "$T/docker.log" && fail "the command ran in an image with the wrong marker"
+
+# 4b. Tools the click-through cleanup tests use (pgrep, pkill: procps, listed so the image always
+# has them) must be in the image, or the script fails closed naming the missing tool.
+: > "$T/images"
+STUB_MISSING_TOOL=pgrep STUB_EXPECTED_VERSION="$T/expected-version" run refuses-an-image-without-pgrep run echo hello
+[ "$status" -ne 0 ] || fail "exit 0 although the image has no pgrep"
+grep -q "pgrep" "$T/out" || fail "the failure does not name the missing tool"
+grep -q "^run .* echo hello" "$T/docker.log" && fail "the command ran in an image without pgrep"
+grep -q "command -v pgrep" "$T/docker.log" || fail "the image was not asked for pgrep"
+: > "$T/images"
+STUB_MISSING_TOOL=pkill STUB_EXPECTED_VERSION="$T/expected-version" run refuses-an-image-without-pkill run echo hello
+[ "$status" -ne 0 ] || fail "exit 0 although the image has no pkill"
+grep -q "command -v pkill" "$T/docker.log" || fail "the image was not asked for pkill"
 
 # 5. A cached archive is loaded instead of building, and a build is saved to the archive folder.
 : > "$T/images"; mkdir -p "$T/archives"
