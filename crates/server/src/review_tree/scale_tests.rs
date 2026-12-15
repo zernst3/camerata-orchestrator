@@ -1,7 +1,7 @@
 //! Nothing in grouping is quadratic: a synthetic 30,000-row report goes through the collapse,
-//! the grouping pass, the tree assembly and the final keying in debug-build time.
-
-use std::time::Instant;
+//! the grouping pass, the tree assembly and the final keying in about twice the work of 15,000
+//! rows. The work is counted by `camerata_test_env::work_meter`, not timed (#1021): a ratio of two
+//! wall times measured at different moments failed when load hit one run and not the other.
 
 use super::*;
 use crate::onboard::Finding;
@@ -66,14 +66,11 @@ fn synthetic_report(n: usize) -> Vec<Finding> {
     rows
 }
 
-fn run(n: usize) -> std::time::Duration {
-    let rows = synthetic_report(n);
-    assert_eq!(rows.len(), n);
-    let tools = ToolMap::builtin();
-
-    let t = Instant::now();
-    let collapsed = collapse_identical(rows, &tools);
-    let collapse_time = t.elapsed();
+/// One pass of the grouping pipeline over `n` synthetic rows: the collapse, the grouping pass,
+/// the tree assembly and the final keying. Returns the report and how many rows collapsed.
+fn group_and_build(rows: Vec<Finding>, tools: &ToolMap) -> (crate::onboard::ScanReport, usize) {
+    let n = rows.len();
+    let collapsed = collapse_identical(rows, tools);
     assert_eq!(
         collapsed.rows.len() + collapsed.collapsed.len(),
         n,
@@ -82,7 +79,6 @@ fn run(n: usize) -> std::time::Duration {
     assert!(!collapsed.collapsed.is_empty(), "the duplicates collapse");
 
     // Group per repo, as the scan does.
-    let t = Instant::now();
     let mut by_repo: std::collections::BTreeMap<String, Vec<Finding>> = Default::default();
     for f in collapsed.rows {
         by_repo.entry(f.repo.clone()).or_default().push(f);
@@ -92,14 +88,12 @@ fn run(n: usize) -> std::time::Duration {
     let mut sub_nodes = Vec::new();
     for (_repo, repo_rows) in by_repo {
         let n = repo_rows.len();
-        let (g, nodes) = group_semantic(repo_rows, &[], &tools, &mut alloc);
+        let (g, nodes) = group_semantic(repo_rows, &[], tools, &mut alloc);
         assert_eq!(g.len(), n, "grouping returns every row");
         grouped.extend(g);
         sub_nodes.extend(nodes);
     }
-    let group_time = t.elapsed();
 
-    let t = Instant::now();
     let mut report = crate::onboard::build_report(
         vec!["acme/svc0".into(), "acme/svc1".into(), "acme/svc2".into()],
         Vec::new(),
@@ -112,40 +106,65 @@ fn run(n: usize) -> std::time::Duration {
     });
     report.attach_tree();
     report.assign_site_keys();
-    let tree_time = t.elapsed();
+    (report, collapsed.collapsed.len())
+}
 
-    let tree = report.tree.as_ref().unwrap();
-    // Full coverage and uniqueness: the union of every node's members is exactly the row keys,
-    // no key is in two nodes and none in zero.
-    super::tree_tests::assert_tree_covers_rows(&report.findings, tree);
-    assert_eq!(
-        report.findings.len(),
-        n - n / 50,
-        "rows_out == rows_in - collapsed"
-    );
-    assert!(report.findings.iter().all(|f| f.group_path.len() == 3));
-    let total = collapse_time + group_time + tree_time;
-    eprintln!(
-        "{n}-row scale: collapse {collapse_time:?}, group {group_time:?}, tree+keys {tree_time:?}, total {total:?}; \
-         {} rows out, {} collapsed, {} nodes",
-        report.findings.len(),
-        collapsed.collapsed.len(),
-        tree.nodes.len()
-    );
-    total
+/// A loose watchdog over each metered pass: it only stops a pass that would otherwise run on,
+/// never a speed bound (#1021); the speed check is the unit ratio. A pass takes about 5 s (15,000
+/// rows) and 10 s (30,000) in a debug build when quiet, and one took 204 s under 16 busy loops on
+/// 4 cores, so the old 120 s line failed with no bug; 600 s is the test budgets' value.
+const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// The pipeline over `n` rows, metered (#1021): the reference units the work meter counted while
+/// it ran, the cheapest of three runs. The rows are built and the result checked outside the
+/// metered window. Each pass runs on its own thread under [`WATCHDOG`].
+fn run(n: usize) -> u64 {
+    let mut cheapest = u64::MAX;
+    for _ in 0..3 {
+        let rows = synthetic_report(n);
+        assert_eq!(rows.len(), n);
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let tools = ToolMap::builtin();
+            let _ = done.send(camerata_test_env::work_meter::metered(|| {
+                group_and_build(rows, &tools)
+            }));
+        });
+        let m = finished.recv_timeout(WATCHDOG).unwrap_or_else(|e| {
+            panic!("{n} rows did not finish within the {WATCHDOG:?} watchdog: {e}")
+        });
+        let (report, collapsed) = m.value;
+        let tree = report.tree.as_ref().unwrap();
+        // Full coverage and uniqueness: the union of every node's members is exactly the row
+        // keys, no key is in two nodes and none in zero.
+        super::tree_tests::assert_tree_covers_rows(&report.findings, tree);
+        assert_eq!(
+            report.findings.len(),
+            n - n / 50,
+            "rows_out == rows_in - collapsed"
+        );
+        assert!(report.findings.iter().all(|f| f.group_path.len() == 3));
+        eprintln!(
+            "{n}-row scale: {} reference units, {:?} (logged only); {} rows out, {collapsed} \
+             collapsed, {} nodes",
+            m.units,
+            m.elapsed,
+            report.findings.len(),
+            tree.nodes.len()
+        );
+        cheapest = cheapest.min(m.units);
+    }
+    cheapest
 }
 
 #[test]
-fn thirty_thousand_rows_collapse_group_and_build_a_tree_in_reasonable_time() {
+fn thirty_thousand_rows_collapse_group_and_build_a_tree_in_linear_work() {
     let half = run(ROWS / 2);
     let full = run(ROWS);
+    eprintln!("cheapest of three: {half} units for 15,000 rows, {full} for 30,000");
+    // Doubling the rows must not much more than double the work: nothing is quadratic.
     assert!(
-        full.as_secs() < 120,
-        "30,000 rows must group in reasonable debug time, took {full:?}"
-    );
-    // Doubling the rows must not much more than double the time: nothing is quadratic.
-    assert!(
-        full.as_secs_f64() < half.as_secs_f64() * 3.5 + 1.0,
-        "time grew faster than linearly: 15,000 rows took {half:?}, 30,000 took {full:?}"
+        full < half * 7 / 2,
+        "work grew faster than linearly: 15,000 rows took {half} reference units, 30,000 took {full}"
     );
 }

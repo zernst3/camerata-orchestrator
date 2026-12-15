@@ -429,9 +429,17 @@ fn group_decisions_missing_records_and_split_rules_are_in_the_tree() {
     assert!(text.contains("API-VERSIONING-1"), "{text}");
 }
 
+/// The speed budget of building the held tree of 30,000 rows, in reference units of the work
+/// meter (`camerata_test_env::work_meter`). Quiet, a build costs about 140 units on a 4 core Linux
+/// machine, where it takes about 0.55 s of wall time in a debug build; the budget keeps the old
+/// 1.5 s bound's headroom over that (2.7 times). Measured against work the same machine does over the
+/// same window, it does not move with the machine's load the way wall time does (#1021).
+const HELD_TREE_BUDGET_UNITS: u64 = 380;
+
 /// At the scale of a large run (the 30,000 site fixture, every row held), the tree is built in
-/// time linear in the rows: well under a second even in a debug build. The old builder scanned
-/// every row it had placed for each new one, which is quadratic.
+/// time linear in the rows. The old builder scanned every row it had placed for each new one,
+/// which is quadratic. The check is the work meter's count, not a wall time (#1021): the cheapest
+/// of three builds, so one build's noise is taken out and a slow builder is slow in all three.
 #[test]
 fn the_tree_of_thirty_thousand_held_rows_is_built_quickly() {
     let ds = crate::test_support::review_fixtures::dataset_30k();
@@ -458,17 +466,30 @@ fn the_tree_of_thirty_thousand_held_rows_is_built_quickly() {
         ..ExportGateView::default()
     };
     assert!(gate.held.len() >= 30_000, "{}", gate.held.len());
-    let start = std::time::Instant::now();
-    let t = held_tree(&gate, &ds.tree);
-    let took = start.elapsed();
+    let mut cheapest: Option<(u64, std::time::Duration)> = None;
+    let mut tree = None;
+    for _ in 0..3 {
+        let run = camerata_test_env::work_meter::metered(|| held_tree(&gate, &ds.tree));
+        if cheapest.is_none_or(|(best, _)| run.units < best) {
+            cheapest = Some((run.units, run.elapsed));
+        }
+        tree = Some(run.value);
+    }
+    let (units, wall) = cheapest.expect("three builds ran");
+    let t = tree.expect("three builds ran");
+    eprintln!(
+        "30,000 held rows: tree built (cheapest of three) in {units} reference units of a budget \
+         of {HELD_TREE_BUDGET_UNITS} ({wall:?} wall, not asserted)"
+    );
     assert_eq!(
         t.iter().map(|a| a.count).sum::<usize>(),
         gate.held.len(),
         "every row once"
     );
     assert!(
-        took < std::time::Duration::from_millis(1500),
-        "30,000 held rows took {took:?}"
+        units <= HELD_TREE_BUDGET_UNITS,
+        "the cheapest of three builds of 30,000 held rows cost {units} reference units, over the \
+         budget of {HELD_TREE_BUDGET_UNITS} ({wall:?} wall)"
     );
 }
 
