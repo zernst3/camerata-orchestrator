@@ -2473,6 +2473,12 @@ pub async fn audit_repos_with_llm_controlled(
     //     floor, architectural checkers, preview linters, dep-audit — with `run_ai_review`
     //     forced false, and the block reason stashed into `ai_blocked_reason` on the final
     //     report so a no-key scan is a real (partial) result, never a silent empty table.
+    //
+    // #1159: the block is recorded only for an AI review that was ASKED FOR. A deterministic only
+    // run on a project with no key asked for no review, so nothing was blocked and nothing failed:
+    // it plans no AI part, carries no block reason and ends complete. A run that did ask for the
+    // review still records the block and fails closed (a failed "AI review (all passes)" part).
+    let ai_review_requested = run_ai_review;
     let mut run_ai_review = run_ai_review;
     let mut ai_blocked_reason: Option<String> = None;
     if let crate::llm::BackendResolution::Blocked { message } = &backend_resolution {
@@ -2485,7 +2491,9 @@ pub async fn audit_repos_with_llm_controlled(
             report.ai_blocked_reason = Some(message.clone());
             return (report, incremental_prior.cloned().unwrap_or_default());
         }
-        ai_blocked_reason = Some(message.clone());
+        if ai_review_requested {
+            ai_blocked_reason = Some(message.clone());
+        }
         run_ai_review = false;
     }
     // W16: THE SCAN SET. Every rule the corpus declares `inspectable = false` is dropped
@@ -7845,6 +7853,146 @@ mod tests {
         // A real scan happened, so the manifest reflects it (not the empty/default shape of
         // the fully-aborted path) — it carries the current schema version.
         assert!(manifest.is_current());
+    }
+
+    /// The block message every #1159 test below hands in.
+    const NO_KEY: &str = "This project is set to the Anthropic API backend, but no API key is \
+                          configured. Add an Anthropic API key (or switch the backend to Cli) to run.";
+
+    /// One `audit_repos` call with the two halves as given, over the planted-secret repository and
+    /// no corpus. The only thing a #1159 test varies is the halves and the backend resolution.
+    async fn audit_with(
+        run_ai_review: bool,
+        run_deterministic: bool,
+        backend_resolution: crate::llm::BackendResolution,
+    ) -> (ScanReport, crate::scan_cache::ScanManifest) {
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+        let (_dir, sources) = scratch_repo_with_secret();
+        audit_repos(
+            &crate::credentials::MemoryCredentialStore::new(),
+            &sources,
+            &[],
+            Vec::new(),
+            None,
+            None,
+            crate::ai_audit::ScanMode::Parallel,
+            false,
+            None,
+            None,
+            None,
+            false,
+            true,
+            run_ai_review,
+            run_deterministic,
+            None,
+            backend_resolution,
+            None,
+            &std::collections::HashMap::new(),
+        )
+        .await
+    }
+
+    /// #1159: a deterministic only inspection on a project with no key asked for no AI review, so
+    /// nothing failed. The block is recorded only for a review that was asked for. Before the fix
+    /// the run recorded the block, pushed a failed "AI review (all passes)" part and ended
+    /// incomplete, so Export product was refused on a run that did what it was told.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn blocked_resolution_with_the_ai_review_not_requested_is_a_complete_run() {
+        let (report, manifest) = audit_with(
+            false,
+            true,
+            crate::llm::BackendResolution::Blocked {
+                message: NO_KEY.to_string(),
+            },
+        )
+        .await;
+        assert!(
+            report.ai_blocked_reason.is_none(),
+            "no AI review was asked for, so none was blocked: {:?}",
+            report.ai_blocked_reason
+        );
+        assert!(
+            !report
+                .failed_passes
+                .iter()
+                .any(|f| f.pass == crate::report_export::coverage_gaps::AI_REVIEW_ALL_PASSES),
+            "no AI review part may be planned for a run that did not ask for one: {:?}",
+            report.failed_passes
+        );
+        assert!(
+            report.incomplete_reasons().is_empty(),
+            "a deterministic only run is complete: {:?}",
+            report.incomplete_reasons()
+        );
+        assert!(
+            !report.blocked && !report.gated,
+            "a real result, not a refused run"
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.rule_id == "SEC-NO-HARDCODED-SECRETS-1"),
+            "the floor still finds the planted secret: {:?}",
+            report.findings
+        );
+        assert!(
+            !manifest.ai_covered,
+            "the AI did not look, so the cache says so"
+        );
+    }
+
+    /// #1159, twin 1: a run that DID ask for the AI review with no key still fails closed, with the
+    /// same reason as before: the block is recorded, a failed "AI review (all passes)" part names
+    /// it and the run is incomplete.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn blocked_resolution_with_the_ai_review_requested_still_fails_closed() {
+        let (report, _manifest) = audit_with(
+            true,
+            true,
+            crate::llm::BackendResolution::Blocked {
+                message: NO_KEY.to_string(),
+            },
+        )
+        .await;
+        assert_eq!(report.ai_blocked_reason.as_deref(), Some(NO_KEY));
+        let parts: Vec<_> = report
+            .failed_passes
+            .iter()
+            .filter(|f| f.pass == crate::report_export::coverage_gaps::AI_REVIEW_ALL_PASSES)
+            .collect();
+        assert_eq!(parts.len(), 1, "{:?}", report.failed_passes);
+        assert_eq!(parts[0].reason, NO_KEY);
+        assert_eq!(parts[0].class, crate::ai_audit::FailureClass::AuthOrBilling);
+        assert!(
+            !report.incomplete_reasons().is_empty(),
+            "a blocked AI review the operator asked for is an incomplete run"
+        );
+    }
+
+    /// #1159, twin 2: a deterministic only run WITH a key asks no model anything: the report
+    /// carries no spend, no AI error and no failed part, and the cache says the AI did not look.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_deterministic_only_run_with_a_key_makes_no_model_call() {
+        let (report, manifest) = audit_with(false, true, crate::llm::BackendResolution::Api).await;
+        let usage = report.actual_usage.as_ref().expect("the run's own meter");
+        assert_eq!(
+            (usage.calls, usage.input_tokens, usage.output_tokens),
+            (0, 0, 0),
+            "a model call leaves usage on the meter: {usage:?}"
+        );
+        assert!(report.ai_error.is_none(), "{:?}", report.ai_error);
+        assert!(report.ai_blocked_reason.is_none());
+        assert!(
+            report.failed_passes.is_empty(),
+            "{:?}",
+            report.failed_passes
+        );
+        assert!(report.incomplete_reasons().is_empty());
+        assert!(!manifest.ai_covered);
     }
 
     /// The AI-only edge case: `run_ai_review: true, run_deterministic: false`. With nothing
