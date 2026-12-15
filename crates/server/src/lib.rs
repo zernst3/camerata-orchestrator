@@ -36,6 +36,7 @@
 // rule in the crate's own source (#281).
 #![forbid(unsafe_code)]
 
+pub mod add_by_url;
 pub mod ai_audit;
 pub mod api_agent_driver;
 pub mod app_dirs;
