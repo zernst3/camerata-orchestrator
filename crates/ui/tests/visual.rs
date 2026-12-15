@@ -8,20 +8,23 @@
 //! missing baseline, a baseline whose state no longer exists, a missing Chrome and a Chrome whose
 //! major version differs from `baselines/CHROME_VERSION` are all failures, never skips.
 //!
-//! Run it with `scripts/visual-check.sh` (feature `visual-baselines`: the committed baselines are
-//! macOS Chrome renders, so the default GitHub CI does not build this target). The UI checks
-//! job (#1105) points `CAMERATA_VISUAL_BASELINES` at a folder of its own and runs this same test
-//! against a Linux set it just approved, report only (`scripts/ci-visual-linux.sh`). After a reviewed change, re-approve
-//! with `scripts/visual-approve.sh [screen/state ...]`. The pure comparison it uses lives in
+//! Run it with `scripts/visual-check.sh` (feature `visual-baselines`; the default GitHub CI does
+//! not build this target). The committed baselines are renders of the pinned test image (#1105,
+//! story 1b): `scripts/in-test-image.sh visual` is the gate result, and the UI checks job runs it
+//! against them. After a reviewed change, re-approve inside the image only
+//! (`scripts/in-test-image.sh run scripts/visual-approve.sh [screen/state ...]`; the script and
+//! the `visual_approve` test refuse anywhere else). The pure comparison it uses lives in
 //! `visual/compare.rs`, unit-tested without Chrome by `visual_compare.rs` in every default run.
 //!
 //! # Determinism
 //!
-//! The gallery pages link web fonts from Google Fonts. A network fetch would make a screenshot
-//! depend on connectivity, so Chrome runs with every hostname unresolvable
-//! (`--host-resolver-rules`); `file://` pages are unaffected and the pages draw with the CSS
-//! font stack's local fallbacks. The baselines are therefore the local-font rendering on the
-//! platform recorded in `CHROME_VERSION`, not the Inter rendering an agent sees by hand.
+//! The gallery pages draw with the fonts the app bundles (Inter and JetBrains Mono,
+//! `crates/ui/src/fonts.rs`), which the gallery writes beside its pages and each page links by a
+//! relative path. Nothing is fetched, and Chrome runs with every hostname unresolvable
+//! (`--host-resolver-rules`) so that a stray network load would fail the page instead of
+//! changing it; `file://` pages are unaffected. No rule falls back to a system face, so the
+//! baselines are the same renders on every machine that runs the pinned image, on the platform
+//! recorded in `CHROME_VERSION`.
 //!
 //! # Screenshots (#608)
 //!
@@ -771,6 +774,9 @@ fn the_states_chrome_failed_on_are_photographed_the_same_twenty_times_slower() {
 #[test]
 #[ignore = "re-approves baselines; run it through scripts/visual-approve.sh"]
 fn visual_approve() {
+    if let Err(why) = check_approval_environment(std::env::var("CAMERATA_TEST_IMAGE").ok().as_deref()) {
+        panic!("{why}");
+    }
     let (chrome, version) = installed_chrome();
     let _ = chrome;
     let baselines = baselines_dir();

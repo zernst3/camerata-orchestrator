@@ -385,7 +385,8 @@ Colima) and on GitHub's arm64 Linux runners (`ubuntu-24.04-arm`), and under emul
 | Browser | Chrome for Testing, the version the baselines were approved with (`baselines/CHROME_VERSION`). `scripts/ci-install-chrome.sh` checks the zip against a pinned SHA-256 and a pinned MD5 (Google's own recorded hash of the object) and checks that the binary reports the pinned version. Any difference fails the build and installs nothing. |
 | Rust | The toolchain is pinned by **version only**: the channel in `rust-toolchain.toml`, with its components. rustup checks each component against that release's manifest, but the image holds no checksum of its own for it. `rustup-init` is pinned by a versioned URL and a SHA-256 (`RUSTUP_VERSION` and `RUSTUP_INIT_SHA256_AARCH64` in the Dockerfile). The CI job needs no Rust toolchain on the runner itself, so nothing outside the image is unpinned. |
 | typst | `scripts/ci-install-typst.sh`, checked against a pinned SHA-256 (the export click-through reads a PDF). |
-| Locale, time zone | `LANG=LC_ALL=C.UTF-8`, `TZ=UTC`. |
+| Fonts | The two families the UI bundles: **Inter** (text) and **JetBrains Mono** (every monospace rule), the very files the PDF report ships (`crates/server/templates/fonts/`, SIL OFL 1.1, unmodified). The app serves them to the page itself (`crates/ui/src/fonts.rs`: inline in the desktop window, `/__fonts/<file>` in the liveview build, a `fonts/` folder beside the gallery pages), so a screenshot loads nothing from the network and no rule falls back to a system face (`ui-monospace`, `SFMono-Regular` and `Menlo` are gone from the CSS). The image also installs the same files system wide, with `ci/test-image/fonts.conf` making them the defaults for `sans-serif`, `system-ui`, `serif` and `monospace` and fixing grayscale anti-aliasing and light hinting, so a glyph the bundled faces lack falls back the same way everywhere. `scripts/check-image-fonts.sh` checks all of it inside the image (CI runs it). |
+| Locale, time zone | `LANG=LC_ALL=C.UTF-8`, `TZ=UTC`. `scripts/check-image-fonts.sh` checks both, and the marker, inside the image. |
 | Window size, device scale | Fixed by the tests: 1440x1000, `--force-device-scale-factor=1`. |
 | Marker | `CAMERATA_TEST_IMAGE` holds the image's version, the hash of every file it is built from. The runner script refuses to run in an image whose marker is not the version it asked for. |
 
@@ -407,18 +408,33 @@ rebuilt only when one changes. The repository is mounted at `/work`, the contain
 user, and build output goes to `target/test-image`, never to the Mac's own `target/`. The first
 build of the workspace in the image is a full build.
 
-**What the visual check does today.** The committed baselines in
-`crates/ui/tests/visual/baselines/` are still macOS Chrome renders, so `scripts/visual-check.sh`
-inside the image stops at "platform differs" and `scripts/visual-approve.sh` still works outside
-the image. Both change with story 1b (bundled fonts, and re-approving all 198 baselines in the
-image, with the visual reviewer's per-image verdicts), which is also when `visual-approve.sh`
-starts refusing to run outside the image. Until then the CI job runs `scripts/ci-visual-linux.sh`
-in the image, **report only**: it approves a baseline set of its own into
-`target/test-image/visual-linux-baselines` (through `CAMERATA_VISUAL_BASELINES`), then checks a
-second render against it, and uploads the set as the `visual-linux-baselines` artifact and the
-actual and diff images as `visual-diff`. A green result shows only that the capture is stable from
-one render to the next; it cannot show that a screen changed, because the baselines come from the
-same commit. The committed macOS set is never read or rewritten by that step.
+**Where the baselines come from.** The committed baselines in `crates/ui/tests/visual/baselines/`
+are the **image's own renders** (Chrome for Testing on Linux arm64 with the bundled fonts); the
+`CHROME_VERSION` file there records the Chrome version and `linux-aarch64`. `scripts/visual-check.sh`
+compares against them, and a run inside the image (`scripts/in-test-image.sh visual`) is the only
+one that is a gate result. **Approval runs only in the image**: `scripts/visual-approve.sh`
+checks the image's marker (`CAMERATA_TEST_IMAGE`) first and, without it, refuses with the command
+to use and starts nothing (the `visual_approve` test refuses the same way when run through
+`cargo` directly). Outside the image `visual-check.sh` still runs, with its own exit status, and
+ends with "debugging aid, not a gate result". `scripts/test-visual-scripts.sh` tests both.
+
+```bash
+scripts/in-test-image.sh run scripts/visual-approve.sh                    # re-approve every changed state
+scripts/in-test-image.sh run scripts/visual-approve.sh tree/markers       # only these states, both widths
+```
+
+A builder without Docker approves on GitHub: start the UI checks workflow by hand on the branch
+with **approve_baselines** set (`gh workflow run ui-checks.yml --ref <branch> -f approve_baselines=true`).
+That runs the `approve-baselines` job (and no checks), which approves inside the image and uploads
+`crates/ui/tests/visual/baselines/` as the `visual-baselines-approved` artifact; `gh run download`
+it into the repository, look at every changed image, and commit them. After a reviewed change the
+approved set shows exactly the files whose pixels changed.
+
+**Re-approving everything (#1105, story 1b).** Moving the baselines from the Mac to the image, and
+bundling the fonts, changed every pixel, so all of them were re-approved once from the image. Any
+open pull request that has baselines of its own merges the integration branch and re-approves from
+the image; a baseline it did not approve in the image is rejected by the visual check's platform
+check. The reviewer's verdict per image is still part of every approval.
 
 **The CI job** is `.github/workflows/ui-checks.yml`. It runs for every pull request into
 `feat/audit-report-export` and `main` and after each merge to either. It is **not a required
@@ -427,8 +443,8 @@ become blocking only after about three green gates, a later owner call. It build
 image, builds the server, the
 liveview binary and the test binaries inside it, runs `scripts/clickthrough.sh --no-fail-fast`
 there (**a red click-through fails the job**; a click-through that fails only in the container
-gets a fix or an issue of its own, never a skip or a looser wait) and then the report-only visual
-check.
+gets a fix or an issue of its own, never a skip or a looser wait) and then the visual check
+against the committed baselines (a difference fails the job).
 
 **The image cache.** The built image is kept as a tar archive in `$RUNNER_TEMP/test-image-archive`
 (outside `target/`, which cache actions clean) by `actions/cache`, keyed on the image's tag, the

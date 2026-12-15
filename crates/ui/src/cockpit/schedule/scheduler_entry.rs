@@ -416,7 +416,7 @@ fn EntryDialog(
                     "data-control": MARK_DIALOG_TEXT,
                     readonly: true,
                     rows: "16",
-                    style: "width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;",
+                    style: "width: 100%; font-family: \"JetBrains Mono\", monospace; font-size: 12px;",
                     value: "{text}",
                 }
                 div { class: "onboard-leave-actions",

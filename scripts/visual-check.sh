@@ -13,6 +13,11 @@
 # On a failure the actual and diff PNGs are written under target/visual-diff/. After a reviewed
 # change, re-approve with scripts/visual-approve.sh.
 #
+# The baselines are the pinned test image's renders (#1105), so only a run inside the image
+# (CAMERATA_TEST_IMAGE set by the image) is a gate result: scripts/in-test-image.sh visual. Outside
+# it the check still runs, with the exit status it would have had, and says at the end that the
+# result is "debugging aid, not a gate result". Tested by scripts/test-visual-scripts.sh.
+#
 # Each worker drives one headless Chrome over the DevTools protocol and photographs a page only once
 # it is ready (loaded, fonts loaded, the viewport at the size asked for, every running animation
 # and transition settled, a frame drawn with the layout still and nothing moving), each shot in a
@@ -26,4 +31,12 @@ set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
-exec cargo test -p camerata-ui --features visual-baselines --test visual "$@"
+status=0
+cargo test -p camerata-ui --features visual-baselines --test visual "$@" || status=$?
+
+if [ -z "${CAMERATA_TEST_IMAGE:-}" ]; then
+  echo >&2
+  echo "visual-check: debugging aid, not a gate result (exit status ${status}). This run was outside the pinned test image," >&2
+  echo "so its pixels need not match the baselines. For the gate result run scripts/in-test-image.sh visual." >&2
+fi
+exit "$status"

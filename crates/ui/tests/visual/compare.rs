@@ -449,6 +449,19 @@ pub fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
+/// Baselines are approved only inside the pinned test image, which sets `CAMERATA_TEST_IMAGE`
+/// (#1105): the image is their source of truth, so every machine compares against the same pixels.
+/// `scripts/visual-approve.sh` refuses first; this is the same refusal for a run that calls
+/// `cargo test ... visual_approve` directly. An empty marker is no marker.
+pub fn check_approval_environment(marker: Option<&str>) -> Result<(), String> {
+    match marker.map(str::trim) {
+        Some(m) if !m.is_empty() => Ok(()),
+        _ => Err("refusing to approve baselines outside the pinned test image: they are the \
+                  image's renders. Run scripts/in-test-image.sh run scripts/visual-approve.sh"
+            .to_string()),
+    }
+}
+
 /// The content `scripts/visual-approve.sh` writes to `baselines/CHROME_VERSION`.
 pub fn version_file_content(version: &str) -> String {
     format!("{version}\n{}\n", platform())

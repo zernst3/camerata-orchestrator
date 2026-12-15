@@ -113,3 +113,27 @@ fn the_notices_and_the_readme_note_spell_license_the_american_way() {
         );
     }
 }
+
+/// The two fonts the app and the report bundle are listed with their license (#1105, story 1b), and
+/// the license files that travel with them are the OFL.
+#[test]
+fn the_bundled_fonts_are_in_the_notices_with_their_license() {
+    let text = notices();
+    for (name, license_file) in [
+        ("Inter (Regular, Italic, SemiBold, SemiBold Italic)", "Inter-OFL.txt"),
+        ("JetBrains Mono (Regular)", "JetBrainsMono-OFL.txt"),
+    ] {
+        let line = text
+            .lines()
+            .find(|l| l.starts_with(&format!("| {name} |")))
+            .unwrap_or_else(|| panic!("no notices row for {name}"));
+        assert!(line.contains("SIL OFL 1.1"), "{line}");
+        let license = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("templates/fonts")
+                .join(license_file),
+        )
+        .unwrap_or_else(|e| panic!("{license_file} must ship with the font: {e}"));
+        assert!(license.contains("SIL Open Font License, Version 1.1"), "{license_file}");
+    }
+}

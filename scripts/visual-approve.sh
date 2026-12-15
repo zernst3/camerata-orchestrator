@@ -11,7 +11,23 @@
 # changed, so the reviewer sees exactly what was re-approved; look at them (and at
 # `git diff --stat`) before committing. A state that no longer exists has its baselines removed
 # when no state is named.
+#
+# Approval runs only inside the pinned test image (#1105): the image is the baselines' source of
+# truth, so the same pixels come out on every machine. The image sets CAMERATA_TEST_IMAGE; without
+# it this script refuses, prints where approval runs and starts nothing (fail closed). Run it as
+#
+#   scripts/in-test-image.sh run scripts/visual-approve.sh [screen/state ...]
+#
+# Tested by scripts/test-visual-scripts.sh.
 set -euo pipefail
+
+if [ -z "${CAMERATA_TEST_IMAGE:-}" ]; then
+  echo "visual-approve: refusing to approve baselines outside the pinned test image." >&2
+  echo "The baselines are the image's renders, so approval runs only inside it. Run:" >&2
+  echo "  scripts/in-test-image.sh run scripts/visual-approve.sh $*" >&2
+  echo "(docs/UI_TESTING.md, \"Test container\"). Nothing was changed." >&2
+  exit 1
+fi
 
 cd "$(git rev-parse --show-toplevel)"
 

@@ -324,6 +324,35 @@ fn liveview_serves_only_the_review_lanes() {
             "{other} must not be served"
         );
     }
+    // The fonts come from the app itself (#1105): the bundled files and their license files are
+    // served, nothing else under that path is, and the page has drawn with both families.
+    for file in [
+        "Inter-Regular.ttf",
+        "Inter-SemiBold.ttf",
+        "JetBrainsMono-Regular.ttf",
+        "Inter-OFL.txt",
+        "JetBrainsMono-OFL.txt",
+    ] {
+        assert_eq!(
+            support::get_status(&format!("{}/__fonts/{file}", stack.page)).0,
+            200,
+            "{file} is served by the app"
+        );
+    }
+    for other in ["README.md", "Courier-Prime.ttf", "..%2FCargo.toml"] {
+        assert_eq!(
+            support::get_status(&format!("{}/__fonts/{other}", stack.page)).0,
+            404,
+            "/__fonts/{other} must not be served"
+        );
+    }
+    assert_eq!(
+        stack.js_string(
+            "[...new Set([...document.fonts].filter(f => f.status === 'loaded').map(f => f.family))].sort().join('|')"
+        ),
+        "Inter|JetBrains Mono",
+        "the page draws with the bundled Inter and JetBrains Mono, loaded from the app"
+    );
     stack.assert_shell_counts(&Strip {
         unresolved: 16,
         total: 32,

@@ -14,7 +14,8 @@
 # typst, with the locale, the time zone and the Chrome path fixed.
 #
 # The tag is the hash of every file the image is built from (the Dockerfile, the Chrome wrapper,
-# rust-toolchain.toml and the three install scripts), so the image is rebuilt exactly when one of
+# the fontconfig rules, the bundled font files and their licenses, rust-toolchain.toml and the three
+# install scripts), so the image is rebuilt exactly when one of
 # them changes. A missing image is built once. After building or loading, the image's own marker
 # (CAMERATA_TEST_IMAGE) must equal the version it was built for, or the script fails.
 #
@@ -62,6 +63,14 @@ sha_of() {
 image_files=(
   "ci/test-image/Dockerfile"
   "ci/test-image/chrome-in-image"
+  "ci/test-image/fonts.conf"
+  "crates/server/templates/fonts/Inter-Regular.ttf"
+  "crates/server/templates/fonts/Inter-Italic.ttf"
+  "crates/server/templates/fonts/Inter-SemiBold.ttf"
+  "crates/server/templates/fonts/Inter-SemiBoldItalic.ttf"
+  "crates/server/templates/fonts/JetBrainsMono-Regular.ttf"
+  "crates/server/templates/fonts/Inter-OFL.txt"
+  "crates/server/templates/fonts/JetBrainsMono-OFL.txt"
   "rust-toolchain.toml"
   "scripts/ci-apt-deps.sh"
   "scripts/ci-install-chrome.sh"

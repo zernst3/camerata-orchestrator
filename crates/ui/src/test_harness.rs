@@ -1,14 +1,13 @@
 //! The one server-side-rendering helper for the cockpit's views (review spec section 1, rule 3).
 //!
 //! `render_props` renders any props-only component to a complete HTML document carrying the app's
-//! real stylesheet (`style::GLOBAL_CSS`) and the web-fonts link, so the same function serves a unit
+//! real stylesheet (`style::GLOBAL_CSS`) and the bundled fonts' `@font-face` rules, so the same function serves a unit
 //! test (assert on the markup) and the gallery subcommand (write a page an agent can screenshot).
 //! Older per-file `VirtualDom` helpers keep working; new screens use this one.
 
 use dioxus::prelude::*;
 
 use crate::style::GLOBAL_CSS;
-use camerata_ui::desktop_chrome::GOOGLE_FONTS_LINK;
 
 /// What a static page needs that the app window does not: the app clips its window to the viewport
 /// and scrolls inside panes, so a page that rendered a whole screen would show only its first
@@ -29,12 +28,25 @@ pub fn render_props<P: Clone + 'static>(component: fn(P) -> Element, props: P) -
     document("Camerata gallery", &render_fragment(component, props))
 }
 
-/// Wrap already-rendered `body` markup in the same document shell `render_props` uses.
+/// Where a gallery page finds the bundled fonts: the gallery writes them once into `fonts/` at its
+/// root (`gallery::write_gallery`), and every page sits one folder below it, next to its screen's
+/// other states. The page names the files relative to itself, so it needs no server and no network.
+pub const GALLERY_FONTS_PREFIX: &str = "../fonts/";
+
+/// Wrap already-rendered `body` markup in the same document shell `render_props` uses, for a page
+/// one folder below the gallery's root.
 pub fn document(title: &str, body: &str) -> String {
+    document_with_fonts(title, body, GALLERY_FONTS_PREFIX)
+}
+
+/// [`document`] for a page whose bundled fonts are found under `fonts_prefix` (the gallery's own
+/// index sits at the root, one level up).
+pub fn document_with_fonts(title: &str, body: &str, fonts_prefix: &str) -> String {
+    let font_faces = camerata_ui::fonts::font_face_css(fonts_prefix);
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>{title}</title>\n{GOOGLE_FONTS_LINK}\n<style>{GLOBAL_CSS}</style>\n\
+         <title>{title}</title>\n<style>{font_faces}</style>\n<style>{GLOBAL_CSS}</style>\n\
          <style>{PAGE_OVERRIDES}</style>\n</head>\n\
          <body>\n<div class=\"app-root\">{body}</div>\n</body>\n</html>\n"
     )
@@ -74,8 +86,12 @@ mod tests {
             "the global stylesheet is inlined whole"
         );
         assert!(
-            html.contains("fonts.googleapis.com"),
-            "the fonts link is present"
+            html.contains("@font-face") && html.contains("url(\"../fonts/Inter-Regular.ttf\")"),
+            "the bundled fonts are linked relative to the page"
+        );
+        assert!(
+            !html.contains("http://") && !html.contains("https://"),
+            "no font (or anything else) is fetched from the network"
         );
         assert!(html.contains("<meta name=\"viewport\""));
     }

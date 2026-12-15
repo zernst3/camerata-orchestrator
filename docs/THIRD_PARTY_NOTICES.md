@@ -1,6 +1,6 @@
 # Third-party notices
 
-Camerata does not ship the programs and packages below. It downloads each one on first use, from the source named in its row, into its own tooling folder (see `docs/USER_GUIDE.md`, "Camerata installs every scan tool itself"), and runs it there as a separate program. Each download keeps the license files its release carries. `lzma-rs` and the gitoxide crates in the last section are the exception: they are Rust libraries compiled into Camerata.
+Camerata does not ship the programs and packages below. It downloads each one on first use, from the source named in its row, into its own tooling folder (see `docs/USER_GUIDE.md`, "Camerata installs every scan tool itself"), and runs it there as a separate program. Each download keeps the license files its release carries. `lzma-rs`, the gitoxide crates in the last section and the two fonts in the section on fonts are the exception: they are compiled into Camerata.
 
 The license of each package is the one its own release metadata declares (`package-lock.json` for npm packages; the package index's metadata for Python packages, as written there, or the project's LICENSE file where the metadata names none). The table is checked against the pins, the lockfile and the requirements by `crates/server/src/pinned_tools/notices_tests.rs`, so a version bump that forgets this file fails the build.
 
@@ -14,6 +14,15 @@ The license of each package is the one its own release metadata declares (`packa
 | osv-scanner | v1.9.2 | Apache-2.0 | https://github.com/google/osv-scanner/releases/download/v1.9.2/ |
 | typst | 0.15.0 | Apache-2.0 (its `LICENSE` and `NOTICE` are installed beside the binary) | https://github.com/typst/typst/releases/download/v0.15.0/ |
 | lzma-rs | 0.3.0 | MIT (compiled into Camerata; unpacks the Typst archive) | https://crates.io/crates/lzma-rs/0.3.0 |
+
+## Fonts
+
+Camerata bundles two font families, **unmodified**, inside the app (`crates/ui/src/fonts.rs`) and the PDF report (`crates/server/templates/fonts/`). Both are licensed under the **SIL Open Font License, Version 1.1**, which allows bundling the fonts with software, including software that is sold, as long as each font's license file travels with it, the fonts are not sold on their own and they are not modified. Each license file (`Inter-OFL.txt`, `JetBrainsMono-OFL.txt`) is embedded in the app beside its font, served beside it by the liveview build and written beside it by the review gallery. Nothing is downloaded.
+
+| Name | Version | License | Source |
+|---|---|---|---|
+| Inter (Regular, Italic, SemiBold, SemiBold Italic) | 4.1 | SIL OFL 1.1 (copyright The Inter Project Authors) | https://github.com/rsms/inter/releases/tag/v4.1 |
+| JetBrains Mono (Regular) | 2.304 | SIL OFL 1.1 (copyright The JetBrains Mono Project Authors) | https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304 |
 
 ## semgrep and the Python packages it needs
 
