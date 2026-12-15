@@ -46,6 +46,9 @@ pub struct CloneJob {
     /// The folder the repository goes under: it lands at `<parent>/<owner>/<repository>`, the
     /// layout every workspace folder already uses.
     pub parent: PathBuf,
+    /// Make `parent` (and any folder above it that is missing) first. Set only after the
+    /// operator accepted the folder. Whatever this made is removed again if the clone fails.
+    pub create_parent: bool,
 }
 
 /// A finished clone.
@@ -127,6 +130,23 @@ impl CloneError {
     }
 }
 
+impl CloneError {
+    /// A stable word for the screen to branch on.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::ParentMissing(_) => "folder_missing",
+            Self::TargetExists(_) => "already_exists",
+            Self::NoToken { .. } => "no_token",
+            Self::TokenRejected { .. } => "token_rejected",
+            Self::NotFound { .. } => "not_found",
+            Self::Network => "network",
+            Self::Empty { .. } => "empty",
+            Self::Local(_) => "local",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
 impl std::fmt::Display for CloneError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message())
@@ -169,9 +189,9 @@ impl Drop for StopOnDrop {
     }
 }
 
-/// Clone `job` and report on `progress`. On any error nothing is left behind.
+/// Clone `job` and report on `progress`. On any error nothing is left behind: not the clone, not
+/// the hidden working folder, and not a folder this call made for the destination.
 pub async fn clone_repo(job: CloneJob, progress: CloneProgress) -> Result<Cloned, CloneError> {
-    let full_name = job.repo.full_name();
     // The address the clone runs against carries no credentials, by construction: a remote with
     // a user name or password in it is refused before anything is made.
     let authority_end = job.remote_url.find("://").map_or(0, |i| i + 3);
@@ -184,6 +204,50 @@ pub async fn clone_repo(job: CloneJob, progress: CloneProgress) -> Result<Cloned
             "the repository address holds a user name, which is never used".to_string(),
         ));
     }
+    let mut made = Vec::new();
+    if !job.parent.is_dir() {
+        if !job.create_parent {
+            return Err(CloneError::ParentMissing(job.parent.clone()));
+        }
+        made = make_folders(&job.parent).map_err(|e| local(&e, job.token.as_ref()))?;
+    }
+    let result = clone_in(job, progress).await;
+    if result.is_err() {
+        for folder in made.iter().rev() {
+            // `remove_dir` only removes an empty folder: never anything the operator put there.
+            let _ = std::fs::remove_dir(folder);
+        }
+    }
+    result
+}
+
+/// Make `path` and every missing folder above it, returning the ones made (outermost first).
+fn make_folders(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut missing = Vec::new();
+    let mut at = Some(path);
+    while let Some(folder) = at {
+        if folder.exists() {
+            break;
+        }
+        missing.push(folder.to_path_buf());
+        at = folder.parent();
+    }
+    missing.reverse();
+    let mut made = Vec::new();
+    for folder in &missing {
+        if let Err(e) = std::fs::create_dir(folder) {
+            for done in made.iter().rev() {
+                let _ = std::fs::remove_dir(done);
+            }
+            return Err(e);
+        }
+        made.push(folder.clone());
+    }
+    Ok(made)
+}
+
+async fn clone_in(job: CloneJob, progress: CloneProgress) -> Result<Cloned, CloneError> {
+    let full_name = job.repo.full_name();
     if !job.parent.is_dir() {
         return Err(CloneError::ParentMissing(job.parent.clone()));
     }

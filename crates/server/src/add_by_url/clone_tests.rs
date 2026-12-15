@@ -45,6 +45,7 @@ fn job(
         remote_url: remote.url(owner, name),
         token: token.and_then(Token::new),
         parent: parent.to_path_buf(),
+        create_parent: false,
     }
 }
 
@@ -595,6 +596,7 @@ async fn a_remote_address_with_a_user_part_is_never_used() {
         remote_url: "https://x-access-token:made-up@github.com/acme/portal.git".to_string(),
         token: None,
         parent: parent.path().to_path_buf(),
+        create_parent: false,
     };
     let error = clone_repo(job, CloneProgress::new())
         .await
@@ -610,6 +612,7 @@ async fn a_remote_address_with_a_user_part_is_never_used() {
         remote_url: "https://github.com/acme/portal.git".to_string(),
         token: None,
         parent: parent.path().to_path_buf(),
+        create_parent: false,
     };
     assert_eq!(
         destination(&job.parent, &job.repo),
@@ -746,4 +749,60 @@ fn every_message_reads_as_a_sentence_and_none_says_scan() {
         assert!(!text.contains('\u{2014}'), "{text}");
         assert_eq!(text, error.to_string());
     }
+}
+
+// ── A folder the operator accepted is made, and only then ─────────────────────────────────
+
+#[tokio::test]
+async fn an_accepted_folder_is_made_for_the_clone_and_kept_when_it_works() {
+    let remote = TestRemote::start(Access::Public);
+    remote.add_repo("acme", "portal", &FILES);
+    let base = tempfile::tempdir().unwrap();
+    let parent = base.path().join("Camerata").join("repos");
+    let mut job = job(&remote, "acme", "portal", &parent, None);
+    job.create_parent = true;
+
+    let cloned = clone_repo(job, CloneProgress::new()).await.unwrap();
+
+    assert_eq!(cloned.path, parent.join("acme").join("portal"));
+    assert!(cloned.path.join("README.md").is_file());
+}
+
+#[tokio::test]
+async fn a_folder_made_for_a_clone_that_fails_is_removed_again_and_one_that_was_there_is_not() {
+    let remote = TestRemote::start(Access::Public);
+    let base = tempfile::tempdir().unwrap();
+    // `Camerata` is the operator's already; `repos` below it is what the clone makes.
+    std::fs::create_dir_all(base.path().join("Camerata")).unwrap();
+    std::fs::write(base.path().join("Camerata/notes.txt"), "mine").unwrap();
+    let parent = base.path().join("Camerata").join("repos");
+    let mut job = job(&remote, "acme", "nope", &parent, None);
+    job.create_parent = true;
+
+    let error = clone_repo(job, CloneProgress::new()).await.unwrap_err();
+
+    assert!(matches!(error, CloneError::NotFound { .. }), "{error:?}");
+    assert!(
+        !parent.exists(),
+        "the folder the clone made was left behind"
+    );
+    assert_eq!(names(&base.path().join("Camerata")), ["notes.txt"]);
+}
+
+#[tokio::test]
+async fn a_folder_is_never_made_unless_it_was_accepted() {
+    let remote = TestRemote::start(Access::Public);
+    remote.add_repo("acme", "portal", &FILES);
+    let base = tempfile::tempdir().unwrap();
+    let parent = base.path().join("Camerata").join("repos");
+
+    let error = clone_repo(
+        job(&remote, "acme", "portal", &parent, None),
+        CloneProgress::new(),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(error, CloneError::ParentMissing(parent));
+    assert_eq!(names(base.path()), Vec::<String>::new());
 }

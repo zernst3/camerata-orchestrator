@@ -12,7 +12,9 @@
 
 pub mod address;
 pub mod clone;
+pub mod jobs;
 pub mod progress;
+pub mod routes;
 pub mod token_guard;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -22,3 +24,7 @@ pub mod test_remote;
 mod address_tests;
 #[cfg(test)]
 mod clone_tests;
+#[cfg(test)]
+mod jobs_tests;
+#[cfg(test)]
+mod routes_tests;
