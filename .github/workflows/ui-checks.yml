@@ -64,9 +64,10 @@ name: UI checks (Linux)
 # Caches and artifacts. The repository's Actions caches are near GitHub's 10 GB limit. This
 # workflow writes NO cache bytes per run: the build is handed from the build jobs to the shards as
 # run artifacts (retention 1 day), which are not part of the cache quota, and the shards restore
-# the image archive (read only). The one cache write is the image archive (about 850 MB), saved by
-# one job after a miss on a push to main or the integration branch, or on a run started by hand that
-# asks for it, never on a pull request (.github/actions/test-image).
+# the image archive (read only; after a miss they download the archive the `image` job built, also a
+# run artifact). The one cache write is the image archive (about 850 MB), saved by the `image` job
+# after a miss on a push to main or the integration branch, or on a run started by hand that asks
+# for it, never on a pull request (.github/actions/test-image).
 
 on:
   pull_request:
@@ -99,10 +100,12 @@ env:
 
 jobs:
   # GitHub's arm64 Linux runner (free on a public repository, 4 CPUs and 16 GB, 100+ GB of disk) is
-  # the image's own architecture, so nothing runs under emulation. The three build jobs run at
-  # once; each starts from the image and compiles only its own part.
-  build-server:
-    name: Build the server binaries
+  # the image's own architecture, so nothing runs under emulation. The `image` job comes first and
+  # alone: after a cache miss it builds the pinned image once (3 min 40 s) and hands it to the rest,
+  # so the three build jobs after it do not all fetch packages from one mirror at the same time. The
+  # build jobs then run at once; each starts from the image and compiles only its own part.
+  image:
+    name: Test image
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -111,8 +114,21 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/test-image
         with:
-          # The one job that may save the image archive to the cache (after a miss, on a push).
+          # The one job that builds the image after a miss and the one that may save the archive to
+          # the cache (after a miss, on a push or a run started by hand that asks for it).
+          build: "true"
           save: "true"
+
+  build-server:
+    name: Build the server binaries
+    needs: image
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/test-image
       - name: Build camerata and camerata-server
         run: ./scripts/ci-gate.sh "Build the server binaries" ./scripts/in-test-image.sh run scripts/ui-build.sh server
       - name: Hand the server binaries to the shards
@@ -126,6 +142,7 @@ jobs:
 
   build-clickthrough:
     name: Build the click-through tests
+    needs: image
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     outputs:
@@ -159,6 +176,7 @@ jobs:
 
   build-visual:
     name: Build the visual test
+    needs: image
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     outputs:
@@ -335,7 +353,7 @@ jobs:
   # only; the rest of it is not) and the proof.
   ui-checks:
     name: UI checks in the test container (click-throughs, visual report only)
-    needs: [build-server, build-clickthrough, build-visual, clickthrough, visual, verify]
+    needs: [image, build-server, build-clickthrough, build-visual, clickthrough, visual, verify]
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
@@ -351,6 +369,7 @@ jobs:
               status=1
             fi
           }
+          check "Test image" "${{ needs.image.result }}"
           check "Build the server binaries" "${{ needs.build-server.result }}"
           check "Build the click-through tests" "${{ needs.build-clickthrough.result }}"
           check "Build the visual test" "${{ needs.build-visual.result }}"

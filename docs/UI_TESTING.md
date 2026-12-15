@@ -429,11 +429,12 @@ become blocking only after about three green gates, a later owner call. The chec
 it (a click-through that fails only in the container gets a fix or an issue of its own, never a
 skip or a looser wait); the pixel step of the visual check is report only.
 
-**Shards (#1105, story 2).** One run is three build jobs, then shards, then a proof. Everything
+**Shards (#1105, story 2).** One run is an image job, three build jobs, then shards, then a proof. Everything
 runs in the test image, on the arm64 runner.
 
 | Job | What it does |
 |---|---|
+| `image` | Restores the test image from the cache, or after a miss builds it once and hands the archive to every other job as the run artifact `ui-test-image` (so three jobs do not build it at once from the same package mirror). |
 | `build-server` | `cargo build -p camerata -p camerata-server`, staged as the run artifact `ui-build-server`. |
 | `build-clickthrough` | Builds every `clickthrough*` test binary and the liveview binary (`liveview-review`), lists each binary's tests (`--list`, without the `#[ignore]`d ones), makes the plan and proves it covers the list. Staged as `ui-build-clickthrough`; the plan alone as `ui-plan-clickthrough`. |
 | `build-visual` | The same for the `visual` test binary (feature `visual-baselines`) and its own liveview binary. |
@@ -483,7 +484,7 @@ scripts/in-test-image.sh run scripts/ui-shard-run.sh clickthrough 3 10
 **Cache and artifact bytes.** The workflow writes **no cache bytes per run**: the build is handed on
 as run artifacts (retention 1 day, compression level 1, not part of the 10 GB cache quota) and the
 shards only restore the image archive. The one cache write is the image archive (about 850 MB in the
-cache), saved by `build-server` through `.github/actions/test-image` after a miss, on a push to
+cache), saved by `image` through `.github/actions/test-image` after a miss, on a push to
 `main` or `feat/audit-report-export`, or on a run started by hand with `save_image_cache` ticked, never
 on a pull request. Re-running
 one failed shard reuses the run's artifacts; it does not rebuild. A run re-run after a day has to
@@ -493,8 +494,9 @@ build again.
 (outside `target/`, which cache actions clean) by `actions/cache`, keyed on the image's tag, the
 hash of every file it is built from. A run with a cache hit prints `in-test-image: loading` and
 skips the build. The repository's Actions caches are near GitHub's 10 GB limit, so a **pull request
-only restores** the cache. A pull request therefore builds the image itself (in every job, in parallel) until
-the integration branch has saved one.
+only restores** the cache. A pull request therefore builds the image once, in the `image` job, and the other jobs download it
+as a run artifact (retention 1 day, not part of the cache quota) until the integration branch has
+saved one.
 
 **What stays outside the container, and why.** Only things outside the click-through harness:
 

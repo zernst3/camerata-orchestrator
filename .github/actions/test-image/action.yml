@@ -7,15 +7,24 @@ description: >
 # of this repository (reviewed with the workflow that uses it), and the one action it uses is pinned
 # to a full commit SHA with its version in the trailing comment. It reads no secret.
 #
-# The image archive (about 850 MB in the cache, 1.3 GB unpacked) is RESTORED by every job and SAVED
-# by at most one: the job that passes `save: "true"`. It saves only after a miss, and only on a push to
-# main or the integration branch or on a run started by hand that asks for it (`save_image_cache`). A pull request restores and never saves, so
-# pull requests add nothing to the repository's 10 GB cache budget. After a miss every job builds the
-# image itself (3 min 40 s) and nothing is cached until the next push to the integration branch.
+# The image archive (about 850 MB in the cache, 1.3 GB unpacked) is RESTORED by every job. After a
+# miss ONE job builds it (the one that passes `build: "true"`, the `image` job that every other job
+# waits for) and hands the archive to the others as a run artifact (retention 1 day, not part of the
+# cache quota); the others download it instead of building. Three jobs that build at once all
+# fetch their packages from the same mirror at the same time, which took over 25 minutes on a first
+# try, against 3 min 40 s for one build. The archive is SAVED to the cache by at most one job: the
+# one that passes `save: "true"`. It saves only after a miss, and only on a push to main or the
+# integration branch or on a run started by hand that asks for it (`save_image_cache`). A pull
+# request restores and never saves, so pull requests add nothing to the repository's 10 GB cache
+# budget.
 
 inputs:
   save:
     description: 'Pass "true" in the one job that may save the archive to the cache (after a miss, on a push to main or the integration branch or a run started by hand that asks for it).'
+    required: false
+    default: "false"
+  build:
+    description: 'Pass "true" in the one job that builds the image after a miss and uploads it for the other jobs. Every other job downloads that upload after a miss.'
     required: false
     default: "false"
 
@@ -37,9 +46,27 @@ runs:
       with:
         path: ${{ runner.temp }}/test-image-archive
         key: ${{ steps.image.outputs.key }}
+    # After a miss every job but the builder takes the archive the builder uploaded.
+    - name: Download the test image archive built earlier in this run
+      if: ${{ inputs.build != 'true' && steps.image-cache.outputs.cache-hit != 'true' }}
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ui-test-image
+        path: ${{ runner.temp }}/test-image-archive
+    # The builder after a hit has nothing to do: the others load the archive when they need it.
     - name: Build or load the test image
+      if: ${{ inputs.build != 'true' || steps.image-cache.outputs.cache-hit != 'true' }}
       shell: bash
       run: ./scripts/ci-gate.sh "Test image" ./scripts/in-test-image.sh image
+    - name: Hand the test image archive to the other jobs
+      if: ${{ inputs.build == 'true' && steps.image-cache.outputs.cache-hit != 'true' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ui-test-image
+        path: ${{ runner.temp }}/test-image-archive
+        if-no-files-found: error
+        retention-days: 1
+        compression-level: 1
     # Saved right after the image is there, so a red test later does not lose it.
     - name: Save the test image archive
       if: ${{ inputs.save == 'true' && steps.image-cache.outputs.cache-hit != 'true' && ((github.event_name == 'workflow_dispatch' && github.event.inputs.save_image_cache == 'true') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/audit-report-export'))) }}
