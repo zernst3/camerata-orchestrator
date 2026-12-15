@@ -351,7 +351,7 @@ fn a_new_run_records_the_folder_its_path_leads_to() {
 
 /// A byte-for-byte copy of the folder `from` (its `.git` included) at `to`.
 #[cfg(unix)]
-fn copy_folder(from: &Path, to: &Path) {
+pub(super) fn copy_folder(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
