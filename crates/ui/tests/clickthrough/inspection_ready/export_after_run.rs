@@ -106,9 +106,8 @@ fn every_row_the_gate_holds_after_a_run_can_be_decided_in_the_tree_so_the_export
                 "the place question for {place} cannot be committed, so the row stays held: {}",
                 stack.text(".queue-reason-prompt")
             );
-            stack.type_into(
+            stack.enter(
                 ".queue-reason-prompt .queue-reason-input",
-                "",
                 "the credential literal is a real one and is rotated",
             );
             stack.click(".queue-reason-prompt .queue-prompt-commit", "");

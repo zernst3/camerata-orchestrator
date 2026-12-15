@@ -190,7 +190,7 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
                 "the reason prompt",
                 "T.count('.queue-reason-input') === 1 && T.has('.queue-reason-prompt', 'required')",
             );
-            stack.type_into(".queue-reason-input", "", reason);
+            stack.enter(".queue-reason-input", reason);
             stack.click(".queue-prompt-commit", "");
         } else {
             assert_eq!(
@@ -212,15 +212,11 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
     let rows_before = stack.js("T.count('.site-row')").as_u64().unwrap();
     stack.click(".site-detail-merge", "");
     stack.wait_for("the merge form", "T.count('.site-detail-merge-form') === 1");
-    stack.type_into(
-        ".site-detail-merge-form .site-detail-input",
-        "",
-        &target.place,
-    );
+    stack.enter(".site-detail-merge-form .site-detail-input", &target.place);
     stack.click(".site-detail-candidate", &target.place);
     stack.wait_for("the pick", "T.count('.site-detail-candidate.picked') === 1");
     let reason = "the same query is built twice, one site covers both";
-    stack.type_into(".site-detail-merge-form .queue-reason-input", "", reason);
+    stack.enter(".site-detail-merge-form .queue-reason-input", reason);
     stack.click(".site-detail-merge-form .queue-prompt-commit", "");
     stack.wait_for(
         "the merge on the row",
@@ -246,7 +242,7 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
     stack.ctrl_key("k");
     stack.wait_for("the palette", "T.count('.pal-overlay') === 1");
     let all_lines = stack.js("T.count('.pal-row')").as_u64().unwrap();
-    stack.type_into(".pal-input", "", "needed");
+    stack.enter(".pal-input", "needed");
     stack.wait_for("one line", "T.count('.pal-row') === 1");
     assert!(
         stack.text(".pal-row").contains("needs a decision"),

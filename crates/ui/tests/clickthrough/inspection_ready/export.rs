@@ -129,8 +129,12 @@ fn the_export_package_is_saved_where_the_operator_chose_and_holds_the_findings()
     // The results screen read the gate when it opened: the operator comes back to it, as they
     // would after deciding the rows elsewhere, and the clear gate shows the button.
     stack.reload();
+    let before = stack.mark();
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
+    // The button is drawn before the gate has been read, so the page is let to settle on that
+    // read (and the decisions it needs) before Export is pressed.
+    stack.settle(before, &["/review/export-gate"]);
     stack.watch_toasts();
     stack.wait_for(
         "the Export button",

@@ -145,7 +145,7 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
 
     // Exclusions: a pattern that matches no file is saved and said to refuse a start; one that
     // matches a file is saved clean.
-    stack.type_into("#scan-exclusions-text", "", "portal/no-such-folder/**");
+    stack.enter("#scan-exclusions-text", "portal/no-such-folder/**");
     stack.click("#scan-exclusions-save", "Save list");
     stack.wait_for(
         "the pattern that matches no file",
@@ -154,7 +154,7 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
     assert!(stack
         .text(".scan-exclusions-editor")
         .contains("portal/no-such-folder/**"));
-    stack.type_into("#scan-exclusions-text", "", "");
+    stack.clear_field("#scan-exclusions-text");
     stack.click("#scan-exclusions-save", "Save list");
     stack.wait_for(
         "the cleared list to be saved",
@@ -168,7 +168,7 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
         "Acme Corporation",
         "the field shows the name the project holds"
     );
-    stack.type_into("#inspection-client-name", "", CLIENT);
+    stack.enter("#inspection-client-name", CLIENT);
     stack.key("Tab");
     stack.wait_for_toast("Client name saved.");
     let project = get_json(&format!("{}/api/projects", stack.server))
@@ -221,7 +221,7 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
         "the line for checks with no model",
         "T.has('#inspection-run .audit-model-hint', 'Calls no model and costs nothing.')",
     );
-    stack.type_into("#inspection-spend-limit", "", "12.5");
+    stack.enter("#inspection-spend-limit", "12.5");
     assert_eq!(
         stack.js_string("document.querySelector('#inspection-spend-limit').value"),
         "12.5"

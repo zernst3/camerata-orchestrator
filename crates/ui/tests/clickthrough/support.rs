@@ -1005,7 +1005,7 @@ impl Stack {
     /// (`landing`) to show and settle. The Projects home must be showing.
     #[allow(dead_code)]
     pub fn create_project(&self, name: &str, landing: &Screen) {
-        self.type_into(".pg-create .addressee-input", "", name);
+        self.enter(".pg-create .addressee-input", name);
         let before = self.mark();
         self.click(".pg-create .btn-run", "Create & open");
         self.wait_for_screen(landing);
@@ -1081,24 +1081,59 @@ impl Stack {
             .unwrap_or_else(|| panic!("no dollar figure on {line:?}"))
     }
 
+    /// Type `value` into the first field matching `selector`, replacing what it held, and wait
+    /// until the field has held it for a moment: the key presses reach the page after the call
+    /// returns, and the liveview round trip of each key can briefly put an earlier value back, so
+    /// a press or a read made at once would see a half-typed or empty field (#1193).
+    #[allow(dead_code)]
+    pub fn enter(&self, selector: &str, value: &str) {
+        self.type_into(selector, "", value);
+        let read = format!("document.querySelector({}).value", js_str(selector));
+        let start = Instant::now();
+        let mut held_since: Option<Instant> = None;
+        loop {
+            if self.js_string(&read) == value {
+                let since = *held_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_millis(400) {
+                    return;
+                }
+            } else {
+                held_since = None;
+            }
+            if start.elapsed() > PATIENCE {
+                panic!(
+                    "timed out waiting for {selector} to hold {value:?}; it holds {:?}",
+                    self.js_string(&read)
+                );
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Clear the first field matching `selector` as a person does: focusing selects what it
+    /// holds and Backspace removes it (typing nothing would send no key at all). Waits until the
+    /// field is empty.
+    #[allow(dead_code)]
+    pub fn clear_field(&self, selector: &str) {
+        self.wait_for(
+            &format!("{selector} to take focus"),
+            &format!("T.focus({}, '')", js_str(selector)),
+        );
+        self.key("Backspace");
+        self.wait_for(
+            &format!("{selector} to be empty"),
+            &format!("document.querySelector({}).value === ''", js_str(selector)),
+        );
+    }
+
     /// Set the Spend limit field of the "This run" block to `limit` (blank clears it), as a person
     /// types it (#1193). The pre-flight must be closed.
     #[allow(dead_code)]
     pub fn set_spend_limit(&self, limit: &str) {
         if limit.is_empty() {
-            // Focusing selects what the field holds, and Backspace removes it, as a person
-            // clearing the field does (typing nothing would send no key at all).
-            self.wait_for(
-                "the Spend limit field to clear",
-                "T.focus('#inspection-spend-limit', '')",
-            );
-            self.key("Backspace");
-            self.wait_for(
-                "the Spend limit field to be empty",
-                "document.querySelector('#inspection-spend-limit').value === ''",
-            );
+            self.clear_field("#inspection-spend-limit");
         } else {
-            self.type_into("#inspection-spend-limit", "", limit);
+            self.enter("#inspection-spend-limit", limit);
         }
     }
 

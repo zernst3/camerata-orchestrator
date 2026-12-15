@@ -130,7 +130,7 @@ fn the_preflight_shows_the_estimate_the_spend_limit_and_every_refusal_before_sta
 
     // An exclusion that matches no file is refused before Start, naming the pattern.
     stack.click("#preflight-back", "Back");
-    stack.type_into("#scan-exclusions-text", "", "portal/no-such-folder/**");
+    stack.enter("#scan-exclusions-text", "portal/no-such-folder/**");
     stack.click("#scan-exclusions-save", "Save list");
     stack.wait_for(
         "the exclusion to be saved",
