@@ -10,7 +10,7 @@
 # test's tolerance (or is new). It rewrites baselines/CHROME_VERSION and prints the files it
 # changed, so the reviewer sees exactly what was re-approved; look at them (and at
 # `git diff --stat`) before committing. A state that no longer exists has its baselines removed
-# when no state is named.
+# when no state is named. It also writes crates/ui/tests/visual/BASELINE_SOURCE (`test-image`).
 #
 # Approval runs only inside the pinned test image (#1105): the image is the baselines' source of
 # truth, so the same pixels come out on every machine. The image sets CAMERATA_TEST_IMAGE; without
@@ -33,6 +33,15 @@ cd "$(git rev-parse --show-toplevel)"
 
 CAMERATA_VISUAL_APPROVE_STATES="$*" \
   cargo test -p camerata-ui --features visual-baselines --test visual visual_approve -- --ignored --nocapture
+
+# Say where the committed baselines come from, for the release gate (it reads this file to know it
+# must run the visual check inside the image, never natively). Written only for the committed set:
+# a run that approves into another folder (CAMERATA_VISUAL_BASELINES) leaves it alone.
+if [ -z "${CAMERATA_VISUAL_BASELINES:-}" ]; then
+  printf '%s\n%s\n' \
+    "# The visual baselines are rendered in the pinned test container (#1105 1b); run the visual check inside it, never natively." \
+    "test-image" > crates/ui/tests/visual/BASELINE_SOURCE
+fi
 
 echo
 echo "Baseline files changed in the working tree (new, modified or removed):"

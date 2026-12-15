@@ -415,7 +415,7 @@ compares against them, and a run inside the image (`scripts/in-test-image.sh vis
 one that is a gate result. **Approval runs only in the image**: `scripts/visual-approve.sh`
 checks the image's marker (`CAMERATA_TEST_IMAGE`) first and, without it, refuses with the command
 to use and starts nothing (the `visual_approve` test refuses the same way when run through
-`cargo` directly). Outside the image `visual-check.sh` still runs, with its own exit status, and
+`cargo` directly). The file `crates/ui/tests/visual/BASELINE_SOURCE` (a comment line and the one line `test-image`) says so for the release gate, which reads it to run the visual check inside the image and never natively; `visual-approve.sh` keeps it, and `scripts/test-visual-scripts.sh` checks it. Outside the image `visual-check.sh` still runs, with its own exit status, and
 ends with "debugging aid, not a gate result". `scripts/test-visual-scripts.sh` tests both.
 
 ```bash

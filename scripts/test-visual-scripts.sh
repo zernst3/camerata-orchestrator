@@ -91,6 +91,33 @@ if grep -q "debugging aid" "$T/out"; then fail "a check inside the image must no
 run "check, inside the image, fails" "$CHECK" set 101
 [ "$status" -eq 101 ] || fail "check inside the image must keep its own status 101, got $status"
 
+# 5. BASELINE_SOURCE: the release gate reads it to know the visual check runs in the image. It is in
+# the repository with a comment line and the one line `test-image`, and an approval in the image
+# keeps it so (an approval into another folder leaves it alone).
+source_file="$here/../crates/ui/tests/visual/BASELINE_SOURCE"
+want_comment="# The visual baselines are rendered in the pinned test container (#1105 1b); run the visual check inside it, never natively."
+scenario="baseline source file"
+: > "$T/out"
+[ -f "$source_file" ] || fail "crates/ui/tests/visual/BASELINE_SOURCE is missing"
+[ "$(grep -vc '^#' "$source_file")" = 1 ] || fail "BASELINE_SOURCE must hold exactly one line besides comments"
+[ "$(grep -v '^#' "$source_file")" = "test-image" ] || fail "BASELINE_SOURCE must hold the line test-image"
+[ "$(head -n 1 "$source_file")" = "$want_comment" ] || fail "BASELINE_SOURCE must start with the comment line naming the test container"
+cp "$source_file" "$T/source.before"
+run "approve in the image keeps BASELINE_SOURCE" "$APPROVE" set 0
+cmp -s "$source_file" "$T/source.before" || fail "approval in the image changed BASELINE_SOURCE"
+printf 'native\n' > "$source_file"
+run "approve in the image restores BASELINE_SOURCE" "$APPROVE" set 0
+[ "$(grep -v '^#' "$source_file")" = "test-image" ] || fail "approval in the image must write test-image into BASELINE_SOURCE"
+cp "$T/source.before" "$source_file"
+printf 'native\n' > "$source_file"
+scenario="approve into another folder leaves BASELINE_SOURCE"
+: > "$T/log"
+env CAMERATA_TEST_IMAGE=0123456789abcdef CAMERATA_VISUAL_BASELINES="$T/other" PATH="$T/bin:$PATH" \
+  STUB_LOG="$T/log" bash "$APPROVE" > "$T/out" 2>&1 < /dev/null
+[ "$(cat "$source_file")" = "native" ] || fail "an approval into another folder must leave BASELINE_SOURCE alone"
+cp "$T/source.before" "$source_file"
+cmp -s "$source_file" "$T/source.before" || fail "the test did not restore BASELINE_SOURCE"
+
 if [ "$failures" -ne 0 ]; then
   echo "test-visual-scripts: $failures failure(s)" >&2
   exit 1
