@@ -7,8 +7,29 @@
 //! test. A step that does not work today is not faked: a clearly marked `STEP MARKER` comment sits
 //! where its story adds its own step function and its call. The stories that fill the markers are
 //! #1184 (A0 packaged app), #1185 (A1 the key row), #1186 (A3 clone by URL), #1187 (A4 a failed
-//! Propose rules), #1188 (A7 crash and resume), #1133 (A8 every major problem decided), #1189 (A10
-//! open an earlier inspection after a restart).
+//! Propose rules), #1188 (A7 crash and resume), #1133 (A8 every major problem decided), #1129 (A9a
+//! the client text says "inspection" everywhere), #1159 (A9b a deterministic only inspection
+//! exports with no key) and #1189 (A10 open an earlier inspection after a restart).
+//!
+//! #1200 detour. The place src/config/storage.rs:6 holds two critical rules, both held, and
+//! Confirmed on it writes nothing ("Nothing to write"), with or without a merge. Until #1200 is
+//! fixed the path rules that one place Ignored by name (one detour, pinned to that place and
+//! that count). When #1200 is fixed, restoring the path changes exactly these lines:
+//!   - step 6, the `STEP MARKER (#1200)` comment: add the merge step (open the row marked
+//!     "Possible duplicate", SEC-NO-VENDOR-TOKEN-1 at src/config/storage.rs:6, merge it into
+//!     SEC-NO-HARDCODED-SECRETS-1 at the same place; Held drops from 15 to 14 and the strip
+//!     shows one merged row).
+//!   - step 6, the `if prompt` branch (the detour): delete it; after Confirmed wait only for the
+//!     row count to drop and assert no `.queue-reason-input` appears; drop `DETOURS`.
+//!   - step 6, the closing asserts: `strip.merged` 0 becomes 1.
+//!   - step 6 and step 7, the decision count (15): one Confirmed per held row left after the
+//!     merge, and the decisions.json length with it.
+//!   - step 7, tasks, problems and severity counts (3 Tasks, 17 problems, 14 critical, 2 high),
+//!     the workbook "Tasks" row, "All problems" total and the PDF cover line: re-derive them with
+//!     the place Confirmed instead of Ignored (the Ignored place leaves the action counts, which
+//!     is the likely gap between the 19 source rows and the 17 problems). The 19 findings stay.
+//!   - [`A11_LOG`]: remove the #1200 entry.
+//!   - docs/UI_TESTING.md and docs/TECHNICAL.md: drop the #1200 detour sentence.
 //!
 //! A11 (the low-effort path): every point where the app asks the operator something with no
 //! default, needs the docs or waits without saying why is written in [`A11_LOG`]. The test prints
@@ -20,6 +41,9 @@ use super::full_app::INSPECTION;
 use super::support::{
     get_json, js_str, made_up_secret, Seed, SeededProject, Stack, HOME_SETTINGS, PROJECTS_HOME,
 };
+
+/// The one place whose Confirmed writes nothing today (#1200).
+const DETOUR_PLACE: &str = "src/config/storage.rs:6";
 
 /// The made-up names the path uses. None is a real client.
 const PROJECT_NAME: &str = "Example Client Inspection";
@@ -121,8 +145,14 @@ fn the_golden_path() {
     // steps 5 and 6.
     step_6_review_and_decide(&stack, &path);
     // STEP MARKER A8 (#1133): every major problem decided before export; once it lands, step 6
-    // asserts the export refusal while one is open. Add it inside step 6.
+    // asserts the export refusal while one is open. Add it inside step 6. The gate then holds
+    // high rows too (PR 1123), so the held count 15, the decision count 15 and the "Export
+    // blocked: 15 held rows" text change, and `every_critical_and_unsure_decided` is renamed.
     let package = step_7_export_the_client_package(&stack);
+    // STEP MARKER A9a (#1129): the client text says "inspection" and never "scan". Add it inside
+    // step 7 as asserts on the PDF text (`flat`) and the workbook text.
+    // STEP MARKER A9b (#1159): a deterministic only inspection exports with no key. It is a
+    // separate no-key test beside this one (this path saves a key), not a step of this path.
     // STEP MARKER A10 (#1189): quit the app, reopen it, open this inspection again and export it
     // again with the same results. Add `step_8_reopen_and_open_the_inspection(&stack, &package)`
     // here; `package` is the first export to compare with.
@@ -233,6 +263,22 @@ fn step_4_propose_rules_and_set_the_inspection(stack: &Stack) {
     // The stack of the repository is read and rules are proposed for it.
     stack.wait_text(".onboard", "JavaScript \u{b7} Rust");
     stack.wait_text(".onboard", "19 files scanned");
+    // Rules are proposed and ticked: at least one rule id is drawn and at least one box is on.
+    let ids = stack
+        .js("new Set((T.text('.onboard').match(/\\b[A-Z]+(?:-[A-Z0-9]+)+-\\d+\\b/g) || [])).size");
+    assert!(
+        ids.as_u64().unwrap_or(0) > 0,
+        "at least one proposed rule is shown: {}",
+        stack.page_text()
+    );
+    assert!(
+        stack
+            .js("T.count('.onboard input[type=checkbox]:checked')")
+            .as_u64()
+            .unwrap_or(0)
+            > 0,
+        "at least one proposed rule is ticked"
+    );
     assert!(
         stack.js_bool("T.has('.onboard', 'Inspect code against selected rules')"),
         "the inspect button is on screen: {}",
@@ -265,8 +311,12 @@ fn step_5_estimate_preflight_and_run(stack: &Stack) {
     stack.wait_text("#inspection-estimate .audit-cost-val", "about $");
     stack.wait_text(".audit-cost-stages", "Finder stage about $");
     // The pre-flight, with its figures, and Start on once it has them.
-    stack.wait_text(".preflight-panel", "Lines:");
-    stack.wait_text(".preflight-panel", "Files admitted:");
+    stack.wait_for(
+        "the pre-flight to count lines above zero",
+        "(() => { const m = /Lines: ([\\d,]+)/.exec(T.text('.preflight-panel')); \
+         return !!m && Number(m[1].replace(/,/g, '')) > 0; })()",
+    );
+    stack.wait_text(".preflight-panel", "Files admitted: 19");
     stack.wait_text(
         ".preflight-panel",
         &format!("Spend limit: ${SPEND_LIMIT}.00"),
@@ -307,13 +357,15 @@ fn step_6_review_and_decide(stack: &Stack, _path: &Path) {
         stack.text(".audit-export-panel")
     );
 
-    // STEP MARKER (#1200): merging the "Possible duplicate" row into its carrier belongs here.
-    // It strands the export today (the carrier cannot be Confirmed once it carries a merged
-    // row), so the path decides the duplicate on its own like every other held row.
+    // STEP MARKER (#1200): merging the "Possible duplicate" row into its carrier belongs here
+    // (see the checklist in the module doc). It is left out because the place holding the two
+    // critical rules cannot be Confirmed with or without a merge (#1200), so the path decides
+    // every held row on its own and rules that one place by name below.
 
     // Decide the rest, one by one, as the gate requires: each critical row is confirmed.
     let mut decided = 0;
     let mut held = 15;
+    let mut detours: Vec<String> = Vec::new();
     while held > 0 {
         assert!(decided < 15, "more decisions than held rows: {decided}");
         let open_rows = stack
@@ -342,8 +394,18 @@ fn step_6_review_and_decide(stack: &Stack, _path: &Path) {
         if stack.js_bool("T.count('.queue-reason-input') > 0") {
             // STEP MARKER (#1200): a place that holds two critical rules cannot be Confirmed: the
             // prompt says "This writes no rule records at this place". The operator's only way
-            // through is a closing ruling by name, so the path takes it. When #1200 is fixed this
-            // branch goes and every row is Confirmed.
+            // through is a closing ruling by name, so the path takes it, for that one place only.
+            // When #1200 is fixed this branch goes and every row is Confirmed.
+            let place = stack.js_string(
+                "(document.querySelector('.site-detail .site-detail-where, .site-detail') || \
+                 {innerText: ''}).innerText.match(/src\\/[\\w\\/.]+:\\d+/g)?.[0] || ''",
+            );
+            println!("#1200 detour at {place}");
+            assert_eq!(
+                place, DETOUR_PLACE,
+                "a Confirmed that writes nothing at a place other than the one #1200 covers"
+            );
+            detours.push(place);
             assert!(
                 stack.js_bool(
                     "T.has('.queue-reason-prompt', 'This writes no rule records at this place')"
@@ -383,6 +445,11 @@ fn step_6_review_and_decide(stack: &Stack, _path: &Path) {
         held = stack.strip().held;
         println!("decision {decided}: {held} still held");
     }
+    assert_eq!(
+        detours.len(),
+        1,
+        "exactly one place needs the #1200 detour: {detours:?}"
+    );
     // Nothing is held and the export is on offer.
     stack.wait_for(
         "the export button",
@@ -485,13 +552,14 @@ fn step_7_export_the_client_package(stack: &Stack) -> Vec<u8> {
         Some(3),
         "the task list"
     );
-    assert_eq!(
+    assert!(
         inspection["coverage"].is_object() || inspection["coverage"].is_array(),
-        true
+        "the inspection JSON has its coverage: {}",
+        inspection["coverage"]
     );
     assert_eq!(inspection["provenance"]["files_scanned"], 19);
 
-    // The decisions file holds the fifteen decisions the operator made, none of them undecided.
+    // The decisions file holds the fifteen decisions the operator made (one per held row).
     let decisions: Value =
         serde_json::from_str(&member_text(&mut archive, "json/decisions.json")).unwrap();
     let decided = decisions
@@ -505,11 +573,13 @@ fn step_7_export_the_client_package(stack: &Stack) -> Vec<u8> {
         serde_json::from_str(&member_text(&mut archive, "json/all-findings.json")).unwrap();
     let rows = findings
         .as_array()
-        .or_else(|| findings["findings"].as_array());
-    assert_eq!(
-        rows.map(Vec::len),
-        inspection["findings"].as_array().map(Vec::len)
-    );
+        .or_else(|| findings["findings"].as_array())
+        .expect("json/all-findings.json holds a list of findings");
+    let reference = inspection["findings"]
+        .as_array()
+        .expect("json/inspection.json holds a list of findings");
+    assert_eq!(rows.len(), 19, "the findings JSON");
+    assert_eq!(reference.len(), 19, "the inspection JSON's findings");
     assert_eq!(
         csv_records(&member_text(&mut archive, "csv/all-findings.csv")),
         19,

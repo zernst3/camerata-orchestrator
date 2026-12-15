@@ -193,14 +193,19 @@ Two mounts:
 through the app's own delete route after its clone is copied aside as the local test remote, so
 the app lists no project) and runs one named function per step of the client path: open a fresh
 app, Settings and create the project (a client engagement by default), add a repository, propose
-rules and set the inspection, estimate and pre-flight and run, review (merge the duplicate and
-decide every row the release gate holds) and export the client package, then check its members.
+rules and set the inspection, estimate and pre-flight and run, review (decide every row the
+release gate holds) and export the client package, then check its members. The review step does not
+merge the "Possible duplicate" row, and it rules the one place src/config/storage.rs:6 Ignored by
+name, because Confirmed on a place that holds two critical rules writes nothing (#1200, marked
+`STEP MARKER (#1200)`; the restoration checklist is in the test's module doc).
 Each step asserts what the operator sees (the text, the counts and the enabled state), and every
 move between screens goes through `Screen`, `open_screen`, `wait_for_screen`, `create_project` and
 `open_review` in `support.rs`. A step that does not work today is not faked: a `STEP MARKER` comment
 sits where the story that builds it adds its own step function and its call (A0 the packaged app,
 A1 the Anthropic key row, A3 clone by URL, A4 a failed Propose rules, A7 crash and resume, A8
-every major problem decided, A10 open an earlier inspection after a restart). `A11_LOG` in the
+every major problem decided, A9a the client text says "inspection", A9b a no-key deterministic
+inspection exports, A10 open an earlier inspection after a restart, and the #1200 merge and
+Confirm-every-row restoration). `A11_LOG` in the
 file lists every point where the path asked the operator something with no default, needed the
 docs or waited without saying why; each becomes a story under #1190. The client engagement refuses
 a build with uncommitted changes, so commit before running it.
