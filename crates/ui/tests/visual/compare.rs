@@ -49,9 +49,13 @@ pub const CAPTURE_HEIGHT: u32 = 1400;
 /// rows (`queue/30k` at 1000); `tree/30k` paints at least 12,000 (a long generated list of
 /// near-identical rows) and keeps only its first rows. Raised from 4800 on 2026-12-10, when the
 /// review lanes' always-drawn undo dock (PR 977) took `queue/30k` at 1000 from 4654 rows past
-/// 4800: its bottom stays compared rather than being cut. The cap is never silent: a state
+/// 4800: its bottom stays compared rather than being cut. Raised again from 5600 on 2026-12-14:
+/// `queue/30k` at 1000 now paints 5558 rows (4833 at 1440; the next tallest state paints 3324),
+/// because the queue lane's narrower Reason column (#1137, round 11) wraps "Unauthenticated
+/// reach" onto two lines, so queue rows are taller. The Queue lane is removed in #1137 part 2,
+/// which takes this state away. The cap is never silent: a state
 /// whose content reaches it fails unless it is named in `CAPPED`.
-pub const MAX_CAPTURE_HEIGHT: u32 = 5600;
+pub const MAX_CAPTURE_HEIGHT: u32 = 6400;
 
 /// A page whose painted content ends within this many rows of `MAX_CAPTURE_HEIGHT` counts as
 /// reaching the cap: a list cut by the window ends on a row boundary, not exactly on the last
@@ -59,11 +63,12 @@ pub const MAX_CAPTURE_HEIGHT: u32 = 5600;
 pub const CAP_MARGIN: u32 = 64;
 
 /// The states that are expected to run past `MAX_CAPTURE_HEIGHT`, so only their first rows are
-/// compared. `tree/30k` is a 30,000-row generated list, thousands of rows taller than any cap
-/// worth a baseline; its end (the "Show next 500" row) is compared by the `tree/30k-show-next`
-/// capture instead. Any other state reaching the cap, or a named one that stops reaching it,
-/// fails (`cap_failure`): a screen can no longer outgrow its baseline unseen.
-pub const CAPPED: &[&str] = &["tree/30k"];
+/// compared. None at present: `tree/30k` was one while the lane drew its 30,000 rows as a flat
+/// list, but the one table (#1137) groups them under closed headers and no longer paints past the
+/// cap. Its "Show next 500" row is still compared by the `tree/30k-show-next` capture. Any state
+/// reaching the cap without being named here, or a named one that stops reaching it, fails
+/// (`cap_failure`): a screen can no longer outgrow its baseline unseen.
+pub const CAPPED: &[&str] = &[];
 
 /// The suffix of a state whose page is `scrolled_to_show_next`: one `CAPTURE_HEIGHT` screenful of
 /// the page it is named after, around its "Show next" row.
@@ -85,10 +90,15 @@ pub fn is_short(id: &str) -> bool {
 /// The failure, if any, for state `id` whose actual screenshot's content does or does not
 /// `reaches_cap` (`MAX_CAPTURE_HEIGHT`). Short captures are not judged.
 pub fn cap_failure(id: &str, reaches_cap: bool) -> Option<String> {
+    cap_failure_in(CAPPED, id, reaches_cap)
+}
+
+/// `cap_failure` against a given list of capped states.
+pub fn cap_failure_in(capped: &[&str], id: &str, reaches_cap: bool) -> Option<String> {
     if is_short(id) {
         return None;
     }
-    let named = CAPPED.contains(&id);
+    let named = capped.contains(&id);
     if reaches_cap && !named {
         Some(format!(
             "{id} grows past the {MAX_CAPTURE_HEIGHT}-row cap, so its bottom is no longer \

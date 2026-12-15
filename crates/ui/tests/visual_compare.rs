@@ -419,10 +419,21 @@ fn a_state_that_reaches_the_cap_must_be_named_in_capped() {
 
 #[test]
 fn a_capped_state_that_no_longer_reaches_the_cap_must_leave_capped() {
-    assert!(CAPPED.contains(&"tree/30k"));
-    assert_eq!(cap_failure("tree/30k", true), None);
-    let why = cap_failure("tree/30k", false).unwrap();
+    let capped = ["queue/long"];
+    assert_eq!(cap_failure_in(&capped, "queue/long", true), None);
+    let why = cap_failure_in(&capped, "queue/long", false).unwrap();
     assert!(why.contains("no longer reaches"), "{why}");
+}
+
+/// #1137: the Tree lane's one table groups the 30,000 rows under their headers (a group is
+/// closed until opened), so `tree/30k` no longer paints past the cap and is not named in CAPPED.
+#[test]
+fn tree_30k_is_no_longer_capped_because_the_table_groups_its_rows() {
+    assert!(!CAPPED.contains(&"tree/30k"));
+    assert_eq!(cap_failure("tree/30k", false), None);
+    assert!(cap_failure("tree/30k", true)
+        .unwrap()
+        .contains("grows past"));
 }
 
 #[test]

@@ -173,6 +173,15 @@ pub(super) fn TreePage(props: PageProps) -> Element {
     };
     let (status, index, group_reviewed) = tree_parts(&body.tree);
     let mut state = tree_state_of(&body);
+    if props.id == "tree/30k" {
+        // The live lane reads the first page of every sub-group (a group with no rows has no
+        // header), so the 30,000-site page shows every category, as the app does.
+        camerata_ui_core::test_support::review_fixtures::read_first_pages(
+            &camerata_ui_core::test_support::review_fixtures::dataset_30k(),
+            &index,
+            &mut state,
+        );
+    }
     place_cursor(&props.id, &body, &mut state, &index);
     let prompt = prompt_of(&props.id, &body);
     let undo = undo_of(&props.id, &state);

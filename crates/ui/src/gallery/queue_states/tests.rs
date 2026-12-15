@@ -243,11 +243,12 @@ fn the_stage_1_cell_wraps_and_the_why_gives_up_the_room() {
         css.contains(".queue-table td.col-why { color: var(--ink-soft); white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }"),
         "the why is cut at a width, not Stage 1"
     );
-    // The table is fixed-layout, so the room is the column's: Stage 1 (11%) gets more than the why
-    // used to leave it (8%), which clipped "Y medium" at 1440.
+    // The table is fixed-layout, so the room is the column's: Stage 1 (9%) gets more than the why
+    // used to leave it (8%), and the seven shares plus the three fixed columns (40, 64 and 64px)
+    // leave the table no wider than its lane, so it never runs under the pane (#1137).
     assert!(
         html.contains(
-            "<col style=\"width: 11%\"/><col style=\"width: 12%\"/><col style=\"width: 11%\"/>"
+            "<col style=\"width: 9%\"/><col style=\"width: 13%\"/><col style=\"width: 10%\"/>"
         ),
         "Stage 1, the why and the decision keep their widths"
     );

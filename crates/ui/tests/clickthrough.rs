@@ -66,6 +66,10 @@ mod not_read_groups;
 #[path = "clickthrough/queue_headers.rs"]
 mod queue_headers;
 
+/// #1137: the review surface's duplicate jump, kept column widths and header fit.
+#[path = "clickthrough/review_one_table.rs"]
+mod review_one_table;
+
 /// #877: an export and import carries every travelling Run limit and no budget.
 #[path = "clickthrough/project_import_limits.rs"]
 mod project_import_limits;
@@ -104,6 +108,11 @@ mod anchor;
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
+
+/// #1137, round 2: bounded reading, keys after a decision, the jump into a closed group, Enter on
+/// a toolbar button, and the Tree at 10,000 more sites.
+#[path = "clickthrough/review_round2.rs"]
+mod review_round2;
 
 use support::{Seed, Stack};
 
@@ -341,7 +350,11 @@ fn liveview_serves_only_the_review_lanes() {
 /// chevron, and wait for its sites.
 fn open_subgroup(stack: &Stack, category: &str, rule: &str, subgroup: &str, sites: usize) {
     for node in [category, rule, subgroup] {
-        let sel = format!(".tree-node[data-node=\"{}\"] .tree-chevron", token(node));
+        // The chevron is the table's own (chorale's group toggle), on the node's header row.
+        let sel = format!(
+            "tr:has(.tree-node[data-node=\"{}\"]) .chorale-group-toggle",
+            token(node)
+        );
         stack.click(&sel, "");
         // The next node (or the sites) draws once this one is open.
     }
@@ -2476,6 +2489,12 @@ fn a_place_with_two_rules_is_decided_once_a_rule_decided_alone_wins_and_the_gate
             "T.has('.site-row.row-carried', {})",
             support::js_str(&carried_place)
         ),
+    );
+    // The group was closed when the decision was written; opening it reads it again, so wait for
+    // the row to show the decision (the stale rows are kept until the page arrives).
+    stack.wait_for(
+        "the carried row to read the decision",
+        "T.has('.site-row.row-carried .col-dec', 'inherited')",
     );
     let carried_row = stack.js_string(
         "(document.querySelector('.site-row.row-carried .col-dec')||{textContent:''}).textContent",

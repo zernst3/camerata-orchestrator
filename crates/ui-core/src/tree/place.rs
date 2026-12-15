@@ -157,6 +157,7 @@ pub fn place_plan(
         ruling_scope: None,
         decided_alone: Vec::new(),
         by_name: None,
+        hidden_by_view: 0,
     };
     // The carrier, then what it carries, each as (key, rule, held, decision, may be unticked).
     struct Member<'a> {

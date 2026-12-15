@@ -59,6 +59,30 @@ fn mouse_event(
 }
 
 impl Stack {
+    /// Drag with the left button from the page point `from` to `to`: press, move in steps, release.
+    /// The caller says what is under `from` and reads what the drag did.
+    pub fn drag(&self, from: (f64, f64), to: (f64, f64)) {
+        let call = |kind, at: (f64, f64)| {
+            self.tab
+                .call_method(mouse_event(kind, at))
+                .unwrap_or_else(|e| panic!("the mouse event at {at:?} failed: {e}"));
+        };
+        self.tab
+            .move_mouse_to_point(Point {
+                x: from.0,
+                y: from.1,
+            })
+            .unwrap_or_else(|e| panic!("moving to {from:?} failed: {e}"));
+        call(Input::DispatchMouseEventTypeOption::MousePressed, from);
+        let steps = 8;
+        for i in 1..=steps {
+            let t = f64::from(i) / f64::from(steps);
+            let at = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            call(Input::DispatchMouseEventTypeOption::MouseMoved, at);
+        }
+        call(Input::DispatchMouseEventTypeOption::MouseReleased, to);
+    }
+
     /// Aim at the marked target ([`Self::aim`]), move the pointer there, aim again (the pointer's
     /// arrival can re-draw the page) until the target holds still under the pointer, then press
     /// and release at that point. Returns where the press went ([`Self::press_verdict`]).

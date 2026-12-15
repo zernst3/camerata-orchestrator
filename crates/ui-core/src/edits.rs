@@ -245,7 +245,7 @@ pub fn context_for(
         .loaded
         .values()
         .flat_map(|l| l.rows.iter())
-        .map(PoolSite::of)
+        .map(|r| PoolSite::of(r))
         .collect();
     DetailContext {
         crumbs,
@@ -1498,9 +1498,20 @@ pub struct DuplicateEntry {
     pub label: String,
     /// The hover text.
     pub hint: String,
-    /// Where the label opens: the other cause's row (site key, rule id, sub-group). `None` for the
-    /// engine's own link, which is plain text.
+    /// Where the label opens: the other row (site key, rule id, sub-group). The engine's own link
+    /// has no sub-group (empty) and is `None`, plain text, when its target is not in this run.
     pub goto: Option<(String, String, String)>,
+}
+
+/// Where a merged row's "Merged into" line jumps to: the target's key, rule id and sub-group
+/// (#1137). `None` for a row that is not merged and for a merge whose target the server could not
+/// resolve to a rule (plain text, never a link that finds nothing).
+pub fn merged_into_jump(row: &SiteRow) -> Option<(String, String, String)> {
+    let m = row.merged_into.as_ref()?;
+    if m.key.is_empty() || m.rule_id.is_empty() {
+        return None;
+    }
+    Some((m.key.clone(), m.rule_id.clone(), m.group_id.clone()))
 }
 
 /// The entries of the "Possible duplicate of" line: the engine's link first, then each other
@@ -1508,11 +1519,20 @@ pub struct DuplicateEntry {
 pub fn duplicate_entries(row: &SiteRow) -> Vec<DuplicateEntry> {
     let mut out = Vec::new();
     if let Some((label, hint)) = duplicate_line(row) {
+        // The engine's link jumps to its row (#1137) when the server resolved the target to a
+        // rule. A link with no rule names a row this run no longer has: plain text, never a
+        // button that finds nothing. The link carries no sub-group, so the tree reads the rule's
+        // node to find the row.
+        let goto = row
+            .possible_duplicate_of
+            .as_ref()
+            .filter(|d| !d.rule_id.is_empty() && !d.key.is_empty())
+            .map(|d| (d.key.clone(), d.rule_id.clone(), d.group_id.clone()));
         out.push(DuplicateEntry {
             key: "engine-link".to_string(),
             label,
             hint,
-            goto: None,
+            goto,
         });
     }
     let linked = row.possible_duplicate_of.as_ref().map(|d| d.key.as_str());

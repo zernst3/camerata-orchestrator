@@ -49,7 +49,8 @@ fn open_the_rule_of(stack: &Stack, site: &Value) -> String {
 /// carried, and what its "+N also match" chip and Decision cell say.
 fn row_of_rule(stack: &Stack, sub: &str, place: &str) -> (bool, String, String) {
     let row = format!(
-        "[...document.querySelectorAll('.site-row[data-node=\"{}\"]')].find(r => \
+        "[...document.querySelectorAll('.site-row')].find(r => \
+         r.querySelector('.site-loc[data-node=\"{}\"]') && \
          (r.querySelector('.col-loc')||{{textContent:''}}).textContent.includes({}))",
         token(sub),
         support::js_str(place)
