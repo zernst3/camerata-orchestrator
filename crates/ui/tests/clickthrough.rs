@@ -45,6 +45,11 @@ mod full_app;
 #[path = "clickthrough/story_extension.rs"]
 mod story_extension;
 
+/// #1186: add a repository by its GitHub address; the app clones it with the token saved in
+/// Settings, and each way it can fail says so and leaves nothing behind.
+#[path = "clickthrough/add_by_url.rs"]
+mod add_by_url;
+
 /// #788: a folder inside a repository is refused; a saved folder never changes silently.
 #[path = "clickthrough/subfolder_refuse.rs"]
 mod subfolder_refuse;
