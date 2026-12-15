@@ -54,6 +54,18 @@ fn with_the_repository_added() -> Stack {
     stack
 }
 
+/// What the operator chose and was shown, from a saved draft: the repositories, the proposed
+/// rules, the rule selection and the options chosen. The rest of the draft (view state and
+/// timestamps the screen keeps saving) may move on its own.
+fn what_was_chosen(draft: &serde_json::Value) -> serde_json::Value {
+    json!({
+        "repos": draft["scan"]["repos"],
+        "proposed_rules": draft["scan"]["proposed_rules"],
+        "repo_selection": draft["repo_selection"],
+        "chosen": draft["chosen"],
+    })
+}
+
 /// Wait until the screen has saved an onboarding draft.
 fn wait_for_draft(stack: &Stack) {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -179,7 +191,11 @@ fn the_rules_on_screen_and_the_saved_draft_survive_a_failed_propose_and_its_retr
         stack.js_bool("T.count('[data-tour=\"run-inspection\"]') > 0"),
         "the proposed rules are still on screen"
     );
-    assert_eq!(saved_draft(&stack), before, "the saved draft is untouched");
+    assert_eq!(
+        what_was_chosen(&saved_draft(&stack)),
+        what_was_chosen(&before),
+        "the saved draft still holds the proposal and the choices"
+    );
 
     // Retry succeeds, and the draft still holds what was chosen.
     stack.click(".propose-retry", "Retry");
@@ -189,8 +205,8 @@ fn the_rules_on_screen_and_the_saved_draft_survive_a_failed_propose_and_its_retr
     );
     assert!(stack.js_bool("T.count('[data-tour=\"run-inspection\"]') > 0"));
     assert_eq!(
-        saved_draft(&stack)["repo_selection"],
-        before["repo_selection"],
+        what_was_chosen(&saved_draft(&stack)),
+        what_was_chosen(&before),
         "the chosen rules are the same after the retry"
     );
     stack.assert_no_model_calls();
