@@ -16,8 +16,8 @@ IMAGE="${CLEAN_CONTAINER_IMAGE:-ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2
 TEST=inspect_clean_container_e2e
 TEST_NAME=a_clean_machine_completes_an_inspection_pdf_included_with_only_the_tooling_folder
 
-# The Typst release CI already pins (version, file name and checksum).
-eval "$(grep -E '^TYPST_(VERSION|ARCHIVE|SHA256)=' scripts/ci-install-typst.sh)"
+# The Typst release CI already pins (version, file name and checksum), for the runner's x86_64.
+eval "$(scripts/ci-install-typst.sh --print-pins x86_64)"
 
 exe="$(cargo test -p camerata --test "${TEST}" --locked --no-run --message-format=json \
   | jq -r --arg t "${TEST}" \
