@@ -293,8 +293,14 @@ Object.assign(window.T, {
         return { state: 'moving', x: p.x, y: p.y };
       }
       // Out of the window (the app scrolled the page after the mark): back into view, and the
-      // frames are counted again from there.
-      if (p.x === null) n.scrollIntoView({ block: 'center', inline: 'nearest' });
+      // frames are counted again from there. The same when the target is inside the window but
+      // something else is on top at every spot (`!p.ok`): a row in a bounded table scroller that
+      // the scroller's own settling carried out of its box (a virtualized table re-measures the
+      // rows it has just scrolled to, and the scroll it keeps moves them again). A reviewer
+      // scrolls the table back; `scrollIntoView` scrolls every box between the target and the
+      // window. A target nothing scrolls into the clear stays `covered` until the deadline, and
+      // the press is refused naming what is on top.
+      if (p.x === null || !p.ok) n.scrollIntoView({ block: 'center', inline: 'nearest' });
       await new Promise((done) => requestAnimationFrame(() => done()));
     }
   },
