@@ -1545,7 +1545,8 @@ of whatever the cursor is on (a node or a place).
   A column you drag wider takes room from **Headline** and **File:line**, which never get narrower
   than their header and about 67 pixels: when a drag (or a saved width in a smaller window) leaves
   them no more room, the table scrolls sideways inside its box instead. **Reset widths** puts the
-  table back to its first size.
+  table back to its first size. At 1440 pixels wide an ordinary headline takes up to three lines (four
+  where the window always shows scroll bars); a longer headline takes more lines, and none is cut.
 - **State tabs, chips and search.** Above the table, the tabs **All**, **Unresolved**,
   **Confirmed**, **Ignored**, **False positive**, **Tech debt**, **Merged** and **Held** show only
   the rows in that state (a row put back from the engine's thrown-out set is Unresolved until you

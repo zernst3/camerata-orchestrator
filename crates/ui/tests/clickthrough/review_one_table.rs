@@ -1013,14 +1013,26 @@ fn group_header_problems_js(table: &str) -> String {
     .replace("TABLE", table)
 }
 
-/// The headlines of the first visible rows that run to more than three lines (File:line shares the
-/// spare room with Headline, so an ordinary headline takes three lines at 1440, not two).
-fn long_headlines_js(table: &str) -> String {
+/// The headlines of the first visible rows that run to more than `max` lines.
+fn long_headlines_js(table: &str, max: u32) -> String {
     r#"JSON.stringify([...document.querySelectorAll('TABLE tbody tr.site-row .col-headline')]
   .slice(0, 6)
-  .filter(h => h.getBoundingClientRect().height > 3 * parseFloat(getComputedStyle(h).lineHeight) + 2)
+  .filter(h => h.getBoundingClientRect().height > MAX * parseFloat(getComputedStyle(h).lineHeight) + 2)
   .map(h => h.textContent.trim() + ' is ' + Math.round(h.getBoundingClientRect().height) + 'px high'))"#
         .replace("TABLE", table)
+        .replace("MAX", &max.to_string())
+}
+
+/// Fix the scrollbar state of the page, so a test does not depend on the machine's setting:
+/// classic scrollbars (15px, always shown) or overlay scrollbars (no room taken).
+fn set_scrollbars(stack: &Stack, classic: bool) {
+    let size = if classic { "15px" } else { "0px" };
+    stack.js(&format!(
+        "(() => {{ let s = document.getElementById('scrollbar-state'); if (!s) {{ s = document.createElement('style'); \
+         s.id = 'scrollbar-state'; document.head.appendChild(s); }} \
+         s.textContent = '*::-webkit-scrollbar {{ width: {size}; height: {size}; -webkit-appearance: none }} \
+         *::-webkit-scrollbar-thumb {{ background: #888 }}'; }})()"
+    ));
 }
 
 /// Whether `table` scrolls sideways inside its box.
@@ -1068,13 +1080,54 @@ fn the_tree_group_header_keeps_its_content_on_the_chevrons_line() {
 }
 
 #[test]
-fn an_ordinary_headline_takes_three_lines_at_most_at_1440() {
+fn with_overlay_scrollbars_an_ordinary_headline_takes_three_lines_at_most_at_1440() {
     let stack = open_the_tree_table();
+    set_scrollbars(&stack, false);
     at_width(&stack, 1440);
     assert_eq!(
-        stack.js_string(&long_headlines_js(".review-table")),
+        stack.js_string(&long_headlines_js(".review-table", 3)),
         "[]",
-        "an ordinary headline runs past three lines at 1440"
+        "an ordinary headline runs past three lines at 1440 with overlay scrollbars"
+    );
+}
+
+#[test]
+fn with_classic_scrollbars_an_ordinary_headline_takes_four_lines_at_most_at_1440() {
+    let stack = open_the_tree_table();
+    set_scrollbars(&stack, true);
+    at_width(&stack, 1440);
+    assert_eq!(
+        stack.js_string(&long_headlines_js(".review-table", 4)),
+        "[]",
+        "an ordinary headline runs past four lines at 1440 with classic scrollbars"
+    );
+}
+
+#[test]
+fn a_clicked_headline_cell_keeps_its_text_clear_of_the_outline_and_under_its_header() {
+    let stack = open_the_tree_table();
+    at_width(&stack, 1440);
+    stack.click(".review-table tbody tr.site-row .col-headline", "");
+    assert_eq!(
+        stack.js_string(
+            r#"(() => {
+  const span = [...document.querySelectorAll('.review-table tbody tr.site-row .col-headline')][0];
+  const td = span.closest('td');
+  const s = span.getBoundingClientRect(), t = td.getBoundingClientRect();
+  const th = [...document.querySelectorAll('.review-table thead th')].find(h => h.textContent.trim().startsWith('Headline'));
+  const range = document.createRange();
+  range.selectNodeContents(th);
+  const first = [...th.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+  range.selectNodeContents(first);
+  const h = range.getBoundingClientRect();
+  const bad = [];
+  if (s.left < t.left + 2) bad.push('the text starts ' + (s.left - t.left) + 'px inside the cell (the outline is 2px)');
+  if (s.right > t.right - 2) bad.push('the text ends ' + (t.right - s.right) + 'px inside the cell');
+  if (Math.abs(s.left - h.left) > 1.5) bad.push('the text is ' + Math.round((s.left - h.left) * 10) / 10 + 'px off its header');
+  return JSON.stringify(bad);
+})()"#
+        ),
+        "[]"
     );
 }
 

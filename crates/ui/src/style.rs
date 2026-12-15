@@ -7266,9 +7266,6 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
    room of its column: the widths are the room a cell needs, not a cell's padding. */
 .review-table .col-tick input { margin: 0; }
 /* A marker chip wraps between words inside its column rather than being cut ("Possible false positive"). */
-/* Headline's text uses 3px more of its cell's side padding, so an ordinary headline keeps three lines
-   at 1440 in the room File:line leaves it. */
-.review-table .col-headline { margin-left: -3px; margin-right: -3px; }
 .review-table .col-markers .mark-cell > span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; max-width: 100%; }
 .review-table thead th,
 .review-table tr:not(.chorale-group-header) > td { padding-left: 4px !important; padding-right: 4px !important; }

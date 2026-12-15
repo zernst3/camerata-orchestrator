@@ -14101,7 +14101,11 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
   scrolls the table sideways inside itself, so no drag (of a flexible column, or a wide drag of Kind
   or Stage 2) and no saved width in a narrower window squeezes a column that has no width of its own
   under its floor. The script does not cap a drag: the minimum already holds the floors, and a cap
-  would stop File:line and Headline from widening in a box that scrolls.
+  would stop File:line and Headline from widening in a box that scrolls. Line limit for an ordinary
+  headline at 1440 (the EM ruling of round 16): at most three lines with overlay scrollbars and at most
+  four with classic always-shown scrollbars (15px less room); both are click-through tests with the
+  scrollbar state forced. The Headline text keeps the cell's 4px padding (chorale draws a 2px outline
+  on a clicked cell, and the text stays under its header).
 - **Back.** `JumpOrigin` (row level, in `TreeHost`) and `LaneOrigin` (the lane a door left, kept by
   the shell in `review_shell.rs`).
 - **Wire.** `DuplicateView.group_id` and `MergedIntoView.rule_id` and `.group_id` are additive,
