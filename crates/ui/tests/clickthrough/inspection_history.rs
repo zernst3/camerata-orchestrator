@@ -24,10 +24,26 @@ const SAVED_INSPECTIONS: Screen = Screen {
 
 const READ_ONLY: &str = "This is an earlier inspection. It is read only.";
 
+/// Open the project when the app holds an unfinished onboarding of it: the app asks "Continue
+/// where you left off" or "Start over", with neither chosen for the operator. Start over clears
+/// the saved draft and shows the Inspection screen with nothing on it but the list.
+fn open_project_start_over(stack: &Stack, landing: &Screen) {
+    let before = stack.mark();
+    stack.click_in(".pg-card", "Acme Portal", "[data-test='open-project']");
+    stack.click(".onboard-leave-actions button", "Start over");
+    stack.wait_for_screen(landing);
+    stack.settle(before, landing.boot_reads);
+}
+
 /// Start an inspection on the seeded repository, as a person does, and read its findings: browse
 /// to the folder, propose rules, inspect, read the pre-flight, press Start, open Review.
-fn run_inspection(stack: &Stack) {
-    stack.open_project("Acme Portal", &INSPECTION);
+/// `start_over` when the project holds an unfinished onboarding from an earlier inspection.
+fn run_inspection(stack: &Stack, start_over: bool) {
+    if start_over {
+        open_project_start_over(stack, &INSPECTION);
+    } else {
+        stack.open_project("Acme Portal", &INSPECTION);
+    }
     stack.script_platform(&json!({ "folders": [stack.clone] }));
     stack.click("[data-tour='repo-add']", "");
     stack.wait_text(".onboard-repo-chip-name", "acme/portal");
@@ -91,14 +107,14 @@ fn two_inspections_are_listed_after_a_restart_opened_read_only_and_the_older_one
     // Two inspections, each started from the Inspection tab. The page is loaded afresh between
     // them, as a reviewer who comes back to the app does; the second Propose rules must leave the
     // first inspection where it was.
-    run_inspection(&stack);
+    run_inspection(&stack, false);
     stack.reload();
-    run_inspection(&stack);
+    run_inspection(&stack, true);
     stack.assert_no_model_calls();
 
     // Quit and open the app again: nothing the first session held in memory is left.
     stack.quit_and_reopen_app();
-    stack.open_project("Acme Portal", &SAVED_INSPECTIONS);
+    open_project_start_over(&stack, &SAVED_INSPECTIONS);
     stack.wait_text(".history-count", "2 inspections");
     let ids = listed(&stack);
     assert_eq!(ids.len(), 2, "both inspections are listed: {ids:?}");

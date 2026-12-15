@@ -74,7 +74,10 @@ fn an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest() {
         "the export named the inspection on screen: {exports:?}"
     );
     assert!(
-        !stack.page_text().contains(READ_ONLY),
+        !stack.js_bool(&format!(
+            "T.all('.toast-msg').some((e) => e.textContent.includes({}))",
+            support::js_str(READ_ONLY)
+        )),
         "the export of an earlier inspection was refused as read only:\n{}",
         stack.page_text()
     );
