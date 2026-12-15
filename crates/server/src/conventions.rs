@@ -302,11 +302,11 @@ fn remainder_row(
         rule_id: c.rule_id.clone(),
         severity: "low".to_string(),
         snippet: format!(
-            "{k} more {places} {verb} \"{}\". This scan did not record where.",
+            "{k} more {places} {verb} \"{}\". This inspection did not record where.",
             option.label
         ),
         detail: format!(
-            "{k} more {places} {verb} \"{}\". This scan did not record where. {}",
+            "{k} more {places} {verb} \"{}\". This inspection did not record where. {}",
             option.label,
             standard_sentence(standard_label, c.standard.source)
         ),
@@ -1404,6 +1404,31 @@ mod tests {
             rem[0].snippet
         );
         assert_eq!(cs[0].standard.departing_places, 15);
+    }
+
+    /// #1129: the remainder row is client text (the workbook, the JSON and the PDF print its
+    /// snippet and detail), so it says "inspection", never "scan".
+    #[test]
+    fn a_remainder_row_says_the_inspection_did_not_record_where() {
+        let mut c = hearth(true);
+        c.options[1] = opt("seq", "Sequential", Some(3), &[("a.ts", 1)]);
+        c.assessed_places = Some(4);
+        let mut cs = vec![c];
+        let mut rows = Vec::new();
+        resolve(&mut rows, &mut cs, &[accept("par")]);
+        let rem: Vec<_> = rows.iter().filter(|f| f.path.is_empty()).collect();
+        assert_eq!(rem.len(), 1, "{rows:?}");
+        assert_eq!(
+            rem[0].snippet,
+            "2 more places follow \"Sequential\". This inspection did not record where."
+        );
+        assert!(
+            rem[0].detail.starts_with(
+                "2 more places follow \"Sequential\". This inspection did not record where. "
+            ),
+            "{}",
+            rem[0].detail
+        );
     }
 
     fn old_report() -> crate::onboard::ScanReport {

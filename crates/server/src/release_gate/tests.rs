@@ -223,14 +223,15 @@ fn the_models_that_ran_and_the_engagement_flag_reach_the_manifest_and_readme() {
     assert!(
         package
             .readme
-            .contains(&format!("Model (the scan): {scan_model}\n")),
+            .contains(&format!("Model (the inspection): {scan_model}\n")),
         "{}",
         package.readme
     );
     assert!(package.readme.contains("Client engagement: yes\n"));
     let manifest = package.provenance.inspection_json();
     assert_eq!(manifest["client_engagement"], true);
-    assert_eq!(manifest["models"][0]["role"], "the scan");
+    // #1129: the role is client text (manifest.json); the field name stays.
+    assert_eq!(manifest["models"][0]["role"], "the inspection");
     assert_eq!(manifest["models"][0]["model"], scan_model.as_str());
     // The PDF and json/inspection.json carry the backend on the report cover.
     assert_eq!(
@@ -267,8 +268,8 @@ fn a_readme_model_line_that_disagrees_with_the_manifest_is_blocked() {
     .expect("the package assembles");
     let scan_model = sealed.provenance.audit_model.clone().unwrap();
     package.readme = package.readme.replace(
-        &format!("Model (the scan): {scan_model}"),
-        "Model (the scan): deepseek/deepseek-chat",
+        &format!("Model (the inspection): {scan_model}"),
+        "Model (the inspection): deepseek/deepseek-chat",
     );
     let failure = match release_internal(package) {
         Err(ReleaseError::Blocked(failure)) => failure,

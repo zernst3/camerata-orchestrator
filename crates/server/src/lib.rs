@@ -5055,7 +5055,7 @@ impl ModelRecord {
     /// scan pass, calibration and the clone judge, each only when present.
     pub fn with_models_from(mut self, provenance: &crate::onboard::ScanProvenance) -> Self {
         self.models = [
-            ("the scan", &provenance.audit_model),
+            ("the inspection", &provenance.audit_model),
             ("calibration", &provenance.calibration_model),
             ("the clone judge", &provenance.clone_judge_model),
         ]

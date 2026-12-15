@@ -224,6 +224,34 @@ fn every_major_and_unsure_decided_reads_the_high() {
     assert!(json.counts.review.every_major_and_unsure_decided);
 }
 
+/// A package or run saved before #1133 carries the flag under its old key,
+/// `every_critical_and_unsure_decided`. Built for real and saved as JSON with the key renamed
+/// back, it reads through the call the gate's count check makes on a package
+/// (`serde_json::from_value::<ReportCounts>`, `counts_check`) to the same counts, for a true flag
+/// and for a false one.
+#[test]
+fn a_counts_object_saved_under_the_old_key_reads_the_same_value() {
+    let report = high_report();
+    let row = report.findings[0].clone();
+    let sealed = report.seal();
+    let options = client_options_for_tests();
+    for (dispositions, flag) in [(HashMap::new(), false), (decided(&row, "Confirmed"), true)] {
+        let view = crate::report_export::ReviewedReport::unreviewed(&sealed, &dispositions);
+        let counts = build_report_json(&view, None, &options).counts;
+        assert_eq!(counts.review.every_major_and_unsure_decided, flag);
+        let mut saved = serde_json::to_value(&counts).expect("the counts serialize");
+        let review = saved["review"].as_object_mut().expect("a review object");
+        let value = review
+            .remove("every_major_and_unsure_decided")
+            .expect("the new key is what an export writes");
+        assert!(!review.contains_key("every_critical_and_unsure_decided"));
+        review.insert("every_critical_and_unsure_decided".to_string(), value);
+        let read: crate::report_export::ReportCounts =
+            serde_json::from_value(saved).expect("a counts object under the old key reads");
+        assert_eq!(read, counts, "the old key reads the same value ({flag})");
+    }
+}
+
 /// The check's name, which the README's "Release checks" line prints, says "major".
 #[test]
 fn the_check_label_says_major() {

@@ -321,7 +321,7 @@ impl RuleLedgerEntry {
             let reason = self
                 .skip_reason
                 .clone()
-                .unwrap_or_else(|| "did not run this scan".to_string());
+                .unwrap_or_else(|| NOT_RUN_PLACEHOLDER.to_string());
             return if is_out_of_scope_skip(self.skip_reason.as_deref()) {
                 CellState::NotApplicable { reason }
             } else {
@@ -2591,11 +2591,7 @@ impl ScanLedger {
         if fully {
             entry.ran = true;
             entry.skip_reason = None;
-            if entry
-                .coverage_note
-                .as_deref()
-                .is_some_and(|n| n == ADVISORY_PARTIAL_NOTE || n == ADVISORY_UNAVAILABLE_NOTE)
-            {
+            if entry.coverage_note.as_deref().is_some_and(is_advisory_note) {
                 entry.coverage_note = None;
             }
         } else {
@@ -3382,7 +3378,7 @@ impl ScanLedger {
                     r.partial_reason
                         .as_deref()
                         .or(r.skip_reason.as_deref())
-                        .unwrap_or("did not run this scan"),
+                        .unwrap_or(NOT_RUN_PLACEHOLDER),
                 )
             })
             .collect()
@@ -3581,6 +3577,15 @@ pub const INCOMPLETE_SCAN_NOTE: &str =
 /// the rule is reported as not assessed, one `not_assessed` row per rule with the count.
 pub const ADVISORY_UNAVAILABLE_NOTE: &str =
     "withheld: the deterministic pass found candidate sites but the reviewed judgment that \
+     decides which are real did not run in this inspection, so the rule is reported as not \
+     assessed rather than clean";
+
+/// [`ADVISORY_UNAVAILABLE_NOTE`] as runs saved before #1129 carry it (client text says
+/// "inspection", never "scan"). Every reader takes it as the same note: the expand half of an
+/// expand-then-contract change, so a saved run classifies as it did. Drop it once no saved run
+/// carries it.
+pub const ADVISORY_UNAVAILABLE_NOTE_BEFORE_1129: &str =
+    "withheld: the deterministic pass found candidate sites but the reviewed judgment that \
      decides which are real did not run this scan, so the rule is reported as not assessed \
      rather than clean";
 
@@ -3588,8 +3593,36 @@ pub const ADVISORY_UNAVAILABLE_NOTE: &str =
 /// left some candidate sites undecided.
 pub const ADVISORY_PARTIAL_NOTE: &str =
     "partly assessed: the deterministic pass found candidate sites that the reviewed judgment \
+     did not decide in this inspection (the limit for an inspection, an undecided verdict or a \
+     failed batch), so the rule is reported as not fully assessed rather than clean";
+
+/// [`ADVISORY_PARTIAL_NOTE`] as runs saved before #1129 carry it, read as the same note (see
+/// [`ADVISORY_UNAVAILABLE_NOTE_BEFORE_1129`]).
+pub const ADVISORY_PARTIAL_NOTE_BEFORE_1129: &str =
+    "partly assessed: the deterministic pass found candidate sites that the reviewed judgment \
      did not decide this scan (the per-scan limit, an undecided verdict or a failed batch), so \
      the rule is reported as not fully assessed rather than clean";
+
+/// Whether `note` is the clone advisory's partial or unavailable note, in today's words or in
+/// the words a run saved before #1129 carries.
+pub fn is_advisory_note(note: &str) -> bool {
+    [
+        ADVISORY_PARTIAL_NOTE,
+        ADVISORY_UNAVAILABLE_NOTE,
+        ADVISORY_PARTIAL_NOTE_BEFORE_1129,
+        ADVISORY_UNAVAILABLE_NOTE_BEFORE_1129,
+    ]
+    .contains(&note)
+}
+
+/// The skip reason of a deterministic rule the run's settings deselected. Matched by the
+/// integrity gate through its word "deselected", which both this and the words runs saved
+/// before #1129 carry ("deterministic scan deselected for this run") hold.
+pub const DETERMINISTIC_DESELECTED_REASON: &str = "deterministic check deselected for this run";
+
+/// What the workbook and the ledger summary say for a rule that did not run and recorded no
+/// reason. Written at export, never saved.
+pub const NOT_RUN_PLACEHOLDER: &str = "did not run in this inspection";
 
 /// A runtime disclosure for a rule that declared mechanical/architectural enforcement but has
 /// no wired detector (the W1-item-4 defect, closed at build time by `crate::mechanical_gate`
@@ -3724,8 +3757,16 @@ pub(crate) fn is_out_of_scope_skip(reason: Option<&str>) -> bool {
     }
     let lower = reason.to_ascii_lowercase();
     // The router's own notes for a language or declared scope that matched no file.
-    lower.contains("files matched this scan's file set")
-        || lower.contains("no file in this scan's file set")
+    // Runs saved before #1129 carry "this scan's file set"; today's notes say "this
+    // inspection's file set" (`ai_audit::no_files_note`). Both are read alike.
+    [
+        "files matched this inspection's file set",
+        "no file in this inspection's file set",
+        "files matched this scan's file set",
+        "no file in this scan's file set",
+    ]
+    .iter()
+    .any(|note| lower.contains(note))
         || crate::integrity_gate::SkipClass::classify(Some(reason))
             == crate::integrity_gate::SkipClass::NotApplicableToStack
 }
@@ -3911,7 +3952,7 @@ fn merge_rule_entries(
         let mut by_reason: Vec<(String, Vec<&str>)> = Vec::new();
         for e in &gaps {
             let reason = gap_reason(e, &gaps, final_counts)
-                .unwrap_or_else(|| "did not run this scan".to_string());
+                .unwrap_or_else(|| NOT_RUN_PLACEHOLDER.to_string());
             match by_reason.iter_mut().find(|(r, _)| *r == reason) {
                 Some((_, repos)) => repos.push(repo_label(&e.repo)),
                 None => by_reason.push((reason, vec![repo_label(&e.repo)])),
@@ -3986,6 +4027,9 @@ mod too_deep_read_tests;
 
 #[cfg(test)]
 mod finder_rule_index_tests;
+
+#[cfg(test)]
+mod saved_words_tests;
 
 #[cfg(test)]
 mod tests {

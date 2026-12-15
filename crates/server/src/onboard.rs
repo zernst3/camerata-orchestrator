@@ -3436,9 +3436,9 @@ pub async fn audit_repos_with_llm_controlled(
                         let unavailable = if clone_blocked {
                             format!("{} before the judge ran", meter.stop_cause())
                         } else {
-                            ai_blocked_reason
-                                .clone()
-                                .unwrap_or_else(|| "deterministic-only scan".to_string())
+                            ai_blocked_reason.clone().unwrap_or_else(|| {
+                                clone_advisory::DETERMINISTIC_ONLY_REASON.to_string()
+                            })
                         };
                         let outcome = clone_advisory::judge_clone_candidates(
                             (run_ai_review && !clone_blocked).then_some(llm),
@@ -3478,7 +3478,7 @@ pub async fn audit_repos_with_llm_controlled(
                             *rid,
                             crate::scan_ledger::RuleTier::Deterministic,
                             false,
-                            Some("deterministic scan deselected for this run".to_string()),
+                            Some(crate::scan_ledger::DETERMINISTIC_DESELECTED_REASON.to_string()),
                             0,
                             0,
                         );
@@ -3509,7 +3509,9 @@ pub async fn audit_repos_with_llm_controlled(
                                 *rid,
                                 crate::scan_ledger::RuleTier::Architectural,
                                 false,
-                                Some("deterministic scan deselected for this run".to_string()),
+                                Some(
+                                    crate::scan_ledger::DETERMINISTIC_DESELECTED_REASON.to_string(),
+                                ),
                                 0,
                                 0,
                             );

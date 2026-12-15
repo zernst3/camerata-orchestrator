@@ -2523,7 +2523,7 @@ fn coverage_summary_line(
     };
     if not_assessed > 0 {
         line.push_str(&format!(
-            " A further {not_assessed} could not be evaluated this scan and {} named on the Not checked sheet, \
+            " A further {not_assessed} could not be evaluated in this inspection and {} named on the Not checked sheet, \
              with the reason.",
             if not_assessed == 1 { "is" } else { "are" }
         ));
@@ -7682,15 +7682,15 @@ mod tests {
         let one = coverage_summary_line(&[row(1)], 1, false);
         assert!(
             one.starts_with("We checked 1 rule against this codebase")
-                && one.contains("A further 1 could not be evaluated this scan and is named on the Not checked sheet"),
+                && one.contains("A further 1 could not be evaluated in this inspection and is named on the Not checked sheet"),
             "{one:?}"
         );
         let mixed = coverage_summary_line(&[row(1), row(0), row(0)], 2, false);
         assert_eq!(
             mixed,
             "We checked 3 rules against this codebase. 1 found something to look at; the other \
-             2 were checked and found clean. A further 2 could not be evaluated this scan and \
-             are named on the Not checked sheet, with the reason."
+             2 were checked and found clean. A further 2 could not be evaluated in this inspection \
+             and are named on the Not checked sheet, with the reason."
         );
     }
 

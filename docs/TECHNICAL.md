@@ -3806,10 +3806,20 @@ reviewed in this inspection" card). Sentences written during the inspection and 
 the preview tool's row detail (`scan_tools::parsers::preview_finding`), the observed-convention
 row (`conventions.rs` and `ai_audit/routing.rs`, "Zero violations were observed in this inspection.")
 and the two runtime feed notes (`runtime_audit.rs`). A saved run keeps its old words in those until
-it is inspected again; no code matches them by text. The rule ledger's notes and routing reasons
-(`scan_ledger.rs`, `ai_audit/routing.rs` "this scan's file set") also say "scan", but the integrity
-gate and the ledger match them by text in saved runs, so changing them is an expand-then-contract
-change left to a follow-up. Tests: `report_export/inspection_wording_tests.rs` (every sentence built
+it is inspected again; no code matches them by text. The reasons a rule did not run, which the
+workbook's rules sheet, the not-checked CSV and JSON and the not-assessed rows print, say
+"inspection" too (#1129 round 4): the router's notes (`ai_audit::no_files_note`, "this inspection's
+file set"), the clone judgment's rows and reasons (`onboard/clone_advisory.rs`, with
+`DETERMINISTIC_ONLY_REASON`), its two ledger notes (`ADVISORY_UNAVAILABLE_NOTE`,
+`ADVISORY_PARTIAL_NOTE`), the deselected reason (`DETERMINISTIC_DESELECTED_REASON`), the tool that
+was never invoked (`routes/scan_jobs.rs`) and the placeholder for a rule that recorded no reason
+(`NOT_RUN_PLACEHOLDER`, written at export). The ledger and the integrity gate match some of these by
+text in saved runs, so this is the expand half of an expand-then-contract change: the readers take
+today's words and the words a saved run carries (`ADVISORY_*_NOTE_BEFORE_1129`,
+`is_advisory_note`, `is_out_of_scope_skip`), and a saved run classifies as it did
+(`scan_ledger/saved_words_tests.rs`). The old words are dropped from the readers once no saved run
+carries them. The ledger's coverage notes for the operator (`CONFIG_GATED_NOTE`,
+`INCOMPLETE_SCAN_NOTE`) are not client text and keep their words. Tests: `report_export/inspection_wording_tests.rs` (every sentence built
 at export, and the printed template refuses the words through `scan_words`), the producer tests
 beside each saved sentence, and `release_gate/reviewed_wording_package_tests.rs`, which refuses the
 words in every member of a released draft and reviewed package (JSON by values, so key names such
@@ -3821,7 +3831,7 @@ A "major problem" is one rated critical or high. The report promises that a pers
 major problem and every unsure one and decided it, so the review, the gate and the report all read
 the same two tiers:
 
-- **The review budget** (`ReviewReason::may_exceed_budget` in `api-types/src/review.rs`, used by
+- **The review budget** (`EscalationReason::may_exceed_budget` in `api-types/src/review.rs`, used by
   `review_tree.rs` and `scan_ledger.rs`). A high row goes past the budget for every reason a critical
   row does (the allowed set, `unauthenticated_reach` included). Unverified evidence still goes past at
   any severity, and a doubt reason (`needs_more_code`, for one) never does, at critical or at high.
@@ -5464,8 +5474,8 @@ never client data. The fix is the corpus and a new inspection: the rules that di
 ran. An internal export is refused the same way. Section 14 has the read side.
 
 **The headless export.** `camerata inspect` has no reviewer, so its package carries no decisions
-(`json/decisions.json` holds none). A client export with any critical, unsure, unverified, restored,
-split-out or split-rule row is therefore refused by the gate and `inspect` exits 3 by design: those rows
+(`json/decisions.json` holds none). A client export with any major (critical or high), unsure,
+unverified, restored, split-out or split-rule row is therefore refused by the gate and `inspect` exits 3 by design: those rows
 need a decision that only the review screen can record. An internal run (`--internal`) is released with
 `release_internal` and skips those checks.
 
@@ -6788,6 +6798,10 @@ environment is never a source.
   the app share this code, so their exports agree (#568). Tests:
   `inspect_resume_e2e.rs` (`with_no_calibration_pick_the_export_names_the_default_model_calibration_ran_on`)
   and `inspect_model_source.rs` (no call, no model named).
+  Each model's `role` in the manifest's `models` is client text: "the inspection",
+  "calibration" or "the clone judge" (`ManifestProvenance::with_models_from`), and the README's
+  line reads "Model (the inspection): ..." (#1129 round 4; runs exported before said "the scan").
+  The field names and the data shape are unchanged.
 * On a resume, the group review model is kept at what the run started on (`hold_group_review_model`).
   An explicit different one is refused: "this run's group review is on X, and this resume asks for
   Y. The stored group review replies came from X, so resume it with the same model, or start a new
@@ -8862,6 +8876,19 @@ on purpose, because a check that calls the code it checks proves nothing.
   text holding a digit and every Fix order or class word from the PDF data, `json/inspection.json`
   and the workbook, and holds them to `tests/fixtures/count_surfaces/before.json`, written on the
   commit before #285.
+- **The sample inspection** (`tests/generate_sample_report.rs`). Its reviewer's decisions are
+  recorded through `DecisionStore::record_site`, the record the app's decide action writes
+  (`POST /api/projects/:id/decisions`), and it is exported through `apply_overlay` as the export
+  route does when the store holds decisions; no disposition is set by hand. Tests that run in
+  every gate: the release gate passes the sample because of the open storage bucket's decision
+  and refuses it, naming that place, without it; the exported sample counts that high as a major
+  problem (two critical and three high) and lists it in `json/inspection.json`, the PDF and the
+  workbook; and the saved copy (`tests/fixtures/count_surfaces/sample_inspection.json`, which the
+  count drift test and the package wording guard read) is the generator's report and the
+  store's dispositions (`decisions::wire_dispositions`). To write the saved copy again from the
+  generator, run `the_saved_copy_is_the_generators_sample` with
+  `CAMERATA_WRITE_SAMPLE_INSPECTION=1` (refused in CI). `regenerate_sample_report` (ignored)
+  writes the files under `sample-report/` on demand.
 
 ### Rulings at a place (#333)
 
