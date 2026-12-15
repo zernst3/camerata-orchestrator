@@ -288,7 +288,7 @@ fn each_way_the_clone_can_fail_says_so_and_leaves_nothing_behind() {
     nothing_left("a network failure");
 
     // None of it listed a repository, and the token is in no file.
-    assert_eq!(stack.text(".onboard-repos-empty").trim().is_empty(), false);
+    assert!(!stack.text(".onboard-repos-empty").trim().is_empty());
     assert_eq!(file_holding(workspace.path(), &good), None);
     assert_eq!(file_holding(stack.data.path(), &good), None);
     assert_eq!(file_holding(stack.data.path(), &wrong), None);
