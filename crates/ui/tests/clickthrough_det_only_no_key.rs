@@ -205,6 +205,8 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
         stack.page_text()
     );
     let calls_before = stack.platform_calls().len();
+    // The record holds every toast since the page loaded: only those after the click count.
+    let toasts_before = stack.toasts().len();
     let path = stack.data.path().join("package-1159.zip");
     stack.script_platform(&json!({ "saves": [path] }));
     stack.click(".export-clear .btn-run", "Export product");
@@ -213,13 +215,13 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
     // where a toast that came and went would be missed.
     stack.wait_on_state(
         "the export to ask for the save dialog or to refuse with a toast",
-        || stack.platform_calls().len() > calls_before || !stack.toasts().is_empty(),
+        || stack.platform_calls().len() > calls_before || stack.toasts().len() > toasts_before,
         || format!("the calls: {:?}", stack.platform_calls()),
     );
     assert!(
         stack.platform_calls().len() > calls_before,
         "the export asked for no save dialog and said: {}",
-        stack.toasts().join(" | ")
+        stack.toasts()[toasts_before..].join(" | ")
     );
     let save = stack.wait_for_platform_call(
         "the save dialog to have been asked",
