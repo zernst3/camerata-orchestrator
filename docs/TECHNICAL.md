@@ -14040,6 +14040,49 @@ release (the cockpit itself now calls the new ones). The scan screen offers the 
 one on app start and when a project is opened (`cockpit/saved_inspections.rs`), through the same
 plan preview, resume request and `LoadingGuard` (`run_what_remains`) as the incomplete-scan banner.
 
+**Every inspection of a project, opened again (#1189).** `GET /api/projects/:id/inspection-history`
+(`inspection_history.rs`) answers one page of the project's inspections, newest first: the rows of the
+inspection store (one per run; a resumed run records its report again and the newest record is the
+row) and the saved runs of the project that never produced a report (the run store's rows that are
+not complete, which cannot be opened and say why). Query: `q` (the repository, state word, date or
+id), `state` (`complete`, `stopped`, `failed`, `running`; any other word is a 400 with one
+sentence), `repo`, `page` (from 1; past the last is the last) and `per_page` (20, at most 100). The
+answer carries `total`, `matching`, `page`, `pages`, the count per state and every repository, for
+the filters. A row's state is read from its report alone (`state_of_report`): complete when
+`incomplete_reasons()` is empty; stopped when the only holds are the spend limit or an outage;
+failed otherwise. The major-problem count is the rows `severity_bounds::bounded_severity` rates
+critical or high, as the exports count them (#1133). The route reads the stores only (never the
+autosaved draft or the current scan) and writes nothing. No saved format changed.
+
+*An earlier inspection exported again.* `product-export` and `audit-report` (access `Export` in
+`served_inspection::INSPECTION_ROUTES`; they were `Write` and `ClientReport`, refused for an earlier
+inspection in #790) take `?inspection=<id>` and build the package from that entry's report, with the
+rules frozen with it (`export_rules`, #560) and the decisions, edits and added findings it had
+when the next inspection replaced it (`earlier_export::AsOf`). The cutoff is the `finished_at` of
+the next newer entry. A decision or edit stamped after it is left out; one revoked or discarded after
+it counts as in force. The standards rulings and the Engine Check verdicts are keyed per run already.
+A stamp that is not a date fails the export with a 422 `{ gate: "as_then" }` sentence, never a
+guess. The package is recorded on the entry exported (`InspectionStore::set_package_of`), a
+record already there moves to `earlier_packages`. The export options still come from today's
+project (client name, repositories): a project that gained a repository since refuses the export of
+an earlier inspection with the repositories sentence. Every other write to an earlier inspection is
+still refused as read only.
+
+*Propose rules.* `POST /api/onboard/scan` (a floor-only scan) used to replace the project's current
+scan in memory, so the exports and the review read the floor scan instead of the inspection until
+a restart. It now leaves the current scan alone when the project already has an inspection.
+
+*The screen.* `cockpit/inspection_history.rs` (`SavedInspectionsScreen`, takes the project id only)
+owns the list, its search, filters and page, and the open inspection; `inspection_history/opened.rs`
+provides the contexts the review lanes and the export panel read (the open inspection, the viewer,
+the stack, the palette, the door, the shell counter, the held rows) so the component works wherever
+it is mounted. The pure text and the wire types are in `ui-core/src/inspection_history.rs`.
+Tests: `server/src/inspection_history/tests*`, `earlier_export/tests.rs`,
+`ui/src/cockpit/inspection_history/tests.rs` and the click-through
+`tests/clickthrough/inspection_history.rs` (two inspections, quit and open again, open each, export
+the older). The click-through restarts the whole-app server over the same folders with
+`Stack::quit_and_reopen_app`.
+
 **The diagnostic bundle from the app (#567).** `POST /api/inspections/:id/diagnostic-bundle` (also
 under `/api/runs/:id/`, `routes/diagnostic_bundle_route.rs`) makes the bundle `camerata diagnose
 bundle` makes, from the run record plus the inspection's own saved report (its ledger, and the

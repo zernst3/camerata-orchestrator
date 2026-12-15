@@ -67,6 +67,7 @@ mod review_findings;
 pub(crate) mod review_settings;
 pub(crate) mod review_shell;
 pub mod rules;
+mod inspection_history;
 mod saved_inspections;
 pub mod scan;
 pub(crate) mod scan_exclusions;

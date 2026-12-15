@@ -215,8 +215,17 @@ pub(crate) async fn onboard_scan(
     // this; without it here, a floor-only `/api/onboard/scan`
     // leaves `last_scan` empty and the chat shows "no scan results yet". Fail-soft, keyed by
     // the active project (the same id `active_project_context` reads).
+    //
+    // A project that already has a real inspection keeps it as its current scan: a new Propose
+    // rules proposes rules, it does not replace what the exports and the review read (#1189).
     if let Some(id) = state.projects.active().map(|p| p.id) {
-        state.set_last_scan(id, report.clone());
+        let has_real_inspection = state.inspections.latest(&id).is_some()
+            || state
+                .get_last_scan(&id)
+                .is_some_and(|scan| !scan.provenance.audited_refs.is_empty());
+        if !has_real_inspection {
+            state.set_last_scan(id, report.clone());
+        }
     }
     Json(report)
 }
