@@ -208,13 +208,19 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
     let path = stack.data.path().join("package-1159.zip");
     stack.script_platform(&json!({ "saves": [path] }));
     stack.click(".export-clear .btn-run", "Export product");
-    // A refusal shows as a toast and no save dialog is asked: say what it read, not a timeout.
-    let started = std::time::Instant::now();
-    while stack.platform_calls().len() <= calls_before && started.elapsed().as_secs() < 30 {
-        let toast = stack.js_string("T.all('.toast-msg').map(e => e.textContent).join(' | ')");
-        assert!(toast.is_empty(), "the export said: {toast}");
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
+    // A refusal shows as a toast and no save dialog is asked: wait for either, and say what the
+    // toast read, not a timeout. The toast is read from the page's record, never from the screen,
+    // where a toast that came and went would be missed.
+    stack.wait_on_state(
+        "the export to ask for the save dialog or to refuse with a toast",
+        || stack.platform_calls().len() > calls_before || !stack.toasts().is_empty(),
+        || format!("the calls: {:?}", stack.platform_calls()),
+    );
+    assert!(
+        stack.platform_calls().len() > calls_before,
+        "the export asked for no save dialog and said: {}",
+        stack.toasts().join(" | ")
+    );
     let save = stack.wait_for_platform_call(
         "the save dialog to have been asked",
         calls_before,

@@ -376,6 +376,15 @@ fn chrome_path() -> PathBuf {
     PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 }
 
+/// Say a line on the process's standard error, past the test runner's capture. `eprintln!` is
+/// captured per test and dropped when the test passes, and nothing in the click-through scripts
+/// passes `--nocapture`; the report of a Chrome that died has to survive a green test.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        let _ = writeln!(std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
 /// The Chrome of this test binary run (#1105). It starts when the first test needs it and stays
 /// up for the run; every test opens its own browser context in it (`Target.createBrowserContext`),
 /// so no test sees another's cookies, storage, history or cache, and disposes of the context
@@ -477,7 +486,7 @@ fn replace_chrome(dead: &Arc<SharedChrome>, why: &str) -> Arc<SharedChrome> {
 
 /// Say which Chrome went and which test had it, then stop it for good (its processes too).
 fn report_dead(chrome: &SharedChrome, why: &str, last_user: &str, asking: &str) {
-    eprintln!(
+    say!(
         "click-through: the run's Chrome (process {:?}) is not usable ({why}). The last test to \
          open a page in it was `{last_user}`: if that test failed with a page that went away, \
          Chrome died there. `{asking}` gets a new Chrome.",
@@ -554,7 +563,7 @@ impl SharedChrome {
     /// is an error, and the caller restarts Chrome.
     fn try_open_context(self: &Arc<Self>) -> Result<(Arc<Tab>, Context), String> {
         for left in self.link.contexts()? {
-            eprintln!(
+            say!(
                 "click-through: a browser context an earlier test left open ({left}) is disposed of"
             );
             self.link.dispose_context(&left).map_err(|e| {
@@ -676,7 +685,7 @@ struct Context {
 impl Drop for Context {
     fn drop(&mut self) {
         if let Err(why) = self.chrome.link.dispose_context(&self.id) {
-            eprintln!(
+            say!(
                 "click-through: the browser context {} could not be disposed of ({why}); the \
                  next test clears it or gets a new Chrome",
                 self.id
