@@ -36,6 +36,7 @@ fn failed_pass(class: FailureClass) -> FailedPass {
 #[serial_test::serial(process_env)]
 async fn every_inspection_is_listed_newest_first_with_its_date_state_repos_and_major_count() {
     let fx = fixture();
+    let _env = sandbox(&fx);
     fx.state.projects.set_active(&fx.project_id);
     inspect(&fx, "2026-12-01T10:00:00Z", &["high", "low"]);
     inspect(
@@ -67,6 +68,7 @@ async fn every_inspection_is_listed_newest_first_with_its_date_state_repos_and_m
 #[serial_test::serial(process_env)]
 async fn a_report_that_stopped_early_reads_stopped_and_one_that_failed_reads_failed() {
     let fx = fixture();
+    let _env = sandbox(&fx);
     fx.state.projects.set_active(&fx.project_id);
     inspect_with(&fx, "2026-12-01T10:00:00Z", |r| {
         r.failed_passes.push(failed_pass(FailureClass::SpendLimit));
@@ -101,6 +103,7 @@ async fn a_report_that_stopped_early_reads_stopped_and_one_that_failed_reads_fai
 #[serial_test::serial(process_env)]
 async fn a_resumed_run_is_one_row_and_its_newest_record_is_the_row() {
     let fx = fixture();
+    let _env = sandbox(&fx);
     fx.state.projects.set_active(&fx.project_id);
     inspect_with(&fx, "2026-12-01T10:00:00Z", |r| {
         r.run_id = Some("run-1".to_string());
@@ -120,6 +123,7 @@ async fn a_resumed_run_is_one_row_and_its_newest_record_is_the_row() {
 #[serial_test::serial(process_env)]
 async fn a_long_list_has_a_count_a_search_filters_and_pages() {
     let fx = fixture();
+    let _env = sandbox(&fx);
     fx.add_repo("acme/web");
     fx.state.projects.set_active(&fx.project_id);
     for day in 1..=45 {
@@ -186,6 +190,7 @@ async fn a_long_list_has_a_count_a_search_filters_and_pages() {
 #[serial_test::serial(process_env)]
 async fn a_state_that_does_not_exist_is_refused_in_one_sentence() {
     let fx = fixture();
+    let _env = sandbox(&fx);
     inspect(&fx, "2026-12-01T10:00:00Z", &["high"]);
     let (status, body) = page(&fx, "?state=sleeping").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -208,6 +213,7 @@ async fn a_state_that_does_not_exist_is_refused_in_one_sentence() {
 #[serial_test::serial(process_env)]
 async fn another_projects_inspections_are_never_listed() {
     let fx = fixture();
+    let _env = sandbox(&fx);
     let other = fx
         .state
         .projects
