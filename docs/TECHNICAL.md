@@ -3316,7 +3316,19 @@ both-false is only reachable by a hand-crafted call). `audit_repos` gates each p
 `run_ai_review == false` skips the ENTIRE AI review (no carried findings, no `ai_audit::audit_repo`,
 no deep tier) — **zero model calls / no tokens** (asserted by
 `deterministic_only_runs_floor_and_skips_ai`); `run_deterministic == false` skips the always-on
-floor (`audit_files`) AND `merge_scan_preview`. The UI exposes two checkboxes ("AI architectural
+floor (`audit_files`) AND `merge_scan_preview`. The compliance block (`BackendResolution::Blocked`,
+for example the API backend with no key) is recorded as `ai_blocked_reason`, and as a failed
+`AI_REVIEW_ALL_PASSES` part, only for a run that ASKED for the AI review (`ai_review_requested` in
+`audit_repos`, #1159). A deterministic-only run on a project with no key forces the review off the
+same way but plans no AI part: no block reason, no failed part, `incomplete_reasons()` empty, so
+the run is complete and the export gate and `require_complete_run` accept it; the semantic rules
+are recorded as not run with "AI/semantic review not requested this run". A run that asked for the
+review still fails closed with the block's own reason. Asserted by
+`blocked_resolution_with_the_ai_review_not_requested_is_a_complete_run`, its twins
+`blocked_resolution_with_the_ai_review_requested_still_fails_closed` and
+`a_deterministic_only_run_with_a_key_makes_no_model_call` (`onboard.rs`), the app job's
+`det_only_no_key_tests.rs` and the click-through `clickthrough_det_only_no_key`. A resume starts
+the same job body with the saved request, so it takes the same path. The UI exposes two checkboxes ("AI architectural
 review", "Deterministic scans (floor + linters)"), both default ON; the deep-tier toggle is hidden
 when AI review is off.
 
@@ -5542,7 +5554,8 @@ its failure report and its advisory.
 
 The order below is the order of `crates/server/src/onboard.rs` `audit_repos_with_llm_controlled`.
 A deterministic-only scan (`run_ai_review` false, or the compliance gate blocking the AI review)
-skips every model call in this table and keeps the free steps.
+skips every model call in this table and keeps the free steps. Only a blocked review that was asked
+for is a failed part (#1159); a deterministic-only run plans no AI part and ends complete.
 
 | Step | What it does | Model |
 |---|---|---|
