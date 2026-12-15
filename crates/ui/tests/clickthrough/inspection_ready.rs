@@ -1,0 +1,10 @@
+//! #1193: the Inspection ready click-throughs (epic #1190, section B) for the steps that already
+//! work: A2 to A9. Each walks its step as the operator does on the whole-app harness (#757) and
+//! asserts what the screen shows at each point, with the fake agent driver (the recorded
+//! judgments of the zero-token rehearsal): no model is ever called.
+//!
+//! One file per step. Navigation shared by more than one step lives in `support.rs`
+//! (`Stack::create_project`, `Stack::open_preflight`, `Stack::watch_toasts`), never copied here.
+
+#[path = "inspection_ready/create_project.rs"]
+mod create_project;

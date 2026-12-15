@@ -1000,6 +1000,79 @@ impl Stack {
         self.settle(before, screen.boot_reads);
     }
 
+    /// Create a project from the Projects home as a person does (#1193, step A2): type `name` into
+    /// the "project name" field, press **Create & open**, and wait for the screen it lands on
+    /// (`landing`) to show and settle. The Projects home must be showing.
+    #[allow(dead_code)]
+    pub fn create_project(&self, name: &str, landing: &Screen) {
+        self.type_into(".pg-create .addressee-input", "", name);
+        let before = self.mark();
+        self.click(".pg-create .btn-run", "Create & open");
+        self.wait_for_screen(landing);
+        self.settle(before, landing.boot_reads);
+    }
+
+    /// Walk the Inspection screen to its pre-flight as a person does, up to but not including the
+    /// Start press (#1193): browse to the seeded repository (the folder dialog answers with the
+    /// seed's clone), **Propose rules**, **Inspect code against selected rules**, and wait for the
+    /// pre-flight to finish working out its figures. The Inspection screen must be showing.
+    #[allow(dead_code)]
+    pub fn open_preflight(&self) {
+        self.script_platform(&json!({ "folders": [self.clone] }));
+        self.click("[data-tour='repo-add']", "");
+        self.wait_text(".onboard-repo-chip-name", "acme/portal");
+        self.click(".onboard-cta", "Propose rules");
+        self.click(
+            "[data-tour='run-inspection']",
+            "Inspect code against selected rules",
+        );
+        self.wait_for(
+            "the pre-flight to show its figures",
+            "T.has('#inspection-preflight .preflight-figures', 'Spend limit')",
+        );
+    }
+
+    /// Start recording every toast the page shows, by its text, from now on. A toast leaves after
+    /// a few seconds and a burst of others pushes it out sooner, so a test that must see one reads
+    /// this record (see [`Self::toasts_seen`]) rather than racing the screen. The record is the
+    /// page's own: a page load clears it, so call this again after a reload.
+    #[allow(dead_code)]
+    pub fn watch_toasts(&self) {
+        self.js(
+            r#"(() => {
+              window.__toasts = [];
+              const look = () => {
+                for (const m of document.querySelectorAll('.toast-msg')) {
+                  const t = (m.textContent || '').trim();
+                  if (t && !window.__toasts.includes(t)) { window.__toasts.push(t); }
+                }
+              };
+              new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
+              look();
+              return true;
+            })()"#,
+        );
+    }
+
+    /// Every distinct toast text the page has shown since [`Self::watch_toasts`], oldest first.
+    #[allow(dead_code)]
+    pub fn toasts_seen(&self) -> Vec<String> {
+        serde_json::from_str(&self.js_string("JSON.stringify(window.__toasts || [])"))
+            .expect("the toast record is JSON")
+    }
+
+    /// Wait until a toast with `text` has been shown since [`Self::watch_toasts`], and say so.
+    #[allow(dead_code)]
+    pub fn wait_for_toast(&self, text: &str) {
+        self.wait_for(
+            &format!("the toast {text:?}"),
+            &format!(
+                "(window.__toasts || []).some(t => t.includes({}))",
+                js_str(text)
+            ),
+        );
+    }
+
     /// The in-process server of a whole-app stack: what the recorded judgments were asked.
     pub fn app_server(&self) -> &AppServer {
         match &self._server {
