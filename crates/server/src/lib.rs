@@ -67,6 +67,7 @@ pub mod decompose;
 pub mod dep_audit;
 pub mod diagnostic_bundle;
 pub mod draft;
+pub mod earlier_export;
 pub mod edits;
 pub mod enforcement_ledger;
 pub mod engine_check;
@@ -87,7 +88,6 @@ pub mod github_issues;
 mod governed_push;
 mod governed_rules;
 pub mod grounding;
-pub mod earlier_export;
 pub mod inspection_history;
 pub mod inspections;
 pub mod investigation_run;
@@ -4558,8 +4558,12 @@ fn reviewed_for_export_of(
     let (decisions, edits, added) = match as_of {
         Some(as_of) => (
             decisions_of(state, project_id, Some(as_of)).1,
-            as_of.edits(state.edits.list(project_id)).unwrap_or_default(),
-            as_of.added(state.edits.added(project_id)).unwrap_or_default(),
+            as_of
+                .edits(state.edits.list(project_id))
+                .unwrap_or_default(),
+            as_of
+                .added(state.edits.added(project_id))
+                .unwrap_or_default(),
         ),
         None => (
             state.decisions.list(project_id),
@@ -4765,7 +4769,9 @@ async fn export_product(
         Some(entry) => state
             .inspections
             .set_package_of(&id, entry, released.package_record()),
-        None => state.inspections.set_package(&id, released.package_record()),
+        None => state
+            .inspections
+            .set_package(&id, released.package_record()),
     };
     if let Err(e) = recorded {
         tracing::warn!(project = %id, "could not record the delivered package: {e}");

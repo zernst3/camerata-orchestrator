@@ -42,7 +42,9 @@ pub(super) async fn fetch_history(
         if qs.is_empty() { "" } else { "?" },
         qs
     );
-    let resp = reqwest::get(url).await.map_err(|_| UNREADABLE.to_string())?;
+    let resp = reqwest::get(url)
+        .await
+        .map_err(|_| UNREADABLE.to_string())?;
     if resp.status().is_success() {
         return resp
             .json::<HistoryPage>()
@@ -60,7 +62,7 @@ pub(super) async fn fetch_history(
 /// The "Saved inspections" screen of one project. See the module docs.
 #[component]
 pub(crate) fn SavedInspectionsScreen(project_id: String) -> Element {
-    let mut query = use_signal(HistoryQuery::default);
+    let query = use_signal(HistoryQuery::default);
     // The inspection that is open: its row, so the header can say which one it is.
     let mut open = use_signal(|| Option::<HistoryRow>::None);
     let mut epoch = use_signal(|| 0u32);
@@ -116,7 +118,7 @@ pub(crate) fn SavedInspectionsScreen(project_id: String) -> Element {
 fn list(
     page: HistoryPage,
     mut query: Signal<HistoryQuery>,
-    mut open: Signal<Option<HistoryRow>>,
+    open: Signal<Option<HistoryRow>>,
 ) -> Element {
     let current = query();
     let state_value = current.state.map_or("", HistoryState::word).to_string();

@@ -19,10 +19,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use super::{
-    unknown_inspection, Access, InspectionRoute, INSPECTION_ROUTES, NOT_KEPT,
-    READ_ONLY,
-};
+use super::{unknown_inspection, Access, InspectionRoute, INSPECTION_ROUTES, NOT_KEPT, READ_ONLY};
 use crate::inspections::{InspectionEntry, InspectionKind};
 use crate::onboard::{Finding, ScanReport};
 use crate::{router, AppState};

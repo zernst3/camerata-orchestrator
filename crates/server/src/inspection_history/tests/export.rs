@@ -12,7 +12,10 @@ fn export_uri(fx: &Fx, route: &str, inspection: &str) -> String {
 
 fn two_inspections(fx: &Fx) -> (String, String) {
     fx.state.projects.set_active(&fx.project_id);
-    for (run, started) in [("run-1", "2026-12-01T10:00:00Z"), ("run-2", "2026-12-02T10:00:00Z")] {
+    for (run, started) in [
+        ("run-1", "2026-12-01T10:00:00Z"),
+        ("run-2", "2026-12-02T10:00:00Z"),
+    ] {
         let mut report = report_at(REPO, "1111111111111111111111111111111111111111");
         report.provenance.started_at = started.to_string();
         report.provenance.finished_at = started.to_string();
@@ -81,7 +84,10 @@ async fn a_decision_on_an_earlier_inspection_is_still_refused() {
     let (status, body) = call(
         &fx.state,
         "POST",
-        &format!("/api/projects/{}/decisions?inspection={earlier}", fx.project_id),
+        &format!(
+            "/api/projects/{}/decisions?inspection={earlier}",
+            fx.project_id
+        ),
         serde_json::json!({ "scope": "site", "key": key, "state": "confirmed" }),
     )
     .await;

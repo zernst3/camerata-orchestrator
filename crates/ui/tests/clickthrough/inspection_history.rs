@@ -15,7 +15,10 @@ use super::{finish_export, start_export, workbook_text};
 /// sub-screen of #1178 mounts the same component).
 const SAVED_INSPECTIONS: Screen = Screen {
     tab: "Inspection",
-    shows: (".saved-inspections-screen .history-heading", "Saved inspections"),
+    shows: (
+        ".saved-inspections-screen .history-heading",
+        "Saved inspections",
+    ),
     boot_reads: &["/inspection-history"],
 };
 

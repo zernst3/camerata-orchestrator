@@ -96,10 +96,7 @@ pub fn state_of_report(report: &ScanReport) -> HistoryState {
         || report.failed_passes.iter().any(|f| {
             !f.scope_note && matches!(f.class, FailureClass::SpendLimit | FailureClass::OutageStop)
         });
-    if stopped
-        && !failed_part
-        && report.ai_error.is_none()
-        && report.repos_not_inspected.is_empty()
+    if stopped && !failed_part && report.ai_error.is_none() && report.repos_not_inspected.is_empty()
     {
         HistoryState::Stopped
     } else {
@@ -279,7 +276,12 @@ pub fn page_of(
     all: &[HistoryRow],
     query: &HistoryQuery,
 ) -> Result<HistoryPage, String> {
-    let wanted_state = match query.state.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let wanted_state = match query
+        .state
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(word) => Some(HistoryState::parse(word).ok_or_else(|| unknown_state(word))?),
         None => None,
     };

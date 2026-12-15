@@ -7,7 +7,13 @@ use dioxus::dioxus_core::{ElementId, Mutation};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-fn row_json(id: &str, started: &str, state: &str, latest: bool, majors: Option<u32>) -> serde_json::Value {
+fn row_json(
+    id: &str,
+    started: &str,
+    state: &str,
+    latest: bool,
+    majors: Option<u32>,
+) -> serde_json::Value {
     serde_json::json!({
         "id": id, "run_id": id, "started": started, "state": state,
         "repos": ["acme/api", "acme/web"], "major_problems": majors,
@@ -19,7 +25,12 @@ fn row_json(id: &str, started: &str, state: &str, latest: bool, majors: Option<u
     })
 }
 
-fn page_json(rows: Vec<serde_json::Value>, total: usize, page: usize, pages: usize) -> serde_json::Value {
+fn page_json(
+    rows: Vec<serde_json::Value>,
+    total: usize,
+    page: usize,
+    pages: usize,
+) -> serde_json::Value {
     serde_json::json!({
         "project_id": "p1", "total": total, "matching": total, "page": page, "per_page": 20,
         "pages": pages,
@@ -108,7 +119,10 @@ async fn the_list_shows_every_inspection_with_its_count_and_why_one_cannot_be_op
     );
     // Newest first: the order the server sent.
     let at = |needle: &str| html.find(needle).unwrap_or(usize::MAX);
-    assert!(at("insp-3") < at("insp-2") && at("insp-2") < at("run-1"), "{html}");
+    assert!(
+        at("insp-3") < at("insp-2") && at("insp-2") < at("run-1"),
+        "{html}"
+    );
 }
 
 /// No inspection yet: the screen says so in one sentence and shows no table.
@@ -160,7 +174,13 @@ async fn next_asks_the_server_for_the_next_page() {
         .and(path("/api/projects/p1/inspection-history"))
         .and(query_param("page", "2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(page_json(
-            vec![row_json("insp-1", "2026-11-01T10:00:00Z", "complete", false, Some(1))],
+            vec![row_json(
+                "insp-1",
+                "2026-11-01T10:00:00Z",
+                "complete",
+                false,
+                Some(1),
+            )],
             21,
             2,
             2,
@@ -194,7 +214,10 @@ async fn open_shows_the_inspection_and_back_returns_to_the_list() {
     click(&mut vdom, listeners[0]);
     let after_open = click_listeners_after(&mut vdom, 600).await;
     let html = dioxus_ssr::render(&vdom);
-    assert!(html.contains("Inspection of 2026-12-03 10:00 UTC"), "{html}");
+    assert!(
+        html.contains("Inspection of 2026-12-03 10:00 UTC"),
+        "{html}"
+    );
     assert!(html.contains("Latest inspection"), "{html}");
     assert!(html.contains("Back to saved inspections"), "{html}");
     let named = server
@@ -203,7 +226,12 @@ async fn open_shows_the_inspection_and_back_returns_to_the_list() {
         .unwrap_or_default()
         .into_iter()
         .filter(|r| r.url.path().starts_with("/api/projects/p1/review"))
-        .all(|r| r.url.query().unwrap_or_default().contains("inspection=insp-3"));
+        .all(|r| {
+            r.url
+                .query()
+                .unwrap_or_default()
+                .contains("inspection=insp-3")
+        });
     assert!(named, "every review request names the open inspection");
 
     // The first listener of the opened view is the way back.
@@ -225,6 +253,9 @@ async fn an_earlier_inspection_opens_read_only() {
     click(&mut vdom, listeners[1]);
     let _ = click_listeners_after(&mut vdom, 600).await;
     let html = dioxus_ssr::render(&vdom);
-    assert!(html.contains("Inspection of 2026-12-02 10:00 UTC"), "{html}");
+    assert!(
+        html.contains("Inspection of 2026-12-02 10:00 UTC"),
+        "{html}"
+    );
     assert!(html.contains("Earlier inspection, read only"), "{html}");
 }

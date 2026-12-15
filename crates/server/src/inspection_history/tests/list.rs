@@ -38,7 +38,11 @@ async fn every_inspection_is_listed_newest_first_with_its_date_state_repos_and_m
     let fx = fixture();
     fx.state.projects.set_active(&fx.project_id);
     inspect(&fx, "2026-12-01T10:00:00Z", &["high", "low"]);
-    inspect(&fx, "2026-12-02T11:30:00Z", &["critical", "high", "medium", "low"]);
+    inspect(
+        &fx,
+        "2026-12-02T11:30:00Z",
+        &["critical", "high", "medium", "low"],
+    );
     let (status, body) = page(&fx, "").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["total"], 2);
@@ -83,7 +87,11 @@ async fn a_report_that_stopped_early_reads_stopped_and_one_that_failed_reads_fai
         .iter()
         .map(|r| r["state"].as_str().unwrap())
         .collect();
-    assert_eq!(states, ["complete", "failed", "failed", "stopped"], "{body}");
+    assert_eq!(
+        states,
+        ["complete", "failed", "failed", "stopped"],
+        "{body}"
+    );
     assert_eq!(body["counts"]["stopped"], 1);
     assert_eq!(body["counts"]["failed"], 2);
 }

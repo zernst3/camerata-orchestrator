@@ -62,8 +62,16 @@ fn a_decision_made_after_the_cutoff_is_not_there_and_one_revoked_after_it_still_
         .decisions(vec![
             decision("before", "2026-12-01T10:00:00Z", None),
             decision("after", "2026-12-03T10:00:00Z", None),
-            decision("revoked-later", "2026-12-01T11:00:00Z", Some("2026-12-04T10:00:00Z")),
-            decision("revoked-before", "2026-12-01T12:00:00Z", Some("2026-12-01T13:00:00Z")),
+            decision(
+                "revoked-later",
+                "2026-12-01T11:00:00Z",
+                Some("2026-12-04T10:00:00Z"),
+            ),
+            decision(
+                "revoked-before",
+                "2026-12-01T12:00:00Z",
+                Some("2026-12-01T13:00:00Z"),
+            ),
         ])
         .expect("readable");
     let ids: Vec<&str> = kept.iter().map(|d| d.id.as_str()).collect();
@@ -82,7 +90,11 @@ fn an_edit_discarded_after_the_cutoff_still_applied_and_one_made_after_it_did_no
     let kept = at
         .edits(vec![
             edit("before", "2026-12-01T10:00:00Z", None),
-            edit("discarded-later", "2026-12-01T11:00:00Z", Some("2026-12-05T10:00:00Z")),
+            edit(
+                "discarded-later",
+                "2026-12-01T11:00:00Z",
+                Some("2026-12-05T10:00:00Z"),
+            ),
             edit("after", "2026-12-03T10:00:00Z", None),
         ])
         .expect("readable");
@@ -104,7 +116,10 @@ fn a_finding_added_after_the_cutoff_is_not_part_of_the_earlier_inspection() {
         run_id: String::new(),
     };
     let kept = at
-        .added(vec![added("2026-12-01T10:00:00Z"), added("2026-12-03T10:00:00Z")])
+        .added(vec![
+            added("2026-12-01T10:00:00Z"),
+            added("2026-12-03T10:00:00Z"),
+        ])
         .expect("readable");
     assert_eq!(kept.len(), 1);
 }
@@ -116,7 +131,10 @@ fn a_stamp_that_is_not_a_date_refuses_in_one_sentence() {
         .decisions(vec![decision("odd", "yesterday", None)])
         .expect_err("not a date");
     assert!(why.contains("\"yesterday\""), "{why}");
-    assert!(why.starts_with("This earlier inspection cannot be exported again"), "{why}");
+    assert!(
+        why.starts_with("This earlier inspection cannot be exported again"),
+        "{why}"
+    );
     assert!(at
         .decisions(vec![decision("odd", "2026-12-01T10:00:00Z", Some("later"))])
         .is_err());

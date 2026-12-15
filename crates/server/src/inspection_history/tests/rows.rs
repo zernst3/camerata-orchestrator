@@ -31,15 +31,27 @@ fn a_run_with_no_report_is_listed_and_cannot_be_opened() {
     let listed = rows(
         &[],
         &[
-            run("run-a", "2026-12-01T10:00:00Z", InspectionStatus::Interrupted),
-            run("run-b", "2026-12-02T10:00:00Z", InspectionStatus::Incomplete),
+            run(
+                "run-a",
+                "2026-12-01T10:00:00Z",
+                InspectionStatus::Interrupted,
+            ),
+            run(
+                "run-b",
+                "2026-12-02T10:00:00Z",
+                InspectionStatus::Incomplete,
+            ),
             run("run-c", "2026-12-03T10:00:00Z", InspectionStatus::Live),
         ],
     );
     let states: Vec<HistoryState> = listed.iter().map(|r| r.state).collect();
     assert_eq!(
         states,
-        [HistoryState::Running, HistoryState::Failed, HistoryState::Stopped]
+        [
+            HistoryState::Running,
+            HistoryState::Failed,
+            HistoryState::Stopped
+        ]
     );
     for r in &listed {
         assert!(!r.can_open);
