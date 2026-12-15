@@ -143,8 +143,8 @@ STUB_MARKER="not-the-version" run refuses-a-wrong-marker run echo hello
 grep -q "marker" "$T/out" || fail "the failure does not mention the marker"
 grep -q "^run .* echo hello" "$T/docker.log" && fail "the command ran in an image with the wrong marker"
 
-# 4b. Tools the click-through cleanup tests use (pgrep, pkill: the minimized Ubuntu base has no
-# procps) must be in the image, or the script fails closed naming the missing tool.
+# 4b. Tools the click-through cleanup tests use (pgrep, pkill: procps, listed so the image always
+# has them) must be in the image, or the script fails closed naming the missing tool.
 : > "$T/images"
 STUB_MISSING_TOOL=pgrep STUB_EXPECTED_VERSION="$T/expected-version" run refuses-an-image-without-pgrep run echo hello
 [ "$status" -ne 0 ] || fail "exit 0 although the image has no pgrep"

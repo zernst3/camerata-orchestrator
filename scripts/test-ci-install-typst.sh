@@ -108,16 +108,32 @@ scenario="print-pins-unknown-cpu"
 bash "$SCRIPT" --print-pins riscv64 > "$T/out" 2>&1
 [ "$?" -ne 0 ] || fail "--print-pins exit 0 for a CPU with no pinned build"
 
-# The clean-container inspection reads the pins the way its own script does: run that very line.
-scenario="clean-container-reads-the-pins"
+# The clean-container inspection reads the pins through the helper, its pin step cut out of the
+# script itself (between the "typst pins" marker lines) so the test runs the real step.
 here="$(cd "$(dirname "$SCRIPT")/.." && pwd)"
-line="$(grep -E '^eval ' "$here/scripts/ci-clean-container-inspection.sh" | head -n 1)"
-[ -n "$line" ] || fail "no eval line in ci-clean-container-inspection.sh to read the pins with"
-got="$(cd "$here" && env -i PATH="$PATH" bash -c "set -eu; $line; echo \"\$TYPST_VERSION|\$TYPST_ARCHIVE|\$TYPST_SHA256\"" 2>&1)"
+sed -n '/^# --- typst pins$/,/^# --- end typst pins$/p' "$here/scripts/ci-clean-container-inspection.sh" > "$T/pin-step.sh"
+
+scenario="clean-container-reads-the-pins"
+[ -s "$T/pin-step.sh" ] || fail "no marked pin step in ci-clean-container-inspection.sh"
+got="$(cd "$here" && env -i PATH="$PATH" bash -c "set -eu; . $T/pin-step.sh; echo \"\$TYPST_VERSION|\$TYPST_ARCHIVE|\$TYPST_SHA256\"" 2>&1)"
 case "$got" in
   0.15.0\|typst-x86_64-unknown-linux-musl.tar.xz\|????????????????????????????????????????????????????????????????) ;;
   *) echo "$got" > "$T/out"; fail "the clean-container script cannot read all three pins: $got" ;;
 esac
+
+# Fail closed: a helper that fails (or prints nothing) must stop the step even when the variables
+# are already in the environment, never fall back to them.
+mkdir -p "$T/fake/scripts"
+for helper in 'echo "TYPST_VERSION=\"9\""; exit 3' 'exit 0'; do
+  scenario="clean-container-fails-closed"
+  printf '#!/usr/bin/env bash\n%s\n' "$helper" > "$T/fake/scripts/ci-install-typst.sh"
+  chmod +x "$T/fake/scripts/ci-install-typst.sh"
+  (cd "$T/fake" && env -i PATH="$PATH" TYPST_VERSION=old TYPST_ARCHIVE=old.tar.xz TYPST_SHA256=old \
+    bash -c "set -eu; . $T/pin-step.sh; echo used \"\$TYPST_VERSION\"" > "$T/out" 2>&1)
+  [ "$?" -ne 0 ] || fail "the pin step went on after the helper failed or printed nothing ($helper)"
+  grep -q "used" "$T/out" && fail "the step used variables after the helper failed ($helper)"
+  grep -q "ci-install-typst.sh" "$T/out" || fail "the failure does not name the helper ($helper)"
+done
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
