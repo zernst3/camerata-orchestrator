@@ -554,7 +554,10 @@ async fn uow_state_of_a_different_active_project_is_refused() {
     .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let snaps = super::fetch_uow_snapshot("p-1").await;
-    assert_eq!(snaps, None, "another project's development state must not be added");
+    assert_eq!(
+        snaps, None,
+        "another project's development state must not be added"
+    );
 }
 
 /// The twin: the active project is the one the chat context names, so the state is added.
@@ -568,7 +571,9 @@ async fn uow_state_of_the_same_active_project_is_added() {
     )
     .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let snaps = super::fetch_uow_snapshot("p-1").await.expect("the same project must yield Some");
+    let snaps = super::fetch_uow_snapshot("p-1")
+        .await
+        .expect("the same project must yield Some");
     assert_eq!(snaps.len(), 1);
     assert_eq!(snaps[0].story_id, "CAM-1");
 }
@@ -586,11 +591,21 @@ async fn uow_state_is_refused_when_no_project_is_active() {
 /// The reason the guard logs names both project ids, and is absent when they match.
 #[test]
 fn project_mismatch_names_both_projects_and_is_none_when_they_match() {
-    let active = super::context_layers::ActiveProjectLite { id: "p-2".into(), memory: vec![] };
-    let why = super::context_layers::project_mismatch("p-1", Some(&active)).expect("a mismatch has a reason");
+    let active = super::context_layers::ActiveProjectLite {
+        id: "p-2".into(),
+        memory: vec![],
+    };
+    let why = super::context_layers::project_mismatch("p-1", Some(&active))
+        .expect("a mismatch has a reason");
     assert!(why.contains("p-2") && why.contains("p-1"), "{why}");
-    let same = super::context_layers::ActiveProjectLite { id: "p-1".into(), memory: vec![] };
-    assert_eq!(super::context_layers::project_mismatch("p-1", Some(&same)), None);
+    let same = super::context_layers::ActiveProjectLite {
+        id: "p-1".into(),
+        memory: vec![],
+    };
+    assert_eq!(
+        super::context_layers::project_mismatch("p-1", Some(&same)),
+        None
+    );
     assert!(super::context_layers::project_mismatch("p-1", None).is_some());
 }
 

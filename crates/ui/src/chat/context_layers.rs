@@ -145,12 +145,24 @@ fn gate_status_label(snap: &UowSnapshot) -> &'static str {
     }
 }
 
-/// Fetch all UoW snapshots from `GET /api/development/context`.
+/// Fetch the UoW snapshots of project `project_id` from `GET /api/development/context`.
+///
+/// The development state is read in two steps: the state itself, then the active project. The
+/// state is added only when the active project is `project_id` (the project the chat context
+/// names), so a switch of the active project between the two reads adds no state rather than
+/// another project's (#1168). A mismatch logs the reason and returns `None`.
+pub(super) async fn fetch_uow_snapshot(project_id: &str) -> Option<Vec<UowSnapshot>> {
+    let snaps = read_development_state().await?;
+    active_project_for("development state", project_id).await?;
+    Some(snaps)
+}
+
+/// Read the UoW snapshots from `GET /api/development/context`.
 ///
 /// Falls back to `GET /api/uow` when the dedicated context endpoint is not yet
 /// available (server branches merge separately). Both return the same wire
 /// shape for the fields we need.
-pub(super) async fn fetch_uow_snapshot(_project_id: &str) -> Option<Vec<UowSnapshot>> {
+async fn read_development_state() -> Option<Vec<UowSnapshot>> {
     // The dedicated context endpoint returns the OBJECT wrapper
     // `{"ok": true, "units_of_work": [...]}` — parse it as such (see
     // `DevelopmentContextResponse`). Parsing it as a bare array was the bug that
@@ -317,7 +329,10 @@ pub(super) struct MemoryLite {
 
 /// Why the active project cannot serve a project-scoped read for `project_id`, or `None` when it
 /// can. The active project must be the project the chat context names (#1168).
-pub(super) fn project_mismatch(project_id: &str, active: Option<&ActiveProjectLite>) -> Option<String> {
+pub(super) fn project_mismatch(
+    project_id: &str,
+    active: Option<&ActiveProjectLite>,
+) -> Option<String> {
     match active {
         Some(p) if p.id == project_id => None,
         Some(p) => Some(format!(
@@ -336,7 +351,10 @@ async fn read_active_project() -> Option<ActiveProjectLite> {
     let resp = reqwest::get(format!("{}/api/projects/active", crate::bff_base()))
         .await
         .ok()?;
-    resp.json::<Option<ActiveProjectLite>>().await.ok().flatten()
+    resp.json::<Option<ActiveProjectLite>>()
+        .await
+        .ok()
+        .flatten()
 }
 
 /// The guard every project-scoped chat read passes through (#1168). Returns the active project
@@ -358,15 +376,9 @@ async fn active_project_for(reader: &str, project_id: &str) -> Option<ActiveProj
 /// read and this one), is an empty list: the chat then simply has no learnings source, and
 /// another project's learnings are never sent under this project's id and client flag.
 async fn fetch_learnings(project_id: &str) -> Vec<Learning> {
-    let Ok(resp) = reqwest::get(format!("{}/api/projects/active", crate::bff_base())).await else {
+    let Some(p) = active_project_for("learnings", project_id).await else {
         return Vec::new();
     };
-    let Ok(Some(p)) = resp.json::<Option<ActiveProjectLite>>().await else {
-        return Vec::new();
-    };
-    if p.id != project_id {
-        return Vec::new();
-    }
     p.memory
         .into_iter()
         .filter(|m| m.status == "approved" && !m.text.trim().is_empty() && !m.id.is_empty())
