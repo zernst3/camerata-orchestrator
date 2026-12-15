@@ -1529,3 +1529,77 @@ fn at_1280_a_file_line_drag_of_100px_grows_it_and_the_table_scrolls_sideways() {
         "the table scrolls sideways once the dragged width does not fit"
     );
 }
+
+/// Open the sub-group of the SQL rule in the `Moved` seed and return the first site row's place.
+fn open_sql_rows(stack: &Stack) -> String {
+    let rule = "SEC-NO-RAW-SQL-CONCAT-1";
+    open_subgroup(
+        stack,
+        "cat:injection",
+        &format!("rule:{rule}"),
+        &format!("sub:{rule}/0"),
+        1,
+    );
+    stack.js_string("document.querySelector('.site-row .col-loc').textContent.trim()")
+}
+
+/// The press helper reaches a row a reviewer can see by scrolling the table: a row inside the
+/// window that the table's own scroller has clipped (its box ends above the row) is scrolled back
+/// into the scroller and pressed, and the detail opens on it.
+#[test]
+fn a_row_clipped_by_the_tables_own_scroller_is_scrolled_back_and_pressed() {
+    let stack = Stack::open(Seed::Moved);
+    let place = open_sql_rows(&stack);
+    // After the press helper has marked the row (and scrolled it to the middle), the table moves
+    // its scroller on its own (it measures the rows it has just scrolled to): the row is left
+    // inside the window and above the scroller's box. The hook does that just before the press.
+    stack.click_with(".site-row .col-loc", &place, |s| {
+        let clipped = s.js_string(
+            r#"(() => {
+              const sc = document.querySelector('.chorale-root > div');
+              const row = document.querySelector('[data-t-click]');
+              const want = sc.getBoundingClientRect().top - 60;
+              sc.scrollTop += row.getBoundingClientRect().top - want;
+              const r = row.getBoundingClientRect(), b = sc.getBoundingClientRect();
+              return String(r.top >= 0 && r.bottom <= window.innerHeight && r.bottom < b.top);
+            })()"#,
+        );
+        assert_eq!(clipped, "true", "the row is not clipped above the scroller");
+    });
+    stack.wait_for(
+        "the detail pane",
+        &format!(
+            "T.has('.site-detail .site-detail-where', {})",
+            support::js_str(&place)
+        ),
+    );
+}
+
+/// A row nothing scrolls into the clear is never pressed: the press is refused at the deadline,
+/// naming what is on top, and the detail never opens.
+#[test]
+fn a_row_under_something_that_never_moves_is_refused_naming_what_is_on_top() {
+    let stack = Stack::open(Seed::Moved);
+    let place = open_sql_rows(&stack);
+    assert!(stack.js_bool(
+        "(() => { const o = document.createElement('div'); o.className = 't-cover'; \
+           o.style.cssText = 'position:fixed;inset:0;z-index:99999'; \
+           document.body.appendChild(o); return true; })()"
+    ));
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        stack.click(".site-row .col-loc", &place);
+    }))
+    .expect_err("a covered row was pressed");
+    let text = refused
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| refused.downcast_ref::<&str>().map(|s| (*s).to_string()))
+        .unwrap_or_default();
+    assert!(
+        text.contains("was not made")
+            && text.contains("t-cover")
+            && text.contains("is on top of it"),
+        "{text}"
+    );
+    assert_eq!(stack.js("T.count('.site-detail')").as_u64(), Some(0));
+}
