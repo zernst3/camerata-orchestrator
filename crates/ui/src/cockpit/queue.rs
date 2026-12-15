@@ -1239,7 +1239,7 @@ pub(crate) fn QueueHost(
                     match super::tree::commit_batch_recorded(&*api.writes, &plan, &p.reason, &run)
                         .await
                     {
-                        Ok(recorded) => {
+                        Ok((recorded, also)) => {
                             undo.set(Some(
                                 TreeUndo::for_batch(
                                     &recorded.decision.id,
@@ -1251,7 +1251,8 @@ pub(crate) fn QueueHost(
                                     camerata_ui_core::edits::replaces::replaced_count_sentence(
                                         recorded.replaced,
                                     ),
-                                ),
+                                )
+                                .with_also_revoke(also),
                             ));
                             prompt.set(None);
                             super::viewer::focus_element(QUEUE_REGION_ID);
@@ -1432,8 +1433,8 @@ pub(crate) fn QueueHost(
             let armed = entry.armed_at_ms;
             let api = api.clone();
             spawn(async move {
-                match api.writes.revoke_decision(&entry.decision_id).await {
-                    Ok(_) => {
+                match super::tree::revoke_undo(&*api.writes, &entry).await {
+                    Ok(()) => {
                         // Only if the dock is still this one (another decision may have replaced it).
                         let current = undo.peek().clone();
                         if let Some(mut cur) = current.filter(|u| u.used && u.armed_at_ms == armed)
@@ -1443,7 +1444,7 @@ pub(crate) fn QueueHost(
                         }
                         after_write.call(());
                     }
-                    Err(e) => toast.call((crate::toast::ToastKind::Error, e.message)),
+                    Err(message) => toast.call((crate::toast::ToastKind::Error, message)),
                 }
             });
         }

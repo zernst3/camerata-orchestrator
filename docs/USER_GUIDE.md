@@ -1613,7 +1613,8 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   on that row by name, with the reason you type, because its hold needs a ruling on the row itself;
   the plan line says so. When the place also carries open rules you left ticked, Confirmed writes
   those rules at the place and also rules on the held row by name, with the same reason; the plan
-  line counts that second record. A held row that does not head the place stays left out, and a
+  line counts that second record. Undo takes back both records. If the place record is refused after the held row was
+  ruled on, the message says so. A held row that does not head the place stays left out, and a
   merged duplicate keeps its merge.
 - **The promoted row.** Once the row that headed a place is ruled out by name, the rules left open
   there show as ONE row in the Queue, the tree and the row's detail: the next rule in the place's

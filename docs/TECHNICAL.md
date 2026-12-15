@@ -8797,8 +8797,10 @@ the route and released by the gate, with `carrier` naming B on the second record
   When the plan also writes other ticked rules (`keys` not empty), the head is not folded into
   that record: `BatchPlan::head_by_name` holds its key and rule, `batch::head_by_name_request`
   builds its site decision (same reason), the head stays in the place record's `except`, and
-  `commit_batch_recorded` posts the head's decision first, then the place record (the record the
-  undo bar revokes).
+  `commit_batch_recorded` posts the head's decision first, then the place record, and answers both
+  ids. The undo bar (`TreeUndo::also_revoke`, `revoke_undo`) revokes the place record first, then the
+  head's decision, so undo leaves nothing behind. If the place record is refused after the head
+  was written, the error says the ruling on the head was written and the place record was not.
 
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every

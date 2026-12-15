@@ -463,6 +463,9 @@ impl BatchError {
 pub struct TreeUndo {
     /// The decision record to revoke (the node record revokes its per-site records too).
     pub decision_id: String,
+    /// Further records the same commit wrote, revoked after `decision_id` (#1200: the head's own
+    /// decision beside a place record). Empty for every other decision.
+    pub also_revoke: Vec<String>,
     pub message: String,
     pub armed_at_ms: u64,
     /// Set once the undo was pressed: the dock stays in place, spent (#779).
@@ -488,6 +491,7 @@ impl TreeUndo {
     pub fn for_batch(decision_id: &str, count: usize, state: TriageState, now_ms: u64) -> Self {
         Self {
             decision_id: decision_id.to_string(),
+            also_revoke: Vec::new(),
             message: format!(
                 "{} {} {}.",
                 thousands(count),
@@ -504,11 +508,18 @@ impl TreeUndo {
     pub fn for_site(decision_id: &str, state: TriageState, now_ms: u64) -> Self {
         Self {
             decision_id: decision_id.to_string(),
+            also_revoke: Vec::new(),
             message: format!("1 row {}.", past_tense(state)),
             armed_at_ms: now_ms,
             used: false,
             done: false,
         }
+    }
+
+    /// The bar also revokes `ids`, the other records the same commit wrote, after its own.
+    pub fn with_also_revoke(mut self, ids: Vec<String>) -> Self {
+        self.also_revoke = ids;
+        self
     }
 
     /// The bar with `note` after its words, when there is one: what the decision replaced

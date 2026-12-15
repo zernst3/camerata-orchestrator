@@ -923,7 +923,7 @@ mod kept_own {
         )
         .await
         .unwrap();
-        let recorded = commit_batch_recorded(&writes, &plan, "same pattern", "insp-1")
+        let (recorded, _) = commit_batch_recorded(&writes, &plan, "same pattern", "insp-1")
             .await
             .unwrap();
         assert_eq!(recorded.decision.kept_own.len(), 2);
@@ -940,6 +940,91 @@ mod kept_own {
             writes.log.borrow().last(),
             Some(Written::ApplyToKept(id)) if *id == recorded.decision.id
         ));
+    }
+}
+
+// ── #1200: a Confirmed place decision that also rules on its held head ───────────────────
+
+mod held_head_commit {
+    use super::*;
+    use camerata_api_types::review_view::{CarriedRuleView, HoldReason};
+    use camerata_ui::review_io::Written;
+    use camerata_ui_core::tree::batch::TreeUndo;
+    use camerata_ui_core::tree::place::place_plan_ruling;
+
+    /// A held critical carrier at `place:p` carrying one open Low rule.
+    fn plan() -> BatchPlan {
+        let mut head = dataset_base().rows[0].clone();
+        head.site_key = "head".to_string();
+        head.rule_id = "SEC-HEAD".to_string();
+        head.severity = "critical".to_string();
+        head.place_id = "place:p".to_string();
+        head.held = Some(HoldReason::EvidenceUnverified);
+        head.decision = None;
+        head.carries = vec![CarriedRuleView {
+            rule_id: "SEC-OPEN".to_string(),
+            site_key: "open".to_string(),
+            node_id: "sub:SEC-OPEN/0".to_string(),
+            severity: "low".to_string(),
+            kind: None,
+            held: None,
+            stage1_real: "yes".to_string(),
+            escalation_reason: None,
+            escalation_rank: None,
+            decision: None,
+            needs_own_decision: false,
+            decided_alone: false,
+        }];
+        let plan = place_plan_ruling(&head, &DecisionState::Confirmed, &BTreeSet::new(), false);
+        assert!(plan.head_by_name.is_some(), "{plan:?}");
+        plan
+    }
+
+    /// Undo after the mixed commit revokes the place record first, then the head's own decision:
+    /// nothing is left behind.
+    #[tokio::test]
+    async fn undo_revokes_the_place_record_then_the_head() {
+        let writes = RecordingWrites::default();
+        let plan = plan();
+        let (recorded, also) = commit_batch_recorded(&writes, &plan, "real", "insp-1")
+            .await
+            .unwrap();
+        assert_eq!(also.len(), 1, "the head's own record");
+        let undo = TreeUndo::for_batch(&recorded.decision.id, 2, TriageState::Confirmed, 0)
+            .with_also_revoke(also.clone());
+        revoke_undo(&writes, &undo).await.unwrap();
+        let revoked: Vec<String> = writes
+            .log
+            .borrow()
+            .iter()
+            .filter_map(|w| match w {
+                Written::Revoke(id) => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(revoked, vec![recorded.decision.id.clone(), also[0].clone()]);
+        let posted = writes
+            .log
+            .borrow()
+            .iter()
+            .filter(|w| matches!(w, Written::Decision(_)))
+            .count();
+        assert_eq!(posted, revoked.len(), "every record the commit wrote is revoked");
+    }
+
+    /// The head's decision went through and the place record was refused: the error names both.
+    #[tokio::test]
+    async fn a_refused_place_record_says_the_head_was_ruled() {
+        let writes = RecordingWrites::default();
+        *writes.refuse_after.borrow_mut() = Some(1);
+        let err = commit_batch_recorded(&writes, &plan(), "real", "insp-1")
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("The ruling on SEC-HEAD was written, but the place record was not"),
+            "{err}"
+        );
+        assert!(err.contains("The place was refused."), "{err}");
     }
 }
 
