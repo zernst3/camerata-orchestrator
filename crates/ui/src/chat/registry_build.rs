@@ -269,6 +269,48 @@ pub(crate) fn rules_pieces(catalog: &str) -> Vec<PieceSpec> {
     out
 }
 
+/// The project's approved learnings (#112) as one source: a piece per learning, grouped by kind
+/// so a crowded directory can list the four kinds instead of every learning. `None` when there is
+/// nothing to read (no source, no panel row).
+fn learnings_source(learnings: &[Learning], project: &str, client: bool) -> Option<Source> {
+    let pieces: Vec<PieceSpec> = learnings
+        .iter()
+        .filter(|l| !l.text.trim().is_empty())
+        .map(|l| {
+            let kind = if l.kind.trim().is_empty() {
+                "note"
+            } else {
+                l.kind.trim()
+            };
+            let gist: String = l.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let gist = if gist.chars().count() > 90 {
+                format!("{}\u{2026}", gist.chars().take(90).collect::<String>())
+            } else {
+                gist
+            };
+            PieceSpec::new(
+                &format!("learning:{}", l.id),
+                &format!("Learning ({kind}): {gist}"),
+                &format!("Learning {} ({kind}): {}\n", l.id, l.text.trim()),
+            )
+            .in_group(
+                &format!("learnings:{kind}"),
+                &format!("Project learnings, kind {kind}"),
+            )
+        })
+        .collect();
+    if pieces.is_empty() {
+        return None;
+    }
+    Some(Source::new(
+        "learnings",
+        &format!("Project learnings ({} approved, {project})", pieces.len()),
+        true,
+        client,
+        pieces,
+    ))
+}
+
 /// The focused finding rendered as one piece of text.
 fn finding_text(f: &FindingContext) -> String {
     let mut p = String::new();
@@ -330,6 +372,9 @@ impl ChatContext {
         }
         for s in docs.iter().skip(2) {
             add(s.clone());
+        }
+        if let Some(src) = self.turns_source() {
+            add(src);
         }
         let Some(p) = &self.project else {
             return r;
@@ -412,6 +457,9 @@ impl ChatContext {
                 client,
                 split_lines("ruleset", "Project ruleset", sec, MAX_PIECE_TOKENS),
             ));
+        }
+        if let Some(src) = learnings_source(&self.learnings, name, client) {
+            add(src);
         }
         if let Some(f) = &self.finding {
             add(Source::new(
