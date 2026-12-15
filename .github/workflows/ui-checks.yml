@@ -81,6 +81,14 @@ on:
         description: "Save the image archive (about 850 MB) to the Actions cache after a miss. Leave off unless the cache for the current image is missing: the repository's caches are near GitHub's 10 GB limit."
         type: boolean
         default: false
+      click_shards:
+        description: "How many shards the click-throughs are split across, for a run started by hand (empty: the default below)."
+        type: string
+        default: ""
+      visual_shards:
+        description: "How many shards the visual states are split across, for a run started by hand (empty: the default below)."
+        type: string
+        default: ""
 
 # A new push to a pull request cancels its older run; the integration branch and main keep every
 # run.
@@ -95,8 +103,9 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
   # How many shards each stage is split across. The matrices below are made from these numbers.
-  UI_CLICK_SHARDS: 10
-  UI_VISUAL_SHARDS: 3
+  # The numbers after || are the defaults; a run started by hand can set its own (the inputs above).
+  UI_CLICK_SHARDS: ${{ inputs.click_shards || 10 }}
+  UI_VISUAL_SHARDS: ${{ inputs.visual_shards || 3 }}
 
 jobs:
   # GitHub's arm64 Linux runner (free on a public repository, 4 CPUs and 16 GB, 100+ GB of disk) is
