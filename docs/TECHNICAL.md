@@ -2378,6 +2378,56 @@ override, else `<workspace_root>/<owner>/<repo>`); a repo with no local clone su
 resolved `(spec, dir)` sources and need **no GitHub token** — the token is only used later for
 arm-push and PR.
 
+### Adding a repository by GitHub address (`add_by_url`, #1186)
+
+`crates/server/src/add_by_url/` clones a repository the operator names by its https address, in
+process (gitoxide, the same `gix` the re-fetch uses) so no `git` program is needed. Modules:
+
+- `address.rs`: `parse_github_address` accepts only `https://github.com/<owner>/<repo>[.git][/]`
+  (and `www.github.com`). An address with a user part is refused before the host is looked at. The
+  sentences of `AddressError::message` never echo the input.
+- `clone.rs`: `clone_repo(CloneJob)` checks the destination `<parent>/<owner>/<repo>` (an existing
+  one is refused before any request and never touched), clones the full history into a hidden
+  `.camerata-clone-*` folder inside the parent, then renames it into place, so a failure leaves no
+  folder. A parent folder is made only when the job says the operator accepted it (`create_parent`)
+  and is removed again (`remove_dir`, empty folders only) if the clone fails. `CloneError` has one
+  fixed sentence per case (`message`) and a stable `code`.
+- `token_guard.rs`: `Token` (its `Debug` prints `Token([hidden])`, it has no `Display`), `scrub` (masks
+  the token raw, percent-encoded and base64 forms, plus `camerata_secrets::redact_str`) and
+  `contains_token`.
+- `progress.rs`: a `NestedProgress` implementation feeding `CloneProgress` with fixed stage labels.
+- `jobs.rs`: `CloneJobs`, the in-memory list of running clones. A job ended and read is dropped;
+  one ended and never read expires after ten minutes; the same repository cannot run twice.
+- `routes.rs`: `POST /api/git/clone` (body `{url, folder?, create_folder?}`; answers
+  `{ok, id, repo}` or a refusal code: `bad_address`, `already_onboarded`, `needs_folder` with a
+  `suggested_folder`, `bad_folder`, `already_running`) and `GET /api/git/clone/{id}` (progress, then
+  the result). Nothing about the clone is saved: no saved-data shape changed, and where a repository
+  came from is not recorded.
+- `test_remote.rs` (built for tests and the `test-support` feature only): a loopback HTTP server that
+  runs `git http-backend`, with public or token access, recorded requests (the `Authorization`
+  header kept apart), and faults. Tests clone from it; no test reaches github.com.
+
+**Token handling.** The token is only ever the answer to gix's credential request (user
+`x-access-token`, in memory); the remote address is the plain address, so it is never in a URL, in
+`.git/config` or in a reflog. gix refuses a password over plain http, so the token is offered only to
+https (`token_may_travel`) and, in tests, to a loopback remote (the `test-support` feature turns on
+`gix-transport`'s `http-client-insecure-credentials`). Every message passes through `scrub`, a panic or
+join failure message too, and after the clone the `.git` folder (except `objects`) is searched for the
+token: a clone that holds it is discarded. `workspace::clone_or_pull`, the older re-fetch path, still
+puts the token in its request address (#1197); this module does not use it.
+
+**UI.** `crates/ui/src/cockpit/scan/repo_address.rs` is the address row under the folder picker. It polls
+the job every 300 ms through `crates/ui-core/src/add_by_address.rs` (the readers, the progress line and
+the toast), and with no workspace folder shows the offer and saves the suggestion through the existing
+workspace setting only when accepted. A clone that ends adds the repository through the same
+`/api/repo-path` save as a picked folder, so its notices (inside a repository, a changed shared folder)
+apply unchanged.
+
+**Tests.** `add_by_url/*_tests.rs` (engine, store, routes), the component tests in
+`repo_address_tests.rs`, and the click-through `crates/ui/tests/clickthrough/add_by_url.rs` (a clone from
+a local test remote, then each error, each checked for a left-behind folder and for the made-up token in
+files, page text and request addresses).
+
 ### Gitignore-aware file walking
 
 `read_local_repo_files` is a dispatcher. When the target directory is a git repo (`.git` is present),

@@ -465,12 +465,38 @@ architectural problems, and more), so the operator starts governed development f
 Onboarding state **auto-saves** continuously, so the operator can quit and reopen without re-scanning (a
 fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
-1. **Point at the repo(s)**: **browse to each repo's local folder.** Onboarding is **local-first**:
-   it reads the code on disk, so a repo must already be cloned locally. Camerata derives the
+1. **Point at the repo(s)**: **browse to each repo's local folder, or clone it from its GitHub
+   address.** Onboarding is **local-first**: it reads the code on disk, so a repo must be on this
+   machine before it is read. Camerata derives the
    `owner/repo` from the folder's git origin (used later only for push / PR) and **records the local
    path**, which makes it a workspace repo immediately, "add a repo to onboard" and "add a repo to
-   the workspace" are the same act. **No GitHub connection is needed to onboard**; a token is only
-   used later, to push the governance branch and open a PR.
+   the workspace" are the same act. **No GitHub connection is needed to onboard a folder**; a token is only
+   used later, to push the governance branch and open a PR (and to clone a private repository by its
+   address, below).
+
+   **Add a repository by its GitHub address.** Under the folder picker, type the repository's https
+   address (`https://github.com/acme/widgets`, with or without `.git`) and press **Clone from GitHub**.
+   Camerata clones it in the app (no `git` program is needed), into the workspace folder as
+   `<workspace folder>/acme/widgets`, and lists it like a repository picked by folder. A line under the
+   field says what it is doing (Contacting GitHub, Downloading the repository, Unpacking, Writing the
+   files, Finishing) and a message names the folder when it is done.
+
+   - **A private repository needs the GitHub token saved in Settings first** (the GitHub Token row).
+     Camerata uses it only for this clone, holds it in memory while the clone runs, and never writes it
+     into the clone, a message or a log. Without it a public repository still clones.
+   - **No workspace folder yet?** Camerata does not open an empty folder picker. It says no workspace
+     folder is set and offers one, `<your home folder>/Camerata/repos` by default. **Use this folder**
+     saves it as the workspace folder and starts the clone; **Choose another folder…** opens the picker
+     instead. Nothing is made or saved until you accept.
+   - **A clone that fails leaves nothing behind**, and each failure says what to do:
+     a wrong address ("Only https addresses can be added…", or a repository on another host, or an
+     address that does not name one repository); no token saved for a private repository ("no GitHub
+     token is saved…", with a pointer to Settings); a token GitHub did not accept ("Replace it in
+     Settings"); a repository that is not there or that the saved token cannot see; a destination
+     folder that already exists (it is never changed or replaced; "nothing was changed"); the network
+     failing ("The connection to GitHub failed…"); and a repository with no commits.
+   - An address with a user name or a password in it is refused without repeating it. Remove that part
+     and save the token in Settings instead.
 
    **Pick the repository's own folder.** A folder inside a repository (say `src/api` inside a clone of
    `acme/widgets`) is refused, because a repository's history, branches and commits belong to its root.
