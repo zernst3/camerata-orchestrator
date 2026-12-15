@@ -2306,9 +2306,11 @@ would be refused, with the reason shown in the panel:
 
 Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) closes the
 pre-flight, so the inspection sent is always the one the pre-flight was shown for; press Inspect again.
-**Back** closes it without sending anything. The server makes the same checks when a start reaches
-it (`POST /api/onboard/audit/start`, the only scan start), so a start from
-any client is refused the same way. The pre-flight itself is `POST /api/onboard/plan`, with the same
+**Back** closes it without sending anything. The server makes the two spend checks again when a start
+reaches it (`POST /api/onboard/audit/start`, the only scan start), so a start from any client is
+refused the same way. It has no check of its own for the Anthropic API key: on the API backend with
+the AI review on and no key saved, a start that does not come through the pre-flight goes ahead with
+the AI review off and shows the "AI review did not run" banner with the reason. The pre-flight itself is `POST /api/onboard/plan`, with the same
 body as a start.
 
 **3. The pre-flight estimate** (the audit-cost box above the button, before any model call).

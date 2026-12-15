@@ -8278,7 +8278,12 @@ sentence and a **Go to the Anthropic API key** button, which sets `credentials::
 opens Settings; the row (`credential-row-anthropic_api_key`) scrolls into view and its input takes
 focus once drawn. The Anthropic API Key row is in the always-shown credential list
 (`credentials::ALL_CREDENTIALS`), whatever the Chat backend is (#1185); the key's storage is unchanged. Changing a run choice closes the panel, so the inspection sent is the one
-shown.
+shown. The missing key is checked by the plan route only: `POST /api/onboard/audit/start` has no key
+check of its own. With the API backend, the AI review on and no key, `audit_repos` resolves the
+backend to `Blocked`, switches the AI review off, runs the deterministic checks and puts the reason on
+the report's `ai_blocked_reason` (the "AI review did not run" banner); a run asking for the AI review
+alone stops with that reason. Plan and start therefore differ here on purpose: a refusal in the
+pre-flight, a partial result from a start that bypasses it.
 
 Exit code: 0 when a real run would start; 1 with the reason when it would refuse (a spend limit under
 the projection, a build with uncommitted changes on a client run, any validation or scope refusal, an

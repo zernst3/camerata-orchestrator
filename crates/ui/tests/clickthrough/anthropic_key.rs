@@ -26,6 +26,9 @@ const KEY_INPUT: &str = "#credential-input-anthropic_api_key";
 const KEY_MISSING: &str = "#preflight-key-missing";
 const KEY_LINK: &str = "#preflight-key-link";
 const START: &str = "#preflight-start";
+/// The plan's figures: shown only when the pre-flight was made. A pre-flight that failed shows
+/// none, and leaves Start on, so a Start check without them proves nothing.
+const FIGURES: &str = ".preflight-figures";
 
 /// The base project on the API backend, as a new project is, with no key saved and no spend limit
 /// asked for (its engagement is the maintainer's own).
@@ -93,6 +96,7 @@ fn the_key_row_always_shows_and_the_preflight_names_a_missing_key_and_links_to_i
     // 2. The pre-flight refuses by naming the key, and Start is off.
     stack.open_screen(&INSPECTION);
     open_the_preflight(&stack);
+    stack.wait_text(FIGURES, "Files admitted");
     stack.wait_text(KEY_MISSING, "Anthropic API key");
     let sentence = stack.text(KEY_MISSING);
     assert!(
@@ -136,6 +140,14 @@ fn the_key_row_always_shows_and_the_preflight_names_a_missing_key_and_links_to_i
     // 5. The pre-flight passes that check: the key is not named and Start is on.
     stack.open_screen(&INSPECTION);
     open_the_preflight_again(&stack);
+    // The pre-flight was made (its figures are shown, and it did not fail): only then do the
+    // checks below say anything about the key or about Start.
+    stack.wait_text(FIGURES, "Files admitted");
+    assert!(
+        !stack.js_bool("!!document.querySelector('.preflight-failed')"),
+        "the pre-flight could not be made: {}",
+        stack.page_text()
+    );
     assert!(
         !stack.js_bool(&format!("!!document.querySelector('{KEY_MISSING}')")),
         "the key is saved, so the pre-flight does not name it: {}",
