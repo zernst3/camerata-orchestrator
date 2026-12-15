@@ -9,6 +9,8 @@
 //! why. The gallery pages themselves hold nothing to wait for: no script (only the `-show-next`
 //! copy carries one, which runs while the page parses), no image, no lazy content, no web font
 //! that can load (every hostname is unresolvable, see visual.rs) and no animation (`FREEZE_STYLE`).
+//! What they do have is tiles: a tile of a long page drawn before the page took its final shape
+//! can keep stale pixels, so each page is hidden from its first paint and revealed once ready (#1145).
 //!
 //! The steps here are the ones that command takes, in its order and with its own calls (a new
 //! target, the page loaded to its `load` event, `Browser.setContentsSize` to the exact size,
@@ -32,6 +34,8 @@ use watchdog::{watchdog, Killed};
 
 #[path = "browser_link.rs"]
 mod browser_link;
+
+use crate::compare::HIDE_STYLE_ID;
 use browser_link::BrowserLink;
 
 /// The watchdog shell's name in a process listing.
@@ -60,12 +64,22 @@ const READY_STEP: Duration = Duration::from_secs(2);
 ///    running at their end: the second runs after the first has been drawn, so a frame of the page
 ///    at this size exists, and no layout was pending. An animation or transition that started
 ///    during them makes the answer not ready (the next call settles it): the page is never
-///    photographed while something on it moves.
+///    photographed while something on it moves;
+///  - the page is then revealed: `prepare_page` hides every gallery page from its first paint
+///    (`HIDE_STYLE`), and the hiding style is removed here, once everything above holds, so the
+///    page is drawn once in its final layout and never redrawn in place. Chrome draws a long page
+///    in tiles, and a tile drawn while the page was still taking shape kept what it drew, which
+///    differed by a few levels at the edges of rounded boxes and dotted underlines, in a different
+///    run of rows each time, more often the more loaded the machine was (#1145: `queue/30k @1440`,
+///    5 of 8 shots at 20 times slower). Repainting the page in place after the fact (round 2: a
+///    one pixel shift and back) fixed that, but on a Mac it left four pixels at one panel's corner
+///    drawn two ways at random, so nothing is repainted now. The page must have lost its hiding
+///    style and its layout must be unchanged. A page that never had the style is ready as it is.
 ///
 /// The gallery pages carry `FREEZE_STYLE`, so none of theirs ever runs and the settling leaves
 /// them as they are; it holds the capture still for a page whose motion the freeze does not reach
 /// (a script's animation, a style with higher precedence).
-const READY_JS: &str = r#"(async (w, h, step, name) => {
+const READY_JS: &str = r#"(async (w, h, step, name, hideId) => {
   const late = new Promise((done) => setTimeout(() => done('late'), step));
   const frame = () => new Promise((done) => requestAnimationFrame(() => done('frame')));
   const say = (why) => JSON.stringify({ ready: false, why });
@@ -119,7 +133,25 @@ const READY_JS: &str = r#"(async (w, h, step, name) => {
   const started = moving();
   if (started.length > 0) return say('started moving while checked: ' + named(started));
   if (layout() !== before) return say('the layout was still changing');
-  return JSON.stringify({ ready: true });
+  // Reveal the page (#1145): `prepare_page` hides it from its first paint, so nothing has been
+  // drawn yet, and it is drawn once, now, in the layout every check above has just seen. Nothing
+  // is shifted or redrawn in place. A page that still has its hiding style after that is not
+  // ready: it would be photographed blank.
+  // The check is asked again until it answers ready, so a reveal made by an earlier ask is kept
+  // on the window: this ask may find the hiding style already gone.
+  const hide = document.getElementById(hideId);
+  if (hide) {
+    hide.remove();
+    window.__camerataRevealed = true;
+    for (let i = 0; i < 2; i++) {
+      if (await Promise.race([frame(), late]) === 'late') return say('no frame was drawn after revealing');
+    }
+    if (document.getElementById(hideId)) return say('the page could not be revealed');
+    const revealing = moving();
+    if (revealing.length > 0) return say('started moving while revealing: ' + named(revealing));
+    if (layout() !== before) return say('the layout changed when the page was revealed');
+  }
+  return JSON.stringify({ ready: true, revealed: window.__camerataRevealed === true });
 })"#;
 
 /// `CAMERATA_VISUAL_CPU_SLOWDOWN=<N>`: run every page N times slower than this machine can
@@ -349,10 +381,15 @@ impl Chrome {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let call = format!(
-            "{READY_JS}({width}, {height}, {}, {})",
+            "{READY_JS}({width}, {height}, {}, {}, {})",
             READY_STEP.as_millis(),
-            serde_json::Value::String(name)
+            serde_json::Value::String(name),
+            serde_json::Value::String(HIDE_STYLE_ID.to_string())
         );
+        // A page prepared to be hidden must come back revealed: fail closed (#1145).
+        let must_be_revealed = std::fs::read_to_string(page)
+            .map(|html| html.contains(HIDE_STYLE_ID))
+            .unwrap_or(false);
         loop {
             let answer = tab
                 .evaluate(&call, true)
@@ -365,6 +402,13 @@ impl Chrome {
                 .to_string();
             let seen: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
             if seen["ready"] == serde_json::Value::Bool(true) {
+                // Fail closed: a hidden page that says it is ready without saying it was
+                // revealed is not photographed (#1145).
+                if must_be_revealed && seen["revealed"] != serde_json::Value::Bool(true) {
+                    return Err(format!(
+                        "the page said it was ready without saying it was revealed: {text}"
+                    ));
+                }
                 return Ok(answers);
             }
             answers.push(
