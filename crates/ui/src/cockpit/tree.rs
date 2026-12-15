@@ -1781,12 +1781,17 @@ pub(crate) fn TreeHost(
                         match commit_batch_partial(&*api.writes, &plan, &reason, &run).await {
                             Ok((recorded, also)) => {
                                 let decision_id = recorded.decision.id.clone();
-                                let offer = camerata_ui_core::tree::batch::offers_apply_after(
+                                let kept = camerata_ui_core::tree::batch::kept_own_to_offer(
                                     &recorded.decision,
+                                    &plan,
                                 );
+                                let offer = !kept.is_empty()
+                                    && camerata_ui_core::tree::batch::offers_apply_after(
+                                        &recorded.decision,
+                                    );
                                 kept_offer.set(offer.then(|| KeptOffer {
                                     decision_id: decision_id.clone(),
-                                    count: recorded.decision.kept_own.len(),
+                                    count: kept.len(),
                                 }));
                                 undo.set(Some(
                                     TreeUndo::for_batch(

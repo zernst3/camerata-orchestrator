@@ -240,3 +240,41 @@ fn tech_debt_on_a_held_head_rules_on_the_head_by_name() {
         assert_eq!((head.key.as_str(), head.state), ("key0", state));
     }
 }
+
+/// #1200: the held head the commit ruled on by name is not offered "Apply to them too": it is the
+/// row just ruled on, not one that kept an older decision. Other kept rows still are.
+#[test]
+fn the_head_ruled_on_by_name_is_not_offered_as_a_kept_row() {
+    use crate::tree::batch::kept_own_to_offer;
+    use camerata_api_types::decisions::Decision;
+    let mut c = carrier();
+    c.held = Some(HoldReason::EvidenceUnverified);
+    let (plan, _) = place_ruling(&c, &DecisionState::Confirmed, &BTreeSet::new());
+    assert!(plan.head_by_name.is_some());
+    let record = |kept: &[&str]| Decision {
+        id: "dec-000002".to_string(),
+        key: "place:abc".to_string(),
+        state: DecisionState::Confirmed,
+        reason: "r".to_string(),
+        scope: Scope::Node("place:abc".to_string()),
+        applies_to: vec!["key1".to_string()],
+        except: vec!["key0".to_string()],
+        inherited_from: None,
+        decided_by: "auditor".to_string(),
+        decided_at: "2026-12-01T09:00:00Z".to_string(),
+        run_id: "run-1".to_string(),
+        engine_version: "0.0.0".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        revoked_at: None,
+        ruling_scope: None,
+        kept_own: kept.iter().map(|k| k.to_string()).collect(),
+        replaces: None,
+    };
+    assert!(kept_own_to_offer(&record(&["key0"]), &plan).is_empty());
+    assert_eq!(
+        kept_own_to_offer(&record(&["key0", "key2"]), &plan),
+        vec!["key2".to_string()]
+    );
+}

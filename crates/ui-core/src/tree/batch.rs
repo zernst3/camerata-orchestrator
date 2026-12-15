@@ -100,6 +100,23 @@ pub fn offers_apply_after(decision: &camerata_api_types::decisions::Decision) ->
     !decision.kept_own.is_empty() && !decision.is_closing_place_ruling()
 }
 
+/// The rows that kept their own decision, as the bar offers to apply to: the record's `kept_own`
+/// without the held head the same commit ruled on by name (#1200). The head was decided on the
+/// head a moment before the place record, so the server lists it as decided alone, but it is
+/// the row just ruled on, not one that kept an older decision.
+pub fn kept_own_to_offer(
+    decision: &camerata_api_types::decisions::Decision,
+    plan: &BatchPlan,
+) -> Vec<String> {
+    let head = plan.head_by_name.as_ref().map(|(key, _)| key);
+    decision
+        .kept_own
+        .iter()
+        .filter(|k| Some(*k) != head)
+        .cloned()
+        .collect()
+}
+
 /// Whether a decision on `node` is made on a Fix or a rule group, the nodes whose critical and
 /// unsure rows the reviewer is shown and a decision covers (#611). The server applies the same
 /// rule (the server's `release_gate::holds::kept_out_for_node`).

@@ -458,6 +458,20 @@ fn live_records(stack: &Stack, state: &str) -> Vec<Value> {
         .collect()
 }
 
+/// How many live Confirmed records are by name (site scope) and at a place.
+fn confirmed_counts(stack: &Stack) -> (usize, usize) {
+    let live = live_records(stack, "confirmed");
+    let at_place = |d: &Value| {
+        d["scope"]["node"]
+            .as_str()
+            .is_some_and(|n| n.starts_with("place:"))
+    };
+    (
+        live.iter().filter(|d| d["scope"] == "site").count(),
+        live.iter().filter(|d| at_place(d)).count(),
+    )
+}
+
 /// Open the carrier's pane in the tree, press Confirmed, and wait for the place prompt.
 fn press_confirmed_on_the_carrier(stack: &Stack, carrier: &Value, place: &str) {
     open_the_rule_of(stack, carrier);
@@ -479,6 +493,7 @@ fn confirmed_on_a_held_head_with_an_open_rule_writes_two_records_and_undo_takes_
     let stack = Stack::open(Seed::HeldCarrier);
     let (carrier, carried, place) = the_place(&model);
     assert_eq!(stack.strip().held, 1);
+    let (site_before, place_before) = confirmed_counts(&stack);
     press_confirmed_on_the_carrier(&stack, &carrier, &place);
     let sentence = stack.text(".batch-sentence");
     assert!(
@@ -499,20 +514,19 @@ fn confirmed_on_a_held_head_with_an_open_rule_writes_two_records_and_undo_takes_
         "the export button",
         "T.count('.export-clear .btn-run') === 1",
     );
+    stack.wait_for(
+        "the held count to clear",
+        "!/Held [1-9]/.test(T.text('.review-strip'))",
+    );
     assert_eq!(stack.strip().held, 0);
 
     // Two live records: the head by name, and the place record for the open rule.
-    let live = live_records(&stack, "confirmed");
-    let by_name: Vec<_> = live.iter().filter(|d| d["scope"] == "site").collect();
-    let at_place: Vec<_> = live
-        .iter()
-        .filter(|d| {
-            d["scope"]["node"]
-                .as_str()
-                .is_some_and(|n| n.starts_with("place:"))
-        })
-        .collect();
-    assert_eq!((by_name.len(), at_place.len()), (1, 1), "{live:?}");
+    let (site_after, place_after) = confirmed_counts(&stack);
+    assert_eq!(
+        (site_after - site_before, place_after - place_before),
+        (2, 1),
+        "the head by name and the open rule's own per-site record, under one place record"
+    );
     assert!(
         stack.text(".tree-undo-dock").contains("2 rows confirmed."),
         "{}",
@@ -527,7 +541,7 @@ fn confirmed_on_a_held_head_with_an_open_rule_writes_two_records_and_undo_takes_
         "the head held again",
         "/Held 1/.test(T.text('.review-strip'))",
     );
-    assert!(live_records(&stack, "confirmed").is_empty());
+    assert_eq!(confirmed_counts(&stack), (site_before, place_before));
     stack.assert_no_model_calls();
 }
 
@@ -550,8 +564,18 @@ fn confirmed_on_a_non_critical_held_head_shows_no_apply_to_them_too_offer() {
         "the export button",
         "T.count('.export-clear .btn-run') === 1",
     );
+    stack.wait_for(
+        "the held count to clear",
+        "!/Held [1-9]/.test(T.text('.review-strip'))",
+    );
     assert_eq!(stack.strip().held, 0);
-    assert_eq!(stack.js("T.count('#tree-apply-kept')").as_u64(), Some(0));
+    assert_eq!(
+        stack.js("T.count('#tree-apply-kept')").as_u64(),
+        Some(0),
+        "{} || {}",
+        stack.text(".tree-undo-dock"),
+        stack.store("decisions")
+    );
     assert!(!stack.page_text().contains("Apply to them too"));
     stack.assert_no_model_calls();
 }
