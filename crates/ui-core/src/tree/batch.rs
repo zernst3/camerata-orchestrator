@@ -415,6 +415,20 @@ pub fn head_by_name_request(
     )))
 }
 
+/// How many rows a committed plan changed, for the undo bar: the rows the place record writes
+/// plus every other record the commit wrote (#1200: the held head ruled on by name).
+pub fn committed_row_count(plan: &BatchPlan, other_records: &[String]) -> usize {
+    plan.keys.len() + other_records.len()
+}
+
+/// The rule of the held head a place decision also rules on by name, or a plain phrase.
+pub fn head_rule_name(plan: &BatchPlan) -> String {
+    plan.head_by_name
+        .as_ref()
+        .map(|(_, r)| r.rule_id.clone())
+        .unwrap_or_else(|| "the held row".to_string())
+}
+
 /// The request that records one site's decision from the keyboard or the pane.
 pub fn site_decision_request(
     key: &str,
@@ -466,6 +480,8 @@ pub struct TreeUndo {
     /// Further records the same commit wrote, revoked after `decision_id` (#1200: the head's own
     /// decision beside a place record). Empty for every other decision.
     pub also_revoke: Vec<String>,
+    /// The rule of the row `also_revoke` holds the record of, for the words of a half-done undo.
+    pub also_rule: String,
     pub message: String,
     pub armed_at_ms: u64,
     /// Set once the undo was pressed: the dock stays in place, spent (#779).
@@ -492,6 +508,7 @@ impl TreeUndo {
         Self {
             decision_id: decision_id.to_string(),
             also_revoke: Vec::new(),
+            also_rule: String::new(),
             message: format!(
                 "{} {} {}.",
                 thousands(count),
@@ -509,6 +526,7 @@ impl TreeUndo {
         Self {
             decision_id: decision_id.to_string(),
             also_revoke: Vec::new(),
+            also_rule: String::new(),
             message: format!("1 row {}.", past_tense(state)),
             armed_at_ms: now_ms,
             used: false,
@@ -516,10 +534,27 @@ impl TreeUndo {
         }
     }
 
-    /// The bar also revokes `ids`, the other records the same commit wrote, after its own.
-    pub fn with_also_revoke(mut self, ids: Vec<String>) -> Self {
+    /// The bar also revokes `ids`, the other records the same commit wrote, after its own. `rule`
+    /// names the row they belong to.
+    pub fn with_also_revoke(mut self, ids: Vec<String>, rule: &str) -> Self {
         self.also_revoke = ids;
+        self.also_rule = rule.to_string();
         self
+    }
+
+    /// The bar for what is left after a half-done undo: the records in `left` (the first is
+    /// revoked, the rest after it), armed again at `now_ms` so Undo can be pressed once more.
+    pub fn left_after_partial_undo(&self, left: &[String], now_ms: u64) -> Option<Self> {
+        let (first, rest) = left.split_first()?;
+        Some(Self {
+            decision_id: first.clone(),
+            also_revoke: rest.to_vec(),
+            also_rule: self.also_rule.clone(),
+            message: format!("The ruling on {} is still in place.", self.also_rule),
+            armed_at_ms: now_ms,
+            used: false,
+            done: false,
+        })
     }
 
     /// The bar with `note` after its words, when there is one: what the decision replaced

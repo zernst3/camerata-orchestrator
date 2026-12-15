@@ -279,6 +279,17 @@ impl Seed {
     /// The clean client engagement, with the place's carrier (`auth-05`) rated Critical and
     /// held (an Engine Check No with no ruling since): the gate needs a ruling on it by name.
     pub const HeldCarrier: Seed = Seed::variant("clean").then(make_the_carrier_critical);
+    /// The same, with the carrier left at its own Medium severity: held by the Engine Check
+    /// only, so the server does not keep it out of a place decision as a critical row.
+    pub const HeldMediumCarrier: Seed = Seed::variant("clean").then(hold_the_medium_carrier);
+}
+
+fn make_the_carrier_critical(project: &SeededProject) {
+    hold_the_carrier(project, true);
+}
+
+fn hold_the_medium_carrier(project: &SeededProject) {
+    hold_the_carrier(project, false);
 }
 
 /// The site key of the row of `rule` at `path:line`, from the review's own pages.
@@ -292,10 +303,7 @@ fn key_of_row(project: &SeededProject, rule: &str, path: &str, line: u64) -> Str
         .filter(|n| n["parent"] == rule_node.as_str())
     {
         let id = sub["id"].as_str().unwrap();
-        let page = support::get_json(&format!(
-            "{}/review/sites?node={id}&limit=500",
-            project.api
-        ));
+        let page = support::get_json(&format!("{}/review/sites?node={id}&limit=500", project.api));
         if let Some(row) = page["rows"]
             .as_array()
             .unwrap()
@@ -308,7 +316,7 @@ fn key_of_row(project: &SeededProject, rule: &str, path: &str, line: u64) -> Str
     panic!("no row of {rule} at {path}:{line}");
 }
 
-fn make_the_carrier_critical(project: &SeededProject) {
+fn hold_the_carrier(project: &SeededProject, critical: bool) {
     let id = project.project;
     let answer = project.post(
         &format!("/api/projects/{id}/client-engagement"),
@@ -323,17 +331,19 @@ fn make_the_carrier_critical(project: &SeededProject) {
         carrier["path"].as_str().unwrap(),
         carrier["line"].as_u64().unwrap(),
     );
-    let edited = project.post(
-        &format!("/api/projects/{id}/edits"),
-        &json!({
-            "key": key,
-            "field": "severity",
-            "new": "critical",
-            "reason": "the missing owner check reaches every profile",
-            "by": "zach"
-        }),
-    );
-    assert!(edited.is_object(), "{edited}");
+    if critical {
+        let edited = project.post(
+            &format!("/api/projects/{id}/edits"),
+            &json!({
+                "key": key,
+                "field": "severity",
+                "new": "critical",
+                "reason": "the missing owner check reaches every profile",
+                "by": "zach"
+            }),
+        );
+        assert!(edited.is_object(), "{edited}");
+    }
     // A severity edit is a decision of its own, so the carrier is held by the Engine Check
     // instead: its card is answered No with no correction, which the gate holds until the row is
     // ruled on.
@@ -418,7 +428,10 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
 
     // One decision, on the carrier row by name; nothing is held and the export is on offer.
-    stack.wait_for("the export button", "T.count('.export-clear .btn-run') === 1");
+    stack.wait_for(
+        "the export button",
+        "T.count('.export-clear .btn-run') === 1",
+    );
     assert_eq!(stack.js("T.count('.export-blocked')").as_u64(), Some(0));
     assert_eq!(stack.strip().held, 0, "{:?}", stack.strip());
     assert!(stack.gate_held().is_empty());
@@ -431,5 +444,114 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
         .collect();
     assert_eq!(confirmed.len(), 1, "{decisions}");
     assert_eq!(confirmed[0]["scope"], "site", "{}", confirmed[0]);
+    stack.assert_no_model_calls();
+}
+
+/// The live (not revoked) records of `state` in the decisions store.
+fn live_records(stack: &Stack, state: &str) -> Vec<Value> {
+    stack.store("decisions")["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["state"] == state && d["revoked_at"].is_null())
+        .cloned()
+        .collect()
+}
+
+/// Open the carrier's pane in the tree, press Confirmed, and wait for the place prompt.
+fn press_confirmed_on_the_carrier(stack: &Stack, carrier: &Value, place: &str) {
+    open_the_rule_of(stack, carrier);
+    stack.click(".site-row .col-loc", place);
+    stack.wait_for(
+        "the pane of the carrier",
+        "T.has('.site-detail .site-detail-label', 'Also matches at this place')",
+    );
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    stack.wait_for("the place prompt", "T.count('.batch-sentence') === 1");
+}
+
+/// #1200 review: a held critical head with a ticked open rule at its place. Confirmed writes TWO
+/// records (the open rule at the place and the head by name), the undo bar counts both, no
+/// "Apply to them too" offer appears, and Undo takes both back.
+#[test]
+fn confirmed_on_a_held_head_with_an_open_rule_writes_two_records_and_undo_takes_back_both() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::HeldCarrier);
+    let (carrier, carried, place) = the_place(&model);
+    assert_eq!(stack.strip().held, 1);
+    press_confirmed_on_the_carrier(&stack, &carrier, &place);
+    let sentence = stack.text(".batch-sentence");
+    assert!(
+        sentence.contains(carried["rule_id"].as_str().unwrap())
+            && sentence.contains(&format!(
+                "It also writes a ruling on {} (critical, defect) by name, the ruling its hold needs.",
+                carrier["rule_id"].as_str().unwrap()
+            )),
+        "{sentence}"
+    );
+    stack.type_into(
+        ".queue-reason-prompt .queue-reason-input",
+        "",
+        "a real missing owner check",
+    );
+    stack.click(".queue-reason-prompt .queue-prompt-commit", "");
+    stack.wait_for(
+        "the export button",
+        "T.count('.export-clear .btn-run') === 1",
+    );
+    assert_eq!(stack.strip().held, 0);
+
+    // Two live records: the head by name, and the place record for the open rule.
+    let live = live_records(&stack, "confirmed");
+    let by_name: Vec<_> = live.iter().filter(|d| d["scope"] == "site").collect();
+    let at_place: Vec<_> = live
+        .iter()
+        .filter(|d| {
+            d["scope"]["node"]
+                .as_str()
+                .is_some_and(|n| n.starts_with("place:"))
+        })
+        .collect();
+    assert_eq!((by_name.len(), at_place.len()), (1, 1), "{live:?}");
+    assert!(
+        stack.text(".tree-undo-dock").contains("2 rows confirmed."),
+        "{}",
+        stack.text(".tree-undo-dock")
+    );
+    assert_eq!(stack.js("T.count('#tree-apply-kept')").as_u64(), Some(0));
+
+    // Undo takes back both records and the head is held again.
+    stack.click(".tree-undo-dock .pane-undo-btn", "Undo");
+    stack.wait_for("the undone dock", "T.has('.tree-undo-dock', 'Undone.')");
+    stack.wait_for(
+        "the head held again",
+        "/Held 1/.test(T.text('.review-strip'))",
+    );
+    assert!(live_records(&stack, "confirmed").is_empty());
+    stack.assert_no_model_calls();
+}
+
+/// #1200 review: a NON-critical head held only by the Engine Check, ruled on by name, shows no
+/// stray "Apply to them too" offer for the row just ruled on.
+#[test]
+fn confirmed_on_a_non_critical_held_head_shows_no_apply_to_them_too_offer() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::HeldMediumCarrier);
+    let (carrier, _, place) = the_place(&model);
+    assert_eq!(stack.strip().held, 1);
+    press_confirmed_on_the_carrier(&stack, &carrier, &place);
+    stack.type_into(
+        ".queue-reason-prompt .queue-reason-input",
+        "",
+        "a real missing owner check",
+    );
+    stack.click(".queue-reason-prompt .queue-prompt-commit", "");
+    stack.wait_for(
+        "the export button",
+        "T.count('.export-clear .btn-run') === 1",
+    );
+    assert_eq!(stack.strip().held, 0);
+    assert_eq!(stack.js("T.count('#tree-apply-kept')").as_u64(), Some(0));
+    assert!(!stack.page_text().contains("Apply to them too"));
     stack.assert_no_model_calls();
 }

@@ -163,7 +163,7 @@ fn confirmed_on_a_held_carrier_leaves_a_held_member_out() {
 
 /// #1200: a held carrier that also carries ticked open rules. Confirmed writes those rules in the
 /// place record AND rules on the carrier by name, so the row Confirmed was pressed on is not left
-/// held. The prompt counts the head's by-name record.
+/// held. The prompt names the head's by-name record.
 #[test]
 fn confirmed_on_a_held_carrier_with_open_rules_also_rules_on_the_carrier_by_name() {
     use crate::tree::batch::head_by_name_request;
@@ -172,7 +172,10 @@ fn confirmed_on_a_held_carrier_with_open_rules_also_rules_on_the_carrier_by_name
     let (plan, _) = place_ruling(&c, &DecisionState::Confirmed, &BTreeSet::new());
     assert_eq!(plan.keys, ["key1", "key2", "key3"], "{plan:?}");
     assert_eq!(plan.by_name, None, "{plan:?}");
-    assert_eq!(plan.head_by_name.as_ref().map(|h| h.0.as_str()), Some("key0"));
+    assert_eq!(
+        plan.head_by_name.as_ref().map(|h| h.0.as_str()),
+        Some("key0")
+    );
     let place = decision_request(&plan, "a real finding", "run-1").unwrap();
     assert_eq!(place.scope, Scope::Node("place:abc".to_string()));
     assert!(place.except.contains(&"key0".to_string()), "{place:?}");
@@ -189,4 +192,51 @@ fn confirmed_on_a_held_carrier_with_open_rules_also_rules_on_the_carrier_by_name
         "{sentence}"
     );
     assert!(!sentence.contains("Held and left out"), "{sentence}");
+}
+
+/// #1200 review: a critical head that already has its own decision is not held. Confirmed on it
+/// writes no extra record and the prompt does not claim a hold.
+#[test]
+fn confirmed_on_a_critical_head_with_its_own_decision_writes_no_extra_record() {
+    let mut c = carrier();
+    c.needs_own_decision = true;
+    c.decided_alone = true;
+    c.held = None;
+    c.decision = Some(decided(DecisionState::Confirmed));
+    c.carries.truncate(1);
+    let (plan, _) = place_ruling(&c, &DecisionState::Confirmed, &BTreeSet::new());
+    assert_eq!(plan.head_by_name, None, "{plan:?}");
+    assert_eq!(plan.by_name, None, "{plan:?}");
+    assert_eq!(plan.keys, vec!["key1".to_string()], "{plan:?}");
+    let sentence = place_sentence(&plan);
+    assert!(!sentence.contains("its hold needs"), "{sentence}");
+    // Alone, with nothing else to write, the plan writes nothing.
+    c.carries.clear();
+    let (plan, _) = place_ruling(&c, &DecisionState::Confirmed, &BTreeSet::new());
+    assert!(plan.keys.is_empty() && plan.by_name.is_none(), "{plan:?}");
+}
+
+/// #1200 review: Tech debt on a held head has the same dead end as Confirmed and takes the same
+/// way out, by name, alone or beside the place record.
+#[test]
+fn tech_debt_on_a_held_head_rules_on_the_head_by_name() {
+    use crate::tree::batch::head_by_name_request;
+    for state in [DecisionState::TechDebtNow, DecisionState::TechDebtLater] {
+        let mut alone = carrier();
+        alone.held = Some(HoldReason::EvidenceUnverified);
+        alone.carries.clear();
+        let (plan, _) = place_ruling(&alone, &state, &BTreeSet::new());
+        assert_eq!(plan.by_name.as_deref(), Some("key0"), "{state:?}: {plan:?}");
+        let req = decision_request(&plan, "ticket PORTAL-1", "run-1").unwrap();
+        assert_eq!((req.scope, req.state), (Scope::Site, state.clone()));
+
+        let mut mixed = carrier();
+        mixed.held = Some(HoldReason::EvidenceUnverified);
+        let (plan, _) = place_ruling(&mixed, &state, &BTreeSet::new());
+        assert!(plan.head_by_name.is_some(), "{state:?}: {plan:?}");
+        let head = head_by_name_request(&plan, "ticket PORTAL-1", "run-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!((head.key.as_str(), head.state), ("key0", state));
+    }
 }

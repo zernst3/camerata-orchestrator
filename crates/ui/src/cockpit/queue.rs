@@ -1236,14 +1236,16 @@ pub(crate) fn QueueHost(
                 let api = api.clone();
                 let run = run_id();
                 spawn(async move {
-                    match super::tree::commit_batch_recorded(&*api.writes, &plan, &p.reason, &run)
+                    match super::tree::commit_batch_partial(&*api.writes, &plan, &p.reason, &run)
                         .await
                     {
                         Ok((recorded, also)) => {
                             undo.set(Some(
                                 TreeUndo::for_batch(
                                     &recorded.decision.id,
-                                    plan.keys.len(),
+                                    camerata_ui_core::tree::batch::committed_row_count(
+                                        &plan, &also,
+                                    ),
                                     p.state,
                                     crate::cockpit::undo_clock::now_ms(epoch),
                                 )
@@ -1252,15 +1254,31 @@ pub(crate) fn QueueHost(
                                         recorded.replaced,
                                     ),
                                 )
-                                .with_also_revoke(also),
+                                .with_also_revoke(
+                                    also,
+                                    &camerata_ui_core::tree::batch::head_rule_name(&plan),
+                                ),
                             ));
                             prompt.set(None);
                             super::viewer::focus_element(QUEUE_REGION_ID);
                             after_write.call(());
                         }
-                        Err(message) => {
+                        // The head's own record stands: close the prompt, arm Undo for it and
+                        // refresh the screen (#1200).
+                        Err(failure) if failure.head_written.is_some() => {
+                            let head_id = failure.head_written.unwrap_or_default();
+                            undo.set(Some(TreeUndo::for_site(
+                                &head_id,
+                                p.state,
+                                crate::cockpit::undo_clock::now_ms(epoch),
+                            )));
+                            prompt.set(None);
+                            toast.call((crate::toast::ToastKind::Error, failure.message));
+                            after_write.call(());
+                        }
+                        Err(failure) => {
                             if let Some(open) = prompt.write().as_mut() {
-                                open.error = Some(message);
+                                open.error = Some(failure.message);
                             }
                         }
                     }
@@ -1444,7 +1462,17 @@ pub(crate) fn QueueHost(
                         }
                         after_write.call(());
                     }
-                    Err(message) => toast.call((crate::toast::ToastKind::Error, message)),
+                    Err(failure) => {
+                        let left_dock = entry.left_after_partial_undo(
+                            &failure.left,
+                            crate::cockpit::undo_clock::now_ms(epoch),
+                        );
+                        if let Some(dock) = left_dock {
+                            undo.set(Some(dock));
+                            after_write.call(());
+                        }
+                        toast.call((crate::toast::ToastKind::Error, failure.message));
+                    }
                 }
             });
         }

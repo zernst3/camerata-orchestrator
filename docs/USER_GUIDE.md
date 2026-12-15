@@ -1611,14 +1611,19 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   refuses a package whose records say otherwise. **Apply to them too** is never offered for a False
   positive or an Ignored at a place: it is about the rules it names, so a rule you decided on its
   own keeps its own decision (decide it by name to change it). Confirm and
-  Tech debt are not closing and still cover every ticked rule. One exception: **Confirmed** on a
-  held row that heads its place (a critical carrier, with or without merged duplicates) is a ruling
-  on that row by name, with the reason you type, because its hold needs a ruling on the row itself;
-  the plan line says so. When the place also carries open rules you left ticked, Confirmed writes
-  those rules at the place and also rules on the held row by name, with the same reason; the plan
-  line counts that second record. Undo takes back both records. If the place record is refused after the held row was
-  ruled on, the message says so. A held row that does not head the place stays left out, and a
-  merged duplicate keeps its merge.
+  Tech debt are not closing and still cover every ticked rule. One exception: **Confirmed** or
+  **Tech debt** on a row that is held and heads its place (a critical carrier, with or without
+  merged duplicates) is a ruling on that row by name, with the reason you type, because its hold
+  needs a ruling on the row itself; the plan line says so. When the place also carries open rules
+  you left ticked, the decision writes those rules at the place and also rules on the held row by
+  name, with the same reason; the plan line names that second record, and the undo bar counts it.
+  Undo takes back both records, the place record first. If the place record is refused after the
+  held row was ruled on, the prompt closes, the held row reads decided, Undo is offered for it and
+  the message says the place record was not written; press the decision again to write it. If Undo
+  takes back the place record but the held row's ruling is refused, the message says so and Undo
+  stays available for the held row. A held row that does not head the place stays left out, a
+  merged duplicate keeps its merge, and a head that is not held (for example a critical row
+  already decided by name) writes no record of its own.
 - **The promoted row.** Once the row that headed a place is ruled out by name, the rules left open
   there show as ONE row in the Queue, the tree and the row's detail: the next rule in the place's
   own order heads the place, with "+N also match" for the others, which now say "carried by" that

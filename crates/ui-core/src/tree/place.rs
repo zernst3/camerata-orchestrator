@@ -256,11 +256,17 @@ pub fn place_plan_ruling(
     use camerata_api_types::decisions::RulingScope;
     if !state.is_closing() {
         let mut plan = place_plan(carrier, state, unticked);
-        // #1200: Confirmed is a ruling too. A held head (the carrier, with or without merged
-        // duplicates) needs a ruling on the row itself, by name, so Confirmed there writes that
-        // row's own decision. Only a HELD head: a head the reviewer already decided alone keeps
-        // its decision, and a held member that is not the head stays left out.
-        if *state == DecisionState::Confirmed && plan.excluded_held.contains(&carrier.site_key) {
+        // #1200: Confirmed (and Tech debt) is a ruling too. A held head (the carrier, with or
+        // without merged duplicates) needs a ruling on the row itself, by name, so the decision
+        // there writes that row's own record. Only a head that is HELD (`held`, the server's own hold): a critical
+        // head with a decision of its own needs no ruling, and a held member that is not the head
+        // stays left out.
+        let by_name_state = matches!(
+            state,
+            DecisionState::Confirmed | DecisionState::TechDebtNow | DecisionState::TechDebtLater
+        );
+        if by_name_state && carrier.held.is_some() && plan.excluded_held.contains(&carrier.site_key)
+        {
             if plan.keys.is_empty() {
                 rule_on_a_left_out_head_by_name(&mut plan, carrier);
             } else {

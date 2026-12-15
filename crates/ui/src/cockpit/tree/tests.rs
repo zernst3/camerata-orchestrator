@@ -949,17 +949,25 @@ mod held_head_commit {
     use super::*;
     use camerata_api_types::review_view::{CarriedRuleView, HoldReason};
     use camerata_ui::review_io::Written;
-    use camerata_ui_core::tree::batch::TreeUndo;
+    use camerata_ui_core::tree::batch::{committed_row_count, TreeUndo};
     use camerata_ui_core::tree::place::place_plan_ruling;
 
     /// A held critical carrier at `place:p` carrying one open Low rule.
     fn plan() -> BatchPlan {
+        plan_of(true)
+    }
+
+    /// The same place; `held` false is the head after its own record was written (decided alone,
+    /// no longer held).
+    fn plan_of(held: bool) -> BatchPlan {
         let mut head = dataset_base().rows[0].clone();
         head.site_key = "head".to_string();
         head.rule_id = "SEC-HEAD".to_string();
         head.severity = "critical".to_string();
         head.place_id = "place:p".to_string();
-        head.held = Some(HoldReason::EvidenceUnverified);
+        head.held = held.then_some(HoldReason::EvidenceUnverified);
+        head.needs_own_decision = true;
+        head.decided_alone = !held;
         head.decision = None;
         head.carries = vec![CarriedRuleView {
             rule_id: "SEC-OPEN".to_string(),
@@ -976,7 +984,7 @@ mod held_head_commit {
             decided_alone: false,
         }];
         let plan = place_plan_ruling(&head, &DecisionState::Confirmed, &BTreeSet::new(), false);
-        assert!(plan.head_by_name.is_some(), "{plan:?}");
+        assert_eq!(plan.head_by_name.is_some(), held, "{plan:?}");
         plan
     }
 
@@ -990,8 +998,14 @@ mod held_head_commit {
             .await
             .unwrap();
         assert_eq!(also.len(), 1, "the head's own record");
-        let undo = TreeUndo::for_batch(&recorded.decision.id, 2, TriageState::Confirmed, 0)
-            .with_also_revoke(also.clone());
+        let undo = TreeUndo::for_batch(
+            &recorded.decision.id,
+            committed_row_count(&plan, &also),
+            TriageState::Confirmed,
+            0,
+        )
+        .with_also_revoke(also.clone(), "SEC-HEAD");
+        assert_eq!(undo.message, "2 rows confirmed.", "the head counts too");
         revoke_undo(&writes, &undo).await.unwrap();
         let revoked: Vec<String> = writes
             .log
@@ -1009,7 +1023,11 @@ mod held_head_commit {
             .iter()
             .filter(|w| matches!(w, Written::Decision(_)))
             .count();
-        assert_eq!(posted, revoked.len(), "every record the commit wrote is revoked");
+        assert_eq!(
+            posted,
+            revoked.len(),
+            "every record the commit wrote is revoked"
+        );
     }
 
     /// The head's decision went through and the place record was refused: the error names both.
@@ -1024,7 +1042,72 @@ mod held_head_commit {
             err.contains("The ruling on SEC-HEAD was written, but the place record was not"),
             "{err}"
         );
+        assert!(err.contains("Press Confirmed again"), "{err}");
         assert!(err.contains("The place was refused."), "{err}");
+    }
+
+    /// The place record is refused after the head was written: the failure carries the head's
+    /// id, and a second commit from the refreshed row (the head now decided) writes the place
+    /// record only, never a second head record.
+    #[tokio::test]
+    async fn a_second_press_after_a_refused_place_record_writes_no_second_head_record() {
+        let writes = RecordingWrites::default();
+        *writes.refuse_after.borrow_mut() = Some(1);
+        let failure = commit_batch_partial(&writes, &plan(), "real", "insp-1")
+            .await
+            .unwrap_err();
+        assert!(failure.head_written.is_some(), "{failure:?}");
+        assert!(failure.message.contains("SEC-HEAD"), "{failure:?}");
+        *writes.refuse_after.borrow_mut() = None;
+        let (_, also) = commit_batch_partial(&writes, &plan_of(false), "real", "insp-1")
+            .await
+            .unwrap();
+        assert!(also.is_empty(), "the head is not written again");
+        let decisions: Vec<_> = writes
+            .log
+            .borrow()
+            .iter()
+            .filter_map(|w| match w {
+                Written::Decision(r) => Some(r.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(decisions.len(), 2, "the head once, the place record once");
+        assert_eq!(
+            decisions.iter().filter(|r| r.key == "head").count(),
+            1,
+            "{decisions:?}"
+        );
+    }
+
+    /// The place revoke went through and the head's was refused: the message says so plainly and
+    /// the remaining undo entry targets the head's record.
+    #[tokio::test]
+    async fn a_half_done_undo_says_what_was_undone_and_leaves_the_head_to_retry() {
+        let writes = RecordingWrites::default();
+        let plan = plan();
+        let (recorded, also) = commit_batch_recorded(&writes, &plan, "real", "insp-1")
+            .await
+            .unwrap();
+        let undo = TreeUndo::for_batch(&recorded.decision.id, 2, TriageState::Confirmed, 0)
+            .with_also_revoke(also.clone(), "SEC-HEAD");
+        // Two posts and the place revoke are logged: the head's revoke is the fourth write.
+        *writes.refuse_after.borrow_mut() = Some(3);
+        let failure = revoke_undo(&writes, &undo).await.unwrap_err();
+        assert!(
+            failure
+                .message
+                .starts_with("The place record was undone. The ruling on SEC-HEAD was not: "),
+            "{failure:?}"
+        );
+        assert_eq!(failure.left, also);
+        let again = undo.left_after_partial_undo(&failure.left, 10).unwrap();
+        assert_eq!(again.decision_id, also[0]);
+        assert!(again.also_revoke.is_empty());
+        assert!(!again.used, "Undo can be pressed again");
+        // The retry revokes the head.
+        *writes.refuse_after.borrow_mut() = None;
+        revoke_undo(&writes, &again).await.unwrap();
     }
 }
 
