@@ -150,7 +150,7 @@ fn gate_status_label(snap: &UowSnapshot) -> &'static str {
 /// Falls back to `GET /api/uow` when the dedicated context endpoint is not yet
 /// available (server branches merge separately). Both return the same wire
 /// shape for the fields we need.
-pub(super) async fn fetch_uow_snapshot() -> Option<Vec<UowSnapshot>> {
+pub(super) async fn fetch_uow_snapshot(_project_id: &str) -> Option<Vec<UowSnapshot>> {
     // The dedicated context endpoint returns the OBJECT wrapper
     // `{"ok": true, "units_of_work": [...]}` — parse it as such (see
     // `DevelopmentContextResponse`). Parsing it as a bare array was the bug that
@@ -296,15 +296,15 @@ pub(crate) struct Learning {
 
 /// The slice of the active project the chat reads learnings from.
 #[derive(serde::Deserialize, Default)]
-struct ActiveProjectLite {
+pub(super) struct ActiveProjectLite {
     #[serde(default)]
-    id: String,
+    pub(super) id: String,
     #[serde(default)]
-    memory: Vec<MemoryLite>,
+    pub(super) memory: Vec<MemoryLite>,
 }
 
 #[derive(serde::Deserialize)]
-struct MemoryLite {
+pub(super) struct MemoryLite {
     #[serde(default)]
     id: String,
     #[serde(default)]
@@ -313,6 +313,44 @@ struct MemoryLite {
     text: String,
     #[serde(default)]
     status: String,
+}
+
+/// Why the active project cannot serve a project-scoped read for `project_id`, or `None` when it
+/// can. The active project must be the project the chat context names (#1168).
+pub(super) fn project_mismatch(project_id: &str, active: Option<&ActiveProjectLite>) -> Option<String> {
+    match active {
+        Some(p) if p.id == project_id => None,
+        Some(p) => Some(format!(
+            "the active project is {:?}, not the {project_id:?} the chat context names",
+            p.id
+        )),
+        None => Some(format!(
+            "no active project answered, so {project_id:?} is not confirmed"
+        )),
+    }
+}
+
+/// Read `GET /api/projects/active`: the project the server treats as active. `None` when the read
+/// fails or no project is active.
+async fn read_active_project() -> Option<ActiveProjectLite> {
+    let resp = reqwest::get(format!("{}/api/projects/active", crate::bff_base()))
+        .await
+        .ok()?;
+    resp.json::<Option<ActiveProjectLite>>().await.ok().flatten()
+}
+
+/// The guard every project-scoped chat read passes through (#1168). Returns the active project
+/// only when it is `project_id`. A mismatch, or a read that names no project, logs the reason
+/// (naming the reader) and returns `None`, so the caller adds no state from that read.
+async fn active_project_for(reader: &str, project_id: &str) -> Option<ActiveProjectLite> {
+    let active = read_active_project().await;
+    match project_mismatch(project_id, active.as_ref()) {
+        None => active,
+        Some(why) => {
+            eprintln!("[camerata-ui] chat: {reader} refused: {why}");
+            None
+        }
+    }
 }
 
 /// The approved learnings of project `project_id` from the existing `GET /api/projects/active`. A

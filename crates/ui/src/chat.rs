@@ -255,11 +255,12 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     let uow_res = use_resource(move || {
         let _ = refresh_tick();
         let open_project = project_open_sig();
+        // The project the chat context names (#1168): the development state is read only for it.
+        let named = ctx_res.read().clone().flatten().map(|c| c.project.id);
         async move {
-            if open_project {
-                fetch_uow_snapshot().await
-            } else {
-                None
+            match (open_project, named) {
+                (true, Some(id)) => fetch_uow_snapshot(&id).await,
+                _ => None,
             }
         }
     });
