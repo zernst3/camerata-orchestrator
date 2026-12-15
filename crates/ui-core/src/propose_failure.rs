@@ -19,6 +19,9 @@ pub enum ProposeFailure {
     Timeout,
     /// A repository could not be read. Carries the server's own sentence, which names it.
     RepoUnreadable(String),
+    /// The server refused the request and said why (a folder that is gone, say). Carries its
+    /// sentence.
+    Refused(String),
     /// Something else. Carries what the desktop saw, so the operator can report it.
     Unknown(String),
 }
@@ -68,6 +71,7 @@ impl ProposeFailure {
             Self::Network => "network",
             Self::Timeout => "timeout",
             Self::RepoUnreadable(_) => "repo_unreadable",
+            Self::Refused(_) => "refused",
             Self::Unknown(_) => "unknown",
         }
     }
@@ -92,6 +96,10 @@ impl ProposeFailure {
             Self::RepoUnreadable(detail) => format!(
                 "No repository could be read, so no rules were proposed: {detail}. Check that each \
                  repository's folder is still there, then press Retry."
+            ),
+            Self::Refused(why) => format!(
+                "Proposing rules was refused: {} Fix that, then press Retry.",
+                why.trim()
             ),
             Self::Unknown(detail) => {
                 let seen = if detail.trim().is_empty() {
@@ -173,6 +181,7 @@ mod tests {
             ProposeFailure::Network,
             ProposeFailure::Timeout,
             ProposeFailure::RepoUnreadable("acme/portal could not be read".into()),
+            ProposeFailure::Refused("acme/portal is not a local git clone.".into()),
             ProposeFailure::Unknown("HTTP 500".into()),
         ];
         let mut causes = std::collections::BTreeSet::new();
@@ -191,6 +200,17 @@ mod tests {
             causes.insert(failure.cause());
         }
         assert_eq!(causes.len(), all.len(), "each cause has its own name");
+    }
+
+    #[test]
+    fn the_refusal_sentence_carries_the_servers_words() {
+        let text =
+            ProposeFailure::Refused("acme/portal is not a local git clone.".into()).message();
+        assert!(
+            text.contains("acme/portal is not a local git clone."),
+            "{text}"
+        );
+        assert_eq!(ProposeFailure::Refused(String::new()).cause(), "refused");
     }
 
     #[test]

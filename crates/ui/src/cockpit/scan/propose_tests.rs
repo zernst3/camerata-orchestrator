@@ -139,22 +139,21 @@ async fn a_report_that_names_no_repository_is_an_unreadable_repository() {
 }
 
 #[tokio::test]
-async fn a_refusal_the_server_words_itself_is_a_report_not_a_failure() {
-    // A blocked or gated report already has its own banner with the server's reason.
-    let server = answering(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-        "repos": [],
+async fn a_blocked_report_is_a_refusal_with_the_servers_sentence() {
+    // The server refuses a folder that is gone with a blocked report: nothing was proposed, and
+    // its sentence names the repository. That is a failure with a Retry, not a report.
+    let why = "Cannot inspect 1 of 1 repositories: acme/portal (/work/acme-portal is not a local git clone). Set the folder for each one.";
+    let failure = failure_for(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "repos": ["acme/portal"],
         "files_scanned": 0,
         "findings": [],
         "proposed_rules": [],
         "gated": false,
         "blocked": true,
-        "message": "Cannot inspect 1 of 1 repositories"
+        "message": why
     })))
     .await;
-    let report = propose_rules_with(&client(), &server.uri(), &repos())
-        .await
-        .expect("a blocked report is still a report");
-    assert!(report.blocked);
+    assert_eq!(failure, ProposeFailure::Refused(why.to_string()));
 }
 
 // ── The notice, rendered ─────────────────────────────────────────────────────────────────
@@ -199,6 +198,7 @@ mod notice {
             ProposeFailure::Network,
             ProposeFailure::Timeout,
             ProposeFailure::RepoUnreadable("acme/portal: not a folder".to_string()),
+            ProposeFailure::Refused("acme/portal is not a local git clone.".to_string()),
             ProposeFailure::Unknown("HTTP 500".to_string()),
         ] {
             let html = render(failure.clone(), false);

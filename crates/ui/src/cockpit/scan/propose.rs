@@ -59,19 +59,30 @@ pub(super) async fn propose_rules_with(
     }
 }
 
-/// The failure a successful HTTP answer still carries. A refusal the server words itself (a
-/// blocked or gated report) is not one: it has its own banner with the server's reason. A report
-/// that names no repository, for a request that named some, means none could be read: the server
-/// puts why in its message.
+/// The failure a successful HTTP answer still carries. A blocked report means the server refused
+/// before it read anything (a folder that is gone, say) and says why in its message: that is a
+/// refusal with a Retry, in the server's own words. A report that names no repository, for a
+/// request that named some, means none could be read: the server puts why in its message. A gated
+/// report keeps its own banner.
 fn failure_of_report(report: &ScanReportView, asked: usize) -> Option<ProposeFailure> {
-    if asked == 0 || !report.repos.is_empty() || report.blocked || report.gated {
+    if asked == 0 || report.gated {
         return None;
     }
-    let why = report
+    let said = report
         .message
         .as_deref()
         .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .unwrap_or("the server named no repository it could read");
-    Some(ProposeFailure::RepoUnreadable(why.to_string()))
+        .filter(|m| !m.is_empty());
+    if report.blocked {
+        return Some(ProposeFailure::Refused(
+            said.unwrap_or("the server gave no reason.").to_string(),
+        ));
+    }
+    if !report.repos.is_empty() {
+        return None;
+    }
+    Some(ProposeFailure::RepoUnreadable(
+        said.unwrap_or("the server named no repository it could read")
+            .to_string(),
+    ))
 }

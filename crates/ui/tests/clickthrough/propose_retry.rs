@@ -3,16 +3,19 @@
 //!
 //! Propose rules reads the repositories and calls no model, so the failure is forced where the
 //! desktop meets the server: the app server's `ScanFaults` answers the next `POST
-//! /api/onboard/scan` with a status or a report that names no repository (see `app_server.rs`).
-//! Everything else is the real app: the real server, the real page, a real click on Propose rules
-//! and on Retry. No model is called.
+//! /api/onboard/scan` with a status (see `app_server.rs`); the repository that cannot be read is
+//! real: its folder is moved away, and the real server refuses. Everything else is the real app: the
+//! real server, the real page, a real click on Propose rules and on Retry. No model is called.
 
 use serde_json::json;
 
 use super::full_app::INSPECTION;
-use super::support::{Seed, Stack};
+use super::support::{get_json, Seed, Stack};
 
-/// A forced failure and what the operator must read for it.
+/// A failure forced where the desktop meets the server, and what the operator must read for it.
+/// Only the causes that are hard to produce for real are forced: a dropped service, a stalled
+/// one and a status nobody planned for. (No model key and a refusing model cannot happen on this
+/// route today, so nothing here fakes them.)
 struct Case {
     status: u16,
     body: &'static str,
@@ -20,19 +23,7 @@ struct Case {
     says: &'static str,
 }
 
-const CASES: [Case; 6] = [
-    Case {
-        status: 401,
-        body: "{}",
-        cause: "no_key",
-        says: "no model key",
-    },
-    Case {
-        status: 422,
-        body: "{}",
-        cause: "model_refused",
-        says: "model refused",
-    },
+const FORCED: [Case; 3] = [
     Case {
         status: 503,
         body: "{}",
@@ -44,12 +35,6 @@ const CASES: [Case; 6] = [
         body: "{}",
         cause: "timeout",
         says: "took too long",
-    },
-    Case {
-        status: 200,
-        body: r#"{"repos":[],"files_scanned":0,"findings":[],"proposed_rules":[],"gated":false,"message":"acme/portal: scan failed (the repository folder could not be read: it is not a folder on this machine)"}"#,
-        cause: "repo_unreadable",
-        says: "could not be read",
     },
     Case {
         status: 500,
@@ -69,6 +54,18 @@ fn with_the_repository_added() -> Stack {
     stack
 }
 
+/// Wait until the screen has saved an onboarding draft.
+fn wait_for_draft(stack: &Stack) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while saved_draft(stack).is_null() {
+        assert!(
+            std::time::Instant::now() < until,
+            "the screen never saved an onboarding draft"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
 /// What the page shows for a failed attempt: the cause the notice carries and its sentence.
 fn notice(stack: &Stack) -> (String, String) {
     (
@@ -82,7 +79,7 @@ fn each_failed_propose_says_why_and_retry_proposes_the_rules() {
     let stack = with_the_repository_added();
     let faults = &stack.app_server().scan_faults;
 
-    for case in &CASES {
+    for case in &FORCED {
         faults.fail_next(case.status, case.body);
         stack.click(".onboard-cta", "Propose rules");
         stack.wait_text(".propose-failure-text", case.says);
@@ -111,6 +108,90 @@ fn each_failed_propose_says_why_and_retry_proposes_the_rules() {
         stack.js_string("String(T.count('.propose-failure'))"),
         "0",
         "a successful retry clears the failure"
+    );
+    stack.assert_no_model_calls();
+}
+
+#[test]
+fn a_repository_folder_that_is_gone_is_refused_for_real_and_retry_works_once_it_is_back() {
+    let stack = with_the_repository_added();
+    // The folder goes away between adding the repository and proposing its rules.
+    let gone = stack.clone.with_extension("moved-away");
+    std::fs::rename(&stack.clone, &gone).expect("the clone moves away");
+
+    stack.click(".onboard-cta", "Propose rules");
+    stack.wait_text(".propose-failure-text", "is not a local git clone");
+    let (cause, text) = notice(&stack);
+    assert_eq!(cause, "refused", "{text}");
+    assert!(
+        text.contains("acme/portal"),
+        "the sentence names the repository: {text}"
+    );
+    assert!(text.contains("press Retry"), "{text}");
+    assert_eq!(
+        stack.js_string("String(T.count('[data-tour=\"run-inspection\"]'))"),
+        "0",
+        "nothing was proposed"
+    );
+
+    // Retry while it is still gone: the same refusal, never silence.
+    stack.click(".propose-retry", "Retry");
+    stack.wait_text(".propose-failure-text", "is not a local git clone");
+
+    // The folder is back: Retry proposes the rules and the notice goes.
+    std::fs::rename(&gone, &stack.clone).expect("the clone is put back");
+    stack.click(".propose-retry", "Retry");
+    stack.wait_for(
+        "the proposed rules",
+        "T.count('[data-tour=\"run-inspection\"]') > 0",
+    );
+    assert_eq!(stack.js_string("String(T.count('.propose-failure'))"), "0");
+    stack.assert_no_model_calls();
+}
+
+/// The saved onboarding draft: what holds the operator's chosen rules between visits. `null` until
+/// the screen has saved one.
+fn saved_draft(stack: &Stack) -> serde_json::Value {
+    get_json(&format!("{}/api/onboard/draft", stack.server))
+}
+
+#[test]
+fn the_rules_on_screen_and_the_saved_draft_survive_a_failed_propose_and_its_retry() {
+    let stack = with_the_repository_added();
+    stack.click(".onboard-cta", "Propose rules");
+    stack.wait_for(
+        "the proposed rules",
+        "T.count('[data-tour=\"run-inspection\"]') > 0",
+    );
+    // The screen saves the draft as the operator works: wait until it holds the proposal.
+    wait_for_draft(&stack);
+    let before = saved_draft(&stack);
+    assert!(
+        before["repo_selection"].is_object() && !before["scan"]["proposed_rules"].is_null(),
+        "the draft holds the proposal and its selection: {before}"
+    );
+
+    // Propose again, and it fails: the notice shows and nothing the operator had is lost.
+    stack.app_server().scan_faults.fail_next(503, "{}");
+    stack.click(".onboard-cta", "Propose rules");
+    stack.wait_text(".propose-failure-text", "could not be reached");
+    assert!(
+        stack.js_bool("T.count('[data-tour=\"run-inspection\"]') > 0"),
+        "the proposed rules are still on screen"
+    );
+    assert_eq!(saved_draft(&stack), before, "the saved draft is untouched");
+
+    // Retry succeeds, and the draft still holds what was chosen.
+    stack.click(".propose-retry", "Retry");
+    stack.wait_for(
+        "the notice to go",
+        "T.count('.propose-failure') === 0 && !document.querySelector('.onboard-cta[disabled]')",
+    );
+    assert!(stack.js_bool("T.count('[data-tour=\"run-inspection\"]') > 0"));
+    assert_eq!(
+        saved_draft(&stack)["repo_selection"],
+        before["repo_selection"],
+        "the chosen rules are the same after the retry"
     );
     stack.assert_no_model_calls();
 }
