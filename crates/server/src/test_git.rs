@@ -14,10 +14,31 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The `-c` settings every git call of a test fixture starts with (#1208). A commit may start an
+/// auto `gc` or a maintenance run that detaches and outlives the call, and a file manager or
+/// `fsmonitor` daemon may watch the folder: any of them can make or remove files under `.git`
+/// while a test copies or reads the folder. With these settings git does its work inside the call
+/// and nothing is left running when it returns. Pass them before the git subcommand.
+pub const DETERMINISTIC_GIT: [&str; 12] = [
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "gc.autoDetach=false",
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "maintenance.autoDetach=false",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.untrackedCache=false",
+];
+
 /// Run `git <args>` in `dir`, panicking with git's stderr when it fails. Returns trimmed stdout.
 pub fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .current_dir(dir)
+        .args(DETERMINISTIC_GIT)
         .args([
             "-c",
             "user.name=Camerata Test",

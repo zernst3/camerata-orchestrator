@@ -38,6 +38,7 @@ pub(super) fn system(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env_remove("GIT_CONFIG_COUNT")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .args([
             "-c",
             "user.name=Acme Test",

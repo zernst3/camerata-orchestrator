@@ -11338,6 +11338,19 @@ variables), so a machine's global excludes file or LFS filter cannot change an a
 need a system git to compare against: where none is installed they print `SKIPPED` and return
 (never marked ignored).
 
+**A git fixture is quiet (#1208).** A test that makes a repository with the system git starts every
+git call with `test_git::DETERMINISTIC_GIT` (`gc.auto=0`, `gc.autoDetach=false`,
+`maintenance.auto=false`, `maintenance.autoDetach=false`, `core.fsmonitor=false`,
+`core.untrackedCache=false`). Without them a commit may start an auto `gc` or a maintenance run that
+detaches and outlives the call, and git makes and removes files under `.git` (locks, temporary
+objects) while the test copies or reads the folder: `a_repository_link_moved_to_another_folder_is_refused`
+failed at random in CI with `NotFound` at the file copy for that reason. `run_store/fixture_git_tests.rs`
+holds the guards: git's own trace (`GIT_TRACE2_EVENT`) shows every top-level fixture call started with
+the settings, and no process is left running in the fixture's folders when the fixture returns
+(Linux). `tree_moves_tests::copy_folder` names the step and the path of any failure, and skips
+nothing: a vanished file is a fixture bug to cure at its source, never to step over. A new fixture
+helper that runs git passes `DETERMINISTIC_GIT` before the subcommand.
+
 **Speed.** `perf_history_and_stamp_beside_the_system_git` in `onboard/git_reads_tests.rs` is an
 on-demand harness (`CAMERATA_PERF_REPO`, `CAMERATA_PERF_PATHS`, `--ignored`) that times the history
 count and the stamp beside the system git on a repository on disk. On rust-lang/cargo (24,803
