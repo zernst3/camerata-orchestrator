@@ -91,10 +91,15 @@ pub struct RunPlan {
     pub projected_usd: Option<f64>,
     /// The full-scan estimate `camerata count --estimate` prints, with the suggested limit.
     pub full_scan: FullScanEstimate,
-    /// The spend limit the pre-flight suggests (#1202): never under the lowest limit its own
-    /// check accepts, rounded up to the cent. The figure the app shows as the suggestion; the
-    /// full-scan estimate's own `limit` is the command line's and may be lower.
-    pub suggested_limit_usd: f64,
+    /// The spend limit the pre-flight suggests (#1202): half again as much as the larger of the
+    /// projected cost and the lowest limit its own check accepts, rounded up to the cent. The
+    /// figure the app shows as the suggestion. `None` when no limit can be suggested (see
+    /// `suggested_limit_none_reason`). The full-scan estimate's own `limit` is the command line's
+    /// and is not part of it.
+    pub suggested_limit_usd: Option<f64>,
+    /// Why there is no suggestion, in one plain sentence, when `suggested_limit_usd` is `None`.
+    #[serde(default)]
+    pub suggested_limit_none_reason: Option<String>,
     /// The lowest spend limit the pre-flight's check accepts (`None` when it stops at none).
     pub minimum_limit_usd: Option<f64>,
     /// The spend limit the run would go under (`None` for no limit).
@@ -418,12 +423,22 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
     } else {
         None
     };
-    let suggested_limit = suggested_limit_usd(full_scan.limit, pf.estimate_usd, minimum_limit);
-    writeln!(
-        out,
-        "\nSuggested spend limit for this run: ${suggested_limit:.2} ({})",
-        spend_check::SUGGESTION_NOTE
-    )
+    // No limit can be suggested for a run whose models include one with no list price (its calls
+    // cannot be counted, so any limit is refused) or that has no projected cost.
+    let suggested_limit = if let Some(why) = spend_check::unpriced_reason(&models) {
+        Err(why)
+    } else {
+        suggested_limit_usd(pf.estimate_usd, minimum_limit)
+            .ok_or_else(|| spend_check::NO_PROJECTION_REASON.to_string())
+    };
+    match &suggested_limit {
+        Ok(usd) => writeln!(
+            out,
+            "\nSuggested spend limit for this run: ${usd:.2} ({})",
+            spend_check::SUGGESTION_NOTE
+        ),
+        Err(why) => writeln!(out, "\n{why}"),
+    }
     .ok();
 
     // The spend limit, decided by the run's own check.
@@ -491,7 +506,8 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
         total_bytes: t_bytes,
         projected_usd: pf.estimate_usd,
         full_scan,
-        suggested_limit_usd: suggested_limit,
+        suggested_limit_usd: suggested_limit.as_ref().ok().copied(),
+        suggested_limit_none_reason: suggested_limit.err(),
         minimum_limit_usd: minimum_limit,
         limit_usd: controls.max_cost_usd,
         warnings: flags,

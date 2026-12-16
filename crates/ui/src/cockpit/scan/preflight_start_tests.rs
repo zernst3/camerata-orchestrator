@@ -99,7 +99,7 @@ async fn inspect_shows_the_preflight_and_sends_nothing_until_start() {
         "me/api: 10 files admitted, 1,234 lines; 2 left out (over the file size limit)",
         "Projected cost: about $4.20 (projected, API prices)",
         "Suggested spend limit: $6.31",
-        "the larger of the projected cost and the lowest limit this check accepts",
+        "half again as much as the larger of the projected cost and the lowest limit this check accepts",
         "Warnings (1):",
         "me/api/seeds/data.js is over the 1 MB file size limit",
         "The plan as the command line prints it",
@@ -235,5 +235,33 @@ async fn a_plan_with_no_suggested_limit_says_none_was_sent() {
     assert!(
         !text.contains("Suggested spend limit: $"),
         "a figure the server never sent:\n{text}"
+    );
+}
+
+/// #1202 round 2: a plan the server could not suggest a limit for says why in the panel, and shows
+/// no figure.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_plan_with_no_suggestion_shows_the_servers_reason() {
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    mount_job(&server, "running").await;
+    let mut body = plan(None);
+    body["plan"]["suggested_limit_usd"] = Value::Null;
+    body["plan"]["suggested_limit_none_reason"] = json!(
+        "No spend limit is suggested because `acme-unpriced-model-1` (used for the audit) has no \
+         list price, so what its calls cost cannot be counted against a limit."
+    );
+    mount_plan(&server, body).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let screen = inspect_with_limit("50").await;
+    let text = visible_text(&screen.html());
+    assert!(
+        text.contains("Suggested spend limit: none. No spend limit is suggested because"),
+        "missing the reason in:\n{text}"
+    );
+    assert!(text.contains("acme-unpriced-model-1"), "{text}");
+    assert!(
+        !text.contains("Suggested spend limit: $"),
+        "a figure the server never suggested:\n{text}"
     );
 }

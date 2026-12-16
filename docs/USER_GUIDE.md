@@ -2288,11 +2288,13 @@ checkbox) to inspect against."
 `camerata inspect --plan-only` prints for the same inspection, worked out by the server with no model
 call and no credential read: the lines and the files admitted, each repo's files left out by reason,
 the projected cost (projected, API prices), the suggested spend limit, the spend limit the run would
-go under and every warning (a file over the read limit is one). The suggested limit is the larger of
-the projected cost and the lowest limit this check accepts, with half again as headroom, rounded up to
-the cent, so typing it into **Spend limit** never gets the refusal "resume with a spend limit of at
-least". It can sit above the projected cost and is never under it (`camerata count --estimate` keeps
-its own figure, 1.5 times its full-scan estimate, which the check may not accept). **The plan as the command line prints it** opens the full
+go under and every warning (a file over the read limit is one). The suggested limit is half again as
+much as the larger of the projected cost and the lowest limit this check accepts, rounded up to the cent
+and never under one cent, so typing it into **Spend limit** never gets the refusal "resume with a spend
+limit of at least". It is built on the run's own projection only. When a model the run uses has no list
+price, no limit can be enforced, so the panel says "Suggested spend limit: none" with that reason and
+shows no figure. (`camerata count --estimate` keeps its own figure, 1.5 times its full-scan estimate,
+which is on the earlier engine's basis and which the check may not accept.) **The plan as the command line prints it** opens the full
 text. **Start inspection** is off while the pre-flight is worked out and when the server says the start
 would be refused, with the reason shown in the panel:
 

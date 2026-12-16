@@ -21,8 +21,8 @@ const PROBE_LIMIT_USD: f64 = 0.01;
 
 /// The plain sentence that says what the suggested limit is, shown under the projection so a
 /// suggestion beside a different projected figure is not a puzzle.
-pub const SUGGESTION_NOTE: &str = "the larger of the projected cost and the lowest limit this \
-     check accepts, with half again as headroom, rounded up to the cent";
+pub const SUGGESTION_NOTE: &str = "half again as much as the larger of the projected cost and the \
+     lowest limit this check accepts, rounded up to the cent and never under one cent";
 
 /// One of the checks a real run makes before its first piece.
 #[derive(Clone, Copy)]
@@ -106,33 +106,58 @@ pub(super) fn minimum_limit_usd(
         .reduce(f64::max)
 }
 
-/// The spend limit the pre-flight suggests, in dollars, rounded up to the cent.
+/// The least a spend limit can be: a client start refuses a limit of zero.
+const LEAST_LIMIT_USD: f64 = 0.01;
+
+/// The spend limit the pre-flight suggests, in dollars, rounded up to the cent. `None` when the
+/// run has no projected cost to suggest from.
 ///
-/// It is the largest of three figures: the full-scan estimate's suggestion (`full_scan_limit`),
-/// [`LIMIT_FACTOR`] times the projected cost the pre-flight shows, and [`LIMIT_FACTOR`] times the
-/// lowest limit its own check accepts (`minimum`). The last makes the suggestion at least the
-/// check's minimum by construction, with the same headroom the full-scan suggestion has; the
-/// second keeps it from sitting under the projection printed beside it.
+/// It is the run's own figures only: [`LIMIT_FACTOR`] times the larger of the projected cost the
+/// pre-flight shows and the lowest limit its own check accepts (`minimum`), so it is never under
+/// either. It is never under one cent. The full-scan estimate's figure is on another basis (the
+/// earlier engine's) and is not part of it.
 #[must_use]
-pub fn suggested_limit_usd(
-    full_scan_limit: f64,
-    projected: Option<f64>,
-    minimum: Option<f64>,
-) -> f64 {
-    let from_projection = projected.map_or(0.0, |p| p * LIMIT_FACTOR);
-    let from_minimum = minimum.map_or(0.0, |m| m * LIMIT_FACTOR);
-    camerata_api_types::cost_checkpoint::ceil_cents(
-        full_scan_limit.max(from_projection).max(from_minimum),
-    )
+pub fn suggested_limit_usd(projected: Option<f64>, minimum: Option<f64>) -> Option<f64> {
+    let projected = projected?;
+    let own = projected.max(minimum.unwrap_or(0.0)) * LIMIT_FACTOR;
+    Some(camerata_api_types::cost_checkpoint::ceil_cents(
+        own.max(LEAST_LIMIT_USD),
+    ))
 }
+
+/// Why no limit is suggested, when the models the run will use include one with no list price:
+/// what its calls cost cannot be counted, so no limit can be enforced and a limit typed in is
+/// refused. `None` when every model is priced. `models` is `(roles, model)` as the run's own
+/// check reads them.
+#[must_use]
+pub fn unpriced_reason(models: &[(String, String)]) -> Option<String> {
+    let unpriced: Vec<String> = models
+        .iter()
+        .filter(|(_, model)| !crate::llm::is_priced(model))
+        .map(|(roles, model)| format!("`{model}` (used for {roles})"))
+        .collect();
+    if unpriced.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "No spend limit is suggested because {} {} no list price, so what its calls cost cannot \
+         be counted against a limit.",
+        unpriced.join(" and "),
+        if unpriced.len() == 1 { "has" } else { "have" }
+    ))
+}
+
+/// Said when a run has no projected cost to suggest from.
+pub const NO_PROJECTION_REASON: &str =
+    "No spend limit is suggested because this run has no projected cost to suggest from.";
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cost_checkpoint::over_limit;
 
-    /// Projections that round at the half cent, sit just either side of one, are whole, or are
-    /// tiny or large.
+    /// Projections that round at the half cent or sit just either side of one, whole ones, tiny ones
+    /// and large ones.
     const PROJECTIONS: [f64; 14] = [
         0.0, 0.004, 0.005, 0.0051, 1.625, 1.6249999, 1.6250001, 2.345, 2.385, 4.12, 99.995,
         100.005, 318.2, 1234.5678,
@@ -161,47 +186,78 @@ mod tests {
                 let total = projected + spent;
                 for reserve in [0.0, 0.0049, 1.25] {
                     let minimum = advised(total, spent, reserve);
-                    for full_scan in [0.0, projected * 1.5, projected * 0.4] {
-                        let suggested = suggested_limit_usd(full_scan, Some(total), Some(minimum));
-                        assert!(
-                            suggested >= minimum,
-                            "suggested {suggested} under advised {minimum} \
-                             (projected {total}, reserve {reserve}, full scan {full_scan})"
-                        );
-                        assert!(
-                            !over_limit(total, suggested),
-                            "the check refuses {suggested} for a projection of {total}"
-                        );
-                    }
+                    let suggested = suggested_limit_usd(Some(total), Some(minimum))
+                        .expect("a projection to suggest from");
+                    assert!(
+                        suggested >= minimum,
+                        "suggested {suggested} under advised {minimum} \
+                         (projected {total}, reserve {reserve})"
+                    );
+                    assert!(
+                        !over_limit(total, suggested),
+                        "the check refuses {suggested} for a projection of {total}"
+                    );
                 }
             }
         }
     }
 
+    fn suggested(projected: f64, minimum: Option<f64>) -> f64 {
+        suggested_limit_usd(Some(projected), minimum).expect("a projection to suggest from")
+    }
+
     #[test]
     fn the_suggestion_rounds_up_to_the_cent_and_never_down() {
         // 1.5 x 1.63 = 2.445 at the half cent: up to 2.45, not down to 2.44.
-        assert!((suggested_limit_usd(0.0, None, Some(1.63)) - 2.45).abs() < 1e-9);
-        // The full-scan figure alone is rounded up too.
-        assert!((suggested_limit_usd(2.341, None, None) - 2.35).abs() < 1e-9);
-        assert!((suggested_limit_usd(2.35, None, None) - 2.35).abs() < 1e-9);
+        assert!((suggested(0.0, Some(1.63)) - 2.45).abs() < 1e-9);
+        assert!((suggested(1.63, None) - 2.45).abs() < 1e-9);
         for cents in 1..=500u32 {
             let usd = f64::from(cents) / 100.0;
-            let suggested = suggested_limit_usd(0.0, None, Some(usd));
-            assert!(suggested >= usd, "{suggested} under {usd}");
-            assert!(
-                suggested - usd * LIMIT_FACTOR < 0.01 + 1e-9,
-                "{suggested} for {usd}"
-            );
+            let got = suggested(0.0, Some(usd));
+            assert!(got >= usd, "{got} under {usd}");
+            assert!(got - usd * LIMIT_FACTOR < 0.01 + 1e-9, "{got} for {usd}");
         }
     }
 
     #[test]
     fn the_suggestion_is_not_under_the_projection_shown_beside_it() {
-        // The figures of the report: a projection of $4.12 and a minimum of $2.39.
-        let suggested = suggested_limit_usd(2.35, Some(4.12), Some(2.39));
-        assert!(suggested >= 4.12, "{suggested}");
-        assert!(suggested >= 2.39, "{suggested}");
+        // The figures of the report: a projection of 4.12 and a minimum of 2.39.
+        let got = suggested(4.12, Some(2.39));
+        assert!(got >= 4.12, "{got}");
+        assert!(got >= 2.39, "{got}");
+    }
+
+    /// #1202 round 2: a plan that costs nothing suggests at least one cent, the least a client
+    /// start takes.
+    #[test]
+    fn a_zero_cost_plan_still_suggests_one_cent() {
+        for (projected, minimum) in [(0.0, None), (0.0, Some(0.0)), (0.004, None)] {
+            let got = suggested(projected, minimum);
+            assert!(got >= 0.01, "{got} for {projected}");
+        }
+    }
+
+    /// #1202 round 2: no projection, no suggestion.
+    #[test]
+    fn no_projected_cost_means_no_suggestion() {
+        assert_eq!(suggested_limit_usd(None, Some(2.0)), None);
+        assert_eq!(suggested_limit_usd(None, None), None);
+    }
+
+    #[test]
+    fn an_unpriced_model_is_named_in_one_plain_sentence() {
+        let models = vec![
+            ("the audit".to_string(), "acme-unpriced-model-1".to_string()),
+            (
+                "the fix stage".to_string(),
+                crate::llm::DEFAULT_MODEL.to_string(),
+            ),
+        ];
+        let why = unpriced_reason(&models).expect("an unpriced model");
+        assert!(why.contains("acme-unpriced-model-1"), "{why}");
+        assert!(!why.contains(crate::llm::DEFAULT_MODEL), "{why}");
+        assert!(!why.contains('\u{2014}') && !why.contains(", and"), "{why}");
+        assert_eq!(unpriced_reason(&models[1..]), None);
     }
 
     #[test]

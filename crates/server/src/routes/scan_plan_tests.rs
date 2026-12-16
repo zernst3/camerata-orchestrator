@@ -297,3 +297,71 @@ async fn the_minimum_limit_is_the_edge_of_the_pre_flight_check() {
         "the plan text says what the suggestion is: {text}"
     );
 }
+
+/// #1202 round 2: a model with no list price cannot be costed, so no limit can be enforced and
+/// typing a suggestion in is always refused. The pre-flight suggests none and says why.
+#[tokio::test]
+async fn a_model_with_no_list_price_gets_no_suggested_limit_and_a_reason() {
+    let fx = client_project();
+    // The run's group review runs on a model the registry has no price for.
+    let project = fx
+        .state
+        .projects
+        .get(&fx.project_id)
+        .expect("project exists");
+    let settings = camerata_api_types::project::ReviewSettings {
+        group_review_model: "acme-unpriced-model-1".to_string(),
+        ..project.review
+    };
+    fx.state
+        .projects
+        .set_review_settings(&fx.project_id, settings)
+        .expect("project exists")
+        .expect("settings saved");
+    let body = post(&fx, "/api/onboard/plan", request(None)).await;
+    assert_eq!(body["ok"], true, "{body}");
+    assert_eq!(
+        body["plan"]["suggested_limit_usd"],
+        serde_json::Value::Null,
+        "no suggestion for a run that cannot be costed: {body}"
+    );
+    let why = body["plan"]["suggested_limit_none_reason"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        why.contains("list price"),
+        "the reason is a plain sentence: {body}"
+    );
+    let text = body["plan"]["text"].as_str().unwrap();
+    assert!(
+        !text.contains("Suggested spend limit for this run: $"),
+        "the plan text names no figure: {text}"
+    );
+}
+
+/// #1202 round 2: the suggestion is built on the run's own projection, never on the full-scan
+/// figure, even when that one is the largest (many short lines make the line count large and the
+/// projection, which follows the pieces, small).
+#[tokio::test]
+async fn the_suggestion_ignores_the_full_scan_figure_when_it_is_the_largest() {
+    let fx = client_project();
+    crate::test_git::write_file(&fx.checkout, "seeds/lines.js", &"a;\n".repeat(60_000));
+    let body = post(&fx, "/api/onboard/plan", request(None)).await;
+    let plan = &body["plan"];
+    let full_scan = plan["full_scan"]["limit"].as_f64().unwrap();
+    let suggested = plan["suggested_limit_usd"].as_f64().unwrap();
+    let projected = plan["projected_usd"].as_f64().unwrap();
+    assert!(
+        suggested < full_scan,
+        "the suggestion took the full-scan figure ({suggested} against {full_scan}): {body}"
+    );
+    let own = plan["minimum_limit_usd"]
+        .as_f64()
+        .unwrap_or(0.0)
+        .max(projected)
+        * 1.5;
+    assert!(
+        (suggested - own).abs() < 0.0101,
+        "the suggestion is 1.5 times the run's own projection ({own}), not the full-scan {full_scan}: {suggested}"
+    );
+}

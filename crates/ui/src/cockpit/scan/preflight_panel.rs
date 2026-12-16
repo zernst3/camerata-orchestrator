@@ -73,8 +73,9 @@ pub(in crate::cockpit) struct RepoAdmissionView {
 
 /// What the suggested spend limit is, said under it so a suggestion beside a different projected
 /// figure is not a puzzle (#1202).
-const SUGGESTED_LIMIT_NOTE: &str = "The suggested limit is the larger of the projected cost and \
-     the lowest limit this check accepts, with half again as headroom, so the pre-flight accepts it.";
+const SUGGESTED_LIMIT_NOTE: &str = "The suggested limit is half again as much as the larger of \
+     the projected cost and the lowest limit this check accepts, rounded up to the cent and never \
+     under one cent.";
 
 /// The plan, as the server sends it.
 #[derive(Clone, PartialEq, Debug, Default, serde::Deserialize)]
@@ -91,6 +92,9 @@ pub(in crate::cockpit) struct PlanView {
     /// server that did not send one: the panel says so and does not guess a figure.
     #[serde(default)]
     pub suggested_limit_usd: Option<f64>,
+    /// Why the server suggests none, when it knows (a model with no list price).
+    #[serde(default)]
+    pub suggested_limit_none_reason: Option<String>,
     #[serde(default)]
     pub limit_usd: Option<f64>,
     #[serde(default)]
@@ -257,7 +261,12 @@ pub(in crate::cockpit) fn PreflightPanel(
                                 li { class: "preflight-note", "{SUGGESTED_LIMIT_NOTE}" }
                             },
                             None => rsx! {
-                                li { "Suggested spend limit: not available (the server sent none)" }
+                                li { class: "preflight-note",
+                                    match &plan.suggested_limit_none_reason {
+                                        Some(why) => rsx! { "Suggested spend limit: none. {why}" },
+                                        None => rsx! { "Suggested spend limit: not available (the server sent none)" },
+                                    }
+                                }
                             },
                         }
                         li {
