@@ -1276,6 +1276,17 @@ pub(crate) fn QueueHost(
                             toast.call((crate::toast::ToastKind::Error, failure.message));
                             after_write.call(());
                         }
+                        // The place changed under the screen (#1215): say so, close the prompt
+                        // and read the queue again.
+                        Err(failure)
+                            if camerata_api_types::decisions::is_members_changed(
+                                &failure.message,
+                            ) =>
+                        {
+                            prompt.set(None);
+                            toast.call((crate::toast::ToastKind::Error, failure.message));
+                            after_write.call(());
+                        }
                         Err(failure) => {
                             if let Some(open) = prompt.write().as_mut() {
                                 open.error = Some(failure.message);

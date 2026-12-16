@@ -1601,10 +1601,13 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   from it is checked against it (the package records that row, and the release gate checks the same
   one). When the row heading the place is held or needs a decision of its own (Critical or unsure),
   **Only this rule here** is written on that row by name, the ruling its hold needs; the plan line
-  says so. The plan line names the rules a ruling about one rule leaves "Still open,
+  says so. A rule you added at the place with **Add a finding** takes part in a decision at that place like any other rule there. If a finding is added at the place after you opened its prompt (in another tab, say), committing is refused with "This place changed since you opened it: 1 row added. Look again and decide." and the screen reads the place again. The refused place record writes nothing. When the row heading the place is held, its own ruling by name is written first and stands: the message says so and Undo takes it back. The plan line names the rules a ruling about one rule leaves "Still open,
   each as a problem of its own", and the rules a whole-place ruling leaves for their own ruling
   ("Left open: ..."). The severity read is the one the row shows, so a severity you set counts. A
-  rule already ruled out at the place keeps its ruling when you rule on the place again. The server
+  rule already ruled out at the place keeps its ruling when you rule the place out again, or when
+  you choose Confirmed or Tech debt from a promoted row (the prompt does not list it then). When the
+  first row still heads the place, Confirmed and Tech debt write every row the prompt plans to
+  write, one ruled out before included. The server
   refuses a closing place ruling over several rules that does not say it is about the whole place, a
   whole-place ruling over a High or Critical rule or at a place headed by one (the refusal names the
   rule and its severity) and a whole-place ruling made on anything but a place; the release gate

@@ -638,6 +638,7 @@ pub(crate) async fn post_merge(
         .get(req.key.trim())
         .cloned();
     let decision = NewDecisionReq {
+        seen_members: None,
         replaces,
         ruling_scope: None,
         scope: Scope::Site,

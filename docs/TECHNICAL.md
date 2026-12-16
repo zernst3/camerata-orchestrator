@@ -8823,6 +8823,42 @@ the route and released by the gate, with `carrier` naming B on the second record
   the head ruled on by name. A decided critical row that a place plan leaves out is worded as
   keeping its own decision (`LeftOutWhy::KeptOwn`), not as needing one. The failure message names
   the pressed button (`batch::decision_button_label`).
+- **A node decision reads the reviewed tree (#1215)**: the decisions route used to take a
+  node's members from the sealed report's tree, which has neither the rows a reviewer added nor
+  the splits made, so a place decision where a reviewer-added finding sat had no member to write
+  and was refused (`empty_node`, "has no sites") whenever the scan's own rows were left out. It now
+  reads `reviewed.report().tree`, the tree the screens show, so an added finding is a member of its
+  place like any other row. Test: `place_head_tests::a_place_decision_writes_its_record_over_a_reviewer_added_finding`.
+- **The stale-view guard (#1215)**: because the members are worked out when the request arrives,
+  a row added after the screen was drawn would be covered under a reason written without seeing
+  it. `NewDecisionReq.seen_members` is the list of member keys the screen showed. A node decision
+  without it is refused (`422 members_not_sent`); one whose list lacks a member the server has is
+  refused (`409 members_changed`, "This place changed since you opened it: N row(s) added. Look
+  again and decide.", with Fix or group in place of place for those nodes) and the refused
+  request writes nothing. A held head's own ruling by name is posted before the place record
+  (#1200), so in that case it is written and stands, the screen takes the head-written message
+  (which still holds the refusal text) and Undo takes the head's record back.
+  A list entry the server lacks is fine: it can only make the decision cover less. A site
+  decision reads no list. The screens fill it from the rows they read: `BatchPlan.seen` is every
+  site key of the node's pages, and for a place `SiteRow.place_members` (the server's own
+  `PlaceNode.members` of the row's place), so the two sides count one list. The tree and the queue
+  recognise the refusal by `decisions::is_members_changed`, close the prompt, show the message and
+  read the review again. The app never decides a `fix:` node from a page of sites (a Fix has no
+  such page), so a client of the API that decides a Fix sends the list itself.
+- **Rows already ruled out at a place (#1215)**: a closing ruling at a place leaves alone the rows
+  already ruled out there (#333). A ruling that does not close (Confirmed, Tech debt) leaves them
+  alone only while the place is headed by a promoted row (`PlaceNode::head` differs from the
+  carrier), because the review view then hides them (`carried_now`) and the prompt never showed
+  them. While the stored carrier heads the place the prompt draws every member and plans to write
+  them, so the route writes them, even when every member is closed. A row ruled out by name or
+  edited alone is a kept-own row in every case.
+- **Split side effects of the reviewed read (#1215)**: a node made by a split is a decidable node
+  and a sealed sub-group that a split emptied is no longer one (`unknown_node`). Undo works by
+  record id and never reads a tree, so it clears a decision on a node whose split was later
+  discarded, the node record and every row it wrote. Apply-to-kept reads the reviewed tree for
+  "was this Fix split", as the decision route does, so a Fix that the screens show split by
+  repository (a row added in a second repository) is refused `fix_was_split` unless one
+  repository's Fix is named. Tests: `decisions::added_finding_guard_tests`.
 
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every

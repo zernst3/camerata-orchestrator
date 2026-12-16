@@ -1825,6 +1825,17 @@ pub(crate) fn TreeHost(
                                 toast.call((crate::toast::ToastKind::Error, failure.message));
                                 after_write.call(());
                             }
+                            // The place changed under the screen (#1215): say so, close the
+                            // prompt (its plan is out of date) and read the tree again.
+                            Err(failure)
+                                if camerata_api_types::decisions::is_members_changed(
+                                    &failure.message,
+                                ) =>
+                            {
+                                prompt.set(None);
+                                toast.call((crate::toast::ToastKind::Error, failure.message));
+                                after_write.call(());
+                            }
                             Err(failure) => prompt.set(Some(TreePrompt::Batch {
                                 node,
                                 state: st,
