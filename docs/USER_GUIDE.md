@@ -160,7 +160,10 @@ If a project is set to **API** and no Anthropic API key is configured, AI steps 
 (scan, decomposition, clarification questions, story and design authoring, diagrams, mockups,
 escalation chat, code review) do not run and report why; they never fall back to the Claude Code
 subscription: the scan/audit page shows an **"AI review did not run"** banner explaining why, and
-the deterministic security floor still runs on its own. To unblock it, add an **Anthropic API
+the deterministic security floor still runs on its own. This applies to a run that asked for the AI
+review. An inspection set to **Deterministic checks only** asks for none, so a project with no key
+still runs it, the run ends **complete** with no failed part and no banner, and **Export product**
+builds its package; the report says the AI review was not requested. To unblock it, add an **Anthropic API
 Key** in **Settings** (stored in the OS keychain, never in files or the repo; it takes effect on
 the next run, no restart needed) or switch that project's backend back to **CLI**.
 
@@ -897,8 +900,24 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved
-   by an earlier version of Camerata on a clean tree still resumes; one saved while the tree had
-   uncommitted changes is refused with a message saying so (start it again instead).
+   by an earlier version of Camerata did not record which folder its repository path led to. It
+   is read only while that path has no symbolic link in it; when the path goes through a link
+   today, it is refused, naming the path (start a new run). On a path with no link, a run saved
+   on a clean tree still resumes, and one saved while the tree had uncommitted changes is refused
+   with a message saying so (start it again instead). A run saved by a development build that
+   recorded untracked files by name only resumes when the tree has no untracked file; with one it
+   is refused, because whether it was edited cannot be told. An earlier version never recorded
+   the files in a submodule, so a run it saved of a repository with a submodule is refused, even
+   when nothing changed: a new inspection is needed. The same holds for a repository with files
+   marked "assume-unchanged" or "skip-worktree" (git's own switches for files it should not look
+   at, which a sparse checkout also sets): git never reports an edit to one, so Camerata reads
+   each by its content when it checks the tree, and a run saved by an earlier version, which did
+   not, is refused while the repository has any, with their count (start a new run). A resume is
+   refused when such a file was edited, deleted or added since the run, as it is for any other
+   file. A repository cut down with a "sparse index" (`git sparse-checkout init --sparse-index`)
+   cannot be read by Camerata's tree check, so a run on it is never resumed: start a new run. The same rules apply to a rerun
+   (`--rerun-deterministic`), a recheck (`--recheck-saved`) and the app's **Run what remains**,
+   including its preview.
 
    Other parts of the app still use the git on this computer when it is there: deleting a
    repository's source from disk and the connected repository's branches, commits and pushes.
@@ -1582,17 +1601,35 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   from it is checked against it (the package records that row, and the release gate checks the same
   one). When the row heading the place is held or needs a decision of its own (Critical or unsure),
   **Only this rule here** is written on that row by name, the ruling its hold needs; the plan line
-  says so. The plan line names the rules a ruling about one rule leaves "Still open,
+  says so. A rule you added at the place with **Add a finding** takes part in a decision at that place like any other rule there. If a finding is added at the place after you opened its prompt (in another tab, say), committing is refused with "This place changed since you opened it: 1 row added. Look again and decide." and the screen reads the place again. The refused place record writes nothing. When the row heading the place is held, its own ruling by name is written first and stands: the message says so and Undo takes it back. The plan line names the rules a ruling about one rule leaves "Still open,
   each as a problem of its own", and the rules a whole-place ruling leaves for their own ruling
   ("Left open: ..."). The severity read is the one the row shows, so a severity you set counts. A
-  rule already ruled out at the place keeps its ruling when you rule on the place again. The server
+  rule already ruled out at the place keeps its ruling when you rule the place out again, or when
+  you choose Confirmed or Tech debt from a promoted row (the prompt does not list it then). When the
+  first row still heads the place, Confirmed and Tech debt write every row the prompt plans to
+  write, one ruled out before included. The server
   refuses a closing place ruling over several rules that does not say it is about the whole place, a
   whole-place ruling over a High or Critical rule or at a place headed by one (the refusal names the
   rule and its severity) and a whole-place ruling made on anything but a place; the release gate
   refuses a package whose records say otherwise. **Apply to them too** is never offered for a False
   positive or an Ignored at a place: it is about the rules it names, so a rule you decided on its
   own keeps its own decision (decide it by name to change it). Confirm and
-  Tech debt are not closing and still cover every ticked rule.
+  Tech debt are not closing and still cover every ticked rule. One exception: **Confirmed** or
+  **Tech debt** on a row that is held and heads its place (a critical carrier, with or without
+  merged duplicates) is a ruling on that row by name, with the reason you type, because its hold
+  needs a ruling on the row itself; the plan line says so. When the place also carries open rules
+  you left ticked, the decision writes those rules at the place and also rules on the held row by
+  name, with the same reason; the plan line names that second record, and the undo bar counts it.
+  Undo takes back both records, the place record first. If the place record is refused after the
+  held row was ruled on, the prompt closes, the held row reads decided, Undo is offered for it and
+  the message says the place record was not written; press the decision again to write it. If Undo
+  takes back the place record but the held row's ruling is refused, the message says so and Undo
+  stays available for the held row. After such a decision **Apply to them too** is not offered
+  when the held row is among the rows that kept their own decision, because the action would write
+  a record on it and replace the ruling you typed; decide the other kept rows by name. A held row
+  that does not head the place stays left out, a merged duplicate keeps its merge and a head that
+  is not held (for example a critical row
+  already decided by name) writes no record of its own.
 - **The promoted row.** Once the row that headed a place is ruled out by name, the rules left open
   there show as ONE row in the Queue, the tree and the row's detail: the next rule in the place's
   own order heads the place, with "+N also match" for the others, which now say "carried by" that
@@ -2254,7 +2291,7 @@ This is the order of a paid run, with every control the scan screen shows.
 |---|---|
 | **Audit model** | The model for the scan passes of this run (hint: "Faster models finish sooner; stronger models catch more."). Wins over the project's Audit model for this run only. |
 | **Calibration model** | The model for stage 1 of this run ("Recalibrates severity + flags low-confidence findings. Default = the scan model; pick a stronger one for cheap-scan-plus-smart-verify."). Also wins for this run only. Not used by the agent finder. |
-| **What to scan** | Two checkboxes, both on by default: **AI architectural review** and **Deterministic scans (floor + linters)**. Untick AI for a free, token-free pass. At least one must be ticked; unticking both runs both. |
+| **What to scan** | Two checkboxes, both on by default: **AI architectural review** and **Deterministic scans (floor + linters)**. Untick AI for a free, token-free pass. At least one must be ticked; unticking both runs both. With **Checks to run** on **Deterministic checks only** no key is needed: the run calls no model, plans no AI review part, ends complete and its package exports. |
 | **Scan mode** | A select: **Default (batch on the API backend, else parallel)**, **Parallel (real time)**, **Sequential (real time, slower, gentlest)**, **Background job (walk away, default mode)** or **Batch (50% off, async, API key required)**. The app picks for the scan's size and marks it "✓ auto-selected for this scan's size": Background job for more than one repo or more than 150 files, otherwise Default. The agent finder is not batched (each piece is a live conversation). |
 | **Full scan** | Tick **Re-scan every file (ignore the incremental cache)**. Off by default: a re-scan sends only files changed since the last scan and reuses the rest. The first scan is full regardless. It has no effect when the finder is Agent: an Agent run always reviews every file. |
 | **Spend limit (USD)** | Required for a client inspection; optional when **Client engagement** is off, where blank is "no limit". See step 4. A value that is not a positive amount is refused with "The spend limit "x" is not a positive dollar amount. Enter a number such as 25, or clear the field for no limit." A leading `$` and thousands commas are accepted. The pre-flight (step 3a) suggests a limit. |
@@ -3587,9 +3624,11 @@ A **"What this assistant can see"** strip at the top of the panel lists its cont
 2. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session), split by domain: every rule with its domain, scope, enforcement kind (mechanical, architectural, structured or prose, or "kind not stated") and alternatives, so a question such as "which of my rules are architectural?" is answered from the rule's own field.
 3. **Development state**, fetched from `GET /api/uow` and refreshed each turn: every Unit of Work with its lifecycle stage, gate/bounce status and sign-off state.
 
-More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Inspection results** (the active project), **Selected rules** (from the onboarding draft) and **Project ruleset (committed)**. A row without its data reads "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and that row's focused context (above) always goes with the question.
+More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Inspection results** (the active project), **Selected rules** (from the onboarding draft), **Project ruleset (committed)** and **Project learnings** (the approved entries of the project's memory; proposed and archived ones are not shared, and the row is absent when there are none). Learnings follow the same client-material rule as the other project rows. A row without its data reads "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and that row's focused context (above) always goes with the question.
 
 **The router.** The router model is a setting (**Chat router model** in Settings, default Claude Haiku 5.5). If the router call fails, does not answer within 20 seconds or returns something unusable, the app picks pieces by a plain keyword match against the directory and the answer starts with a line saying so, so the chat never goes dead. The answering model can ask for more once: if the pieces it got do not answer the question, it names more pieces from the directory and the app fetches them for one more try. The model picker in the chat header always decides the answering model once you have picked one in this chat; until then the router may choose a model by the question's difficulty. A piece that holds client material follows the project's Backend rule: on a client engagement whose Backend is CLI the chat cannot send, and such pieces are neither listed to the router nor fetched. The answer cites the pieces it used.
+
+**Earlier turns.** The assistant does not resend the whole conversation with each question. When a turn finishes, the app makes one small extra model call to write a short summary of it (about 60 words), on the **Chat router model**, so it is counted in usage like any model call and adds no setting. The summary is kept with the turn and is not written again. A new question carries the last two turns whole and the earlier ones as their summaries; when a question needs an earlier turn in full, the assistant fetches it by its id (`turn:1`, `turn:2` and so on). If the summary call fails, the turn's first 60 words are used and marked "summary unavailable, first lines shown", so the chat never fails because of it. On a client engagement whose Backend may not carry client material, no summary call is made and the first words are used.
 
 **Chat context budget.** A setting (Settings, **Chat context budget**, default 60,000 tokens, accepted from 16,000 to 400,000) caps what the app adds to one question: the fixed instructions, the directory and the fetched pieces together. A number outside that range is refused with a sentence that names the range; leave the field blank for the default. A piece that does not fit is left out and the answer says so. The directory itself is held to half of the budget by a test, so growing documents or a large inspection cannot break the chat. If the server still refuses a question as too large, the chat says whose doing it is: when the question alone is over the budget it shows the server's text; when the earlier turns of the chat are the bulk it says the chat is too long and to start a new one; otherwise it says "This is a Camerata bug: the assistant's context grew past its limit. Please report it." and names this setting.
 
@@ -4322,7 +4361,10 @@ In the app, **Run what remains** shows the plan with "Cannot resume now:" and th
 Everything else is the saved run's.
 
 A resume refuses, in plain words, when its stored answers would no longer fit: the repository is at
-another commit; a file was edited or added; the models or the rules differ; or this is another
+another commit; a file was edited or added (an untracked file, one not yet added to git, counts by
+its content too, so editing it between attempts refuses the resume, though git itself shows no
+change; a file inside a submodule counts by its content too, whatever the submodule's `ignore`
+setting, and so does a link or a file put where a submodule was); the repository's folder leads to another folder than the one the run read (a link moved); the models or the rules differ; or this is another
 build of Camerata (the build that starts an inspection must finish it: a different commit, a build
 with uncommitted changes where the run began clean, or changed prompts or rule library all refuse). It also refuses while another process works on the same run. A run that is
 already complete says so and does nothing.
@@ -4339,6 +4381,13 @@ pattern is refused with the pattern and the name to write instead.
 name it.
 The saved `--export` is kept as typed: a resume from another folder with no `--export` writes the
 package relative to the folder it runs in, so give `--export` as a full path or again on the resume.
+
+When `--repo` is, or goes through, a symbolic link, the run also records the folder the link led to
+when it started. That folder stays one the client files may not name, whatever the link does later.
+If the link is moved to another folder before a resume, a rerun or a recheck, it is refused, naming
+the link and both folders: point the link back, or start a new run. A run saved by an older build
+did not record that folder: it is accepted only while its saved `--repo` path has no link in it,
+and refused, naming the path, when the path goes through a link today (start a new run).
 
 **`--repo` must be the repository's own folder, never a folder inside it.** git reads a subfolder
 (`src/api` inside a clone of `acme/widgets`, say) as the whole repository, so an inspection of it
@@ -5645,7 +5694,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | Message or symptom | What it means | What to do |
 |---|---|---|
 | "Scan not run" or "Scan blocked", with "Add an Anthropic API key in Settings, or enable "Allow Claude CLI (personal subscription)" for this project, to run this scan." | The scan could not start; the usual cause is an API backend with no key saved. | Add the Anthropic API key in Settings. The "Allow Claude CLI" checkbox the message names no longer exists: the choice is now the project's **Backend** (CLI or API) in Settings, and CLI is for the operator's own development with **Client engagement** off. Camerata never falls back to the CLI silently. |
-| "AI review did not run" (with a reason) | The AI part was blocked (no key, or the project is API only). The deterministic floor still ran. | Fix the reason (usually add the key), re-run the audit. |
+| "AI review did not run" (with a reason) | The AI part was asked for and blocked (no key, or the project is API only). The deterministic floor still ran. A run set to **Deterministic checks only** never shows this: it asks for no AI review, ends complete and exports. | Fix the reason (usually add the key), re-run the audit. |
 | "AI review failed" | The AI pass hit a hard failure (a bad model id, an API or login error). | Check the model id and the key or CLI setup, then re-run. |
 | "Scan failed: The background scan stopped before it could finish..." | The background job died. | Check the backend setup, then retry the scan. |
 | "This is a client engagement, so it runs only on the Anthropic API under Anthropic's commercial terms. The `cli` backend ... is refused for client work. Nothing was read and no model was called." | A client engagement with the CLI backend. | Set the project's Backend to API with a key, or (own development only) turn **Client engagement** off. |

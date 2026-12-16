@@ -1735,6 +1735,7 @@ mod tests {
         .unwrap();
         for args in [vec!["init", "-q"], vec!["add", "-A"]] {
             assert!(std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .args(&args)
                 .current_dir(repo.path())
                 .status()
@@ -1745,6 +1746,7 @@ mod tests {
         w(repo.path(), "package.json");
         w(repo.path(), "Cargo.toml");
         assert!(std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "-A"])
             .current_dir(repo.path())
             .status()
@@ -1808,6 +1810,7 @@ mod tests {
         std::fs::write(repo.path().join(".gitignore"), "package-lock.json\n").unwrap();
         for args in [vec!["init", "-q"], vec!["add", "-f", "package-lock.json"]] {
             assert!(std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .args(&args)
                 .current_dir(repo.path())
                 .status()
@@ -1844,6 +1847,7 @@ mod tests {
         }
         let parent = tempfile::tempdir().unwrap();
         assert!(std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["init", "-q"])
             .current_dir(parent.path())
             .status()

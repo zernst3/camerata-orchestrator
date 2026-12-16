@@ -270,6 +270,7 @@ fn stage_fixture(dest: &Path) {
     }
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dest)
             .args(args)
             .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
@@ -300,6 +301,7 @@ fn stage_fixture_planted(dest: &Path) {
     copy(&root, dest);
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dest)
             .args(args)
             // A fixed commit time: the commit is a function of the content alone, so every
@@ -331,6 +333,7 @@ fn fixture_repos_have_the_same_commit_whenever_they_are_staged() {
     stage_fixture(second.path());
     let head = |dir: &Path| {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dir)
             .args(["rev-parse", "HEAD"])
             .output()
@@ -2082,6 +2085,7 @@ fn stage_fixture_naming_its_clone_folder(dest: &Path) -> String {
     .unwrap();
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dest)
             .args(args)
             .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")

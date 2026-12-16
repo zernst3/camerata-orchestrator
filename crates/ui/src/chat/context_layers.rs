@@ -145,12 +145,24 @@ fn gate_status_label(snap: &UowSnapshot) -> &'static str {
     }
 }
 
-/// Fetch all UoW snapshots from `GET /api/development/context`.
+/// Fetch the UoW snapshots of project `project_id` from `GET /api/development/context`.
+///
+/// The development state is read in two steps: the state itself, then the active project. The
+/// state is added only when the active project is `project_id` (the project the chat context
+/// names), so a switch of the active project between the two reads adds no state rather than
+/// another project's (#1168). A mismatch logs the reason and returns `None`.
+pub(super) async fn fetch_uow_snapshot(project_id: &str) -> Option<Vec<UowSnapshot>> {
+    let snaps = read_development_state().await?;
+    active_project_for("development state", project_id).await?;
+    Some(snaps)
+}
+
+/// Read the UoW snapshots from `GET /api/development/context`.
 ///
 /// Falls back to `GET /api/uow` when the dedicated context endpoint is not yet
 /// available (server branches merge separately). Both return the same wire
 /// shape for the fields we need.
-pub(super) async fn fetch_uow_snapshot() -> Option<Vec<UowSnapshot>> {
+async fn read_development_state() -> Option<Vec<UowSnapshot>> {
     // The dedicated context endpoint returns the OBJECT wrapper
     // `{"ok": true, "units_of_work": [...]}` — parse it as such (see
     // `DevelopmentContextResponse`). Parsing it as a bare array was the bug that
@@ -274,12 +286,111 @@ pub(crate) struct OpenProject {
 
 /// The project layers fetched for the open project: who it is, plus the three context sections
 /// (scan results 3c, selected rules 3d, committed ruleset 3e). Blank sections are `None`.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub(crate) struct ProjectCtx {
     pub project: OpenProject,
     pub scan: Option<String>,
     pub selected_rules: Option<String>,
     pub ruleset: Option<String>,
+    /// The project's approved learnings (#112, Layer 3), read from the existing
+    /// `GET /api/projects/active`. Empty when there are none or the read failed.
+    pub learnings: Vec<Learning>,
+}
+
+/// One approved project learning the chat can read (a `MemoryEntry` with status `approved`).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub(crate) struct Learning {
+    pub id: String,
+    /// `decision` | `pattern` | `gotcha` | `constraint`; blank reads as `note`.
+    pub kind: String,
+    pub text: String,
+}
+
+/// The slice of the active project the chat reads learnings from.
+#[derive(serde::Deserialize, Default)]
+pub(super) struct ActiveProjectLite {
+    #[serde(default)]
+    pub(super) id: String,
+    #[serde(default)]
+    pub(super) memory: Vec<MemoryLite>,
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct MemoryLite {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    status: String,
+}
+
+/// What `GET /api/projects/active` answered: the active project, or none. An `Err` carries the
+/// reason the read failed, for the log.
+pub(super) type ActiveRead = Result<Option<ActiveProjectLite>, String>;
+
+/// Why the active project cannot serve a project-scoped read for `project_id`, or `None` when it
+/// can. The active project must be the project the chat context names (#1168). The refusals are
+/// worded apart, so the log says which one happened.
+pub(super) fn project_mismatch(project_id: &str, active: &ActiveRead) -> Option<String> {
+    match active {
+        Err(why) => Some(format!(
+            "the active project could not be read, so {project_id:?} is not confirmed ({why})"
+        )),
+        Ok(None) => Some(format!(
+            "no project is active, so {project_id:?} is not confirmed"
+        )),
+        Ok(Some(p)) if p.id == project_id => None,
+        Ok(Some(p)) => Some(format!(
+            "the active project is {:?}, not the {project_id:?} the chat context names",
+            p.id
+        )),
+    }
+}
+
+/// Read `GET /api/projects/active`: the project the server treats as active.
+async fn read_active_project() -> ActiveRead {
+    let resp = reqwest::get(format!("{}/api/projects/active", crate::bff_base()))
+        .await
+        .map_err(|e| format!("the request failed: {e}"))?;
+    resp.json::<Option<ActiveProjectLite>>()
+        .await
+        .map_err(|e| format!("the answer did not parse: {e}"))
+}
+
+/// The guard every project-scoped chat read passes through (#1168). Returns the active project
+/// only when it is `project_id`. Any other answer logs the reason (naming the reader) and returns
+/// `None`, so the caller adds no state from that read.
+async fn active_project_for(reader: &str, project_id: &str) -> Option<ActiveProjectLite> {
+    let active = read_active_project().await;
+    match project_mismatch(project_id, &active) {
+        None => active.ok().flatten(),
+        Some(why) => {
+            eprintln!("[camerata-ui] chat: {reader} refused: {why}");
+            None
+        }
+    }
+}
+
+/// The approved learnings of project `project_id` from the existing `GET /api/projects/active`. A
+/// failed read, or an active project that is not `project_id` (it changed between the context
+/// read and this one), is an empty list: the chat then simply has no learnings source, and
+/// another project's learnings are never sent under this project's id and client flag.
+async fn fetch_learnings(project_id: &str) -> Vec<Learning> {
+    let Some(p) = active_project_for("learnings", project_id).await else {
+        return Vec::new();
+    };
+    p.memory
+        .into_iter()
+        .filter(|m| m.status == "approved" && !m.text.trim().is_empty() && !m.id.is_empty())
+        .map(|m| Learning {
+            id: m.id,
+            kind: m.kind,
+            text: m.text,
+        })
+        .collect()
 }
 
 /// Fetch the open project's identity and context sections from `GET /api/projects/active/context`
@@ -303,6 +414,7 @@ pub(super) async fn fetch_project_context() -> Option<ProjectCtx> {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| id.clone());
     let nonblank = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
+    let learnings = fetch_learnings(&id).await;
     Some(ProjectCtx {
         project: OpenProject {
             id,
@@ -314,6 +426,7 @@ pub(super) async fn fetch_project_context() -> Option<ProjectCtx> {
         scan: nonblank(ctx.scan_results_section),
         selected_rules: nonblank(ctx.selected_rules_section),
         ruleset: nonblank(ctx.ruleset_summary),
+        learnings,
     })
 }
 

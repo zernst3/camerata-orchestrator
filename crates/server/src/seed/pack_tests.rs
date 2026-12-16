@@ -32,6 +32,7 @@ async fn seed_pack() -> (tempfile::TempDir, Seeded) {
 /// `git <args>` in `dir`, its trimmed output.
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .args(args)
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

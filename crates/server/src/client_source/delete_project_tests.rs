@@ -131,6 +131,7 @@ fn seed(
         .record_site(
             pid,
             &NewDecisionReq {
+                seen_members: None,
                 replaces: None,
                 ruling_scope: None,
                 scope: Scope::Site,
@@ -241,6 +242,7 @@ fn seed(
             clean: true,
             tree_at_start: String::new(),
             tree_at_end: None,
+            resolved: None,
         }],
         models: ModelsRecord {
             audit: "m".into(),
@@ -1583,6 +1585,7 @@ pub(super) fn put_run_covering(
             clean: true,
             tree_at_start: String::new(),
             tree_at_end: None,
+            resolved: None,
         }],
         models: ModelsRecord {
             audit: "m".into(),

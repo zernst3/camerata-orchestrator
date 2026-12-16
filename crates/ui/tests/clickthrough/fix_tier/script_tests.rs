@@ -14,6 +14,7 @@ use super::shop_planted::{self, Change, Fix, Severity, API, PACKAGE, WEB};
 /// Whether it succeeded, and its output.
 fn git(dir: &Path, args: &[&str]) -> (bool, String) {
     let out = Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
         .args(args)
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

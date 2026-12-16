@@ -20,9 +20,19 @@ fn the_export_hands_the_gate_the_repo_folders_of_the_run() {
         export.contains("options.operator_roots = repo_dirs"),
         "the CLI export must set operator_roots from the run's repo folders"
     );
+    // #897: the folders the repo folders led to at the start are read before anything else.
+    assert!(
+        body_of("async fn run_inspect_pipeline_as(").contains(
+            "let args = repo_folders::pinned(args, seams.resume.as_deref())?;\n    // #897: the \
+             folders the repo folders lead to as this attempt starts, kept as operator roots\n    \
+             // whatever a link in their path does later.\n    let resolved_at_start = \
+             repo_folders::resolved_folders(&args);"
+        ),
+        "the pipeline must read the folders its repo folders lead to as it starts"
+    );
     assert!(
         SOURCE.contains(
-            "&args.repo_dirs(),\n    )\n    .await\n    {\n        Ok(released) => released,"
+            "&repo_folders::operator_roots(\n            &args,\n            &repo_folders::resolved_folders_of_run(&resolved_at_start, store.as_ref()),\n        ),\n    )\n    .await\n    {\n        Ok(released) => released,"
         ),
         "the pipeline's export must pass the run's repo folders to release_product_export"
     );
@@ -53,7 +63,7 @@ fn a_resume_runs_the_pipeline_on_the_arguments_the_run_saved() {
     );
     assert!(
         body_of("async fn run_inspect_pipeline_as(").contains(
-            "&args.repo_dirs(),\n    )\n    .await\n    {\n        Ok(released) => released,"
+            "&repo_folders::operator_roots(\n            &args,\n            &repo_folders::resolved_folders_of_run(&resolved_at_start, store.as_ref()),\n        ),\n    )\n    .await\n    {\n        Ok(released) => released,"
         ),
         "the pipeline must pass the run's repo folders to release_product_export"
     );
@@ -88,5 +98,13 @@ fn a_recheck_restores_the_saved_arguments_through_the_checked_function() {
     assert!(
         !derive.contains("serde_json::from_value(record.args"),
         "a recheck must not restore the saved arguments its own way"
+    );
+    // #897: the recheck's export keeps the folders the run recorded as roots.
+    assert!(
+        RECHECK.contains(
+            "&super::repo_folders::operator_roots(\n            &args,\n            \
+             &super::repo_folders::recorded_folders(&store.record().repos),\n        ),"
+        ),
+        "the recheck's export must hand the gate the folders the run recorded"
     );
 }

@@ -48,6 +48,26 @@
 //! reading a mutated variable carries the key. That remains a review obligation; grep the
 //! production code for `env::var("<NAME>")` and map callers to tests.
 
+//!
+//! # A test that starts a run or a Camerata binary (#632, #1134)
+//!
+//! A run, a ledger, a cache file and a saved session live in the state folder, which on a default
+//! install is the folder of the app the operator uses. A test never resolves it:
+//!
+//! * In process, point `CAMERATA_STATE_DIR` at a folder of your own with an [`EnvGuard`] (under the
+//!   `process_env` key). Without it a cargo test binary is redirected to a shared temp folder, and
+//!   an override inside a real state folder panics.
+//! * For a binary a test starts, make the command with [`offline_command`] and set
+//!   `CAMERATA_STATE_DIR` on that same command. A source scan fails a spawn without it, and the
+//!   binary refuses a real folder and exits 86.
+//! * `CAMERATA_DATA_DIR` follows the same rule: an override inside the real app data folder
+//!   panics (in process) or exits 86 (a binary a test started), however the path is spelled
+//!   (`..`, a relative path, a link or letter case on macOS).
+//! * To test the guard itself, never use a real folder. Build a stand-in: a made-up `HOME` in a
+//!   temp folder, with `TMPDIR` pointed at a sibling folder, so the home counts as outside the temp
+//!   folder as a real home does. See `run_store/tests/real_state_guard.rs` in `camerata-server` and
+//!   `crates/cli/tests/spawned_binary_refuses_a_real_state_override.rs`.
+
 use std::ffi::{OsStr, OsString};
 
 /// The shared `serial_test` key every env-mutating or env-reading test must carry.

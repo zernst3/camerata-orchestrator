@@ -1455,6 +1455,7 @@ fn link_repo(api: &str, data: &Path, repo: &str, files: &[(&str, &str)]) -> Path
     std::fs::create_dir_all(&dir).expect("a clone folder");
     let git = |args: &[&str]| {
         let out = Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .args(args)
             .current_dir(&dir)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
