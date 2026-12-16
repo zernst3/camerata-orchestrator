@@ -376,3 +376,62 @@ async fn a_by_name_ruling_on_a_held_head_is_accepted_by_the_route_and_clears_the
         released_ok.err()
     );
 }
+
+/// #1215: a rule the reviewer added at a place is a member of that place for a decision made
+/// there. The place record is written over the added row, even when the scan's own rows at the
+/// place are all left out (the head held and ruled on by name, the other kept as its own).
+#[tokio::test]
+async fn a_place_decision_writes_its_record_over_a_reviewer_added_finding() {
+    let (state, app, pid, entry, place) = place_project(three_rule_place());
+    let (high, medium, low) = (
+        key_of_rule(&entry, "SEC-1"),
+        key_of_rule(&entry, "SEC-2"),
+        key_of_rule(&entry, "SEC-3"),
+    );
+    // The reviewer adds a rule at the same path and line.
+    let mut added = row("SEC-9", "src/place.rs", 9, "db.query(input)");
+    added.severity = "low".to_string();
+    added.kind = Some(camerata_api_types::audit::FindingKind::Defect);
+    added.site_key = "added-at-the-place".to_string();
+    state
+        .edits
+        .add_finding(
+            &pid,
+            crate::edits::AddedFinding {
+                finding: added,
+                reason: "the scan missed it".to_string(),
+                by: "zach".to_string(),
+                at: NOW.to_string(),
+                run_id: entry.id.clone(),
+            },
+        )
+        .expect("the finding is added");
+    let (_, reviewed) = crate::edits::routes::review_of(&state, &pid, &entry);
+    let added_key = reviewed
+        .report()
+        .findings
+        .iter()
+        .find(|f| f.rule_id == "SEC-9")
+        .expect("the added row is in the reviewed report")
+        .site_key
+        .clone();
+    assert!(
+        reviewed
+            .report()
+            .tree
+            .as_ref()
+            .unwrap()
+            .batch_members(&place)
+            .contains(&added_key),
+        "the reviewed place holds the added row"
+    );
+
+    // Confirmed with every scan row at the place left out: only the added row is written.
+    let mut body = node_req(&place, DecisionState::Confirmed, "the added rule is real");
+    body.except = vec![high, medium, low];
+    let (status, value) = post_decision(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    assert_eq!(done.decision.applies_to, vec![added_key]);
+    assert_eq!(done.inherited_count, 1);
+}
