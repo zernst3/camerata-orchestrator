@@ -1707,6 +1707,7 @@ fn lifecycle9_active_run_for_story_ignores_done_runs() {
 /// Helper: run a git command in `dir`, returning trimmed stdout.
 async fn git_in(dir: &std::path::Path, args: &[&str]) -> String {
     let out = tokio::process::Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .args(args)
         .current_dir(dir)
         .output()
@@ -1809,6 +1810,7 @@ async fn the_dev_loop_revert_never_runs_the_repositorys_fsmonitor_command() {
 
     // Control: plain `git status` in the same repository does run it.
     let _ = std::process::Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .current_dir(&dir)
         .args(["status", "--porcelain"])
         .output()

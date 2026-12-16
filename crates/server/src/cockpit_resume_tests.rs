@@ -125,6 +125,7 @@ fn stage_fixture(dest: &std::path::Path) {
     std::fs::write(dest.join(".gitignore"), "target/\nCargo.lock\n").unwrap();
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(dest)
             .args(args)
             .output()

@@ -5288,6 +5288,7 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         let set = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(&repo)
             .args(["config", "core.fsmonitor", &hook.display().to_string()])
             .status()
@@ -5308,6 +5309,7 @@ mod tests {
 
         // Control: plain `git status` in the same repository does run it.
         let _ = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(&repo)
             .args(["status", "--porcelain"])
             .output()
@@ -9252,6 +9254,7 @@ mod tests {
     /// Helper: run `git init` in `dir` and return the path as a string.
     fn git_init(dir: &std::path::Path) {
         let status = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["init"])
             .current_dir(dir)
             .stdout(std::process::Stdio::null())
@@ -9266,6 +9269,7 @@ mod tests {
     /// `user.email` config needed in a sandboxed test environment).
     fn git_add(dir: &std::path::Path, paths: &[&str]) {
         let status = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .arg("add")
             .args(paths)
             .current_dir(dir)
@@ -9311,6 +9315,7 @@ mod tests {
     /// Run `git add -f` for `paths` (a gitignored link is staged on purpose).
     fn git_add_force(dir: &std::path::Path, paths: &[&str]) {
         let status = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "-f"])
             .args(paths)
             .current_dir(dir)
@@ -9546,6 +9551,7 @@ mod tests {
     /// `user.email` config needed in a sandboxed test environment).
     fn git_commit(dir: &std::path::Path, message: &str) {
         let status = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args([
                 "-c",
                 "user.name=test",

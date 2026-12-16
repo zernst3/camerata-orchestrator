@@ -119,6 +119,7 @@ fn stage_fixture(dest: &Path) {
     copy(&root, dest);
     let g = |args: &[&str]| {
         let out = Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dest)
             .args(args)
             .output()
