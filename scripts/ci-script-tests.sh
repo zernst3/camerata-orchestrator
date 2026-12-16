@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Run every script test, scripts/test-*.sh, and fail if any one fails (#1022). The "Script tests"
-# CI job (.github/workflows/script-tests.yml) runs it on every pull request into
-# feat/audit-report-export and main.
+# Run the script tests, scripts/test-*.sh, that declare a runner, and fail if any one fails
+# (#1022). The "Script tests" CI jobs (.github/workflows/script-tests.yml) run it on every pull
+# request into feat/audit-report-export and main, one job per runner.
 #
-#   scripts/ci-script-tests.sh            # every test-*.sh next to this file
-#   scripts/ci-script-tests.sh <folder>   # every test-*.sh in <folder> (its own test uses this)
+#   scripts/ci-script-tests.sh --runner linux|macos            # the tests next to this file
+#   scripts/ci-script-tests.sh --runner linux|macos <folder>   # the tests in <folder> (its own test uses this)
+#
+# Each test declares where it runs in a header line near its top: `# script-test-runner: linux`
+# or `# script-test-runner: macos`. --runner picks the tests that declare that runner. A test
+# with no declaration or an unknown one fails the run under either runner (a new test cannot
+# silently run nowhere), and a runner that selects no tests fails while tests of the other kind
+# exist.
 #
 # The tests are found by the glob, so a new scripts/test-*.sh runs with no workflow edit. A glob
 # that finds none fails: an empty run must never read as green. Every test runs, even after one
@@ -19,7 +25,40 @@
 
 set -u
 
-dir="${1:-$(cd "$(dirname "$0")" && pwd)}"
+usage() {
+  echo "usage: ci-script-tests.sh --runner linux|macos [<folder>]" >&2
+  exit 1
+}
+
+runner=""
+dir=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --runner)
+      [ "$#" -ge 2 ] || usage
+      runner="$2"
+      shift 2
+      ;;
+    --runner=*)
+      runner="${1#--runner=}"
+      shift
+      ;;
+    -*) usage ;;
+    *)
+      [ -z "$dir" ] || usage
+      dir="$1"
+      shift
+      ;;
+  esac
+done
+case "$runner" in
+  linux | macos) ;;
+  *)
+    echo "ci-script-tests: --runner must be linux or macos, not '$runner'" >&2
+    usage
+    ;;
+esac
+dir="${dir:-$(cd "$(dirname "$0")" && pwd)}"
 if [ ! -d "$dir" ]; then
   echo "ci-script-tests: $dir is not a folder, so no script tests were run" >&2
   exit 1
@@ -49,10 +88,42 @@ if [ "${#tests[@]}" -eq 0 ]; then
   exit 1
 fi
 
+# The runner a test declares: the value of its first `# script-test-runner:` line in the top 30
+# lines, trimmed. Empty when it declares none.
+declared_runner() {
+  head -n 30 "$1" | sed -n 's/^# script-test-runner:[[:space:]]*//p' | head -n 1 | sed 's/[[:space:]]*$//'
+}
+
 passed=0
 failed=0
 summary=()
+selected=()
 for t in "${tests[@]}"; do
+  name="$(basename "$t")"
+  kind="$(declared_runner "$t")"
+  case "$kind" in
+    linux | macos)
+      [ "$kind" = "$runner" ] && selected+=("$t")
+      ;;
+    *)
+      failed=$((failed + 1))
+      if [ -z "$kind" ]; then
+        reason="declares no runner: add a '# script-test-runner: linux' or '# script-test-runner: macos' header line"
+      else
+        reason="declares the unknown runner '$kind' (script-test-runner must be linux or macos)"
+      fi
+      echo "ci-script-tests: $name $reason" >&2
+      summary+=("FAIL $name ($reason)")
+      [ "$on_actions" -eq 1 ] && echo "::error title=Script test failed::$name $reason"
+      ;;
+  esac
+done
+if [ "${#selected[@]}" -eq 0 ]; then
+  echo "ci-script-tests: no script tests declare the $runner runner in $dir; refusing to report a run of none as green" >&2
+  exit 1
+fi
+
+for t in "${selected[@]}"; do
   name="$(basename "$t")"
   [ "$on_actions" -eq 1 ] && echo "::group::$name"
   echo "==> $name"
@@ -93,7 +164,7 @@ for t in "${tests[@]}"; do
 done
 
 echo
-echo "Script tests in $dir:"
+echo "Script tests ($runner runner) in $dir:"
 for line in "${summary[@]}"; do
   echo "  $line"
 done

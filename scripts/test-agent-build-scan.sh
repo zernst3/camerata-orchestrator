@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for agent-build-scan.sh: the key scan that runs before any artifact upload. A fake
 # key stands in. Covers: clean output passes untouched; the key in the summary, in the result
 # JSON, in the stderr tail or in a commit withholds everything but a numbers-only usage file, fails,

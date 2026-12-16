@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for scripts/ci-install-chrome.sh (#1105). Stubs `curl` on PATH, so nothing is
 # downloaded, and builds a small zip that holds a fake `chrome-linux64/chrome` which prints the
 # pinned banner. Each scenario runs the script in a temp folder and checks that it installs only

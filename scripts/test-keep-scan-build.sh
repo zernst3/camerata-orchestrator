@@ -1,4 +1,5 @@
 #!/bin/bash
+# script-test-runner: macos
 # Shell test for keep-scan-build.sh, run in a throwaway repo under a temp folder. Leaves the temp folder.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"

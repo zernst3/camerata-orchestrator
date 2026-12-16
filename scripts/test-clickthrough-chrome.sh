@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for how scripts/clickthrough.sh finds Chrome (#1105). `cargo` is stubbed on PATH to
 # print the CAMERATA_CHROME it was given, so no browser starts and nothing is built. On a Mac the
 # default is the app in /Applications, so these scenarios run only where `uname` is not Darwin
