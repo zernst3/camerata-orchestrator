@@ -1,5 +1,11 @@
-//! Nothing in grouping is quadratic: a synthetic 30,000-row report goes through the collapse,
-//! the grouping pass, the tree assembly and the final keying in debug-build time.
+//! A synthetic 30,000-row report goes through the collapse, the grouping pass, the tree assembly
+//! and the final keying, and the test checks the work stays linear in the rows (#1174).
+//!
+//! What the check covers: the comparisons the collapse makes between a row and its followers, and
+//! the pairs the grouping offers to the same-cause test (`work_count`), at three sizes. What it
+//! does not cover: the rest of `group_semantic`, `write_links`, the tree assembly and the keying
+//! make no counted comparison. A quadratic loop added there meets only the 120 s watchdog at the
+//! end of the test, which stops a hang and is no speed check.
 
 use std::time::Instant;
 
@@ -236,4 +242,14 @@ fn a_light_quadratic_part_fails_the_count() {
 #[should_panic(expected = "grew faster than linearly")]
 fn comparing_every_row_with_every_other_row_fails_the_count() {
     assert_linear("every pair", counts_of(|n| n * n / 2));
+}
+
+#[test]
+#[should_panic(expected = "the second doubling added")]
+fn a_step_that_doubles_again_inside_the_allowance_fails_the_step_check() {
+    // A low-slope count, like the collapse's: 100, 300 and 800 rows' worth of work. Every doubling
+    // stays under twice the count plus the allowance (300 <= 1,700 and 800 <= 2,100), so the first
+    // check passes it. The first doubling adds 200 and the second adds 500, more than the 400 a
+    // straight line adds, so only the step check catches it.
+    assert_linear("low slope", [100, 300, 800]);
 }

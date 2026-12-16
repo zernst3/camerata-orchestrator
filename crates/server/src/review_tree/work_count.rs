@@ -10,11 +10,14 @@
 //! `camerata_checks::extract::highlight`, #994): every call site is behind `#[cfg(test)]`, so a
 //! release build has no counter, no call and no cost.
 //!
-//! Only the loops whose length follows the number of rows are counted. The same-line pair loop in
-//! `write_links` is not: a line with `SAME_LINE_PAIR_CAP` rows or more skips it,
-//! so it is bounded by a constant whatever the report holds. The grouping and the collapse run on the
-//! calling thread, so a test reads exactly the work its own call made, whatever else the test
-//! binary runs in parallel.
+//! Scope: two loops are counted, the collapse's follower comparison and the grouping's pair test
+//! (see [`Site`]). Nothing else in the review tree is: not the rest of `group_semantic`, not
+//! `write_links` (its same-line pair loop is skipped for a line with `SAME_LINE_PAIR_CAP` rows or
+//! more, so a constant bounds it), not the tree assembly and not the keying. A quadratic loop in
+//! any of those is guarded only by the 120 s watchdog in the scale test.
+//!
+//! The grouping and the collapse run on the calling thread, so a test reads exactly the work its
+//! own call made, whatever else the test binary runs in parallel.
 
 use std::cell::Cell;
 
@@ -51,7 +54,7 @@ pub(super) fn reset() {
     COUNTS.with(|c| c.iter().for_each(|cell| cell.set(0)));
 }
 
-/// The counts on this thread, in the order of [`Site::ALL`].
+/// The counts on this thread, in the order of the [`Site`] variants.
 pub(super) fn counts() -> [u64; 2] {
     COUNTS.with(|c| [c[0].get(), c[1].get()])
 }

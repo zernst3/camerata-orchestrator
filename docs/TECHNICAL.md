@@ -8664,9 +8664,11 @@ call. The test runs a synthetic report at 7,500, 15,000 and 30,000 rows and hold
 checks: doubling the rows at most doubles the count plus a fixed allowance of 1,500 (the measured
 overshoot is 123 for the collapse and 1,167 for the grouping), and the second doubling adds at most
 2 percent more than twice what the first added, so a constant term cannot hide a quadratic. The
-count does not depend on the load of the machine. The same-line pair loop in `write_links` is not
-counted: a line with `SAME_LINE_PAIR_CAP` (64) rows or more skips it, so it is bounded by a constant.
-The only clock left in the test is a 120 s watchdog that stops a hang; it is never a speed check.
+count does not depend on the load of the machine. Scope: only those two loops are counted. The rest
+of `group_semantic`, `write_links` (its same-line pair loop is skipped for a line with
+`SAME_LINE_PAIR_CAP` (64) rows or more, so a constant bounds it), the tree assembly and the keying
+are not, and a quadratic loop added there is guarded only by the test's 120 s watchdog, which stops
+a hang and is never a speed check. A count over the whole pipeline is a separate follow-up.
 
 The rows connected by those pairs form components. Inside one rule node, a component of two or more
 rows becomes a rule group (`sub:<rule>/<n>`, ordinals handed out by `SubgroupAllocator`, so ids are
