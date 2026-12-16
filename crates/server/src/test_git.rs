@@ -135,6 +135,64 @@ pub fn clone_as(url: &str, dest: &Path, origin_url: &str) -> String {
     git(dest, &["rev-parse", "HEAD"])
 }
 
+/// The control step of an fsmonitor security test (#1208 round 4): after the plain `git status`
+/// the test ran in a repository whose `core.fsmonitor` is a command that creates `marker`, the
+/// marker MUST be there. Without it the test's own assertion (the product never ran the command)
+/// would hold for any git that never runs one, and could not fail.
+///
+/// The only skip: a git binary that does not run `core.fsmonitor` commands at all (found by
+/// [`git_runs_fsmonitor_commands`]), never under CI (the `CI` variable is set), where it panics.
+#[cfg(test)]
+pub fn assert_fsmonitor_control_ran(marker: &Path, test: &str) {
+    if marker.exists() {
+        return;
+    }
+    assert!(
+        std::env::var_os("CI").is_none() && !git_runs_fsmonitor_commands(),
+        "{test}: a plain `git status` in the repository did not run its core.fsmonitor command \
+         (no {}), so the assertion before it proves nothing",
+        marker.display()
+    );
+    eprintln!(
+        "\n*** SKIPPED the control of {test}: this git binary does not run core.fsmonitor commands ***\n"
+    );
+}
+
+/// Whether the git on this machine runs a repository's `core.fsmonitor` command on a plain
+/// `git status`, found on a repository of its own.
+#[cfg(test)]
+pub fn git_runs_fsmonitor_commands() -> bool {
+    #[cfg(not(unix))]
+    {
+        false
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::TempDir::new().expect("a probe folder");
+        git(dir.path(), &["init", "-q"]);
+        let marker = dir.path().join("ran");
+        let hook = dir.path().join("hook.sh");
+        std::fs::write(
+            &hook,
+            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        )
+        .expect("write the probe command");
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git(
+            dir.path(),
+            &["config", "core.fsmonitor", &hook.display().to_string()],
+        );
+        // quiet-git-exempt(fsmonitor-control): plain git ON PURPOSE, as in the tests this probe
+        // serves: `-c core.fsmonitor=false` would switch off the very thing it looks for.
+        let _ = Command::new("git")
+            .current_dir(dir.path())
+            .args(["status", "--porcelain"])
+            .output();
+        marker.exists()
+    }
+}
+
 /// Git configuration isolated for an agreement test (#587): gitoxide in this process and every
 /// system git the test starts read no system or global configuration (no identity, no global
 /// excludes file, no filter the machine set up), so the comparison gives the same answer on

@@ -11360,10 +11360,16 @@ synchronous), so a fixture that passes on a laptop proves nothing about it.
   `quiet-git-exempt(fsmonitor-control)`: the control step of
   `the_dev_loop_revert_never_runs_the_repositorys_fsmonitor_command`,
   `recording_the_commit_never_runs_the_repositorys_fsmonitor_command` and
-  `worktree_diff_from_base_never_runs_the_repositorys_fsmonitor_command` shows that the repository's
-  fsmonitor command WOULD fire under an ordinary git, and `-c core.fsmonitor=false` would switch that
-  off and make the control print SKIPPED every time. A new exemption needs a name and a file in the
-  scan's `EXEMPT_MARKS`.
+  `worktree_diff_from_base_never_runs_the_repositorys_fsmonitor_command`. The control shows that the
+  repository's fsmonitor command WOULD fire under an ordinary git, and `-c core.fsmonitor=false` would
+  switch that off. Each control ASSERTS that the command ran (`test_git::assert_fsmonitor_control_ran`
+  checks the marker file it creates). The only skip is a git binary that does not run `core.fsmonitor`
+  commands at all (`test_git::git_runs_fsmonitor_commands` probes that, with the one other marker, in
+  `test_git.rs`), and never under CI: with the `CI` variable set a missing marker panics. The scan
+  refuses a marked spawn that carries `DETERMINISTIC_GIT` or `core.fsmonitor`. The exemptions are
+  pinned: each of the four listed files (the three tests' files and `test_git.rs`) carries exactly one
+  marker and no other file carries any, which the scan's self-test counts, so a second marker, or one
+  in another file, fails until `EXEMPT_MARKS` in the scan and this list are changed together.
 - **The scan.** `camerata-test-env/tests/quiet_git_fixtures.rs` fails when a literal git spawn in test
   code has neither the constant nor an exemption. Test code is: a file under `tests/` or
   `test_support/`, or named `*_test.rs`, `*_tests.rs`, `tests_*.rs`, `test_*.rs`, `test.rs`, `tests.rs`

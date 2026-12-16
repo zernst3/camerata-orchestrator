@@ -23,7 +23,10 @@
 //! - product code (before the first test item of a file), which is not a fixture;
 //! - [`EXEMPT_FILES`], each with its reason;
 //! - a spawn marked `quiet-git-exempt(<name>)` in the three lines before it or the three after,
-//!   where `<name>` is in [`EXEMPT_MARKS`] and the file is the one listed for it.
+//!   where `<name>` is in [`EXEMPT_MARKS`] and the file is the one listed for it. A marked spawn
+//!   that carries `DETERMINISTIC_GIT` or `core.fsmonitor` in the lines after it is NOT let through
+//!   (the exemption exists to run plain git). Each listed file carries exactly one marker, and no
+//!   other file carries any: a second marker fails until the list is changed on purpose.
 //!
 //! # What it cannot see (and so is not checked)
 //!
@@ -54,6 +57,8 @@ const EXEMPT_MARKS: [(&str, &[&str]); 1] = [(
         "crates/server/src/tests/runs_feedback.rs",
         "crates/server/src/onboard.rs",
         "crates/server/src/dev_implement_run.rs",
+        // The probe that decides whether a git runs fsmonitor commands at all.
+        "crates/server/src/test_git.rs",
     ],
 )];
 
@@ -226,8 +231,13 @@ fn first_test_item(lines: &[&str]) -> Option<usize> {
     None
 }
 
-/// Lines (1-based) of git spawns in test code that carry no settings, no probe and no exemption.
-fn loud_git_calls(relative: &str, whole_file_is_test: bool, text: &str) -> Vec<usize> {
+/// Lines (1-based) of git spawns in test code that are not let through, each with why: no
+/// settings, no probe and no exemption, or an exemption on a spawn that carries the settings.
+fn loud_git_calls(
+    relative: &str,
+    whole_file_is_test: bool,
+    text: &str,
+) -> Vec<(usize, &'static str)> {
     let lines: Vec<&str> = text.lines().collect();
     let from = if whole_file_is_test {
         0
@@ -242,19 +252,27 @@ fn loud_git_calls(relative: &str, whole_file_is_test: bool, text: &str) -> Vec<u
         if !(line.contains(SPAWN) || line.contains(OFFLINE_SPAWN)) {
             continue;
         }
-        let window = lines[i..lines.len().min(i + 3)].join("\n");
-        if window.contains("DETERMINISTIC_GIT") || window.contains("\"--version\"") {
-            continue;
-        }
+        let after = lines[i..lines.len().min(i + 4)].join("\n");
         let around = lines[i.saturating_sub(3)..lines.len().min(i + 3)].join("\n");
         let exempt = EXEMPT_MARKS.iter().any(|(name, files)| {
             around.contains(&format!("quiet-git-exempt({name})")) && files.contains(&relative)
         });
-        if !exempt {
-            loud.push(i + 1);
+        let has_settings = after.contains("DETERMINISTIC_GIT") || after.contains("core.fsmonitor");
+        if exempt && has_settings {
+            loud.push((
+                i + 1,
+                "marked exempt but carries the settings: an exempt spawn is plain git",
+            ));
+        } else if !exempt && !has_settings && !after.contains("\"--version\"") {
+            loud.push((i + 1, "no deterministic settings"));
         }
     }
     loud
+}
+
+/// How many `quiet-git-exempt(` markers `text` carries.
+fn markers_in(text: &str) -> usize {
+    text.matches("quiet-git-exempt(").count()
 }
 
 #[test]
@@ -275,8 +293,8 @@ fn every_git_a_test_starts_passes_the_deterministic_settings() {
             continue;
         }
         let text = fs::read_to_string(file).unwrap();
-        for line in loud_git_calls(&relative, whole.contains(file), &text) {
-            loud.push(format!("{relative}:{line}"));
+        for (line, why) in loud_git_calls(&relative, whole.contains(file), &text) {
+            loud.push(format!("{relative}:{line}: {why}"));
         }
     }
     assert!(
@@ -288,18 +306,36 @@ fn every_git_a_test_starts_passes_the_deterministic_settings() {
     );
 }
 
+/// The exemptions are pinned: every listed file carries exactly one marker of its name, and no
+/// other file carries one (this file names them as data and is left out).
 #[test]
-fn every_named_exemption_is_used_in_the_files_that_may_carry_it() {
+fn each_listed_file_carries_exactly_one_marker_and_no_other_file_any() {
     let root = workspace_root();
-    for (name, files) in EXEMPT_MARKS {
-        for file in files {
-            let text = fs::read_to_string(root.join(file)).unwrap();
-            assert!(
-                text.contains(&format!("quiet-git-exempt({name})")),
-                "{file} no longer carries the exemption {name}: remove it from the list"
-            );
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    rust_files(&root.join("tools"), &mut files);
+    let listed: Vec<&str> = EXEMPT_MARKS
+        .iter()
+        .flat_map(|(_, f)| f.iter().copied())
+        .collect();
+    let mut wrong = Vec::new();
+    for file in files {
+        let relative = relative(&root, &file);
+        if relative.ends_with("test-env/tests/quiet_git_fixtures.rs") {
+            continue;
+        }
+        let count = markers_in(&fs::read_to_string(&file).unwrap());
+        let want = usize::from(listed.contains(&relative.as_str()));
+        if count != want {
+            wrong.push(format!("{relative}: {count} marker(s), expected {want}"));
         }
     }
+    assert!(
+        wrong.is_empty(),
+        "the quiet-git exemptions are pinned (one marker per listed file, none elsewhere); change \
+         EXEMPT_MARKS and docs/TECHNICAL.md on purpose:\n{}",
+        wrong.join("\n")
+    );
 }
 
 #[test]
@@ -310,41 +346,61 @@ fn the_scan_sees_a_loud_call_and_lets_the_quiet_ones_through() {
     );
     // Without a `#[cfg(test)]` the module is not known as test code: the item starts it.
     let loud = format!("#[cfg(test)]\n{loud}");
-    assert_eq!(loud_git_calls(lib, false, &loud), vec![4]);
+    assert_eq!(lines_of(lib, false, &loud), vec![4]);
     let quiet = loud.replace(".arg(\"init\")", ".args(DETERMINISTIC_GIT)\n.arg(\"init\")");
-    assert!(loud_git_calls(lib, false, &quiet).is_empty());
+    assert!(lines_of(lib, false, &quiet).is_empty());
     let probe = format!("fn a() {{\n    {SPAWN}\n        .arg(\"--version\");\n}}\n");
-    assert!(loud_git_calls("crates/x/tests/a.rs", true, &probe).is_empty());
+    assert!(lines_of("crates/x/tests/a.rs", true, &probe).is_empty());
     // Product code, before the first test item, is not a fixture.
     let product =
         format!("fn run() {{\n    {SPAWN}.arg(\"fetch\");\n}}\n#[cfg(test)]\nmod checks {{\n}}\n");
-    assert!(loud_git_calls(lib, false, &product).is_empty());
+    assert!(lines_of(lib, false, &product).is_empty());
     // A test file is test code from its first line.
-    assert_eq!(
-        loud_git_calls("crates/x/src/a_tests.rs", true, &product),
-        vec![2]
-    );
+    assert_eq!(lines_of("crates/x/src/a_tests.rs", true, &product), vec![2]);
     // An indented test module of any name, and a bare test function.
-    let indented = format!("fn p() {{}}\n    #[cfg(test)]\n    mod extra_checks {{\n        fn a() {{ {SPAWN}.arg(\"x\"); }}\n    }}\n");
-    assert_eq!(loud_git_calls(lib, false, &indented), vec![4]);
+    let indented = format!(
+        "fn p() {{}}\n    #[cfg(test)]\n    mod extra_checks {{\n        fn a() {{ {SPAWN}.arg(\"x\"); }}\n    }}\n"
+    );
+    assert_eq!(lines_of(lib, false, &indented), vec![4]);
     let bare = format!("fn p() {{}}\n#[test]\nfn t() {{ {OFFLINE_SPAWN}.arg(\"x\"); }}\n");
-    assert_eq!(loud_git_calls(lib, false, &bare), vec![3]);
+    assert_eq!(lines_of(lib, false, &bare), vec![3]);
     // An out of line test module does not start test code in the declaring file.
     let declared = format!("#[cfg(test)]\nmod extra;\nfn run() {{ {SPAWN}.arg(\"x\"); }}\n");
-    assert!(loud_git_calls(lib, false, &declared).is_empty());
+    assert!(lines_of(lib, false, &declared).is_empty());
+}
+
+fn lines_of(relative: &str, whole: bool, text: &str) -> Vec<usize> {
+    loud_git_calls(relative, whole, text)
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect()
 }
 
 #[test]
-fn an_exemption_needs_its_name_and_its_file() {
+fn an_exemption_needs_its_name_and_its_file_and_runs_plain_git() {
     let marked = format!(
         "#[test]\nfn t() {{\n    // quiet-git-exempt(fsmonitor-control): plain on purpose\n    {SPAWN}.arg(\"status\");\n}}\n"
     );
     let allowed = "crates/server/src/onboard.rs";
-    assert!(loud_git_calls(allowed, false, &marked).is_empty());
-    assert_eq!(
-        loud_git_calls("crates/x/src/other.rs", false, &marked),
-        vec![4]
-    );
+    assert!(lines_of(allowed, false, &marked).is_empty());
+    assert_eq!(lines_of("crates/x/src/other.rs", false, &marked), vec![4]);
     let unknown = marked.replace("fsmonitor-control", "something-else");
-    assert_eq!(loud_git_calls(allowed, false, &unknown), vec![4]);
+    assert_eq!(lines_of(allowed, false, &unknown), vec![4]);
+    // A marked spawn that carries the settings is not plain git: refused, naming why.
+    for setting in [
+        ".args(crate::test_git::DETERMINISTIC_GIT)",
+        ".args([\"-c\", \"core.fsmonitor=false\"])",
+    ] {
+        let settled = marked.replace(".arg(\"status\")", &format!("{setting}.arg(\"status\")"));
+        let found = loud_git_calls(allowed, false, &settled);
+        assert_eq!(found.len(), 1, "{setting}");
+        assert!(found[0].1.contains("marked exempt"), "{found:?}");
+    }
+}
+
+#[test]
+fn a_second_marker_in_a_file_is_counted() {
+    let one = "// quiet-git-exempt(fsmonitor-control): a\n";
+    assert_eq!(markers_in(one), 1);
+    assert_eq!(markers_in(&format!("{one}{one}")), 2);
 }

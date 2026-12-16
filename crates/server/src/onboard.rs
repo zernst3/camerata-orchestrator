@@ -5310,15 +5310,16 @@ mod tests {
         // Control: plain `git status` in the same repository does run it.
         // quiet-git-exempt(fsmonitor-control): plain git ON PURPOSE. This step shows that the
         // repository's fsmonitor command WOULD fire under an ordinary git; `-c core.fsmonitor=false`
-        // would switch it off and the control could never show it (it would print SKIPPED always).
+        // would switch it off and the marker would never appear.
         let _ = std::process::Command::new("git")
             .current_dir(&repo)
             .args(["status", "--porcelain"])
             .output()
             .unwrap();
-        if !marker.exists() {
-            eprintln!("SKIPPED control: this git does not run core.fsmonitor hooks");
-        }
+        crate::test_git::assert_fsmonitor_control_ran(
+            &marker,
+            "recording_the_commit_never_runs_the_repositorys_fsmonitor_command",
+        );
     }
 
     /// A folder with no git history yields no origin and no default branch, never an error.
