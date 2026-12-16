@@ -20,8 +20,8 @@ use camerata_server::workspace::{
 };
 use camerata_test_env::EnvGuard;
 
-/// Runs of the removal loops. Detached maintenance starts on every commit, so each run is a
-/// chance to meet the lock; the count is what makes the race loud on CI's git.
+/// Runs of the removal loops. The loop is a regression guard that did not reproduce the race on
+/// CI; the proof rests on the trace assert, the argument check and the source scan.
 const RUNS: usize = 120;
 
 /// `(major, minor)` of the git on this machine.
@@ -214,12 +214,20 @@ fn the_greenfield_scaffold_starts_no_detached_maintenance_run() {
         version.1,
         detached.join("\n")
     );
+    if has_detached_maintenance(version) {
+        assert!(
+            trace.contains("maintenance run"),
+            "git {}.{} starts maintenance after a commit; the trace shows none, so this test \
+             watches nothing:\n{trace}",
+            version.0,
+            version.1
+        );
+    }
 }
 
-/// The race itself: a folder removed right after the product's commit. On git 2.47 or newer the
-/// detached run makes this fail with "Directory not empty"; on an older git there is no
-/// detached run, so it passes there and proves nothing about the fix (the trace tests above and
-/// the scan are the guards that hold on every git).
+/// A folder removed right after the product's commit. The loop is a regression guard that did
+/// not reproduce the race on CI; the proof rests on the trace assert, the argument check and the
+/// source scan.
 #[test]
 #[serial_test::serial(process_env)]
 fn a_folder_removed_right_after_the_products_commit_is_removed() {
