@@ -22,6 +22,10 @@ const EXEMPT: [(&str, &str); 1] = [(
     "tests how the product isolates git from the caller's GIT_* variables; its one git call is a plain read",
 )];
 
+/// The spawn the scan looks for, written in two pieces so that this file's own sample code is not
+/// read as a spawn by the offline lint of `camerata/tests/no_test_downloads.rs`.
+const SPAWN: &str = concat!("Command::", "new(\"git\")");
+
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -73,7 +77,7 @@ fn loud_git_calls(relative: &str, text: &str) -> Vec<usize> {
     };
     let mut loud = Vec::new();
     for (i, line) in lines.iter().enumerate().skip(from) {
-        if !line.contains("Command::new(\"git\")") {
+        if !line.contains(SPAWN) {
             continue;
         }
         let window = lines[i..lines.len().min(i + 3)].join("\n");
@@ -113,7 +117,7 @@ fn every_git_a_test_starts_passes_the_deterministic_settings() {
     assert!(
         loud.is_empty(),
         "a test starts git without the deterministic settings (add \
-         `.args(camerata_server::test_git::DETERMINISTIC_GIT)` right after `Command::new(\"git\")`, \
+         `.args(camerata_server::test_git::DETERMINISTIC_GIT)` right after the git spawn, \
          inside the server crate `crate::test_git::DETERMINISTIC_GIT`):\n{}",
         loud.join("\n")
     );
@@ -121,15 +125,17 @@ fn every_git_a_test_starts_passes_the_deterministic_settings() {
 
 #[test]
 fn the_scan_sees_a_loud_call_and_lets_the_quiet_ones_through() {
-    let loud = "mod tests {\n    fn a() {\n        std::process::Command::new(\"git\")\n            .arg(\"init\");\n    }\n}\n";
-    assert_eq!(loud_git_calls("crates/x/src/lib.rs", loud), vec![3]);
-    let quiet = "mod tests {\n    fn a() {\n        std::process::Command::new(\"git\")\n            .args(crate::test_git::DETERMINISTIC_GIT)\n            .arg(\"init\");\n    }\n}\n";
-    assert!(loud_git_calls("crates/x/src/lib.rs", quiet).is_empty());
-    let probe = "fn a() {\n    Command::new(\"git\")\n        .arg(\"--version\");\n}\n";
-    assert!(loud_git_calls("crates/x/tests/a.rs", probe).is_empty());
+    let loud = format!(
+        "mod tests {{\n    fn a() {{\n        {SPAWN}\n            .arg(\"init\");\n    }}\n}}\n"
+    );
+    assert_eq!(loud_git_calls("crates/x/src/lib.rs", &loud), vec![3]);
+    let quiet = format!("mod tests {{\n    fn a() {{\n        {SPAWN}\n            .args(crate::test_git::DETERMINISTIC_GIT)\n            .arg(\"init\");\n    }}\n}}\n");
+    assert!(loud_git_calls("crates/x/src/lib.rs", &quiet).is_empty());
+    let probe = format!("fn a() {{\n    {SPAWN}\n        .arg(\"--version\");\n}}\n");
+    assert!(loud_git_calls("crates/x/tests/a.rs", &probe).is_empty());
     // Product code, before the test module, is not a fixture.
-    let product = "fn run() {\n    Command::new(\"git\").arg(\"fetch\");\n}\nmod tests {\n}\n";
-    assert!(loud_git_calls("crates/x/src/lib.rs", product).is_empty());
+    let product = format!("fn run() {{\n    {SPAWN}.arg(\"fetch\");\n}}\nmod tests {{\n}}\n");
+    assert!(loud_git_calls("crates/x/src/lib.rs", &product).is_empty());
     // A test file is test code from its first line.
-    assert_eq!(loud_git_calls("crates/x/src/a_tests.rs", product), vec![2]);
+    assert_eq!(loud_git_calls("crates/x/src/a_tests.rs", &product), vec![2]);
 }
