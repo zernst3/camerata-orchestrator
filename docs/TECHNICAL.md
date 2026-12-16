@@ -8837,13 +8837,21 @@ the route and released by the gate, with `carrier` naming B on the second record
   again and decide.", with Fix or group in place of place for those nodes) and the refused
   request writes nothing. A held head's own ruling by name is posted before the place record
   (#1200), so in that case it is written and stands, the screen takes the head-written message
-  (which still holds the refusal text) and Undo takes the head's record back. A list entry the server lacks is fine: it can only make the decision cover less. A site
+  (which still holds the refusal text) and Undo takes the head's record back.
+  A list entry the server lacks is fine: it can only make the decision cover less. A site
   decision reads no list. The screens fill it from the rows they read: `BatchPlan.seen` is every
   site key of the node's pages, and for a place `SiteRow.place_members` (the server's own
   `PlaceNode.members` of the row's place), so the two sides count one list. The tree and the queue
   recognise the refusal by `decisions::is_members_changed`, close the prompt, show the message and
   read the review again. The app never decides a `fix:` node from a page of sites (a Fix has no
   such page), so a client of the API that decides a Fix sends the list itself.
+- **Rows already ruled out at a place (#1215)**: a closing ruling at a place leaves alone the rows
+  already ruled out there (#333). A ruling that does not close (Confirmed, Tech debt) leaves them
+  alone only while the place is headed by a promoted row (`PlaceNode::head` differs from the
+  carrier), because the review view then hides them (`carried_now`) and the prompt never showed
+  them. While the stored carrier heads the place the prompt draws every member and plans to write
+  them, so the route writes them, even when every member is closed. A row ruled out by name or
+  edited alone is a kept-own row in every case.
 - **Split side effects of the reviewed read (#1215)**: a node made by a split is a decidable node
   and a sealed sub-group that a split emptied is no longer one (`unknown_node`). Undo works by
   record id and never reads a tree, so it clears a decision on a node whose split was later

@@ -352,9 +352,11 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             // The row heading the place now: the first member, best first, with no closing ruling
             // (the promoted row once the carrier is ruled out by name), as the review view picks it.
             let mut head: Option<String> = None;
-            // A row already ruled out at the place keeps its ruling under any ruling made on the
-            // place, a Confirmed one from a promoted head included: that row is in the place's
-            // list but its prompt does not draw it, so it is never rewritten unseen.
+            // A closing ruling leaves alone the rows already ruled out at the place. A ruling
+            // that does not close does so only while the place is headed by a promoted row: the
+            // review view then hides the closed rows (`carried_now`), so the prompt never showed
+            // them and they must not be rewritten unseen. While the stored carrier heads the
+            // place the prompt draws every member and plans to write them, so they are written.
             if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
                 let active = state.decisions.active(id);
                 let closed = camerata_api_types::decisions::live_by_key(&active);
@@ -366,19 +368,26 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 };
                 // The one meaning of the place's head (`PlaceNode::head`): the package records
                 // this same row as the ruling's carrier, and the gate checks it.
+                let placed = tree.place(node_id).map(|p| {
+                    (
+                        p.head(&|m: &str| is_closed(m)).to_string(),
+                        p.carrier.clone(),
+                    )
+                });
+                let promoted = placed.as_ref().is_some_and(|(h, c)| h != c);
                 if req.state.is_closing() {
-                    head = tree
-                        .place(node_id)
-                        .map(|p| p.head(&|m: &str| is_closed(m)).to_string());
+                    head = placed.map(|(h, _)| h);
                 }
-                with_held.except.extend(
-                    members
-                        .iter()
-                        .filter(|m| !with_held.except.contains(m))
-                        .filter(|m| is_closed(m))
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                );
+                if req.state.is_closing() || promoted {
+                    with_held.except.extend(
+                        members
+                            .iter()
+                            .filter(|m| !with_held.except.contains(m))
+                            .filter(|m| is_closed(m))
+                            .cloned()
+                            .collect::<Vec<_>>(),
+                    );
+                }
             }
             // What the decision writes: the members not left out and not kept as decided alone.
             let written: Vec<&str> = members

@@ -714,15 +714,14 @@ async fn undo_clears_a_decision_on_a_node_whose_split_was_discarded() {
     assert!(state.decisions.active(&pid).is_empty(), "{value}");
 }
 
-// ── a Confirmed ruling from a promoted head ─────────────────────────────────────────────────
+// ── a ruling from a promoted head, and from a head that is not promoted ───────────────────────
 
-/// The place list the app sends under a promoted head holds the rows closed by an earlier place
-/// ruling, though the prompt does not draw them. A Confirmed ruling from that head must leave
-/// such a row with the ruling it has (#1215, r2 review).
-#[tokio::test]
-async fn a_confirmed_ruling_from_the_promoted_head_leaves_a_row_closed_by_the_place_alone() {
+/// A place of three rules where SEC-1 is closed by a place ruling, so SEC-2 heads the place (the
+/// prompt does not draw SEC-1). `state` is then ruled from that promoted head; SEC-1 must keep
+/// its ruling.
+async fn promoted_head_leaves_a_closed_row_alone(state: DecisionState) {
     use camerata_api_types::decisions::RulingScope;
-    let (state, app, pid, entry, place) = place_project(three_rule_place());
+    let (state_, app, pid, entry, place) = place_project(three_rule_place());
     let (a, b, c) = (
         key_of_rule(&entry, "SEC-1"),
         key_of_rule(&entry, "SEC-2"),
@@ -735,22 +734,118 @@ async fn a_confirmed_ruling_from_the_promoted_head_leaves_a_row_closed_by_the_pl
     );
     first.except = vec![b.clone(), c.clone()];
     first.ruling_scope = Some(RulingScope::ThisRule);
-    let (status, value) = post_decision(&state, &app, &pid, first).await;
+    let (status, value) = post_decision(&state_, &app, &pid, first).await;
     assert_eq!(status, StatusCode::OK, "{value}");
-    // The promoted head confirms the place: the closed row is in the place's list.
     let (status, value) = post_decision(
-        &state,
+        &state_,
         &app,
         &pid,
-        node_req(&place, DecisionState::Confirmed, "the rest are real"),
+        node_req(&place, state, "ticket PORTAL-1"),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
-    let active = state.decisions.active(&pid);
+    let active = state_.decisions.active(&pid);
     let latest_on_a = active.iter().rfind(|d| d.key == a).unwrap();
     assert_eq!(
         latest_on_a.state,
         DecisionState::FalsePositive,
         "the row closed by the place keeps its ruling: {active:#?}"
     );
+}
+
+/// The place list under a promoted head holds the rows closed by an earlier place ruling, though
+/// the prompt does not draw them. A Confirmed ruling from that head leaves them alone.
+#[tokio::test]
+async fn a_confirmed_ruling_from_the_promoted_head_leaves_a_row_closed_by_the_place_alone() {
+    promoted_head_leaves_a_closed_row_alone(DecisionState::Confirmed).await;
+}
+
+/// The same for Tech debt.
+#[tokio::test]
+async fn a_tech_debt_ruling_from_the_promoted_head_leaves_a_closed_row_alone() {
+    promoted_head_leaves_a_closed_row_alone(DecisionState::TechDebtLater).await;
+}
+
+/// Every row closed by a whole-place ruling: the stored carrier still heads the place, the prompt
+/// draws every row and plans to write them, so Confirmed on the place writes both. It is not
+/// refused as a place with no sites.
+#[tokio::test]
+async fn confirmed_on_a_place_whose_rows_are_all_closed_writes_them_all() {
+    use camerata_api_types::decisions::RulingScope;
+    let (state, app, pid, entry, place) = place_project(place_rows_rated("low", "low"));
+    let (a, b) = (key_of_rule(&entry, "SEC-1"), key_of_rule(&entry, "SEC-2"));
+    let mut whole = node_req(
+        &place,
+        DecisionState::FalsePositive,
+        "nothing is wrong here",
+    );
+    whole.ruling_scope = Some(RulingScope::WholePlace);
+    let (status, value) = post_decision(&state, &app, &pid, whole).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let (status, value) = post_decision(
+        &state,
+        &app,
+        &pid,
+        node_req(
+            &place,
+            DecisionState::Confirmed,
+            "on second thought both are real",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    let mut covered = done.decision.applies_to.clone();
+    covered.sort();
+    let mut both = vec![a.clone(), b.clone()];
+    both.sort();
+    assert_eq!(covered, both);
+    let active = state.decisions.active(&pid);
+    for key in [&a, &b] {
+        let latest = active.iter().rfind(|d| &d.key == key).unwrap();
+        assert_eq!(latest.state, DecisionState::Confirmed, "{key}: {active:#?}");
+    }
+}
+
+/// The carrier is open and a carried row was closed through another node (a rule group). The
+/// prompt draws that row and plans to write it, so Confirmed on the place writes it.
+#[tokio::test]
+async fn confirmed_on_a_place_writes_a_carried_row_closed_through_a_rule_group() {
+    let (state, app, pid, entry, place) = place_project(place_rows_rated("low", "low"));
+    let (a, b) = (key_of_rule(&entry, "SEC-1"), key_of_rule(&entry, "SEC-2"));
+    let tree = entry.report.tree.as_ref().unwrap();
+    let rule_node = tree
+        .nodes
+        .iter()
+        .find(|n| {
+            n.level == crate::review_tree::NodeLevel::Rule
+                && tree.batch_members(&n.id) == vec![b.clone()]
+        })
+        .expect("a rule group holding only SEC-2")
+        .id
+        .clone();
+    let (status, value) = post_decision(
+        &state,
+        &app,
+        &pid,
+        node_req(&rule_node, DecisionState::FalsePositive, "not real"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let (status, value) = post_decision(
+        &state,
+        &app,
+        &pid,
+        node_req(&place, DecisionState::Confirmed, "both are real"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    assert!(done.decision.applies_to.contains(&b), "{done:#?}");
+    let active = state.decisions.active(&pid);
+    let latest_on_b = active.iter().rfind(|d| d.key == b).unwrap();
+    assert_eq!(latest_on_b.state, DecisionState::Confirmed, "{active:#?}");
+    assert!(active
+        .iter()
+        .any(|d| d.key == a || done.decision.applies_to.contains(&a)));
 }
