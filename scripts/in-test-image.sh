@@ -7,15 +7,19 @@
 #   scripts/in-test-image.sh image                          # build or load the image, nothing else
 #   scripts/in-test-image.sh tag                            # print the image tag and stop
 #
-# The image (ci/test-image/Dockerfile) is Linux arm64: it runs natively on an Apple silicon Mac
-# (Docker or Colima) and on GitHub's arm64 Linux runners, and under emulation anywhere else (slow,
-# and the visual check there is unproven: docs/UI_TESTING.md, "Test container"). It holds the
+# The image (ci/test-image/Dockerfile) is built for the runner's own architecture, never under
+# emulation: linux/arm64 on an Apple silicon Mac (Docker or Colima) and on GitHub's arm64 Linux
+# runners, linux/amd64 on x86 (#1269). Only `run` and `image` work on x86: the click-throughs and
+# the visual check refuse there, because their baselines are arm64 (docs/UI_TESTING.md, "Test
+# container"). The Dockerfile pins the base by its multi-platform index digest and records the
+# amd64 and arm64 manifest digests inside it; the one for the runner's arch must match. It holds the
 # system packages, a pinned Chrome for Testing, the Rust toolchain from rust-toolchain.toml and
 # typst, with the locale, the time zone and the Chrome path fixed.
 #
 # The tag is the hash of every file the image is built from (the Dockerfile, the Chrome wrapper,
-# rust-toolchain.toml and the three install scripts), so the image is rebuilt exactly when one of
-# them changes. A missing image is built once. After building or loading, the image's own marker
+# rust-toolchain.toml and the three install scripts) plus the arch, so the image is rebuilt exactly
+# when one of them changes and an arm64 and an amd64 image never share a tag, a CI cache key or an
+# archive file. A missing image is built once. After building or loading, the image's own marker
 # (CAMERATA_TEST_IMAGE) must equal the version it was built for, or the script fails.
 #
 # The repository is mounted at /work and the container runs as the host user. Build output goes to
@@ -26,6 +30,8 @@
 # image is loaded from there before it is built, and a built one is saved there. CI keeps that
 # folder in its cache.
 #
+# CAMERATA_TEST_IMAGE_HOST_ARCH replaces `uname -m` (scripts/test-in-test-image.sh only).
+#
 # Tested by scripts/test-in-test-image.sh, which stubs docker.
 # Kept to bash 3.2, the bash macOS ships.
 
@@ -33,7 +39,6 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 image_dir="${root}/ci/test-image"
-platform="linux/arm64"
 
 usage() {
   echo "usage: $0 clickthrough|visual [arguments] | run <command> [arguments] | image | tag" >&2
@@ -48,6 +53,24 @@ case "$mode" in
 esac
 if [ "$mode" = run ] && [ "$#" -lt 1 ]; then
   usage
+fi
+
+# The runner's architecture: the platform docker builds and runs for, and the suffix of the tag.
+host_arch="${CAMERATA_TEST_IMAGE_HOST_ARCH:-$(uname -m)}"
+case "$host_arch" in
+  x86_64 | amd64) arch="amd64" ;;
+  aarch64 | arm64) arch="arm64" ;;
+  *)
+    echo "in-test-image: this runner's architecture '${host_arch}' is not supported: the test image is built for amd64 and arm64 only." >&2
+    exit 1
+    ;;
+esac
+platform="linux/${arch}"
+
+# Click-throughs and visual checks compare against arm64 baselines, so they run on arm64 only.
+if [ "$arch" != arm64 ] && { [ "$mode" = clickthrough ] || [ "$mode" = visual ]; }; then
+  echo "in-test-image: Click-throughs and visual checks run only on arm64. CI's UI checks run (ui-checks.yml) checks them for this PR." >&2
+  exit 1
 fi
 
 sha_of() {
@@ -81,7 +104,7 @@ version() {
 }
 
 ver="$(version)"
-tag="camerata-test-image:${ver}"
+tag="camerata-test-image:${ver}-${arch}"
 if [ "$mode" = tag ]; then
   echo "$tag"
   exit 0
@@ -114,28 +137,42 @@ check_base_pin() {
     /^ *Name:/ { n = $2 }
     /^ *Platform:/ { print "in-test-image:   " $2 " manifest: " n }
     END { if (!seen) print "in-test-image:   the registry did not answer" }' >&2
-  echo "in-test-image: check that the index lists a linux/arm64 manifest, then write the index digest as ${name}@sha256:<digest> in the Dockerfile." >&2
+  echo "in-test-image: check that the index lists the ${platform} manifest, then write the index digest as ${name}@sha256:<digest> in the Dockerfile." >&2
   exit 1
 }
 
-# The pinned base must list a linux/arm64 manifest: the digest is the index of the tag, and the
-# image is built for arm64. The listing is printed so a reviewer can see what was pinned.
+# The Dockerfile records the manifest digest of each platform inside the pinned index, as a line
+# "# base-manifest linux/<arch> sha256:<digest>". The index lists a manifest for the runner's
+# platform, and its digest must be the recorded one: a base that changed under the tag, or a pin
+# never set for this arch, fails here and nothing is built. The listing is printed for review.
 check_base_platform() {
-  local from base listing
+  local from base listing pinned seen
   from="$(grep -E '^FROM ' "${image_dir}/Dockerfile" | head -n 1)"
   base="${from#FROM }"
   base="${base%% *}"
+  pinned="$(sed -n "s|^# base-manifest ${platform} \\(sha256:[0-9a-f]\\{64\\}\\)\$|\\1|p" "${image_dir}/Dockerfile" | head -n 1)"
+  if [ -z "$pinned" ]; then
+    echo "in-test-image: ci/test-image/Dockerfile records no '# base-manifest ${platform} sha256:<digest>' line; refusing to build for ${platform}." >&2
+    exit 1
+  fi
   listing="$(docker buildx imagetools inspect "$base" 2>&1 || true)"
-  printf '%s\n' "$listing" | awk '/^ *Platform:/ { print "in-test-image:   base platform: " $2 }'
-  if ! printf '%s\n' "$listing" | grep -Eq '^ *Platform: +linux/arm64'; then
-    echo "in-test-image: the base image ${base} lists no linux/arm64 manifest (or the registry did not answer); refusing to build." >&2
+  seen="$(printf '%s\n' "$listing" | awk -v want="$platform" '
+    /^ *Name:/ { n = $2; sub(/^.*@/, "", n) }
+    /^ *Platform:/ && !found && ($2 == want || index($2, want "/") == 1) { print n; found = 1 }')"
+  if [ -z "$seen" ]; then
+    echo "in-test-image: the base image ${base} lists no ${platform} manifest (or the registry did not answer); refusing to build." >&2
+    exit 1
+  fi
+  echo "in-test-image:   base platform: ${platform} ${seen}"
+  if [ "$seen" != "$pinned" ]; then
+    echo "in-test-image: the ${platform} manifest of ${base} is ${seen}, not the pinned ${pinned}; refusing to build." >&2
     exit 1
   fi
 }
 
 archive=""
 if [ -n "${CAMERATA_TEST_IMAGE_ARCHIVE_DIR:-}" ]; then
-  archive="${CAMERATA_TEST_IMAGE_ARCHIVE_DIR}/camerata-test-image-${ver}.tar"
+  archive="${CAMERATA_TEST_IMAGE_ARCHIVE_DIR}/camerata-test-image-${ver}-${arch}.tar"
 fi
 
 if ! docker image inspect "$tag" > /dev/null 2>&1; then

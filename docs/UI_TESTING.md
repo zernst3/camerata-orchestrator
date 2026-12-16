@@ -403,18 +403,22 @@ tolerance or the page.
 
 The click-throughs and the visual check run in **one pinned container** so the same code draws the
 same pixels on GitHub, on the owner's Mac and on any builder's machine. The image is
-`ci/test-image/Dockerfile`, Linux arm64: it runs natively on an Apple silicon Mac (Docker or
-Colima) and on GitHub's arm64 Linux runners (`ubuntu-24.04-arm`), and under emulation on x86
-(slow; the click-throughs should pass there, the visual check there is unproven).
+`ci/test-image/Dockerfile`, built for the runner's own architecture and never under emulation:
+Linux arm64 natively on an Apple silicon Mac (Docker or Colima) and on GitHub's arm64 Linux runners
+(`ubuntu-24.04-arm`), Linux amd64 on x86 (#1269). **Only arm64 runs the click-throughs and the
+visual check**, because their baselines are arm64: on x86 `scripts/in-test-image.sh clickthrough`
+and `visual` refuse with a non-zero exit, and `run` and `image` work, so an agent build's Rust tests
+run in the amd64 image. The tag, the CI cache key and the saved archive carry the arch, so the two
+images never share one.
 
 **What is pinned in it.**
 
 | What | How |
 |---|---|
-| Base image | `ubuntu:24.04` by digest. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. It is fetched from `mirror.gcr.io` (Google's Docker Hub mirror, same digest) because Docker Hub throttles GitHub's runners. |
+| Base image | `ubuntu:24.04` by the digest of its multi-platform index, plus the amd64 and arm64 manifest digests that index lists (`# base-manifest` lines in the Dockerfile): the script checks the one for the runner's arch against the registry and refuses on a difference. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. It is fetched from `mirror.gcr.io` (Google's Docker Hub mirror, same digest) because Docker Hub throttles GitHub's runners. |
 | Packages | apt reads a dated snapshot of Ubuntu's archive (`APT_SNAPSHOT` in the Dockerfile), not the live archive, so a rebuild installs the same versions. The list is `scripts/ci-apt-deps.sh`, the same one the CI jobs use, so it also installs the CJK and emoji fonts the page text can fall back to. |
 | Browser | Chrome for Testing, the version the baselines were approved with (`baselines/CHROME_VERSION`). `scripts/ci-install-chrome.sh` checks the zip against a pinned SHA-256 and a pinned MD5 (Google's own recorded hash of the object) and checks that the binary reports the pinned version. Any difference fails the build and installs nothing. |
-| Rust | The toolchain is pinned by **version only**: the channel in `rust-toolchain.toml`, with its components. rustup checks each component against that release's manifest, but the image holds no checksum of its own for it. `rustup-init` is pinned by a versioned URL and a SHA-256 (`RUSTUP_VERSION` and `RUSTUP_INIT_SHA256_AARCH64` in the Dockerfile). The CI job needs no Rust toolchain on the runner itself, so nothing outside the image is unpinned. |
+| Rust | The toolchain is pinned by **version only**: the channel in `rust-toolchain.toml`, with its components. rustup checks each component against that release's manifest, but the image holds no checksum of its own for it. `rustup-init` is pinned by a versioned URL and a SHA-256 (`RUSTUP_VERSION`, `RUSTUP_INIT_SHA256_AARCH64` and `RUSTUP_INIT_SHA256_X86_64` in the Dockerfile). The CI job needs no Rust toolchain on the runner itself, so nothing outside the image is unpinned. |
 | typst | `scripts/ci-install-typst.sh`, checked against a pinned SHA-256 (the export click-through reads a PDF). |
 | Process tools | `procps` (`pgrep`, `pkill`) is listed in the package list so the image always has them (the pinned base happens to carry it already, but nothing here relies on that), and the click-through cleanup tests call them. `scripts/in-test-image.sh` fails by name if either is missing. |
 | Locale, time zone | `LANG=LC_ALL=C.UTF-8`, `TZ=UTC`. |
@@ -490,18 +494,22 @@ Mac. If a test is ever excluded there, it must be named here with its reason.
 
 The click-throughs and the visual check run in **one pinned container** so the same code draws the
 same pixels on GitHub, on the owner's Mac and on any builder's machine. The image is
-`ci/test-image/Dockerfile`, Linux arm64: it runs natively on an Apple silicon Mac (Docker or
-Colima) and on GitHub's arm64 Linux runners (`ubuntu-24.04-arm`), and under emulation on x86
-(slow; the click-throughs should pass there, the visual check there is unproven).
+`ci/test-image/Dockerfile`, built for the runner's own architecture and never under emulation:
+Linux arm64 natively on an Apple silicon Mac (Docker or Colima) and on GitHub's arm64 Linux runners
+(`ubuntu-24.04-arm`), Linux amd64 on x86 (#1269). **Only arm64 runs the click-throughs and the
+visual check**, because their baselines are arm64: on x86 `scripts/in-test-image.sh clickthrough`
+and `visual` refuse with a non-zero exit, and `run` and `image` work, so an agent build's Rust tests
+run in the amd64 image. The tag, the CI cache key and the saved archive carry the arch, so the two
+images never share one.
 
 **What is pinned in it.**
 
 | What | How |
 |---|---|
-| Base image | `ubuntu:24.04` by digest. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. It is fetched from `mirror.gcr.io` (Google's Docker Hub mirror, same digest) because Docker Hub throttles GitHub's runners. |
+| Base image | `ubuntu:24.04` by the digest of its multi-platform index, plus the amd64 and arm64 manifest digests that index lists (`# base-manifest` lines in the Dockerfile): the script checks the one for the runner's arch against the registry and refuses on a difference. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. It is fetched from `mirror.gcr.io` (Google's Docker Hub mirror, same digest) because Docker Hub throttles GitHub's runners. |
 | Packages | apt reads a dated snapshot of Ubuntu's archive (`APT_SNAPSHOT` in the Dockerfile), not the live archive, so a rebuild installs the same versions. The list is `scripts/ci-apt-deps.sh`, the same one the CI jobs use, so it also installs the CJK and emoji fonts the page text can fall back to. |
 | Browser | Chrome for Testing, the version the baselines were approved with (`baselines/CHROME_VERSION`). `scripts/ci-install-chrome.sh` checks the zip against a pinned SHA-256 and a pinned MD5 (Google's own recorded hash of the object) and checks that the binary reports the pinned version. Any difference fails the build and installs nothing. |
-| Rust | The toolchain is pinned by **version only**: the channel in `rust-toolchain.toml`, with its components. rustup checks each component against that release's manifest, but the image holds no checksum of its own for it. `rustup-init` is pinned by a versioned URL and a SHA-256 (`RUSTUP_VERSION` and `RUSTUP_INIT_SHA256_AARCH64` in the Dockerfile). The CI job needs no Rust toolchain on the runner itself, so nothing outside the image is unpinned. |
+| Rust | The toolchain is pinned by **version only**: the channel in `rust-toolchain.toml`, with its components. rustup checks each component against that release's manifest, but the image holds no checksum of its own for it. `rustup-init` is pinned by a versioned URL and a SHA-256 (`RUSTUP_VERSION`, `RUSTUP_INIT_SHA256_AARCH64` and `RUSTUP_INIT_SHA256_X86_64` in the Dockerfile). The CI job needs no Rust toolchain on the runner itself, so nothing outside the image is unpinned. |
 | typst | `scripts/ci-install-typst.sh`, checked against a pinned SHA-256 (the export click-through reads a PDF). |
 | Process tools | `procps` (`pgrep`, `pkill`) is listed in the package list so the image always has them (the pinned base happens to carry it already, but nothing here relies on that), and the click-through cleanup tests call them. `scripts/in-test-image.sh` fails by name if either is missing. |
 | Locale, time zone | `LANG=LC_ALL=C.UTF-8`, `TZ=UTC`. |

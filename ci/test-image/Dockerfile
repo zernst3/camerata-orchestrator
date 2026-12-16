@@ -1,7 +1,9 @@
 # The pinned test image for the click-throughs and the visual check (#1105, stories 1a and 1c).
 #
-# Linux arm64 (it runs natively on an Apple silicon Mac through Docker or Colima, and on GitHub's
-# arm64 Linux runners). Everything that decides a pixel or a click is fixed here: the base image by
+# Built for the runner's own architecture, never under emulation: linux/arm64 (natively on an Apple
+# silicon Mac through Docker or Colima, and on GitHub's arm64 Linux runners) or linux/amd64 (agent
+# builds run their Rust tests on x86, #1269; the click-throughs and the visual check run only on
+# arm64, where their baselines were made). Everything that decides a pixel or a click is fixed here: the base image by
 # digest, the packages by an archive snapshot date, the locale, the time zone, the fonts (the
 # packages listed in scripts/ci-apt-deps.sh), the browser (Chrome for Testing, version and
 # checksums in scripts/ci-install-chrome.sh) and the Rust toolchain (rust-toolchain.toml).
@@ -13,11 +15,16 @@
 # (1440x1000 and --force-device-scale-factor=1), not by the image.
 #
 # The base image: the digest below is the multi-platform index of ubuntu:24.04 (checked against
-# Docker Hub on 2026-12-14: the same digest, listing a linux/arm64 manifest), so the arm64 image
-# is selected by --platform. It is fetched from Google's Docker Hub mirror (mirror.gcr.io) because
-# Docker Hub throttles anonymous pulls from GitHub's runners; the digest pins the bytes, so the
-# mirror cannot change them. In-test-image.sh refuses to build while it is the all-zero
+# Docker Hub on 2026-12-14: the same digest, listing a linux/arm64 manifest), so the image for the
+# runner's arch is selected by --platform. The two manifest digests below are the ones that index
+# lists for amd64 and arm64 (read from mirror.gcr.io on 2026-12-16); scripts/in-test-image.sh checks
+# the one for the runner's arch against the registry before it builds, and refuses on a difference.
+# The base is fetched from Google's Docker Hub mirror (mirror.gcr.io) because Docker Hub throttles
+# anonymous pulls from GitHub's runners; the digest pins the bytes, so the mirror cannot change
+# them. In-test-image.sh refuses to build while it is the all-zero
 # placeholder, and prints the digest the tag resolves to so it can be reviewed and pinned.
+# base-manifest linux/amd64 sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486
+# base-manifest linux/arm64 sha256:0441d7a15b4d567b3e581c598cea45bd2f38cb2834c3b706550c8bebf075064f
 FROM mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ARG IMAGE_VERSION
@@ -78,22 +85,28 @@ RUN rc=0; \
 # The Rust toolchain named by rust-toolchain.toml, with its components, readable by any user.
 ARG RUSTUP_VERSION=1.29.3
 ARG RUSTUP_INIT_SHA256_AARCH64=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+ARG RUSTUP_INIT_SHA256_X86_64=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:${PATH}
 # rustup-init is a numbered release fetched from the versioned archive path and checked against the
-# SHA-256 written here (the arm64 build, the image's only architecture). The sum is the one the
-# release page publishes beside the binary (the same URL with .sha256 added), copied here by hand.
+# SHA-256 written here for the image's architecture (arm64 or amd64; any other fails). The sum is
+# the one the release page publishes beside the binary (the same URL with .sha256 added), copied
+# here by hand.
 # The toolchain it installs is pinned by version (the channel in rust-toolchain.toml, a numbered
 # release); rustup checks every component against that release's manifest, but the image holds no
 # checksum of its own for the toolchain.
 RUN set -eux; \
     channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' /opt/image-build/rust-toolchain.toml)"; \
     test -n "$channel"; \
-    test "$(uname -m)" = aarch64; \
+    case "$(uname -m)" in \
+      aarch64) rustup_target=aarch64-unknown-linux-gnu; rustup_sha="${RUSTUP_INIT_SHA256_AARCH64}" ;; \
+      x86_64) rustup_target=x86_64-unknown-linux-gnu; rustup_sha="${RUSTUP_INIT_SHA256_X86_64}" ;; \
+      *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
     curl -fsSL --retry 3 -o /tmp/rustup-init \
-      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/aarch64-unknown-linux-gnu/rustup-init"; \
-    echo "${RUSTUP_INIT_SHA256_AARCH64}  /tmp/rustup-init" | sha256sum -c -; \
+      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${rustup_target}/rustup-init"; \
+    echo "${rustup_sha}  /tmp/rustup-init" | sha256sum -c -; \
     chmod +x /tmp/rustup-init; \
     /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none; \
     rustup toolchain install "$channel" --profile minimal -c rustfmt -c clippy; \

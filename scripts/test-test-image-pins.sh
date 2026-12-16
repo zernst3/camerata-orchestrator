@@ -39,6 +39,15 @@ digest="${from##*@sha256:}"
 [ "$digest" != "$zeros" ] || fail "the base digest is still the all-zero placeholder"
 [ "$(grep -cE '^FROM ' "$docker_file")" -eq 1 ] || fail "more than one FROM: every stage needs its own pin"
 
+scenario="base-manifests-for-both-arches"
+# The index digest pins both platforms; the manifest digest of each is recorded so the runner script
+# can check the one for its own arch (#1269).
+for plat in linux/amd64 linux/arm64; do
+  rec="$(sed -n "s|^# base-manifest ${plat} \\(sha256:[0-9a-f]\\{64\\}\\)\$|\\1|p" "$docker_file")"
+  [ -n "$rec" ] || fail "no '# base-manifest ${plat} sha256:<64 hex digits>' line in the Dockerfile"
+  [ "$rec" != "sha256:${zeros}" ] || fail "the ${plat} manifest digest is the placeholder"
+done
+
 scenario="packages-from-a-snapshot"
 grep -q 'snapshot.ubuntu.com' "$docker_file" || fail "apt does not read the snapshot service"
 grep -Eq '^ARG APT_SNAPSHOT=[0-9]{8}T[0-9]{6}Z$' "$docker_file" || fail "no dated APT_SNAPSHOT"
@@ -78,6 +87,9 @@ ru_sha="$(sed -n 's/^ARG RUSTUP_INIT_SHA256_AARCH64=\([0-9a-f]*\)$/\1/p' "$docke
 [ -n "$ru_version" ] || fail "no RUSTUP_VERSION pin (a version such as 1.29.3)"
 [ "${#ru_sha}" -eq 64 ] || fail "no 64 hex digit RUSTUP_INIT_SHA256_AARCH64 pin"
 [ "$ru_sha" != "$zeros" ] || fail "the rustup-init SHA-256 is the placeholder"
+ru_sha_x86="$(sed -n 's/^ARG RUSTUP_INIT_SHA256_X86_64=\([0-9a-f]*\)$/\1/p' "$docker_file")"
+[ "${#ru_sha_x86}" -eq 64 ] || fail "no 64 hex digit RUSTUP_INIT_SHA256_X86_64 pin (agent builds run the image on amd64)"
+[ "$ru_sha_x86" != "$zeros" ] || fail "the x86_64 rustup-init SHA-256 is the placeholder"
 grep -q 'rustup/archive/${RUSTUP_VERSION}/' "$docker_file" || fail "rustup-init is not fetched from the versioned archive URL"
 grep -q 'rustup/dist/' "$docker_file" && fail "rustup-init is fetched from the moving dist URL"
 grep -q 'rustup-init.sha256' "$docker_file" && fail "the checksum is fetched from the same server as the binary"
