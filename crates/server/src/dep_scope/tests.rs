@@ -1086,3 +1086,5 @@ fn a_scan_and_a_recheck_both_settle_scopes_before_they_group_the_fixes() {
         }
     }
 }
+
+mod lockfiles;
