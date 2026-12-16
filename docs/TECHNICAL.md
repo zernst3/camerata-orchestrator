@@ -8818,7 +8818,11 @@ the route and released by the gate, with `carrier` naming B on the second record
   undo bar counts `batch::committed_row_count` rows and revokes through `revoke_undo`: the place
   record first, then `TreeUndo::also_revoke`. A refused later revoke is an `UndoFailure` saying the
   place record was undone and naming what is left, and `TreeUndo::left_after_partial_undo` arms
-  Undo again for it.
+  Undo again for it. The server's apply-to-kept action takes no row list, so
+  `batch::kept_own_to_offer` answers an empty list (no offer) when the record's `kept_own` holds
+  the head ruled on by name. A decided critical row that a place plan leaves out is worded as
+  keeping its own decision (`LeftOutWhy::KeptOwn`), not as needing one. The failure message names
+  the pressed button (`batch::decision_button_label`).
 
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every

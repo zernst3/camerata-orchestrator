@@ -960,6 +960,10 @@ mod held_head_commit {
     /// The same place; `held` false is the head after its own record was written (decided alone,
     /// no longer held).
     fn plan_of(held: bool) -> BatchPlan {
+        plan_of_state(held, DecisionState::Confirmed)
+    }
+
+    fn plan_of_state(held: bool, state: DecisionState) -> BatchPlan {
         let mut head = dataset_base().rows[0].clone();
         head.site_key = "head".to_string();
         head.rule_id = "SEC-HEAD".to_string();
@@ -983,7 +987,7 @@ mod held_head_commit {
             needs_own_decision: false,
             decided_alone: false,
         }];
-        let plan = place_plan_ruling(&head, &DecisionState::Confirmed, &BTreeSet::new(), false);
+        let plan = place_plan_ruling(&head, &state, &BTreeSet::new(), false);
         assert_eq!(plan.head_by_name.is_some(), held, "{plan:?}");
         plan
     }
@@ -1078,6 +1082,26 @@ mod held_head_commit {
             1,
             "{decisions:?}"
         );
+    }
+
+    /// The words after a refused place record name the button that was pressed.
+    #[tokio::test]
+    async fn the_refused_place_message_names_the_tech_debt_button_for_tech_debt() {
+        let writes = RecordingWrites::default();
+        *writes.refuse_after.borrow_mut() = Some(1);
+        let failure = commit_batch_partial(
+            &writes,
+            &plan_of_state(true, DecisionState::TechDebtLater),
+            "ticket PORTAL-1",
+            "insp-1",
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            failure.message.contains("Press Tech debt again"),
+            "{failure:?}"
+        );
+        assert!(!failure.message.contains("Confirmed"), "{failure:?}");
     }
 
     /// The place revoke went through and the head's was refused: the message says so plainly and

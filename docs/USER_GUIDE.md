@@ -1621,8 +1621,11 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   held row was ruled on, the prompt closes, the held row reads decided, Undo is offered for it and
   the message says the place record was not written; press the decision again to write it. If Undo
   takes back the place record but the held row's ruling is refused, the message says so and Undo
-  stays available for the held row. A held row that does not head the place stays left out, a
-  merged duplicate keeps its merge, and a head that is not held (for example a critical row
+  stays available for the held row. After such a decision **Apply to them too** is not offered
+  when the held row is among the rows that kept their own decision, because the action would write
+  a record on it and replace the ruling you typed; decide the other kept rows by name. A held row
+  that does not head the place stays left out, a merged duplicate keeps its merge and a head that
+  is not held (for example a critical row
   already decided by name) writes no record of its own.
 - **The promoted row.** Once the row that headed a place is ruled out by name, the rules left open
   there show as ONE row in the Queue, the tree and the row's detail: the next rule in the place's

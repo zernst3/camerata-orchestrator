@@ -282,6 +282,72 @@ impl Seed {
     /// The same, with the carrier left at its own Medium severity: held by the Engine Check
     /// only, so the server does not keep it out of a place decision as a critical row.
     pub const HeldMediumCarrier: Seed = Seed::variant("clean").then(hold_the_medium_carrier);
+    /// The Medium held carrier with a third rule added at its place, and the place's Low rule
+    /// already decided by name: the place decision has one rule to write, one that kept its own
+    /// decision and the held head.
+    pub const HeldHeadWithKeptRow: Seed = Seed::variant("clean").then(a_kept_row_beside_the_head);
+    /// The issue's own case: a place with two critical rules, both held with no decision.
+    pub const TwoCriticalPlace: Seed = Seed::variant("clean").then(add_two_critical_rules);
+}
+
+/// The snippet of the profile route, which the place's rows quote.
+const PROFILE_SNIPPET: &str = "db.update_profile(body.user_id, body.fields).await?;";
+
+fn add_finding(project: &SeededProject, rule: &str, line: u64, severity: &str) {
+    let id = project.project;
+    let added = project.post(
+        &format!("/api/projects/{id}/added-findings"),
+        &json!({
+            "repo": "acme/portal",
+            "path": "src/api/profile.rs",
+            "line": line,
+            "rule_id": rule,
+            "severity": severity,
+            "snippet": PROFILE_SNIPPET,
+            "headline": format!("{rule} also matches the profile update"),
+            "detail": "Added for the click-through: the same call breaks this rule too.",
+            "kind": { "kind": "defect" },
+            "reason": "the click-through needs a second rule at the place",
+            "by": "zach"
+        }),
+    );
+    assert!(added["key"].is_string(), "{added}");
+}
+
+fn a_kept_row_beside_the_head(project: &SeededProject) {
+    hold_the_carrier(project, false);
+    let id = project.project;
+    add_finding(project, "SEC-NO-RAW-SQL-CONCAT-1", 33, "low");
+    let model = Model::load();
+    let (_, carried, _) = the_place(&model);
+    let key = key_of_row(
+        project.api,
+        carried["rule_id"].as_str().unwrap(),
+        carried["path"].as_str().unwrap(),
+        carried["line"].as_u64().unwrap(),
+    );
+    let decided = project.post(
+        &format!("/api/projects/{id}/decisions"),
+        &json!({
+            "scope": "site",
+            "key": key,
+            "state": "confirmed",
+            "reason": "the seed is a placeholder but the call is real",
+            "decided_by": "zach"
+        }),
+    );
+    assert!(decided["decision"].is_object(), "{decided}");
+}
+
+fn add_two_critical_rules(project: &SeededProject) {
+    let id = project.project;
+    let answer = project.post(
+        &format!("/api/projects/{id}/client-engagement"),
+        &json!({ "client_engagement": true }),
+    );
+    assert_eq!(answer["project"]["client_engagement"], true, "{answer}");
+    add_finding(project, "SEC-NO-RAW-SQL-CONCAT-1", 34, "critical");
+    add_finding(project, "SEC-NO-HARDCODED-SECRETS-1", 34, "critical");
 }
 
 fn make_the_carrier_critical(project: &SeededProject) {
@@ -293,8 +359,8 @@ fn hold_the_medium_carrier(project: &SeededProject) {
 }
 
 /// The site key of the row of `rule` at `path:line`, from the review's own pages.
-fn key_of_row(project: &SeededProject, rule: &str, path: &str, line: u64) -> String {
-    let tree = support::get_json(&format!("{}/review/tree", project.api));
+fn key_of_row(api: &str, rule: &str, path: &str, line: u64) -> String {
+    let tree = support::get_json(&format!("{api}/review/tree"));
     let rule_node = format!("rule:{rule}");
     for sub in tree["nodes"]
         .as_array()
@@ -303,7 +369,7 @@ fn key_of_row(project: &SeededProject, rule: &str, path: &str, line: u64) -> Str
         .filter(|n| n["parent"] == rule_node.as_str())
     {
         let id = sub["id"].as_str().unwrap();
-        let page = support::get_json(&format!("{}/review/sites?node={id}&limit=500", project.api));
+        let page = support::get_json(&format!("{api}/review/sites?node={id}&limit=500"));
         if let Some(row) = page["rows"]
             .as_array()
             .unwrap()
@@ -326,7 +392,7 @@ fn hold_the_carrier(project: &SeededProject, critical: bool) {
     let model = Model::load();
     let (carrier, _, _) = the_place(&model);
     let key = key_of_row(
-        project,
+        project.api,
         carrier["rule_id"].as_str().unwrap(),
         carrier["path"].as_str().unwrap(),
         carrier["line"].as_u64().unwrap(),
@@ -577,5 +643,140 @@ fn confirmed_on_a_non_critical_held_head_shows_no_apply_to_them_too_offer() {
         stack.store("decisions")
     );
     assert!(!stack.page_text().contains("Apply to them too"));
+    stack.assert_no_model_calls();
+}
+
+/// #1200 review: the place has a third rule, and the Low rule was already decided by name. The
+/// place decision writes the open rule and the head by name; the server lists the head and the
+/// kept row as kept, and its apply action would write on both. No offer is made, and the head's
+/// own named record is never replaced.
+#[test]
+fn confirmed_on_a_held_head_beside_a_kept_row_offers_nothing_and_keeps_the_named_record() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::HeldHeadWithKeptRow);
+    let (carrier, _, place) = the_place(&model);
+    let head_key = key_of_row(
+        &stack.api,
+        carrier["rule_id"].as_str().unwrap(),
+        carrier["path"].as_str().unwrap(),
+        carrier["line"].as_u64().unwrap(),
+    );
+    press_confirmed_on_the_carrier(&stack, &carrier, &place);
+    let typed = "a real missing owner check";
+    stack.type_into(".queue-reason-prompt .queue-reason-input", "", typed);
+    stack.click(".queue-reason-prompt .queue-prompt-commit", "");
+    stack.wait_for(
+        "the export button",
+        "T.count('.export-clear .btn-run') === 1",
+    );
+    assert!(stack.gate_held().is_empty());
+    assert_eq!(
+        stack.js("T.count('#tree-apply-kept')").as_u64(),
+        Some(0),
+        "no Apply to them too offer: {}",
+        stack.page_text()
+    );
+    assert!(!stack.page_text().contains("Apply to them too"));
+    let mine: Vec<Value> = live_records(&stack, "confirmed")
+        .into_iter()
+        .filter(|d| d["key"] == head_key.as_str())
+        .collect();
+    assert_eq!(mine.len(), 1, "{mine:?}");
+    assert_eq!(mine[0]["reason"], typed);
+    assert!(mine[0]["replaces"].is_null(), "{}", mine[0]);
+    stack.assert_no_model_calls();
+}
+
+/// #1200's own case: one place with two critical rules, both held with no decision. Confirmed on
+/// the head writes its ruling by name (the other row is held too and waits for its own), Undo
+/// takes it back, and after both rows are Confirmed the export is clear.
+#[test]
+fn confirmed_on_a_place_with_two_held_critical_rules_works_row_by_row_and_undoes() {
+    let stack = Stack::open(Seed::TwoCriticalPlace);
+    let place = "src/api/profile.rs:34";
+    let rules = ["SEC-NO-RAW-SQL-CONCAT-1", "SEC-NO-HARDCODED-SECRETS-1"];
+    let site = |rule: &str| json!({ "rule_id": rule, "path": "src/api/profile.rs", "line": 34 });
+    assert_eq!(stack.gate_held().len(), 2, "both rules are held");
+    let base = live_records(&stack, "confirmed").len();
+    let keys_of = |stack: &Stack| -> std::collections::BTreeSet<String> {
+        live_records(stack, "confirmed")
+            .iter()
+            .map(|d| d["key"].as_str().unwrap_or("").to_string())
+            .collect()
+    };
+    let base_keys = keys_of(&stack);
+
+    // The head is the rule whose row is not drawn as carried.
+    let subs: Vec<(String, String)> = rules
+        .iter()
+        .map(|r| (r.to_string(), open_the_rule_of(&stack, &site(r))))
+        .collect();
+    let (head_rule, head_sub) = subs
+        .iter()
+        .find(|(_, sub)| !row_of_rule(&stack, sub, place).0)
+        .cloned()
+        .expect("one rule heads the place");
+    let (other_rule, other_sub) = subs.iter().find(|(r, _)| *r != head_rule).cloned().unwrap();
+    let click_row = |sub: &str| {
+        stack.js(&format!(
+            "[...document.querySelectorAll('.site-row[data-node=\"{}\"] .col-loc')].find(e => \
+             e.textContent.includes({})).click()",
+            token(sub),
+            support::js_str(place)
+        ));
+    };
+
+    // Confirmed on the head, then Undo: nothing is left.
+    click_row(&head_sub);
+    stack.wait_for(
+        "the pane of the head",
+        "T.has('.site-detail .site-detail-label', 'Also matches at this place')",
+    );
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    stack.wait_for("the place prompt", "T.count('.batch-sentence') === 1");
+    let sentence = stack.text(".batch-sentence");
+    assert!(
+        !sentence.contains("writes no rule records") && sentence.contains("by name"),
+        "{sentence}"
+    );
+    stack.type_into(
+        ".queue-reason-prompt .queue-reason-input",
+        "",
+        "a real owner check gap",
+    );
+    stack.click(".queue-reason-prompt .queue-prompt-commit", "");
+    stack.wait_for("one row released", "/Held 1/.test(T.text('.review-strip'))");
+    assert_eq!(live_records(&stack, "confirmed").len(), base + 1);
+    stack.click(".tree-undo-dock .pane-undo-btn", "Undo");
+    stack.wait_for("the undone dock", "T.has('.tree-undo-dock', 'Undone.')");
+    stack.wait_for("both held again", "/Held 2/.test(T.text('.review-strip'))");
+    assert_eq!(live_records(&stack, "confirmed").len(), base);
+
+    // Confirmed on the head again, then on the other row: both held rows are decided by name.
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    stack.wait_for("the place prompt", "T.count('.batch-sentence') === 1");
+    stack.type_into(
+        ".queue-reason-prompt .queue-reason-input",
+        "",
+        "a real owner check gap",
+    );
+    stack.click(".queue-reason-prompt .queue-prompt-commit", "");
+    stack.wait_for("one row released", "/Held 1/.test(T.text('.review-strip'))");
+    click_row(&other_sub);
+    stack.wait_for(
+        "the pane of the other row",
+        "!!document.querySelector('.site-detail') && /Carried by/.test(document.querySelector('.site-detail').innerText)",
+    );
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    // A row with nothing else at its place is Confirmed at once, with no prompt.
+    stack.wait_for(
+        "the export button",
+        "T.count('.export-clear .btn-run') === 1",
+    );
+    assert!(stack.gate_held().is_empty());
+    assert_eq!(live_records(&stack, "confirmed").len(), base + 2);
+    let new_keys: Vec<String> = keys_of(&stack).difference(&base_keys).cloned().collect();
+    assert_eq!(new_keys.len(), 2, "one record per rule: {new_keys:?}");
+    let _ = (head_rule, other_rule);
     stack.assert_no_model_calls();
 }

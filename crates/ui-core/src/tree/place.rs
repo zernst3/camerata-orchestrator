@@ -207,11 +207,16 @@ pub fn place_plan(
             plan.decided_alone.push(key);
             plan.left_out.push((m.rule, LeftOutWhy::KeptOwn));
         } else if m.needs_own {
+            // Left out of a place decision whatever its state (the gate counts none for it), but a
+            // row the reviewer already ruled on by name is said to have its own decision, not to
+            // still need one.
             plan.excluded_held.push(key);
-            plan.left_out.push((
-                m.rule,
-                LeftOutWhy::Held("critical or unsure, needs a decision of its own".to_string()),
-            ));
+            let why = if m.decided_alone {
+                LeftOutWhy::KeptOwn
+            } else {
+                LeftOutWhy::Held("critical or unsure, needs a decision of its own".to_string())
+            };
+            plan.left_out.push((m.rule, why));
         } else if matches!(m.decision, Some(DecisionState::MergedInto(_))) {
             plan.excluded_merged.push(key);
             plan.left_out.push((m.rule, LeftOutWhy::Merged));

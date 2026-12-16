@@ -273,8 +273,40 @@ fn the_head_ruled_on_by_name_is_not_offered_as_a_kept_row() {
         replaces: None,
     };
     assert!(kept_own_to_offer(&record(&["key0"]), &plan).is_empty());
+    // The server's apply action takes no row list and would write on the head too: with the head
+    // among the kept rows nothing is offered.
+    assert!(kept_own_to_offer(&record(&["key0", "key2"]), &plan).is_empty());
+    // A plan with no head ruled on by name changes nothing.
+    let (plain, _) = place_ruling(&carrier(), &DecisionState::Confirmed, &BTreeSet::new());
+    assert!(plain.head_by_name.is_none());
     assert_eq!(
-        kept_own_to_offer(&record(&["key0", "key2"]), &plan),
+        kept_own_to_offer(&record(&["key2"]), &plain),
         vec!["key2".to_string()]
     );
+}
+
+/// #1200 review: a critical head already ruled on by name is said to have its own decision, not
+/// to still need one (the refreshed prompt after a failed place save).
+#[test]
+fn a_decided_critical_head_is_not_said_to_need_a_decision() {
+    let mut c = carrier();
+    c.needs_own_decision = true;
+    c.decided_alone = true;
+    c.held = None;
+    c.decision = Some(decided(DecisionState::Confirmed));
+    let (plan, _) = place_ruling(&c, &DecisionState::Confirmed, &BTreeSet::new());
+    let sentence = place_sentence(&plan);
+    assert!(
+        sentence.contains("Kept its own decision and is left as it is: SEC-0"),
+        "{sentence}"
+    );
+    assert!(
+        !sentence.contains("needs a decision of its own"),
+        "{sentence}"
+    );
+    // An undecided critical head still says it needs one.
+    c.decided_alone = false;
+    c.decision = None;
+    let (plan, _) = place_ruling(&c, &DecisionState::Confirmed, &BTreeSet::new());
+    assert!(place_sentence(&plan).contains("needs a decision of its own"));
 }

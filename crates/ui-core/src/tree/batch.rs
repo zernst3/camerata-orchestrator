@@ -71,7 +71,8 @@ pub struct BatchPlan {
     /// decided on the row itself). The ruling is then written on that row by name, as a site
     /// decision, which is the ruling its hold needs; a place record would write nothing.
     pub by_name: Option<String>,
-    /// A Confirmed place decision on a held head that also writes other ticked rules (#1200): the
+    /// A Confirmed or Tech debt place decision on a held head that also writes other ticked rules
+    /// (#1200): the
     /// head's site key and rule, ruled on by name in a second record beside the place record, so
     /// the row the reviewer pressed Confirmed on does not stay held.
     pub head_by_name: Option<(String, PlanRule)>,
@@ -100,21 +101,22 @@ pub fn offers_apply_after(decision: &camerata_api_types::decisions::Decision) ->
     !decision.kept_own.is_empty() && !decision.is_closing_place_ruling()
 }
 
-/// The rows that kept their own decision, as the bar offers to apply to: the record's `kept_own`
-/// without the held head the same commit ruled on by name (#1200). The head was decided on the
-/// head a moment before the place record, so the server lists it as decided alone, but it is
-/// the row just ruled on, not one that kept an older decision.
+/// The rows that kept their own decision, as the bar offers to apply to. Empty when the record
+/// lists the held head the same commit ruled on by name (#1200): the server's apply action takes
+/// no row list and would write a record on that head too, replacing the ruling just typed, so no
+/// offer is made. The other kept rows stay decidable by name.
 pub fn kept_own_to_offer(
     decision: &camerata_api_types::decisions::Decision,
     plan: &BatchPlan,
 ) -> Vec<String> {
-    let head = plan.head_by_name.as_ref().map(|(key, _)| key);
-    decision
-        .kept_own
-        .iter()
-        .filter(|k| Some(*k) != head)
-        .cloned()
-        .collect()
+    let head_is_kept = plan
+        .head_by_name
+        .as_ref()
+        .is_some_and(|(key, _)| decision.kept_own.contains(key));
+    if head_is_kept {
+        return Vec::new();
+    }
+    decision.kept_own.clone()
 }
 
 /// Whether a decision on `node` is made on a Fix or a rule group, the nodes whose critical and
@@ -411,7 +413,7 @@ pub fn decision_request(
     })
 }
 
-/// The second request of a Confirmed place decision on a held head that also writes other rules
+/// The second request of a Confirmed or Tech debt place decision on a held head that also writes other rules
 /// (#1200): the head's own decision, by name, with the same reason. `None` for any other plan.
 pub fn head_by_name_request(
     plan: &BatchPlan,
@@ -1370,5 +1372,17 @@ mod tests {
         );
         node.summary_edit.as_mut().unwrap().stale = false;
         assert_eq!(stale_summary_note(&node), None);
+    }
+}
+
+/// The name of the pane button that makes `state`, for the words that tell a reviewer to press it
+/// again.
+pub fn decision_button_label(state: &DecisionState) -> &'static str {
+    match state {
+        DecisionState::Confirmed => "Confirmed",
+        DecisionState::TechDebtNow | DecisionState::TechDebtLater => "Tech debt",
+        DecisionState::Ignored => "Ignored",
+        DecisionState::FalsePositive => "False positive",
+        _ => "the decision",
     }
 }

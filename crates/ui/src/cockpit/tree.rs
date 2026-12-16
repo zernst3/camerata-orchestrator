@@ -2352,8 +2352,9 @@ pub(crate) async fn commit_batch_partial(
             let rule = camerata_ui_core::tree::batch::head_rule_name(plan);
             Err(CommitFailure {
                 message: format!(
-                    "The ruling on {rule} was written, but the place record was not: {}. Undo takes back the ruling on {rule}. Press Confirmed again to write the place record.",
-                    e.message.trim_end_matches('.')
+                    "The ruling on {rule} was written, but the place record was not: {}. Undo takes back the ruling on {rule}. Press {} again to write the place record.",
+                    e.message.trim_end_matches('.'),
+                    camerata_ui_core::tree::batch::decision_button_label(&plan.state)
                 ),
                 head_written: also.pop(),
             })
