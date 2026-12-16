@@ -76,8 +76,26 @@ job verify | grep -E '^ *prove_report_only verify proof/plan/ui-plan-visual' > /
 job verify | grep -E '^ *prove_report_only states ' > /dev/null || fail "the visual states proof is not report only"
 if job verify | grep -E '^ *prove .*ui-plan-visual|^ *prove .* states ' > /dev/null; then fail "a visual proof is a plain proof again"; fi
 
-scenario="one annotation: a visual warning is annotated once (the proof file and the summary hold plain text)"
-job verify | grep -E '^ *prove_report_only\(\)' | grep -Fq '::warning' || fail "prove_report_only does not turn the ::warning line into plain text before it reaches proof.txt (the summary prints that file, so the warning would be annotated twice)"
+scenario="one annotation: one failed visual proof is annotated exactly once (the proof file and the summary hold plain text)"
+fn="$(job verify | grep -E '^ *prove_report_only\(\)' | sed -e 's/^ *//')"
+if [ -z "$fn" ]; then
+  fail "the verify job has no prove_report_only function"
+else
+  work="$(mktemp -d)"
+  mkdir -p "${work}/scripts"
+  cp "${here}/ui-shards.sh" "${work}/scripts/ui-shards.sh"
+  # A visual proof that fails: a plan and a ran file that do not match, so `verify` exits non-zero.
+  printf 'x\ta\tb\n' > "${work}/plan.tsv"
+  : > "${work}/ran.tsv"
+  log="$(cd "$work" && : > proof.txt && bash -c "${fn}"'; prove_report_only verify plan.tsv ran.tsv' 2>&1)"
+  in_log="$(printf '%s\n' "$log" | grep -c '^::warning')"
+  in_file="$(grep -c '::warning' "${work}/proof.txt")"
+  plain="$(grep -c '^WARNING (report only): ' "${work}/proof.txt")"
+  [ "$in_log" -eq 1 ] || fail "the run log holds ${in_log} ::warning lines for one failed visual proof, not exactly 1"
+  [ "$in_file" -eq 0 ] || fail "proof.txt holds ${in_file} ::warning lines (the summary prints that file, so it would be annotated again)"
+  [ "$plain" -eq 1 ] || fail "proof.txt holds ${plain} plain WARNING lines for one failed visual proof, not exactly 1"
+  rm -rf "$work"
+fi
 
 scenario="no double save: a rebuild by hand never saves a cache key that may exist"
 grep -F 'Save the test image archive' -A2 "$ACT" | grep -Fq "rebuild_image != 'true'" || fail "the cache save does not skip a run that ticked rebuild_image"

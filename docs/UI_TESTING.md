@@ -585,9 +585,11 @@ is not the image it was recorded as, or an image is not the run's. Recover by re
 archive and building again:
 
 - In CI, first "Re-run all jobs" (the `image` job starts again and reports a fresh source and id). If
-  the same cache entry fails again, delete it (Actions, Caches, the entry named `test-image-<tag>`,
-  or `gh cache delete <key>`) and start a run by hand with `save_image_cache` ticked, which builds
-  the image and saves a fresh entry. Do not edit the `.id` file in the archive folder to make it match.
+  the same cache entry fails again, delete the entry named `test-image-<tag>` (on the Caches page
+  of Actions or with `gh cache delete <key>`) and start a run by hand with `save_image_cache`
+  ticked, which builds the image and saves a fresh entry. Leave `rebuild_image` unticked for that
+  run: a run with it ticked never saves the cache. Do not edit the `.id` file in the archive folder
+  to make it match.
 - On a machine of your own, remove the archive folder (`CAMERATA_TEST_IMAGE_ARCHIVE_DIR`) and the
   image (`docker rmi camerata-test-image:<tag>`), then run `scripts/in-test-image.sh image`.
 

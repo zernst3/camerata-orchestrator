@@ -20,8 +20,8 @@ name: UI checks (Linux)
 #   build-visual        the visual test binary and its liveview app           /  it on as a run artifact
 #   clickthrough        a matrix of UI_CLICK_SHARDS shards; needs the image and the first two builds;
 #                       each runs its share
-#   visual              a matrix of UI_VISUAL_SHARDS shards; needs the image and build-visual; each approves and
-#                       checks its share of the visual states
+#   visual              a matrix of UI_VISUAL_SHARDS shards; needs the image and build-visual;
+#                       each approves and checks its share of the visual states
 #   verify              needs the shards; proves every test ran exactly once (scripts/ui-shards.sh)
 #   ui-checks           needs everything; green only if every stage is (the one check to watch)
 #
