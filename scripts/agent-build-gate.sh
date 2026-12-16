@@ -8,6 +8,8 @@
 #   ACTOR              github.actor, the account that dispatched the run
 #   TRIGGERING_ACTOR   github.triggering_actor (differs from ACTOR on a re-run by someone else)
 #   MODEL BASE MAX_TURNS MAX_BUDGET_USD   the dispatch inputs, validated here
+#   PROVIDER           anthropic (default) or openrouter
+#   OPENROUTER_MODEL   a deepseek/ slug; required with openrouter, must be empty with anthropic
 #   OUT_DIR            folder to write brief.md into
 #   OWNER, LABEL       optional; default zernst3 and agent-build
 #
@@ -39,12 +41,26 @@ one_line() { # name value
 one_line issue "$ISSUE"; one_line model "$MODEL"; one_line base "$BASE"
 one_line max_turns "$MAX_TURNS"; one_line max_budget_usd "$MAX_BUDGET_USD"
 SMOKE="${SMOKE:-false}"; one_line smoke "$SMOKE"
+# Unset means anthropic (an older caller); set but empty or odd is refused below.
+PROVIDER="${PROVIDER-anthropic}"; one_line provider "$PROVIDER"
+OPENROUTER_MODEL="${OPENROUTER_MODEL:-}"; one_line openrouter_model "$OPENROUTER_MODEL"
 [[ "$ISSUE" =~ ^[0-9]{1,9}$ ]] || refuse "the issue must be a number"
 [[ "$MAX_TURNS" =~ ^[0-9]{1,4}$ ]] || refuse "max_turns must be a whole number"
 [ "$MAX_TURNS" -ge 1 ] && [ "$MAX_TURNS" -le 1000 ] || refuse "max_turns must be 1 to 1000"
 case "$MODEL" in
   claude-sonnet-5-5 | claude-haiku-5-5) ;;
   *) refuse "model '$MODEL' is not on the allowed list" ;;
+esac
+case "$PROVIDER" in
+  anthropic)
+    [ -z "$OPENROUTER_MODEL" ] || refuse "openrouter_model must be empty when provider is anthropic"
+    ;;
+  openrouter)
+    # Only DeepSeek slugs: a whole-string match, so a second line or a stray character fails.
+    [[ "$OPENROUTER_MODEL" =~ ^deepseek/[a-z0-9][a-z0-9._:-]{0,80}$ ]] \
+      || refuse "openrouter_model must be a deepseek/ slug (lowercase letters, digits, . _ : -)"
+    ;;
+  *) refuse "provider must be anthropic or openrouter" ;;
 esac
 case "$SMOKE" in true | false) ;; *) refuse "smoke must be true or false" ;; esac
 # A dollar amount with at most two decimals, above 0 and at most the $50 ceiling.

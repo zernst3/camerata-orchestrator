@@ -137,6 +137,17 @@ grep -qF 'Turns: 0' "$base/report.md" || fail "hostile turns not coerced"
 grep -qF 'Result: unknown' "$base/report.md" || fail "hostile subtype not replaced"
 grep -qF 'Output tokens: 5' "$base/report.md" || fail "good number lost"
 
+# report, openrouter: the slug is shown, and the comment says the cost may be wrong and where the money cap is
+"$REPORT" "$base/result.json" deepseek/deepseek-v4 openrouter > "$base/report.md"
+grep -qF 'Model: deepseek/deepseek-v4 (via OpenRouter)' "$base/report.md" || fail "openrouter slug not shown"
+grep -qi 'may be wrong' "$base/report.md" || fail "openrouter report lacks the cost warning"
+grep -qi 'credit limit' "$base/report.md" || fail "openrouter report lacks the money cap note"
+grep -qi 'dashboard' "$base/report.md" || fail "openrouter report lacks the dashboard note"
+"$REPORT" "$base/result.json" 'deepseek/x;rm -rf' openrouter | grep -qF 'Model: unknown' || fail "a hostile openrouter slug reached the report"
+"$REPORT" "$base/result.json" claude-sonnet-5-5 anthropic | grep -qi 'may be wrong' && fail "anthropic report carries the openrouter warning" || true
+"$REPORT" "$base/result.json" deepseek/deepseek-v4 | grep -qF 'Model: unknown' || fail "a slug passed without the openrouter provider"
+"$REPORT" "$base/result.json" claude-sonnet-5-5 bedrock | grep -qF 'Model: claude-sonnet-5-5' || fail "unknown provider broke the report"
+
 # refusals: no push, no PR, but still the usage comment
 for bad in main feat/other release/x agent/8-555 agent/7-556 agent/7-555/extra; do
   make_bundle "$bad" y

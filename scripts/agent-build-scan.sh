@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Scans what the agent job is about to upload for the literal API key, before any upload.
 #
-#   SCAN_SECRET=<key> scripts/agent-build-scan.sh <out-dir> <start-sha> <branch-ref> [repo-dir]
+#   SCAN_SECRET=<key> [SCAN_SECRET_2=<key>] scripts/agent-build-scan.sh <out-dir> <start-sha> <branch-ref> [repo-dir]
 #
 # The repository is public, so an artifact can be downloaded by any GitHub user. Every file in
 # <out-dir> and every git object in <start-sha>..<branch-ref> is searched for the key value. The
@@ -11,6 +11,11 @@
 # printed; grep reads it from a file, not an argument. One trailing newline or carriage return on
 # the secret is stripped. The scan catches accidents (a key pasted into a log, a file or a commit
 # message), not a deliberate leak: an agent with Bash and network could send the key out another way.
+#
+# Two keys may be scanned: SCAN_SECRET (the Anthropic key) and SCAN_SECRET_2 (the OpenRouter key).
+# Either may be empty (a run uses one provider; an empty secret adds no pattern, so it cannot match
+# everything), but at least one must be present, and a present key shorter than 12 characters
+# fails closed.
 #
 # FAIL CLOSED: only a clean "no match" (grep exit 1) counts as clean. A grep error, a git failure, a
 # failed mktemp, an empty or short key all count as a hit.
@@ -32,15 +37,20 @@ out="$1"
 start="$2"
 branch="$3"
 repo="${4:-.}"
-key="${SCAN_SECRET:-}"
 # One trailing newline or carriage return pair must not defeat the search.
-while [ -n "$key" ]; do
-  case "$key" in
-    *$'\n') key="${key%$'\n'}" ;;
-    *$'\r') key="${key%$'\r'}" ;;
-    *) break ;;
-  esac
-done
+trim_key() { # value -> prints it without trailing newlines or carriage returns
+  local k="$1"
+  while [ -n "$k" ]; do
+    case "$k" in
+      *$'\n') k="${k%$'\n'}" ;;
+      *$'\r') k="${k%$'\r'}" ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "$k"
+}
+key="$(trim_key "${SCAN_SECRET:-}")"
+key2="$(trim_key "${SCAN_SECRET_2:-}")"
 
 emit() { [ -z "${GITHUB_OUTPUT:-}" ] || echo "$1" >> "$GITHUB_OUTPUT"; }
 
@@ -48,10 +58,13 @@ cause=unfinished   # found (the key matched) or unfinished (the scan could not c
 hit=1          # fail closed: a hit until a clean "no match" proves otherwise
 tmpdir=""
 scan_all() {
-  [ "${#key}" -ge 12 ] || { echo "agent-build-scan: no usable key to scan for (failing closed)" >&2; return 1; }
+  # An empty key adds no pattern (an empty grep pattern would match everything); a short one fails.
+  [ -n "$key" ] || [ -n "$key2" ] || { echo "agent-build-scan: no key to scan for (failing closed)" >&2; return 1; }
+  if [ -n "$key" ] && [ "${#key}" -lt 12 ]; then echo "agent-build-scan: a key is too short to scan for (failing closed)" >&2; return 1; fi
+  if [ -n "$key2" ] && [ "${#key2}" -lt 12 ]; then echo "agent-build-scan: a key is too short to scan for (failing closed)" >&2; return 1; fi
   tmpdir="$(mktemp -d)" || return 1
   local keyfile="$tmpdir/key" rc
-  ( umask 077; printf '%s\n' "$key" > "$keyfile" ) || return 1
+  ( umask 077; : > "$keyfile"; [ -z "$key" ] || printf '%s\n' "$key" >> "$keyfile"; [ -z "$key2" ] || printf '%s\n' "$key2" >> "$keyfile" ) || return 1
 
   # Symlinks inside the folder are followed (find -L; upload-artifact may follow them too), and the
   # files are read as one stream, so no grep flag differs between macOS and Linux. A find error (a
@@ -76,8 +89,8 @@ scan_all() {
   return 0
 }
 if scan_all; then hit=0; fi
-unset SCAN_SECRET
-key=""
+unset SCAN_SECRET SCAN_SECRET_2
+key=""; key2=""
 [ -z "$tmpdir" ] || rm -rf "$tmpdir"
 
 if [ "$hit" -eq 0 ]; then
