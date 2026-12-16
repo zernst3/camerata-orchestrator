@@ -295,6 +295,14 @@ fn changed_paths_blocking(
             entry.path(&index)
         ));
     }
+    // gix-status skips an index entry marked assume-unchanged or skip-worktree, whatever is on
+    // disk, so an edit to such a file would never reach the status loop below (#1131's twin for
+    // the delta rescan). Every such tracked file counts as changed: the scan reads it, and its
+    // findings are never carried over from the inspection.
+    let hidden = gix::index::entry::Flags::ASSUME_VALID | gix::index::entry::Flags::SKIP_WORKTREE;
+    for entry in index.entries().iter().filter(|e| e.flags.intersects(hidden)) {
+        paths.insert(path_text(entry.path(&index))?);
+    }
     // Uncommitted edits and new files count as changed too: the scan reads the working tree.
     let status = repo
         .status(gix::progress::Discard)

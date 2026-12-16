@@ -11406,6 +11406,14 @@ is needed: "repository R has a submodule, and run <id> was made by an earlier ve
 that did not record the files in a submodule, so whether one changed since cannot be told. A new
 inspection is needed: start a new run". Tested in `tree_submodule_tests.rs` for both versions, with
 and without an `ignore` setting.
+**The delta rescan and flagged files (#1131).** `changed_paths` (`client_source/rescan.rs`) has the same
+blind spot, because `gix-status` skips an index entry marked assume-unchanged or skip-worktree. After the
+submodule check it goes through the index and adds the path of every entry whose flags hold `ASSUME_VALID`
+or `SKIP_WORKTREE` to the changed set, edited or not. The scan then reads the file and carries none of its
+old findings over. A flagged file that was not edited costs one extra read and is never wrong; a
+skip-worktree file a sparse checkout left off the disk is named and simply has no content to read. No
+refusal is needed. Tested in `client_source/rescan_diff_tests.rs`, one edit test and one unchanged twin per flag.
+
 **Assume-unchanged and skip-worktree files (#1131).** `gix-status` skips an index entry marked
 assume-unchanged (`git update-index --assume-unchanged`) or skip-worktree (`--skip-worktree`, which a
 sparse checkout sets), whatever is on disk, as git does. So an edit to such a tracked file was

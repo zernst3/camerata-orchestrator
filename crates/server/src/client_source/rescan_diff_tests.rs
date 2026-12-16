@@ -419,3 +419,107 @@ async fn a_staged_submodule_pointer_move_is_an_error() {
     let got = changed_paths(&app, &head, &head).await;
     assert!(got.is_err(), "a staged pointer move gave a list: {got:?}");
 }
+
+/// A repository `acme-app` with `src/main.rs` and `src/other.rs` committed. Returns (dir, commit).
+fn app_with_two_files(root: &Path) -> (std::path::PathBuf, String) {
+    let app = root.join("acme-app");
+    std::fs::create_dir_all(&app).unwrap();
+    system(&app, &["init", "-q"]);
+    write(&app, "src/main.rs", b"fn main() {}\n");
+    write(&app, "src/other.rs", b"fn other() {}\n");
+    system(&app, &["add", "-A"]);
+    system(&app, &["commit", "-q", "-m", "app"]);
+    let head = text(system(&app, &["rev-parse", "HEAD"]));
+    (app, head)
+}
+
+/// The two index flags gix-status skips, as `git update-index` spells them.
+const HIDDEN_FLAGS: [(&str, &str); 2] = [
+    ("assume_unchanged", "--assume-unchanged"),
+    ("skip_worktree", "--skip-worktree"),
+];
+
+/// #1131 for the delta rescan: git's status never reads a file flagged assume-unchanged or
+/// skip-worktree, so an edit to one was invisible and the rescan kept its old findings. The
+/// flagged file is now named as changed, so the scan reads it.
+async fn an_edit_to_a_flagged_file_is_named(test: &str, flag: &str) {
+    if skipped_without_git(test) {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (app, head) = app_with_two_files(tmp.path());
+    system(&app, &["update-index", flag, "src/main.rs"]);
+    write(&app, "src/main.rs", b"fn main() { edited(); }\n");
+    // git itself sees nothing: that is the blindness this guards.
+    assert!(
+        text(system(&app, &["status", "--porcelain"])).is_empty(),
+        "git's status was expected to be blind to the {flag} edit"
+    );
+
+    let got = changed_paths(&app, &head, &head).await.unwrap();
+    assert!(
+        got.contains("src/main.rs"),
+        "the {flag} edit was missed: {got:?}"
+    );
+    assert!(
+        !got.contains("src/other.rs"),
+        "an unflagged file was named: {got:?}"
+    );
+}
+
+/// The twin: a flagged file that was not edited is named too (it is read again, which costs one
+/// read and is never wrong), and the list is not an error.
+async fn a_flagged_unchanged_file_is_read_again(test: &str, flag: &str) {
+    if skipped_without_git(test) {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (app, head) = app_with_two_files(tmp.path());
+    system(&app, &["update-index", flag, "src/main.rs"]);
+
+    let got = changed_paths(&app, &head, &head).await.unwrap();
+    let expected: HashSet<String> = ["src/main.rs".to_string()].into();
+    assert_eq!(got, expected, "{flag}: only the flagged file is named");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_edit_to_an_assume_unchanged_file_is_named() {
+    an_edit_to_a_flagged_file_is_named(
+        "an_edit_to_an_assume_unchanged_file_is_named",
+        HIDDEN_FLAGS[0].1,
+    )
+    .await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_edit_to_a_skip_worktree_file_is_named() {
+    an_edit_to_a_flagged_file_is_named(
+        "an_edit_to_a_skip_worktree_file_is_named",
+        HIDDEN_FLAGS[1].1,
+    )
+    .await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_unchanged_assume_unchanged_file_is_read_again() {
+    a_flagged_unchanged_file_is_read_again(
+        "an_unchanged_assume_unchanged_file_is_read_again",
+        HIDDEN_FLAGS[0].1,
+    )
+    .await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_unchanged_skip_worktree_file_is_read_again() {
+    a_flagged_unchanged_file_is_read_again(
+        "an_unchanged_skip_worktree_file_is_read_again",
+        HIDDEN_FLAGS[1].1,
+    )
+    .await;
+}
