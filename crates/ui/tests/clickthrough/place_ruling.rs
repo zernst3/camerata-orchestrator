@@ -879,7 +879,8 @@ fn a_finding_added_after_the_screen_loaded_refuses_the_decision_and_refreshes_th
         }),
     );
     assert_eq!(status, 200, "{body}");
-    // The added row keeps a record of its own; the refusal must add none.
+    // Adding a finding writes to the edits store and no decision record; the refusal must add
+    // none either, so the count taken here stays the count at the end.
     let records_before = stack.store("decisions")["decisions"]
         .as_array()
         .unwrap()

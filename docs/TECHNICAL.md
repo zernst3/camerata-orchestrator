@@ -8834,8 +8834,10 @@ the route and released by the gate, with `carrier` naming B on the second record
   it. `NewDecisionReq.seen_members` is the list of member keys the screen showed. A node decision
   without it is refused (`422 members_not_sent`); one whose list lacks a member the server has is
   refused (`409 members_changed`, "This place changed since you opened it: N row(s) added. Look
-  again and decide.", with Fix or group in place of place for those nodes) and nothing is
-  written. A list entry the server lacks is fine: it can only make the decision cover less. A site
+  again and decide.", with Fix or group in place of place for those nodes) and the refused
+  request writes nothing. A held head's own ruling by name is posted before the place record
+  (#1200), so in that case it is written and stands, the screen takes the head-written message
+  (which still holds the refusal text) and Undo takes the head's record back. A list entry the server lacks is fine: it can only make the decision cover less. A site
   decision reads no list. The screens fill it from the rows they read: `BatchPlan.seen` is every
   site key of the node's pages, and for a place `SiteRow.place_members` (the server's own
   `PlaceNode.members` of the row's place), so the two sides count one list. The tree and the queue

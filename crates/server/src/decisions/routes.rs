@@ -274,8 +274,8 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             let members = tree.batch_members(node_id);
             // The screen's own list of the members it showed (#1215): the members above are
             // worked out now, from the tree the screens show, and a row added since the screen
-            // was drawn must not be covered unseen. A missing list is refused, a member the list
-            // lacks is refused, and the screen looks again.
+            // was drawn must not be covered unseen. A missing list is refused and so is a member the
+            // list lacks; the screen then looks again.
             let Some(seen) = req.seen_members.as_ref() else {
                 return refusal(
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -352,7 +352,10 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             // The row heading the place now: the first member, best first, with no closing ruling
             // (the promoted row once the carrier is ruled out by name), as the review view picks it.
             let mut head: Option<String> = None;
-            if node_id.starts_with(crate::review_tree::PLACE_PREFIX) && req.state.is_closing() {
+            // A row already ruled out at the place keeps its ruling under any ruling made on the
+            // place, a Confirmed one from a promoted head included: that row is in the place's
+            // list but its prompt does not draw it, so it is never rewritten unseen.
+            if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
                 let active = state.decisions.active(id);
                 let closed = camerata_api_types::decisions::live_by_key(&active);
                 let is_closed = |m: &str| {
@@ -363,9 +366,11 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 };
                 // The one meaning of the place's head (`PlaceNode::head`): the package records
                 // this same row as the ruling's carrier, and the gate checks it.
-                head = tree
-                    .place(node_id)
-                    .map(|p| p.head(&|m: &str| is_closed(m)).to_string());
+                if req.state.is_closing() {
+                    head = tree
+                        .place(node_id)
+                        .map(|p| p.head(&|m: &str| is_closed(m)).to_string());
+                }
                 with_held.except.extend(
                     members
                         .iter()

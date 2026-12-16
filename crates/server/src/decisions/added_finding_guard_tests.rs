@@ -51,6 +51,25 @@ fn add_finding(
         .clone()
 }
 
+/// The records a package holds, as (scope, the node id or the site id) pairs: the exact set a
+/// test names, so a record beyond the expected ones fails it.
+fn record_set(file: &serde_json::Value) -> std::collections::BTreeSet<(String, String)> {
+    file["decisions"]
+        .as_array()
+        .expect("decisions")
+        .iter()
+        .map(|d| {
+            let scope = d["scope"].as_str().unwrap_or_default().to_string();
+            let id = if scope == "node" {
+                d["node_id"].as_str().unwrap_or_default()
+            } else {
+                d["site_id"].as_str().unwrap_or_default()
+            };
+            (scope, id.to_string())
+        })
+        .collect()
+}
+
 /// The place node of the reviewed tree that holds `key`.
 fn reviewed_place_of(
     state: &AppState,
@@ -368,7 +387,7 @@ async fn a_place_made_only_by_an_added_finding_is_decided_exported_and_released(
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
     let mut covered = done.decision.applies_to.clone();
     covered.sort();
-    let mut both = vec![scan_key, added_key];
+    let mut both = vec![scan_key.clone(), added_key.clone()];
     both.sort();
     assert_eq!(covered, both);
 
@@ -382,6 +401,15 @@ async fn a_place_made_only_by_an_added_finding_is_decided_exported_and_released(
         .unwrap_or_else(|| panic!("the place record is exported: {file}"));
     assert_eq!(place_record["applies_to"].as_array().unwrap().len(), 2);
     assert_eq!(records.len(), 3, "the place record and one per row: {file}");
+    let site = |key: &str| ("site".to_string(), crate::report_export::site_id(key));
+    let expected: std::collections::BTreeSet<(String, String)> = [
+        ("node".to_string(), place.node_id().to_string()),
+        site(&scan_key),
+        site(&added_key),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(record_set(&file), expected, "{file}");
 }
 
 // ── a closing ruling over an added finding ──────────────────────────────────────────────────
@@ -457,6 +485,16 @@ async fn a_closing_ruling_at_an_added_head_has_the_same_head_in_the_route_the_pa
         crate::report_export::site_id(&added_key),
         "the package names the added row as the head the ruling was made at"
     );
+    let site = |key: &str| ("site".to_string(), crate::report_export::site_id(key));
+    let expected: std::collections::BTreeSet<(String, String)> = [
+        ("node".to_string(), place.node_id().to_string()),
+        site(&sec2),
+        site(&sec3),
+        site(&added_key),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(record_set(&file), expected, "{file}");
 }
 
 /// A ruling on the whole place over a place that holds an added High row is refused, whether the
@@ -674,4 +712,45 @@ async fn undo_clears_a_decision_on_a_node_whose_split_was_discarded() {
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     assert!(state.decisions.active(&pid).is_empty(), "{value}");
+}
+
+// ── a Confirmed ruling from a promoted head ─────────────────────────────────────────────────
+
+/// The place list the app sends under a promoted head holds the rows closed by an earlier place
+/// ruling, though the prompt does not draw them. A Confirmed ruling from that head must leave
+/// such a row with the ruling it has (#1215, r2 review).
+#[tokio::test]
+async fn a_confirmed_ruling_from_the_promoted_head_leaves_a_row_closed_by_the_place_alone() {
+    use camerata_api_types::decisions::RulingScope;
+    let (state, app, pid, entry, place) = place_project(three_rule_place());
+    let (a, b, c) = (
+        key_of_rule(&entry, "SEC-1"),
+        key_of_rule(&entry, "SEC-2"),
+        key_of_rule(&entry, "SEC-3"),
+    );
+    let mut first = node_req(
+        &place,
+        DecisionState::FalsePositive,
+        "the input is a constant",
+    );
+    first.except = vec![b.clone(), c.clone()];
+    first.ruling_scope = Some(RulingScope::ThisRule);
+    let (status, value) = post_decision(&state, &app, &pid, first).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    // The promoted head confirms the place: the closed row is in the place's list.
+    let (status, value) = post_decision(
+        &state,
+        &app,
+        &pid,
+        node_req(&place, DecisionState::Confirmed, "the rest are real"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let active = state.decisions.active(&pid);
+    let latest_on_a = active.iter().rfind(|d| d.key == a).unwrap();
+    assert_eq!(
+        latest_on_a.state,
+        DecisionState::FalsePositive,
+        "the row closed by the place keeps its ruling: {active:#?}"
+    );
 }

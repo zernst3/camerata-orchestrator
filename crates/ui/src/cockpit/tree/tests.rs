@@ -1084,6 +1084,47 @@ mod held_head_commit {
         );
     }
 
+    /// The held head's ruling is written first and stands; the place record is then refused as
+    /// stale (#1215). The failure carries the head's id, so the screen takes the head-written arm,
+    /// and its message still holds the members-changed words the screens look for.
+    #[tokio::test]
+    async fn a_stale_place_record_after_a_written_head_keeps_the_head_and_the_fragment() {
+        let writes = RecordingWrites::default();
+        *writes.refuse_after.borrow_mut() = Some(1);
+        *writes.refuse_after_message.borrow_mut() = Some(
+            "This place changed since you opened it: 1 row added. Look again and decide."
+                .to_string(),
+        );
+        let failure = commit_batch_partial(&writes, &plan(), "real", "insp-1")
+            .await
+            .unwrap_err();
+        let written: Vec<String> = writes
+            .log
+            .borrow()
+            .iter()
+            .filter_map(|w| match w {
+                Written::Decision(r) => Some(r.key.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            written,
+            vec!["head".to_string()],
+            "only the head is written"
+        );
+        assert_eq!(failure.head_written.as_deref(), Some("dec-000001"));
+        assert!(
+            camerata_api_types::decisions::is_members_changed(&failure.message),
+            "{failure:?}"
+        );
+        assert!(
+            failure
+                .message
+                .contains("The ruling on SEC-HEAD was written"),
+            "{failure:?}"
+        );
+    }
+
     /// The words after a refused place record name the button that was pressed.
     #[tokio::test]
     async fn the_refused_place_message_names_the_tech_debt_button_for_tech_debt() {
