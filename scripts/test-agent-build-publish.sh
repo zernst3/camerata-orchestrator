@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+# Shell test for agent-build-collect.sh, agent-build-check.sh, agent-build-publish.sh and
+# agent-build-report.sh. A throwaway "origin" (bare repo) and a clone stand in for GitHub; `gh` is
+# stubbed and logs its calls. The good path builds its bundle with the collect script, the exact
+# code the workflow runs. Covers: a good bundle pushes only agent/<issue>-<run> and opens a DRAFT
+# PR, then comments; base moving during the run still publishes; refuses a bundle that carries
+# main, a feat/ branch or another agent name, history that does not descend from the start commit,
+# a protected path (plain, renamed away, non-ASCII, added then removed); failure paths (push
+# rejected, PR creation fails, agent exit code, no result, smoke) still post the usage comment;
+# the report treats the result JSON as untrusted. Leaves the temp folder.
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+CHECK="$here/agent-build-check.sh"
+PUBLISH="$here/agent-build-publish.sh"
+REPORT="$here/agent-build-report.sh"
+COLLECT="$here/agent-build-collect.sh"
+base="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/agent-publish-test.XXXXXX")" && pwd -P)"
+fail() { echo "FAIL: $1" >&2; exit 1; }
+BASE=feat/audit-report-export
+
+mkdir "$base/bin"
+cat > "$base/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+{ printf 'gh'; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >> "$STUB_GH_LOG"
+case "$1 $2" in
+  "issue comment")
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --body-file ]; then cat "$2" >> "$STUB_COMMENT_LOG"; echo "=====" >> "$STUB_COMMENT_LOG"; fi
+      shift
+    done ;;
+  "pr create")
+    [ -z "${STUB_FAIL_PR:-}" ] || { echo "stub: pr create failed" >&2; exit 1; }
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --body-file ]; then cat "$2" >> "$STUB_PR_BODY_LOG"; fi
+      shift
+    done
+    echo "https://github.com/o/r/pull/99" ;;
+esac
+STUB
+chmod +x "$base/bin/gh"
+export PATH="$base/bin:$PATH"
+export STUB_GH_LOG="$base/gh.log"
+export STUB_COMMENT_LOG="$base/comments.log"
+export STUB_PR_BODY_LOG="$base/prbody.log"
+
+git init -q --bare -b main "$base/origin.git"
+git clone -q "$base/origin.git" "$base/repo" 2>/dev/null
+cd "$base/repo"
+git config user.email t@example.test; git config user.name t
+echo a > f; mkdir -p .github/workflows scripts; echo w > .github/workflows/x.yml
+echo g > scripts/agent-build-gate.sh
+git add -A; git commit -q -m one
+git branch -M main
+git push -q origin main
+git checkout -q -b "$BASE"; echo b >> f; git commit -q -am base; git push -q origin "$BASE"
+git fetch -q origin
+START="$(git rev-parse "origin/$BASE")"
+
+# make_bundle <ref-name> <text> [file] -- one commit on top of START on that ref, bundled by name
+make_bundle() {
+  git checkout -q -B "$1" "$START"
+  mkdir -p "$(dirname "${3:-f}")"
+  echo "$2" >> "${3:-f}"
+  git add -A; git commit -q -m "agent change"
+  rm -f "$base/a.bundle"
+  git bundle create "$base/a.bundle" "$START..$1" 2>/dev/null
+  git checkout -q "$BASE"; git branch -q -D "$1"
+}
+cat > "$base/summary.md" <<'MD'
+Did the thing.
+
+Smoke test: ran it. Thanks @name for the idea.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+MD
+cat > "$base/result.json" <<'JSON'
+{"type":"result","subtype":"success","is_error":false,"num_turns":12,"total_cost_usd":1.2345,
+ "usage":{"input_tokens":100,"output_tokens":200,"cache_read_input_tokens":300,"cache_creation_input_tokens":400},
+ "modelUsage":{"claude-sonnet-5-5":{"inputTokens":1000,"outputTokens":2000,"cacheReadInputTokens":3000,"cacheCreationInputTokens":4000,"costUSD":1.2345}}}
+JSON
+check() { "$CHECK" "$base/a.bundle" "origin/$BASE" 7 555 "${1:-$START}" > "$base/out" 2>&1; }
+publish() {
+  REPO=o/r ISSUE=7 RUN_ID=555 BASE="$BASE" MODEL=claude-sonnet-5-5 BUNDLE="$base/a.bundle" \
+    START_SHA="${START_SHA:-$START}" AGENT_EXIT="${AGENT_EXIT:-0}" SMOKE="${SMOKE:-false}" WITHHELD="${WITHHELD:-false}" WITHHELD_CAUSE="${WITHHELD_CAUSE:-found}" OUTPUT_MISSING="${OUTPUT_MISSING:-false}" \
+    SUMMARY="$base/summary.md" RESULT_JSON="${RESULT_JSON:-$base/result.json}" "$PUBLISH" > "$base/out" 2>&1
+}
+reset_origin() { # drop agent branches on origin
+  git -C "$base/origin.git" for-each-ref --format='%(refname)' 'refs/heads/agent' | while read -r r; do git -C "$base/origin.git" update-ref -d "$r"; done
+}
+
+# the workflow's own collect step: branch name bundle, not HEAD (the agent may sit on another branch)
+git checkout -q -B agent/7-555 "$START"; echo x >> f; git commit -q -am "agent"
+git checkout -q -b scratch-other-branch   # HEAD is NOT the agent branch
+mkdir "$base/ws-out"
+ISSUE=7 RUN_ID=555 START_SHA="$START" OUT="$base/ws-out" RESULT_JSON="$base/result.json" \
+  STDERR_FILE="$base/stderr.txt" EXIT_CODE_FILE="$base/exit.txt" BRANCH_DIR="$base/repo" \
+  "$COLLECT" > "$base/out" 2>&1 || fail "collect failed: $(cat "$base/out")"
+[ "$(git bundle list-heads "$base/ws-out/agent.bundle" | awk '{print $2}')" = "refs/heads/agent/7-555" ] || fail "collect bundle ref is not the branch name"
+cp "$base/ws-out/agent.bundle" "$base/a.bundle"
+git checkout -q "$BASE"; git branch -q -D scratch-other-branch agent/7-555
+
+# the base moves during the run: still checked and published
+git checkout -q -B moved "origin/$BASE"; echo moved >> f; git commit -q -am "other work"; git push -q origin "moved:$BASE"
+git checkout -q "$BASE"; git branch -q -D moved; git fetch -q origin; git reset -q --hard "origin/$BASE"
+NEW_TIP="$(git rev-parse "origin/$BASE")"
+[ "$NEW_TIP" != "$START" ] || fail "test setup: base did not move"
+check || fail "work refused after base moved: $(cat "$base/out")"
+: > "$base/gh.log"
+publish || fail "publish failed after base moved: $(cat "$base/out")"
+[ "$(git -C "$base/origin.git" for-each-ref --format='%(refname)' | sort | tr '\n' ' ')" = "refs/heads/agent/7-555 refs/heads/$BASE refs/heads/main " ] || fail "unexpected refs on origin"
+[ "$(git -C "$base/origin.git" rev-parse "refs/heads/$BASE")" = "$NEW_TIP" ] || fail "base moved by publish"
+grep -q '\[--draft\]' "$base/gh.log" || fail "PR is not a draft"
+grep -q "\[--base\] \[$BASE\]" "$base/gh.log" || fail "PR base wrong"
+grep -q '\[--head\] \[agent/7-555\]' "$base/gh.log" || fail "PR head wrong"
+grep -q '\[--body-file\]' "$base/gh.log" || fail "PR body not passed by file"
+grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "no issue comment"
+START="$NEW_TIP"   # later bundles are cut from the new tip
+
+# @mentions in the summary ping nobody: a zero-width space follows every @ in the PR body
+grep -q '@name' "$base/prbody.log" && fail "a raw @name reached the PR body"
+grep -q "@$(printf '\342\200\213')name" "$base/prbody.log" || fail "the @ was not broken with a zero-width space"
+grep -q 'Did the thing' "$base/prbody.log" || fail "summary text lost"
+
+# report: tokens, model, turns, cost; whole-run totals
+"$REPORT" "$base/result.json" claude-sonnet-5-5 > "$base/report.md"
+for want in 'Input tokens: 1000' 'Output tokens: 2000' 'Cache read tokens: 3000' 'Cache write tokens: 4000' 'Model: claude-sonnet-5-5' 'Turns: 12' 'Cost (USD, client estimate): 1.2345'; do
+  grep -qF "$want" "$base/report.md" || fail "report lacks '$want'"
+done
+"$REPORT" "$base/missing.json" claude-sonnet-5-5 | grep -q 'no result' || fail "missing result not reported"
+# untrusted fields: strings in number fields become 0, a hostile subtype becomes unknown
+cat > "$base/hostile.json" <<'JSON'
+{"subtype":"x\n@everyone [click](http://evil)","num_turns":"@mallory","total_cost_usd":"$$$","usage":{"input_tokens":"<img>","output_tokens":5}}
+JSON
+"$REPORT" "$base/hostile.json" claude-sonnet-5-5 > "$base/report.md"
+grep -q '@' "$base/report.md" && fail "hostile text reached the report"
+grep -qF 'Turns: 0' "$base/report.md" || fail "hostile turns not coerced"
+grep -qF 'Result: unknown' "$base/report.md" || fail "hostile subtype not replaced"
+grep -qF 'Output tokens: 5' "$base/report.md" || fail "good number lost"
+
+# refusals: no push, no PR, but still the usage comment
+for bad in main feat/other release/x agent/8-555 agent/7-556 agent/7-555/extra; do
+  make_bundle "$bad" y
+  if check; then fail "bundle on '$bad' accepted"; fi
+  reset_origin; : > "$base/gh.log"
+  if publish; then fail "publish of '$bad' succeeded"; fi
+  if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "PR opened for refused bundle '$bad'"; fi
+  grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no usage comment for refused bundle '$bad'"
+done
+[ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent' 'refs/heads/feat/other')" ] || fail "a refused ref reached origin"
+
+# history that does not descend from the start commit (the agent rebased onto something else)
+git checkout -q -B agent/7-555 "$START~1"
+echo z >> f; git commit -q -am "rewritten"; echo q >> f; git commit -q -am "agent"
+rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$START~1..agent/7-555" 2>/dev/null
+git checkout -q "$BASE"; git branch -q -D agent/7-555
+if check; then fail "history not on top of the start commit accepted"; fi
+grep -qi 'start commit' "$base/out" || fail "no start-commit reason printed"
+# a start commit that is not in the base's history is refused too
+make_bundle agent/7-555 s
+git checkout -q --orphan fake-start; git commit -q --allow-empty -m fake; FAKE="$(git rev-parse HEAD)"; git checkout -q -f "$BASE"; git branch -q -D fake-start
+if check "$FAKE"; then fail "start commit outside base history accepted"; fi
+
+# protected paths: plain, renamed away, renamed into, non-ASCII, added then removed
+mkname() { mkdir -p "$(dirname "$1")"; echo p > "$1"; }
+protected() { # label  setup-commands...
+  git checkout -q -B agent/7-555 "$START"
+  eval "$2"
+  rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$START..agent/7-555" 2>/dev/null
+  git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+  if check; then fail "$1 accepted"; fi
+  grep -q 'protected' "$base/out" || fail "$1: no protected-path reason"
+}
+protected "plain workflow edit" 'echo p >> .github/workflows/x.yml; git commit -qam c'
+protected "agent-build script edit" 'echo p >> scripts/agent-build-gate.sh; git commit -qam c'
+protected "prompt path" 'mkdir -p ci/agent-build; echo p > ci/agent-build/prompt.md; git add -A; git commit -qm c'
+protected "scratch folder" 'mkdir -p .agent-out; echo p > .agent-out/pr-summary.md; git add -A; git commit -qm c'
+protected "rename out of a protected path" 'git mv scripts/agent-build-gate.sh scripts/moved.sh; git commit -qm c'
+protected "rename into a protected path" 'git mv f .github/f; git commit -qm c'
+protected "non-ASCII name under .github" 'echo p > ".github/é.yml"; git add -A; git commit -qm c'
+protected "double quote in the name" 'mkname ".github/a\"b.yml"; git add -A; git commit -qm c'
+protected "tab in the name" 'mkname "$(printf ".github/a\tb.yml")"; git add -A; git commit -qm c'
+protected "newline in the name" 'mkname "$(printf ".github/a\nb.yml")"; git add -A; git commit -qm c'
+protected "backslash in the name" 'mkname "scripts/agent-build\\x.sh"; git add -A; git commit -qm c'
+protected "root CODEOWNERS" 'mkname CODEOWNERS; git add -A; git commit -qm c'
+protected "in-test-image script" 'mkdir -p scripts; echo p >> scripts/in-test-image.sh; git add -A; git commit -qm c'
+protected "free-disk script" 'echo p >> scripts/ci-free-disk.sh; git add -A; git commit -qm c'
+protected "test image folder" 'mkname ci/test-image/Dockerfile; git add -A; git commit -qm c'
+protected "added then removed" 'echo p > .github/tmp.yml; git add -A; git commit -qm a; git rm -q .github/tmp.yml; git commit -qm b'
+
+# failure paths still comment, and the run ends red
+make_bundle agent/7-555 ok
+reset_origin; : > "$base/gh.log"
+STUB_FAIL_PR=1 publish && fail "failed PR creation ended green"
+grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no comment after PR creation failed"
+tail -n 20 "$base/comments.log" | grep -q 'could not be opened' || fail "PR failure not named in the comment"
+# a push that is rejected (the branch exists on origin with other history)
+reset_origin
+git checkout -q -B agent/7-555 "$START"; echo other >> f; git commit -q -am other; git push -q origin agent/7-555; git checkout -q "$BASE"; git branch -q -D agent/7-555
+: > "$base/gh.log"
+publish && fail "rejected push ended green"
+grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no comment after push rejected"
+if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "PR opened after a rejected push"; fi
+reset_origin
+# agent exit code: nonzero fails the run after the PR and the comment, and names the code
+: > "$base/gh.log"
+AGENT_EXIT=124 publish && fail "agent timeout ended green"
+grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no comment after agent failure"
+tail -n 20 "$base/comments.log" | grep -q 'exit code 124' || fail "exit code not in the comment"
+grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "work was dropped after agent failure"
+cat "$base/gh.log" > /dev/null
+# no bundle, no result (agent died early): comment says so, run ends red when the agent failed
+: > "$base/gh.log"
+BUNDLE_SAVE="$base/a.bundle"; mv "$base/a.bundle" "$base/gone.bundle"
+AGENT_EXIT=1 RESULT_JSON="$base/missing.json" publish && fail "dead agent ended green"
+grep -q 'no result' "$base/comments.log" || fail "no 'no result' note in the comment"
+tail -n 20 "$base/comments.log" | grep -q 'no work' || fail "no 'no work' note in the comment"
+# withheld by the key scan: no push, no PR, a comment that says so, a red run
+mv "$base/gone.bundle" "$base/a.bundle"; reset_origin; : > "$base/gh.log"
+WITHHELD=true publish && fail "withheld run ended green"
+if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "withheld run opened a PR"; fi
+[ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "withheld run pushed"
+tail -n 20 "$base/comments.log" | grep -q 'withheld' || fail "withheld not named in the comment"
+tail -n 20 "$base/comments.log" | grep -q 'Rotate the key' || fail "found case does not say to rotate"
+: > "$base/comments.log"; WITHHELD=true WITHHELD_CAUSE=unfinished publish && fail "unfinished withhold ended green"
+tail -n 20 "$base/comments.log" | grep -q 'could not finish' || fail "unfinished case not named"
+tail -n 20 "$base/comments.log" | grep -q 'Rotate the key\.' && fail "unfinished case says rotate flatly" || true
+mv "$base/a.bundle" "$base/gone.bundle"
+# the upload was blocked: say so, not "no commits"; exit code 999 reads as unknown
+: > "$base/comments.log"; : > "$base/gh.log"
+OUTPUT_MISSING=true AGENT_EXIT=999 RESULT_JSON="$base/missing.json" BUNDLE="$base/none.bundle" publish && fail "blocked upload ended green"
+tail -n 20 "$base/comments.log" | grep -q 'not uploaded' || fail "blocked upload not named"
+tail -n 20 "$base/comments.log" | grep -q 'no commits' && fail "blocked upload says no commits" || true
+tail -n 20 "$base/comments.log" | grep -q 'unknown' || fail "999 not shown as unknown"
+tail -n 20 "$base/comments.log" | grep -q 'exit code 999' && fail "raw 999 shown" || true
+# smoke: only the usage comment, even with a bundle present
+mv "$base/gone.bundle" "$base/a.bundle"; reset_origin; : > "$base/gh.log"
+SMOKE=true publish || fail "smoke publish failed: $(cat "$base/out")"
+if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "smoke opened a PR"; fi
+[ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "smoke pushed a branch"
+grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "smoke posted no comment"
+
+echo "agent-build-publish tests passed in $base"
