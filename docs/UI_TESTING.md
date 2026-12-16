@@ -411,7 +411,7 @@ Colima) and on GitHub's arm64 Linux runners (`ubuntu-24.04-arm`), and under emul
 
 | What | How |
 |---|---|
-| Base image | `ubuntu:24.04` by digest. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. |
+| Base image | `ubuntu:24.04` by digest. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. It is fetched from `mirror.gcr.io` (Google's Docker Hub mirror, same digest) because Docker Hub throttles GitHub's runners. |
 | Packages | apt reads a dated snapshot of Ubuntu's archive (`APT_SNAPSHOT` in the Dockerfile), not the live archive, so a rebuild installs the same versions. The list is `scripts/ci-apt-deps.sh`, the same one the CI jobs use, so it also installs the CJK and emoji fonts the page text can fall back to. |
 | Browser | Chrome for Testing, the version the baselines were approved with (`baselines/CHROME_VERSION`). `scripts/ci-install-chrome.sh` checks the zip against a pinned SHA-256 and a pinned MD5 (Google's own recorded hash of the object) and checks that the binary reports the pinned version. Any difference fails the build and installs nothing. |
 | Rust | The toolchain is pinned by **version only**: the channel in `rust-toolchain.toml`, with its components. rustup checks each component against that release's manifest, but the image holds no checksum of its own for it. `rustup-init` is pinned by a versioned URL and a SHA-256 (`RUSTUP_VERSION` and `RUSTUP_INIT_SHA256_AARCH64` in the Dockerfile). The CI job needs no Rust toolchain on the runner itself, so nothing outside the image is unpinned. |
@@ -498,7 +498,7 @@ Colima) and on GitHub's arm64 Linux runners (`ubuntu-24.04-arm`), and under emul
 
 | What | How |
 |---|---|
-| Base image | `ubuntu:24.04` by digest. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. |
+| Base image | `ubuntu:24.04` by digest. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. It is fetched from `mirror.gcr.io` (Google's Docker Hub mirror, same digest) because Docker Hub throttles GitHub's runners. |
 | Packages | apt reads a dated snapshot of Ubuntu's archive (`APT_SNAPSHOT` in the Dockerfile), not the live archive, so a rebuild installs the same versions. The list is `scripts/ci-apt-deps.sh`, the same one the CI jobs use, so it also installs the CJK and emoji fonts the page text can fall back to. |
 | Browser | Chrome for Testing, the version the baselines were approved with (`baselines/CHROME_VERSION`). `scripts/ci-install-chrome.sh` checks the zip against a pinned SHA-256 and a pinned MD5 (Google's own recorded hash of the object) and checks that the binary reports the pinned version. Any difference fails the build and installs nothing. |
 | Rust | The toolchain is pinned by **version only**: the channel in `rust-toolchain.toml`, with its components. rustup checks each component against that release's manifest, but the image holds no checksum of its own for it. `rustup-init` is pinned by a versioned URL and a SHA-256 (`RUSTUP_VERSION` and `RUSTUP_INIT_SHA256_AARCH64` in the Dockerfile). The CI job needs no Rust toolchain on the runner itself, so nothing outside the image is unpinned. |

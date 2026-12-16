@@ -5736,7 +5736,7 @@ shared helper.
 **Proofs.** `crates/cli/tests/inspect_clean_container_e2e.rs` runs the real binary with only basic
 utilities, a stand-in `claude` and recorders of "the user's own" tools on `PATH`; the CI job "Clean
 container inspection" (`scripts/ci-clean-container-inspection.sh`) runs it in a bare `ubuntu:24.04`
-image with no `python3`, `node`, `git`, `typst` or `ruff`, its PDF rendered by the official Typst
+image (fetched from `mirror.gcr.io`, Google's Docker Hub mirror, same digest, because Docker Hub throttles GitHub's runners) with no `python3`, `node`, `git`, `typst` or `ruff`, its PDF rendered by the official Typst
 release installed through its real pin. The real first-run download and checksum check is the
 on-demand `real_first_run_provision` test (`--ignored`, needs the network).
 
