@@ -74,21 +74,21 @@ fn up_to_start(stack: &Stack) {
     );
 }
 
+/// The id of the newest job the page has followed, from the request log.
+fn job_the_page_follows(stack: &Stack) -> Option<String> {
+    stack.requests().iter().rev().find_map(|r| {
+        r.path()
+            .strip_prefix("/api/onboard/audit/job/")
+            .filter(|id| !id.contains('/'))
+            .map(str::to_string)
+    })
+}
+
 /// The finding set of the inspection the app finished last: what the server's job holds as the
 /// report, one line per finding, sorted. A finding lost is a line missing, a finding doubled is a
 /// line twice, so the lines are kept as a list and never as a set.
 fn findings_of_last_job(stack: &Stack) -> Vec<String> {
-    let job = stack
-        .requests()
-        .iter()
-        .rev()
-        .find_map(|r| {
-            r.path()
-                .strip_prefix("/api/onboard/audit/job/")
-                .filter(|id| !id.contains('/'))
-                .map(str::to_string)
-        })
-        .expect("the page followed a job");
+    let job = job_the_page_follows(stack).expect("the page followed a job");
     let state = get_json(&format!("{}/api/onboard/audit/job/{job}", stack.server))["job"].clone();
     assert_eq!(state["status"], "done", "the job ended: {state}");
     let mut lines: Vec<String> = state["report"]["findings"]
@@ -107,8 +107,25 @@ fn findings_of_last_job(stack: &Stack) -> Vec<String> {
     lines
 }
 
-/// Wait for the finished inspection's results (the actual cost the run's own meter recorded).
+/// Wait for the finished inspection's results: first the server's job the page follows (a screen
+/// that already shows an earlier run's cost would pass a wait on the label alone), then the actual
+/// cost the run's own meter recorded.
 fn wait_for_results(stack: &Stack) {
+    let started = std::time::Instant::now();
+    loop {
+        let done = job_the_page_follows(stack).is_some_and(|job| {
+            get_json(&format!("{}/api/onboard/audit/job/{job}", stack.server))["job"]["status"]
+                == "done"
+        });
+        if done {
+            break;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(180),
+            "the inspection's job did not end"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
     stack.wait_for(
         "the finished inspection's results",
         "[...document.querySelectorAll('.audit-cost-label')].some(e => \
@@ -133,7 +150,7 @@ fn uninterrupted_findings() -> Vec<String> {
 
 /// Cut the first run short as `cut` says, open the app again and finish the inspection from the
 /// offer. Returns the finished inspection's findings and the app it ended in.
-fn cut_short_then_finish(cut: Cut) -> (Vec<String>, Stack) {
+fn cut_short_then_finish(cut: Cut, propose_fails_once: bool) -> (Vec<String>, Stack) {
     let first = Stack::open_app(Seed::Inspect);
     first.open_project("Acme Portal", &INSPECTION);
     up_to_start(&first);
@@ -183,13 +200,41 @@ fn cut_short_then_finish(cut: Cut) -> (Vec<String>, Stack) {
         ),
         "Run what remains is on screen, not hidden"
     );
+    // One offer, not two: the screen holds no result of its own, so no second button is drawn.
+    assert!(
+        stack.js_bool("T.count('.scan-run-what-remains') === 1"),
+        "one Run what remains on screen"
+    );
     stack.click(".scan-run-what-remains", "Run what remains");
     stack.wait_for(
         "the plan's Start",
         "!!document.querySelector('.scan-resume-confirm')",
     );
+    if propose_fails_once {
+        // The rules the results are drawn over are proposed again on the way back in, and that
+        // request fails once: the operator must be told why and offered Retry (A4 on the resume
+        // path), and Retry must bring the results.
+        stack.app_server().fail_next_propose();
+    }
     stack.click(".scan-resume-confirm", "");
+    if propose_fails_once {
+        stack.wait_text(
+            ".propose-failure .propose-failure-text",
+            "could not be reached",
+        );
+        assert_eq!(
+            stack
+                .js_string("document.querySelector('.propose-failure').getAttribute('data-cause')"),
+            "network"
+        );
+        stack.click(".propose-failure .propose-retry", "Retry");
+        stack.wait_for(
+            "the notice to go once the rules are proposed",
+            "T.count('.propose-failure') === 0",
+        );
+    }
     wait_for_results(&stack);
+
     let findings = findings_of_last_job(&stack);
     (findings, stack)
 }
@@ -224,7 +269,7 @@ fn assert_same_findings(resumed: &[String], whole: &[String]) {
 #[test]
 fn a_crash_mid_inspection_reopens_to_run_what_remains_and_finishes_with_every_finding() {
     let whole = uninterrupted_findings();
-    let (resumed, stack) = cut_short_then_finish(Cut::Crash);
+    let (resumed, stack) = cut_short_then_finish(Cut::Crash, false);
     assert_same_findings(&resumed, &whole);
     // One inspection of the project is saved for it, not one more.
     let listed = get_json(&format!("{}/api/inspections", stack.server));
@@ -242,7 +287,15 @@ fn a_crash_mid_inspection_reopens_to_run_what_remains_and_finishes_with_every_fi
 #[test]
 fn a_normal_stop_reopens_to_run_what_remains_and_finishes_with_every_finding() {
     let whole = uninterrupted_findings();
-    let (resumed, stack) = cut_short_then_finish(Cut::Stop);
+    let (resumed, stack) = cut_short_then_finish(Cut::Stop, false);
+    assert_same_findings(&resumed, &whole);
+    stack.assert_no_model_calls();
+}
+
+#[test]
+fn a_failed_propose_rules_on_the_resume_path_says_why_and_retry_finishes_the_inspection() {
+    let whole = uninterrupted_findings();
+    let (resumed, stack) = cut_short_then_finish(Cut::Crash, true);
     assert_same_findings(&resumed, &whole);
     stack.assert_no_model_calls();
 }

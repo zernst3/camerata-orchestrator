@@ -84,6 +84,24 @@ async fn in_scope(State(judgments): State<Judgments>, req: Request, next: Next) 
     .await
 }
 
+/// One-shot fault on Propose rules (#1188): while `armed`, the next `POST /api/onboard/scan` is
+/// answered 503 and the fault is spent. Network trouble is hard to force for real, and the click
+/// through needs the desktop to meet exactly one failed Propose rules and then a good one.
+async fn fail_propose_once(
+    State(armed): State<Arc<AtomicBool>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let is_propose =
+        req.method() == axum07::http::Method::POST && req.uri().path() == "/api/onboard/scan";
+    if is_propose && armed.swap(false, Ordering::SeqCst) {
+        let mut refused = Response::new(axum07::body::Body::from("service unavailable"));
+        *refused.status_mut() = axum07::http::StatusCode::SERVICE_UNAVAILABLE;
+        return refused;
+    }
+    next.run(req).await
+}
+
 /// The proxy every provider client of an in-process server is pointed at. It refuses each
 /// connection and keeps its first line (`CONNECT api.anthropic.com:443 HTTP/1.1`), so a model call
 /// that bypassed the seams is seen, not just refused.
@@ -337,6 +355,9 @@ pub struct AppServer {
     pub finder_gate: Arc<FinderGate>,
     /// The fake batch API the other passes went through (its accepted items).
     pub batches: Arc<Batches>,
+    /// Arms the one-shot fault on Propose rules (see [`fail_propose_once`]).
+    #[allow(dead_code)]
+    pub propose_fault: Arc<AtomicBool>,
     /// The refusing proxy's count when this server started, and when its stack had opened.
     refused_at_start: usize,
     refused_at_open: AtomicUsize,
@@ -434,8 +455,13 @@ impl AppServer {
             }
             None => state,
         };
+        let propose_fault = Arc::new(AtomicBool::new(false));
         let app = camerata_server::router(state)
-            .layer(middleware::from_fn_with_state(judgments, in_scope));
+            .layer(middleware::from_fn_with_state(judgments, in_scope))
+            .layer(middleware::from_fn_with_state(
+                propose_fault.clone(),
+                fail_propose_once,
+            ));
 
         let listener = TcpListener::bind("127.0.0.1:0").expect("the server binds");
         let port = listener.local_addr().expect("an address").port();
@@ -461,6 +487,7 @@ impl AppServer {
             finder,
             finder_gate,
             batches,
+            propose_fault,
             refused_at_start,
             refused_at_open: AtomicUsize::new(refused_at_start),
             dead_at_start,
@@ -516,7 +543,13 @@ impl AppServer {
     }
 }
 
+#[allow(dead_code)]
 impl AppServer {
+    /// The next Propose rules the server gets fails with a 503, once.
+    pub fn fail_next_propose(&self) {
+        self.propose_fault.store(true, Ordering::SeqCst);
+    }
+
     /// End the server the way a crash does (#1188): every task, an inspection mid-run included, is
     /// dropped where it stands, with no word to any run's store. Returns once the runtime's threads
     /// are gone (or after ten seconds), so a task of the old run cannot write after the call.

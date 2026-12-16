@@ -13367,7 +13367,19 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   and checks that nothing started: no resume, restart or inspection start was sent, the run's folder
   is byte for byte as it was, no other run was saved, the run still lists as incomplete and no model
   was asked. It then follows the way out the refusal names up to the pre-flight of a new
-  inspection, whose Start is on, and does not press it. A watchdog
+  inspection, whose Start is on, and does not press it.
+  The crash and Stop resume (#1188) has its own test binary too,
+  `crates/ui/tests/clickthrough_crash_resume.rs` (target `clickthrough_crash_resume`). Its tests
+  start an inspection by clicks with the finder's pieces held, then cut it short: `Stack::crash`
+  kills the page, the liveview build and the server, leaving the data and state folders as they are
+  (the in-process server's runtime is shut down with its tasks dropped where they stand, so the run's
+  lock is released as the operating system does it for a killed process), and `Crashed::reopen`
+  opens the app again over them. The Stop test presses **Stop inspection** first. Both then open the
+  project, continue where it left off, read that **Run what remains** is on screen (not hidden),
+  run it and compare the finished inspection's findings, line by line and with their counts, to an
+  uninterrupted inspection of the same seed: none lost, none doubled. A third test arms a one-shot
+  503 on Propose rules (`AppServer::fail_next_propose`) before Start and reads the notice with its
+  Retry. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
 **The dead API address (#887).** Every Anthropic URL (Messages, count tokens, Message Batches,
@@ -13732,6 +13744,22 @@ lock refuses a second worker, in another process or in the same one, and two tak
 win because the lock is one system call. The file's content (process id, heartbeat every 5
 seconds) is for the operator, and the fallback when the lock cannot be probed: then a process
 that is gone (`kill -0`) or a heartbeat older than 45 seconds means Interrupted.
+
+**The offer after a crash or a Stop (#1188).** The Inspection screen (`scan/onboard.rs`) draws
+`SavedInspectionsPanel` (the newest unfinished inspection with **Run what remains**) while no rules
+are proposed, and also while the restored draft is open and the results hold no report. A restored
+draft holds the proposed rules (`OnboardingDraft.scan`) and, only when the run had ended, its report
+(`audit`); a run killed mid-way has no report, so before this change the `scan().is_none()` condition
+hid the offer behind the restored rules. `ResultOnScreen` (a context `OnboardView` provides and
+`ScanResults` sets from an effect, cleared when the results go) says whether the results hold a
+report: then their own **Incomplete** banner carries **Run what remains** for that run and the panel
+stays away, so one screen never has two. The panel is also kept away while a job runs
+(`active_audit_job`). The resume path (`start_saved_job`) proposes the rules the results are drawn over with
+`propose::propose_rules`, not `scan_repos(..).ok()`: a failure is kept with its repositories in
+`resume_failure` and drawn as `ProposeFailureNotice` (the failure mapping of #1187,
+`camerata_ui_core::propose_failure`) with a **Retry** that asks again; the job runs on meanwhile and
+ends in the saved inspection either way. **Stop inspection** is the one word for the button (and the
+stall warning's), `scan_results.rs`.
 
 *Lock order (#644).* Every place that changes a saved run (`RunStore::open`, `open_for_resume`,
 `open_for_rerun`, the recheck, `record_release_from_app` and the cleanup) takes the lock first

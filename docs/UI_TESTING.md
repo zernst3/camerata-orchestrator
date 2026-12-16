@@ -364,6 +364,17 @@ by the same watchdog (`crates/ui/tests/common/watchdog.rs`). Each of their scree
 browser context of its own, disposed of after it even when the shot fails, so no page sees the
 storage, history or cache an earlier one left (`crates/ui/tests/visual/capture.rs`).
 
+**Killing the app and opening it again (#1188).** `Stack::crash()` ends an app the way a crash does and
+returns a `Crashed`: the page, the liveview build and the server go with no word to anyone, and the
+data and state folders stay as they are. A whole-app server is the test's own runtime, so it is shut
+down with its tasks dropped where they stand and the call returns once its threads are gone (a
+review-lane server is a process and is killed). `Crashed::reopen()` starts a new server, liveview
+build and Chrome over the same folders, with no seed or setup run again, and saves the made-up
+Anthropic key once more, because a whole-app server keeps credentials in this process's memory and a
+real app's keychain keeps them across a restart. The harness lock is held between the two, so no
+other test runs in between. `crates/ui/tests/clickthrough_crash_resume.rs` is the worked example.
+Hold the finder's pieces (`finder_gate.hold()`) first so the run is still working when it is killed.
+
 **A visual page is hidden until it is ready, then drawn once (#1145).** `queue/30k @1440` once failed
 the gate with no change to it: about 300 pixels at the edges of rounded boxes differed by a few
 levels. The page is laid out the same every time. Chrome draws a long page in tiles, and a tile drawn

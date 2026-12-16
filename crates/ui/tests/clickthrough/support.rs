@@ -584,6 +584,7 @@ pub(crate) fn serial() -> MutexGuard<'static, ()> {
 /// What a killed app leaves behind (#1188): the seeded data folder with the state folder beside it
 /// (the saved runs, the draft), the project and its clone, and the harness's lock, held until the
 /// app is opened again so no other test runs between the crash and the reopen.
+#[allow(dead_code)]
 pub struct Crashed {
     data: tempfile::TempDir,
     project: String,
@@ -592,6 +593,7 @@ pub struct Crashed {
     serial: MutexGuard<'static, ()>,
 }
 
+#[allow(dead_code)]
 impl Crashed {
     /// Open the app again over what the crash left: a new server, a new liveview build and a new
     /// Chrome on the same data and state folders, as a person who starts the app again.
@@ -648,6 +650,7 @@ impl Stack {
     /// state folders stay as they are. The server of a whole-app stack is this process's own
     /// runtime: it is shut down with its tasks dropped where they stand, and the call returns only
     /// once its threads are gone, so nothing of the old run writes after the app is opened again.
+    #[allow(dead_code)]
     pub fn crash(self) -> Crashed {
         let Stack {
             data,
@@ -846,7 +849,20 @@ impl Stack {
             )
         });
         let api = format!("{server}/api/projects/{project}");
-        // A reopened app has its seed's state already: setup would write it a second time.
+        // A reopened app has its seed's state already: setup would write it a second time. The one
+        // thing a restart loses is the key: a whole-app server keeps its credentials in this
+        // process's memory (no keychain under CAMERATA_NO_KEYCHAIN), and a real app's keychain
+        // keeps them, so the made-up key the seed saved is saved again before the page opens.
+        if reopened && matches!(mount, Mount::App) {
+            let (status, body) = post_json(
+                &format!("{server}/api/credentials/anthropic_api_key"),
+                &json!({ "value": made_up_secret(&["sk", "ant", "test"]) }),
+            );
+            assert_eq!(
+                status, 200,
+                "saving the key again after the restart: {body}"
+            );
+        }
         if let Some(setup) = seed.setup.filter(|_| !reopened) {
             setup(&SeededProject {
                 server: &server,

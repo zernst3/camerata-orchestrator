@@ -7,6 +7,7 @@
 //! `inspection_screen_tests` mounts it: once with rules proposed and an inspection the server lists
 //! as interrupted, once with the rules proposed and no such inspection.
 
+use dioxus::prelude::*;
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -58,4 +59,33 @@ async fn a_finished_inspection_is_not_offered_over_the_restored_draft() {
     let html = screen.html();
     assert!(!html.contains("Run what remains"), "{html}");
     assert!(!html.contains("saved-inspection-offer"), "{html}");
+}
+
+/// The Inspection screen with rules proposed and a job running (`job-9`).
+fn running_inspection() -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    use_context_provider(|| Signal::new(Some(super::inspection_screen_tests::the_report())));
+    use_context_provider(|| Signal::new(crate::cockpit::CockpitView::Stories));
+    use_context_provider(|| Signal::new(Some("job-9".to_string())));
+    use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
+    rsx! { super::OnboardView { connection: None } }
+}
+
+/// "Stop scan" reads "Stop inspection" wherever the operator sees it (#1188, one word per
+/// concept): the button while the inspection works.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_stop_button_of_a_running_inspection_reads_stop_inspection() {
+    let server = MockServer::start().await;
+    super::inspection_screen_tests::mount_job(&server, "running").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(running_inspection);
+    screen.pump(1_500).await;
+    let html = screen.html();
+    assert!(
+        html.contains("btn-stop"),
+        "a running inspection has its Stop button: {html}"
+    );
+    assert!(html.contains("Stop inspection"), "{html}");
+    assert!(!html.contains("Stop scan"), "{html}");
 }
