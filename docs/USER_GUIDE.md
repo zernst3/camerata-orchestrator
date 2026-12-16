@@ -218,39 +218,47 @@ so `secrets.d.js` stays out.
 
 The other forms a secret takes stay out as well:
 
-- **Secret folders.** Every file below `.ssh`, `.gnupg` or `.aws`, below a folder named `secret`,
-  `secrets`, `credential` or `credentials`, below a dot folder holding one of those words
-  (`.secrets`), below a folder whose name ends in one (`k8s-secrets`; a copy marker or number at
-  the end does not count, so `secrets_backup` and `credentials_2024` are secret folders too) or
-  pairs one with an environment name (`secrets-prod`), and below a dot folder named for a key or
-  token (`.keys`, `.api-keys`), whatever the file is called. Below any other folder whose name
-  holds "secret" or "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no
-  source code extension stay out as unsure and source files are copied, so a folder about secrets
-  keeps its code. A plain folder named for keys (`keys`, `api-keys`, `signing_keys`) works the
-  same way: `keys/acme.json` and `keys/server.pem` stay out and `keys/mod.rs` is copied. A
-  `tokens` folder is copied, because design tokens (`tokens/colors.json`) are a build input, but
-  a file in it whose own name meets a rule (`tokens/api_token.txt`) still stays out. A folder
-  whose name is not valid text cannot be checked, so its files stay out.
+- **Secret folders.** Every file below `.ssh`, `.gnupg` or `.aws` (with a joined digit read as
+  the same name), below a folder named `secret`, `secrets`, `credential` or `credentials`, below
+  a dot folder holding one of those words (`.secrets`), below a folder whose name ends in one
+  (`k8s-secrets`; a copy marker or number at the end does not count, so `secrets_backup` and
+  `credentials_2024` are secret folders too) or pairs one with an environment name
+  (`secrets-prod`, `secrets-prod2`), and below a dot folder named for a key or token (`.keys`,
+  `.api-keys`), whatever the file is called. Below any other folder whose name holds "secret" or
+  "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no source code extension
+  stay out as unsure and source files are copied, so a folder about secrets keeps its code. A
+  plain folder named for keys (`keys`, `api-keys`, `signing_keys`) works the same way:
+  `keys/acme.json` and `keys/server.pem` stay out and `keys/mod.rs` is copied. A `tokens` folder
+  is copied, because design tokens (`tokens/colors.json`) are a build input, but a file in it
+  whose own name meets a rule (`tokens/api_token.txt`) still stays out. A folder whose name is
+  not valid text cannot be checked, so its files stay out.
 - **Key or token names.** A file with `key`, `keys`, `token`, `tokens`, `apikey` or `apikeys` as a
   word of its name and no source code extension (`api_key.sh`, `deploy-token.sh`, a bare `token`,
   `service-account-key.json`). A source file with one of those words as a dotted part or beside an
-  environment name (`prod.token.js`, `prod-token.js`) stays out as unsure; `token.rs` and
-  `cache_key.rs` are copied. A source file named for a kind of key or token stays out as unsure:
-  `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
-  `service`, `account`, `secret`, `ssh`, `jwt`, `client`, `session` or `oauth` right before `key`,
-  `keys`, `token` or `tokens`, or joined to it (`api_key.py`, `access_token.js`, `private-key.ts`,
-  `authtoken.js`, `secret_key.py`, `ssh_key.py`, `client_token.js`, `session_token.py`,
-  `oauth_token.py`). A word after it is not a qualifier, so `token_auth.py`, `token_client.js`
-  and `token.service.ts` are copied, and so are `client.js` and `session_store.py`. A digit
-  joined to one of these words does not hide it (`api_key2.txt`, `token2.txt`, `oauth2_token.py`
-  and the folder `secrets2` are read as the word; `token2.rs` is copied). Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
-  `id_ecdsa_sk` and `id_ed25519_sk`, also with a suffix after a separator (`id_rsa.bak`,
-  `id_ed25519_work`, `id_rsa~`); a name ending in `.pub` is copied. `.env` files are `.env` and
-  `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`),
-  direnv's `.envrc` (also with a suffix), any file with the `env` extension (`prod.env`,
-  `app.env`) and a name with a dotted `env` part followed only by environment names, copy
-  markers or numbers (`prod.env.bak`, `prod.env~`, `app.env.local`, `app.env.production`);
-  `.envoy.yml`, `env.ts`, `README.env.md` and `app.env.example` are copied.
+  environment name (`prod.token.js`, `prod-token.js`, `token-prod2.js`) stays out as unsure;
+  `token.rs` and `cache_key.rs` are copied. A source file named for a kind of key or token stays
+  out as unsure: `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`,
+  `bearer`, `service`, `account`, `secret`, `ssh`, `jwt`, `client`, `session`, `oauth`,
+  `encryption` or `id` (or a plural of one), right before `key`, `keys`, `token` or `tokens`, or
+  joined to it (`api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`,
+  `secret_key.py`, `ssh_key.py`, `client_token.js`, `session_token.py`, `sessions_token.py`,
+  `oauth_token.py`, `encryption_key.py`, `id_token.py`). A word after it is not a qualifier, so
+  `token_auth.py`, `token_client.js` and `token.service.ts` are copied, and so are `client.js`
+  and `session_store.py`. A digit joined to one of these words does not hide it (`api_key2.txt`,
+  `token2.txt`, `oauth2_token.py`, `secrets-prod2.js` and the folders `secrets2` and
+  `secrets-prod2` are read as the word; `token2.rs` is copied). A digit joined to an exact name
+  counts as the same name (`.env2`, `id_rsa2`), while `id_rsa2.pub` is copied. Private SSH keys
+  are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `id_ecdsa_sk` and `id_ed25519_sk`, also with
+  a suffix after a separator (`id_rsa.bak`, `id_ed25519_work`, `id_rsa~`) or a joined digit
+  (`id_rsa2`); a name ending in `.pub` is copied. `.env` files are `.env` and `.env` with any
+  suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`), direnv's
+  `.envrc` (also with a suffix), any file with the `env` extension (`prod.env`, `app.env`), a
+  name with a dotted `env` part followed only by environment names, copy markers or numbers
+  (`prod.env.bak`, `prod.env~`, `app.env.local`, `app.env.production`) or by a common non-source
+  suffix (`app.env.test`, `app.env.ci`, `app.env.save`, `app.env.txt`), and a name that starts
+  with `env` followed by an environment or copy word (`env.local`, `env.prod`, `env.backup`);
+  `.envoy.yml`, `env.ts`, `environment.ts`, `env`, `README.env.md` and `app.env.example` are
+  copied.
 - **Separators.** Every character that is not a letter or digit separates words as a dot does
   (`-`, `_`, a space, `~`, `+`, brackets and wide or no-break spaces): a source file whose name
   ends in `secret`, `secrets`, `credential` or `credentials` after one (`prod-secrets.js`,
