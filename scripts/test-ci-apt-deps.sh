@@ -72,6 +72,13 @@ echo "$2:"
 echo "  Installed: (none)"
 if [ -e "$STUB_STATE/archive" ]; then
   echo "  Candidate: 3.24.41-4ubuntu1"
+  # A long listing after the Candidate line, written a moment later: a reader that stops at the
+  # first match closes the pipe, and the writer dies of SIGPIPE (#1105).
+  if [ -n "${SLOW_POLICY_TAIL:-}" ]; then
+    sleep 0.3
+    echo "  Version table:"
+    echo "     3.24.41-4ubuntu1 500"
+  fi
 else
   echo "  Candidate: (none)"
 fi
@@ -142,6 +149,14 @@ run install-fails-twice 1 2
 [ "$installs" -eq 2 ] || fail "$installs installs, want 2 (one retry, no more)"
 grep -q "runner fault" "$T/out" || fail "the failure does not name the runner fault"
 every_install_is_whole
+
+# 6. `apt-cache policy` writes more after the Candidate line (#1105: in the test image's build the
+#    probe failed on a healthy archive because grep -q closed the pipe and, under pipefail, the
+#    writer's SIGPIPE read as "no candidate"). The archive is listed; the script must say so.
+SLOW_POLICY_TAIL=1 run slow-policy-listing 1 0
+[ "$status" -eq 0 ] || fail "exit $status, want 0 (a healthy archive read as missing)"
+[ "$updates" -eq 1 ] || fail "$updates updates, want 1"
+unset SLOW_POLICY_TAIL
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
