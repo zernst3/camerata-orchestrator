@@ -261,6 +261,10 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         )>::None
     });
     let mut resume_retrying = use_signal(|| false);
+    // The job a failed proposal left with nobody to follow it: `resume_job` is its id while no
+    // results are mounted to poll it, and `resume_job_over` is true once it has ended.
+    let mut resume_job = use_signal(|| Option::<String>::None);
+    let mut resume_job_over = use_signal(|| false);
     let mut active_audit_job = use_context::<Signal<Option<String>>>();
     // Captured here, in the render body, as `poll_job` requires (see BOMBE-SILENT-MISS there).
     let loading_count = use_context::<crate::loading::LoadingCount>();
@@ -290,6 +294,8 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         saved_plan.set(None);
         saved_error.set(None);
         resume_failure.set(None);
+        resume_job.set(None);
+        resume_job_over.set(false);
         saved_busy.set(true);
         spawn(async move {
             // The Bombe runs from the start request to the end of the job; the scan results
@@ -318,6 +324,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                         Err(failure) => resume_failure.set(Some((repos.clone(), failure))),
                     }
                     super::saved_inspections::wait_for_audit_job(&jid).await;
+                    resume_job_over.set(true);
                 },
             )
             .await;
@@ -343,11 +350,33 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         resume_retrying.set(true);
         spawn(async move {
             match super::propose::propose_rules(&repos).await {
-                Ok(report) => scan.set(Some(report)),
+                Ok(report) => {
+                    // The results mount and pick the job up from `active_audit_job`: give it
+                    // back if it was let go while the failure was up.
+                    let let_go = resume_job.peek().clone();
+                    if let Some(jid) = let_go {
+                        active_audit_job.set(Some(jid));
+                        resume_job.set(None);
+                    }
+                    scan.set(Some(report));
+                }
                 Err(failure) => resume_failure.set(Some((repos, failure))),
             }
             resume_retrying.set(false);
         });
+    });
+    // A failed proposal leaves no results mounted, and the results are what clear the running job
+    // when it ends. Once the job is over with the failure still up, nothing follows it: let it go
+    // here, so the screen is not left "running" for good if Retry is never pressed. Retry gives it
+    // back to the results it brings.
+    use_effect(move || {
+        let failing = resume_failure().is_some();
+        let over = resume_job_over();
+        let running = active_audit_job.peek().clone();
+        if job_to_let_go(failing, over, running.as_deref()) {
+            resume_job.set(running);
+            active_audit_job.set(None);
+        }
     });
     let on_saved_resume = {
         let mut start = start_saved_job.clone();
@@ -738,6 +767,13 @@ pub(super) fn ScanReposButton(
 
 /// Why Propose rules failed, in plain words, with a Retry (#1187). Never shown for a success, and
 /// shown for every failure: a cause the desktop cannot place still has its sentence and its Retry.
+/// Whether the running job is let go of by the screen (#1188): a failed proposal is up, so no
+/// results are mounted to follow the job, and the job is over, so nothing will end it either.
+/// Letting it go stops the screen reading as running for good when Retry is never pressed.
+fn job_to_let_go(failing: bool, job_over: bool, running: Option<&str>) -> bool {
+    failing && job_over && running.is_some()
+}
+
 #[component]
 pub(super) fn ProposeFailureNotice(
     failure: camerata_ui_core::propose_failure::ProposeFailure,

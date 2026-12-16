@@ -13412,17 +13412,26 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   was asked. It then follows the way out the refusal names up to the pre-flight of a new
   inspection, whose Start is on, and does not press it.
   The crash and Stop resume (#1188) has its own test binary too,
-  `crates/ui/tests/clickthrough_crash_resume.rs` (target `clickthrough_crash_resume`). Its tests
-  start an inspection by clicks with the finder's pieces held, then cut it short: `Stack::crash`
-  kills the page, the liveview build and the server, leaving the data and state folders as they are
-  (the in-process server's runtime is shut down with its tasks dropped where they stand, so the run's
-  lock is released as the operating system does it for a killed process), and `Crashed::reopen`
-  opens the app again over them. The Stop test presses **Stop inspection** first. Both then open the
-  project, continue where it left off, read that **Run what remains** is on screen (not hidden),
-  run it and compare the finished inspection's findings, line by line and with their counts, to an
-  uninterrupted inspection of the same seed: none lost, none doubled. A third test arms a one-shot
-  503 on Propose rules (`AppServer::fail_next_propose`) before Start and reads the notice with its
-  Retry. A watchdog
+  `crates/ui/tests/clickthrough_crash_resume.rs` (target `clickthrough_crash_resume`). Its server is
+  a process of its own: the test binary started again with one environment variable
+  (`clickthrough/app_process.rs`; the recorded judgments are test support that never exists in the
+  server binary, so the server binary cannot stand in). Its tests seed a repository the finder cuts
+  into six pieces, start an inspection by clicks, let two pieces run and be stored, and hold the
+  rest. `Stack::crash` then sends the server process SIGKILL, so no destructor runs, and the test
+  reads from disk what a kill leaves: the run still says `running`, its `lock.json` names a holder
+  that is gone (`run_store::liveness_of` says stale), its open segment ends at its last save, and no
+  scan mirror is left. `Stack::close` is the other end, for the Stop test: the process exits on its
+  own after **Stop inspection**, and the run says it did not finish, the lock is let go and the
+  segment is closed. `Crashed::reopen` starts a new server process, liveview build and Chrome over
+  the same folders. The tests then open the project, continue where it left off, read that **Run
+  what remains** is on screen (not hidden), run it and compare what the screen shows (the findings,
+  the Queue rows, the banner of parts that did not run), the saved inspection's end state, the
+  exported CSV rows and the finder's piece count to an uninterrupted inspection of the same seed:
+  none lost, none doubled, and the reopened server sent only the pieces that were not stored. A
+  third test arms a one-shot 503 on Propose rules (`ScanFaults`, #1187) and reads the notice with
+  its Retry. The cut lands inside the finder, after the deterministic tools: those run on a
+  scan mirror, which only exists while they run, and the harness's fake tools finish at once, so a
+  kill during the tools (which does leave a mirror, swept later) is not exercised. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
 **The dead API address (#887).** Every Anthropic URL (Messages, count tokens, Message Batches,
@@ -13801,7 +13810,9 @@ stays away, so one screen never has two. The panel is also kept away while a job
 `propose::propose_rules`, not `scan_repos(..).ok()`: a failure is kept with its repositories in
 `resume_failure` and drawn as `ProposeFailureNotice` (the failure mapping of #1187,
 `camerata_ui_core::propose_failure`) with a **Retry** that asks again; the job runs on meanwhile and
-ends in the saved inspection either way. **Stop inspection** is the one word for the button (and the
+ends in the saved inspection either way. With the failure still up when the job ends, nothing is
+mounted to follow the job, so the screen lets it go (`resume_job`, so it is not left "running" for
+good when Retry is never pressed) and **Retry** gives it back to the results it brings. **Stop inspection** is the one word for the button (and the
 stall warning's), `scan_results.rs`.
 
 *Lock order (#644).* Every place that changes a saved run (`RunStore::open`, `open_for_resume`,

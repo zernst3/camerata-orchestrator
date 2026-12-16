@@ -364,16 +364,22 @@ by the same watchdog (`crates/ui/tests/common/watchdog.rs`). Each of their scree
 browser context of its own, disposed of after it even when the shot fails, so no page sees the
 storage, history or cache an earlier one left (`crates/ui/tests/visual/capture.rs`).
 
-**Killing the app and opening it again (#1188).** `Stack::crash()` ends an app the way a crash does and
-returns a `Crashed`: the page, the liveview build and the server go with no word to anyone, and the
-data and state folders stay as they are. A whole-app server is the test's own runtime, so it is shut
-down with its tasks dropped where they stand and the call returns once its threads are gone (a
-review-lane server is a process and is killed). `Crashed::reopen()` starts a new server, liveview
-build and Chrome over the same folders, with no seed or setup run again, and saves the made-up
-Anthropic key once more, because a whole-app server keeps credentials in this process's memory and a
-real app's keychain keeps them across a restart. The harness lock is held between the two, so no
-other test runs in between. `crates/ui/tests/clickthrough_crash_resume.rs` is the worked example.
-Hold the finder's pieces (`finder_gate.hold()`) first so the run is still working when it is killed.
+**Killing the app and opening it again (#1188).** `Stack::open_app_process(seed)` serves the whole
+app from a server that is a process of its own: the test binary started again
+(`clickthrough/app_process.rs`), because the recorded judgments exist only in a test build. The
+binary defines a `#[test]` named `serve_the_app_as_a_process` that calls `app_process::serve_if_asked()`
+(run on its own it checks the harness piece). The test's hand on that server is
+`stack.app_process()`: `hold_after(n)` lets `n` finder pieces send and holds the rest until
+`open_gate()`, `piece_runs()` counts the pieces sent, `fail_next_propose(status)` forces one failed
+Propose rules. `Stack::crash()` sends the server SIGKILL (no destructor runs) and `Stack::close()`
+lets it exit on its own; both end the page, the liveview build and the proxy too, and return a
+`Crashed`, which keeps the data and state folders. Read what the end left under
+`<state>/camerata/runs/<id>/` (`run.json`, `lock.json`, `checkpoints/`) before opening the app
+again. `Crashed::reopen()` starts a new server process, liveview build and Chrome over the same
+folders, with no seed or setup run again, and saves the made-up Anthropic key once more, because a
+server under the no-keychain switch keeps credentials in memory and a real app's keychain keeps them
+across a restart. The harness lock is held between the two, so no other test runs in between.
+`crates/ui/tests/clickthrough_crash_resume.rs` is the worked example.
 
 **A visual page is hidden until it is ready, then drawn once (#1145).** `queue/30k @1440` once failed
 the gate with no change to it: about 300 pixels at the edges of rounded boxes differed by a few

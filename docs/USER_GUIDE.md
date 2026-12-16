@@ -2377,7 +2377,7 @@ limit of at least $318.20." Two buttons:
 the inspection as Cancelled). A job shows a progress bar and `done/total passes · N finding(s) so far` (with
 `· M NOT RUN (spend limit)` when the limit stopped some). A multi-repo run lists the repos in scope,
 scanned one at a time. The **Deterministic scan** box shows per-tool progress. After about two
-minutes with no progress an amber warning reads "No progress for 2m ... inspection may be stalled" with
+minutes with no progress an amber warning reads "No progress for 2m ...: the inspection may be stalled" with
 its own **■ Stop inspection**; it is informational and the inspection continues until stopped or finished. An **Agent
 activity** drawer shows the AI's live prompt and output. The background animation (the Bombe) runs
 while the scan runs (the Bombe toggle is in Settings, §17).
@@ -5724,7 +5724,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 
 | Message or symptom | What it means | What to do |
 |---|---|---|
-| "No progress for 2m ... inspection may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop inspection**. |
+| "No progress for 2m ...: the inspection may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop inspection**. |
 | "Paused before going over the approved amount..." | The cost projection passed the spend limit (§3c). | **Approve and continue** then **Confirm and resume**; or **Stop here**. |
 | "Incomplete: N pass(es) or stage(s) did not run" | A part failed or the spend limit stopped it. | Read the list, then **Run what remains**. Do not give a client the result. |
 | "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it), or the spend limit cannot count what it already spent (a stored reply recorded no cost and its model has no list price). **Start: run only these parts** stays on screen but is switched off; hovering over it or focusing it gives the same reason, and pressing it sends nothing. | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. When the spend limit cannot count the run, start the inspection again from the Inspection setup to run it under a limit. |

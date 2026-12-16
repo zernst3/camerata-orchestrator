@@ -122,24 +122,6 @@ async fn in_scope(State(judgments): State<Judgments>, req: Request, next: Next) 
     .await
 }
 
-/// One-shot fault on Propose rules (#1188): while `armed`, the next `POST /api/onboard/scan` is
-/// answered 503 and the fault is spent. Network trouble is hard to force for real, and the click
-/// through needs the desktop to meet exactly one failed Propose rules and then a good one.
-async fn fail_propose_once(
-    State(armed): State<Arc<AtomicBool>>,
-    req: Request,
-    next: Next,
-) -> Response {
-    let is_propose =
-        req.method() == axum07::http::Method::POST && req.uri().path() == "/api/onboard/scan";
-    if is_propose && armed.swap(false, Ordering::SeqCst) {
-        let mut refused = Response::new(axum07::body::Body::from("service unavailable"));
-        *refused.status_mut() = axum07::http::StatusCode::SERVICE_UNAVAILABLE;
-        return refused;
-    }
-    next.run(req).await
-}
-
 /// The proxy every provider client of an in-process server is pointed at. It refuses each
 /// connection and keeps its first line (`CONNECT api.anthropic.com:443 HTTP/1.1`), so a model call
 /// that bypassed the seams is seen, not just refused.
@@ -204,12 +186,26 @@ impl Refusals {
 /// working. Open unless a test closes it; a closed gate only delays a piece's first send, so the
 /// run itself is unchanged. The live view polls every second and a half, and the recorded run
 /// can end inside one poll, so without a hold no poll may ever see it running.
-#[derive(Default)]
+///
+/// It can also let a number of pieces start and hold the rest ([`Self::hold_after`], #1188): a
+/// run cut short with some of its pieces done and stored.
 pub struct FinderGate {
     closed: AtomicBool,
+    /// How many more pieces may send their first request: `usize::MAX` for no limit.
+    first_sends_left: AtomicUsize,
 }
 
-// Used by the live scan view lane only; the `clickthrough` binary builds this file too.
+impl Default for FinderGate {
+    fn default() -> Self {
+        Self {
+            closed: AtomicBool::new(false),
+            first_sends_left: AtomicUsize::new(usize::MAX),
+        }
+    }
+}
+
+// Used by the live scan view lane and the crash lane only; the `clickthrough` binary builds this
+// file too.
 #[allow(dead_code)]
 impl FinderGate {
     /// Hold every piece before its first send until the returned hold is dropped. Dropping it
@@ -221,6 +217,37 @@ impl FinderGate {
         GateHold(self.clone())
     }
 
+    /// Let `n` more pieces send their first request and hold every piece after them, until the
+    /// returned hold is dropped. A piece that has started runs to its end (its follow-up turns
+    /// are not held), so `n` pieces finish and are stored while the rest wait for their turn.
+    #[must_use = "the gate opens again when the hold is dropped"]
+    pub fn hold_after(self: &Arc<Self>, n: usize) -> GateHold {
+        self.first_sends_left.store(n, Ordering::SeqCst);
+        GateHold(self.clone())
+    }
+
+    /// A piece's first send: waits while the gate is closed or its allowance is spent.
+    async fn pass_first(&self) {
+        loop {
+            if !self.closed.load(Ordering::SeqCst) {
+                let left = self.first_sends_left.load(Ordering::SeqCst);
+                if left == usize::MAX {
+                    return;
+                }
+                if left > 0
+                    && self
+                        .first_sends_left
+                        .compare_exchange(left, left - 1, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok()
+                {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// A follow-up turn of a piece that has started: waits only while the gate is closed.
     async fn pass(&self) {
         while self.closed.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -228,13 +255,15 @@ impl FinderGate {
     }
 }
 
-/// A closed [`FinderGate`]: open again when dropped. (Built by the live scan view lane only.)
+/// A closed [`FinderGate`]: open again when dropped. (Built by the live scan view lane and the
+/// crash lane only.)
 #[allow(dead_code)]
 pub struct GateHold(Arc<FinderGate>);
 
 impl Drop for GateHold {
     fn drop(&mut self) {
         self.0.closed.store(false, Ordering::SeqCst);
+        self.0.first_sends_left.store(usize::MAX, Ordering::SeqCst);
     }
 }
 
@@ -253,7 +282,7 @@ impl PieceAgent for Gated {
         brief: &str,
         limits: &PieceLimits,
     ) -> anyhow::Result<AgentRun> {
-        self.gate.pass().await;
+        self.gate.pass_first().await;
         self.inner.run(room, brief, limits).await
     }
 
@@ -396,9 +425,6 @@ pub struct AppServer {
     pub finder_gate: Arc<FinderGate>,
     /// The fake batch API the other passes went through (its accepted items).
     pub batches: Arc<Batches>,
-    /// Arms the one-shot fault on Propose rules (see [`fail_propose_once`]).
-    #[allow(dead_code)]
-    pub propose_fault: Arc<AtomicBool>,
     /// The refusing proxy's count when this server started, and when its stack had opened.
     refused_at_start: usize,
     refused_at_open: AtomicUsize,
@@ -498,13 +524,8 @@ impl AppServer {
             }
             None => state,
         };
-        let propose_fault = Arc::new(AtomicBool::new(false));
         let app = camerata_server::router(state)
-            .layer(middleware::from_fn_with_state(judgments, in_scope))
-            .layer(middleware::from_fn_with_state(
-                propose_fault.clone(),
-                fail_propose_once,
-            ));
+            .layer(middleware::from_fn_with_state(judgments, in_scope));
 
         let listener = TcpListener::bind("127.0.0.1:0").expect("the server binds");
         let port = listener.local_addr().expect("an address").port();
@@ -531,7 +552,6 @@ impl AppServer {
             scan_faults,
             finder_gate,
             batches,
-            propose_fault,
             refused_at_start,
             refused_at_open: AtomicUsize::new(refused_at_start),
             dead_at_start,
@@ -587,20 +607,19 @@ impl AppServer {
     }
 }
 
+// Used by the crash lane's server process (`app_process.rs`); the other lanes never read these.
 #[allow(dead_code)]
 impl AppServer {
-    /// The next Propose rules the server gets fails with a 503, once.
-    pub fn fail_next_propose(&self) {
-        self.propose_fault.store(true, Ordering::SeqCst);
+    /// Run `task` on the server's own runtime, so it lives and dies with the server.
+    pub fn spawn(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
+        if let Some(runtime) = &self.runtime {
+            runtime.spawn(task);
+        }
     }
 
-    /// End the server the way a crash does (#1188): every task, an inspection mid-run included, is
-    /// dropped where it stands, with no word to any run's store. Returns once the runtime's threads
-    /// are gone (or after ten seconds), so a task of the old run cannot write after the call.
-    pub fn kill(mut self) {
-        if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_timeout(Duration::from_secs(10));
-        }
+    /// How many finder pieces (not the joints pass) have been sent to the finder's wire so far.
+    pub fn piece_runs(&self) -> usize {
+        self.finder.piece_runs.load(Ordering::SeqCst)
     }
 }
 

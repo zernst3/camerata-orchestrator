@@ -1802,7 +1802,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         div { class: "run-stall-warning scan-stall-warning",
                             div { class: "run-stall-warning-head",
                                 span { class: "run-stall-icon", "\u{26a0}" }
-                                span { class: "run-stall-title", "No progress for {format_idle(idle)} — inspection may be stalled" }
+                                span { class: "run-stall-title", "No progress for {format_idle(idle)}: the inspection may be stalled" }
                                 button {
                                     class: "btn-stop btn-stop-stall",
                                     onclick: move |_| {

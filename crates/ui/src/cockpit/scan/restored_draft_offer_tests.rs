@@ -89,3 +89,58 @@ async fn the_stop_button_of_a_running_inspection_reads_stop_inspection() {
     assert!(html.contains("Stop inspection"), "{html}");
     assert!(!html.contains("Stop scan"), "{html}");
 }
+
+/// A restored draft whose last result is an incomplete one (a failed pass, saved as run `r1`).
+async fn draft_with_an_incomplete_result(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/api/onboard/draft"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "scan": {
+                "repos": ["me/api"], "files_scanned": 1, "findings": [],
+                "proposed_rules": [], "gated": false
+            },
+            "audit": {
+                "repos": ["me/api"], "files_scanned": 1, "findings": [],
+                "proposed_rules": [], "gated": false, "run_id": "r1",
+                "failed_passes": [{
+                    "repo": "me/api", "pass": "fix-specific generation",
+                    "reason": "the run stopped", "class": "spend_limit"
+                }]
+            }
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/draft"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+        .mount(server)
+        .await;
+}
+
+/// One button to finish an inspection, not two (#1188): the incomplete result on screen carries
+/// its own **Run what remains**, so the saved inspections panel, which lists the same run as
+/// interrupted, does not draw a second one beside it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_incomplete_result_on_screen_and_an_unfinished_saved_run_draw_one_run_what_remains() {
+    let server = MockServer::start().await;
+    listing(&server, "interrupted").await;
+    draft_with_an_incomplete_result(&server).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_proposed);
+    screen.pump(1_500).await;
+    let html = screen.html();
+    assert!(
+        html.contains("Inspect code against selected rules"),
+        "the restored draft is open: {html}"
+    );
+    assert!(
+        html.contains("the run stopped") || html.contains("fix-specific generation"),
+        "the incomplete result is on screen: {html}"
+    );
+    assert_eq!(
+        html.matches("scan-run-what-remains").count(),
+        1,
+        "exactly one Run what remains button: {html}"
+    );
+}

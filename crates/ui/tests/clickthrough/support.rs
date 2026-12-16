@@ -36,6 +36,8 @@ use crate::app_server::AppServer;
 #[path = "../common/watchdog.rs"]
 mod watchdog;
 use watchdog::{watchdog, Killed};
+#[path = "app_process.rs"]
+pub mod app_process;
 #[path = "press.rs"]
 mod press;
 use press::{Unpressed, PRESS_JS};
@@ -564,6 +566,17 @@ enum Mount {
     Review,
     /// The whole app, from the Projects home (`--app`).
     App,
+    /// The whole app, as `App`, with the server as a process of its own that the test can kill
+    /// with SIGKILL (#1188, `app_process.rs`).
+    AppProcess,
+}
+
+impl Mount {
+    /// Whether this mounts the whole app, from the Projects home, on the test rig's server (the
+    /// recorded judgments in scope, the dead API address): in this process or in its own.
+    fn is_app(self) -> bool {
+        matches!(self, Self::App | Self::AppProcess)
+    }
 }
 
 /// The server a stack's liveview build reads through the proxy.
@@ -572,6 +585,8 @@ enum Server {
     Process(Killed),
     /// The router in this process, with the recorded judgments in scope (the whole app).
     InProcess(Box<AppServer>),
+    /// The same server as a process of its own, started again from this test binary (#1188).
+    Child(app_process::ProcessServer),
 }
 
 /// Tests share one machine and one Chrome install: run them one at a time.
@@ -581,7 +596,7 @@ pub(crate) fn serial() -> MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// What a killed app leaves behind (#1188): the seeded data folder with the state folder beside it
+/// What an app that ended leaves behind (#1188): the seeded data folder with the state folder beside it
 /// (the saved runs, the draft), the project and its clone, and the harness's lock, held until the
 /// app is opened again so no other test runs between the crash and the reopen.
 #[allow(dead_code)]
@@ -595,6 +610,11 @@ pub struct Crashed {
 
 #[allow(dead_code)]
 impl Crashed {
+    /// The state folder the app wrote its runs under, as the end left it.
+    pub fn state_dir(&self) -> PathBuf {
+        self.data.path().join("state")
+    }
+
     /// Open the app again over what the crash left: a new server, a new liveview build and a new
     /// Chrome on the same data and state folders, as a person who starts the app again.
     pub fn reopen(self) -> Stack {
@@ -645,13 +665,25 @@ impl Stack {
         std::fs::write(&file, (now + 10_000).to_string()).expect("the undo clock file");
     }
 
-    /// Kill the app the way a crash does (#1188): the page, the liveview build and the server go
-    /// with no word to anyone, so nothing a run was still writing is finished, and the data and
-    /// state folders stay as they are. The server of a whole-app stack is this process's own
-    /// runtime: it is shut down with its tasks dropped where they stand, and the call returns only
-    /// once its threads are gone, so nothing of the old run writes after the app is opened again.
+    /// Kill the app the way a crash does (#1188): the server process gets SIGKILL, so no destructor
+    /// runs and the run it was working on keeps its lock file, its open segment and its status
+    /// exactly as the kill left them. Then the page, the liveview build and the proxy go too, and
+    /// the data and state folders stay as they are. Only a stack whose server is a process of its
+    /// own can end ([`Stack::open_app_process`]).
     #[allow(dead_code)]
     pub fn crash(self) -> Crashed {
+        self.end(false)
+    }
+
+    /// Close the app the way an operator does: the server process ends on its own with a success
+    /// status, the page and the rest go, and the data and state folders stay. What a run left is
+    /// what it wrote before, with nothing killed in the middle (after a **Stop inspection**).
+    #[allow(dead_code)]
+    pub fn close(self) -> Crashed {
+        self.end(true)
+    }
+
+    fn end(self, clean: bool) -> Crashed {
         let Stack {
             data,
             project,
@@ -666,14 +698,18 @@ impl Stack {
             _serial,
             ..
         } = self;
+        match _server {
+            Server::Child(server) if clean => server.quit(),
+            Server::Child(server) => server.sigkill(),
+            Server::InProcess(_) | Server::Process(_) => panic!(
+                "only a stack whose server is a process of its own can end \
+                 (Stack::open_app_process)"
+            ),
+        }
         drop(tab);
         drop(_browser);
         drop(_liveview);
         drop(_proxy);
-        match _server {
-            Server::InProcess(server) => server.kill(),
-            Server::Process(child) => drop(child),
-        }
         drop(_watchdog);
         Crashed {
             data,
@@ -696,6 +732,14 @@ impl Stack {
     /// Chrome. Waits until the Projects home has drawn and its first reads have landed.
     pub fn open_app(seed: Seed) -> Self {
         Self::open_with(seed, None, |_| {}, Mount::App)
+    }
+
+    /// [`Self::open_app`] with the server as a process of its own (the test binary started again,
+    /// `app_process.rs`), which [`Self::crash`] kills with SIGKILL. The binary defines the entry
+    /// test [`app_process::ENTRY`].
+    #[allow(dead_code)]
+    pub fn open_app_process(seed: Seed) -> Self {
+        Self::open_with(seed, None, |_| {}, Mount::AppProcess)
     }
 
     /// [`Self::open_app`], with `prepare` run over the seeded data folder before the server starts:
@@ -836,6 +880,12 @@ impl Stack {
                 let port = server.port;
                 (Server::InProcess(Box::new(server)), port)
             }
+            Mount::AppProcess => {
+                let server =
+                    app_process::ProcessServer::start(data.path(), logs.path(), app_process::ENTRY);
+                let port = server.port;
+                (Server::Child(server), port)
+            }
         };
         let server = format!("http://127.0.0.1:{server_port}");
         wait_until(PATIENCE, || {
@@ -853,7 +903,7 @@ impl Stack {
         // thing a restart loses is the key: a whole-app server keeps its credentials in this
         // process's memory (no keychain under CAMERATA_NO_KEYCHAIN), and a real app's keychain
         // keeps them, so the made-up key the seed saved is saved again before the page opens.
-        if reopened && matches!(mount, Mount::App) {
+        if reopened && mount.is_app() {
             let (status, body) = post_json(
                 &format!("{server}/api/credentials/anthropic_api_key"),
                 &json!({ "value": made_up_secret(&["sk", "ant", "test"]) }),
@@ -870,7 +920,7 @@ impl Stack {
                 project: &project,
                 data: data.path(),
                 clone: &clone,
-                in_process: matches!(mount, Mount::App),
+                in_process: mount.is_app(),
             });
         }
 
@@ -884,7 +934,7 @@ impl Stack {
             Mount::Review => {
                 liveview.args(["liveview", "--project", &project, "--port", "0"]);
             }
-            Mount::App => {
+            Mount::App | Mount::AppProcess => {
                 // The app's build guard compares the server's data folder with its own.
                 liveview
                     .args(["liveview", "--app", "--port", "0"])
@@ -952,8 +1002,10 @@ impl Stack {
         // The watchdog is up before Chrome is: if this process dies between the two, the
         // profile folder still names every Chrome process to kill.
         let mut pids = vec![lv_guard.0.id()];
-        if let Server::Process(child) = &server_guard {
-            pids.push(child.0.id());
+        match &server_guard {
+            Server::Process(child) => pids.push(child.0.id()),
+            Server::Child(server) => pids.push(server.pid()),
+            Server::InProcess(_) => {}
         }
         let early_watch = watchdog("click-through-watchdog", &pids, &profile);
         let browser = Browser::new(options).expect("Chrome starts");
@@ -987,8 +1039,10 @@ impl Stack {
             _serial: serial,
         };
         stack.load_page();
-        if let Server::InProcess(server) = &stack._server {
-            server.opened();
+        match &stack._server {
+            Server::InProcess(server) => server.opened(),
+            Server::Child(server) => server.opened(),
+            Server::Process(_) => {}
         }
         stack
     }
@@ -1005,7 +1059,7 @@ impl Stack {
                 self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
                 self.settle(before, &["/review/tree"]);
             }
-            Mount::App => {
+            Mount::App | Mount::AppProcess => {
                 self.wait_for_screen(&PROJECTS_HOME);
                 self.settle(before, PROJECTS_HOME.boot_reads);
             }
@@ -1101,7 +1155,21 @@ impl Stack {
     pub fn app_server(&self) -> &AppServer {
         match &self._server {
             Server::InProcess(server) => server,
-            Server::Process(_) => panic!("only a whole-app stack (Stack::open_app) has one"),
+            Server::Process(_) | Server::Child(_) => {
+                panic!("only a whole-app stack (Stack::open_app) has one")
+            }
+        }
+    }
+
+    /// The server process of a stack opened with [`Self::open_app_process`]: the test's hand on
+    /// the finder gate and the finder's counts.
+    #[allow(dead_code)]
+    pub fn app_process(&self) -> &app_process::ProcessServer {
+        match &self._server {
+            Server::Child(server) => server,
+            Server::InProcess(_) | Server::Process(_) => {
+                panic!("only a stack opened with Stack::open_app_process has one")
+            }
         }
     }
 
@@ -1482,6 +1550,7 @@ impl Stack {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .len()
             }
+            Server::Child(s) => s.recorded_answers(),
             Server::Process(_) => 0,
         };
         let usage = get_json(&format!("{}/api/usage", self.server));
@@ -1498,8 +1567,12 @@ impl Stack {
                 "tokens were spent: {usage}"
             );
         }
-        if let Server::InProcess(server) = &self._server {
-            let (after_open, during_seed) = server.provider_connections();
+        let connections = match &self._server {
+            Server::InProcess(server) => Some(server.provider_connections()),
+            Server::Child(server) => Some(server.model_calls()),
+            Server::Process(_) => None,
+        };
+        if let Some((after_open, during_seed)) = connections {
             assert!(
                 after_open.is_empty(),
                 "a model provider was asked for something after the stack opened: {after_open:?} \
