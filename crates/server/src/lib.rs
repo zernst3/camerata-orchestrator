@@ -1932,6 +1932,9 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/onboard/draft",
+            // An inspection of 10,000 findings is several megabytes; the framework's 2 MiB default
+            // refused its save, silently losing "Continue where you left off" (#1137). The handler reads
+            // the body itself with this route's own limit; no other route's limit moves.
             get(onboard_draft_get).post(onboard_draft_save),
         )
         .route("/api/onboard/draft/clear", post(onboard_draft_clear))
@@ -5171,6 +5174,9 @@ pub fn readme_version_line(version: &ManifestVersion, replaces_seal: Option<&str
 }
 
 /// The README's words for an inspection saved before its scanning build was recorded.
+/// The largest saved-inspection draft the server takes: room for tens of thousands of findings.
+pub const ONBOARD_DRAFT_BODY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
+
 pub const SCANNED_WITH_NOT_RECORDED: &str = "not recorded";
 
 impl ManifestProvenance {

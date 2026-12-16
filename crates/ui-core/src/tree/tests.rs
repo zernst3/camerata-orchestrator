@@ -455,6 +455,7 @@ fn a_row_with_both_duplicate_sources_gets_exactly_one_possible_duplicate_chip() 
         rule_id: "SEC-B-1".to_string(),
         path: "src/a.rs".to_string(),
         line: 11,
+        group_id: String::new(),
     });
     row.same_place_as = vec![SamePlaceView {
         fix_id: "ab12".to_string(),

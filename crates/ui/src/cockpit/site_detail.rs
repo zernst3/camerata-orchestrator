@@ -198,6 +198,7 @@ pub(crate) fn SiteDetailView(
     let (kind_class, kind_label, kind_tip) = kind_chip_parts(kind_tag_of(&row));
     let chips = head_chips(&row);
     let line = decision_line(&row, &ctx);
+    let merged_jump = camerata_ui_core::edits::merged_into_jump(&row);
     let level = review_level_text(row.review_level.as_ref());
     let held = held_line(&row);
     let replaces = camerata_ui_core::edits::replaces::replaces_line(&row);
@@ -486,6 +487,15 @@ pub(crate) fn SiteDetailView(
                             "{line.text}"
                         }
                         if line.inherited { span { class: "dec-inherited", "inherited from its group" } }
+                        // A merged row names its target; the name is a jump to it (#1137).
+                        if let Some((key, rule, node)) = merged_jump.clone() {
+                            button {
+                                class: "btn-edit-sm site-detail-merged-link",
+                                title: "Open the row this one was merged into",
+                                onclick: move |_| on_event.call(DetailEvent::GoTo(key.clone(), rule.clone(), node.clone())),
+                                "Go to it"
+                            }
+                        }
                         for action in line.actions.clone() {
                             button {
                                 key: "{action.label()}",

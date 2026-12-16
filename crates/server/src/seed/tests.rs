@@ -119,7 +119,7 @@ fn sorted(mut rows: Vec<Held>) -> Vec<Held> {
 fn expected_held(variant: Variant) -> Vec<Held> {
     let overlays = fixture_json("overlays.json");
     let key = match variant {
-        Variant::Base => "base",
+        Variant::Base | Variant::Scale => "base",
         Variant::Moved => "moved",
         Variant::MovedClean => "moved_clean",
         Variant::Clean | Variant::Pack => "clean",

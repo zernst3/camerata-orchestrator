@@ -26,6 +26,7 @@ use camerata_api_types::review_view::EscalationBudgetOutcome;
 use camerata_ui::review_io::ReviewApi;
 use camerata_ui_core::queue::applied_budget_stands;
 use camerata_ui_core::review_settings::effect_sentence;
+use camerata_ui_core::tree::jump::{lane_origin_after_door, LaneOrigin};
 
 /// A request, from the shell's palette to the Escalations lane, to put the cursor on the first row
 /// that still needs a decision. The lane clears it once it has done so.
@@ -241,9 +242,23 @@ fn ShellOnInspection(
 
     // A door from the export panel switches to the lane that owns what it opens: the tree for a
     // site or a node, the Engine Check lane for a held card. That lane's host takes the request.
+    // The lane a door left is kept here, in the shell, so every lane has a "Back to" (#1137).
+    let mut back = use_signal(|| Option::<LaneOrigin>::None);
     use_effect(move || {
         if let Some(wanted) = door.and_then(|d| d.0.read().clone()) {
+            let current = *lane.peek();
+            let next = lane_origin_after_door(current, wanted.lane(), *back.peek());
+            if next != *back.peek() {
+                back.set(next);
+            }
             lane.set(wanted.lane());
+        }
+    });
+    // Being back in the lane it names (by the control or by the tabs) ends the step.
+    use_effect(move || {
+        let here = lane();
+        if back.peek().is_some_and(|o| o.lane == here) {
+            back.set(None);
         }
     });
 
@@ -336,6 +351,20 @@ fn ShellOnInspection(
                     let mut opened = opened;
                     opened.set(None);
                 },
+                if let Some(origin) = back() {
+                    if origin.lane != active {
+                        button {
+                            id: "lane-back",
+                            class: "btn-edit-sm lane-back",
+                            title: "Return to the lane you came from",
+                            onclick: move |_| {
+                                back.set(None);
+                                lane.set(origin.lane);
+                            },
+                            "{origin.label()}"
+                        }
+                    }
+                }
                 {lane_body(active, &children, audited_shas)}
             }
         }

@@ -77,10 +77,13 @@ fn tree_markers_draws_every_chip_the_indentation_and_the_counts_line() {
             "no {class} chip on the markers page"
         );
     }
-    // Category at 0, rule at 16px, sub-group at 32px.
-    assert!(html.contains("margin-left: 0px"));
-    assert!(html.contains("margin-left: 16px"));
-    assert!(html.contains("margin-left: 32px"));
+    // Category, rule and sub-group are three levels of group header (the table indents them).
+    for level in 1..=3 {
+        assert!(
+            html.contains(&format!("aria-level=\"{level}\"")),
+            "no group header at level {level}"
+        );
+    }
     // The counts line of a node: its sites, then its escalations, outliers and decisions.
     let ds = dataset_base();
     let some_node = ds
@@ -112,14 +115,22 @@ fn tree_30k_pages_a_big_sub_group_with_show_next_500_and_holds_one_page() {
     );
     let rows = html.matches("class=\"site-row").count();
     assert!((400..=500).contains(&rows), "one page of sites, got {rows}");
-    // 58 categories and the thrown-out one, all closed except the path to the big sub-group.
+    // The page reads the first page of every sub-group as the live lane does, so every one of the
+    // set's 59 top-level categories has its header.
+    let categories = ds
+        .tree
+        .nodes
+        .iter()
+        .filter(|n| n.level == camerata_api_types::review_view::TreeLevel::Category)
+        .count();
+    assert_eq!(categories, 59);
     assert_eq!(
-        html.matches("margin-left: 0px").count(),
-        59,
-        "the top level"
+        html.matches("aria-level=\"1\"").count(),
+        categories,
+        "every category has its header"
     );
     assert!(ds.tree.nodes.len() > 2_800);
-    // The tree never renders a closed node's children.
+    // The table never renders a closed node's children.
     let node_rows = html.matches("class=\"tree-node").count();
     assert!(node_rows < 100, "{node_rows} node rows on the page");
 }
@@ -201,36 +212,84 @@ fn the_decision_cell_is_not_cut_by_the_stylesheet_and_has_the_room_for_its_word(
             .unwrap_or_else(|| panic!("no rule for {sel}"))
             .to_string()
     };
-    let cell = rule(".site-table td.col-dec");
-    assert!(cell.contains("overflow: visible"), "{cell}");
+    let cell = rule(".site-row .col-dec");
+    // The cell wraps between words (a second line shows) and never ends in an ellipsis.
     assert!(cell.contains("white-space: normal"), "{cell}");
-    assert!(
-        !cell.contains("ellipsis") || cell.contains("text-overflow: clip"),
-        "{cell}"
-    );
+    assert!(cell.contains("overflow-wrap: break-word"), "{cell}");
+    assert!(cell.contains("word-break: normal"), "{cell}");
+    assert!(!cell.contains("ellipsis"), "{cell}");
     assert!(rule(".dec-inherited").contains("display: block"));
     // Stage 1 values read whole at 1440 ("Y medium", not "Y medi..."; wave 14 nit 2).
     assert!(rule(".site-row .col-s1 { white-space: normal").contains("normal"));
 
     let html = page("tree/markers");
-    let widths: Vec<u32> = html
-        .split("<col style=\"width: ")
+    // #1137: eight columns have the pixel width their content needs; File:line and Headline have none (they take
+    // what the box has left, so an ordinary headline has two lines at 1440 and more room in a wider
+    // box). Read the header cells in order: the three hidden group columns are not drawn, then the
+    // tick, Markers, Severity, Kind, File:line, Headline, Stage 1, Stage 2, Decision and Ask.
+    let head = html
+        .split("<thead>")
+        .nth(1)
+        .and_then(|h| h.split("</thead>").next())
+        .unwrap();
+    let widths: Vec<Option<u32>> = head
+        .split("<th ")
         .skip(1)
-        .take(9)
-        .filter_map(|c| c.split('%').next()?.parse().ok())
+        .map(|c| {
+            c.split("min-width: ")
+                .nth(1)?
+                .split("px")
+                .next()?
+                .parse()
+                .ok()
+        })
         .collect();
-    // Eight percentage columns after the 22px tick, then Decision is the last of them.
-    assert_eq!(widths.len(), 8, "{widths:?}");
-    assert!(widths[7] >= 16, "Decision gets at least 16%: {widths:?}");
-    // Markers need room for two chips to read whole (wave 13 D8: at 12% "new since" and
-    // "different object" clipped); Severity and Stage 1 hold their headers (D7).
-    assert!(widths[0] >= 15, "two chips read whole: {widths:?}");
+    assert_eq!(widths.len(), 10, "ten drawn columns: {widths:?}");
+    assert_eq!(widths[4], None, "File:line takes room: {widths:?}");
+    assert_eq!(widths[5], None, "Headline takes the room left: {widths:?}");
+    let fixed: Vec<u32> = widths.iter().flatten().copied().collect();
+    assert_eq!(fixed.len(), 8, "the other eight have a width: {widths:?}");
+    // The table's own minimum is read from the stylesheet: it holds the eight fixed columns and at
+    // least 67px of File:line and 67px of Headline (its header), and it is no wider than the Tree lane has beside its pane at 1280
+    // with classic scrollbars (686 less 15px), so the table does not scroll sideways from there.
+    let min_width: u32 = rule(".review-table table")
+        .split("min-width: var(--review-min-width, ")
+        .nth(1)
+        .and_then(|t| t.split("px").next())
+        .and_then(|t| t.trim().parse().ok())
+        .expect("the table has a min-width in px");
+    let sum = fixed.iter().sum::<u32>();
     assert!(
-        widths[1] >= 9 && widths[5] >= 9,
-        "Severity and Stage 1 headers fit: {widths:?}"
+        min_width >= sum + 67 + 67,
+        "the minimum ({min_width}) holds the fixed columns ({sum}) and 67px of File:line and 67px of Headline"
     );
-    assert!(widths[4] >= 14, "Headline takes the remainder: {widths:?}");
-    assert_eq!(widths.iter().sum::<u32>(), 100, "{widths:?}");
+    assert!(
+        min_width <= 671,
+        "the minimum ({min_width}) fits the lane at 1280 with classic scrollbars"
+    );
+    // Decision holds "Unresolved" whole; Markers hold a chip whole; Kind holds "Unspecified" (the
+    // widest chip word, with the table's 3px chip padding); Severity and the Stage columns hold their
+    // headers; Stage 1 holds "N medium" on one line; Ask holds its button.
+    assert!(
+        widths[8] >= Some(74),
+        "Decision holds its words whole: {widths:?}"
+    );
+    assert!(widths[1] >= Some(84), "a chip reads whole: {widths:?}");
+    assert!(widths[3] >= Some(90), "Kind holds Unspecified: {widths:?}");
+    assert!(
+        widths[2] >= Some(72) && widths[6] >= Some(66) && widths[7] >= Some(66),
+        "Severity and the Stage headers fit: {widths:?}"
+    );
+    assert_eq!(
+        widths[6], widths[7],
+        "Stage 1 and Stage 2 are equal: {widths:?}"
+    );
+    assert!(widths[9] >= Some(56), "the Ask button fits: {widths:?}");
+    assert_eq!(
+        html.matches("<thead>").count(),
+        1,
+        "one header for the whole table"
+    );
 }
 
 #[test]
@@ -248,12 +307,13 @@ fn tree_markers_opens_the_node_carrying_the_markers_and_puts_it_near_the_top() {
         let head = html
             .find("class=\"tree-node focused\"")
             .unwrap_or_else(|| panic!("{id}: no focused node"));
-        // Its sites are open: the focused node is followed by its table before the next node.
+        // Its sites are open: the focused node's header is followed by its rows before the next
+        // node's header.
         let rest = &html[head + 10..];
         let next_node = rest.find("class=\"tree-node").unwrap_or(rest.len());
         let mine = &rest[..next_node];
         assert!(
-            mine.contains("site-table"),
+            mine.contains("class=\"site-row"),
             "{id}: the focused node is open"
         );
         for chip in [
