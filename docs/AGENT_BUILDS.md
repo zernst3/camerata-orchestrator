@@ -115,8 +115,15 @@ before any real brief.
    tag) with `--model`, `--effort high` (both providers), `--max-turns`, `--max-budget-usd` and `--output-format json`. Tools are
    Bash, Read, Edit, Write, Glob and Grep; WebFetch and WebSearch are removed. The Bash tool's time
    limits are raised to 60 minutes (`BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`) for a cold
-   build. The agent follows `ci/agent-build/prompt.md` and runs every cargo, click-through and
-   visual command through `scripts/in-test-image.sh`. It commits on a local branch
+   build. The agent follows `ci/agent-build/prompt.md` and runs every cargo build and test through
+   `scripts/in-test-image.sh run`. This job runs on the x86 runner pool (`ubuntu-24.04`) and the
+   image is the amd64 build of the pinned test container (#1269), so builds do not queue behind the
+   small arm64 pool. **Where each check runs:** Rust tests, in the amd64 image on this job;
+   click-throughs and the visual check, only on arm64, because their baselines are arm64. On x86
+   `scripts/in-test-image.sh clickthrough` and `visual` refuse with a non-zero exit, and the agent
+   is told not to try them. CI's UI checks job (`ui-checks.yml`) runs them on arm64 for the agent's
+   pull request, which is where they are checked. The gate and publish jobs run no Rust tests and
+   stay on `ubuntu-24.04-arm`. It commits on a local branch
    `agent/<issue>-<run_id>`. Claude is stopped at 150 minutes by `timeout`, so the next steps
    always run. `scripts/agent-build-collect.sh` then bundles the branch by name (the commits after
    the base commit the agent started from), and the job uploads the bundle, the PR summary, the
@@ -215,7 +222,9 @@ already be pasted into the issue body by the PO) and prefers the approach the br
 2. One tiny real brief (for example "add one sentence to a doc") with `max_turns` 15 and
    `max_budget_usd` 2. Smoke does not exercise docker, the bundle, the push or the PR creation; this
    run does. It needs the test container PR's scripts (`scripts/in-test-image.sh`,
-   `ci/test-image/`) on the base branch first.
+   `ci/test-image/`) on the base branch first, and the version of them that builds for the runner's
+   arch (#1269) before the agent job runs on x86: an older, arm64-only script fails on x86. Land
+   the base branch's change first, then this workflow's.
 
 When you review an agent PR, look first at `CODEOWNERS`, `scripts/in-test-image.sh`,
 `scripts/ci-free-disk.sh` and `ci/test-image/` even though the check refuses them: they run in the
