@@ -1,0 +1,151 @@
+name: Test image
+description: >
+  Restore, load or build the pinned UI test image (#1105) so the job can run commands in it. Used by
+  every job of .github/workflows/ui-checks.yml, which checks the repository out first.
+
+# One definition of the image steps for the build jobs and the shard jobs. It is a composite action
+# of this repository (reviewed with the workflow that uses it), and the actions it uses are pinned
+# to full commit SHAs with their versions in the trailing comments. It reads no secret.
+#
+# ONE image for the whole run. The `image` job (the one that passes `build: "true"`) looks the
+# image archive up in the cache. After a hit it reports `source=cache`; after a miss it builds the
+# image ONCE (three jobs building at once all fetch their packages from one mirror at the same
+# time, which took over 25 minutes on a first try, against 3 min 40 s for one build), uploads the
+# archive as a run artifact (retention 1 day, not part of the cache quota) and reports
+# `source=artifact`. Either way it reports the image's id. Every other job is given that source and
+# that id (`source` and `image-id`). It takes the image from exactly that source and refuses to run
+# in any image with another id. So a cache entry saved by another run meanwhile, or evicted
+# mid-run, can never give the shards a different image from the one the builds used: a restore
+# from the cache is required to hit (`fail-on-cache-miss`), and a job never builds an image of its
+# own. A failed job is re-run with "Re-run all jobs" (the `image` job starts again and reports a
+# fresh source and id); "Re-run failed jobs" reuses the first answer and the first artifacts.
+#
+# A run started by hand can tick `rebuild_image`: the `image` job then treats the cache as a miss and
+# builds, which exercises the artifact path (`source=artifact`) without changing the image's files.
+# Such a run never saves to the cache: the key it rebuilt may already exist.
+#
+# The archive is SAVED to the cache by at most one job: the one that passes `save: "true"`. It saves
+# only after a miss, and only on a push to main or the integration branch or on a run started by
+# hand that asks for it (`save_image_cache`). A pull request restores and never saves, so pull
+# requests add nothing to the repository's 10 GB cache budget.
+
+inputs:
+  save:
+    description: 'Pass "true" in the one job that may save the archive to the cache (after a miss, on a push to main or the integration branch or a run started by hand that asks for it).'
+    required: false
+    default: "false"
+  build:
+    description: 'Pass "true" in the one job that looks the image up and, after a miss, builds it and uploads it for the other jobs.'
+    required: false
+    default: "false"
+  source:
+    description: 'Every other job: where the `image` job found the image, "cache" or "artifact" (its `source` output).'
+    required: false
+    default: ""
+  image-id:
+    description: "Every other job: the id of the image the `image` job reported (its `image-id` output)."
+    required: false
+    default: ""
+
+outputs:
+  source:
+    description: 'Where the run''s image came from: "cache" or "artifact".'
+    value: ${{ steps.result.outputs.source }}
+  image-id:
+    description: "The run's image id (sha256:...)."
+    value: ${{ steps.result.outputs.image-id }}
+
+runs:
+  using: composite
+  steps:
+    # The archive lives outside target/, which a cache action may clean, in a folder of its own that
+    # only the cache steps touch. The key is the image's own tag (a hash of every file it is built
+    # from), so a changed image starts a fresh cache.
+    - name: Name the image archive folder and key
+      id: image
+      shell: bash
+      env:
+        BUILD: ${{ inputs.build }}
+        SOURCE: ${{ inputs.source }}
+        IMAGE_ID: ${{ inputs.image-id }}
+      run: |
+        if [ "$BUILD" != true ]; then
+          case "$SOURCE" in
+            cache | artifact) ;;
+            *) echo "::error title=Test image::this job was not told where the run's image is (source '${SOURCE}'): it needs the \`image\` job's outputs, and builds no image of its own"; exit 1 ;;
+          esac
+          case "$IMAGE_ID" in
+            sha256:?*) ;;
+            *) echo "::error title=Test image::this job was not told the run's image id (got '${IMAGE_ID}')"; exit 1 ;;
+          esac
+        fi
+        echo "CAMERATA_TEST_IMAGE_ARCHIVE_DIR=${RUNNER_TEMP}/test-image-archive" >> "$GITHUB_ENV"
+        echo "key=test-image-$(./scripts/in-test-image.sh tag | sed 's/^.*://')" >> "$GITHUB_OUTPUT"
+    # The builder looks the cache up and takes a miss as it comes; every other job whose image is in
+    # the cache requires it to be there.
+    - name: Restore the test image archive
+      id: image-cache
+      if: ${{ (inputs.build == 'true' && github.event.inputs.rebuild_image != 'true') || inputs.source == 'cache' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/test-image-archive
+        key: ${{ steps.image.outputs.key }}
+        fail-on-cache-miss: ${{ inputs.build != 'true' }}
+    # The jobs after a miss take the archive the `image` job uploaded.
+    - name: Download the test image archive built earlier in this run
+      if: ${{ inputs.build != 'true' && inputs.source == 'artifact' }}
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ui-test-image
+        path: ${{ runner.temp }}/test-image-archive
+    # The builder after a hit has nothing to do: the others load the archive when they need it. A job
+    # given the run's image id holds exactly that image or fails (scripts/in-test-image.sh).
+    - name: Build or load the test image
+      if: ${{ inputs.build != 'true' || steps.image-cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      env:
+        CAMERATA_TEST_IMAGE_ID: ${{ inputs.image-id }}
+      run: ./scripts/ci-gate.sh "Test image" ./scripts/in-test-image.sh image
+    # What the run's image is. The builder reads it (the recorded id beside the archive after a hit,
+    # the built image's own after a miss); every other job passes on what it was given, and from here
+    # on every use of the image in that job checks the id again.
+    - name: Name the run's image
+      id: result
+      shell: bash
+      env:
+        BUILD: ${{ inputs.build }}
+        CACHE_HIT: ${{ steps.image-cache.outputs.cache-hit }}
+        SOURCE: ${{ inputs.source }}
+        IMAGE_ID: ${{ inputs.image-id }}
+      run: |
+        if [ "$BUILD" = true ]; then
+          if [ "$CACHE_HIT" = true ]; then source=cache; else source=artifact; fi
+          id="$(./scripts/in-test-image.sh id | tail -n 1)"
+        else
+          source="$SOURCE"
+          id="$IMAGE_ID"
+          echo "CAMERATA_TEST_IMAGE_ID=${id}" >> "$GITHUB_ENV"
+        fi
+        case "$id" in
+          sha256:?*) ;;
+          *) echo "::error title=Test image::no image id (got '${id}')"; exit 1 ;;
+        esac
+        echo "The run's image: ${id} (from the ${source})"
+        echo "source=${source}" >> "$GITHUB_OUTPUT"
+        echo "image-id=${id}" >> "$GITHUB_OUTPUT"
+    - name: Hand the test image archive to the other jobs
+      if: ${{ inputs.build == 'true' && steps.image-cache.outputs.cache-hit != 'true' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ui-test-image
+        path: ${{ runner.temp }}/test-image-archive
+        if-no-files-found: error
+        retention-days: 1
+        compression-level: 1
+    # Saved right after the image is there, so a red test later does not lose it.
+    - name: Save the test image archive
+      if: ${{ inputs.save == 'true' && github.event.inputs.rebuild_image != 'true' && steps.image-cache.outputs.cache-hit != 'true' && ((github.event_name == 'workflow_dispatch' && github.event.inputs.save_image_cache == 'true') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/audit-report-export'))) }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/test-image-archive
+        key: ${{ steps.image.outputs.key }}

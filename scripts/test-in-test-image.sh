@@ -46,6 +46,12 @@ cat > "$T/docker" <<'STUB'
 echo "$*" >> "$STUB_DOCKER_LOG"
 case "$1" in
   image)
+    # docker image inspect --format '{{.Id}}' <tag>: the image's id (STUB_IMAGE_ID)
+    if [ "${3:-}" = "--format" ]; then
+      grep -qx "$5" "$STUB_IMAGES" 2>/dev/null || exit 1
+      echo "${STUB_IMAGE_ID:-sha256:aaaa}"
+      exit 0
+    fi
     # docker image inspect <tag>
     grep -qx "$3" "$STUB_IMAGES" 2>/dev/null && exit 0
     exit 1
@@ -221,6 +227,68 @@ CAMERATA_STDIN_TTY=1 STUB_EXPECTED_VERSION="$T/expected-version" run with-tty ru
 runline="$(grep '^run ' "$T/docker.log" | grep -v printenv | tail -1)"
 case "$runline" in *" -i "*) ;; *) fail "no -i with a terminal: $runline" ;; esac
 case "$runline" in *" -t "*) ;; *) fail "no -t with a terminal: $runline" ;; esac
+
+# 7c. The visual shard jobs (#1105, story 2) pass the visual shard and the two visual commands in:
+# a variable that is not passed in never reaches the container, and a shard would then run the
+# whole visual gallery.
+CAMERATA_VISUAL_SHARD=2/3 CI_VISUAL_APPROVE="scripts/ui-shard-run.sh visual-approve" \
+  CI_VISUAL_CHECK="scripts/ui-shard-run.sh visual-check" \
+  STUB_EXPECTED_VERSION="$T/expected-version" run shard-env run bash -c true
+runline="$(grep '^run ' "$T/docker.log" | grep -v printenv | tail -1)"
+case "$runline" in *"CAMERATA_VISUAL_SHARD=2/3"*) ;; *) fail "CAMERATA_VISUAL_SHARD was not passed through: $runline" ;; esac
+case "$runline" in *"CI_VISUAL_APPROVE=scripts/ui-shard-run.sh visual-approve"*) ;; *) fail "CI_VISUAL_APPROVE was not passed through: $runline" ;; esac
+case "$runline" in *"CI_VISUAL_CHECK=scripts/ui-shard-run.sh visual-check"*) ;; *) fail "CI_VISUAL_CHECK was not passed through: $runline" ;; esac
+
+# 7d. One image for every job of a run (#1105, story 2). The image's id is recorded beside a saved
+# archive and a loaded archive must match it. A job given the id (CAMERATA_TEST_IMAGE_ID) must end
+# up with exactly that image and never builds a different one. `id` prints the id.
+EXP="$T/expected-version"
+arch="$T/archives/camerata-test-image-$version.tar"
+rm -rf "$T/archives"; mkdir -p "$T/archives"; : > "$T/images"
+STUB_IMAGE_ID=sha256:one STUB_EXPECTED_VERSION="$EXP" CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run saves-the-image-id image
+[ "$status" -eq 0 ] || fail "exit $status, want 0"
+[ "$(cat "$arch.id" 2>/dev/null)" = "sha256:one" ] || fail "the image id was not recorded beside the saved archive: $(cat "$arch.id" 2>&1)"
+
+: > "$T/images"; : > "$arch"; echo sha256:one > "$arch.id"
+STUB_IMAGE_ID=sha256:two STUB_ARCHIVE_TAG="camerata-test-image:$version" STUB_EXPECTED_VERSION="$EXP" CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run refuses-an-archive-that-is-not-the-recorded-image image
+[ "$status" -ne 0 ] || fail "exit 0 although the loaded image is not the one recorded for the archive"
+grep -q "sha256:one" "$T/out" || fail "the failure does not name the recorded id"
+grep -q "sha256:two" "$T/out" || fail "the failure does not name the loaded id"
+
+: > "$T/images"
+STUB_IMAGE_ID=sha256:one STUB_ARCHIVE_TAG="camerata-test-image:$version" STUB_EXPECTED_VERSION="$EXP" CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run accepts-an-archive-that-is-the-recorded-image image
+[ "$status" -eq 0 ] || fail "exit $status, want 0"
+
+: > "$T/images"; : > "$arch"; rm -f "$arch.id"
+STUB_IMAGE_ID=sha256:two STUB_ARCHIVE_TAG="camerata-test-image:$version" STUB_EXPECTED_VERSION="$EXP" CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run accepts-an-older-archive-with-no-recorded-id image
+[ "$status" -eq 0 ] || fail "exit $status for an archive saved before ids were recorded, want 0"
+
+# A job given the run's image id: the same image passes and another one fails. A missing image is
+# never built (a build would be a different image).
+: > "$T/images"; : > "$arch"; echo sha256:one > "$arch.id"
+CAMERATA_TEST_IMAGE_ID=sha256:one STUB_IMAGE_ID=sha256:one STUB_ARCHIVE_TAG="camerata-test-image:$version" STUB_EXPECTED_VERSION="$EXP" CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run the-run-image-loads image
+[ "$status" -eq 0 ] || fail "exit $status, want 0"
+: > "$T/images"; rm -f "$arch.id"
+CAMERATA_TEST_IMAGE_ID=sha256:one STUB_IMAGE_ID=sha256:two STUB_ARCHIVE_TAG="camerata-test-image:$version" STUB_EXPECTED_VERSION="$EXP" CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run refuses-another-image-than-the-runs image
+[ "$status" -ne 0 ] || fail "exit 0 although the image is not the run's image"
+grep -q "sha256:one" "$T/out" || fail "the failure does not name the run's image id"
+rm -rf "$T/archives"; mkdir -p "$T/archives"; : > "$T/images"
+CAMERATA_TEST_IMAGE_ID=sha256:one STUB_EXPECTED_VERSION="$EXP" CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run never-builds-when-given-the-runs-image-id image
+[ "$status" -ne 0 ] || fail "exit 0 although the run's image was not there"
+grep -q "^build " "$T/docker.log" && fail "an image was built although the run's image id was given"
+grep -q "CAMERATA_TEST_IMAGE_ID" "$T/out" || fail "the failure does not say why it did not build"
+
+# `id`: the recorded id with no load when the archive is there and the image is not, else the
+# image's own id.
+mkdir -p "$T/archives"; : > "$arch"; echo sha256:one > "$arch.id"; : > "$T/images"
+STUB_IMAGE_ID=sha256:two STUB_EXPECTED_VERSION="$EXP" CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run id-reads-the-recorded-id id
+[ "$status" -eq 0 ] || fail "exit $status, want 0"
+[ "$(tail -n 1 "$T/out")" = "sha256:one" ] || fail "id did not print the recorded id as its last line"
+grep -q "^load" "$T/docker.log" && fail "the archive was loaded only to read its id"
+rm -f "$arch.id"; : > "$T/images"
+STUB_IMAGE_ID=sha256:two STUB_ARCHIVE_TAG="camerata-test-image:$version" STUB_EXPECTED_VERSION="$EXP" CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run id-of-an-archive-without-a-recorded-id id
+[ "$(tail -n 1 "$T/out")" = "sha256:two" ] || fail "id did not print the loaded image's id: $(tail -n 1 "$T/out")"
+rm -rf "$T/archives"
 
 # 8. Unknown modes and no arguments are usage errors.
 run no-arguments

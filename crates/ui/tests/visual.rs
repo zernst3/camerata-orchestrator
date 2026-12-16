@@ -48,6 +48,15 @@
 //! every process started with its profile folder) once the test process is gone, however it was
 //! stopped. No screenshot Chrome outlives a stopped run.
 //!
+//! # Shards (#1105)
+//!
+//! `CAMERATA_VISUAL_SHARD=<i>/<n>` makes a run photograph only the `i`th of `n` slices of the sorted
+//! states (`shard_states` in `visual/compare.rs`); the CI job runs the slices on several runners.
+//! Each shard prints the whole gallery and its own slice (`visual-shard:` lines), and
+//! `scripts/ui-shards.sh states` proves from the logs that every state was in exactly one shard.
+//! A slice decides what is *stale* from the whole gallery (`stale_baselines`, given every state the
+//! gallery rendered), never from itself: `visual_approve` on one slice removes no other slice's baseline.
+//!
 //! # Parallel launches
 //!
 //! Chrome on macOS copies its own app bundle into a temporary folder at every start
@@ -57,7 +66,6 @@
 //! (`--disable-features=MacAppCodeSignClone`); headless screenshots of local files do not need it.
 //! Each launch also gets a fresh profile folder.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -414,7 +422,16 @@ fn measure_bar(chrome: &Path, gallery: &Path) -> u32 {
     bars[0]
 }
 
-fn capture(tag: &str) -> (Vec<(String, String)>, PathBuf, Vec<String>) {
+/// What a run rendered: its states (a shard's slice, or the whole gallery), the whole gallery, the
+/// folder of screenshots and the states Chrome could not photograph.
+struct Captured {
+    states: Vec<(String, String)>,
+    gallery: Vec<(String, String)>,
+    shots: PathBuf,
+    failed: Vec<String>,
+}
+
+fn capture(tag: &str) -> Captured {
     let (chrome, _) = installed_chrome();
     let gallery = render_gallery(tag);
     let bar = measure_bar(&chrome, &gallery);
@@ -441,10 +458,41 @@ fn capture(tag: &str) -> (Vec<(String, String)>, PathBuf, Vec<String>) {
             );
         }
     }
-    let states = gallery_states(&gallery);
+    let whole = gallery_states(&gallery);
+    let states = states_of_this_run(whole.clone());
     let shots = gallery.join("shots");
     let failed = screenshot_all(&chrome, &gallery, &shots, &states, windows);
-    (states, shots, failed)
+    Captured {
+        states,
+        gallery: whole,
+        shots,
+        failed,
+    }
+}
+
+/// `CAMERATA_VISUAL_SHARD=<i>/<n>` (#1105, story 2): this run photographs, approves and checks only
+/// its own slice of the gallery, so the CI job can run the slices on several runners at once. Unset
+/// is the whole gallery; a value that is not a shard of the form `2/3` fails the run. The slice
+/// is checked and approved against the baseline folder, but "stale" (a baseline whose state no longer
+/// exists) is decided from the whole gallery (`Captured::gallery`), so a slice never flags or removes
+/// the other slices' baselines.
+fn shard_from_env() -> Option<Shard> {
+    parse_shard(std::env::var("CAMERATA_VISUAL_SHARD").ok().as_deref())
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// All of `states`, or this shard's slice of them. A shard prints the whole gallery and its own
+/// slice first (`shard_report`): `scripts/ui-shards.sh states` reads those lines from every shard's
+/// log and proves each state is in exactly one shard.
+fn states_of_this_run(all: Vec<(String, String)>) -> Vec<(String, String)> {
+    let Some(shard) = shard_from_env() else {
+        return all;
+    };
+    let mine = shard_states(&all, shard);
+    for line in shard_report(shard, &all, &mine) {
+        println!("{line}");
+    }
+    mine
 }
 
 fn assert_environment_matches_baselines() -> String {
@@ -464,7 +512,12 @@ fn assert_environment_matches_baselines() -> String {
 fn visual_regression_matches_baselines() {
     let started = Instant::now();
     assert_environment_matches_baselines();
-    let (states, shots, capture_failed) = capture("check");
+    let Captured {
+        states,
+        gallery,
+        shots,
+        failed: capture_failed,
+    } = capture("check");
     eprintln!(
         "visual: rendered and screenshotted in {:?}",
         started.elapsed()
@@ -481,6 +534,7 @@ fn visual_regression_matches_baselines() {
         &baselines_dir(),
         &shots,
         &states,
+        &gallery,
         TOLERANCE,
         Some(&diff_dir),
     );
@@ -976,16 +1030,33 @@ fn visual_approve() {
         .split_whitespace()
         .map(str::to_string)
         .collect();
-    let (states, shots, capture_failed) = capture("approve");
+    let Captured {
+        states,
+        gallery,
+        shots,
+        failed: capture_failed,
+    } = capture("approve");
     assert!(
         capture_failed.is_empty(),
         "Chrome could not screenshot: {capture_failed:?}"
     );
     for w in &wanted {
         assert!(
-            states.iter().any(|(s, st)| format!("{s}/{st}") == *w),
+            gallery.iter().any(|(s, st)| format!("{s}/{st}") == *w),
             "unknown state {w:?}; states look like screen/state, for example tree/markers"
         );
+    }
+    // In a shard a named state may belong to another slice: say so plainly, so an approve that
+    // wrote nothing for it is not mistaken for "unchanged".
+    if let Some(shard) = shard_from_env() {
+        for id in named_in_other_slice(&wanted, &states, &gallery) {
+            println!(
+                "visual-approve: {id} is in another shard's slice, not in shard {}/{}; \
+                 nothing was approved for it here (run it in the shard that holds it, or without \
+                 CAMERATA_VISUAL_SHARD)",
+                shard.index, shard.of
+            );
+        }
     }
     let recorded = std::fs::read_to_string(baselines.join("CHROME_VERSION")).ok();
     let environment_changed =
@@ -1038,11 +1109,9 @@ fn visual_approve() {
     }
     let mut removed = Vec::new();
     if all {
-        let expected: BTreeSet<String> = states
-            .iter()
-            .flat_map(|(s, st)| WIDTHS.iter().map(move |w| stem(s, st, *w)))
-            .collect();
-        for stale in png_stems(&baselines).difference(&expected) {
+        // Read against the WHOLE gallery: a shard approving its slice removes nothing that belongs
+        // to another slice.
+        for stale in stale_baselines(&baselines, &gallery) {
             std::fs::remove_file(baselines.join(format!("{stale}.png"))).unwrap();
             removed.push(format!("{stale}.png"));
         }
@@ -1068,7 +1137,11 @@ fn visual_approve() {
 #[test]
 #[ignore = "diagnostic: prints per-image render noise against the baselines"]
 fn visual_measure_noise() {
-    let (_, shots, capture_failed) = capture("measure");
+    let Captured {
+        shots,
+        failed: capture_failed,
+        ..
+    } = capture("measure");
     assert!(
         capture_failed.is_empty(),
         "Chrome could not screenshot: {capture_failed:?}"

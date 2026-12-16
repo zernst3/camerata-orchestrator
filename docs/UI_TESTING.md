@@ -447,116 +447,154 @@ image, with the visual reviewer's per-image verdicts), which is also when `visua
 starts refusing to run outside the image. Until then the CI job runs `scripts/ci-visual-linux.sh`
 in the image, **report only**: it approves a baseline set of its own into
 `target/test-image/visual-linux-baselines` (through `CAMERATA_VISUAL_BASELINES`), then checks a
-second render against it, and uploads the set as the `visual-linux-baselines` artifact and the
-actual and diff images as `visual-diff`. A green result shows only that the capture is stable from
+second render against it, and uploads the set as the `visual-linux-baselines-<shard>` artifact and the
+actual and diff images as `visual-diff-<shard>` (each visual shard approves and checks only its own
+slice of the states). A green result shows only that the capture is stable from
 one render to the next; it cannot show that a screen changed, because the baselines come from the
 same commit. The committed macOS set is never read or rewritten by that step.
 
 **The CI job** is `.github/workflows/ui-checks.yml`. It runs for every pull request into
 `feat/audit-report-export` and `main` and after each merge to either. It is **not a required
 check** and `govern` in `ci.yml` does not wait for it (owner, 2026-12-14); the click-throughs
-become blocking only after about three green gates, a later owner call. It builds or loads the
-image, builds the server, the
-liveview binary and the test binaries inside it, runs `scripts/clickthrough.sh --no-fail-fast`
-there (**a red click-through fails the job**; a click-through that fails only in the container
-gets a fix or an issue of its own, never a skip or a looser wait) and then the report-only visual
-check.
+become blocking only after about three green gates, a later owner call. The check to watch is
+"UI checks in the test container (click-throughs, visual report only)". A red click-through fails
+it (a click-through that fails only in the container gets a fix or an issue of its own, never a
+skip or a looser wait); the pixel step of the visual check is report only.
 
-**The image cache.** The built image is kept as a tar archive in `$RUNNER_TEMP/test-image-archive`
-(outside `target/`, which cache actions clean) by `actions/cache`, keyed on the image's tag, the
-hash of every file it is built from. A run with a cache hit prints `in-test-image: loading` and
-skips the build. The repository's Actions caches are near GitHub's 10 GB limit and the archive is
-about 1.3 GB, so a **pull request only restores** the cache: it is saved on a push to `main` or
-`feat/audit-report-export`, or on a run started by hand (`workflow_dispatch`). A pull request
-therefore builds the image itself until the integration branch has saved one. The build output
-(`target/test-image`) is not cached.
+**Shards (#1105, story 2).** One run is an image job, three build jobs, then shards, then a proof. Everything
+runs in the test image, on the arm64 runner.
 
-**What stays outside the container, and why.** Only things outside the click-through harness:
-
-| Piece | Why it is not in the container |
+| Job | What it does |
 |---|---|
-| Keychain (reading a stored provider key) | The macOS Keychain. Every click-through already runs with `CAMERATA_NO_KEYCHAIN=1`, so no test reads it. |
-| launchd (installing the scheduler entry) | `launchctl` and the LaunchAgents folder. The scheduler click-through (`scheduler_entry.rs`) runs against a recording stand-in, so it runs in the container too. |
-| Signing (`scripts/sign-dev.sh`, release signing) | `codesign` and a certificate in the login keychain. The script does nothing off macOS. |
-| The `.dmg` | Built and notarized on the Mac. No test builds it. |
-| How text looks under macOS's own rendering | The image checks that nothing changed, not how the app looks on a Mac. That stays with the visual reviewer, the owner's smoke pass and the smoke-week walk. |
+| `image` | Restores the test image from the cache, or after a miss builds it once and hands the archive to every other job as the run artifact `ui-test-image` (so three jobs do not build it at once from the same package mirror). |
+| `build-server` | `cargo build -p camerata -p camerata-server`, staged as the run artifact `ui-build-server`. |
+| `build-clickthrough` | Builds every `clickthrough*` test binary and the liveview binary (`liveview-review`), lists each binary's tests (`--list`, without the `#[ignore]`d ones), makes the plan and proves it covers the list. Staged as `ui-build-clickthrough`; the plan alone as `ui-plan-clickthrough`. |
+| `build-visual` | The same for the `visual` test binary (feature `visual-baselines`) and its own liveview binary. |
+| `clickthrough` (a matrix) | Each shard restores the two build artifacts and runs its share, `scripts/ui-shard-run.sh clickthrough <shard> <of>`. |
+| `visual` (a matrix) | Each shard restores `ui-build-visual`, approves its share of the visual states into its own Linux baseline set and checks a second render against it (`scripts/ci-visual-linux.sh`, report only). |
+| `verify` | Proves every planned test ran exactly once and every visual state was in exactly one shard. |
+| `ui-checks` | Green only if all of the above are. |
 
-No click-through test is skipped in the container: it compiles and runs the same test list as on a
-Mac. If a test is ever excluded there, it must be named here with its reason.
+The shard counts are `UI_CLICK_SHARDS` (6) and `UI_VISUAL_SHARDS` (2) at the top of the workflow; the
+matrices are made from them, and a run started by hand can set its own through the `click_shards` and
+`visual_shards` inputs. The defaults are the smallest counts that bring the longest chain of jobs
+(image, build, slowest shard, proof) to about 20 minutes, because every job counts against the
+account's concurrent job limit. Measured with a warm image cache (job run times along the longest
+chain, without the time a job waited for a free runner, which depends on what else is running):
 
----
+| Click-through and visual shards | Peak jobs at once | Longest chain |
+|---|---|---|
+| 10 and 3 | 13 | 15.5 min |
+| 8 and 2 | 10 | 14.9 min |
+| 6 and 2 (the default) | 8 | 19.0 min |
+| 5 and 2 | 7 | 22.0 min |
 
-## Test container (#1105, stories 1a and 1c)
+The click-throughs take about 50 min of test time in all, split across the shards, so fewer shards
+means longer ones. The visual states are never the longest chain (the visual shards finish before the
+last click-through shard). Nothing is built twice: a shard restores the binaries and runs them.
+The test binaries run from `crates/ui` as `cargo test` runs them, each given its tests by exact name.
+The harness builds `camerata` and `camerata-server` itself with `$CARGO build`; in a shard `CARGO` is
+`scripts/ci-prebuilt-cargo.sh`, which checks the prebuilt binaries are in place and refuses (naming the
+file) when one is missing, so a shard never compiles and never runs with fewer binaries.
 
-The click-throughs and the visual check run in **one pinned container** so the same code draws the
-same pixels on GitHub, on the owner's Mac and on any builder's machine. The image is
-`ci/test-image/Dockerfile`, Linux arm64: it runs natively on an Apple silicon Mac (Docker or
-Colima) and on GitHub's arm64 Linux runners (`ubuntu-24.04-arm`), and under emulation on x86
-(slow; the click-throughs should pass there, the visual check there is unproven).
+**Every test runs exactly once.** A test is the pair (test binary, libtest name): the shared harness
+modules put the same few tests (`app_server::...`, `support::...`) into every binary, and each of
+those still runs once per binary, as before. The plan is made from what the built binaries list,
+never from a hand-kept list: `scripts/ui-shards.sh plan` sorts the tests and deals them out in turn,
+so **a new click-through lands in a shard by itself, with no file to edit**. Three checks, all in
+`scripts/ui-shards.sh` and tested by `scripts/test-ui-shards.sh` (which fails on a test in no shard,
+in two or in none that ran):
 
-**What is pinned in it.**
+1. `cover`, in the build job: the plan holds every listed test in exactly one shard and nothing else.
+2. `verify`, in each shard (what it ran is what it was given) and again in the `verify` job (what
+   every shard ran is the whole plan, each test as often as planned). A name that matches nothing is a
+   test that did not run, not a pass.
+3. `states`, for the visual check: each visual shard prints the whole gallery and its own slice
+   (`visual-shard:` lines, `CAMERATA_VISUAL_SHARD=<i>/<n>`, `crates/ui/tests/visual.rs`), and the proof
+   reports unless the shards saw the same gallery and each state is in exactly one of them (a
+   warning while the visual check is report only, a failure from story 1b on; see below). The test
+   `visual_regression_matches_baselines` splits the states itself, so it runs in every shard (once
+   each); the other visual tests run once.
 
-| What | How |
-|---|---|
-| Base image | `ubuntu:24.04` by digest. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. |
-| Packages | apt reads a dated snapshot of Ubuntu's archive (`APT_SNAPSHOT` in the Dockerfile), not the live archive, so a rebuild installs the same versions. The list is `scripts/ci-apt-deps.sh`, the same one the CI jobs use, so it also installs the CJK and emoji fonts the page text can fall back to. |
-| Browser | Chrome for Testing, the version the baselines were approved with (`baselines/CHROME_VERSION`). `scripts/ci-install-chrome.sh` checks the zip against a pinned SHA-256 and a pinned MD5 (Google's own recorded hash of the object) and checks that the binary reports the pinned version. Any difference fails the build and installs nothing. |
-| Rust | The toolchain is pinned by **version only**: the channel in `rust-toolchain.toml`, with its components. rustup checks each component against that release's manifest, but the image holds no checksum of its own for it. `rustup-init` is pinned by a versioned URL and a SHA-256 (`RUSTUP_VERSION` and `RUSTUP_INIT_SHA256_AARCH64` in the Dockerfile). The CI job needs no Rust toolchain on the runner itself, so nothing outside the image is unpinned. |
-| typst | `scripts/ci-install-typst.sh`, checked against a pinned SHA-256 (the export click-through reads a PDF). |
-| Process tools | `procps` (`pgrep`, `pkill`) is listed in the package list so the image always has them (the pinned base happens to carry it already, but nothing here relies on that), and the click-through cleanup tests call them. `scripts/in-test-image.sh` fails by name if either is missing. |
-| Locale, time zone | `LANG=LC_ALL=C.UTF-8`, `TZ=UTC`. |
-| Window size, device scale | Fixed by the tests: 1440x1000, `--force-device-scale-factor=1`. |
-| Marker | `CAMERATA_TEST_IMAGE` holds the image's version, the hash of every file it is built from. The runner script refuses to run in an image whose marker is not the version it asked for. |
+**The visual proofs are warnings, not failures, until story 1b.** The click-through proof (`verify`
+over the click-through plan) fails the run. The two visual proofs (the visual tests that ran and the
+state split) run as `scripts/ui-shards.sh report-only verify|states`: a visual shard whose approve or
+check failed (a cap failure, a screenshot failure) leaves no ran file and no log, and that shows as a
+`::warning` annotation and in the proof summary and **never turns the run red**. Story 1b makes the
+visual check a gate again by changing those two calls back into plain proofs, which then fail on the
+same missing files.
 
-`scripts/test-test-image-pins.sh` fails when one of these floats. The browser's own sandbox is off
-inside the image only (`ci/test-image/chrome-in-image`): a container cannot make the user namespace
-the sandbox needs without extra privileges, and the container is the sandbox.
+**What is stale is decided from the whole gallery.** A visual shard renders, approves and checks only
+its slice of the states, but "stale" (a baseline whose state no longer exists) is read against the
+whole gallery (`stale_baselines` in `crates/ui/tests/visual/compare.rs`, given every state the
+gallery rendered), both when checking and when `visual_approve` removes files. So a shard never calls
+the other shards' baselines stale and never deletes them (`CAMERATA_VISUAL_SHARD=1/2 scripts/in-test-image.sh run
+scripts/visual-approve.sh` leaves the other half of the committed set alone).
 
-**Running the stages locally.** Docker (or Colima) must be running.
+**Names the private gate reads.** The private gate reads this run's jobs and steps by exact name and
+fails closed on any change, so these stay exactly as they are (`scripts/test-ui-checks-workflow.sh`
+fails when one changes): the summary job, whose name starts with "UI checks in the test container",
+step "Every stage passed"; "Click-throughs (shard N)", step "Click-throughs"; "Visual check, report
+only (shard N)", step "Visual check (report only)"; "Every UI test and visual state ran once", step
+"Every test ran exactly once". The proof job and the summary job are two jobs and stay two.
+
+`build-clickthrough` also fails when a `crates/ui/tests/clickthrough*.rs` file has no built binary
+(its tests would be in no shard), and the build jobs fail when cargo names no test binary.
+
+**Running one shard locally** (in the image, after a build in it):
 
 ```bash
-scripts/in-test-image.sh clickthrough                  # every click-through, in the image
-scripts/in-test-image.sh clickthrough the_owner_clicks # one test, by name filter
-scripts/in-test-image.sh visual                        # the visual check, in the image
-scripts/in-test-image.sh run bash                      # a shell in the image, repo mounted (-i, plus -t on a terminal)
+scripts/in-test-image.sh run scripts/ui-build.sh server
+scripts/in-test-image.sh run scripts/ui-build.sh clickthrough 10
+# The build leaves its output where a shard looks for it (target/test-image/debug and ui-shards),
+# so a local shard runs straight away. CI restores the same files from the run's artifacts.
+scripts/in-test-image.sh run scripts/ui-shard-run.sh clickthrough 3 10
 ```
 
-The first run builds the image (several minutes) and tags it with the hash of its files, so it is
-rebuilt only when one changes. The repository is mounted at `/work`, the container runs as your
-user, and build output goes to `target/test-image`, never to the Mac's own `target/`. The first
-build of the workspace in the image is a full build.
-
-**What the visual check does today.** The committed baselines in
-`crates/ui/tests/visual/baselines/` are still macOS Chrome renders, so `scripts/visual-check.sh`
-inside the image stops at "platform differs" and `scripts/visual-approve.sh` still works outside
-the image. Both change with story 1b (bundled fonts, and re-approving all 198 baselines in the
-image, with the visual reviewer's per-image verdicts), which is also when `visual-approve.sh`
-starts refusing to run outside the image. Until then the CI job runs `scripts/ci-visual-linux.sh`
-in the image, **report only**: it approves a baseline set of its own into
-`target/test-image/visual-linux-baselines` (through `CAMERATA_VISUAL_BASELINES`), then checks a
-second render against it, and uploads the set as the `visual-linux-baselines` artifact and the
-actual and diff images as `visual-diff`. A green result shows only that the capture is stable from
-one render to the next; it cannot show that a screen changed, because the baselines come from the
-same commit. The committed macOS set is never read or rewritten by that step.
-
-**The CI job** is `.github/workflows/ui-checks.yml`. It runs for every pull request into
-`feat/audit-report-export` and `main` and after each merge to either. It is **not a required
-check** and `govern` in `ci.yml` does not wait for it (owner, 2026-12-14); the click-throughs
-become blocking only after about three green gates, a later owner call. It builds or loads the
-image, builds the server, the
-liveview binary and the test binaries inside it, runs `scripts/clickthrough.sh --no-fail-fast`
-there (**a red click-through fails the job**; a click-through that fails only in the container
-gets a fix or an issue of its own, never a skip or a looser wait) and then the report-only visual
-check.
+**Cache and artifact bytes.** The workflow writes **no cache bytes per run**: the build is handed on
+as run artifacts (retention 1 day, compression level 1, not part of the 10 GB cache quota) and the
+shards only restore the image archive. The one cache write is the image archive (about 850 MB in the
+cache), saved by `image` through `.github/actions/test-image` after a miss, on a push to
+`main` or `feat/audit-report-export`, or on a run started by hand with `save_image_cache` ticked, never
+on a pull request. "Re-run failed jobs" reuses the first run's answers and artifacts: the image
+the `image` job reported and the build artifacts. It rebuilds nothing, so after the artifacts expire
+(a day) or the cache entry is evicted it fails, and the way out is **"Re-run all jobs"**, which
+starts the `image` job again (and so rebuilds or restores the image) and rebuilds everything.
 
 **The image cache.** The built image is kept as a tar archive in `$RUNNER_TEMP/test-image-archive`
 (outside `target/`, which cache actions clean) by `actions/cache`, keyed on the image's tag, the
 hash of every file it is built from. A run with a cache hit prints `in-test-image: loading` and
-skips the build. The repository's Actions caches are near GitHub's 10 GB limit and the archive is
-about 1.3 GB, so a **pull request only restores** the cache: it is saved on a push to `main` or
-`feat/audit-report-export`, or on a run started by hand (`workflow_dispatch`). A pull request
-therefore builds the image itself until the integration branch has saved one. The build output
-(`target/test-image`) is not cached.
+skips the build. The repository's Actions caches are near GitHub's 10 GB limit, so a **pull request
+only restores** the cache. A pull request therefore builds the image once, in the `image` job, and the other jobs download it
+as a run artifact (retention 1 day, not part of the cache quota) until the integration branch has
+saved one.
+
+**One image for the whole run.** Only the `image` job looks the cache up. It reports where the image
+is (`source`: `cache` after a hit, `artifact` after a miss and a build) and which image it is
+(`image-id`, the id docker gives it, recorded beside the archive as `<archive>.id`). Every other job is
+given both and takes the image from that source and no other: from the cache with a required hit
+(`fail-on-cache-miss`), or from the run's `ui-test-image` artifact. A job never builds an image of its
+own, and `scripts/in-test-image.sh` refuses to run in an image whose id is not the reported one
+(`CAMERATA_TEST_IMAGE_ID`), so a cache entry saved by another run in the meantime, or evicted
+mid-run, cannot give the shards another image than the builds used. It is a red job with a plain
+message, never a different image. `scripts/in-test-image.sh id` prints the id. A run started by hand
+can tick `rebuild_image` to make the `image` job treat the cache as a miss, which tries the artifact
+path without changing the image; such a run never saves to the cache, so a key that may exist is not
+written twice.
+
+**When the recorded image id stops matching.** `in-test-image.sh` fails closed with a message that
+names both ids ("holds image X, but its recorded id is Y" or "not the run's image") when an archive
+is not the image it was recorded as, or an image is not the run's. Recover by removing the bad
+archive and building again:
+
+- In CI, first "Re-run all jobs" (the `image` job starts again and reports a fresh source and id). If
+  the same cache entry fails again, delete the entry named `test-image-<tag>` (on the Caches page
+  of Actions or with `gh cache delete <key>`) and start a run by hand with `save_image_cache`
+  ticked, which builds the image and saves a fresh entry. Leave `rebuild_image` unticked for that
+  run: a run with it ticked never saves the cache. Do not edit the `.id` file in the archive folder
+  to make it match.
+- On a machine of your own, remove the archive folder (`CAMERATA_TEST_IMAGE_ARCHIVE_DIR`) and the
+  image (`docker rmi camerata-test-image:<tag>`), then run `scripts/in-test-image.sh image`.
 
 **What stays outside the container, and why.** Only things outside the click-through harness:
 
