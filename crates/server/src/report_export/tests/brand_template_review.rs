@@ -1282,7 +1282,7 @@ fn zero_candidates_raw_scan_keeps_the_empty_state_sentence() {
     assert_eq!(json.review_state, ReviewState::Raw);
     assert_eq!(
         json.executive_summary.narrative,
-        "The scan surfaced no problems to review in this run."
+        "The inspection found no problems to review in this run."
     );
 }
 

@@ -6523,7 +6523,7 @@ mod tests {
             "Not checked must carry the tool-coverage rows"
         );
         assert!(
-            shared.contains("The eslint static-analysis checks did not fully run this scan"),
+            shared.contains("The eslint static-analysis checks did not fully run in this inspection"),
             "the disclosure must name the tool in client language"
         );
         assert!(
@@ -6568,11 +6568,11 @@ mod tests {
             read_zip_entry(&bytes, "xl/sharedStrings.xml")
         };
         assert!(
-            !workbook_text(true).contains("no scan-time preview tool"),
+            !workbook_text(true).contains("no preview tool available during this inspection"),
             "the ledger shows the rule ran"
         );
         assert!(
-            workbook_text(false).contains("no scan-time preview tool"),
+            workbook_text(false).contains("no preview tool available during this inspection"),
             "the ledger does not show the rule as run"
         );
     }

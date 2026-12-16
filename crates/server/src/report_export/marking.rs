@@ -688,7 +688,7 @@ pub const AUDIT_REPORT_DISCLAIMER_MULTI: &str =
     "This report is an advisory architectural and security assessment based on static \
      analysis of the repository states identified on the cover page. It is not a \
      certification, warranty or guarantee of security. Findings reflect evidence present in \
-     the inspected code at scan time and may not represent the live production systems. All \
+     the inspected code at inspection time and may not represent the live production systems. All \
      remediation should be validated by the client's engineering team against the live \
      environments. The preparing reviewer accepts no liability for actions taken on the basis \
      of this report.";
@@ -710,7 +710,7 @@ pub const AUDIT_REPORT_DISCLAIMER: &str =
     "This report is an advisory architectural and security assessment based on static \
      analysis of the repository state identified on the cover page. It is not a \
      certification, warranty or guarantee of security. Findings reflect evidence present in \
-     the inspected code at scan time and may not represent the live production system. All \
+     the inspected code at inspection time and may not represent the live production system. All \
      remediation should be validated by the client's engineering team against the live \
      environment. The preparing reviewer accepts no liability for actions taken on the basis \
      of this report.";
@@ -744,7 +744,7 @@ pub const AUDIT_REPORT_DISCLAIMER: &str =
 /// The sentence a client reads for selected checks no preview tool was wired for. The release
 /// gate looks for it by this text, so the producer and the check cannot drift.
 pub(crate) const NO_PREVIEW_TOOL_LINE: &str =
-    "Some selected checks had no scan-time preview tool available this run; they are not \
+    "Some selected checks had no preview tool available during this inspection; they are not \
      reflected in this report and enforce once wired into CI.";
 
 /// The notes whose claim the ledger backs: an "unrouted" note names a selected rule no preview
@@ -797,7 +797,7 @@ pub(crate) fn tool_coverage_disclosures(
             }
             vec![if tool == "unrouted" {
                 // Not a tool name a client would recognize: these notes mean "a selected
-                // check had no scan-time tool available at all".
+                // check had no preview tool available at all".
                 NO_PREVIEW_TOOL_LINE.to_string()
             } else if tool == crate::FIREBASE_SCOPE_COVERAGE_TOOL {
                 // Not a tool either: the one written statement of what Firebase coverage is.
@@ -824,7 +824,7 @@ pub(crate) fn tool_coverage_disclosures(
                 every_note_text(notes, tool)
             } else {
                 format!(
-                    "The {tool} static-analysis checks did not fully run this scan; \
+                    "The {tool} static-analysis checks did not fully run in this inspection; \
                      anything they would have reported is not reflected in this report."
                 )
             }]

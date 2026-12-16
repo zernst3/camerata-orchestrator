@@ -60,7 +60,7 @@ pub(crate) fn join_and(parts: &[String]) -> String {
 /// reviewed report says how many source rows a reviewer ruled out.
 pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
     if c.rows.total == 0 {
-        return "The scan surfaced no problems to review in this run.".to_string();
+        return "The inspection found no problems to review in this run.".to_string();
     }
     let p = &c.problems;
     let found = if p.total == 0 {
@@ -256,7 +256,7 @@ pub(crate) fn next_steps(
     state: ReviewState,
     internal: bool,
 ) -> String {
-    let (rescan_object, introduces) = if multi_repo {
+    let (rerun_object, introduces) = if multi_repo {
         ("repos", "the codebases introduce")
     } else {
         ("repo", "the codebase introduces")
@@ -283,9 +283,9 @@ pub(crate) fn next_steps(
     format!(
         "There are three steps from here. First, the fixes above get done, by the \
          client's own team, an outside contractor or the reviewing engineer.{status} Second, a \
-         retest: the reviewing engineer re-scans the {rescan_object} once the fixes are in and \
+         retest: the reviewing engineer re-runs the inspection on the {rerun_object} once the fixes are in and \
          signs a short addendum confirming each item is closed. Third, ongoing coverage: a \
-         monthly delta rescan plus on-call architect availability for anything new \
+         monthly delta inspection plus on-call architect availability for anything new \
          {introduces} between engagements."
     )
 }
