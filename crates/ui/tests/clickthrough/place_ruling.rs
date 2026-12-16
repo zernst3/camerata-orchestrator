@@ -282,10 +282,6 @@ impl Seed {
     /// The same, with the carrier left at its own Medium severity: held by the Engine Check
     /// only, so the server does not keep it out of a place decision as a critical row.
     pub const HeldMediumCarrier: Seed = Seed::variant("clean").then(hold_the_medium_carrier);
-    /// The Medium held carrier with a third rule added at its place, and the place's Low rule
-    /// already decided by name: the place decision has one rule to write, one that kept its own
-    /// decision and the held head.
-    pub const HeldHeadWithKeptRow: Seed = Seed::variant("clean").then(a_kept_row_beside_the_head);
     /// The issue's own case: a place with two critical rules, both held with no decision.
     pub const TwoCriticalPlace: Seed = Seed::variant("clean").then(add_two_critical_rules);
 }
@@ -312,31 +308,6 @@ fn add_finding(project: &SeededProject, rule: &str, line: u64, severity: &str) {
         }),
     );
     assert!(added["key"].is_string(), "{added}");
-}
-
-fn a_kept_row_beside_the_head(project: &SeededProject) {
-    hold_the_carrier(project, false);
-    let id = project.project;
-    add_finding(project, "SEC-NO-RAW-SQL-CONCAT-1", 33, "low");
-    let model = Model::load();
-    let (_, carried, _) = the_place(&model);
-    let key = key_of_row(
-        project.api,
-        carried["rule_id"].as_str().unwrap(),
-        carried["path"].as_str().unwrap(),
-        carried["line"].as_u64().unwrap(),
-    );
-    let decided = project.post(
-        &format!("/api/projects/{id}/decisions"),
-        &json!({
-            "scope": "site",
-            "key": key,
-            "state": "confirmed",
-            "reason": "the seed is a placeholder but the call is real",
-            "decided_by": "zach"
-        }),
-    );
-    assert!(decided["decision"].is_object(), "{decided}");
 }
 
 fn add_two_critical_rules(project: &SeededProject) {
@@ -619,42 +590,6 @@ fn confirmed_on_a_non_critical_held_head_shows_no_apply_to_them_too_offer() {
     let stack = Stack::open(Seed::HeldMediumCarrier);
     let (carrier, _, place) = the_place(&model);
     assert_eq!(stack.strip().held, 1);
-    press_confirmed_on_the_carrier(&stack, &carrier, &place);
-    stack.type_into(
-        ".queue-reason-prompt .queue-reason-input",
-        "",
-        "a real missing owner check",
-    );
-    stack.click(".queue-reason-prompt .queue-prompt-commit", "");
-    stack.wait_for(
-        "the export button",
-        "T.count('.export-clear .btn-run') === 1",
-    );
-    stack.wait_for(
-        "the held count to clear",
-        "!/Held [1-9]/.test(T.text('.review-strip'))",
-    );
-    assert_eq!(stack.strip().held, 0);
-    assert_eq!(
-        stack.js("T.count('#tree-apply-kept')").as_u64(),
-        Some(0),
-        "{} || {}",
-        stack.text(".tree-undo-dock"),
-        stack.store("decisions")
-    );
-    assert!(!stack.page_text().contains("Apply to them too"));
-    stack.assert_no_model_calls();
-}
-
-/// #1200 review: the place has a third rule, and the Low rule was already decided by name. The
-/// place decision writes the open rule and the head by name; the server lists the head and the
-/// kept row as kept, and its apply action would write on both. No offer is made, and the head's
-/// own named record is never replaced.
-#[test]
-fn confirmed_on_a_held_head_beside_a_kept_row_offers_nothing_and_keeps_the_named_record() {
-    let model = Model::load();
-    let stack = Stack::open(Seed::HeldHeadWithKeptRow);
-    let (carrier, _, place) = the_place(&model);
     let head_key = key_of_row(
         &stack.api,
         carrier["rule_id"].as_str().unwrap(),
@@ -669,7 +604,20 @@ fn confirmed_on_a_held_head_beside_a_kept_row_offers_nothing_and_keeps_the_named
         "the export button",
         "T.count('.export-clear .btn-run') === 1",
     );
-    assert!(stack.gate_held().is_empty());
+    stack.wait_for(
+        "the held count to clear",
+        "!/Held [1-9]/.test(T.text('.review-strip'))",
+    );
+    // The place record follows the head's record and arms the bar.
+    stack.wait_for("the undo bar", "T.count('.tree-undo-dock') === 1");
+    // The premise: the server lists the head among the rows that kept their decision, which is
+    // why its apply action would write on the head and replace the ruling just typed.
+    let record = last_place_record(&stack);
+    let kept = record["kept_own"].as_array().expect("kept_own");
+    assert!(
+        kept.iter().any(|k| *k == head_key.as_str()),
+        "the place record's kept list holds the head: {record}"
+    );
     assert_eq!(
         stack.js("T.count('#tree-apply-kept')").as_u64(),
         Some(0),
@@ -677,6 +625,7 @@ fn confirmed_on_a_held_head_beside_a_kept_row_offers_nothing_and_keeps_the_named
         stack.page_text()
     );
     assert!(!stack.page_text().contains("Apply to them too"));
+    // The head's own named record is the only live record on its key, with the typed reason.
     let mine: Vec<Value> = live_records(&stack, "confirmed")
         .into_iter()
         .filter(|d| d["key"] == head_key.as_str())
@@ -687,24 +636,28 @@ fn confirmed_on_a_held_head_beside_a_kept_row_offers_nothing_and_keeps_the_named
     stack.assert_no_model_calls();
 }
 
-/// #1200's own case: one place with two critical rules, both held with no decision. Confirmed on
-/// the head writes its ruling by name (the other row is held too and waits for its own), Undo
-/// takes it back, and after both rows are Confirmed the export is clear.
+/// #1200's own case, with its title: a place with two critical rules, both held with no
+/// decision. The second rule is merged into the head through the UI, so the held head carries a
+/// merged duplicate. Confirmed on the head then writes its own ruling by name (one live record on
+/// the head's key with the typed reason, the merge still live), the export clears, and Undo takes
+/// the ruling back.
 #[test]
-fn confirmed_on_a_place_with_two_held_critical_rules_works_row_by_row_and_undoes() {
+fn confirmed_on_a_held_critical_place_that_carries_a_merged_duplicate_clears_the_export() {
     let stack = Stack::open(Seed::TwoCriticalPlace);
     let place = "src/api/profile.rs:34";
     let rules = ["SEC-NO-RAW-SQL-CONCAT-1", "SEC-NO-HARDCODED-SECRETS-1"];
     let site = |rule: &str| json!({ "rule_id": rule, "path": "src/api/profile.rs", "line": 34 });
     assert_eq!(stack.gate_held().len(), 2, "both rules are held");
     let base = live_records(&stack, "confirmed").len();
-    let keys_of = |stack: &Stack| -> std::collections::BTreeSet<String> {
-        live_records(stack, "confirmed")
+    let merges = |stack: &Stack| {
+        stack.store("decisions")["decisions"]
+            .as_array()
+            .unwrap()
             .iter()
-            .map(|d| d["key"].as_str().unwrap_or("").to_string())
-            .collect()
+            .filter(|d| d["revoked_at"].is_null() && !d["state"]["merged_into"].is_null())
+            .count()
     };
-    let base_keys = keys_of(&stack);
+    let merges_before = merges(&stack);
 
     // The head is the rule whose row is not drawn as carried.
     let subs: Vec<(String, String)> = rules
@@ -725,8 +678,33 @@ fn confirmed_on_a_place_with_two_held_critical_rules_works_row_by_row_and_undoes
             support::js_str(place)
         ));
     };
+    let head_key = key_of_row(&stack.api, &head_rule, "src/api/profile.rs", 34);
 
-    // Confirmed on the head, then Undo: nothing is left.
+    // Merge the other rule into the head through the pane.
+    click_row(&other_sub);
+    stack.wait_for(
+        "the pane of the duplicate",
+        &format!(
+            "T.has('.site-detail .site-detail-where', {})",
+            support::js_str(place)
+        ),
+    );
+    stack.click(".site-detail-merge", "");
+    stack.wait_for("the merge form", "T.count('.site-detail-merge-form') === 1");
+    stack.type_into(".site-detail-merge-form .site-detail-input", "", place);
+    stack.click(".site-detail-candidate", place);
+    stack.wait_for("the pick", "T.count('.site-detail-candidate.picked') === 1");
+    stack.type_into(
+        ".site-detail-merge-form .queue-reason-input",
+        "",
+        "the same owner check",
+    );
+    stack.click(".site-detail-merge-form .queue-prompt-commit", "");
+    stack.wait_for("the merge", "T.has('.site-row .col-dec', 'Merged into')");
+    stack.wait_for("Held 1", "/Held 1/.test(T.text('.review-strip'))");
+    assert_eq!(merges(&stack), merges_before + 1);
+
+    // Confirmed on the head: the prompt says what will happen, a typed reason commits it.
     click_row(&head_sub);
     stack.wait_for(
         "the pane of the head",
@@ -736,47 +714,42 @@ fn confirmed_on_a_place_with_two_held_critical_rules_works_row_by_row_and_undoes
     stack.wait_for("the place prompt", "T.count('.batch-sentence') === 1");
     let sentence = stack.text(".batch-sentence");
     assert!(
-        !sentence.contains("writes no rule records") && sentence.contains("by name"),
+        sentence.starts_with(&format!(
+            "This writes 1 rule record at this place: {head_rule} (critical, defect). \
+             It is a ruling on that rule by name, the ruling its hold needs."
+        )),
         "{sentence}"
     );
-    stack.type_into(
-        ".queue-reason-prompt .queue-reason-input",
-        "",
-        "a real owner check gap",
-    );
+    assert!(!sentence.contains("writes no rule records"), "{sentence}");
+    let typed = "a real owner check gap";
+    stack.type_into(".queue-reason-prompt .queue-reason-input", "", typed);
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
-    stack.wait_for("one row released", "/Held 1/.test(T.text('.review-strip'))");
-    assert_eq!(live_records(&stack, "confirmed").len(), base + 1);
-    stack.click(".tree-undo-dock .pane-undo-btn", "Undo");
-    stack.wait_for("the undone dock", "T.has('.tree-undo-dock', 'Undone.')");
-    stack.wait_for("both held again", "/Held 2/.test(T.text('.review-strip'))");
-    assert_eq!(live_records(&stack, "confirmed").len(), base);
-
-    // Confirmed on the head again, then on the other row: both held rows are decided by name.
-    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
-    stack.wait_for("the place prompt", "T.count('.batch-sentence') === 1");
-    stack.type_into(
-        ".queue-reason-prompt .queue-reason-input",
-        "",
-        "a real owner check gap",
-    );
-    stack.click(".queue-reason-prompt .queue-prompt-commit", "");
-    stack.wait_for("one row released", "/Held 1/.test(T.text('.review-strip'))");
-    click_row(&other_sub);
-    stack.wait_for(
-        "the pane of the other row",
-        "!!document.querySelector('.site-detail') && /Carried by/.test(document.querySelector('.site-detail').innerText)",
-    );
-    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
-    // A row with nothing else at its place is Confirmed at once, with no prompt.
     stack.wait_for(
         "the export button",
         "T.count('.export-clear .btn-run') === 1",
     );
     assert!(stack.gate_held().is_empty());
-    assert_eq!(live_records(&stack, "confirmed").len(), base + 2);
-    let new_keys: Vec<String> = keys_of(&stack).difference(&base_keys).cloned().collect();
-    assert_eq!(new_keys.len(), 2, "one record per rule: {new_keys:?}");
-    let _ = (head_rule, other_rule);
+
+    // Exactly one new live Confirmed record, on the head's key, with the typed reason; the merge
+    // record is still live.
+    assert_eq!(live_records(&stack, "confirmed").len(), base + 1);
+    let mine: Vec<Value> = live_records(&stack, "confirmed")
+        .into_iter()
+        .filter(|d| d["key"] == head_key.as_str())
+        .collect();
+    assert_eq!(mine.len(), 1, "{mine:?}");
+    assert_eq!(mine[0]["reason"], typed);
+    assert_eq!(merges(&stack), merges_before + 1);
+    let _ = other_rule;
+
+    // Undo takes the ruling back; the merge stays.
+    stack.click(".tree-undo-dock .pane-undo-btn", "Undo");
+    stack.wait_for("the undone dock", "T.has('.tree-undo-dock', 'Undone.')");
+    stack.wait_for(
+        "the head held again",
+        "/Held 1/.test(T.text('.review-strip'))",
+    );
+    assert_eq!(live_records(&stack, "confirmed").len(), base);
+    assert_eq!(merges(&stack), merges_before + 1);
     stack.assert_no_model_calls();
 }

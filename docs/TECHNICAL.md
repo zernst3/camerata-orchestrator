@@ -8811,7 +8811,7 @@ the route and released by the gate, with `carrier` naming B on the second record
   When the plan also writes other ticked rules (`keys` not empty), the head is not folded into
   that record: `BatchPlan::head_by_name` holds its key and rule, `batch::head_by_name_request`
   builds its site decision (same reason), and the head stays in the place record's `except`.
-  `commit_batch_partial` posts the head's decision first, then the place record, and answers both
+  `commit_batch_partial` posts the head's decision first, then the place record. It answers both
   ids; a place record refused after the head was written is a `CommitFailure` carrying the head's
   id, on which the screen closes the prompt, arms Undo for the head's record and refreshes (a
   second press then rebuilds the plan from the decided row and writes no second head record). The
