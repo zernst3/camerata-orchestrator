@@ -4226,7 +4226,7 @@ medium: development-only package") in the report, the workbook and the JSON, so 
 A row is lowered only when the lockfile confirms the package runs no install script (install
 scripts run in CI where secrets live). Only an npm lockfile of version 2 or 3 records them
 (`hasInstallScript`); for an npm version 1 lockfile, Yarn, Cargo (a crate's `build.rs` is the
-equivalent) and pub (a build hook) the development-only row keeps its full severity and says "Not
+equivalent), pub (a build hook), Pipfile, Composer and Poetry the development-only row keeps its full severity and says "Not
 lowered: this repo's lockfile doesn't record install scripts." Never lowered: an advisory for a malicious package (an id
 that starts with `MAL-`), a package that runs an install script, a known exploited advisory and an
 advisory with no published rating. Scope is read from the inspected folder: `package-lock.json` and
@@ -4234,7 +4234,11 @@ advisory with no published rating. Scope is read from the inspected folder: `pac
 dev), classic `yarn.lock` (unknown when a workspace member could not be read), `Cargo.lock` with
 the `Cargo.toml` of every local package (unknown for the whole lockfile when one was not read or a
 dependency cannot be resolved) and `pubspec.lock` (`direct dev` is unknown: the lockfile has no
-tree). Other lockfiles are unknown. `--recheck-saved` applies it to a saved inspection with no
+tree), `Pipfile.lock` (`default` and `develop`), `composer.lock` (`packages` and `packages-dev`) and
+`poetry.lock` (only when each package names its `groups`: `main` is production, `dev` alone is
+development, a Poetry lockfile without groups or with another group is unknown). A package in both
+a production and a development group is production. `pnpm-lock.yaml`, `bun.lock` and other lockfiles
+are unknown. `--recheck-saved` applies it to a saved inspection with no
 model call; what the lockfile now reads wins over what an earlier read stored, and a clone with no
 lockfile gives a transitive package unknown scope. The severity feeds the High and Critical triage
 rules, the Task counts and the release gate's counts check, which all read the lowered severity.

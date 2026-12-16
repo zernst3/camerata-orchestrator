@@ -25,6 +25,11 @@
 //!   - pub (`pubspec.lock`): `direct main` is production. `direct dev` reflects only the root
 //!     pubspec (the lockfile has no tree), so it is unknown. A transitive package is production
 //!     when the lockfile has no `direct dev` entry at all;
+//!   - Pipfile (`Pipfile.lock`), Composer (`composer.lock`) and Poetry (`poetry.lock`): see
+//!     `lockfiles`. They record each package's group, so a package is read straight off the file
+//!     (no tree is walked). Poetry gives a scope only for a package that names its `groups`;
+//!   - `pnpm-lock.yaml` and `bun.lock`: not read yet, so unknown (their format has not been
+//!     checked against the tools' own docs: nothing is guessed);
 //!   - any other lockfile, or a file that cannot be read: unknown.
 //! * **severity**: a development-only advisory is lowered one level, never below low. The
 //!   severity the advisory had is kept on the row (`dep_severity_original`) and stated beside the
@@ -36,7 +41,8 @@
 //! * **install scripts are checked, or nothing is lowered**: a development-only advisory is
 //!   lowered only where the lockfile lets us confirm the package runs no install script. That is
 //!   an npm lockfile of version 2 or 3 (`hasInstallScript`). An npm version 1 lockfile, Yarn,
-//!   Cargo (`build.rs` is the equivalent) and pub (a build hook such as `hook/build.dart`) record
+//!   Cargo (`build.rs` is the equivalent), pub (a build hook such as `hook/build.dart`), Pipfile,
+//!   Composer and Poetry (a package that builds from source or runs a plugin script) record
 //!   none of it. They cannot confirm it, so the row keeps full severity and says why.
 //!
 //! The pass reads the inspected folder (a scan, or a recheck of a saved run) and nothing else: no
@@ -134,6 +140,8 @@ impl Facts {
 /// The facts of one lockfile, by installed `(name, version)` and by name.
 #[derive(Default)]
 struct Index {
+    /// How a name and version are spelled before they are looked up (a Python name has many).
+    fold: Fold,
     coords: BTreeMap<(String, String), Facts>,
     names: BTreeMap<String, Facts>,
     /// The direct dependencies the manifest ships (`dependencies`), by name. A name only in
@@ -141,8 +149,52 @@ struct Index {
     shipped: BTreeSet<String>,
 }
 
+/// How an ecosystem spells one package: Python names compare after PEP 503 normalisation and
+/// Composer names ignore case, with a leading `v` on a version ignored.
+#[derive(Default, Clone, Copy)]
+enum Fold {
+    #[default]
+    Exact,
+    Python,
+    Composer,
+}
+
+impl Fold {
+    fn name(self, name: &str) -> String {
+        match self {
+            Fold::Exact => name.to_string(),
+            Fold::Composer => name.to_ascii_lowercase(),
+            // PEP 503: lower case, with each run of `-`, `_` and `.` one `-`.
+            Fold::Python => {
+                let mut out = String::with_capacity(name.len());
+                for c in name.chars().flat_map(char::to_lowercase) {
+                    if matches!(c, '-' | '_' | '.') {
+                        if !out.ends_with('-') {
+                            out.push('-');
+                        }
+                    } else {
+                        out.push(c);
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    fn version(self, version: &str) -> String {
+        match self {
+            Fold::Composer => version
+                .strip_prefix(['v', 'V'])
+                .unwrap_or(version)
+                .to_string(),
+            _ => version.to_string(),
+        }
+    }
+}
+
 impl Index {
     fn add(&mut self, name: &str, version: &str, facts: Facts) {
+        let (name, version) = (&self.fold.name(name), &self.fold.version(version));
         let key = (name.to_string(), version.to_string());
         let merged = self.coords.get(&key).map_or(facts, |f| f.merge(facts));
         self.coords.insert(key, merged);
@@ -151,6 +203,7 @@ impl Index {
     }
 
     fn lookup(&self, name: &str, version: &str) -> Facts {
+        let (name, version) = (&self.fold.name(name), &self.fold.version(version));
         let found = if version.is_empty() {
             self.names.get(name)
         } else {
@@ -697,6 +750,15 @@ fn read_index(repo_root: &Path, lock_rel: &str, too_deep: &mut Vec<String>) -> O
             cargo_index(&lock, &manifests).or_else(|| Some(Index::default()))
         }
         "pubspec.lock" => Some(pub_index(&lock?)),
+        "Pipfile.lock" => Some(lockfiles::pipfile_index(&lock?)),
+        "composer.lock" => Some(lockfiles::composer_index(&lock?)),
+        "poetry.lock" => {
+            let lock = lock?;
+            if !camerata_ai_detect::toml_guard::within_limit(&lock) {
+                too_deep.push(lock_rel.to_string());
+            }
+            Some(lockfiles::poetry_index(&lock))
+        }
         _ => None,
     }
 }
@@ -955,6 +1017,8 @@ pub fn settle_dependency_scopes(
     }
     changed
 }
+
+mod lockfiles;
 
 #[cfg(test)]
 mod tests;
