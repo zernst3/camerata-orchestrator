@@ -141,7 +141,7 @@ fn product_code_starts_git_only_through_the_shared_builders() {
     assert!(
         strays.is_empty(),
         "product code starts git outside the shared builders in workspace.rs \
-         (`git_command`, `git_blocking_command`), so it may start a detached maintenance run:\n{}",
+         (`git_command` and `git_blocking_command`, both built on `git_program`), so it may start a detached maintenance run:\n{}",
         strays.join("\n")
     );
 }

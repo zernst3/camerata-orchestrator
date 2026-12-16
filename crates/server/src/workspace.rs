@@ -169,9 +169,8 @@ pub const GIT_FOREGROUND_MAINTENANCE: [&str; 2] = ["-c", "maintenance.autoDetach
 /// ([`REPO_REDIRECTING_VARS`], and `GIT_CONFIG*` per [`GitEnv`]) and `GIT_OPTIONAL_LOCKS=0` so a
 /// read never takes the index lock.
 pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::from(git_program());
     cmd.args(GIT_NO_REPO_COMMANDS);
-    cmd.args(GIT_FOREGROUND_MAINTENANCE);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
@@ -185,14 +184,21 @@ pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
     cmd
 }
 
-/// The blocking twin of [`git_command`] for the product code that starts git synchronously (the
-/// greenfield scaffold and the demo repository): `git` in `cwd` with [`GIT_FOREGROUND_MAINTENANCE`]
-/// before the subcommand, so its commit leaves no detached maintenance run behind (#1226). The
-/// caller adds the subcommand and any environment of its own. Together with [`git_command`] it is
-/// the only place product code names the `git` program (a scan test fails on any other).
-pub fn git_blocking_command(cwd: &Path) -> std::process::Command {
+/// The one place this crate names the `git` program, with [`GIT_FOREGROUND_MAINTENANCE`] before
+/// the subcommand so a commit or a fetch leaves no detached maintenance run behind (#1226).
+/// [`git_command`] and [`git_blocking_command`] both start from it, so a new call site that uses
+/// either cannot forget the setting (a scan test fails on any other spawn of `git`).
+fn git_program() -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
     cmd.args(GIT_FOREGROUND_MAINTENANCE);
+    cmd
+}
+
+/// The blocking twin of [`git_command`] for the product code that starts git synchronously (the
+/// greenfield scaffold and the demo repository): `git` in `cwd` with the foreground maintenance
+/// setting before the subcommand. The caller adds the subcommand and any environment of its own.
+pub fn git_blocking_command(cwd: &Path) -> std::process::Command {
+    let mut cmd = git_program();
     cmd.current_dir(cwd);
     cmd
 }
