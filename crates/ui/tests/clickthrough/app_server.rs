@@ -516,6 +516,17 @@ impl AppServer {
     }
 }
 
+impl AppServer {
+    /// End the server the way a crash does (#1188): every task, an inspection mid-run included, is
+    /// dropped where it stands, with no word to any run's store. Returns once the runtime's threads
+    /// are gone (or after ten seconds), so a task of the old run cannot write after the call.
+    pub fn kill(mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_timeout(Duration::from_secs(10));
+        }
+    }
+}
+
 impl Drop for AppServer {
     fn drop(&mut self) {
         // Every task (the server, an inspection still running) is dropped with the runtime.

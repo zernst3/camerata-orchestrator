@@ -261,6 +261,10 @@ mod preflight_start_tests;
 #[cfg(test)]
 mod draft_load_tests;
 
+/// The offer to Run what remains shows with the restored draft open (#1188).
+#[cfg(test)]
+mod restored_draft_offer_tests;
+
 /// The AI app chip and its "Found in" line (#370, #723), mounted over the real stack detection
 /// of a temp repo.
 #[cfg(test)]

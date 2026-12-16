@@ -581,6 +581,26 @@ pub(crate) fn serial() -> MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// What a killed app leaves behind (#1188): the seeded data folder with the state folder beside it
+/// (the saved runs, the draft), the project and its clone, and the harness's lock, held until the
+/// app is opened again so no other test runs between the crash and the reopen.
+pub struct Crashed {
+    data: tempfile::TempDir,
+    project: String,
+    clone: PathBuf,
+    mount: Mount,
+    serial: MutexGuard<'static, ()>,
+}
+
+impl Crashed {
+    /// Open the app again over what the crash left: a new server, a new liveview build and a new
+    /// Chrome on the same data and state folders, as a person who starts the app again.
+    pub fn reopen(self) -> Stack {
+        let mount = self.mount;
+        Stack::open_over(Seed::Base, None, |_| {}, mount, Some(self))
+    }
+}
+
 /// A fresh seeded server, the liveview build in front of it and a Chrome tab on the page.
 pub struct Stack {
     /// The seeded data folder (kept until the stack drops).
@@ -621,6 +641,44 @@ impl Stack {
             .and_then(|t| t.trim().parse().ok())
             .unwrap_or(0);
         std::fs::write(&file, (now + 10_000).to_string()).expect("the undo clock file");
+    }
+
+    /// Kill the app the way a crash does (#1188): the page, the liveview build and the server go
+    /// with no word to anyone, so nothing a run was still writing is finished, and the data and
+    /// state folders stay as they are. The server of a whole-app stack is this process's own
+    /// runtime: it is shut down with its tasks dropped where they stand, and the call returns only
+    /// once its threads are gone, so nothing of the old run writes after the app is opened again.
+    pub fn crash(self) -> Crashed {
+        let Stack {
+            data,
+            project,
+            clone,
+            mount,
+            tab,
+            _browser,
+            _liveview,
+            _proxy,
+            _server,
+            _watchdog,
+            _serial,
+            ..
+        } = self;
+        drop(tab);
+        drop(_browser);
+        drop(_liveview);
+        drop(_proxy);
+        match _server {
+            Server::InProcess(server) => server.kill(),
+            Server::Process(child) => drop(child),
+        }
+        drop(_watchdog);
+        Crashed {
+            data,
+            project,
+            clone,
+            mount,
+            serial: _serial,
+        }
     }
 
     /// Seed `seed` into a fresh folder, start the server and the liveview build of the review
@@ -697,50 +755,72 @@ impl Stack {
     }
 
     fn open_with(seed: Seed, hold: Hold, prepare: impl FnOnce(&Path), mount: Mount) -> Self {
-        let serial = serial();
+        Self::open_over(seed, hold, prepare, mount, None)
+    }
+
+    /// [`Self::open_with`], or, with `again`, the app opened a second time over the folders a
+    /// crashed stack left behind (#1188): nothing is seeded, prepared or set up again, and the
+    /// server reads the state the crash left.
+    fn open_over(
+        seed: Seed,
+        hold: Hold,
+        prepare: impl FnOnce(&Path),
+        mount: Mount,
+        again: Option<Crashed>,
+    ) -> Self {
+        let reopened = again.is_some();
+        let (serial, data, left) = match again {
+            Some(c) => (c.serial, c.data, Some((c.project, c.clone))),
+            None => (serial(), tempfile::tempdir().expect("a data folder"), None),
+        };
         let (camerata, server_bin) = binaries();
         let work = tempfile::tempdir().expect("a work folder");
-        let data = tempfile::tempdir().expect("a data folder");
         let logs = tempfile::tempdir().expect("a log folder");
         let data_dir = data.path().join("seed");
         let state_dir = data.path().join("state");
 
-        let seeded = Command::new(camerata)
-            // No test downloads (#587): every Camerata binary a test starts runs offline.
-            .env("CAMERATA_OFFLINE", "1")
-            .args(["seed-review"])
-            .arg(fixture_dir())
-            .arg("--data-dir")
-            .arg(&data_dir)
-            .args(["--variant", seed.variant])
-            .current_dir(work.path())
-            .env("CAMERATA_NO_KEYCHAIN", "1")
-            // Every spawned binary gets a temp state folder: it never resolves (or moves) the
-            // real state folders of the machine running the tests (issue 342).
-            .env("CAMERATA_STATE_DIR", &state_dir)
-            .output()
-            .expect("the seed command runs");
-        let stdout = String::from_utf8_lossy(&seeded.stdout).into_owned();
-        assert!(
-            seeded.status.success(),
-            "seed-review failed: {stdout}{}",
-            String::from_utf8_lossy(&seeded.stderr)
-        );
-        let project = stdout
-            .split("Seeded project ")
-            .nth(1)
-            .and_then(|s| s.split_whitespace().next())
-            .expect("the seed names the project")
-            .to_string();
-        let clone = PathBuf::from(
-            stdout
-                .split("code: a git repo at ")
-                .nth(1)
-                .and_then(|s| s.split(" (the commit").next())
-                .expect("the seed names its clone"),
-        );
+        let (project, clone) = match left {
+            Some(left) => left,
+            None => {
+                let seeded = Command::new(camerata)
+                    // No test downloads (#587): every Camerata binary a test starts runs offline.
+                    .env("CAMERATA_OFFLINE", "1")
+                    .args(["seed-review"])
+                    .arg(fixture_dir())
+                    .arg("--data-dir")
+                    .arg(&data_dir)
+                    .args(["--variant", seed.variant])
+                    .current_dir(work.path())
+                    .env("CAMERATA_NO_KEYCHAIN", "1")
+                    // Every spawned binary gets a temp state folder: it never resolves (or moves) the
+                    // real state folders of the machine running the tests (issue 342).
+                    .env("CAMERATA_STATE_DIR", &state_dir)
+                    .output()
+                    .expect("the seed command runs");
+                let stdout = String::from_utf8_lossy(&seeded.stdout).into_owned();
+                assert!(
+                    seeded.status.success(),
+                    "seed-review failed: {stdout}{}",
+                    String::from_utf8_lossy(&seeded.stderr)
+                );
+                let project = stdout
+                    .split("Seeded project ")
+                    .nth(1)
+                    .and_then(|s| s.split_whitespace().next())
+                    .expect("the seed names the project")
+                    .to_string();
+                let clone = PathBuf::from(
+                    stdout
+                        .split("code: a git repo at ")
+                        .nth(1)
+                        .and_then(|s| s.split(" (the commit").next())
+                        .expect("the seed names its clone"),
+                );
 
-        prepare(&data_dir);
+                prepare(&data_dir);
+                (project, clone)
+            }
+        };
 
         let (server_guard, server_port) = match mount {
             Mount::Review => {
@@ -766,7 +846,8 @@ impl Stack {
             )
         });
         let api = format!("{server}/api/projects/{project}");
-        if let Some(setup) = seed.setup {
+        // A reopened app has its seed's state already: setup would write it a second time.
+        if let Some(setup) = seed.setup.filter(|_| !reopened) {
             setup(&SeededProject {
                 server: &server,
                 api: &api,
