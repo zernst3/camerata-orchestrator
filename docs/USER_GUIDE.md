@@ -1601,7 +1601,7 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   from it is checked against it (the package records that row, and the release gate checks the same
   one). When the row heading the place is held or needs a decision of its own (Critical or unsure),
   **Only this rule here** is written on that row by name, the ruling its hold needs; the plan line
-  says so. The plan line names the rules a ruling about one rule leaves "Still open,
+  says so. A rule you added at the place with **Add a finding** takes part in a decision at that place like any other rule there. The plan line names the rules a ruling about one rule leaves "Still open,
   each as a problem of its own", and the rules a whole-place ruling leaves for their own ruling
   ("Left open: ..."). The severity read is the one the row shows, so a severity you set counts. A
   rule already ruled out at the place keeps its ruling when you rule on the place again. The server

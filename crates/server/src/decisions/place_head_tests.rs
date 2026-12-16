@@ -377,18 +377,23 @@ async fn a_by_name_ruling_on_a_held_head_is_accepted_by_the_route_and_clears_the
     );
 }
 
-/// #1215: a rule the reviewer added at a place is a member of that place for a decision made
-/// there. The place record is written over the added row, even when the scan's own rows at the
-/// place are all left out (the head held and ruled on by name, the other kept as its own).
-#[tokio::test]
-async fn a_place_decision_writes_its_record_over_a_reviewer_added_finding() {
+/// A place of three scan rules with a reviewer-added SEC-9 at the same line: the app, the
+/// project, the entry, the place and the keys of the scan rows and of the added row.
+fn place_with_an_added_finding() -> (
+    AppState,
+    axum::Router,
+    String,
+    InspectionEntry,
+    String,
+    Vec<String>,
+    String,
+) {
     let (state, app, pid, entry, place) = place_project(three_rule_place());
-    let (high, medium, low) = (
+    let scan_keys = vec![
         key_of_rule(&entry, "SEC-1"),
         key_of_rule(&entry, "SEC-2"),
         key_of_rule(&entry, "SEC-3"),
-    );
-    // The reviewer adds a rule at the same path and line.
+    ];
     let mut added = row("SEC-9", "src/place.rs", 9, "db.query(input)");
     added.severity = "low".to_string();
     added.kind = Some(camerata_api_types::audit::FindingKind::Defect);
@@ -415,6 +420,16 @@ async fn a_place_decision_writes_its_record_over_a_reviewer_added_finding() {
         .expect("the added row is in the reviewed report")
         .site_key
         .clone();
+    (state, app, pid, entry, place, scan_keys, added_key)
+}
+
+/// #1215: a rule the reviewer added at a place is a member of that place for a decision made
+/// there. The place record is written over the added row, even when the scan's own rows at the
+/// place are all left out (the head held and ruled on by name, the other kept as its own).
+#[tokio::test]
+async fn a_place_decision_writes_its_record_over_a_reviewer_added_finding() {
+    let (state, app, pid, entry, place, scan_keys, added_key) = place_with_an_added_finding();
+    let (_, reviewed) = crate::edits::routes::review_of(&state, &pid, &entry);
     assert!(
         reviewed
             .report()
@@ -428,10 +443,66 @@ async fn a_place_decision_writes_its_record_over_a_reviewer_added_finding() {
 
     // Confirmed with every scan row at the place left out: only the added row is written.
     let mut body = node_req(&place, DecisionState::Confirmed, "the added rule is real");
-    body.except = vec![high, medium, low];
+    body.except = scan_keys;
     let (status, value) = post_decision(&app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
     assert_eq!(done.decision.applies_to, vec![added_key]);
     assert_eq!(done.inherited_count, 1);
+}
+
+/// #1215, the export: a decision on a place holding a reviewer-added finding still exports. The
+/// package carries the place record and the added row's own record, names no site the reviewed
+/// report lacks, and the release gate passes it.
+#[tokio::test]
+async fn a_place_decision_over_an_added_finding_exports_and_passes_the_gate() {
+    let (state, app, pid, entry, place, _scan_keys, added_key) = place_with_an_added_finding();
+    // Every scan row is ruled on by name first (so none is held or open), then the place
+    // decision covers the added row alone.
+    for rule in ["SEC-1", "SEC-2", "SEC-3"] {
+        let key = key_of_rule(&entry, rule);
+        let (status, value) = post_decision(
+            &app,
+            &pid,
+            req(&key, DecisionState::Confirmed, "reviewed by hand"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{value}");
+    }
+    let mut body = node_req(&place, DecisionState::Confirmed, "the added rule is real");
+    body.except = ["SEC-1", "SEC-2", "SEC-3"]
+        .iter()
+        .map(|r| key_of_rule(&entry, r))
+        .collect();
+    let (status, value) = post_decision(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    assert_eq!(done.decision.applies_to, vec![added_key.clone()]);
+
+    let entries = released(&state, &pid, &entry)
+        .unwrap_or_else(|problems| panic!("the gate refused the package: {problems:#?}"));
+    let file: serde_json::Value = serde_json::from_slice(
+        entries
+            .get(camerata_api_types::package_paths::DECISIONS_JSON)
+            .expect("json/decisions.json is in the package"),
+    )
+    .unwrap();
+    let records = file["decisions"].as_array().expect("decisions");
+    // The package names sites by their exported id, not the store's key. The place record covers
+    // exactly one site, the added row's, and that site holds its own record under the place's.
+    let place_record = records
+        .iter()
+        .find(|d| d["scope"] == "node" && d["node_id"] == place.as_str())
+        .unwrap_or_else(|| panic!("the place record is exported: {file}"));
+    let covered = place_record["applies_to"].as_array().unwrap();
+    assert_eq!(covered.len(), 1, "{file}");
+    assert!(
+        records.iter().any(|d| d["scope"] == "site"
+            && d["site_id"] == covered[0]
+            && d["inherited_from"] == place_record["id"]),
+        "the added row's own record is exported: {file}"
+    );
+    // Three by-name records, the place record and the added row's: nothing else, so no record
+    // names a site the reviewed report lacks.
+    assert_eq!(records.len(), 5, "{file}");
 }

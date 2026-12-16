@@ -284,6 +284,9 @@ impl Seed {
     pub const HeldMediumCarrier: Seed = Seed::variant("clean").then(hold_the_medium_carrier);
     /// The issue's own case: a place with two critical rules, both held with no decision.
     pub const TwoCriticalPlace: Seed = Seed::variant("clean").then(add_two_critical_rules);
+    /// A held Medium head at the demo place, a reviewer-added rule beside it (#1215), and the
+    /// place's other scan row (sec-07) already decided by name: a kept row beside the head.
+    pub const HeldHeadWithKeptRow: Seed = Seed::variant("clean").then(a_kept_row_beside_the_head);
 }
 
 /// The snippet of the profile route, which the place's rows quote.
@@ -319,6 +322,29 @@ fn add_two_critical_rules(project: &SeededProject) {
     assert_eq!(answer["project"]["client_engagement"], true, "{answer}");
     add_finding(project, "SEC-NO-RAW-SQL-CONCAT-1", 34, "critical");
     add_finding(project, "SEC-NO-HARDCODED-SECRETS-1", 34, "critical");
+}
+
+fn a_kept_row_beside_the_head(project: &SeededProject) {
+    hold_the_carrier(project, false);
+    add_finding(project, "SEC-NO-RAW-SQL-CONCAT-1", 33, "low");
+    let id = project.project;
+    let key = key_of_row(
+        project.api,
+        "SEC-NO-HARDCODED-SECRETS-1",
+        "src/api/profile.rs",
+        33,
+    );
+    let decided = project.post(
+        &format!("/api/projects/{id}/decisions"),
+        &json!({
+            "scope": "site",
+            "key": key,
+            "state": "confirmed",
+            "reason": "the seed is a placeholder but the call is real",
+            "decided_by": "zach"
+        }),
+    );
+    assert!(decided.is_object(), "{decided}");
 }
 
 fn make_the_carrier_critical(project: &SeededProject) {
@@ -640,6 +666,65 @@ fn confirmed_on_a_non_critical_held_head_shows_no_apply_to_them_too_offer() {
     assert_eq!(mine.len(), 1, "{mine:?}");
     assert_eq!(mine[0]["reason"], typed);
     assert!(mine[0]["replaces"].is_null(), "{}", mine[0]);
+    stack.assert_no_model_calls();
+}
+
+/// #1215 with the kept row: the held head, an added rule and a second row already decided by
+/// name. Confirmed on the head writes the place record over the added rule and the head by name,
+/// shows no offer to apply to the head, and the named record on the second row stays.
+#[test]
+fn confirmed_on_a_held_head_beside_a_row_decided_by_name_offers_no_apply_and_keeps_that_record() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::HeldHeadWithKeptRow);
+    let (carrier, _, place) = the_place(&model);
+    let head_key = key_of_row(
+        &stack.api,
+        carrier["rule_id"].as_str().unwrap(),
+        carrier["path"].as_str().unwrap(),
+        carrier["line"].as_u64().unwrap(),
+    );
+    let kept_key = key_of_row(
+        &stack.api,
+        "SEC-NO-HARDCODED-SECRETS-1",
+        "src/api/profile.rs",
+        33,
+    );
+    let kept_before: Vec<Value> = live_records(&stack, "confirmed")
+        .into_iter()
+        .filter(|d| d["key"] == kept_key.as_str())
+        .collect();
+    assert_eq!(kept_before.len(), 1, "{kept_before:?}");
+    press_confirmed_on_the_carrier(&stack, &carrier, &place);
+    let sentence = stack.text(".batch-sentence");
+    assert!(
+        sentence.contains("It also writes a ruling on"),
+        "{sentence}"
+    );
+    assert!(sentence.contains("Kept its own decision"), "{sentence}");
+    let typed = "a real missing owner check";
+    stack.type_into(".queue-reason-prompt .queue-reason-input", "", typed);
+    stack.click(".queue-reason-prompt .queue-prompt-commit", "");
+    stack.wait_for(
+        "the live undo bar",
+        "T.count('.tree-undo-dock .pane-undo:not(.pane-kept):not(.spent)') === 1",
+    );
+    let record = last_place_record(&stack);
+    let kept = record["kept_own"].as_array().expect("kept_own");
+    assert!(kept.iter().any(|k| *k == head_key.as_str()), "{record}");
+    assert_eq!(stack.js("T.count('#tree-apply-kept')").as_u64(), Some(0));
+    assert!(!stack.page_text().contains("Apply to them too"));
+    let head_records: Vec<Value> = live_records(&stack, "confirmed")
+        .into_iter()
+        .filter(|d| d["key"] == head_key.as_str())
+        .collect();
+    assert_eq!(head_records.len(), 1, "{head_records:?}");
+    assert_eq!(head_records[0]["reason"], typed);
+    assert!(head_records[0]["replaces"].is_null());
+    let kept_after: Vec<Value> = live_records(&stack, "confirmed")
+        .into_iter()
+        .filter(|d| d["key"] == kept_key.as_str())
+        .collect();
+    assert_eq!(kept_after, kept_before, "the named record stays as it was");
     stack.assert_no_model_calls();
 }
 

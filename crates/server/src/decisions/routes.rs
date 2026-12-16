@@ -252,7 +252,10 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 })
         }
         Scope::Node(node_id) => {
-            let Some(tree) = latest.report.tree.as_ref() else {
+            // The tree the screens show: the reviewed report's, which holds the rows the reviewer
+            // added and the splits made. The sealed tree lacks both, so a place with an added
+            // finding had no member to write (#1215).
+            let Some(tree) = reviewed.report().tree.as_ref() else {
                 return store_refusal(&DecisionStoreError::UnknownNode(node_id.clone()));
             };
             if !tree.is_decidable(node_id) {

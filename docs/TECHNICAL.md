@@ -8823,6 +8823,12 @@ the route and released by the gate, with `carrier` naming B on the second record
   the head ruled on by name. A decided critical row that a place plan leaves out is worded as
   keeping its own decision (`LeftOutWhy::KeptOwn`), not as needing one. The failure message names
   the pressed button (`batch::decision_button_label`).
+- **A node decision reads the reviewed tree (#1215)**: the decisions route used to take a
+  node's members from the sealed report's tree, which has neither the rows a reviewer added nor
+  the splits made, so a place decision where a reviewer-added finding sat had no member to write
+  and was refused (`empty_node`, "has no sites") whenever the scan's own rows were left out. It now
+  reads `reviewed.report().tree`, the tree the screens show, so an added finding is a member of its
+  place like any other row. Test: `place_head_tests::a_place_decision_writes_its_record_over_a_reviewer_added_finding`.
 
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every
