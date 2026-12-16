@@ -331,22 +331,36 @@ pub fn png_stems(dir: &Path) -> BTreeSet<String> {
     out
 }
 
+/// The baselines (file stems) whose state is no longer in `gallery`: every `(screen, state)` of the
+/// WHOLE gallery, never a shard's slice of it (#1105). A slice would call the other shards'
+/// baselines stale, and `visual_approve` would delete them.
+pub fn stale_baselines(baselines: &Path, gallery: &[(String, String)]) -> Vec<String> {
+    let expected: BTreeSet<String> = gallery
+        .iter()
+        .flat_map(|(s, st)| WIDTHS.iter().map(move |w| stem(s, st, *w)))
+        .collect();
+    png_stems(baselines)
+        .difference(&expected)
+        .cloned()
+        .collect()
+}
+
 /// Compare every actual screenshot in `actual_dir` with `baselines`, and flag baselines whose
 /// state no longer exists. When `diff_dir` is set, a changed image also writes its actual and its
-/// diff there. `states` is every `(screen, state)` the gallery rendered.
+/// diff there. `states` is every `(screen, state)` this run rendered (a shard's slice, or the whole
+/// gallery); `gallery` is the whole gallery, which alone decides what is stale.
 pub fn check_states(
     baselines: &Path,
     actual_dir: &Path,
     states: &[(String, String)],
+    gallery: &[(String, String)],
     tol: Tolerance,
     diff_dir: Option<&Path>,
 ) -> Vec<Failure> {
     let mut failures = Vec::new();
-    let mut expected = BTreeSet::new();
     for (screen, state) in states {
         for w in WIDTHS {
             let name = stem(screen, state, w);
-            expected.insert(name.clone());
             let what = format!("{screen}/{state} @{w}");
             let actual_path = actual_dir.join(format!("{name}.png"));
             let Ok(actual) = std::fs::read(&actual_path) else {
@@ -403,7 +417,7 @@ pub fn check_states(
             failures.push(Failure { what, why });
         }
     }
-    for stale in png_stems(baselines).difference(&expected) {
+    for stale in stale_baselines(baselines, gallery) {
         failures.push(Failure {
             what: format!("{stale}.png"),
             why: "stale baseline: its state no longer exists, run scripts/visual-approve.sh \

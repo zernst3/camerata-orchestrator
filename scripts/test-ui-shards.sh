@@ -322,6 +322,40 @@ scenario="states: a log with no state lines fails"
 run states "$T/vlog-1" "$T/vlog-2" "$T/empty"
 expect_red "an empty log passed"
 
+# ── report only: the visual proofs warn and never fail the run (until story 1b) ─────────────
+scenario="report-only: a proof that fails is a warning and exits 0"
+run report-only verify "$T/plan" "$T/ran-1-short" "$T/ran-2-short" "$T/ran-3-short"
+expect_ok "a failing proof failed the run although it is report only"
+expect_says "::warning"
+expect_says "the_pack_mount_lists_the_nav_tabs"
+
+scenario="report-only: a visual shard whose approve failed (no ran file, no log) is a warning"
+run report-only verify "$T/plan" "$T/no-such-shard/ran.tsv"
+expect_ok "a shard with no ran file failed the run although it is report only"
+expect_says "::warning"
+run report-only states "$T/no-such-shard/visual.log"
+expect_ok "a shard with no log failed the run although it is report only"
+expect_says "::warning"
+
+scenario="report-only: a proof that passes prints its verdict and no warning"
+run report-only states "$T/vlog-1" "$T/vlog-2" "$T/vlog-3"
+expect_ok "a passing proof failed"
+expect_says "5 states"
+if grep -Fq '::warning' "$T/out"; then fail "a passing proof printed a warning"; fi
+
+scenario="report-only: the same proof without report-only still fails"
+run verify "$T/plan" "$T/no-such-shard/ran.tsv"
+expect_red "a shard with no ran file passed a proof that is not report only"
+
+scenario="report-only: a warning is one line (a multi-line verdict does not break the annotation)"
+run report-only verify "$T/plan" "$T/ran-1-short" "$T/ran-2-short" "$T/ran-3-short"
+warning_lines="$(grep -c '^::warning' "$T/out")"
+[ "$warning_lines" -eq 1 ] || fail "wanted one ::warning line, got $warning_lines"
+
+scenario="report-only: needs a proof to run"
+run report-only
+expect_red "report-only with no proof passed"
+
 # ── the harness seam the shard runner uses ─────────────────────────────────────────────────
 scenario="harness: support.rs still builds its server binaries with the CARGO variable"
 support="${here}/../crates/ui/tests/clickthrough/support.rs"

@@ -128,7 +128,14 @@ fn an_empty_baselines_folder_fails_every_state_as_new() {
     let baselines = scratch("empty-baselines");
     let actual = scratch("empty-baselines-actual");
     write_actuals(&actual, &flat(8, 8, 90));
-    let failures = check_states(&baselines, &actual, &two_states(), STRICT, None);
+    let failures = check_states(
+        &baselines,
+        &actual,
+        &two_states(),
+        &two_states(),
+        STRICT,
+        None,
+    );
     assert_eq!(failures.len(), 4, "{failures:?}");
     for f in &failures {
         assert!(
@@ -147,13 +154,116 @@ fn matching_baselines_pass_and_a_removed_state_leaves_a_stale_failure() {
     let img = flat(8, 8, 90);
     write_actuals(&baselines, &img);
     write_actuals(&actual, &img);
-    assert!(check_states(&baselines, &actual, &two_states(), STRICT, None).is_empty());
+    assert!(check_states(
+        &baselines,
+        &actual,
+        &two_states(),
+        &two_states(),
+        STRICT,
+        None
+    )
+    .is_empty());
 
     write_png(&baselines, "queue-gone-1440", &img);
-    let failures = check_states(&baselines, &actual, &two_states(), STRICT, None);
+    let failures = check_states(
+        &baselines,
+        &actual,
+        &two_states(),
+        &two_states(),
+        STRICT,
+        None,
+    );
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert_eq!(failures[0].what, "queue-gone-1440.png");
     assert!(failures[0].why.contains("stale baseline"), "{failures:?}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// A shard decides "stale" from the whole gallery, never from its own slice (#1105)
+// ---------------------------------------------------------------------------------------------
+
+/// The whole gallery of the tests below: the two states a shard takes (`two_states`) and two more
+/// that belong to the other shard.
+fn whole_gallery() -> Vec<(String, String)> {
+    let mut all = two_states();
+    all.push(("queue".to_string(), "list".to_string()));
+    all.push(("settings".to_string(), "open".to_string()));
+    all
+}
+
+/// A baseline folder that holds every state of the whole gallery at every width.
+fn write_whole_gallery(dir: &Path, img: &RgbaImage) {
+    for (s, st) in whole_gallery() {
+        for w in WIDTHS {
+            write_png(dir, &stem(&s, &st, w), img);
+        }
+    }
+}
+
+#[test]
+fn a_slice_check_does_not_flag_the_other_slices_baselines_as_stale() {
+    let baselines = scratch("slice-stale-baselines");
+    let actual = scratch("slice-stale-actual");
+    let img = flat(8, 8, 90);
+    write_whole_gallery(&baselines, &img);
+    write_actuals(&actual, &img);
+    let failures = check_states(
+        &baselines,
+        &actual,
+        &two_states(),
+        &whole_gallery(),
+        STRICT,
+        None,
+    );
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn a_slice_check_still_flags_a_baseline_whose_state_left_the_gallery() {
+    let baselines = scratch("slice-gone-baselines");
+    let actual = scratch("slice-gone-actual");
+    let img = flat(8, 8, 90);
+    write_whole_gallery(&baselines, &img);
+    write_png(&baselines, "queue-gone-1440", &img);
+    write_actuals(&actual, &img);
+    let failures = check_states(
+        &baselines,
+        &actual,
+        &two_states(),
+        &whole_gallery(),
+        STRICT,
+        None,
+    );
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[0].what, "queue-gone-1440.png");
+    assert!(failures[0].why.contains("stale baseline"), "{failures:?}");
+}
+
+#[test]
+fn approve_on_a_slice_removes_nothing_outside_the_slice() {
+    let baselines = scratch("slice-approve-baselines");
+    write_whole_gallery(&baselines, &flat(8, 8, 90));
+    // The slice is two of the four states; what approve may remove is read against the gallery.
+    assert_eq!(
+        stale_baselines(&baselines, &whole_gallery()),
+        Vec::<String>::new()
+    );
+    // Reading it against the slice (the old behavior) would have removed the other half.
+    assert_eq!(
+        stale_baselines(&baselines, &two_states()).len(),
+        2 * WIDTHS.len()
+    );
+}
+
+#[test]
+fn approve_on_a_slice_still_removes_a_baseline_whose_state_left_the_gallery() {
+    let baselines = scratch("slice-approve-gone");
+    write_whole_gallery(&baselines, &flat(8, 8, 90));
+    write_png(&baselines, "queue-gone-1440", &flat(8, 8, 90));
+    assert_eq!(
+        stale_baselines(&baselines, &whole_gallery()),
+        vec!["queue-gone-1440".to_string()]
+    );
 }
 
 #[test]
@@ -168,7 +278,14 @@ fn a_changed_state_names_itself_and_writes_actual_and_diff_images() {
         changed.put_pixel(x, 0, image::Rgba([250, 10, 10, 255]));
     }
     write_png(&actual, "tree-markers-1000", &changed);
-    let failures = check_states(&baselines, &actual, &two_states(), STRICT, Some(&diffs));
+    let failures = check_states(
+        &baselines,
+        &actual,
+        &two_states(),
+        &two_states(),
+        STRICT,
+        Some(&diffs),
+    );
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert_eq!(failures[0].what, "tree/markers @1000");
     assert!(failures[0].why.contains("8 pixels changed"), "{failures:?}");
@@ -449,7 +566,7 @@ fn check_states_fails_an_unnamed_state_that_grows_past_the_cap() {
         let stored = normalize_screenshot("queue/30k", &shot).unwrap();
         std::fs::write(baselines.join(format!("queue-30k-{w}.png")), stored).unwrap();
     }
-    let failures = check_states(&baselines, &actual, &states, STRICT, None);
+    let failures = check_states(&baselines, &actual, &states, &states, STRICT, None);
     assert_eq!(failures.len(), 2, "{failures:?}");
     assert!(failures[0].why.contains("grows past"), "{failures:?}");
 }

@@ -512,6 +512,28 @@ in two or in none that ran):
    `visual_regression_matches_baselines` splits the states itself, so it runs in every shard (once
    each); the other visual tests run once.
 
+**The visual proofs are warnings, not failures, until story 1b.** The click-through proof (`verify`
+over the click-through plan) fails the run. The two visual proofs (the visual tests that ran and the
+state split) run as `scripts/ui-shards.sh report-only verify|states`: a visual shard whose approve or
+check failed (a cap failure, a screenshot failure) leaves no ran file and no log, and that shows as a
+`::warning` annotation and in the proof summary and **never turns the run red**. Story 1b makes the
+visual check a gate again by changing those two calls back into plain proofs, which then fail on the
+same missing files.
+
+**What is stale is decided from the whole gallery.** A visual shard renders, approves and checks only
+its slice of the states, but "stale" (a baseline whose state no longer exists) is read against the
+whole gallery (`stale_baselines` in `crates/ui/tests/visual/compare.rs`, given every state the
+gallery rendered), both when checking and when `visual_approve` removes files. So a shard never calls
+the other shards' baselines stale and never deletes them (`CAMERATA_VISUAL_SHARD=1/2 scripts/in-test-image.sh run
+scripts/visual-approve.sh` leaves the other half of the committed set alone).
+
+**Names the private gate reads.** The private gate reads this run's jobs and steps by exact name and
+fails closed on any change, so these stay exactly as they are (`scripts/test-ui-checks-workflow.sh`
+fails when one changes): the summary job, whose name starts with "UI checks in the test container",
+step "Every stage passed"; "Click-throughs (shard N)", step "Click-throughs"; "Visual check, report
+only (shard N)", step "Visual check (report only)"; "Every UI test and visual state ran once", step
+"Every test ran exactly once". The proof job and the summary job are two jobs and stay two.
+
 `build-clickthrough` also fails when a `crates/ui/tests/clickthrough*.rs` file has no built binary
 (its tests would be in no shard), and the build jobs fail when cargo names no test binary.
 
@@ -530,9 +552,10 @@ as run artifacts (retention 1 day, compression level 1, not part of the 10 GB ca
 shards only restore the image archive. The one cache write is the image archive (about 850 MB in the
 cache), saved by `image` through `.github/actions/test-image` after a miss, on a push to
 `main` or `feat/audit-report-export`, or on a run started by hand with `save_image_cache` ticked, never
-on a pull request. Re-running
-one failed shard reuses the run's artifacts; it does not rebuild. A run re-run after a day has to
-build again.
+on a pull request. "Re-run failed jobs" reuses the first run's answers and artifacts: the image
+the `image` job reported and the build artifacts. It rebuilds nothing, so after the artifacts expire
+(a day) or the cache entry is evicted it fails, and the way out is **"Re-run all jobs"**, which
+starts the `image` job again (and so rebuilds or restores the image) and rebuilds everything.
 
 **The image cache.** The built image is kept as a tar archive in `$RUNNER_TEMP/test-image-archive`
 (outside `target/`, which cache actions clean) by `actions/cache`, keyed on the image's tag, the
@@ -541,6 +564,18 @@ skips the build. The repository's Actions caches are near GitHub's 10 GB limit, 
 only restores** the cache. A pull request therefore builds the image once, in the `image` job, and the other jobs download it
 as a run artifact (retention 1 day, not part of the cache quota) until the integration branch has
 saved one.
+
+**One image for the whole run.** Only the `image` job looks the cache up. It reports where the image
+is (`source`: `cache` after a hit, `artifact` after a miss and a build) and which image it is
+(`image-id`, the id docker gives it, recorded beside the archive as `<archive>.id`). Every other job is
+given both and takes the image from that source and no other: from the cache with a required hit
+(`fail-on-cache-miss`), or from the run's `ui-test-image` artifact. A job never builds an image of its
+own, and `scripts/in-test-image.sh` refuses to run in an image whose id is not the reported one
+(`CAMERATA_TEST_IMAGE_ID`), so a cache entry saved by another run in the meantime, or evicted
+mid-run, cannot give the shards another image than the builds used. It is a red job with a plain
+message, never a different image. `scripts/in-test-image.sh id` prints the id. A run started by hand
+can tick `rebuild_image` to make the `image` job treat the cache as a miss, which tries the artifact
+path without changing the image.
 
 **What stays outside the container, and why.** Only things outside the click-through harness:
 

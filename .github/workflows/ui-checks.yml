@@ -81,6 +81,10 @@ on:
         description: "Save the image archive (about 850 MB) to the Actions cache after a miss. Leave off unless the cache for the current image is missing: the repository's caches are near GitHub's 10 GB limit."
         type: boolean
         default: false
+      rebuild_image:
+        description: "Build the image even if the cache has it, to try the path a cache miss takes (the image job uploads it as a run artifact for the other jobs)."
+        type: boolean
+        default: false
       click_shards:
         description: "How many shards the click-throughs are split across, for a run started by hand (empty: the default below)."
         type: string
@@ -119,11 +123,18 @@ jobs:
     name: Test image
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
+    # Where the run's image is and which image it is. Every other job is given both and uses exactly
+    # that: it never looks the cache up on its own, so a cache entry saved or evicted meanwhile
+    # cannot give the shards another image than the builds used.
+    outputs:
+      source: ${{ steps.image.outputs.source }}
+      image-id: ${{ steps.image.outputs.image-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: ./.github/actions/test-image
+      - id: image
+        uses: ./.github/actions/test-image
         with:
           # The one job that builds the image after a miss and the one that may save the archive to
           # the cache (after a miss, on a push or a run started by hand that asks for it).
@@ -140,6 +151,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/test-image
+        with:
+          source: ${{ needs.image.outputs.source }}
+          image-id: ${{ needs.image.outputs.image-id }}
       - name: Build camerata and camerata-server
         run: ./scripts/ci-gate.sh "Build the server binaries" ./scripts/in-test-image.sh run scripts/ui-build.sh server
       - name: Hand the server binaries to the shards
@@ -163,6 +177,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/test-image
+        with:
+          source: ${{ needs.image.outputs.source }}
+          image-id: ${{ needs.image.outputs.image-id }}
       - name: Build the test binaries and plan the shards
         run: ./scripts/ci-gate.sh "Build the click-through tests" ./scripts/in-test-image.sh run scripts/ui-build.sh clickthrough "${UI_CLICK_SHARDS}"
       - name: Name the shards
@@ -197,6 +214,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/test-image
+        with:
+          source: ${{ needs.image.outputs.source }}
+          image-id: ${{ needs.image.outputs.image-id }}
       - name: Build the test binary and plan the shards
         run: ./scripts/ci-gate.sh "Build the visual test" ./scripts/in-test-image.sh run scripts/ui-build.sh visual "${UI_VISUAL_SHARDS}"
       - name: Name the shards
@@ -220,7 +240,7 @@ jobs:
 
   clickthrough:
     name: Click-throughs (shard ${{ matrix.shard }})
-    needs: [build-server, build-clickthrough]
+    needs: [image, build-server, build-clickthrough]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     strategy:
@@ -233,6 +253,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/test-image
+        with:
+          source: ${{ needs.image.outputs.source }}
+          image-id: ${{ needs.image.outputs.image-id }}
       - name: Restore the server binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -258,7 +281,7 @@ jobs:
 
   visual:
     name: Visual check, report only (shard ${{ matrix.shard }})
-    needs: build-visual
+    needs: [image, build-visual]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     strategy:
@@ -270,6 +293,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/test-image
+        with:
+          source: ${{ needs.image.outputs.source }}
+          image-id: ${{ needs.image.outputs.image-id }}
       - name: Restore the visual build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -313,7 +339,8 @@ jobs:
   # The proof that sharding dropped nothing (the same idea as `verify-tests` in ci.yml): the tests
   # that ran, from every shard's own libtest output, are exactly the planned ones, each once (the
   # visual splitter test once in each shard), and the visual states the shards took are the whole
-  # gallery, each in exactly one shard. Not report only.
+  # gallery, each in exactly one shard. The click-through proof is not report only; the two visual
+  # proofs are (warnings only) until story 1b.
   verify:
     name: Every UI test and visual state ran once
     needs: [clickthrough, visual]
@@ -338,11 +365,16 @@ jobs:
         run: |
           status=0
           : > proof.txt
-          # Each proof prints its own verdict; any one failing fails the step.
+          # Each proof prints its own verdict; one failing fails the step. The click-through proof is
+          # not report only. The visual proofs are, until story 1b makes the visual check a gate:
+          # a shard whose approve or check failed (a cap failure, a screenshot failure) leaves no
+          # ran file and no log, which shows here as a warning and never turns the run red.
+          # Story 1b changes the two `report-only` words below into plain proofs.
           prove() { "$@" >> proof.txt 2>&1 || status=1; }
+          prove_report_only() { ./scripts/ui-shards.sh report-only "$@" | tee -a proof.txt; }
           prove ./scripts/ui-shards.sh verify proof/plan/ui-plan-clickthrough/plan-clickthrough.tsv proof/ran/ui-ran-clickthrough-*/ran.tsv
-          prove ./scripts/ui-shards.sh verify proof/plan/ui-plan-visual/plan-visual.tsv proof/ran/ui-ran-visual-*/ran.tsv
-          prove ./scripts/ui-shards.sh states proof/ran/ui-ran-visual-*/visual.log
+          prove_report_only verify proof/plan/ui-plan-visual/plan-visual.tsv proof/ran/ui-ran-visual-*/ran.tsv
+          prove_report_only states proof/ran/ui-ran-visual-*/visual.log
           {
             echo '### UI test and visual state proof'
             echo '```'

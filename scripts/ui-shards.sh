@@ -35,6 +35,14 @@
 #                                                 (the states it took); fails unless every shard
 #                                                 reported, they saw the same gallery and each
 #                                                 state is in exactly one shard
+#   ui-shards.sh report-only <subcommand> [arguments]
+#                                                 runs one of the proofs above, prints its output
+#                                                 and exits 0 even when it fails, after one
+#                                                 "::warning" line with what it said. The visual
+#                                                 proofs run this way until story 1b: the visual
+#                                                 check is report only, and a shard whose approve
+#                                                 failed leaves no ran file and no log, which must
+#                                                 show as a warning and never turn the run red
 #
 # Every failure names the test or state and exits 1; an empty list, plan or run is a failure, never
 # a green. Tested by scripts/test-ui-shards.sh. Reads and writes no repository file. Kept to bash 3.2
@@ -272,6 +280,26 @@ cmd_states() {
     }' "$@"
 }
 
+# A proof that is report only: the same proof, its verdict printed, and a failure shown as ONE
+# warning line (newlines escaped as %0A so the annotation keeps all of it) instead of a failed run.
+cmd_report_only() {
+  [ "$#" -ge 1 ] || die "report-only needs a proof to run: report-only <subcommand> [arguments]"
+  case "$1" in
+    verify | states) ;;
+    *) die "report-only runs verify or states, not '$1'" ;;
+  esac
+  local out status
+  status=0
+  out="$(bash "$0" "$@" 2>&1)" || status=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  if [ "$status" -ne 0 ]; then
+    local one_line
+    one_line="$(printf '%s' "$out" | awk 'BEGIN { ORS = "" } NR > 1 { print "%0A" } { print }')"
+    echo "::warning title=Visual proof (report only)::the proof '$1' failed (exit ${status}), and the visual check is report only until story 1b: ${one_line}"
+  fi
+  return 0
+}
+
 [ "$#" -ge 1 ] || usage
 cmd="$1"
 shift
@@ -283,5 +311,6 @@ case "$cmd" in
   ran) cmd_ran "$@" ;;
   verify) cmd_verify "$@" ;;
   states) cmd_states "$@" ;;
+  report-only) cmd_report_only "$@" ;;
   *) usage ;;
 esac

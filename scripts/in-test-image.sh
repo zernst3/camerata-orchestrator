@@ -5,6 +5,7 @@
 #   scripts/in-test-image.sh visual [scripts/visual-check.sh arguments]
 #   scripts/in-test-image.sh run <command> [arguments]      # any command, from the repo root
 #   scripts/in-test-image.sh image                          # build or load the image, nothing else
+#   scripts/in-test-image.sh id                             # the image's id (the last line printed)
 #   scripts/in-test-image.sh tag                            # print the image tag and stop
 #
 # The image (ci/test-image/Dockerfile) is Linux arm64: it runs natively on an Apple silicon Mac
@@ -26,6 +27,12 @@
 # image is loaded from there before it is built, and a built one is saved there. CI keeps that
 # folder in its cache.
 #
+# One image for every job of a run (#1105, story 2): the image's id is written beside a saved
+# archive (`<archive>.id`) and a loaded archive must match it. A job given CAMERATA_TEST_IMAGE_ID
+# (the id the run's image job reported) must end up with exactly that image, and never builds one:
+# a build is a different image. `id` prints the image's id as its last line: the recorded one when
+# the archive is there and the image is not (no load), else the image's own.
+#
 # Tested by scripts/test-in-test-image.sh, which stubs docker.
 # Kept to bash 3.2, the bash macOS ships.
 
@@ -36,14 +43,14 @@ image_dir="${root}/ci/test-image"
 platform="linux/arm64"
 
 usage() {
-  echo "usage: $0 clickthrough|visual [arguments] | run <command> [arguments] | image | tag" >&2
+  echo "usage: $0 clickthrough|visual [arguments] | run <command> [arguments] | image | id | tag" >&2
   exit 2
 }
 [ "$#" -ge 1 ] || usage
 mode="$1"
 shift
 case "$mode" in
-  clickthrough | visual | run | image | tag) ;;
+  clickthrough | visual | run | image | id | tag) ;;
   *) usage ;;
 esac
 if [ "$mode" = run ] && [ "$#" -lt 1 ]; then
@@ -138,10 +145,35 @@ if [ -n "${CAMERATA_TEST_IMAGE_ARCHIVE_DIR:-}" ]; then
   archive="${CAMERATA_TEST_IMAGE_ARCHIVE_DIR}/camerata-test-image-${ver}.tar"
 fi
 
+id_file=""
+if [ -n "$archive" ]; then
+  id_file="${archive}.id"
+fi
+image_id() {
+  docker image inspect --format '{{.Id}}' "$tag"
+}
+
+# `id` with the archive and its recorded id and no image here: the id is known without a load.
+if [ "$mode" = id ] && [ -n "$id_file" ] && [ -f "$archive" ] && [ -s "$id_file" ] \
+  && ! docker image inspect "$tag" > /dev/null 2>&1; then
+  cat "$id_file"
+  exit 0
+fi
+
 if ! docker image inspect "$tag" > /dev/null 2>&1; then
   if [ -n "$archive" ] && [ -f "$archive" ]; then
     echo "in-test-image: loading ${tag} from ${archive}"
     docker load -i "$archive"
+    if [ -s "$id_file" ]; then
+      loaded_id="$(image_id)"
+      if [ "$loaded_id" != "$(cat "$id_file")" ]; then
+        echo "in-test-image: ${archive} holds image ${loaded_id}, but its recorded id is $(cat "$id_file"); refusing to use it." >&2
+        exit 1
+      fi
+    fi
+  elif [ -n "${CAMERATA_TEST_IMAGE_ID:-}" ]; then
+    echo "in-test-image: ${tag} is not here and CAMERATA_TEST_IMAGE_ID (${CAMERATA_TEST_IMAGE_ID}) is set: the run's image comes from the archive, never from a build here (a build would be a different image)." >&2
+    exit 1
   else
     check_base_pin
     check_base_platform
@@ -156,8 +188,15 @@ if ! docker image inspect "$tag" > /dev/null 2>&1; then
     if [ -n "$archive" ]; then
       mkdir -p "$(dirname "$archive")"
       docker save -o "$archive" "$tag"
+      image_id > "$id_file"
     fi
   fi
+fi
+
+# A job given the run's image id must hold that image, whichever way it got it.
+if [ -n "${CAMERATA_TEST_IMAGE_ID:-}" ] && [ "$(image_id)" != "$CAMERATA_TEST_IMAGE_ID" ]; then
+  echo "in-test-image: ${tag} here is image $(image_id), not the run's image ${CAMERATA_TEST_IMAGE_ID} (CAMERATA_TEST_IMAGE_ID); refusing to run in it." >&2
+  exit 1
 fi
 
 # The marker the image carries must be the version it was built for.
@@ -177,6 +216,10 @@ for tool in pgrep pkill; do
 done
 if [ "$mode" = image ]; then
   echo "in-test-image: ${tag} is ready"
+  exit 0
+fi
+if [ "$mode" = id ]; then
+  image_id
   exit 0
 fi
 
