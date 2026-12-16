@@ -182,6 +182,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
             let out = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir.path())
                 .args(args)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")

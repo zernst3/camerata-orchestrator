@@ -952,6 +952,7 @@ mod tests {
         std::fs::remove_dir_all(r.join(".git")).unwrap();
         if git {
             let ok = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .args(["init", "-q"])
                 .current_dir(r)
                 .status()
@@ -959,6 +960,7 @@ mod tests {
                 .success();
             assert!(ok, "git init");
             let ok = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .args(["add", "-A"])
                 .current_dir(r)
                 .status()

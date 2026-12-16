@@ -500,6 +500,7 @@ pub struct Fixture {
 
 pub fn git(dir: &Path, args: &[&str]) {
     let out = std::process::Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
         .current_dir(dir)
         .args(args)
         .output()
@@ -516,6 +517,7 @@ pub fn git(dir: &Path, args: &[&str]) {
 /// same commits, as the app's parity check needs.
 pub fn commit_at_a_fixed_time(dir: &Path) {
     let out = std::process::Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
         .current_dir(dir)
         .args(["commit", "-q", "-m", "fixture"])
         .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")

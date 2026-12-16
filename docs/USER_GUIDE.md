@@ -1601,17 +1601,35 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   from it is checked against it (the package records that row, and the release gate checks the same
   one). When the row heading the place is held or needs a decision of its own (Critical or unsure),
   **Only this rule here** is written on that row by name, the ruling its hold needs; the plan line
-  says so. The plan line names the rules a ruling about one rule leaves "Still open,
+  says so. A rule you added at the place with **Add a finding** takes part in a decision at that place like any other rule there. If a finding is added at the place after you opened its prompt (in another tab, say), committing is refused with "This place changed since you opened it: 1 row added. Look again and decide." and the screen reads the place again. The refused place record writes nothing. When the row heading the place is held, its own ruling by name is written first and stands: the message says so and Undo takes it back. The plan line names the rules a ruling about one rule leaves "Still open,
   each as a problem of its own", and the rules a whole-place ruling leaves for their own ruling
   ("Left open: ..."). The severity read is the one the row shows, so a severity you set counts. A
-  rule already ruled out at the place keeps its ruling when you rule on the place again. The server
+  rule already ruled out at the place keeps its ruling when you rule the place out again, or when
+  you choose Confirmed or Tech debt from a promoted row (the prompt does not list it then). When the
+  first row still heads the place, Confirmed and Tech debt write every row the prompt plans to
+  write, one ruled out before included. The server
   refuses a closing place ruling over several rules that does not say it is about the whole place, a
   whole-place ruling over a High or Critical rule or at a place headed by one (the refusal names the
   rule and its severity) and a whole-place ruling made on anything but a place; the release gate
   refuses a package whose records say otherwise. **Apply to them too** is never offered for a False
   positive or an Ignored at a place: it is about the rules it names, so a rule you decided on its
   own keeps its own decision (decide it by name to change it). Confirm and
-  Tech debt are not closing and still cover every ticked rule.
+  Tech debt are not closing and still cover every ticked rule. One exception: **Confirmed** or
+  **Tech debt** on a row that is held and heads its place (a critical carrier, with or without
+  merged duplicates) is a ruling on that row by name, with the reason you type, because its hold
+  needs a ruling on the row itself; the plan line says so. When the place also carries open rules
+  you left ticked, the decision writes those rules at the place and also rules on the held row by
+  name, with the same reason; the plan line names that second record, and the undo bar counts it.
+  Undo takes back both records, the place record first. If the place record is refused after the
+  held row was ruled on, the prompt closes, the held row reads decided, Undo is offered for it and
+  the message says the place record was not written; press the decision again to write it. If Undo
+  takes back the place record but the held row's ruling is refused, the message says so and Undo
+  stays available for the held row. After such a decision **Apply to them too** is not offered
+  when the held row is among the rows that kept their own decision, because the action would write
+  a record on it and replace the ruling you typed; decide the other kept rows by name. A held row
+  that does not head the place stays left out, a merged duplicate keeps its merge and a head that
+  is not held (for example a critical row
+  already decided by name) writes no record of its own.
 - **The promoted row.** Once the row that headed a place is ruled out by name, the rules left open
   there show as ONE row in the Queue, the tree and the row's detail: the next rule in the place's
   own order heads the place, with "+N also match" for the others, which now say "carried by" that

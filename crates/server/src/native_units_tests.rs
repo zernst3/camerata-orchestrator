@@ -340,6 +340,7 @@ async fn deleting_a_native_unit_does_not_free_its_number() {
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .args(args)
         .current_dir(dir)
         .output()

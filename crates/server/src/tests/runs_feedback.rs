@@ -1707,6 +1707,7 @@ fn lifecycle9_active_run_for_story_ignores_done_runs() {
 /// Helper: run a git command in `dir`, returning trimmed stdout.
 async fn git_in(dir: &std::path::Path, args: &[&str]) -> String {
     let out = tokio::process::Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .args(args)
         .current_dir(dir)
         .output()
@@ -1776,7 +1777,7 @@ async fn lifecycle12_reject_hard_resets_to_base_commit() {
 /// `core.fsmonitor`, so a repository whose own git configuration names a program never gets it
 /// run by the revert (`reset --hard`, `clean`). Needs a git that honours `core.fsmonitor`: the
 /// control step at the end prints SKIPPED when it does not, and the assertion above it then
-/// proves nothing on that machine.
+/// proves nothing on that machine (and it panics under CI, where such a git is required).
 #[cfg(unix)]
 #[tokio::test]
 async fn the_dev_loop_revert_never_runs_the_repositorys_fsmonitor_command() {
@@ -1808,14 +1809,18 @@ async fn the_dev_loop_revert_never_runs_the_repositorys_fsmonitor_command() {
     assert!(!dir.join("untracked.txt").exists(), "the revert still ran");
 
     // Control: plain `git status` in the same repository does run it.
+    // quiet-git-exempt(fsmonitor-control): plain git ON PURPOSE. This step shows that the
+    // repository's fsmonitor command WOULD fire under an ordinary git; `-c core.fsmonitor=false`
+    // would switch it off and the marker would never appear.
     let _ = std::process::Command::new("git")
         .current_dir(&dir)
         .args(["status", "--porcelain"])
         .output()
         .unwrap();
-    if !marker.exists() {
-        eprintln!("SKIPPED control: this git does not run core.fsmonitor hooks");
-    }
+    crate::test_git::assert_fsmonitor_control_ran(
+        &marker,
+        "the_dev_loop_revert_never_runs_the_repositorys_fsmonitor_command",
+    );
 }
 
 /// Without a base_commit (older checkpoints), revert_worktree falls back to the

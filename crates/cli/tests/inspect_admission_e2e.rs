@@ -19,6 +19,7 @@ const PLANTED_KEY: &str = "ghp_0123456789012345678901234567890123456";
 
 fn git(dest: &Path, args: &[&str]) {
     let out = std::process::Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
         .current_dir(dest)
         .args(args)
         .output()

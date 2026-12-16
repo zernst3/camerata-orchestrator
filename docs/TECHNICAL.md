@@ -8802,6 +8802,64 @@ So High A ruled out by name, then the whole place ruled on from the promoted Med
 the route and released by the gate, with `carrier` naming B on the second record (A on the first).
 `decisions/place_head_tests.rs` goes from the route through the real export to the real gate.
 
+- **Confirmed or Tech debt on a held head (#1200)**: `place_plan_ruling` for a non-closing state
+  calls `place_plan`; when the state is Confirmed, Tech debt now or Tech debt later and the head
+  row's own `held` is set (the server's hold, not `needs_own_decision`, which is true for a
+  decided critical row too), it applies `rule_on_a_left_out_head_by_name` as a ruling does, so the
+  plan writes the head's own site decision (`by_name`, no `ruling_scope`) and the prompt says so.
+  A held member that is not the head, a merged member and a head decided alone stay left out.
+  When the plan also writes other ticked rules (`keys` not empty), the head is not folded into
+  that record: `BatchPlan::head_by_name` holds its key and rule, `batch::head_by_name_request`
+  builds its site decision (same reason), and the head stays in the place record's `except`.
+  `commit_batch_partial` posts the head's decision first, then the place record. It answers both
+  ids; a place record refused after the head was written is a `CommitFailure` carrying the head's
+  id, on which the screen closes the prompt, arms Undo for the head's record and refreshes (a
+  second press then rebuilds the plan from the decided row and writes no second head record). The
+  undo bar counts `batch::committed_row_count` rows and revokes through `revoke_undo`: the place
+  record first, then `TreeUndo::also_revoke`. A refused later revoke is an `UndoFailure` saying the
+  place record was undone and naming what is left, and `TreeUndo::left_after_partial_undo` arms
+  Undo again for it. The server's apply-to-kept action takes no row list, so
+  `batch::kept_own_to_offer` answers an empty list (no offer) when the record's `kept_own` holds
+  the head ruled on by name. A decided critical row that a place plan leaves out is worded as
+  keeping its own decision (`LeftOutWhy::KeptOwn`), not as needing one. The failure message names
+  the pressed button (`batch::decision_button_label`).
+- **A node decision reads the reviewed tree (#1215)**: the decisions route used to take a
+  node's members from the sealed report's tree, which has neither the rows a reviewer added nor
+  the splits made, so a place decision where a reviewer-added finding sat had no member to write
+  and was refused (`empty_node`, "has no sites") whenever the scan's own rows were left out. It now
+  reads `reviewed.report().tree`, the tree the screens show, so an added finding is a member of its
+  place like any other row. Test: `place_head_tests::a_place_decision_writes_its_record_over_a_reviewer_added_finding`.
+- **The stale-view guard (#1215)**: because the members are worked out when the request arrives,
+  a row added after the screen was drawn would be covered under a reason written without seeing
+  it. `NewDecisionReq.seen_members` is the list of member keys the screen showed. A node decision
+  without it is refused (`422 members_not_sent`); one whose list lacks a member the server has is
+  refused (`409 members_changed`, "This place changed since you opened it: N row(s) added. Look
+  again and decide.", with Fix or group in place of place for those nodes) and the refused
+  request writes nothing. A held head's own ruling by name is posted before the place record
+  (#1200), so in that case it is written and stands, the screen takes the head-written message
+  (which still holds the refusal text) and Undo takes the head's record back.
+  A list entry the server lacks is fine: it can only make the decision cover less. A site
+  decision reads no list. The screens fill it from the rows they read: `BatchPlan.seen` is every
+  site key of the node's pages, and for a place `SiteRow.place_members` (the server's own
+  `PlaceNode.members` of the row's place), so the two sides count one list. The tree and the queue
+  recognise the refusal by `decisions::is_members_changed`, close the prompt, show the message and
+  read the review again. The app never decides a `fix:` node from a page of sites (a Fix has no
+  such page), so a client of the API that decides a Fix sends the list itself.
+- **Rows already ruled out at a place (#1215)**: a closing ruling at a place leaves alone the rows
+  already ruled out there (#333). A ruling that does not close (Confirmed, Tech debt) leaves them
+  alone only while the place is headed by a promoted row (`PlaceNode::head` differs from the
+  carrier), because the review view then hides them (`carried_now`) and the prompt never showed
+  them. While the stored carrier heads the place the prompt draws every member and plans to write
+  them, so the route writes them, even when every member is closed. A row ruled out by name or
+  edited alone is a kept-own row in every case.
+- **Split side effects of the reviewed read (#1215)**: a node made by a split is a decidable node
+  and a sealed sub-group that a split emptied is no longer one (`unknown_node`). Undo works by
+  record id and never reads a tree, so it clears a decision on a node whose split was later
+  discarded, the node record and every row it wrote. Apply-to-kept reads the reviewed tree for
+  "was this Fix split", as the decision route does, so a Fix that the screens show split by
+  repository (a row added in a second repository) is refused `fix_was_split` unless one
+  repository's Fix is named. Tests: `decisions::added_finding_guard_tests`.
+
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every
   member whose live record already closes it (a rule ruled out by name keeps its ruling). Over what
@@ -11338,6 +11396,62 @@ variables), so a machine's global excludes file or LFS filter cannot change an a
 need a system git to compare against: where none is installed they print `SKIPPED` and return
 (never marked ignored).
 
+**A git fixture is quiet (#1208).** A test that starts git through a literal spawn
+(`Command::new("git")`, std or tokio, or `camerata_test_env::offline_command("git")`) passes
+`test_git::DETERMINISTIC_GIT` (`gc.auto=0`, `gc.autoDetach=false`, `maintenance.auto=false`,
+`maintenance.autoDetach=false`, `core.fsmonitor=false` and `core.untrackedCache=false`) right after
+the spawn, before the subcommand. Without them a commit's automatic maintenance may run detached
+(git 2.47 and later do so): the detached run takes `.git/objects/maintenance.lock` and removes it a
+moment after the commit has returned. That is the cause of the random `NotFound` in
+`a_repository_link_moved_to_another_folder_is_refused`, and it is proven: on CI (git 2.56.1) with the
+fixture on git's default settings the test failed with `copy_folder failed: copy
+<tmp>/acme-api-first/.git/objects/maintenance.lock: No such file or directory`, the copy having listed
+the lock and found it gone. A sandbox with git 2.43 never shows it (there the maintenance run is
+synchronous), so a fixture that passes on a laptop proves nothing about it.
+
+- **Covered.** Test code in `camerata-server`, `camerata` (the command line crate), `camerata-ui` and
+  `camerata-checks` (which keeps its own copy of the constant, as it cannot depend on the server): the
+  shared fixtures (`test_git::git`, `tree_state_tests::system`) and every test that spawns git itself.
+- **Exempt, by name.** A `--version` probe (it makes no repository), product code, and
+  `tests/git_env_isolation.rs` (it tests how the product isolates git from `GIT_*` variables; its one
+  call is a plain read). Three security tests keep one plain `git status` each, marked
+  `quiet-git-exempt(fsmonitor-control)`: the control step of
+  `the_dev_loop_revert_never_runs_the_repositorys_fsmonitor_command`,
+  `recording_the_commit_never_runs_the_repositorys_fsmonitor_command` and
+  `worktree_diff_from_base_never_runs_the_repositorys_fsmonitor_command`. The control shows that the
+  repository's fsmonitor command WOULD fire under an ordinary git, and `-c core.fsmonitor=false` would
+  switch that off. Each control ASSERTS that the command ran (`test_git::assert_fsmonitor_control_ran`
+  checks the marker file it creates). The only skip is a git binary that does not run `core.fsmonitor`
+  commands at all (`test_git::git_runs_fsmonitor_commands` probes that, with the one other marker, in
+  `test_git.rs`), and never under CI: with the `CI` variable set a missing marker panics. A test
+  (`test_git::tests::on_ci_the_probe_finds_a_git_that_runs_fsmonitor_commands`) asserts under CI that
+  the probe is true, so it cannot rot into an always-skip. The scan refuses a marked spawn that
+  carries `DETERMINISTIC_GIT` or `core.fsmonitor`. The exemptions are
+  pinned: each of the four listed files (the three tests' files and `test_git.rs`) carries exactly one
+  marker and no other file carries any, which the scan's self-test counts, so a second marker, or one
+  in another file, fails until `EXEMPT_MARKS` in the scan and this list are changed together.
+- **The scan.** `camerata-test-env/tests/quiet_git_fixtures.rs` fails when a literal git spawn in test
+  code has neither the constant nor an exemption. An unmarked spawn passes only with the constant
+  itself: a bare `-c core.fsmonitor=false` or a `git config core.fsmonitor <hook>` is loud. Test code is: a file under `tests/` or
+  `test_support/`, or named `*_test.rs`, `*_tests.rs`, `tests_*.rs`, `test_*.rs`, `test.rs`, `tests.rs`
+  or `test_support.rs`; a file declared by `#[cfg(test)] mod name;` (and the modules it declares in
+  turn); and, in any other file, everything from the first `#[cfg(test)]` item (a module of any name
+  and indent, or a function) or `#[test]` function.
+- **What the scan cannot see.** A spawn through a variable, an alias or a function
+  (`Command::new(program)`, `use Command as Cmd`, a helper in another crate that names git itself):
+  route test git through `test_git::git` or a literal spawn. Git started through a shell
+  (`sh -c "git commit"`) or a script. Git that the product code under test starts (greenfield, seed
+  and the workspace commands run `git commit` themselves). Whether the settings come before the
+  subcommand (it only checks that they are in the lines after the spawn).
+- **Guards beside it.** `run_store/fixture_git_tests.rs` checks, from git's own trace
+  (`GIT_TRACE2_EVENT`), that every top-level fixture call carries the settings and that no
+  `maintenance --detach` run starts, and watches `.git` for 400 ms after the fixture returns for a file
+  that appears or vanishes. It also checks (Linux) that no process is left in the fixture's folders.
+  The trace test needs the git of a CI runner to bite: on git 2.43 it passes even on the default
+  settings.
+- **The copy.** `tree_moves_tests::copy_folder` names the step and the path of any failure and skips
+  nothing: a vanished file is a fixture bug to cure at its source, never to step over.
+
 **Speed.** `perf_history_and_stamp_beside_the_system_git` in `onboard/git_reads_tests.rs` is an
 on-demand harness (`CAMERATA_PERF_REPO`, `CAMERATA_PERF_PATHS`, `--ignored`) that times the history
 count and the stamp beside the system git on a repository on disk. On rust-lang/cargo (24,803
@@ -13044,7 +13158,7 @@ no call is made then), and, for a client engagement on a backend that may not ca
 (`!ChatContext::client_allowed`), instead of a call. The `turn` source is client material when the
 project is a client engagement, so it follows the same refusal as the other client pieces. Tests:
 `tests_turn_summary.rs` and `tests_history_budget.rs` (a 50-turn chat of about 2,000 tokens a turn
-stays under the 60,000 budget). The `turn` source id is in `PROJECT_FREE_SOURCE_IDS` (the chat's own turns carry no project data); `learnings` is not, so a chat with no project cannot send project learnings. **Turn scope.** Each turn records the project its request named (`Turn::project`, `ChatHistoryTurn::project`, `#[serde(skip)]`). `scope_history` (`turn_summary.rs`) runs at the top of `routed_turn` and for the panel: an exchange that ran under a project rides only a request naming that same project, so when the send-time context could not be read (the request names no project) none of the project's turns go out as pieces, as summaries or as whole history. An exchange that ran under no project rides anywhere. The panel's `ChatContext` gets the same filtered turns, so "What this assistant can see" lists "Earlier turns of this chat (n)" exactly when the directory does. `fetch_learnings` takes the context's project id and returns nothing when `GET /api/projects/active` answers a different project.
+stays under the 60,000 budget). The `turn` source id is in `PROJECT_FREE_SOURCE_IDS` (the chat's own turns carry no project data); `learnings` is not, so a chat with no project cannot send project learnings. **Turn scope.** Each turn records the project its request named (`Turn::project`, `ChatHistoryTurn::project`, `#[serde(skip)]`). `scope_history` (`turn_summary.rs`) runs at the top of `routed_turn` and for the panel: an exchange that ran under a project rides only a request naming that same project, so when the send-time context could not be read (the request names no project) none of the project's turns go out as pieces, as summaries or as whole history. An exchange that ran under no project rides anywhere. The panel's `ChatContext` gets the same filtered turns, so "What this assistant can see" lists "Earlier turns of this chat (n)" exactly when the directory does. `fetch_learnings` takes the context's project id and returns nothing, with the reason logged, when `GET /api/projects/active` answers a different project. The development state follows the same rule (#1168). `fetch_uow_snapshot(project_id)` reads `GET /api/development/context` (falling back to `GET /api/uow`) and then reads `GET /api/projects/active`. It adds the state only when that active project is the context's project id. The check is the shared guard `active_project_for` (`chat/context_layers.rs`), which `fetch_learnings` also uses. A read that does not confirm the project adds nothing and logs one line that names the reader and the reason. The reason says whether the read failed or whether the active project is missing or is another project. The check runs after the read, so it refuses a switch that happened during the read but does not prevent one. The development context response carries no project id, so a server-side id would close that window; the follow-up is zernst3/camerata-orchestrator#1218.
 
 **The chat on the projects home.** A request that names no project may carry only the shipped docs
 and the rules catalog. The server's `chat_lock` checks the system prompt's `=== ` header lines by
@@ -13485,6 +13599,9 @@ The three patterns:
   (about 10,300 when quiet, the old 60 s bound's headroom over 27 s). Load slows both threads over
   the same window, so it moves the count far less than the wall time; code that does more work
   raises the count whatever the load. The wall time is printed for the log and never asserted.
+  The meter's own test (40 units of work count fewer than 80) compares the medians of five
+  interleaved pairs, so one window stalled by the scheduler on a loaded runner cannot flip it
+  (#1102); a meter that stopped following the work still fails every time.
   Thread CPU time was the other candidate; the workspace forbids `unsafe` and has no crate that
   reads it, and a reference measured before or after a single long first read sees other load.
 
