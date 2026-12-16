@@ -105,6 +105,10 @@ mod anchor;
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
 
+/// #1187: a failed Propose rules says why and offers Retry; the rules chosen before it are kept.
+#[path = "clickthrough/propose_retry.rs"]
+mod propose_retry;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

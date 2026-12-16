@@ -729,18 +729,9 @@ pub(in crate::cockpit) async fn post_ruling(
 }
 
 pub(in crate::cockpit) async fn scan_repos(repos: &[String]) -> Option<ScanReportView> {
-    // Hold a loading guard for the full duration of the scan request so the
-    // background Bombe machine runs while the server is scanning.
-    let _guard = crate::loading::LoadingGuard::new();
-    reqwest::Client::new()
-        .post(format!("{}/api/onboard/scan", crate::bff_base()))
-        .json(&serde_json::json!({ "repos": repos }))
-        .send()
-        .await
-        .ok()?
-        .json::<ScanReportView>()
-        .await
-        .ok()
+    // The one caller that has no place to say why (the resume path, which shows its own report)
+    // keeps the old shape. Propose rules itself uses `propose::propose_rules` and shows the reason.
+    super::propose::propose_rules(repos).await.ok()
 }
 
 /// The persisted in-flight onboarding state (issue #27). Saved continuously so a brownfield
