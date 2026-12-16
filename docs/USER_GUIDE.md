@@ -896,7 +896,10 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repository (it has a submodule, or a new folder holds its own repository, for example), it
    rescans that repository in full and says so; it never rescans only part of it. A repository
    with a submodule is always rescanned in full: its own settings can hide a change inside the
-   submodule.
+   submodule. A file the clone marks "assume unchanged" or "skip worktree" (`git update-index`) is
+   hidden from git's own change list, so "Rescan changes" counts every such file as changed and reads
+   it again, whether or not it was edited: an edit to it is never missed. The cost is that each such file is reviewed on every rescan, and a clone with any such file never answers "Nothing changed". A clone whose index holds a
+   sparse folder (a sparse checkout with a sparse index) is rescanned in full and says so.
 
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved
