@@ -507,8 +507,9 @@ in two or in none that ran):
    every shard ran is the whole plan, each test as often as planned). A name that matches nothing is a
    test that did not run, not a pass.
 3. `states`, for the visual check: each visual shard prints the whole gallery and its own slice
-   (`visual-shard:` lines, `CAMERATA_VISUAL_SHARD=<i>/<n>`, `crates/ui/tests/visual.rs`), and the job
-   fails unless the shards saw the same gallery and each state is in exactly one of them. The test
+   (`visual-shard:` lines, `CAMERATA_VISUAL_SHARD=<i>/<n>`, `crates/ui/tests/visual.rs`), and the proof
+   reports unless the shards saw the same gallery and each state is in exactly one of them (a
+   warning while the visual check is report only, a failure from story 1b on; see below). The test
    `visual_regression_matches_baselines` splits the states itself, so it runs in every shard (once
    each); the other visual tests run once.
 
@@ -575,7 +576,20 @@ own, and `scripts/in-test-image.sh` refuses to run in an image whose id is not t
 mid-run, cannot give the shards another image than the builds used. It is a red job with a plain
 message, never a different image. `scripts/in-test-image.sh id` prints the id. A run started by hand
 can tick `rebuild_image` to make the `image` job treat the cache as a miss, which tries the artifact
-path without changing the image.
+path without changing the image; such a run never saves to the cache, so a key that may exist is not
+written twice.
+
+**When the recorded image id stops matching.** `in-test-image.sh` fails closed with a message that
+names both ids ("holds image X, but its recorded id is Y" or "not the run's image") when an archive
+is not the image it was recorded as, or an image is not the run's. Recover by removing the bad
+archive and building again:
+
+- In CI, first "Re-run all jobs" (the `image` job starts again and reports a fresh source and id). If
+  the same cache entry fails again, delete it (Actions, Caches, the entry named `test-image-<tag>`,
+  or `gh cache delete <key>`) and start a run by hand with `save_image_cache` ticked, which builds
+  the image and saves a fresh entry. Do not edit the `.id` file in the archive folder to make it match.
+- On a machine of your own, remove the archive folder (`CAMERATA_TEST_IMAGE_ARCHIVE_DIR`) and the
+  image (`docker rmi camerata-test-image:<tag>`), then run `scripts/in-test-image.sh image`.
 
 **What stays outside the container, and why.** Only things outside the click-through harness:
 

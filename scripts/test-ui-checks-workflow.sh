@@ -12,8 +12,8 @@
 #   - Nothing is weakened: no job is `continue-on-error`; the one step that is, is the visual pixel
 #     step; the click-through proof is not report only; the visual proofs are (until story 1b).
 #   - Every third-party action is pinned by a full commit SHA.
-#   - One image for the run: only the `image` job builds or looks the cache up, it reports the
-#     source and the id, and every other job is given both.
+#   - One image for the run: only the `image` job builds or looks the cache up. It reports the
+#     source and the id. Every other job is given both.
 #
 #   scripts/test-ui-checks-workflow.sh                      # the repository's own files
 #   scripts/test-ui-checks-workflow.sh <workflow> <action>  # other copies (to show it red)
@@ -75,6 +75,12 @@ job verify | grep -E '^ *prove .*ui-plan-clickthrough' > /dev/null || fail "the 
 job verify | grep -E '^ *prove_report_only verify proof/plan/ui-plan-visual' > /dev/null || fail "the visual ran proof is not report only"
 job verify | grep -E '^ *prove_report_only states ' > /dev/null || fail "the visual states proof is not report only"
 if job verify | grep -E '^ *prove .*ui-plan-visual|^ *prove .* states ' > /dev/null; then fail "a visual proof is a plain proof again"; fi
+
+scenario="one annotation: a visual warning is annotated once (the proof file and the summary hold plain text)"
+job verify | grep -E '^ *prove_report_only\(\)' | grep -Fq '::warning' || fail "prove_report_only does not turn the ::warning line into plain text before it reaches proof.txt (the summary prints that file, so the warning would be annotated twice)"
+
+scenario="no double save: a rebuild by hand never saves a cache key that may exist"
+grep -F 'Save the test image archive' -A2 "$ACT" | grep -Fq "rebuild_image != 'true'" || fail "the cache save does not skip a run that ticked rebuild_image"
 
 scenario="pinned: every third-party action is a full commit SHA"
 for f in "$WF" "$ACT"; do

@@ -239,9 +239,9 @@ case "$runline" in *"CAMERATA_VISUAL_SHARD=2/3"*) ;; *) fail "CAMERATA_VISUAL_SH
 case "$runline" in *"CI_VISUAL_APPROVE=scripts/ui-shard-run.sh visual-approve"*) ;; *) fail "CI_VISUAL_APPROVE was not passed through: $runline" ;; esac
 case "$runline" in *"CI_VISUAL_CHECK=scripts/ui-shard-run.sh visual-check"*) ;; *) fail "CI_VISUAL_CHECK was not passed through: $runline" ;; esac
 
-# 7d. One image for every job of a run (#1105, story 2): the image's id is recorded beside a saved
-# archive, a loaded archive must match it, a job given the id (CAMERATA_TEST_IMAGE_ID) must end up
-# with exactly that image and never builds a different one, and `id` prints the id.
+# 7d. One image for every job of a run (#1105, story 2). The image's id is recorded beside a saved
+# archive and a loaded archive must match it. A job given the id (CAMERATA_TEST_IMAGE_ID) must end
+# up with exactly that image and never builds a different one. `id` prints the id.
 EXP="$T/expected-version"
 arch="$T/archives/camerata-test-image-$version.tar"
 rm -rf "$T/archives"; mkdir -p "$T/archives"; : > "$T/images"
@@ -263,7 +263,7 @@ STUB_IMAGE_ID=sha256:one STUB_ARCHIVE_TAG="camerata-test-image:$version" STUB_EX
 STUB_IMAGE_ID=sha256:two STUB_ARCHIVE_TAG="camerata-test-image:$version" STUB_EXPECTED_VERSION="$EXP" CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run accepts-an-older-archive-with-no-recorded-id image
 [ "$status" -eq 0 ] || fail "exit $status for an archive saved before ids were recorded, want 0"
 
-# A job given the run's image id: the same image passes, another one fails, and a missing image is
+# A job given the run's image id: the same image passes and another one fails. A missing image is
 # never built (a build would be a different image).
 : > "$T/images"; : > "$arch"; echo sha256:one > "$arch.id"
 CAMERATA_TEST_IMAGE_ID=sha256:one STUB_IMAGE_ID=sha256:one STUB_ARCHIVE_TAG="camerata-test-image:$version" STUB_EXPECTED_VERSION="$EXP" CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run the-run-image-loads image
@@ -288,7 +288,7 @@ grep -q "^load" "$T/docker.log" && fail "the archive was loaded only to read its
 rm -f "$arch.id"; : > "$T/images"
 STUB_IMAGE_ID=sha256:two STUB_ARCHIVE_TAG="camerata-test-image:$version" STUB_EXPECTED_VERSION="$EXP" CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run id-of-an-archive-without-a-recorded-id id
 [ "$(tail -n 1 "$T/out")" = "sha256:two" ] || fail "id did not print the loaded image's id: $(tail -n 1 "$T/out")"
-rm -rf "$T/archives"; echo "$tag1" > /dev/null
+rm -rf "$T/archives"
 
 # 8. Unknown modes and no arguments are usage errors.
 run no-arguments

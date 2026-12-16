@@ -280,7 +280,7 @@ cmd_states() {
     }' "$@"
 }
 
-# A proof that is report only: the same proof, its verdict printed, and a failure shown as ONE
+# A proof that is report only: the same proof with its verdict printed. A failure is shown as ONE
 # warning line (newlines escaped as %0A so the annotation keeps all of it) instead of a failed run.
 cmd_report_only() {
   [ "$#" -ge 1 ] || die "report-only needs a proof to run: report-only <subcommand> [arguments]"

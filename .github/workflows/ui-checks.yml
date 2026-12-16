@@ -10,13 +10,17 @@ name: UI checks (Linux)
 # an archive snapshot date, its Chrome for Testing by version and checksums, and its locale and
 # time zone are fixed, so the same code draws the same pixels everywhere.
 #
-# SHARDED (story 2). One run is a build stage, then shards, then a proof, all in the image:
+# SHARDED (story 2). One run is an image job, a build stage, then shards, then a proof, all in the
+# image:
 #
-#   build-server        camerata and camerata-server                          \  at once, each builds
+#   image               the pinned image, built once after a cache miss; reports its source and id
+#   build-server        camerata and camerata-server                          \  at once (after image),
+#                                                                             |  each builds
 #   build-clickthrough  the click-through test binaries and the liveview app   > its own part and hands
 #   build-visual        the visual test binary and its liveview app           /  it on as a run artifact
-#   clickthrough        a matrix of UI_CLICK_SHARDS shards; needs the first two; each runs its share
-#   visual              a matrix of UI_VISUAL_SHARDS shards; needs build-visual; each approves and
+#   clickthrough        a matrix of UI_CLICK_SHARDS shards; needs the image and the first two builds;
+#                       each runs its share
+#   visual              a matrix of UI_VISUAL_SHARDS shards; needs the image and build-visual; each approves and
 #                       checks its share of the visual states
 #   verify              needs the shards; proves every test ran exactly once (scripts/ui-shards.sh)
 #   ui-checks           needs everything; green only if every stage is (the one check to watch)
@@ -36,8 +40,10 @@ name: UI checks (Linux)
 #                    each shard approves its own slice of the states into a Linux baseline set of its
 #                    own (scripts/ci-visual-linux.sh), uploads it and compares a second render with
 #                    it. The pixel step is `continue-on-error`: a difference is reported and never
-#                    fails the check. That step only: a shard that could not run its tests at all is
-#                    still red, because `verify` proves each state and test was run.
+#                    fails the check. A shard that could not run its visual tests at all (a failed
+#                    approve, a cap failure, a screenshot failure) leaves no ran file and no log:
+#                    `verify` shows that as a warning and the check stays green until story 1b. The
+#                    click-through proof is not report only.
 #
 # NOT a required check, and not one of the jobs `govern` (ci.yml) needs (owner, 2026-12-14). The
 # click-throughs become blocking only after the job has been green for about three gates; that is
@@ -301,9 +307,10 @@ jobs:
         with:
           name: ui-build-visual
           path: target/test-image
-      # Report only: continue-on-error keeps the job green when the pixels differ, and the step
-      # still shows its own result. This step only: the build, the restore and the proof in
-      # `verify` are not report only.
+      # Report only: continue-on-error keeps the job green when the pixels differ or the step fails,
+      # and the step still shows its own result. This step only: the build and the restore are not
+      # report only. In `verify` the click-through proof is not, and the two visual proofs are
+      # (warnings, never a red run) until story 1b.
       - name: Visual check (report only)
         continue-on-error: true
         env:
@@ -371,7 +378,9 @@ jobs:
           # ran file and no log, which shows here as a warning and never turns the run red.
           # Story 1b changes the two `report-only` words below into plain proofs.
           prove() { "$@" >> proof.txt 2>&1 || status=1; }
-          prove_report_only() { ./scripts/ui-shards.sh report-only "$@" | tee -a proof.txt; }
+          # The log gets the proof's own output, so a failure is annotated ONCE; proof.txt (printed
+          # again into the summary below) gets the warning as plain text, or it would be annotated twice.
+          prove_report_only() { out="$(./scripts/ui-shards.sh report-only "$@")"; printf '%s\n' "$out"; printf '%s\n' "$out" | sed -e 's/^::warning[^:]*::/WARNING (report only): /' -e 's/%0A/ | /g' >> proof.txt; }
           prove ./scripts/ui-shards.sh verify proof/plan/ui-plan-clickthrough/plan-clickthrough.tsv proof/ran/ui-ran-clickthrough-*/ran.tsv
           prove_report_only verify proof/plan/ui-plan-visual/plan-visual.tsv proof/ran/ui-ran-visual-*/ran.tsv
           prove_report_only states proof/ran/ui-ran-visual-*/visual.log

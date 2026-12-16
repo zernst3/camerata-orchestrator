@@ -345,6 +345,22 @@ pub fn stale_baselines(baselines: &Path, gallery: &[(String, String)]) -> Vec<St
         .collect()
 }
 
+/// The states named to approve (`screen/state`) that are in the whole gallery but not in this
+/// run's slice of it: in a shard they belong to another shard, so this shard approves nothing for
+/// them and says so. A name that is in no slice at all is not reported here (it is an unknown state).
+pub fn named_in_other_slice(
+    wanted: &[String],
+    slice: &[(String, String)],
+    gallery: &[(String, String)],
+) -> Vec<String> {
+    let id = |(screen, state): &(String, String)| format!("{screen}/{state}");
+    wanted
+        .iter()
+        .filter(|w| gallery.iter().any(|g| id(g) == **w) && !slice.iter().any(|s| id(s) == **w))
+        .cloned()
+        .collect()
+}
+
 /// Compare every actual screenshot in `actual_dir` with `baselines`, and flag baselines whose
 /// state no longer exists. When `diff_dir` is set, a changed image also writes its actual and its
 /// diff there. `states` is every `(screen, state)` this run rendered (a shard's slice, or the whole

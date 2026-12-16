@@ -13,7 +13,7 @@ description: >
 # time, which took over 25 minutes on a first try, against 3 min 40 s for one build), uploads the
 # archive as a run artifact (retention 1 day, not part of the cache quota) and reports
 # `source=artifact`. Either way it reports the image's id. Every other job is given that source and
-# that id (`source` and `image-id`), takes the image from exactly that source, and refuses to run
+# that id (`source` and `image-id`). It takes the image from exactly that source and refuses to run
 # in any image with another id. So a cache entry saved by another run meanwhile, or evicted
 # mid-run, can never give the shards a different image from the one the builds used: a restore
 # from the cache is required to hit (`fail-on-cache-miss`), and a job never builds an image of its
@@ -22,6 +22,7 @@ description: >
 #
 # A run started by hand can tick `rebuild_image`: the `image` job then treats the cache as a miss and
 # builds, which exercises the artifact path (`source=artifact`) without changing the image's files.
+# Such a run never saves to the cache: the key it rebuilt may already exist.
 #
 # The archive is SAVED to the cache by at most one job: the one that passes `save: "true"`. It saves
 # only after a miss, and only on a push to main or the integration branch or on a run started by
@@ -143,7 +144,7 @@ runs:
         compression-level: 1
     # Saved right after the image is there, so a red test later does not lose it.
     - name: Save the test image archive
-      if: ${{ inputs.save == 'true' && steps.image-cache.outputs.cache-hit != 'true' && ((github.event_name == 'workflow_dispatch' && github.event.inputs.save_image_cache == 'true') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/audit-report-export'))) }}
+      if: ${{ inputs.save == 'true' && github.event.inputs.rebuild_image != 'true' && steps.image-cache.outputs.cache-hit != 'true' && ((github.event_name == 'workflow_dispatch' && github.event.inputs.save_image_cache == 'true') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/audit-report-export'))) }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/test-image-archive

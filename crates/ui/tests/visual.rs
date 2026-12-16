@@ -1046,6 +1046,18 @@ fn visual_approve() {
             "unknown state {w:?}; states look like screen/state, for example tree/markers"
         );
     }
+    // In a shard a named state may belong to another slice: say so plainly, so an approve that
+    // wrote nothing for it is not mistaken for "unchanged".
+    if let Some(shard) = shard_from_env() {
+        for id in named_in_other_slice(&wanted, &states, &gallery) {
+            println!(
+                "visual-approve: {id} is in another shard's slice, not in shard {}/{}; \
+                 nothing was approved for it here (run it in the shard that holds it, or without \
+                 CAMERATA_VISUAL_SHARD)",
+                shard.index, shard.of
+            );
+        }
+    }
     let recorded = std::fs::read_to_string(baselines.join("CHROME_VERSION")).ok();
     let environment_changed =
         check_environment(recorded.as_deref(), &version, &platform()).is_err();

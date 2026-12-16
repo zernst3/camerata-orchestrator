@@ -267,6 +267,27 @@ fn approve_on_a_slice_still_removes_a_baseline_whose_state_left_the_gallery() {
 }
 
 #[test]
+fn a_named_state_in_another_slice_is_reported_not_silently_skipped() {
+    let wanted = vec!["tree/markers".to_string(), "queue/list".to_string()];
+    // `tree/markers` is in this shard's slice; `queue/list` is in the gallery but in another slice.
+    assert_eq!(
+        named_in_other_slice(&wanted, &two_states(), &whole_gallery()),
+        vec!["queue/list".to_string()]
+    );
+    // The whole gallery (no shard): every named state is in the run, so nothing is reported.
+    assert_eq!(
+        named_in_other_slice(&wanted, &whole_gallery(), &whole_gallery()),
+        Vec::<String>::new()
+    );
+    // A name that is in no slice at all is the caller's "unknown state" error, not this report.
+    let unknown = vec!["nowhere/at-all".to_string()];
+    assert_eq!(
+        named_in_other_slice(&unknown, &two_states(), &whole_gallery()),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
 fn a_changed_state_names_itself_and_writes_actual_and_diff_images() {
     let baselines = scratch("changed-baselines");
     let actual = scratch("changed-actual");
