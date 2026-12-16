@@ -38,7 +38,6 @@ pub const DETERMINISTIC_GIT: [&str; 12] = [
 pub fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .current_dir(dir)
-        .args(DETERMINISTIC_GIT)
         .args([
             "-c",
             "user.name=Camerata Test",
