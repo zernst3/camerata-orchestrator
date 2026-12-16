@@ -346,3 +346,28 @@ fn pnpm_and_bun_lockfiles_still_give_no_scope() {
         assert_eq!(f.severity, "high");
     }
 }
+
+#[test]
+fn a_develop_entry_sharing_a_name_with_an_unpinned_production_entry_is_unknown() {
+    // The production copy is a git source with no pinned version: it may be the same package.
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "Pipfile.lock",
+        r#"{ "default": { "acme-git": { "git": "https://example.invalid/x.git", "ref": "abc" } },
+             "develop": { "acme-git": { "version": "==1.0.0" } } }"#,
+    );
+    write(
+        dir.path(),
+        "composer.lock",
+        r#"{ "packages": [ { "name": "acme/git" } ],
+             "packages-dev": [ { "name": "acme/git", "version": "1.0.0" } ] }"#,
+    );
+    for (lock, coord) in [
+        ("Pipfile.lock", "acme-git@1.0.0"),
+        ("composer.lock", "acme/git@1.0.0"),
+    ] {
+        let f = settled(dir.path(), advisory(lock, coord, "high", "GHSA-sh-1"));
+        assert_eq!(scope_of(&f), "unknown", "{lock}");
+    }
+}
