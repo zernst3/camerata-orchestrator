@@ -144,3 +144,51 @@ async fn an_incomplete_result_on_screen_and_an_unfinished_saved_run_draw_one_run
         "exactly one Run what remains button: {html}"
     );
 }
+
+/// After a Stop the worker still holds the run's lock for a moment, so the first listing shows the
+/// run as live; the screen reads the list again and draws the offer once the run lists as
+/// interrupted, in the same session, with no restart (#1188).
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_run_that_lists_as_live_is_offered_once_it_lists_as_interrupted() {
+    let server = MockServer::start().await;
+    let body = |status: &str| {
+        json!({
+            "project_id": "p1",
+            "inspections": [{
+                "id": "r1", "started": "2026-12-15T10:00:00Z", "repos": ["me/api"],
+                "status": status, "origin": "cockpit", "remaining_parts": 6,
+                "estimate_usd": 0.4, "resumable_here": false, "reasons": ["a process works on it"]
+            }]
+        })
+    };
+    // The first listing: the worker has not let go of the lock yet.
+    Mock::given(method("GET"))
+        .and(path("/api/inspections"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body("live")))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    let mut interrupted = body("interrupted");
+    interrupted["inspections"][0]["resumable_here"] = json!(true);
+    interrupted["inspections"][0]["reasons"] = json!([]);
+    Mock::given(method("GET"))
+        .and(path("/api/inspections"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(interrupted))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_proposed);
+    screen.pump(300).await;
+    assert!(
+        !screen.html().contains("Run what remains"),
+        "no offer while the run lists as live"
+    );
+    screen.pump(3_500).await;
+    let html = screen.html();
+    assert_eq!(
+        html.matches("Run what remains").count(),
+        1,
+        "the offer is drawn once the run lists as interrupted: {html}"
+    );
+}

@@ -25,9 +25,9 @@
 //! than a whole run does: what was stored was reused.
 //!
 //! Its own test binary, so this story adds its file here and never edits `clickthrough.rs`. Run it
-//! with `cargo test -p camerata-ui --features liveview-review --test clickthrough_crash_resume`
-//! (or `scripts/clickthrough.sh clickthrough_crash_resume`: its filter names a test, and a
-//! shorter word matches none).
+//! with `cargo test -p camerata-ui --features liveview-review --test clickthrough_crash_resume`,
+//! or one test with `scripts/clickthrough.sh a_crash_mid_inspection`: the script passes its
+//! argument to cargo as a test NAME filter, so the name of this binary matches no test.
 
 // The shared harness: this binary uses part of it, the other lanes use the rest.
 #[allow(dead_code)]
@@ -403,6 +403,10 @@ fn assert_what_a_crash_leaves(state: &Path, killed_at_ms: u64) {
         .cloned()
         .expect("the run has a segment");
     let ended = segment["finished_unix_ms"].as_u64().expect("a segment end");
+    // The run saves its segment's end as it goes and closes it only when it ends. The test waited
+    // 3 s after the last piece and before the kill, so a segment closed by the kill's own cleanup
+    // would end at the kill, while one left by a real crash ends at the last save, seconds
+    // earlier. 2 s is the margin under that wait.
     assert!(
         ended + 2_000 <= killed_at_ms,
         "the open segment ends at the last save ({ended}), not at the kill ({killed_at_ms}): \
@@ -449,6 +453,10 @@ struct Whole {
     pieces: usize,
     /// The saved inspection's end state.
     status: String,
+    /// What the listing says of the finished run: the parts that remain and why it is not
+    /// resumable. A resumed run must end the same.
+    remaining_parts: u64,
+    reasons: Value,
 }
 
 /// The uninterrupted inspection of the seed, run once for the tests of this binary.
@@ -481,6 +489,8 @@ fn whole() -> &'static Whole {
             rows,
             pieces,
             status: listed[0]["status"].as_str().unwrap_or_default().to_string(),
+            remaining_parts: listed[0]["remaining_parts"].as_u64().expect("a count"),
+            reasons: listed[0]["reasons"].clone(),
         }
     })
 }
@@ -529,7 +539,8 @@ fn cut_short_then_finish(cut: Cut, propose_fails_once: bool) {
         Cut::Stop => {
             first.click(".audit-thinking .btn-stop", "Stop inspection");
             // The server marks the job stopped at once; the worker winds down once the held
-            // pieces are let go, and only then does it let go of the run's lock.
+            // pieces are let go, and only then does it let go of the run's lock. The test waits
+            // for the job, lets the pieces go and then reads the screen (the in-session offer).
             let job = job_the_page_follows(&first).expect("the page followed a job");
             let started = Instant::now();
             while get_json(&format!("{}/api/onboard/audit/job/{job}", first.server))["job"]
@@ -543,6 +554,18 @@ fn cut_short_then_finish(cut: Cut, propose_fails_once: bool) {
                 std::thread::sleep(Duration::from_millis(200));
             }
             first.app_process().open_gate();
+            // The same session offers Run what remains, with no restart: the worker is still
+            // winding down and holds the run's lock when the job is marked stopped, so the list
+            // read at that moment lists the run as live; the screen reads it again until it does
+            // not, and the offer is drawn once.
+            first.wait_for(
+                "the offer to Run what remains in the same session after the Stop",
+                "T.has('.scan-run-what-remains', 'Run what remains')",
+            );
+            assert!(
+                first.js_bool("T.count('.scan-run-what-remains') === 1"),
+                "one Run what remains on screen after the Stop"
+            );
             let the_run = the_run_dir(&state);
             let started = Instant::now();
             while liveness_of(&the_run) != Liveness::None {
@@ -683,7 +706,15 @@ fn cut_short_then_finish(cut: Cut, propose_fails_once: bool) {
         whole.status,
         "the same end state as an uninterrupted run: {listed:?}"
     );
-    assert_eq!(listed[0]["remaining_parts"], 0, "{listed:?}");
+    assert_eq!(
+        listed[0]["remaining_parts"].as_u64(),
+        Some(whole.remaining_parts),
+        "the same parts remain as after an uninterrupted run: {listed:?}"
+    );
+    assert_eq!(
+        listed[0]["reasons"], whole.reasons,
+        "the same reasons as after an uninterrupted run: {listed:?}"
+    );
     assert_eq!(
         exported_rows(&stack, &stack.data.path().join("resumed.csv")),
         whole.rows,

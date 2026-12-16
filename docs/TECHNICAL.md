@@ -13812,7 +13812,12 @@ stays away, so one screen never has two. The panel is also kept away while a job
 `camerata_ui_core::propose_failure`) with a **Retry** that asks again; the job runs on meanwhile and
 ends in the saved inspection either way. With the failure still up when the job ends, nothing is
 mounted to follow the job, so the screen lets it go (`resume_job`, so it is not left "running" for
-good when Retry is never pressed) and **Retry** gives it back to the results it brings. **Stop inspection** is the one word for the button (and the
+good when Retry is never pressed) and **Retry** gives it back to the results it brings. A Stop marks the
+job stopped at once while the worker still holds the run's lock until its piece winds down, so the list
+read when the job clears lists the run as `live` and draws no offer. While a run lists as live and no job
+is in flight on the screen, the saved list is read again every `LIVE_REREAD_EVERY` (2 s), at most
+`LIVE_REREADS` (90) times per run that ended, so the offer appears in the same session once the run
+lists as interrupted. **Stop inspection** is the one word for the button (and the
 stall warning's), `scan_results.rs`.
 
 *Lock order (#644).* Every place that changes a saved run (`RunStore::open`, `open_for_resume`,

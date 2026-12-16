@@ -182,6 +182,12 @@ pub(in crate::cockpit) async fn scaffold_greenfield_api(
 }
 
 /// The `data-control` mark of the Inspection screen's **Schedule health** view button (#794).
+/// How often the saved inspections are read again while one lists as live and no job is in flight
+/// on this screen (a Stop's worker still winding down), and how many times at most per run that
+/// ended: three minutes, then the next read is the operator's own (a restart or a new run).
+const LIVE_REREAD_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+const LIVE_REREADS: u32 = 90;
+
 const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
 
 #[component]
@@ -442,7 +448,8 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let run_in_flight = active_audit_job.read().is_some();
     // Read the saved inspections again when a run ends (#1188). A run the operator stopped, or one
     // that failed, is listed as unfinished from then on; the list read when the screen opened
-    // does not know it, so without this the offer would wait for a restart.
+    // does not know it, so without this the offer would wait for a restart. A Stop's worker may
+    // still hold the run's lock then, so the run lists as live: see `LIVE_REREADS` below.
     let mut had_run = use_signal(|| false);
     use_effect(move || {
         let running = active_audit_job.read().is_some();
@@ -454,6 +461,36 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             }
         }
     });
+    // After a Stop the job is marked stopped at once, but the worker holds the run's lock until its
+    // piece winds down, so the list read just above lists the run as live and no offer is drawn.
+    // While a run lists as live and no job is in flight on this screen, read the list again every
+    // few seconds, so the offer appears in the same session. At most `LIVE_REREADS` reads per run
+    // that ended, so a run another process really works on costs a bounded number of requests.
+    let mut live_rereads = use_signal(|| 0u32);
+    let a_run_lists_as_live = saved
+        .iter()
+        .any(|r| r.status == camerata_ui_core::saved_inspections::SavedStatus::Live);
+    use_effect(move || {
+        if active_audit_job.read().is_some() {
+            live_rereads.set(0);
+        }
+    });
+    let read_number = *saved_epoch.read();
+    use_effect(use_reactive!(|a_run_lists_as_live,
+                              run_in_flight,
+                              read_number| {
+        let _ = read_number;
+        if !a_run_lists_as_live || run_in_flight || *live_rereads.peek() >= LIVE_REREADS {
+            return;
+        }
+        spawn(async move {
+            tokio::time::sleep(LIVE_REREAD_EVERY).await;
+            if active_audit_job.peek().is_none() {
+                live_rereads += 1;
+                saved_epoch += 1;
+            }
+        });
+    }));
     // Whether the results below hold an inspection's report (#1188): then its own banner offers
     // Run what remains for it. A restored draft holds the proposed rules and no report, so the
     // saved inspection the crash cut short is offered above them.

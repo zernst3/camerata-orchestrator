@@ -193,6 +193,9 @@ pub struct FinderGate {
     closed: AtomicBool,
     /// How many more pieces may send their first request: `usize::MAX` for no limit.
     first_sends_left: AtomicUsize,
+    /// The number of the latest hold. A hold that is no longer the latest (a second one was taken
+    /// before it was dropped) does not touch the gate when it is dropped.
+    latest_hold: AtomicUsize,
 }
 
 impl Default for FinderGate {
@@ -200,6 +203,7 @@ impl Default for FinderGate {
         Self {
             closed: AtomicBool::new(false),
             first_sends_left: AtomicUsize::new(usize::MAX),
+            latest_hold: AtomicUsize::new(0),
         }
     }
 }
@@ -213,8 +217,9 @@ impl FinderGate {
     /// leaves the run stuck behind it.
     #[must_use = "the gate opens again when the hold is dropped"]
     pub fn hold(self: &Arc<Self>) -> GateHold {
+        let number = self.latest_hold.fetch_add(1, Ordering::SeqCst) + 1;
         self.closed.store(true, Ordering::SeqCst);
-        GateHold(self.clone())
+        GateHold(self.clone(), number)
     }
 
     /// Let `n` more pieces send their first request and hold every piece after them, until the
@@ -222,8 +227,9 @@ impl FinderGate {
     /// are not held), so `n` pieces finish and are stored while the rest wait for their turn.
     #[must_use = "the gate opens again when the hold is dropped"]
     pub fn hold_after(self: &Arc<Self>, n: usize) -> GateHold {
+        let number = self.latest_hold.fetch_add(1, Ordering::SeqCst) + 1;
         self.first_sends_left.store(n, Ordering::SeqCst);
-        GateHold(self.clone())
+        GateHold(self.clone(), number)
     }
 
     /// A piece's first send: waits while the gate is closed or its allowance is spent.
@@ -258,10 +264,15 @@ impl FinderGate {
 /// A closed [`FinderGate`]: open again when dropped. (Built by the live scan view lane and the
 /// crash lane only.)
 #[allow(dead_code)]
-pub struct GateHold(Arc<FinderGate>);
+pub struct GateHold(Arc<FinderGate>, usize);
 
 impl Drop for GateHold {
     fn drop(&mut self) {
+        // A hold that a newer one has taken over lets the newer one stand: dropping it after the
+        // newer allowance was stored must not open the gate.
+        if self.0.latest_hold.load(Ordering::SeqCst) != self.1 {
+            return;
+        }
         self.0.closed.store(false, Ordering::SeqCst);
         self.0.first_sends_left.store(usize::MAX, Ordering::SeqCst);
     }
@@ -794,4 +805,36 @@ fn a_made_up_openrouter_key_saved_after_the_stack_opened_is_reported_at_once_as_
         "nothing went to the refusing proxy for the OpenRouter host"
     );
     drop(server);
+}
+
+/// A second `hold_after` taken before the first hold is dropped: the first hold's drop must not
+/// open the gate (it used to reset the new allowance to no limit).
+#[test]
+fn a_second_hold_taken_before_the_first_is_dropped_keeps_the_gate_held() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    let gate = Arc::new(FinderGate::default());
+    let first = gate.hold_after(0);
+    // The new hold is stored first and the old one dropped after, as the control server does.
+    let second = gate.hold_after(1);
+    drop(first);
+    let waited = |gate: &Arc<FinderGate>| {
+        runtime.block_on(async {
+            tokio::time::timeout(Duration::from_millis(300), gate.pass_first())
+                .await
+                .is_ok()
+        })
+    };
+    assert!(waited(&gate), "the one piece the second hold allows passes");
+    assert!(
+        !waited(&gate),
+        "the next piece is held: dropping the first hold did not open the gate"
+    );
+    drop(second);
+    assert!(
+        waited(&gate),
+        "the gate opens when the latest hold is dropped"
+    );
 }
