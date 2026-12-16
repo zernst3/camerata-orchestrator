@@ -740,11 +740,24 @@ async fn promoted_head_leaves_a_closed_row_alone(state: DecisionState) {
         &state_,
         &app,
         &pid,
-        node_req(&place, state, "ticket PORTAL-1"),
+        node_req(&place, state.clone(), "ticket PORTAL-1"),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    let mut covered = done.decision.applies_to.clone();
+    covered.sort();
+    let mut open_two = vec![b.clone(), c.clone()];
+    open_two.sort();
+    assert_eq!(
+        covered, open_two,
+        "only the rows the prompt drew are written"
+    );
     let active = state_.decisions.active(&pid);
+    for key in [&b, &c] {
+        let latest = active.iter().rfind(|d| &d.key == key).unwrap();
+        assert_eq!(latest.state, state, "{key}: {active:#?}");
+    }
     let latest_on_a = active.iter().rfind(|d| d.key == a).unwrap();
     assert_eq!(
         latest_on_a.state,
@@ -832,6 +845,14 @@ async fn confirmed_on_a_place_writes_a_carried_row_closed_through_a_rule_group()
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
+    // The precondition: the rule group closed SEC-2 and the carrier is still open.
+    let before = state.decisions.active(&pid);
+    let closed_b = before
+        .iter()
+        .rfind(|d| d.key == b)
+        .expect("a record on SEC-2");
+    assert_eq!(closed_b.state, DecisionState::FalsePositive, "{before:#?}");
+    assert!(before.iter().all(|d| d.key != a), "the carrier is open");
     let (status, value) = post_decision(
         &state,
         &app,
@@ -841,11 +862,14 @@ async fn confirmed_on_a_place_writes_a_carried_row_closed_through_a_rule_group()
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
-    assert!(done.decision.applies_to.contains(&b), "{done:#?}");
+    let mut covered = done.decision.applies_to.clone();
+    covered.sort();
+    let mut both = vec![a.clone(), b.clone()];
+    both.sort();
+    assert_eq!(covered, both, "{done:#?}");
     let active = state.decisions.active(&pid);
-    let latest_on_b = active.iter().rfind(|d| d.key == b).unwrap();
-    assert_eq!(latest_on_b.state, DecisionState::Confirmed, "{active:#?}");
-    assert!(active
-        .iter()
-        .any(|d| d.key == a || done.decision.applies_to.contains(&a)));
+    for key in [&a, &b] {
+        let latest = active.iter().rfind(|d| &d.key == key).unwrap();
+        assert_eq!(latest.state, DecisionState::Confirmed, "{key}: {active:#?}");
+    }
 }
