@@ -144,8 +144,9 @@ a fail-open hunt of five one-line answers (text normalization and look-alikes; l
 corrections and rerun retries; identity under a second name or path; every missing or empty input
 refuses, with a test; no fallback turns a failure into success); and claims, meaning the body
 states only results whose output it shows and anything not run is listed under `Not done`. The
-builder also reads every file and pull request the brief names before writing code and prefers the
-approach the brief names. The effort level is `high` for every run.
+builder also reads every file in the checkout that the brief names before writing code (the
+sandbox has no GitHub token and no web tools, so anything from a pull request or comment must
+already be pasted into the issue body by the PO) and prefers the approach the brief names. The effort level is `high` for every run.
 
 ## Trust model
 
