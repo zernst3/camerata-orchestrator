@@ -396,7 +396,7 @@ fn an_evidenced_rule_option_row_is_as_tall_as_one_without_evidence() {
 #[test]
 fn false_positive_all_asks_for_a_reason_before_anything_moves() {
     let stack = open_saved_queue();
-    stack.click("[data-control=\"queue-hdr-false-positive-all\"]", "");
+    click_group_decision(&stack, "queue-hdr-false-positive-all");
     stack.wait_for("the reason prompt", "T.count('textarea') > 0");
     stack.assert_no_model_calls();
 }
@@ -413,7 +413,7 @@ fn review_stacked_opens_the_stack_and_esc_closes_it() {
 #[test]
 fn confirm_all_on_the_header_moves_the_rules_rows_out_of_unresolved() {
     let stack = open_saved_queue();
-    stack.click("[data-control=\"queue-hdr-confirm-all\"]", "");
+    click_group_decision(&stack, "queue-hdr-confirm-all");
     stack.wait_for(
         "the rule's rows left Unresolved",
         "T.count('.queue-hdr[data-rule=\"API-1\"]') === 0",
@@ -425,6 +425,25 @@ fn confirm_all_on_the_header_moves_the_rules_rows_out_of_unresolved() {
         stack.page_text()
     );
     stack.assert_no_model_calls();
+}
+
+/// Click one of the API-1 header's whole-rule decisions once it is on (#1210).
+///
+/// The header's Confirm all and False positive all are off until the release gate has been read:
+/// a group decision reads the gate first and decides nothing without it. The header draws before
+/// that read lands, and a press on an off button does nothing and is not repeated (the harness
+/// counts it as landed), so the click waits for the button to be on. On a loaded machine the read
+/// lands late; a click that went first only raised a refusal toast, and the wait for the rows to
+/// leave then timed out.
+fn click_group_decision(stack: &Stack, control: &str) {
+    let sel = format!("[data-control=\"{control}\"]");
+    stack.wait_for(
+        "the header's whole-rule decisions to be on (the release gate is read)",
+        &format!(
+            "(() => {{ const b = document.querySelector('{sel}'); return !!b && !b.disabled; }})()"
+        ),
+    );
+    stack.click(&sel, "");
 }
 
 /// Click the API-1 header's Option button. The button is scrolled into view first, and what sits

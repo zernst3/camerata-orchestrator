@@ -1150,7 +1150,10 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    rule only, **Review stacked**, **Confirm all 12** and **False positive all 12** (the same
    decisions as the toolbar's, on every row of the rule in this table; false positive asks for
    its reason first), and, for a rule with more than one adopted alternative, **Option: \<name\>**
-   (see "Rule alternatives" below). When a column filter hides some of a rule's rows, the count reads "2 of 3 rows shown" while **Confirm all 3** still acts on all three (a filter never narrows a rule-level decision). Nothing wraps to a second line: when the window is narrow the
+   (see "Rule alternatives" below). **Confirm all** and **False positive all** are greyed out for the
+   moment the release gate takes to be read after the results open, and their hover text says so:
+   the gate tells which rows need a decision of their own, and a whole rule is decided only once
+   it has been read. When a column filter hides some of a rule's rows, the count reads "2 of 3 rows shown" while **Confirm all 3** still acts on all three (a filter never narrows a rule-level decision). Nothing wraps to a second line: when the window is narrow the
    sentence is cut first and the buttons never hide. A defect rule has no rule-level decision (each
    defect is its own accusation), so its header carries the rule id, the count and the Option
    button when it has one. A file's header carries its path and count. In the By file cut the rule

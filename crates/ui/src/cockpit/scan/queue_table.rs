@@ -691,6 +691,10 @@ pub(in crate::cockpit) fn rows_label(n: usize) -> String {
     }
 }
 
+/// Why the header's whole-rule decisions are off: the gate says which rows need a decision of their
+/// own, and until it has been read the table cannot tell (#615, #1210).
+const GATE_UNREAD_TITLE: &str = "Waiting for the release gate to be read. It says which rows need a decision of their own, so a whole rule is decided only once it has been read.";
+
 /// THE GROUP HEADER OF A RULE, on ONE line (#800; design §2/§4, Pass 2 step 2).
 ///
 /// Left to right: the rule id as the hub link, the deviation sentence (truncated with an
@@ -739,6 +743,22 @@ pub(in crate::cockpit) fn QueueRuleHeader(
     let sentence = info.sentence.clone();
     let first_id = super::rule_options::header_first_control_id(&group_slug);
     let count_text = header_count_text(row_count, info.bulk.map(|(_, n)| n));
+    // A whole-rule decision reads the release gate first and decides nothing without it (#615),
+    // so its buttons are off until the gate's read has landed (#1210). A press before then did
+    // nothing but raise a refusal toast, and a screen with no provider never reads the gate.
+    let gate_read = try_use_context::<crate::cockpit::export_gate::HeldRows>()
+        .is_some_and(|held| *held.loaded.read());
+    let n_rows = info.bulk.map_or(0, |(_, n)| n);
+    let confirm_title = if gate_read {
+        format!("Confirm every one of this rule's {n_rows} row(s) in this table in one act: the convention is real and these are genuine exceptions. Identical to selecting them and confirming each. No reason required.")
+    } else {
+        GATE_UNREAD_TITLE.to_string()
+    };
+    let fp_title = if gate_read {
+        format!("Mark every one of this rule's {n_rows} row(s) in this table as a false positive, in one act. Identical to selecting them and marking each. Asks for the required reason first.")
+    } else {
+        GATE_UNREAD_TITLE.to_string()
+    };
     rsx! {
         div {
             id: "{super::rule_options::header_control_id(\"hdr\", &group_slug)}",
@@ -785,7 +805,8 @@ pub(in crate::cockpit) fn QueueRuleHeader(
                         id: "{super::rule_options::header_control_id(\"confirm\", &group_slug)}",
                         class: "btn-run deviation-bulk-confirm",
                         "data-control": "queue-hdr-confirm-all",
-                        title: "Confirm every one of this rule's {n} row(s) in this table in one act: the convention is real and these are genuine exceptions. Identical to selecting them and confirming each. No reason required.",
+                        disabled: !gate_read,
+                        title: "{confirm_title}",
                         onclick: move |_| on_confirm_all.call(()),
                         "Confirm all {n}"
                     }
@@ -793,10 +814,11 @@ pub(in crate::cockpit) fn QueueRuleHeader(
                         id: "{super::rule_options::header_control_id(\"fp\", &group_slug)}",
                         class: "btn-restart deviation-bulk-fp",
                         "data-control": "queue-hdr-false-positive-all",
+                        disabled: !gate_read,
                         // The button RAISES the on-demand reason prompt, which names this
                         // group's own count. The reason is still required and still enforced
                         // in `TriageModel::dispose_with_undo`.
-                        title: "Mark every one of this rule's {n} row(s) in this table as a false positive, in one act. Identical to selecting them and marking each. Asks for the required reason first.",
+                        title: "{fp_title}",
                         onclick: move |_| on_false_positive_all.call(()),
                         "False positive all {n}"
                     }
