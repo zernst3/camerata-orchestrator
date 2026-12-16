@@ -88,7 +88,7 @@ while IFS= read -r -d '' p; do
   esac
 done < "$names"
 if [ -n "$bad" ]; then
-  refuse "protected path changed: $(printf '%s' "$bad" | tr '\n\t' '  ')"
+  refuse "protected path changed: $(printf '%s' "$bad" | tr -c '\040-\176' '?')"
 fi
 
 if [ -n "$nonascii" ]; then

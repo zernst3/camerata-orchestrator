@@ -216,6 +216,14 @@ protected_idx "the guard's own tests" 'scripts/test-agent-build-x.sh'
 protected_idx "mixed-case Codeowners" 'Codeowners'
 protected_idx "docs/CODEOWNERS" 'docs/CODEOWNERS'
 protected_idx "lower-case .github (no regression)" '.github/x'
+# a protected name with a carriage return is refused, and the log line carries no CR byte
+git checkout -q -B agent/7-555 "$START"
+in_index "$(printf '.github/a\rb')"; git commit -qm c
+rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$START..agent/7-555" 2>/dev/null
+git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+if check; then fail "protected name with CR accepted"; fi
+grep -q 'protected' "$base/out" || fail "CR name: no protected-path reason"
+if grep -q "$(printf '\r')" "$base/out"; then fail "a CR byte reached the refusal output"; fi
 # non-ASCII names are refused whole (the disk folds long s and the Kelvin sign onto ASCII letters)
 nonascii_idx() { # label printf-escaped-path
   git checkout -q -B agent/7-555 "$START"
