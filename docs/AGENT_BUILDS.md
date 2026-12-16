@@ -112,13 +112,14 @@ before any real brief.
    comment is a prompt-injection path.
 2. **agent** (environment `agent-pilot`, `contents: read`). Builds the test image, then runs
    `claude --bare -p` at a pinned version (`CLAUDE_CODE_VERSION` in the workflow, the npm `stable`
-   tag) with `--model`, `--effort high` (both providers), `--max-turns`, `--max-budget-usd` and `--output-format json`. Tools are
+   tag) with `--model`, `--effort high` (both providers), `--max-turns`, `--max-budget-usd` and `--output-format stream-json --verbose`. Tools are
    Bash, Read, Edit, Write, Glob and Grep; WebFetch and WebSearch are removed. The Bash tool's time
    limits are raised to 60 minutes (`BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`) for a cold
    build. The agent follows `ci/agent-build/prompt.md` and runs every cargo, click-through and
    visual command through `scripts/in-test-image.sh`. It commits on a local branch
    `agent/<issue>-<run_id>`. Claude is stopped at 150 minutes by `timeout`, so the next steps
-   always run. `scripts/agent-build-collect.sh` then bundles the branch by name (the commits after
+   always run. The agent step's log shows a few short lines while it runs (see "What the log shows"
+   below). `scripts/agent-build-collect.sh` then bundles the branch by name (the commits after
    the base commit the agent started from), and the job uploads the bundle, the PR summary, the
    JSON result, claude's stderr and its exit code. The job ends red when claude's exit code was not
    0, after the upload.
@@ -136,6 +137,36 @@ before any real brief.
 A PR opened with the workflow's own token does not start the repository's other workflows (a GitHub
 rule). Read the diff first, then close and reopen the PR when you want CI to run on it: CI then runs
 the agent's code.
+
+## What the log shows
+
+A build can run for over an hour, so the agent step prints short progress lines as it goes
+(`scripts/agent-build-progress.sh`, which reads claude's `stream-json` output). Nothing else is
+printed: not what the agent says, not file contents, not tool output. The prefix is the time since
+the first event.
+
+```
+[03:12] turn 10
+[03:20] tool Bash: cargo build --release
+[03:41] tool Edit: crates/core/src/lib.rs
+[04:02] ERROR Bash: exit code 101: error[E0432]: unresolved import ...
+[12:34] done: success, 87 turns, 12:34, cost $0.4321 (client estimate)
+```
+
+- `turn N` every 10 turns.
+- `tool <name>: ...` for Bash (the first 100 characters of the command), Edit, Write and MultiEdit
+  (the file path, cut at 100). Read, Grep and Glob print nothing.
+- `ERROR <tool>: ...` when a tool result is an error (the first 160 characters of its text).
+- `done: <subtype>, <turns> turns, <duration>, cost $<n> (client estimate)` at the end. The cost is
+  Claude Code's own estimate, as in the usage comment.
+
+Every line is masked: `@`, `%40` and the full-width at sign become `[at]`, so an address in a command
+or an error never reaches the log, and line breaks and control characters become spaces. GitHub masks
+the secrets on its own. The full stream stays in a file in the runner's temp folder for the length of
+the job and is **not** uploaded. The result JSON the publish job and the usage comment read is the
+stream's last `result` event, the same object `--output-format json` printed before. The progress
+script needs `jq` (the runner has it) and always reads the stream to its end, so a fault in it cannot
+stop claude.
 
 ## Self-check
 
@@ -232,6 +263,6 @@ exit code) and when the push or the PR creation failed.
 
 ## Tests
 
-`scripts/test-agent-build-gate.sh` and `scripts/test-agent-build-publish.sh` run in the Script tests
+`scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh` and `scripts/test-agent-build-progress.sh` (a hand-written sample stream, made-up data) run in the Script tests
 job (`scripts/ci-script-tests.sh` finds them by the glob). The publish test builds its bundle with
 `scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.
