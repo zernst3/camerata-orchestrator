@@ -1,0 +1,357 @@
+#!/usr/bin/env bash
+# Shell test for the red-first job's scripts (#1267): scripts/red-first.py (resolve, prepare,
+# overlay, mutate, verdict), scripts/red-first-run.sh and the workflow file's trust rules.
+# Throwaway git repos, a stub `gh` and a stub `cargo` on PATH: nothing is downloaded or built.
+#
+#   scripts/test-red-first.sh
+#
+# Needs python3 with tomllib (3.11+), as the job does; a python without it fails the test, it
+# never skips. Leaves nothing behind. Kept to bash 3.2 (macOS).
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PY="${RED_FIRST_PY:-$HERE/red-first.py}"
+RUNNER="${RED_FIRST_RUN:-$HERE/red-first-run.sh}"
+WORKFLOW="${RED_FIRST_WORKFLOW:-$HERE/../.github/workflows/red-first.yml}"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+failures=0
+scenario=""
+fail() {
+  echo "FAIL [$scenario]: $1" >&2
+  [ -f "$T/out" ] && sed 's/^/    /' "$T/out" >&2
+  failures=$((failures + 1))
+}
+
+if [ ! -f "$PY" ]; then
+  scenario="script-exists"
+  : > "$T/out"
+  fail "$PY does not exist"
+  echo "$failures failure(s)" >&2
+  exit 1
+fi
+if ! python3 -c 'import tomllib' > /dev/null 2>&1; then
+  scenario="python"
+  : > "$T/out"
+  fail "python3 with tomllib (3.11+) is required"
+  exit 1
+fi
+
+# run <scenario> <command...>: output in $T/out, exit code in $status.
+run() {
+  scenario="$1"
+  shift
+  "$@" > "$T/out" 2>&1
+  status=$?
+}
+ok() { [ "$status" -eq 0 ] || fail "exit $status, want 0"; }
+bad() { [ "$status" -ne 0 ] || fail "exit 0, want a failure"; }
+has() { grep -q -F -- "$1" "$T/out" || fail "output lacks: $1"; }
+
+# ---- a stub gh: canned answers from $T/gh/*.json ----------------------------------------
+mkdir -p "$T/bin" "$T/gh"
+cat > "$T/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+# gh pr view N ... -> pr.json ; gh issue view N ... -> issue-N.json
+if [ "$1" = pr ]; then cat "$GH_DIR/pr.json"; exit 0; fi
+if [ "$1" = issue ]; then cat "$GH_DIR/issue-$3.json"; exit 0; fi
+exit 1
+STUB
+chmod +x "$T/bin/gh"
+
+SPEC_BASE='paths = ["crates/foo/tests/t.rs"]
+new_tests = ["t::a_new_test"]
+must_still_pass = []
+red_first = "base"
+mutant = []
+docs_required = false
+'
+write_issue() { # $1 = number, $2 = label list json, $3 = body (printf format arg)
+  python3 -I - "$T/gh/issue-$1.json" "$1" "$2" "$3" <<'PYEOF'
+import json, sys
+path, number, labels, body = sys.argv[1:]
+json.dump({"number": int(number), "labels": [{"name": n} for n in json.loads(labels)], "body": body}, open(path, "w"))
+PYEOF
+}
+SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+write_pr() { # $1 = PR body, $2 = closing issues json list of numbers
+  python3 -I - "$T/gh/pr.json" "$1" "$2" "$SHA" <<'PYEOF'
+import json, sys
+path, body, closing, sha = sys.argv[1:]
+json.dump({"number": 7, "headRefOid": sha, "baseRefName": "feat/x", "body": body,
+           "closingIssuesReferences": [{"number": n} for n in json.loads(closing)]}, open(path, "w"))
+PYEOF
+}
+resolve() { # runs resolve; output folder $T/res
+  rm -rf "$T/res"
+  : > "$T/gh-output"
+  GH_DIR="$T/gh" GITHUB_OUTPUT="$T/gh-output" PATH="$T/bin:$PATH" python3 -I "$PY" resolve --repo o/r --pr 7 --out "$T/res"
+}
+
+# a spec block in an issue body
+body_with() { printf 'Story.\n\n```toml check-spec\n%s```\n\nMore.\n' "$1"; }
+
+write_issue 5 '["check:script"]' "$(body_with "$SPEC_BASE")"
+write_pr "Closes #5" '[5]'
+run resolve-applies resolve
+ok
+grep -q '^applies=true$' "$T/gh-output" || fail "applies is not true"
+grep -q "^head=$SHA$" "$T/gh-output" || fail "head output missing"
+want="$(printf '%s' "$SPEC_BASE" | python3 -I -c 'import hashlib,sys;print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
+grep -q "\"spec_sha256\": \"$want\"" "$T/res/spec.json" || fail "spec hash is not the sha256 of the text between the fences"
+
+# CRLF in the body must not change the hash
+write_issue 5 '["check:script"]' "$(body_with "$SPEC_BASE" | sed 's/$/\r/')"
+run resolve-crlf resolve
+ok
+grep -q "\"spec_sha256\": \"$want\"" "$T/res/spec.json" || fail "a CRLF body changed the spec hash"
+
+# found by the PR body text when GitHub lists no closing issue
+write_pr "Issue #5 is the story." '[]'
+run resolve-by-text resolve
+ok
+grep -q '^applies=true$' "$T/gh-output" || fail "the issue named in the PR body was not found"
+
+write_issue 5 '["refined"]' "$(body_with "$SPEC_BASE")"
+write_pr "Closes #5" '[5]'
+run resolve-no-label resolve
+ok
+grep -q '^applies=false$' "$T/gh-output" || fail "an issue without check:script must not apply"
+
+write_issue 5 '["check:script"]' "no spec here"
+run resolve-no-spec resolve
+bad
+has "exactly one"
+
+write_issue 5 '["check:script"]' "$(body_with "$SPEC_BASE")$(body_with "$SPEC_BASE")"
+run resolve-two-specs resolve
+bad
+has "exactly one"
+
+write_issue 5 '["check:script"]' "$(body_with 'red_first = "base"
+new_tests = ["a;rm -rf x"]
+')"
+run resolve-bad-test-name resolve
+bad
+has "not a test path"
+
+write_issue 5 '["check:script"]' "$(body_with 'red_first = "mutant"
+new_tests = ["t::a"]
+mutant = [{ file = "../etc/x", find = "a", replace = "b" }]
+')"
+run resolve-mutant-path-escape resolve
+bad
+has "plain path"
+
+write_issue 5 '["check:script"]' "$(body_with 'red_first = "mutant"
+new_tests = ["t::a"]
+mutant = [{ file = ".github/workflows/ci.yml", find = "a", replace = "b" }]
+')"
+run resolve-mutant-in-github-folder resolve
+bad
+has "may not touch"
+
+write_issue 5 '["check:script"]' "$(body_with 'red_first = "sometimes"
+new_tests = ["t::a"]
+')"
+run resolve-bad-mode resolve
+bad
+has "red_first"
+
+write_issue 5 '["check:script"]' "$(body_with "$SPEC_BASE")"
+write_issue 6 '["check:script"]' "$(body_with "$SPEC_BASE")"
+write_pr "Closes #5 and #6" '[5, 6]'
+run resolve-two-issues resolve
+bad
+has "must link one"
+
+# ---- a throwaway repo: base on main, head on a branch ------------------------------------
+R="$T/repo"
+mkdir -p "$R/crates/foo/src" "$R/crates/foo/tests"
+(
+  cd "$R" && git init -q -b main . && git config user.email t@t && git config user.name t
+  printf '[package]\nname = "foo"\nversion = "0.0.0"\n' > crates/foo/Cargo.toml
+  printf 'pub fn one() -> u32 { 1 }\n' > crates/foo/src/lib.rs
+  printf '// old\n' > crates/foo/tests/old.rs
+  git add -A && git commit -q -m base
+  git update-ref refs/remotes/origin/main HEAD
+  git checkout -q -b story
+  printf '#[test]\nfn a_new_test() {}\n' > crates/foo/tests/t.rs
+  printf 'pub fn one() -> u32 { 2 }\n' > crates/foo/src/lib.rs
+  git add -A && git commit -q -m head
+)
+HEAD_SHA="$(git -C "$R" rev-parse HEAD)"
+spec_json() { # $1 = spec as JSON
+  printf '{"issue": 5, "spec_sha256": "abc", "head": "%s", "base_ref": "main", "spec": %s}' "$HEAD_SHA" "$1" > "$T/spec.json"
+}
+prepare() { python3 -I "$PY" prepare --spec "$T/spec.json" --head "$HEAD_SHA" --base-ref main --repo-dir "$R" --out "$T/plan"; }
+
+spec_json '{"red_first": "base", "new_tests": ["t::a_new_test"], "mutant": []}'
+run prepare-base prepare
+ok
+grep -q '"pkg_args": "-p foo"' "$T/plan/plan.json" || fail "the package of the test file is not foo"
+grep -q 'binary(t) & test(=a_new_test)' "$T/plan/plan.json" || fail "the filterset lacks the binary reading"
+grep -q '"crates/foo/tests/t.rs"' "$T/plan/plan.json" || fail "the test file is not listed"
+grep -q 'crates/foo/src/lib.rs' "$T/plan/plan.json" && fail "a source file was listed as a test file"
+
+# overlay copies the test file only, never the source change
+mkdir -p "$T/basetree/crates/foo/src"
+printf 'pub fn one() -> u32 { 1 }\n' > "$T/basetree/crates/foo/src/lib.rs"
+run overlay python3 -I "$PY" overlay --plan "$T/plan/plan.json" --src "$R" --dst "$T/basetree"
+ok
+[ -f "$T/basetree/crates/foo/tests/t.rs" ] || fail "the test file was not copied"
+grep -q '{ 1 }' "$T/basetree/crates/foo/src/lib.rs" || fail "the source file was overwritten"
+
+# a PR with a source change and no test file cannot be a "base" story
+(cd "$R" && git checkout -q main && git checkout -q -b nontest && printf 'pub fn one() -> u32 { 3 }\n' > crates/foo/src/lib.rs && git commit -q -am src)
+NT_SHA="$(git -C "$R" rev-parse HEAD)"
+printf '{"issue": 5, "spec_sha256": "abc", "head": "%s", "base_ref": "main", "spec": {"red_first": "base", "new_tests": ["t::a"], "mutant": []}}' "$NT_SHA" > "$T/spec.json"
+run prepare-base-without-test-file python3 -I "$PY" prepare --spec "$T/spec.json" --head "$NT_SHA" --base-ref main --repo-dir "$R" --out "$T/plan2"
+bad
+has "changed none"
+
+# mutant mode takes its crate from the mutant file
+printf '{"issue": 5, "spec_sha256": "abc", "head": "%s", "base_ref": "main", "spec": {"red_first": "mutant", "new_tests": ["t::a"], "mutant": [{"file": "crates/foo/src/lib.rs", "find": "{ 3 }", "replace": "{ 4 }"}]}}' "$NT_SHA" > "$T/spec.json"
+run prepare-mutant python3 -I "$PY" prepare --spec "$T/spec.json" --head "$NT_SHA" --base-ref main --repo-dir "$R" --out "$T/plan3"
+ok
+grep -q '"pkg_args": "-p foo"' "$T/plan3/plan.json" || fail "the mutant file's package is not foo"
+
+# mutate: exactly one match applies; none or two fail and change nothing
+mut() { # $1 = find ; applies to a copy of the repo tree
+  rm -rf "$T/tree" && mkdir -p "$T/tree/crates/foo/src"
+  printf 'pub fn one() -> u32 { 3 }\npub fn two() -> u32 { 3 }\n// only here: unique\n' > "$T/tree/crates/foo/src/lib.rs"
+  printf '{"mutant": [{"file": "crates/foo/src/lib.rs", "find": "%s", "replace": "REPLACED"}]}' "$1" > "$T/mplan.json"
+  python3 -I "$PY" mutate --plan "$T/mplan.json" --repo-dir "$T/tree"
+}
+run mutant-matches-once mut "unique"
+ok
+grep -q REPLACED "$T/tree/crates/foo/src/lib.rs" || fail "the mutant was not applied"
+run mutant-matches-twice mut "{ 3 }"
+bad
+has "matches 2 times"
+grep -q REPLACED "$T/tree/crates/foo/src/lib.rs" && fail "a failed mutant changed the file"
+run mutant-matches-never mut "no such text"
+bad
+has "matches 0 times"
+
+# ---- verdict -----------------------------------------------------------------------------
+junit() { # $1 = file, then triples: classname name pass|fail
+  f="$1"; shift
+  { echo '<testsuites><testsuite name="s">'
+    while [ "$#" -ge 3 ]; do
+      if [ "$3" = fail ]; then echo "<testcase name=\"$2\" classname=\"$1\"><failure/></testcase>"
+      else echo "<testcase name=\"$2\" classname=\"$1\"/>"; fi
+      shift 3
+    done
+    echo '</testsuite></testsuites>'; } > "$f"
+}
+PLAN="$T/vplan.json"
+printf '{"mode": "%s", "issue": 5, "spec_sha256": "abc", "new_tests": ["t::a_new_test"]}' base > "$PLAN"
+verdict() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --out "$T/result.json"; }
+reset_runs() { rm -f "$T"/first.* "$T"/headrun.*; }
+
+reset_runs; junit "$T/first.xml" "foo::t" a_new_test fail; echo 100 > "$T/first.exit"
+junit "$T/headrun.xml" "foo::t" a_new_test pass; echo 0 > "$T/headrun.exit"
+run verdict-green verdict
+ok
+grep -q '"ok": true' "$T/result.json" || fail "result.json is not ok"
+grep -q "\"head_sha\": \"$HEAD_SHA\"" "$T/result.json" || fail "result.json lacks the head sha"
+
+reset_runs; junit "$T/first.xml" "foo::t" a_new_test pass; echo 0 > "$T/first.exit"
+junit "$T/headrun.xml" "foo::t" a_new_test pass; echo 0 > "$T/headrun.exit"
+run a_test_that_passes_when_it_must_fail_is_red verdict
+bad
+has "t::a_new_test passes on the base with the PR's test files, it must fail"
+grep -q '"ok": false' "$T/result.json" || fail "result.json is not red"
+
+reset_runs; junit "$T/first.xml" "foo::t" a_new_test fail; echo 100 > "$T/first.exit"
+junit "$T/headrun.xml" "foo::t" a_new_test fail; echo 100 > "$T/headrun.exit"
+run a_test_failing_on_the_head_is_red verdict
+bad
+has "on the clean head, it must pass"
+
+reset_runs; junit "$T/first.xml" "foo::other" some_other pass; echo 0 > "$T/first.exit"
+junit "$T/headrun.xml" "foo::t" a_new_test pass; echo 0 > "$T/headrun.exit"
+run a_named_test_not_found_is_red verdict
+bad
+has "was not found"
+
+reset_runs; echo 101 > "$T/first.exit"; echo "error: could not compile \`foo\`" > "$T/first.log"
+junit "$T/headrun.xml" "foo::t" a_new_test pass; echo 0 > "$T/headrun.exit"
+run a_compile_error_on_the_base_counts_as_red verdict
+ok
+grep -q build_failed "$T/result.json" || fail "the build failure is not recorded"
+
+reset_runs; echo 101 > "$T/first.exit"; : > "$T/first.log"
+junit "$T/headrun.xml" "foo::t" a_new_test pass; echo 0 > "$T/headrun.exit"
+run no_junit_and_no_compile_error_is_not_red verdict
+bad
+has "was not found"
+
+reset_runs; junit "$T/first.xml" "foo::t" a_new_test fail; echo 100 > "$T/first.exit"
+run a_head_run_that_never_ran_is_red verdict
+bad
+has "did not finish"
+
+rm -f "$PLAN"
+run no_plan_is_red verdict
+bad
+has "before it had a plan"
+grep -q '"ok": false' "$T/result.json" || fail "no plan did not write a red result"
+
+# a mutant that does not compile proves nothing: red in "mutant" mode, accepted in "base" mode
+printf '{"mode": "mutant", "issue": 5, "spec_sha256": "abc", "new_tests": ["t::a_new_test"]}' > "$PLAN"
+reset_runs; echo 101 > "$T/first.exit"; echo "error: could not compile \`foo\`" > "$T/first.log"
+junit "$T/headrun.xml" "foo::t" a_new_test pass; echo 0 > "$T/headrun.exit"
+run a_mutant_that_does_not_compile_is_red verdict
+bad
+has "the mutant does not compile"
+
+# a lib test is matched by its full path
+printf '{"mode": "mutant", "issue": 5, "spec_sha256": "abc", "new_tests": ["m::tests::a_lib_test"]}' > "$PLAN"
+reset_runs; junit "$T/first.xml" "foo" m::tests::a_lib_test fail; echo 100 > "$T/first.exit"
+junit "$T/headrun.xml" "foo" m::tests::a_lib_test pass; echo 0 > "$T/headrun.exit"
+run lib-test-by-full-path verdict
+ok
+
+# ---- red-first-run.sh with a stub cargo --------------------------------------------------
+cat > "$T/bin/cargo" <<'STUB'
+#!/usr/bin/env bash
+echo "stub cargo $*"
+mkdir -p target/nextest/ci
+cp "$STUB_JUNIT" target/nextest/ci/junit.xml
+exit "${STUB_EXIT:-0}"
+STUB
+chmod +x "$T/bin/cargo"
+junit "$T/stub.xml" "foo::t" a_new_test fail
+mkdir -p "$T/runtree"
+run runner-keeps-junit-and-exit-code env STUB_JUNIT="$T/stub.xml" STUB_EXIT=100 PATH="$T/bin:$PATH" PKG_ARGS="-p foo" FILTERSET="test(=a)" \
+  bash "$RUNNER" "$T/runtree" "$T/runout" first
+ok
+[ -f "$T/runout/first.xml" ] || fail "the JUnit file was not kept"
+[ "$(cat "$T/runout/first.exit")" = 100 ] || fail "the exit code was not kept"
+grep -q -- "-p foo --filterset test(=a)" "$T/runout/first.log" || fail "cargo did not get the packages and the filterset"
+run runner-needs-a-filterset env PATH="$T/bin:$PATH" PKG_ARGS="-p foo" bash "$RUNNER" "$T/runtree" "$T/runout" x
+bad
+
+# ---- the workflow's trust rules ----------------------------------------------------------
+scenario="workflow-trust"
+: > "$T/out"
+if [ ! -f "$WORKFLOW" ]; then
+  fail "$WORKFLOW does not exist"
+else
+  grep -v -E '^[[:space:]]*#' "$WORKFLOW" > "$T/wf"
+  grep -q 'secrets\.' "$T/wf" && fail "the workflow reads a secret"
+  grep -q 'pull_request_target' "$T/wf" && fail "the workflow uses pull_request_target"
+  grep -q '^  pull_request:' "$T/wf" || fail "the workflow does not run on pull_request"
+  grep -q '^permissions:' "$T/wf" || fail "no workflow-level permissions block"
+  grep -E '^[[:space:]]+(contents|issues|pull-requests|actions|packages|checks|statuses|id-token):[[:space:]]*write' "$T/wf" && fail "a job has a write permission"
+  grep -q 'persist-credentials: false' "$T/wf" || fail "the checkout keeps its credentials"
+  bad_uses="$(grep -E '^[[:space:]]*-?[[:space:]]*uses:' "$T/wf" | grep -v -E '@[0-9a-f]{40}( |$)')"
+  [ -z "$bad_uses" ] || { echo "$bad_uses" > "$T/out"; fail "an action is not pinned to a full commit sha"; }
+fi
+
+if [ "$failures" -ne 0 ]; then
+  echo "$failures failure(s)" >&2
+  exit 1
+fi
+echo "test-red-first: all scenarios passed"
