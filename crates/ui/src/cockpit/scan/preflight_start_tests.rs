@@ -31,7 +31,7 @@ fn plan(start_refusal: Option<&str>) -> Value {
                 "lines": 1100, "rate": 1.71, "from_flag": false, "point": 1.88,
                 "low": 1.3, "high": 4.06, "limit": 2.82
             },
-            "suggested_limit_usd": 6.31,
+            "suggested_limit_usd": 6.30,
             "minimum_limit_usd": 4.2,
             "limit_usd": null,
             "warnings": ["warning: me/api/seeds/data.js is over the 1 MB file size limit"],
@@ -98,7 +98,7 @@ async fn inspect_shows_the_preflight_and_sends_nothing_until_start() {
         "Files admitted: 10",
         "me/api: 10 files admitted, 1,234 lines; 2 left out (over the file size limit)",
         "Projected cost: about $4.20 (projected, API prices)",
-        "Suggested spend limit: $6.31",
+        "Suggested spend limit: $6.30",
         "half again as much as the larger of the projected cost and the lowest limit this check accepts",
         "Warnings (1):",
         "me/api/seeds/data.js is over the 1 MB file size limit",
@@ -248,18 +248,20 @@ async fn a_plan_with_no_suggestion_shows_the_servers_reason() {
     let mut body = plan(None);
     body["plan"]["suggested_limit_usd"] = Value::Null;
     body["plan"]["suggested_limit_none_reason"] = json!(
-        "No spend limit is suggested because `acme-unpriced-model-1` (used for the audit) has no \
-         list price, so what its calls cost cannot be counted against a limit."
+        "acme-unpriced-model-1 (used for the audit) has no list price, so what its calls cost \
+         cannot be counted against a limit."
     );
     mount_plan(&server, body).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let screen = inspect_with_limit("50").await;
     let text = visible_text(&screen.html());
     assert!(
-        text.contains("Suggested spend limit: none. No spend limit is suggested because"),
+        text.contains(
+            "Suggested spend limit: none, because acme-unpriced-model-1 (used for the audit) has"
+        ),
         "missing the reason in:\n{text}"
     );
-    assert!(text.contains("acme-unpriced-model-1"), "{text}");
+    assert!(!text.contains('`'), "no raw backticks:\n{text}");
     assert!(
         !text.contains("Suggested spend limit: $"),
         "a figure the server never suggested:\n{text}"

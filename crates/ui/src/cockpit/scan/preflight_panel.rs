@@ -263,7 +263,7 @@ pub(in crate::cockpit) fn PreflightPanel(
                             None => rsx! {
                                 li { class: "preflight-note",
                                     match &plan.suggested_limit_none_reason {
-                                        Some(why) => rsx! { "Suggested spend limit: none. {why}" },
+                                        Some(why) => rsx! { "Suggested spend limit: none, because {why}" },
                                         None => rsx! { "Suggested spend limit: not available (the server sent none)" },
                                     }
                                 }

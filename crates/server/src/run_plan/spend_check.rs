@@ -127,29 +127,28 @@ pub fn suggested_limit_usd(projected: Option<f64>, minimum: Option<f64>) -> Opti
 
 /// Why no limit is suggested, when the models the run will use include one with no list price:
 /// what its calls cost cannot be counted, so no limit can be enforced and a limit typed in is
-/// refused. `None` when every model is priced. `models` is `(roles, model)` as the run's own
-/// check reads them.
+/// refused. The text is the clause that follows "none, because" (the plan text and the panel
+/// both say it that way). `None` when every model is priced. `models` is `(roles, model)` as the
+/// run's own check reads them.
 #[must_use]
 pub fn unpriced_reason(models: &[(String, String)]) -> Option<String> {
     let unpriced: Vec<String> = models
         .iter()
         .filter(|(_, model)| !crate::llm::is_priced(model))
-        .map(|(roles, model)| format!("`{model}` (used for {roles})"))
+        .map(|(roles, model)| format!("{model} (used for {roles})"))
         .collect();
     if unpriced.is_empty() {
         return None;
     }
     Some(format!(
-        "No spend limit is suggested because {} {} no list price, so what its calls cost cannot \
-         be counted against a limit.",
+        "{} {} no list price, so what its calls cost cannot be counted against a limit.",
         unpriced.join(" and "),
         if unpriced.len() == 1 { "has" } else { "have" }
     ))
 }
 
-/// Said when a run has no projected cost to suggest from.
-pub const NO_PROJECTION_REASON: &str =
-    "No spend limit is suggested because this run has no projected cost to suggest from.";
+/// Said (after "none, because") when a run has no projected cost to suggest from.
+pub const NO_PROJECTION_REASON: &str = "this run has no projected cost to suggest from.";
 
 #[cfg(test)]
 mod tests {
@@ -221,7 +220,7 @@ mod tests {
 
     #[test]
     fn the_suggestion_is_not_under_the_projection_shown_beside_it() {
-        // The figures of the report: a projection of 4.12 and a minimum of 2.39.
+        // Synthetic figures: a projection above the check's minimum.
         let got = suggested(4.12, Some(2.39));
         assert!(got >= 4.12, "{got}");
         assert!(got >= 2.39, "{got}");
@@ -257,6 +256,7 @@ mod tests {
         assert!(why.contains("acme-unpriced-model-1"), "{why}");
         assert!(!why.contains(crate::llm::DEFAULT_MODEL), "{why}");
         assert!(!why.contains('\u{2014}') && !why.contains(", and"), "{why}");
+        assert!(!why.contains('`'), "no raw backticks: {why}");
         assert_eq!(unpriced_reason(&models[1..]), None);
     }
 

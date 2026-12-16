@@ -97,7 +97,8 @@ pub struct RunPlan {
     /// `suggested_limit_none_reason`). The full-scan estimate's own `limit` is the command line's
     /// and is not part of it.
     pub suggested_limit_usd: Option<f64>,
-    /// Why there is no suggestion, in one plain sentence, when `suggested_limit_usd` is `None`.
+    /// Why there is no suggestion, when `suggested_limit_usd` is `None`: the clause after "none,
+    /// because" (one plain sentence with it).
     #[serde(default)]
     pub suggested_limit_none_reason: Option<String>,
     /// The lowest spend limit the pre-flight's check accepts (`None` when it stops at none).
@@ -437,7 +438,10 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
             "\nSuggested spend limit for this run: ${usd:.2} ({})",
             spend_check::SUGGESTION_NOTE
         ),
-        Err(why) => writeln!(out, "\n{why}"),
+        Err(why) => writeln!(
+            out,
+            "\nSuggested spend limit for this run: none, because {why}"
+        ),
     }
     .ok();
 
