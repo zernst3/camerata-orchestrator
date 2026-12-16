@@ -63,9 +63,10 @@ pub async fn fetch_all_branches(
             "GitHub has no repository {repo}, or the saved token cannot see it, so it was not \
              updated."
         ),
-        RefetchError::Network(_) => {
-            format!("The connection to GitHub failed, so {repo} was not updated.")
-        }
+        RefetchError::Network(_) => format!(
+            "{repo} was not updated: GitHub could not be reached, or the update could not be \
+             saved here. The log has the reason."
+        ),
     })
 }
 
@@ -97,9 +98,28 @@ fn fetch_blocking(
     token: Option<Token>,
     stop: &AtomicBool,
 ) -> Result<(), String> {
+    fetch_with(dir, url, token, stop, gix::open::Options::default())
+}
+
+/// [`fetch_blocking`] with the options the clone is opened with, so a test can open it with no
+/// user or system git configuration at all (a machine where no git identity was ever set).
+fn fetch_with(
+    dir: &Path,
+    url: &str,
+    token: Option<Token>,
+    stop: &AtomicBool,
+    open: gix::open::Options,
+) -> Result<(), String> {
     let dir: PathBuf = camerata_checks::repo_path::absolute_for_gix(dir)?;
     let chain = |e: &dyn std::fmt::Debug| format!("{e:?}");
-    let local = gix::open(&dir).map_err(|e| chain(&e))?;
+    let mut local = gix::open_opts(&dir, open).map_err(|e| chain(&e))?;
+    // Moving `refs/remotes/origin/*` writes a reflog entry, which needs a committer. A machine
+    // that never set `user.name` and `user.email` has none, and the update would fail on every
+    // run. A generic one is installed in memory on this handle only: it is not written to
+    // `.git/config`, and a configured identity still wins.
+    local
+        .committer_or_set_generic_fallback()
+        .map_err(|e| chain(&e))?;
     local
         .remote_at(url)
         .map_err(|e| chain(&e))?
@@ -114,3 +134,7 @@ fn fetch_blocking(
         .map_err(|e| chain(&e))?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "update_tests.rs"]
+mod tests;

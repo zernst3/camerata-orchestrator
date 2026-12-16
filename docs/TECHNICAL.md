@@ -2395,9 +2395,13 @@ process (gitoxide, the same `gix` the re-fetch uses) so no `git` program is need
 - `update.rs` (#1197): `fetch_all_branches` brings an existing clone up to date the same way the clone
   is made: in process, against the plain address, every branch into `refs/remotes/origin/*`, the
   token answering the credential request from memory. A failure is one of three fixed sentences
-  (token not accepted, no such repository, connection failed), chosen from `classify_git_failure`
-  of the scrubbed message, so no text of the library reaches the caller. After a fetch the clone's
-  `.git` folder (except `objects`) is searched for the token.
+  (token not accepted, no such repository, not reached or not saved here), chosen from
+  `classify_git_failure` of the scrubbed message, so no text of the library reaches the caller (the
+  scrubbed text is logged). Moving a remote branch writes a reflog entry, which needs a committer,
+  so the handle gets gitoxide's generic fallback identity in memory when the machine has none
+  (never written to `.git/config`; a configured identity wins); `update_tests.rs` opens the clone
+  with no git configuration at all to prove it. After a fetch the clone's `.git` folder (except
+  `objects`) is searched for the token.
 - `token_guard.rs`: `Token` (its `Debug` prints `Token([hidden])`, it has no `Display`), `scrub` (masks
   the token raw, percent-encoded and base64 forms, plus `camerata_secrets::redact_str`) and
   `contains_token`.
