@@ -1,0 +1,116 @@
+//! Bring an existing clone up to date from GitHub, with the token handled exactly as the clone
+//! handles it (#1197). See `clone.rs` for the reasoning; in short, the token is given to git in
+//! memory, as the answer to GitHub's request for credentials, and nowhere else:
+//!
+//! * the fetch runs in this process (gitoxide) against the tokenless address, so no program is
+//!   started with the token on its command line or in its environment;
+//! * the clone's `origin` and its `.git/config` are never written;
+//! * every message is a plain sentence made here, from what kind of failure it was, so no word
+//!   of a library's text (which can echo an address) reaches the operator; the text that is
+//!   logged is passed through [`scrub`] first;
+//! * after the fetch the clone's own files (not its objects) are searched for the token.
+//!
+//! This step only fetches the remote's branches into `refs/remotes/origin/*`. Moving the
+//! checked-out branch forward is a local step the caller makes, and it never needs the token.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use super::clone::{
+    credentials_from, ensure_tls_provider, find_token_in_git_folder, token_may_travel, StopOnDrop,
+};
+use super::token_guard::{scrub, Token};
+use crate::client_source::remote::{classify_git_failure, RefetchError, FULL_CLONE_REFSPEC};
+
+/// Fetch every branch of `repo` from `remote_url` (an address without credentials) into the
+/// clone at `dir`. `Err` is a plain sentence for the operator, and holds no token.
+pub async fn fetch_all_branches(
+    dir: &Path,
+    repo: &str,
+    remote_url: &str,
+    token: Option<&Token>,
+) -> Result<(), String> {
+    let offered = if token_may_travel(remote_url) {
+        token.cloned()
+    } else {
+        None
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let _guard = StopOnDrop(Arc::clone(&stop));
+    let (dir_for_task, url) = (dir.to_path_buf(), remote_url.to_string());
+    let dispatch = tracing::dispatcher::get_default(Clone::clone);
+    let outcome = tokio::task::spawn_blocking(move || {
+        ensure_tls_provider();
+        tracing::dispatcher::with_default(&dispatch, || {
+            fetch_blocking(&dir_for_task, &url, offered, &stop)
+        })
+    })
+    .await;
+    let text = match outcome {
+        Ok(Ok(())) => return check_files(dir, repo, token),
+        Ok(Err(text)) => text,
+        Err(e) => format!("the fetch stopped: {e}"),
+    };
+    let text = scrub(&text, token);
+    tracing::warn!(repo = %repo, detail = %text, "update from GitHub: the fetch failed");
+    Err(match classify_git_failure(&text) {
+        RefetchError::AuthFailed => format!(
+            "GitHub did not accept the saved token for {repo} (or none is saved), so it was not \
+             updated. Replace the token in Settings, then try again."
+        ),
+        RefetchError::RepoNotFound => format!(
+            "GitHub has no repository {repo}, or the saved token cannot see it, so it was not \
+             updated."
+        ),
+        RefetchError::Network(_) => {
+            format!("The connection to GitHub failed, so {repo} was not updated.")
+        }
+    })
+}
+
+/// The files of the clone (not its objects) hold no token.
+fn check_files(dir: &Path, repo: &str, token: Option<&Token>) -> Result<(), String> {
+    let Some(token) = token else {
+        return Ok(());
+    };
+    match find_token_in_git_folder(dir, token) {
+        None => Ok(()),
+        Some(found) => {
+            tracing::error!(
+                repo = %repo,
+                file = %found.display(),
+                "update from GitHub: the token reached the clone's own files"
+            );
+            Err(format!(
+                "The access token was found in the files of {repo}'s clone, which it must never \
+                 be. Check that clone before using it."
+            ))
+        }
+    }
+}
+
+/// The fetch: every branch into `refs/remotes/origin/*`, the credentials answered from memory.
+fn fetch_blocking(
+    dir: &Path,
+    url: &str,
+    token: Option<Token>,
+    stop: &AtomicBool,
+) -> Result<(), String> {
+    let dir: PathBuf = camerata_checks::repo_path::absolute_for_gix(dir)?;
+    let chain = |e: &dyn std::fmt::Debug| format!("{e:?}");
+    let local = gix::open(&dir).map_err(|e| chain(&e))?;
+    local
+        .remote_at(url)
+        .map_err(|e| chain(&e))?
+        .with_refspecs([FULL_CLONE_REFSPEC], gix::remote::Direction::Fetch)
+        .map_err(|e| chain(&e))?
+        .connect(gix::remote::Direction::Fetch)
+        .map_err(|e| chain(&e))?
+        .with_credentials(credentials_from(token))
+        .prepare_fetch(gix::progress::Discard, Default::default())
+        .map_err(|e| chain(&e))?
+        .receive(gix::progress::Discard, stop)
+        .map_err(|e| chain(&e))?;
+    Ok(())
+}
