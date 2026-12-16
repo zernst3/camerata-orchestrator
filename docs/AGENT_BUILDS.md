@@ -153,8 +153,42 @@ estimate, not the bill; the Anthropic console has the bill. The comment is poste
 when the agent made no commits, when it failed or timed out (the comment then says so and gives the
 exit code) and when the push or the PR creation failed.
 
+## The story check
+
+`scripts/story-check.sh <issue> <pr>` checks a `check:script` story's pull request (#1266, epic
+#1265). It runs in a checkout that holds the PR head and base commits, prints one `PASS` or `FAIL`
+line per check and exits 0 only when all seven pass. `gh` is the only network tool; the shell
+wrapper stays within bash 3.2 and the logic is embedded Python 3.11+ with the standard library.
+
+1. **Spec trust.** The issue must carry the `check:script` label and exactly one `toml check-spec`
+   block. The PO posts a separate comment whose first line is `check-spec sha256: <hex>`, the
+   SHA-256 of the text between the fences with CRLF turned into LF. The script refuses when the
+   comment is missing, appears more than once, was ever edited (`lastEditedAt` or
+   `userContentEdits`), was posted after the PR opened, or its hash differs from the spec. Authorship
+   proves nothing because every agent writes as the owner's login; the hash and the timing are the
+   check. Round-fix sections go above the spec and never inside it.
+2. **Scope.** Every changed file in the PR diff matches one of the `paths` globs.
+3. **Tests.** Every `new_tests` and `must_still_pass` name exists as a test function in the head and
+   passed in the PR's CI run. The script finds the CI run for the head SHA, downloads its `junit-*`
+   artifacts and reads every `testcase`. A missing run or report is a fail.
+4. **Red first.** The script finds the red-first run for the head SHA (story 2) and downloads the
+   `red-first-result-<head sha>` artifact. The `result.json` must name this head, be `ok` and match
+   the spec hash and issue. A missing result is a fail.
+5. **Nothing weakened.** Compared to the base, no test function is deleted or renamed, no
+   `#[ignore]` is added, no line is added to `.config/test-ignore-allowlist.txt` and no existing
+   test has fewer `assert` macro calls.
+6. **Docs.** When `docs_required = true`, at least one changed file is under `docs/` or ends `.md`.
+7. **Writing.** No added line has an em dash or an en dash. No added Markdown line has a serial
+   comma (a list of three or more ending `, and`). A failure prints the offending line.
+
+The spec block and its validation follow the format in #1265, the same one scripts/red-first.py
+reads. `scripts/test-story-check.sh` runs throwaway git repositories with a stub `gh`, one failing
+scenario per check and one clean pull request that passes. It runs in the Script tests job because
+`scripts/ci-script-tests.sh` finds every `scripts/test-*.sh` by the glob.
+
 ## Tests
 
-`scripts/test-agent-build-gate.sh` and `scripts/test-agent-build-publish.sh` run in the Script tests
-job (`scripts/ci-script-tests.sh` finds them by the glob). The publish test builds its bundle with
-`scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.
+`scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh` and
+`scripts/test-story-check.sh` run in the Script tests job (`scripts/ci-script-tests.sh` finds them
+by the glob). The publish test builds its bundle with `scripts/agent-build-collect.sh`, the code
+the workflow runs. The workflow itself has not been run.
