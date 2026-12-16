@@ -12737,12 +12737,12 @@ The cockpit's top-level state machine is `CockpitScreen` (Projects / InProject).
 `CockpitShell` renders `ProjectGate` until a project is opened, then `CockpitApp`.
 
 Inside a project, `CockpitView` (an enum in `crates/ui/src/cockpit/app.rs`) selects
-the active tab. The nav order is: **Onboard repos · Governed Development · Rules ·
+the active tab. The nav order is: **Inspection · Governed Development · Rules ·
 Routines · Repository Workspace · Settings · Docs.**
 
 | Variant | Nav label | What it shows |
 |---|---|---|
-| `Onboard` | "Onboard repos" | Brownfield onboarding wizard: scan → audit → propose rules → arm → apply. |
+| `Onboard` | "Inspection" | Brownfield onboarding wizard: scan → audit → propose rules → arm → apply. |
 | `Stories` | "Governed Development" (the default landing tab) | The Issue Management + WorkItem table + UoW cards + dev-controls surface. Renders `GovernedDevPage`. No settings gear or popup on this page. |
 | `Rules` | "Rules" | Active project ruleset management after onboarding. Rule tables grouped by domain (corpus folder), collapsed by default; clicking a row opens a rule-detail modal. Rules-only: model config is in Settings. |
 | `Routines` | "Routines" | Scheduled-routine dashboard. |
