@@ -714,28 +714,36 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   (`AuthTokenService.ts` is `QualifiedKeyOrTokenName`, `localStorageKeys.ts` is
   `UnsureKeyOrTokenName`), accepted on review round 1 of PR 1015. `names::words` splits on every ASCII character that is not a letter
   or digit, and `meaningful_words` drops `COPY_MARKER_WORDS` (`copy`, `bak`, `backup`, `old`,
-  `orig`, `tmp`, `swp`) and words of digits at the end. **Digits (#1026).** Every check of a
-  word against `SECRET_WORDS`, `KEY_OR_TOKEN_WORDS`, `KEY_QUALIFIERS`, `QUALIFIED_WORDS` or
-  `KEY_FOLDER_WORDS` goes through `names::is_one_of`, which reads the word without the digits
-  joined to its end (`base_word`; a word of digits only is kept), and a joined qualifier may carry
-  digits before the key word (`is_joined_qualified_word`): `api_key2.txt` and `token2.txt` are
-  `KeyOrTokenNamedFile`, `api_key2.py` and `oauth2_token.py` are `QualifiedKeyOrTokenName`,
-  `prod-secrets2.js` is `SeparatedSecretName`, and the folder `secrets2` is a `SecretFolder`
-  (pinned as the weaker rule before #1026). `key2value.txt`, `monkey2.txt` and `token2.rs` are
-  copied. The exact-name rules (`.env`, `.envrc`, `SSH_KEY_NAMES`) read a joined digit as part of
-  the name, as pinned on PR 949, so `id_rsa2.md`, `.envrc2.md` and `prod.env2` are copied. On the
-  folded name: `EnvFile` is `.env`
+  `orig`, `tmp`, `swp`) and words of digits at the end. **Digits (#1026, PR 1033 review).** Every
+  check of a word against `SECRET_WORDS`, `KEY_OR_TOKEN_WORDS`, `KEY_QUALIFIERS`,
+  `QUALIFIED_WORDS`, `KEY_FOLDER_WORDS`, `ENVIRONMENT_WORDS` or `COPY_MARKER_WORDS` goes through
+  `names::is_one_of`, which reads the word without the digits joined to its end (`base_word`; a
+  word of digits only is kept), and a joined qualifier may carry digits before the key word
+  (`is_joined_qualified_word`): `api_key2.txt` and `token2.txt` are `KeyOrTokenNamedFile`,
+  `api_key2.py` and `oauth2_token.py` are `QualifiedKeyOrTokenName`, `prod-secrets2.js` is
+  `SeparatedSecretName`, `secrets-prod2.js` and `token-prod2.js` stay out beside their
+  environment word, and the folders `secrets2`, `secrets-prod2` and `secrets_backup2` are
+  `SecretFolder`. `key2value.txt`, `monkey2.txt` and `token2.rs` are copied. A digit joined to an
+  exact name counts as the same name (the product owner's ruling on the PR 1033 review):
+  `.env2`, `.envrc2`, `prod.env2`, `id_rsa2` and `.netrc2` stay out like `.env`, `.envrc`,
+  `prod.env`, `id_rsa` and `.netrc` (`is_name_with_suffix` skips digits after the name and
+  `is_exact_name` accepts digits after it; `.ssh2`, `.gnupg2` and `.aws2` folders stay secret
+  folders), while `id_rsa2.pub` is copied. On the folded name: `EnvFile` is `.env`
   followed by the end or a character that is not a letter or digit (`is_name_with_suffix`:
   `.env-production`, `.env~`, `.env copy`; `.envoy.yml` is copied), and since #1004 direnv's
   `.envrc` the same way (`.envrc.local`) and any name with the `env` extension (`prod.env`,
   `app.env`; checked last, so `secret.env` keeps `SecretNamedFile`); since #1026
-  `is_dotted_env_name` also reads a part after a dot that is `env` followed only by words of
-  `ENVIRONMENT_WORDS` or `COPY_MARKER_WORDS` and numbers, after any separator (`prod.env.bak`,
-  `prod.env~`, `app.env.local`, `app.env.production`, `prod.env (1)`, `app.env-staging`), while
-  any other word after it keeps the name copied (`README.env.md`, `app.env.example`,
-  `config.env.ts`); `SSH_KEY_NAMES` widens
+  `is_dotted_env_name` also reads a part at or after a dot that is `env` followed only by words
+  of `ENVIRONMENT_WORDS` or `COPY_MARKER_WORDS` and numbers, after any separator (`prod.env.bak`,
+  `prod.env~`, `app.env.local`, `app.env.production`, `prod.env (1)`, `app.env-staging`). Since
+  the PR 1033 review a suffix that is not a source code extension or a word of
+  `ENV_TEMPLATE_WORDS` (`md`, `example`, `sample`, `template`, `dist`, `defaults`, `tpl`) is an
+  env file too (`app.env.test`, `app.env.ci`, `app.env.save`, `app.env.txt`), while `README.env.md`,
+  `app.env.example`, `app.env.sample`, `prod.env.js` and `config.env.ts` stay copied. When `env`
+  comes first it counts only with an environment or copy word after it (`env.local`, `env.prod`,
+  `env.backup`), so a bare `env` and `environment.ts` stay copied; `SSH_KEY_NAMES` widens
   `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix
-  (`id_rsa.bak`, `id_ed25519_work`), unless the name ends in `.pub`. `credential` counts as
+  (`id_rsa.bak`, `id_ed25519_work`) or a joined digit (`id_rsa2`), unless the name ends in `.pub`. `credential` counts as
   `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in `SECRET_WORDS`
   (`gcp-credential.json`, `aws.credential.js`). `separated_secret_name` reads the other
   separators as a dot: a first part whose meaningful words end in a word of `SECRET_WORDS`, with
@@ -748,18 +756,21 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   with no source code extension is `KeyOrTokenNamedFile` (`api_key.sh`, a bare `token`,
   `service-account-key.json`); on a source file, as or inside a dotted part or beside an
   environment word, it is `UnsureKeyOrTokenName` (`prod.token.js`, `prod-token.js`; `token.rs` and
-  `cache_key.rs` are copied). **Qualifiers (#1004).** On a source file, a word of `KEY_QUALIFIERS`
-  (`api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
-  `service`, `account`, and since the product owner's ruling on #1026 `secret`, `ssh`, `jwt`,
-  `client`, `session` and `oauth`: `secret_key.py`, `secretKey.js`, `api_secret_key.py`,
-  `ssh_key.py`, `jwt_key.ts`, `client_token.js`, `session_token.py`, `oauth_token.py`) right before `key`, `keys`, `token` or `tokens` within one dotted part of
-  the stem, or joined to it as one word, is `QualifiedKeyOrTokenName`, unsure
-  (`qualified_key_or_token_name`: `api_key.py`, `access_token.js`, `private-key.ts`,
-  `authtoken.js`, `apiKey.ts`, `api_key.service.ts`). A qualifier after the word or in another
+  `cache_key.rs` are copied). **Qualifiers (#1004, PR 1033 review).** On a source file, a word of
+  `KEY_QUALIFIERS` (`api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`,
+  `bearer`, `service`, `account`, since the product owner's ruling on #1026 `secret`, `ssh`,
+  `jwt`, `client`, `session` and `oauth`, and since the PR 1033 review `encryption` and `id`:
+  `secret_key.py`, `secretKey.js`, `api_secret_key.py`, `ssh_key.py`, `jwt_key.ts`,
+  `client_token.js`, `session_token.py`, `oauth_token.py`, `encryption_key.py`, `id_token.py`)
+  right before `key`, `keys`, `token` or `tokens` within one dotted part of the stem, or joined
+  to it as one word, is `QualifiedKeyOrTokenName`, unsure (`qualified_key_or_token_name`:
+  `api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`, `apiKey.ts`,
+  `api_key.service.ts`). A plural qualifier reads as its singular (`is_qualifier_word`:
+  `sessions_token.py`, `sessionstoken.py`). A qualifier after the word or in another
   dotted part is not read (`token_auth.py`, `token.service.ts` and `TokenService.ts` are copied).
   A joined word (`privatekey`) on a file with no source code extension is a key word for
   `KeyOrTokenNamedFile`. `folder_rule` reads a folder name the same way: `.ssh`, `.gnupg` and
-  `.aws`, a secret word that is the whole name, in a dot folder, the last meaningful word or beside
+  `.aws` (with a joined digit read as the same name), a secret word that is the whole name, in a dot folder, the last meaningful word or beside
   an environment word (`secrets`, `.secrets`, `k8s-secrets`, `secrets_backup`, `credentials_2024`,
   `secrets-prod`), and a dot folder with a key or token word (`.keys`, `.api-keys`) give
   `SecretFolder`; any other folder name holding `secret` or `credential` (`secrets.d`,
