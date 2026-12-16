@@ -8656,6 +8656,18 @@ rule. Rows of one finder problem are joined across files. Rows of different file
 captured value are compared through an inverted index (`VALUE_PAIR_CAP` 32 pair by pair, more along
 the chain).
 
+The scale test (`review_tree/scale_tests.rs`, #1174) proves this stays linear by counting, not by a
+clock. In test builds only, each of two places counts one comparison on a per-thread counter
+(`review_tree/work_count.rs`): a row looked at as the follower of another in `collapse_identical`,
+and a pair offered to the same-cause test in `cluster_rows`. A release build has neither counter nor
+call. The test runs a synthetic report at 7,500, 15,000 and 30,000 rows and holds each count to two
+checks: doubling the rows at most doubles the count plus a fixed allowance of 1,500 (the measured
+overshoot is 123 for the collapse and 1,167 for the grouping), and the second doubling adds at most
+2 percent more than twice what the first added, so a constant term cannot hide a quadratic. The
+count does not depend on the load of the machine. The same-line pair loop in `write_links` is not
+counted: a line with `SAME_LINE_PAIR_CAP` (64) rows or more skips it, so it is bounded by a constant.
+The only clock left in the test is a 120 s watchdog that stops a hang; it is never a speed check.
+
 The rows connected by those pairs form components. Inside one rule node, a component of two or more
 rows becomes a rule group (`sub:<rule>/<n>`, ordinals handed out by `SubgroupAllocator`, so ids are
 unique across the repos of a scan); its cause is the strongest signal that held it together, its
@@ -13476,7 +13488,8 @@ The three patterns:
   tokio clock (`with_no_test_deadline_the_timer_of_the_bound_stops_the_call`), where the bound
   passes in virtual time with no real wait.
 - **A counted bound** where the property is a count (the Fix counts cache: three shells, one walk
-  of the report).
+  of the report; the review tree scale test, #1174, where the count of comparisons at 7,500, 15,000
+  and 30,000 rows replaces the 3.5 times timing ratio, see section 6l).
 - **A work meter** when the test truly measures speed (`review_view/work_meter.rs`). While the
   measured work runs, a second thread repeats a fixed reference unit (string building, hashing and
   sorting, none of the product's code) and counts the units it finishes. The check is that count:

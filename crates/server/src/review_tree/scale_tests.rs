@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use super::work_count;
 use super::*;
 use crate::onboard::Finding;
 
@@ -66,10 +67,12 @@ fn synthetic_report(n: usize) -> Vec<Finding> {
     rows
 }
 
-fn run(n: usize) -> std::time::Duration {
+fn run(n: usize) -> (std::time::Duration, [u64; 2]) {
     let rows = synthetic_report(n);
     assert_eq!(rows.len(), n);
     let tools = ToolMap::builtin();
+    // Counted from here: the rows above are made by the test, not by the code under test.
+    work_count::reset();
 
     let t = Instant::now();
     let collapsed = collapse_identical(rows, &tools);
@@ -132,20 +135,105 @@ fn run(n: usize) -> std::time::Duration {
         collapsed.collapsed.len(),
         tree.nodes.len()
     );
-    total
+    let counts = work_count::counts();
+    eprintln!("{n}-row scale work: {counts:?}");
+    (total, counts)
+}
+
+/// Which row counts (see [`work_count::Site`]) a size ran with: the comparisons the collapse made
+/// and the pairs the grouping offered to the same-cause test.
+const SITES: [&str; 2] = ["collapse followers", "grouping pair tests"];
+
+/// The room a count gets over exactly twice the count at half the rows. Each count is a straight
+/// line in the rows with a small negative intercept, so doubling the rows gives a little MORE than
+/// twice the count: measured on the code as it stands, 123 more for the collapse and 1,167 more for the
+/// grouping (2,477 against 2 x 1,177 and 153,673 against 2 x 76,253). 1,500 is the larger of the
+/// two with about a quarter to spare. It is a fixed number, not a share of the count, so it
+/// cannot grow into the room a light quadratic needs.
+const FIXED_ALLOWANCE: u64 = 1_500;
+
+/// Nothing in the review tree is quadratic, counted rather than timed (#1174). The argument is the
+/// work counted at `ROWS / 4`, `ROWS / 2` and `ROWS` rows. Two checks, each on the exact counts,
+/// which do not move with the load of the machine:
+///
+/// 1. Doubling the rows at most doubles the count, plus [`FIXED_ALLOWANCE`]. A quadratic more
+///    than doubles it twice over (4 times), far past the allowance.
+/// 2. The count the SECOND doubling adds is at most 2 percent over twice what the first doubling
+///    added. A count `a * n + b` adds `a * n` then `2 * a * n` whatever `b` is, so a fixed
+///    allowance cannot hide a growth in the step itself; a count with an `n * n` part adds four
+///    times as much the second time.
+fn assert_linear(site: &str, [smallest, middle, largest]: [u64; 3]) {
+    assert!(
+        smallest > 0,
+        "{site}: nothing was counted at the smallest size, so nothing was proved"
+    );
+    assert!(
+        middle <= 2 * smallest + FIXED_ALLOWANCE,
+        "{site}: the count grew faster than linearly: {smallest} at {} rows, {middle} at {} rows",
+        ROWS / 4,
+        ROWS / 2
+    );
+    assert!(
+        largest <= 2 * middle + FIXED_ALLOWANCE,
+        "{site}: the count grew faster than linearly: {middle} at {} rows, {largest} at {ROWS} rows",
+        ROWS / 2
+    );
+    let first_step = middle.saturating_sub(smallest);
+    let second_step = largest.saturating_sub(middle);
+    assert!(
+        second_step * 50 <= first_step * 102,
+        "{site}: the second doubling added {second_step}, more than twice the {first_step} the \
+         first added ({smallest}, {middle}, {largest} at {}, {} and {ROWS} rows)",
+        ROWS / 4,
+        ROWS / 2
+    );
 }
 
 #[test]
-fn thirty_thousand_rows_collapse_group_and_build_a_tree_in_reasonable_time() {
-    let half = run(ROWS / 2);
-    let full = run(ROWS);
+fn thirty_thousand_rows_collapse_group_and_build_a_tree_in_linear_work() {
+    let (_, quarter) = run(ROWS / 4);
+    let (_, half) = run(ROWS / 2);
+    let (full_time, full) = run(ROWS);
+    for (k, site) in SITES.iter().enumerate() {
+        assert_linear(site, [quarter[k], half[k], full[k]]);
+    }
+    // Not a speed check: a watchdog far above the time it takes (about 15 s in a debug build),
+    // which only stops a run that hangs. The growth is proved by the counts above, never by a
+    // clock, so a loaded machine cannot fail it.
     assert!(
-        full.as_secs() < 120,
-        "30,000 rows must group in reasonable debug time, took {full:?}"
+        full_time.as_secs() < 120,
+        "30,000 rows must group in reasonable debug time, took {full_time:?}"
     );
-    // Doubling the rows must not much more than double the time: nothing is quadratic.
-    assert!(
-        full.as_secs_f64() < half.as_secs_f64() * 3.5 + 1.0,
-        "time grew faster than linearly: 15,000 rows took {half:?}, 30,000 took {full:?}"
+}
+
+/// The counts of a made-up cost `cost(rows)` at the three sizes the scale test runs.
+fn counts_of(cost: impl Fn(u64) -> u64) -> [u64; 3] {
+    [ROWS / 4, ROWS / 2, ROWS].map(|n| cost(n as u64))
+}
+
+#[test]
+fn a_straight_line_with_the_measured_intercept_is_linear() {
+    // The grouping's own counts: 5.1613 per row less 1,167.
+    assert_linear(
+        "line",
+        counts_of(|n| (n * 51_613 / 10_000).saturating_sub(1_167)),
     );
+    assert_linear("flat", counts_of(|_| 40));
+}
+
+#[test]
+#[should_panic(expected = "grew faster than linearly")]
+fn a_light_quadratic_part_fails_the_count() {
+    // The same line plus one comparison per million row pairs (56, 225 and 900 on the three
+    // sizes): about 0.6 percent of the work at the largest size.
+    assert_linear(
+        "light",
+        counts_of(|n| (n * 51_613 / 10_000).saturating_sub(1_167) + n * n / 1_000_000),
+    );
+}
+
+#[test]
+#[should_panic(expected = "grew faster than linearly")]
+fn comparing_every_row_with_every_other_row_fails_the_count() {
+    assert_linear("every pair", counts_of(|n| n * n / 2));
 }
