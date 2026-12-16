@@ -47,6 +47,11 @@ pub(super) fn system(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
             "init.defaultBranch=main",
             "-c",
             "commit.gpgsign=false",
+            // No detached `gc` after a commit: it rewrites `.git` while a test copies it.
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
         ])
         .args(args)
         .output()
@@ -678,4 +683,15 @@ fn a_run_resumes_with_no_git_on_path() {
         matches!(&refused, Some(RunStoreError::Refused(m)) if m.contains("a.txt")),
         "{refused:?}"
     );
+}
+
+/// A commit must not leave a background `git gc` or maintenance process rewriting the fixture's
+/// `.git` folder while a test copies it (a flaky "No such file or directory" in `copy_folder`).
+#[test]
+fn the_test_git_never_starts_background_work() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    for (key, want) in [("gc.auto", "0"), ("maintenance.auto", "false")] {
+        let got = system(tmp.path(), &["config", "--get", key]).unwrap_or_default();
+        assert_eq!(String::from_utf8(got).unwrap().trim(), want, "{key}");
+    }
 }
