@@ -150,7 +150,37 @@ fn gate_status_label(snap: &UowSnapshot) -> &'static str {
 /// Falls back to `GET /api/uow` when the dedicated context endpoint is not yet
 /// available (server branches merge separately). Both return the same wire
 /// shape for the fields we need.
-pub(super) async fn fetch_uow_snapshot() -> Option<Vec<UowSnapshot>> {
+///
+/// `project_id` is the project the chat context names. The server answers for whichever project
+/// is active when it is asked, so after the read the active project is read again: if it is not
+/// `project_id` (it changed between the reads) the state is refused (`None`, with a logged
+/// reason) and no other project's development state rides this project's chat context.
+pub(super) async fn fetch_uow_snapshot(project_id: &str) -> Option<Vec<UowSnapshot>> {
+    let snaps = read_uow_snapshot().await?;
+    match active_project_id().await {
+        Some(id) if id == project_id => Some(snaps),
+        other => {
+            eprintln!(
+                "chat: development state refused: context names project {project_id:?} but the active project is {other:?}"
+            );
+            None
+        }
+    }
+}
+
+/// The id of the server's active project, `None` when unreachable or none is active.
+async fn active_project_id() -> Option<String> {
+    let resp = reqwest::get(format!("{}/api/projects/active", crate::bff_base()))
+        .await
+        .ok()?;
+    resp.json::<Option<ActiveProjectLite>>()
+        .await
+        .ok()??
+        .id
+        .into()
+}
+
+async fn read_uow_snapshot() -> Option<Vec<UowSnapshot>> {
     // The dedicated context endpoint returns the OBJECT wrapper
     // `{"ok": true, "units_of_work": [...]}` — parse it as such (see
     // `DevelopmentContextResponse`). Parsing it as a bare array was the bug that

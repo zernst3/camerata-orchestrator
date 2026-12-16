@@ -255,11 +255,12 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     let uow_res = use_resource(move || {
         let _ = refresh_tick();
         let open_project = project_open_sig();
+        // The project the panel's context names; the state is only taken for that project.
+        let ctx_project = ctx_res.read().clone().flatten().map(|c| c.project.id);
         async move {
-            if open_project {
-                fetch_uow_snapshot().await
-            } else {
-                None
+            match ctx_project {
+                Some(id) if open_project => fetch_uow_snapshot(&id).await,
+                _ => None,
             }
         }
     });

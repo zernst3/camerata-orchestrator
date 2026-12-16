@@ -463,8 +463,14 @@ async fn fetch_uow_snapshot_parses_object_wrapper_from_context_endpoint() {
         .mount(&server)
         .await;
 
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "id": "p-1" })))
+        .mount(&server)
+        .await;
+
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let snaps = super::fetch_uow_snapshot().await;
+    let snaps = super::fetch_uow_snapshot("p-1").await;
 
     let snaps = snaps.expect("the context endpoint must yield Some");
     assert_eq!(snaps.len(), 1);
@@ -494,12 +500,72 @@ async fn fetch_uow_snapshot_falls_back_to_legacy_uow_endpoint() {
         .mount(&server)
         .await;
 
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "id": "p-1" })))
+        .mount(&server)
+        .await;
+
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let snaps = super::fetch_uow_snapshot().await;
+    let snaps = super::fetch_uow_snapshot("p-1").await;
 
     let snaps = snaps.expect("legacy /api/uow fallback must yield Some");
     assert_eq!(snaps.len(), 1);
     assert_eq!(snaps[0].story_id, "CAM-9");
+}
+
+// The active project changed between the context read and the state read: the state belongs to
+// another project, so it is refused.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn fetch_uow_snapshot_refuses_state_when_the_active_project_differs() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/development/context"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true,
+            "units_of_work": [ { "story_id": "OTHER-1", "stage": "development" } ]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "id": "p-2" })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    assert!(super::fetch_uow_snapshot("p-1").await.is_none());
+}
+
+// Twin: the ids match, so the state is added.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn fetch_uow_snapshot_adds_state_when_the_active_project_matches() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/development/context"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true,
+            "units_of_work": [ { "story_id": "CAM-1", "stage": "development" } ]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "id": "p-1" })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let snaps = super::fetch_uow_snapshot("p-1").await.expect("ids match");
+    assert_eq!(snaps[0].story_id, "CAM-1");
 }
 
 // ── Tier-2: fetch_project_context GETs /api/projects/active/context ──
