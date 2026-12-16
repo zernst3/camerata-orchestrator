@@ -13485,6 +13485,9 @@ The three patterns:
   (about 10,300 when quiet, the old 60 s bound's headroom over 27 s). Load slows both threads over
   the same window, so it moves the count far less than the wall time; code that does more work
   raises the count whatever the load. The wall time is printed for the log and never asserted.
+  The meter's own test (40 units of work count fewer than 80) compares the medians of five
+  interleaved pairs, so one window stalled by the scheduler on a loaded runner cannot flip it
+  (#1102); a meter that stopped following the work still fails every time.
   Thread CPU time was the other candidate; the workspace forbids `unsafe` and has no crate that
   reads it, and a reference measured before or after a single long first read sees other load.
 
