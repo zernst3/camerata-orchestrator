@@ -83,8 +83,10 @@ never commit it). It is the body of the draft pull request. It holds, in this or
 1. What changed, in plain language, and which rule IDs drove it. Write in short sentences and define
    each term the first time. Give every number its baseline (for example "12 s, was 30 s").
 2. How it was tested: the exact commands and their results.
-3. A line that starts with `Smoke test:` saying what you ran by hand or through a click-through
-   and what you saw.
+3. A line that starts with `Smoke test:` saying what you ran on your runner (a cargo test or a
+   command through `scripts/in-test-image.sh run`, never a click-through or a visual check) and
+   what you saw. When the change touches the UI, add the click-through a reviewer or CI's UI
+   checks job should look at.
 4. `Owner question` sections, if any.
 5. The `Self-check` section (see below).
 6. What you did not do (a section named `Not done`), and anything left red, with the reason.
