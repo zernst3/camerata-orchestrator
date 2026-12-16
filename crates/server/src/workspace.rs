@@ -171,6 +171,7 @@ pub const GIT_FOREGROUND_MAINTENANCE: [&str; 2] = ["-c", "maintenance.autoDetach
 pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(GIT_NO_REPO_COMMANDS);
+    cmd.args(GIT_FOREGROUND_MAINTENANCE);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
@@ -181,6 +182,18 @@ pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
     cmd.kill_on_drop(true);
     #[cfg(test)]
     test_seams::on_command(&mut cmd, mode);
+    cmd
+}
+
+/// The blocking twin of [`git_command`] for the product code that starts git synchronously (the
+/// greenfield scaffold and the demo repository): `git` in `cwd` with [`GIT_FOREGROUND_MAINTENANCE`]
+/// before the subcommand, so its commit leaves no detached maintenance run behind (#1226). The
+/// caller adds the subcommand and any environment of its own. Together with [`git_command`] it is
+/// the only place product code names the `git` program (a scan test fails on any other).
+pub fn git_blocking_command(cwd: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(GIT_FOREGROUND_MAINTENANCE);
+    cmd.current_dir(cwd);
     cmd
 }
 
