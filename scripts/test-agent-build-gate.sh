@@ -36,7 +36,7 @@ run_gate() { # leaves exit status in $?; output in $base/out
   rm -rf "$base/outdir"
   ( cd "$base" && env REPO=o/r ISSUE="${ISSUE:-7}" ACTOR="${ACTOR:-zernst3}" TRIGGERING_ACTOR="${TRIGGERING:-zernst3}" \
       MODEL="${MODEL:-claude-sonnet-5-5}" BASE="${BASE:-feat/audit-report-export}" MAX_TURNS="${MAX_TURNS:-200}" \
-      MAX_BUDGET_USD="${BUDGET:-15}" SMOKE="${SMOKE:-false}" OUT_DIR="$base/outdir" "$S" ) > "$base/out" 2>&1
+      MAX_BUDGET_USD="${BUDGET:-15}" SMOKE="${SMOKE:-false}" PROVIDER="${PROVIDER-anthropic}" OPENROUTER_MODEL="${OR_MODEL:-}" OUT_DIR="$base/outdir" "$S" ) > "$base/out" 2>&1
 }
 LABELS='[{"name":"agent-build"},{"name":"bug"}]'
 
@@ -97,6 +97,27 @@ BASE=heads/main run_gate && fail "heads/ prefix accepted"
 BASE=feat/not-a-branch run_gate && fail "nonexistent base accepted"
 SMOKE=maybe run_gate && fail "bad smoke value accepted"
 SMOKE=true run_gate || fail "smoke true refused"
+
+# provider: anthropic (the default) takes the allowed list and no openrouter_model; openrouter takes
+# only a deepseek/ slug. Every other combination refuses.
+PROVIDER=anthropic run_gate || fail "provider anthropic refused: $(cat "$base/out")"
+PROVIDER=anthropic OR_MODEL=deepseek/deepseek-v4 run_gate && fail "anthropic with an openrouter_model accepted"
+PROVIDER=anthropic MODEL=deepseek/deepseek-v4 run_gate && fail "anthropic with a non-listed model accepted"
+PROVIDER=bedrock run_gate && fail "unknown provider accepted"
+PROVIDER= run_gate && fail "empty provider accepted"
+PROVIDER=openrouter OR_MODEL=deepseek/deepseek-v4 run_gate || fail "openrouter with a deepseek slug refused: $(cat "$base/out")"
+PROVIDER=openrouter OR_MODEL=deepseek/deepseek-chat-v3.1:free run_gate || fail "openrouter slug with colon and dots refused"
+PROVIDER=openrouter OR_MODEL= run_gate && fail "openrouter with no model accepted"
+PROVIDER=openrouter OR_MODEL=openai/gpt-5 run_gate && fail "openrouter with a non-deepseek slug accepted"
+PROVIDER=openrouter OR_MODEL=anthropic/claude-sonnet-5-5 run_gate && fail "openrouter with an anthropic slug accepted"
+PROVIDER=openrouter OR_MODEL=deepseek/ run_gate && fail "openrouter with an empty name accepted"
+PROVIDER=openrouter OR_MODEL=deepseek/-x run_gate && fail "openrouter slug starting with a dash accepted"
+PROVIDER=openrouter OR_MODEL='deepseek/x y' run_gate && fail "openrouter slug with a space accepted"
+PROVIDER=openrouter OR_MODEL='deepseek/x;rm' run_gate && fail "openrouter slug with a semicolon accepted"
+PROVIDER=openrouter OR_MODEL=$'deepseek/x\nfoo' run_gate && fail "multi-line openrouter slug accepted"
+PROVIDER=openrouter OR_MODEL="deepseek/$(printf 'a%.0s' $(seq 1 82))" run_gate && fail "overlong openrouter slug accepted"
+PROVIDER=openrouter OR_MODEL=DeepSeek/V4 run_gate && fail "uppercase slug accepted"
+PROVIDER=openrouter OR_MODEL=deepseek/deepseek-v4 MODEL=claude-opus-9 run_gate && fail "openrouter with a bad model input accepted"
 
 # an empty body is refused (no brief)
 printf '{"number":7,"state":"open","user":{"login":"zernst3"},"labels":%s,"body":null}\n' "$LABELS" > "$base/issue.json"

@@ -25,7 +25,9 @@ repeats and the push is rejected.
 | Input | Default | Meaning |
 |---|---|---|
 | `issue` | required | The issue whose body is the brief. |
-| `model` | `claude-sonnet-5-5` | `claude-sonnet-5-5` or `claude-haiku-5-5`. Nothing else passes the gate. |
+| `provider` | `anthropic` | `anthropic` or `openrouter`. See "OpenRouter (DeepSeek)" below. |
+| `model` | `claude-sonnet-5-5` | `claude-sonnet-5-5` or `claude-haiku-5-5`. Nothing else passes the gate. With `provider=openrouter` leave the default; the model is `openrouter_model`. |
+| `openrouter_model` | none | Only with `provider=openrouter`: a slug matching `^deepseek/[a-z0-9][a-z0-9._:-]{0,80}$`. Must be empty with `provider=anthropic`. |
 | `base` | `feat/audit-report-export` | The branch the agent builds on and the draft PR targets. A plain branch name that exists; never `main`, never a `refs/` or `heads/` spelling. |
 | `max_turns` | 200 | Cap on agent turns, 1 to 1000. |
 | `max_budget_usd` | 15 | Cap on the run's spend, above 0 and at most 50. |
@@ -37,6 +39,64 @@ Every input is checked by the gate as a whole string on one line.
 lists a workflow for dispatch only once the file is on the default branch; `--ref` then picks which
 branch's copy runs. Until this change reaches `main` (it is stacked on the test container PR, which
 goes through `feat/audit-report-export` first), there is nothing to dispatch.
+
+## OpenRouter (DeepSeek)
+
+A run can use a DeepSeek model through OpenRouter's Anthropic-compatible endpoint instead of an
+Anthropic model. The facts come from OpenRouter's Claude Code integration page
+(https://openrouter.ai/docs/guides/guides/claude-code-integration, read 2026-12-16).
+
+**What the owner sets**
+
+- The secret `OPENROUTER_API_KEY` in the `agent-pilot` environment (the same environment as the
+  Anthropic key).
+- Make the key on OpenRouter with its own credit limit. That limit is the money cap for these runs
+  (see below). Rotate the key after the pilot.
+
+**How to dispatch**
+
+```bash
+gh workflow run agent-build.yml --ref main -f issue=N -f provider=openrouter -f openrouter_model=<slug>
+```
+
+The gate refuses the run unless `openrouter_model` matches `^deepseek/[a-z0-9][a-z0-9._:-]{0,80}$`.
+With `provider=anthropic` (the default) `model` must be on the allowed list and `openrouter_model`
+must be empty.
+
+**What changes in the agent step.** Only the environment handed to `claude` through `env -i`:
+`ANTHROPIC_BASE_URL=https://openrouter.ai/api`, `ANTHROPIC_AUTH_TOKEN` from `OPENROUTER_API_KEY`,
+`ANTHROPIC_API_KEY` set to the empty string, `--model` set to the slug, and
+`ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` and
+`CLAUDE_CODE_SUBAGENT_MODEL` all set to the same slug, so no request falls back to an Anthropic model
+id. Every flag (`--tools`, `--allowedTools`, `--disallowedTools`, `dontAsk` and the rest) is
+identical. With `provider=anthropic` nothing changes: the same environment, and the OpenRouter secret
+is never read into that step. The Anthropic key is likewise not read into an openrouter run's step.
+The key scan looks only for the run's own provider key (never both: the scan step runs after the
+agent had the runner, so it is not handed a key the run did not use). A missing or short secret for
+that provider fails closed.
+
+**Auth under `--bare`.** `claude --help` (2.1.345) says of `--bare`: "Anthropic auth is strictly
+ANTHROPIC_API_KEY or apiKeyHelper via --settings (OAuth and keychain are never read)". So an
+`ANTHROPIC_AUTH_TOKEN` alone may not authenticate. The openrouter run therefore also passes
+`--settings` with an inline `apiKeyHelper` that prints `OPENROUTER_API_KEY` from the environment
+(which is added to the `env -i` allow list for that provider), and keeps `--bare` so the repository's
+own settings and hooks are not loaded. The smoke run is what proves it. If the smoke run fails
+auth, try dropping `ANTHROPIC_AUTH_TOKEN` and keeping only the helper, or the reverse, or setting
+`ANTHROPIC_API_KEY` to the OpenRouter key (the endpoint takes it as a bearer token); do not drop
+`--bare`. The co-author trailer names the model, for example
+`DeepSeek via OpenRouter (<slug>)`.
+
+**Cost.** `--max-budget-usd` is still passed, but Claude Code prices by its own table for Anthropic
+models and may not price a DeepSeek model correctly. For an openrouter run the money cap is the
+OpenRouter key's own credit limit, the cost in the usage comment may be wrong (the comment says so)
+and the OpenRouter dashboard is the source for what was spent.
+
+**Warning from OpenRouter's page.** Claude Code is optimized for Anthropic models and may not work
+correctly with others.
+
+**The rule.** Only mechanical Camerata issues go to an openrouter run, and the first run for a slug
+is a smoke run (`-f smoke=true`), which confirms the endpoint, the key and the slug for a few cents
+before any real brief.
 
 ## What happens
 

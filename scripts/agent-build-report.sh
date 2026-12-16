@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints the token and cost comment for an agent run, from Claude Code's JSON result.
 #
-#   scripts/agent-build-report.sh <result.json> <model>
+#   scripts/agent-build-report.sh <result.json> <model> [provider]
 #
 # The JSON is UNTRUSTED: the agent runs as root on the runner and can rewrite the file. Every
 # number is coerced with tonumber (anything else becomes 0) and printed as a number; the subtype is
@@ -10,21 +10,30 @@
 #
 # Tokens come from `modelUsage` summed over every model (the whole run, subagents included); the
 # plain `usage` object leaves subagents out and is the fallback. The cost is `total_cost_usd`, a
-# client-side estimate, not the bill. Tested by scripts/test-agent-build-publish.sh. Bash 3.2.
+# client-side estimate, not the bill. With provider openrouter the model is a deepseek/ slug, shown
+# only when it matches the gate's pattern, and the comment says the cost may be wrong (Claude Code
+# prices by its own table) and that the OpenRouter key's credit limit is the money cap. Tested by scripts/test-agent-build-publish.sh. Bash 3.2.
 
 set -euo pipefail
 
-[ "$#" -eq 2 ] || { echo "usage: $0 <result.json> <model>" >&2; exit 2; }
+[ "$#" -eq 2 ] || [ "$#" -eq 3 ] || { echo "usage: $0 <result.json> <model> [provider]" >&2; exit 2; }
 result="$1"
 model="$2"
-[[ "$model" =~ ^[a-z0-9.-]{1,60}$ ]] || model="unknown"
+provider="${3:-anthropic}"
+if [ "$provider" = openrouter ]; then
+  [[ "$model" =~ ^deepseek/[a-z0-9][a-z0-9._:-]{0,80}$ ]] || model="unknown"
+  model_line="${model} (via OpenRouter)"
+else
+  [[ "$model" =~ ^[a-z0-9.-]{1,60}$ ]] || model="unknown"
+  model_line="$model"
+fi
 
 if [ ! -s "$result" ] || ! jq -e 'type == "object"' "$result" > /dev/null 2>&1; then
   echo "Agent run finished with no result JSON, so there is no usage to report (model: ${model})."
   exit 0
 fi
 
-jq -r --arg model "$model" '
+jq -r --arg model "$model_line" --arg provider "$provider" '
   def num: ((tonumber? // 0) | if . < 0 then 0 else . end);
   def tok: (try (. | num | floor) catch 0);
   def sum(f): ([(.modelUsage // {}) | if type == "object" then to_entries[] | .value | if type == "object" then (f | tok) else 0 end else empty end] | add // 0);
@@ -43,5 +52,7 @@ jq -r --arg model "$model" '
     + "\n- Turns: " + (((.num_turns? // 0) | tok) | tostring)
     + "\n- Cost (USD, client estimate): " + (((.total_cost_usd? // 0) | num) | tostring)
     + "\n- Result: " + $sub
-    + "\n\nThe cost is Claude Code'"'"'s own estimate from a bundled price table, not the bill."
+    + (if $provider == "openrouter"
+       then "\n\nThe cost shown may be wrong: Claude Code prices by its own table for Anthropic models, not for this one. The money cap for this run is the OpenRouter key'"'"'s own credit limit, and the OpenRouter dashboard is the source for what was spent."
+       else "\n\nThe cost is Claude Code'"'"'s own estimate from a bundled price table, not the bill." end)
 ' "$result"
