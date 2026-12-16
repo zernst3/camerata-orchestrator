@@ -4964,11 +4964,12 @@ workbook) goes through `dep_audit::client_note_text`, which first applies the
 every "did not run" form: "dependency audit (osv-scanner) did not run on
 acme/api", and "did not run on acme/api: no network" for a reason the engine
 owns. The engine list keeps "no network" for reading older stored notes; no
-current code writes it. A one-repo package names its repository too, as the "found no lockfiles
-in" and "timed out after N s for" notes already do. A note stored before notes
-carried their repository keeps "this repo" in a one-repo package; in a package
-of several it reads "did not run on one of the repos in this inspection", never
-a guessed repository. Pinned by `release_gate/dep_note_repo_tests.rs`.
+current code writes it. A one-repo package names its repository too, as the
+"found no lockfiles in" and "timed out after N s for" notes already do. A note
+stored before notes carried their repository keeps "this repo" in a one-repo
+package; in a package of several it reads "did not run on one of the repos in
+this inspection", never a guessed repository. Pinned by
+`release_gate/dep_note_repo_tests.rs`.
 
 The other `osv-scanner` notes name their repository the same way in a package of
 several repositories (#893). A run that did happen can leave three notes that do
