@@ -102,6 +102,13 @@ name = "clickthrough_det_only_no_key"
 path = "tests/clickthrough_det_only_no_key.rs"
 required-features = ["liveview-review"]
 
+# #1188: a crash or a Stop mid-inspection, then the app opened again offers Run what remains. Its
+# own binary, so it adds no lines to tests/clickthrough.rs.
+[[test]]
+name = "clickthrough_crash_resume"
+path = "tests/clickthrough_crash_resume.rs"
+required-features = ["liveview-review"]
+
 [[test]]
 name = "visual"
 path = "tests/visual.rs"
