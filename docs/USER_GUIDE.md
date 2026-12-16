@@ -223,7 +223,7 @@ The other forms a secret takes stay out as well:
   a dot folder holding one of those words (`.secrets`), below a folder whose name ends in one
   (`k8s-secrets`; a copy marker or number at the end does not count, so `secrets_backup` and
   `credentials_2024` are secret folders too) or pairs one with an environment name
-  (`secrets-prod`, `secrets-prod2`), and below a dot folder named for a key or token (`.keys`,
+  (`secrets-prod`, `secrets-prod2`) and below a dot folder named for a key or token (`.keys`,
   `.api-keys`), whatever the file is called. Below any other folder whose name holds "secret" or
   "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no source code extension
   stay out as unsure and source files are copied, so a folder about secrets keeps its code. A
@@ -255,7 +255,7 @@ The other forms a secret takes stay out as well:
   `.envrc` (also with a suffix), any file with the `env` extension (`prod.env`, `app.env`), a
   name with a dotted `env` part followed only by environment names, copy markers or numbers
   (`prod.env.bak`, `prod.env~`, `app.env.local`, `app.env.production`) or by a common non-source
-  suffix (`app.env.test`, `app.env.ci`, `app.env.save`, `app.env.txt`), and a name that starts
+  suffix (`app.env.test`, `app.env.ci`, `app.env.save`, `app.env.txt`) and a name that starts
   with `env` followed by an environment or copy word (`env.local`, `env.prod`, `env.backup`);
   `.envoy.yml`, `env.ts`, `environment.ts`, `env`, `README.env.md` and `app.env.example` are
   copied.

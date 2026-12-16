@@ -11,7 +11,7 @@
 //! install script could send them out. The rule is the product owner's (#671, rounds 2 and 3):
 //! the `.env` family (with direnv's `.envrc` and the `env` extension since #1004, a dotted `env`
 //! part followed only by environment or copy-marker words since #1026, an `env` first with an
-//! environment or copy word after it, and a dotted `env` part with a common non-source suffix
+//! environment or copy word after it and a dotted `env` part with a common non-source suffix
 //! since the PR 1033 review), key and
 //! certificate files, private SSH keys, `.git-credentials` (always),
 //! `.netrc` and `.pypirc`; the package registry configs (`.npmrc`, `.yarnrc.yml`); and any file
@@ -38,7 +38,7 @@
 //! file with a second name (a hard link). A name is read both as it is and split at its camelCase
 //! word boundaries (`prodSecrets.js` as `prod-secrets.js`; #1004), a digit joined to a secret,
 //! key or token word or to an exact name does not hide it (`api_key2.txt`, `token2.txt`,
-//! `.env2`, `id_rsa2`; #1026 and the product owner's ruling on the PR 1033 review), and a plural
+//! `.env2`, `id_rsa2`; #1026 and the product owner's ruling on the PR 1033 review) and a plural
 //! qualifier counts (`sessions_token.py`). The rule
 //! leaves out what it does not know: a name with one of those words and an extension nobody
 //! listed is out, and the run record shows it. A job can opt any file it names back in ([`CopyOptions::opt_in`]), for a fixture that
@@ -89,7 +89,7 @@ pub enum ExclusionRule {
     /// extension (`prod.env`, `app.env`; #1004), a name with a dotted `env` part followed only
     /// by environment or copy-marker words (`prod.env.bak`, `prod.env~`, `app.env.local`; #1026)
     /// or by a common non-source suffix (`app.env.test`, `app.env.ci`, `app.env.save`,
-    /// `app.env.txt`), and a name that starts with `env` followed by an environment or copy word
+    /// `app.env.txt`) and a name that starts with `env` followed by an environment or copy word
     /// (`env.local`, `env.prod`, `env.backup`).
     EnvFile,
     /// A key or certificate file (`.pem`, `.key`, `.p12`, `.pfx`).
@@ -142,7 +142,7 @@ pub enum ExclusionRule {
     /// unsure (#935).
     UnsureKeyOrTokenName,
     /// A source file named for a kind of key or token: a qualifier word ([`KEY_QUALIFIERS`]:
-    /// `api`, `access`, `auth`, `private`, `encryption`, `id` and the rest, or a plural of one)
+    /// `api`, `access`, `auth`, `private`, `encryption`, `id` and the rest or a plural of one)
     /// right before `key`, `keys`, `token` or `tokens` in one part of its name, or joined to it
     /// (`api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`, `sessions_token.py`,
     /// `encryption_key.py`, `id_token.py`; #1004; `session_token.py`, `client_token.js` since the
@@ -604,7 +604,7 @@ fn is_qualifier_word(word: &str) -> bool {
 }
 
 /// Whether `word` is a qualifier joined to a key or token word (`privatekey`, `authtoken`), a
-/// digit joined to either read as the word (`apikey2`, `oauth2token`; #1026), or a plural
+/// digit joined to either read as the word (`apikey2`, `oauth2token`; #1026) or a plural
 /// qualifier joined to it (`sessionstoken.py`).
 fn is_joined_qualified_word(word: &str) -> bool {
     let word = names::base_word(word);
@@ -874,7 +874,7 @@ fn rule_for_folded(base: &str) -> Option<ExclusionRule> {
     if is_name_with_suffix(base, ".env") || is_name_with_suffix(base, ".envrc") {
         // `.env` and `.env` with any suffix after a separator (`.env.local`, `.env-production`,
         // `.env~`, `.env copy`; EM ruling round 1 on PR 949), a joined digit read as the same
-        // name (`.env2`), and direnv's `.envrc` the same way (#1004).
+        // name (`.env2`) and direnv's `.envrc` the same way (#1004).
         Some(ExclusionRule::EnvFile)
     } else if extension.is_some_and(|ext| {
         ["pem", "key", "p12", "pfx"]

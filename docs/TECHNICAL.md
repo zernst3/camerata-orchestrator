@@ -722,7 +722,7 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   (`is_joined_qualified_word`): `api_key2.txt` and `token2.txt` are `KeyOrTokenNamedFile`,
   `api_key2.py` and `oauth2_token.py` are `QualifiedKeyOrTokenName`, `prod-secrets2.js` is
   `SeparatedSecretName`, `secrets-prod2.js` and `token-prod2.js` stay out beside their
-  environment word, and the folders `secrets2`, `secrets-prod2` and `secrets_backup2` are
+  environment word and the folders `secrets2`, `secrets-prod2` and `secrets_backup2` are
   `SecretFolder`. `key2value.txt`, `monkey2.txt` and `token2.rs` are copied. A digit joined to an
   exact name counts as the same name (the product owner's ruling on the PR 1033 review):
   `.env2`, `.envrc2`, `prod.env2`, `id_rsa2` and `.netrc2` stay out like `.env`, `.envrc`,
@@ -742,12 +742,12 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `app.env.example`, `app.env.sample`, `prod.env.js` and `config.env.ts` stay copied. When `env`
   comes first it counts only with an environment or copy word after it (`env.local`, `env.prod`,
   `env.backup`), so a bare `env` and `environment.ts` stay copied; `SSH_KEY_NAMES` widens
-  `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix
-  (`id_rsa.bak`, `id_ed25519_work`) or a joined digit (`id_rsa2`), unless the name ends in `.pub`. `credential` counts as
-  `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in `SECRET_WORDS`
-  (`gcp-credential.json`, `aws.credential.js`). `separated_secret_name` reads the other
-  separators as a dot: a first part whose meaningful words end in a word of `SECRET_WORDS`, with
-  no code role word in it (`prod-secrets.js`, `aws_credentials.py`, `prod-secrets (1).js`;
+  `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix (`id_rsa.bak`,
+  `id_ed25519_work`) or a joined digit (`id_rsa2`), unless the name ends in `.pub`. `credential`
+  counts as `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in
+  `SECRET_WORDS` (`gcp-credential.json`, `aws.credential.js`). `separated_secret_name` reads the
+  other separators as a dot: a first part whose meaningful words end in a word of `SECRET_WORDS`,
+  with no code role word in it (`prod-secrets.js`, `aws_credentials.py`, `prod-secrets (1).js`;
   `test_credentials.py` is copied), or any secret word beside one of `ENVIRONMENT_WORDS` (`prod`,
   `production`, `dev`, `development`, `staging`, `stage`, `local`, `live`, `qa`, `uat`, `preprod`,
   `sandbox`) is `SeparatedSecretName`, unsure; a name that only starts with a secret word or holds
@@ -759,7 +759,7 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `cache_key.rs` are copied). **Qualifiers (#1004, PR 1033 review).** On a source file, a word of
   `KEY_QUALIFIERS` (`api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`,
   `bearer`, `service`, `account`, since the product owner's ruling on #1026 `secret`, `ssh`,
-  `jwt`, `client`, `session` and `oauth`, and since the PR 1033 review `encryption` and `id`:
+  `jwt`, `client`, `session` and `oauth` and since the PR 1033 review `encryption` and `id`:
   `secret_key.py`, `secretKey.js`, `api_secret_key.py`, `ssh_key.py`, `jwt_key.ts`,
   `client_token.js`, `session_token.py`, `oauth_token.py`, `encryption_key.py`, `id_token.py`)
   right before `key`, `keys`, `token` or `tokens` within one dotted part of the stem, or joined
