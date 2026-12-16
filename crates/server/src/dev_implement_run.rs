@@ -3566,7 +3566,8 @@ mod tests {
     /// H2 review: the diff the dev loop collects goes through `workspace::git_command`, which
     /// switches off `core.fsmonitor`, so a repository whose own git configuration names a program
     /// never gets it run. The control step prints SKIPPED when this git does not honour
-    /// `core.fsmonitor`, in which case the assertion proves nothing on that machine.
+    /// `core.fsmonitor`, in which case the assertion proves nothing on that machine (and it panics
+    /// under CI, where a git that honours the setting is required).
     #[cfg(unix)]
     #[tokio::test]
     async fn worktree_diff_from_base_never_runs_the_repositorys_fsmonitor_command() {

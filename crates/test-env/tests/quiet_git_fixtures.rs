@@ -22,10 +22,12 @@
 //! - a version probe (`--version`), which makes no repository;
 //! - product code (before the first test item of a file), which is not a fixture;
 //! - [`EXEMPT_FILES`], each with its reason;
-//! - a spawn marked `quiet-git-exempt(<name>)` in the three lines before it or the three after,
+//! - a spawn marked `quiet-git-exempt(<name>)` in the three lines before it or the two after,
 //!   where `<name>` is in [`EXEMPT_MARKS`] and the file is the one listed for it. A marked spawn
 //!   that carries `DETERMINISTIC_GIT` or `core.fsmonitor` in the lines after it is NOT let through
-//!   (the exemption exists to run plain git). Each listed file carries exactly one marker, and no
+//!   (the exemption exists to run plain git). The other direction is stricter: an UNMARKED spawn
+//!   passes only with the `DETERMINISTIC_GIT` constant, so a bare `-c core.fsmonitor=false` or a
+//!   `git config core.fsmonitor <hook>` is loud. Each listed file carries exactly one marker, and no
 //!   other file carries any: a second marker fails until the list is changed on purpose.
 //!
 //! # What it cannot see (and so is not checked)
@@ -257,13 +259,16 @@ fn loud_git_calls(
         let exempt = EXEMPT_MARKS.iter().any(|(name, files)| {
             around.contains(&format!("quiet-git-exempt({name})")) && files.contains(&relative)
         });
-        let has_settings = after.contains("DETERMINISTIC_GIT") || after.contains("core.fsmonitor");
-        if exempt && has_settings {
+        // Two questions, two predicates. Only the constant lets an unmarked spawn through; a
+        // marked (plain git) spawn is refused when it carries the constant or any fsmonitor setting.
+        let has_constant = after.contains("DETERMINISTIC_GIT");
+        let carries_settings = has_constant || after.contains("core.fsmonitor");
+        if exempt && carries_settings {
             loud.push((
                 i + 1,
                 "marked exempt but carries the settings: an exempt spawn is plain git",
             ));
-        } else if !exempt && !has_settings && !after.contains("\"--version\"") {
+        } else if !exempt && !has_constant && !after.contains("\"--version\"") {
             loud.push((i + 1, "no deterministic settings"));
         }
     }
@@ -403,4 +408,19 @@ fn a_second_marker_in_a_file_is_counted() {
     let one = "// quiet-git-exempt(fsmonitor-control): a\n";
     assert_eq!(markers_in(one), 1);
     assert_eq!(markers_in(&format!("{one}{one}")), 2);
+}
+
+/// Round 5: only the constant lets an UNMARKED spawn through. A bare `core.fsmonitor` setting is
+/// not the deterministic settings (it leaves maintenance and gc on), and `git config
+/// core.fsmonitor <hook>` is not a setting at all.
+#[test]
+fn an_unmarked_spawn_with_only_a_fsmonitor_setting_is_loud() {
+    let lib = "crates/x/src/lib.rs";
+    for only in [
+        ".args([\"-c\", \"core.fsmonitor=false\"])",
+        ".args([\"config\", \"core.fsmonitor\", \"hook.sh\"])",
+    ] {
+        let text = format!("#[test]\nfn t() {{\n    {SPAWN}{only}.output();\n}}\n");
+        assert_eq!(lines_of(lib, false, &text), vec![3], "{only}");
+    }
 }

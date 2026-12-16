@@ -1777,7 +1777,7 @@ async fn lifecycle12_reject_hard_resets_to_base_commit() {
 /// `core.fsmonitor`, so a repository whose own git configuration names a program never gets it
 /// run by the revert (`reset --hard`, `clean`). Needs a git that honours `core.fsmonitor`: the
 /// control step at the end prints SKIPPED when it does not, and the assertion above it then
-/// proves nothing on that machine.
+/// proves nothing on that machine (and it panics under CI, where such a git is required).
 #[cfg(unix)]
 #[tokio::test]
 async fn the_dev_loop_revert_never_runs_the_repositorys_fsmonitor_command() {

@@ -227,6 +227,21 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    /// The probe behind the fsmonitor controls must not rot into an always-skip: on CI (the `CI`
+    /// variable is set) the git of the runner does run a repository's `core.fsmonitor` command.
+    #[test]
+    #[serial_test::serial(process_env)]
+    fn on_ci_the_probe_finds_a_git_that_runs_fsmonitor_commands() {
+        if std::env::var_os("CI").is_none() {
+            return;
+        }
+        assert!(
+            git_runs_fsmonitor_commands(),
+            "the git on this CI runner did not run a repository's core.fsmonitor command, so the \
+             three fsmonitor controls would all skip"
+        );
+    }
+
     #[test]
     fn fixtures_build_a_remote_a_clone_and_a_newer_commit() {
         let tmp = TempDir::new().unwrap();

@@ -5267,7 +5267,8 @@ mod tests {
     /// H2: a scanned repository's own git configuration can name a command git runs on
     /// `git status` (`core.fsmonitor`). Recording the inspected commit must never run it. The
     /// control step shows whether this git honours the setting: where it does not, the test
-    /// prints SKIPPED and the assertion above proves nothing on that machine.
+    /// prints SKIPPED and the assertion above proves nothing on that machine (and it panics under
+    /// CI, where a git that honours the setting is required).
     #[cfg(unix)]
     #[tokio::test]
     async fn recording_the_commit_never_runs_the_repositorys_fsmonitor_command() {
