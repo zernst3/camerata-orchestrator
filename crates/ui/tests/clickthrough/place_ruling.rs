@@ -556,6 +556,10 @@ fn confirmed_on_a_held_head_with_an_open_rule_writes_two_records_and_undo_takes_
         "!/Held [1-9]/.test(T.text('.review-strip'))",
     );
     assert_eq!(stack.strip().held, 0);
+    stack.wait_for(
+        "the live undo bar",
+        "T.count('.tree-undo-dock .pane-undo:not(.pane-kept):not(.spent)') === 1",
+    );
 
     // Two live records: the head by name, and the place record for the open rule.
     let (site_after, place_after) = confirmed_counts(&stack);
@@ -609,7 +613,10 @@ fn confirmed_on_a_non_critical_held_head_shows_no_apply_to_them_too_offer() {
         "!/Held [1-9]/.test(T.text('.review-strip'))",
     );
     // The place record follows the head's record and arms the bar.
-    stack.wait_for("the undo bar", "T.count('.tree-undo-dock') === 1");
+    stack.wait_for(
+        "the live undo bar",
+        "T.count('.tree-undo-dock .pane-undo:not(.pane-kept):not(.spent)') === 1",
+    );
     // The premise: the server lists the head among the rows that kept their decision, which is
     // why its apply action would write on the head and replace the ruling just typed.
     let record = last_place_record(&stack);
@@ -729,6 +736,10 @@ fn confirmed_on_a_held_critical_place_that_carries_a_merged_duplicate_clears_the
         "T.count('.export-clear .btn-run') === 1",
     );
     assert!(stack.gate_held().is_empty());
+    stack.wait_for(
+        "the live undo bar",
+        "T.count('.tree-undo-dock .pane-undo:not(.pane-kept):not(.spent)') === 1",
+    );
 
     // Exactly one new live Confirmed record, on the head's key, with the typed reason; the merge
     // record is still live.
