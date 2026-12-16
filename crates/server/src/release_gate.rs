@@ -525,6 +525,11 @@ pub fn gate_failure_of(error: &anyhow::Error) -> Option<&GateFailure> {
 /// caller extracted it; the dataset set; CSV against JSON; the manifest; the provenance. It
 /// cannot run row parity (that needs the in-memory rows), so that check is absent from the
 /// report.
+///
+/// The operator path check runs with no clone roots, which is fine for a re-audit of a finished
+/// package: a standalone audit is not handed the run's repo folders, so it checks the package
+/// against the folders known from the environment (the home folder, the state and data folders,
+/// the scan copy folder and the temp folder).
 pub fn audit_zip(zip_bytes: &[u8], pdf_text: Option<&str>) -> GateReport {
     audit_zip_with(
         zip_bytes,
@@ -1069,6 +1074,10 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
 
 /// The PDF-only route's gate: the secrets check over `data.json` alone (that route ships no zip,
 /// so there is no archive to check).
+///
+/// The operator path check runs with no clone roots, which is fine for a re-audit of a finished
+/// package: it checks `data.json` against the folders known from the environment, not the repo
+/// clone folders of the run.
 pub fn check_pdf_data(stem: &str, data_json: &str) -> Result<(), GateFailure> {
     let mut report = GateReport::default();
     report.record(CheckId::Secrets, pdf_data_problems(data_json));
