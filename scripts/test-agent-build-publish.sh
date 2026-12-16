@@ -198,6 +198,31 @@ protected "free-disk script" 'echo p >> scripts/ci-free-disk.sh; git add -A; git
 protected "test image folder" 'mkname ci/test-image/Dockerfile; git add -A; git commit -qm c'
 protected "added then removed" 'echo p > .github/tmp.yml; git add -A; git commit -qm a; git rm -q .github/tmp.yml; git commit -qm b'
 
+# letter case: the check lowercases each path, so a case variant of a protected path is refused.
+# This disk may ignore letter case, so the variants go straight into the index, never onto disk.
+git config core.ignorecase false
+in_index() { # path: add a one-line file under exactly that name, no working-tree file
+  git update-index --add --cacheinfo "100644,$(echo p | git hash-object -w --stdin),$1"
+}
+protected_idx() { # label path
+  protected "$1" "in_index '$2'; git commit -qm c"
+}
+protected_idx "upper-case .GitHub" '.GitHub/x'
+protected_idx "upper-case Scripts agent-build" 'Scripts/agent-build-x.sh'
+protected_idx "upper-case CI/agent-build" 'CI/agent-build/x'
+protected_idx ".claude settings" '.claude/settings.json'
+protected_idx "upper-case .CLAUDE" '.CLAUDE/x'
+protected_idx "the guard's own tests" 'scripts/test-agent-build-x.sh'
+protected_idx "mixed-case Codeowners" 'Codeowners'
+protected_idx "docs/CODEOWNERS" 'docs/CODEOWNERS'
+protected_idx "lower-case .github (no regression)" '.github/x'
+# a path that only contains the word still passes
+git checkout -q -B agent/7-555 "$START"
+in_index 'docs/github-notes.md'; git commit -qm c
+rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$START..agent/7-555" 2>/dev/null
+git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+check || fail "docs/github-notes.md refused: $(cat "$base/out")"
+
 # failure paths still comment, and the run ends red
 make_bundle agent/7-555 ok
 reset_origin; : > "$base/gh.log"

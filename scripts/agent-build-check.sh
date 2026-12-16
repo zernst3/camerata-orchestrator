@@ -10,8 +10,8 @@
 # ancestor of the bundle's tip, and the bundle may only add commits after it: the base branch is
 # allowed to have moved on during the run (it often does), nothing is rewritten. There must be at
 # least one commit and none, in any commit, may touch a protected path: the workflows, the
-# agent-build scripts and prompt, the test image and the two scripts the agent job runs, CODEOWNERS
-# or the agent's scratch folder. Paths are read NUL separated with rename detection off, so a
+# agent-build scripts and their tests, the prompt, the test image and the two scripts the agent job runs,
+# CODEOWNERS, .claude or the agent's scratch folder. Matching ignores letter case. Paths are read NUL separated with rename detection off, so a
 # rename or any file name (quotes, tabs, newlines, non-ASCII) cannot hide one.
 #
 # On success it fetches the tip into refs/agent-bundle/tip and prints the tip sha as the last
@@ -71,8 +71,11 @@ trap 'rm -f "$names"' EXIT
 { git -c core.quotePath=false log -z --no-renames -m --name-only --format= "${start}..${tip}"
   git -c core.quotePath=false diff -z --no-renames --name-only "${start}" "${tip}"; } > "$names"
 while IFS= read -r -d '' p; do
-  case "$p" in
-    .github/* | CODEOWNERS | docs/CODEOWNERS | scripts/agent-build* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/test-image/* | .agent-out/*)
+  # Matched in lower case: GitHub is case sensitive but a checkout on a case-insensitive disk is not,
+  # so .GitHub/ would overwrite .github/. The report keeps the original name.
+  lp="$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')"
+  case "$lp" in
+    .github/* | .claude | .claude/* | codeowners | docs/codeowners | scripts/agent-build* | scripts/test-agent-build* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/test-image/* | .agent-out/*)
       bad="${bad}${p} " ;;
   esac
 done < "$names"
