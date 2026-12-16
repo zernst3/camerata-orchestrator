@@ -327,43 +327,46 @@ pub(super) struct MemoryLite {
     status: String,
 }
 
+/// What `GET /api/projects/active` answered: the active project, or none. An `Err` carries the
+/// reason the read failed, for the log.
+pub(super) type ActiveRead = Result<Option<ActiveProjectLite>, String>;
+
 /// Why the active project cannot serve a project-scoped read for `project_id`, or `None` when it
-/// can. The active project must be the project the chat context names (#1168).
-pub(super) fn project_mismatch(
-    project_id: &str,
-    active: Option<&ActiveProjectLite>,
-) -> Option<String> {
+/// can. The active project must be the project the chat context names (#1168). The refusals are
+/// worded apart, so the log says which one happened.
+pub(super) fn project_mismatch(project_id: &str, active: &ActiveRead) -> Option<String> {
     match active {
-        Some(p) if p.id == project_id => None,
-        Some(p) => Some(format!(
+        Err(why) => Some(format!(
+            "the active project could not be read, so {project_id:?} is not confirmed ({why})"
+        )),
+        Ok(None) => Some(format!(
+            "no project is active, so {project_id:?} is not confirmed"
+        )),
+        Ok(Some(p)) if p.id == project_id => None,
+        Ok(Some(p)) => Some(format!(
             "the active project is {:?}, not the {project_id:?} the chat context names",
             p.id
-        )),
-        None => Some(format!(
-            "no active project answered, so {project_id:?} is not confirmed"
         )),
     }
 }
 
-/// Read `GET /api/projects/active`: the project the server treats as active. `None` when the read
-/// fails or no project is active.
-async fn read_active_project() -> Option<ActiveProjectLite> {
+/// Read `GET /api/projects/active`: the project the server treats as active.
+async fn read_active_project() -> ActiveRead {
     let resp = reqwest::get(format!("{}/api/projects/active", crate::bff_base()))
         .await
-        .ok()?;
+        .map_err(|e| format!("the request failed: {e}"))?;
     resp.json::<Option<ActiveProjectLite>>()
         .await
-        .ok()
-        .flatten()
+        .map_err(|e| format!("the answer did not parse: {e}"))
 }
 
 /// The guard every project-scoped chat read passes through (#1168). Returns the active project
-/// only when it is `project_id`. A mismatch, or a read that names no project, logs the reason
-/// (naming the reader) and returns `None`, so the caller adds no state from that read.
+/// only when it is `project_id`. Any other answer logs the reason (naming the reader) and returns
+/// `None`, so the caller adds no state from that read.
 async fn active_project_for(reader: &str, project_id: &str) -> Option<ActiveProjectLite> {
     let active = read_active_project().await;
-    match project_mismatch(project_id, active.as_ref()) {
-        None => active,
+    match project_mismatch(project_id, &active) {
+        None => active.ok().flatten(),
         Some(why) => {
             eprintln!("[camerata-ui] chat: {reader} refused: {why}");
             None

@@ -252,11 +252,14 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
             ctx_res.restart();
         }
     });
+    // The project the chat context names (#1168). A memo, so the development-state read below
+    // depends on the id alone: the tick restarts `ctx_res` every 2.5 s, and a restart that names the
+    // same project changes nothing here (a memo notifies its readers only when its value changes).
+    let named_id = use_memo(move || ctx_res.read().clone().flatten().map(|c| c.project.id));
     let uow_res = use_resource(move || {
         let _ = refresh_tick();
         let open_project = project_open_sig();
-        // The project the chat context names (#1168): the development state is read only for it.
-        let named = ctx_res.read().clone().flatten().map(|c| c.project.id);
+        let named = named_id();
         async move {
             match (open_project, named) {
                 (true, Some(id)) => fetch_uow_snapshot(&id).await,
