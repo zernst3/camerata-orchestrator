@@ -215,9 +215,13 @@ jobs:
             MODEL_NAME="DeepSeek via OpenRouter (${OPENROUTER_MODEL})"
             MODEL_TEXT="$MODEL_NAME"
             CLAUDE_MODEL="$OPENROUTER_MODEL"
+            # Under --bare, Anthropic auth is strictly ANTHROPIC_API_KEY or an apiKeyHelper given
+            # through --settings (claude --help, 2.1.345). The helper prints the key from the env.
+            AUTH_ARGS=(--settings '{"apiKeyHelper":"printf %s \"$OPENROUTER_API_KEY\""}')
             PROVIDER_ENV=(
               ANTHROPIC_BASE_URL=https://openrouter.ai/api
               ANTHROPIC_AUTH_TOKEN="$OPENROUTER_API_KEY"
+              OPENROUTER_API_KEY="$OPENROUTER_API_KEY"
               ANTHROPIC_API_KEY=
               ANTHROPIC_DEFAULT_SONNET_MODEL="$OPENROUTER_MODEL"
               ANTHROPIC_DEFAULT_OPUS_MODEL="$OPENROUTER_MODEL"
@@ -231,6 +235,7 @@ jobs:
             esac
             MODEL_TEXT="${MODEL_NAME} (${MODEL})"
             CLAUDE_MODEL="$MODEL"
+            AUTH_ARGS=()
             PROVIDER_ENV=(ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY")
           fi
           # The first line of the prompt names the files to read first and the model for the trailer:
@@ -251,6 +256,7 @@ jobs:
             "${PROVIDER_ENV[@]}" \
             claude --bare -p "$PROMPT" \
               --model "$CLAUDE_MODEL" \
+              "${AUTH_ARGS[@]}" \
               --max-turns "$MAX_TURNS" \
               --max-budget-usd "$MAX_BUDGET_USD" \
               --output-format json \
@@ -286,14 +292,16 @@ jobs:
       # file and every commit is searched for the literal key (scripts/agent-build-scan.sh). On a
       # match the output is withheld (only a numbers-only usage file is kept), this step fails the
       # run and publish says so in its comment. The keys are in this step's env only; they are never
-      # printed. Both provider keys are scanned for; an unset secret is empty and adds no pattern.
+      # printed. Only the run's own provider key is scanned for.
       - name: Scan the output for the API key
         id: scan
         if: ${{ always() }}
         working-directory: work
         env:
-          SCAN_SECRET: ${{ secrets.ANTHROPIC_API_KEY }}
-          SCAN_SECRET_2: ${{ secrets.OPENROUTER_API_KEY }}
+          # Only this run's own provider key, never both: this step runs after the agent had the
+          # runner. Each term is empty unless it is the run's provider, so a missing secret for
+          # that provider stays empty and the scan fails closed (it never falls back to the other key).
+          SCAN_SECRET: ${{ format('{0}{1}', inputs.provider == 'openrouter' && secrets.OPENROUTER_API_KEY || '', inputs.provider == 'anthropic' && secrets.ANTHROPIC_API_KEY || '') }}
           ISSUE: ${{ inputs.issue }}
           RUN_ID: ${{ github.run_id }}
           OUT: ${{ runner.temp }}/agent-out

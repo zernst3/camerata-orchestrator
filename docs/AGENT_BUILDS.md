@@ -71,7 +71,19 @@ must be empty.
 id. Every flag (`--tools`, `--allowedTools`, `--disallowedTools`, `dontAsk` and the rest) is
 identical. With `provider=anthropic` nothing changes: the same environment, and the OpenRouter secret
 is never read into that step. The Anthropic key is likewise not read into an openrouter run's step.
-The key scan looks for both keys. The co-author trailer names the model, for example
+The key scan looks only for the run's own provider key (never both: the scan step runs after the
+agent had the runner, so it is not handed a key the run did not use). A missing or short secret for
+that provider fails closed.
+
+**Auth under `--bare`.** `claude --help` (2.1.345) says of `--bare`: "Anthropic auth is strictly
+ANTHROPIC_API_KEY or apiKeyHelper via --settings (OAuth and keychain are never read)". So an
+`ANTHROPIC_AUTH_TOKEN` alone may not authenticate. The openrouter run therefore also passes
+`--settings` with an inline `apiKeyHelper` that prints `OPENROUTER_API_KEY` from the environment
+(which is added to the `env -i` allow list for that provider), and keeps `--bare` so the repository's
+own settings and hooks are not loaded. The smoke run is what proves it. If the smoke run fails
+auth, try dropping `ANTHROPIC_AUTH_TOKEN` and keeping only the helper, or the reverse, or setting
+`ANTHROPIC_API_KEY` to the OpenRouter key (the endpoint takes it as a bearer token); do not drop
+`--bare`. The co-author trailer names the model, for example
 `DeepSeek via OpenRouter (<slug>)`.
 
 **Cost.** `--max-budget-usd` is still passed, but Claude Code prices by its own table for Anthropic

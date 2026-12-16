@@ -136,29 +136,6 @@ if [ "$(id -u)" -ne 0 ]; then
   unset GITHUB_OUTPUT
 fi
 
-# two secrets: SCAN_SECRET_2 (the OpenRouter key) is scanned too; an empty one matches nothing
-KEY2="sk-or-v1-FAKEOTHERKEY-9876543210fedcba"
-scan2() { SCAN_SECRET="${1-$KEY}" SCAN_SECRET_2="${2-$KEY2}" "$SCAN" "$base/out" "$START" refs/heads/agent/7-555 > "$base/scan.out" 2>&1; }
-fresh_out; scan2 || fail "clean output refused with two secrets: $(cat "$base/scan.out")"
-[ -f "$base/out/agent.bundle" ] || fail "two secrets: clean files removed"
-fresh_out; echo "leak $KEY2" >> "$base/out/pr-summary.md"
-if scan2; then fail "second key not detected"; fi
-grep -qF -- "$KEY2" "$base/scan.out" && fail "the scan printed the second key" || true
-[ -f "$base/out/withheld.txt" ] || fail "second key: no withheld marker"
-fresh_out; echo "leak $KEY" >> "$base/out/pr-summary.md"
-if scan2; then fail "first key not detected with two secrets"; fi
-fresh_out; echo "leak $KEY2" >> "$base/out/pr-summary.md"
-if scan2 "" "$KEY2"; then fail "second key not detected with an empty first secret"; fi
-fresh_out; echo "ordinary text" >> "$base/out/pr-summary.md"
-scan2 "$KEY" "" || fail "an empty second secret broke a clean scan: $(cat "$base/scan.out")"
-fresh_out; echo "ordinary text" >> "$base/out/pr-summary.md"
-scan2 "" "$KEY2" || fail "an empty first secret broke a clean scan: $(cat "$base/scan.out")"
-fresh_out; if scan2 "" ""; then fail "two empty secrets accepted"; fi
-fresh_out; if scan2 "$KEY" "short"; then fail "a short second secret accepted"; fi
-fresh_out; git checkout -q agent/7-555; echo "t=$KEY2" >> f; git commit -q -am leak2
-if scan2; then fail "second key in a commit not detected"; fi
-git reset -q --hard HEAD~1
-
 # fail closed: no key to scan for
 fresh_out; if scan ""; then fail "empty key accepted"; fi
 
