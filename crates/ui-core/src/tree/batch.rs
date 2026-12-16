@@ -71,6 +71,10 @@ pub struct BatchPlan {
     /// decided on the row itself). The ruling is then written on that row by name, as a site
     /// decision, which is the ruling its hold needs; a place record would write nothing.
     pub by_name: Option<String>,
+    /// A Confirmed or Tech debt place decision on a held head that also writes other ticked
+    /// rules (#1200): the head's site key and rule, ruled on by name in a second record beside the
+    /// place record, so the row the reviewer pressed the button on does not stay held.
+    pub head_by_name: Option<(String, PlanRule)>,
 }
 
 /// Whether a Fix or rule group decision covers a row the gate needs a decision on: not one the
@@ -94,6 +98,24 @@ pub fn offers_apply(row: &SiteRow, covers: bool) -> bool {
 /// (#333): that ruling is about the rules it names, so the server applies it to none of them.
 pub fn offers_apply_after(decision: &camerata_api_types::decisions::Decision) -> bool {
     !decision.kept_own.is_empty() && !decision.is_closing_place_ruling()
+}
+
+/// The rows that kept their own decision, as the bar offers to apply to. Empty when the record
+/// lists the held head the same commit ruled on by name (#1200): the server's apply action takes
+/// no row list and would write a record on that head too, replacing the ruling just typed, so no
+/// offer is made. The other kept rows stay decidable by name.
+pub fn kept_own_to_offer(
+    decision: &camerata_api_types::decisions::Decision,
+    plan: &BatchPlan,
+) -> Vec<String> {
+    let head_is_kept = plan
+        .head_by_name
+        .as_ref()
+        .is_some_and(|(key, _)| decision.kept_own.contains(key));
+    if head_is_kept {
+        return Vec::new();
+    }
+    decision.kept_own.clone()
 }
 
 /// Whether a decision on `node` is made on a Fix or a rule group, the nodes whose critical and
@@ -188,6 +210,7 @@ pub fn batch_plan(
         covers_needing_decision: 0,
         decided_alone: Vec::new(),
         by_name: None,
+        head_by_name: None,
     };
     let covers = covers_needing_decision(node);
     for row in rows {
@@ -389,6 +412,42 @@ pub fn decision_request(
     })
 }
 
+/// The second request of a Confirmed or Tech debt place decision on a held head that also writes
+/// other rules (#1200): the head's own decision, by name, with the same reason. `None` for any
+/// other plan.
+pub fn head_by_name_request(
+    plan: &BatchPlan,
+    reason: &str,
+    run_id: &str,
+) -> Result<Option<NewDecisionReq>, BatchError> {
+    let Some((key, _)) = &plan.head_by_name else {
+        return Ok(None);
+    };
+    if reason.trim().is_empty() {
+        return Err(BatchError::ReasonRequired);
+    }
+    Ok(Some(site_decision_request(
+        key,
+        plan.state.clone(),
+        reason,
+        run_id,
+    )))
+}
+
+/// How many rows a committed plan changed, for the undo bar: the rows the place record writes
+/// plus every other record the commit wrote (#1200: the held head ruled on by name).
+pub fn committed_row_count(plan: &BatchPlan, other_records: &[String]) -> usize {
+    plan.keys.len() + other_records.len()
+}
+
+/// The rule of the held head a place decision also rules on by name, or a plain phrase.
+pub fn head_rule_name(plan: &BatchPlan) -> String {
+    plan.head_by_name
+        .as_ref()
+        .map(|(_, r)| r.rule_id.clone())
+        .unwrap_or_else(|| "the held row".to_string())
+}
+
 /// The request that records one site's decision from the keyboard or the pane.
 pub fn site_decision_request(
     key: &str,
@@ -437,6 +496,11 @@ impl BatchError {
 pub struct TreeUndo {
     /// The decision record to revoke (the node record revokes its per-site records too).
     pub decision_id: String,
+    /// Further records the same commit wrote, revoked after `decision_id` (#1200: the head's own
+    /// decision beside a place record). Empty for every other decision.
+    pub also_revoke: Vec<String>,
+    /// The rule of the row `also_revoke` holds the record of, for the words of a half-done undo.
+    pub also_rule: String,
     pub message: String,
     pub armed_at_ms: u64,
     /// Set once the undo was pressed: the dock stays in place, spent (#779).
@@ -462,6 +526,8 @@ impl TreeUndo {
     pub fn for_batch(decision_id: &str, count: usize, state: TriageState, now_ms: u64) -> Self {
         Self {
             decision_id: decision_id.to_string(),
+            also_revoke: Vec::new(),
+            also_rule: String::new(),
             message: format!(
                 "{} {} {}.",
                 thousands(count),
@@ -478,11 +544,36 @@ impl TreeUndo {
     pub fn for_site(decision_id: &str, state: TriageState, now_ms: u64) -> Self {
         Self {
             decision_id: decision_id.to_string(),
+            also_revoke: Vec::new(),
+            also_rule: String::new(),
             message: format!("1 row {}.", past_tense(state)),
             armed_at_ms: now_ms,
             used: false,
             done: false,
         }
+    }
+
+    /// The bar also revokes `ids`, the other records the same commit wrote, after its own. `rule`
+    /// names the row they belong to.
+    pub fn with_also_revoke(mut self, ids: Vec<String>, rule: &str) -> Self {
+        self.also_revoke = ids;
+        self.also_rule = rule.to_string();
+        self
+    }
+
+    /// The bar for what is left after a half-done undo: the records in `left` (the first is
+    /// revoked, the rest after it), armed again at `now_ms` so Undo can be pressed once more.
+    pub fn left_after_partial_undo(&self, left: &[String], now_ms: u64) -> Option<Self> {
+        let (first, rest) = left.split_first()?;
+        Some(Self {
+            decision_id: first.clone(),
+            also_revoke: rest.to_vec(),
+            also_rule: self.also_rule.clone(),
+            message: format!("The ruling on {} is still in place.", self.also_rule),
+            armed_at_ms: now_ms,
+            used: false,
+            done: false,
+        })
     }
 
     /// The bar with `note` after its words, when there is one: what the decision replaced
@@ -617,6 +708,18 @@ pub fn stale_summary_note(node: &TreeNodeView) -> Option<String> {
         "Your edit (stale, the model's summary changed): {}",
         edit.new
     ))
+}
+
+/// The name of the pane button that makes `state`, for the words that tell a reviewer to press it
+/// again.
+pub fn decision_button_label(state: &DecisionState) -> &'static str {
+    match state {
+        DecisionState::Confirmed => "Confirmed",
+        DecisionState::TechDebtNow | DecisionState::TechDebtLater => "Tech debt",
+        DecisionState::Ignored => "Ignored",
+        DecisionState::FalsePositive => "False positive",
+        _ => "the decision",
+    }
 }
 
 #[cfg(test)]
