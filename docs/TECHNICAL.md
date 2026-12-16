@@ -11338,18 +11338,34 @@ variables), so a machine's global excludes file or LFS filter cannot change an a
 need a system git to compare against: where none is installed they print `SKIPPED` and return
 (never marked ignored).
 
-**A git fixture is quiet (#1208).** A test that makes a repository with the system git starts every
-git call with `test_git::DETERMINISTIC_GIT` (`gc.auto=0`, `gc.autoDetach=false`,
-`maintenance.auto=false`, `maintenance.autoDetach=false`, `core.fsmonitor=false`,
-`core.untrackedCache=false`). Without them a commit may start an auto `gc` or a maintenance run that
-detaches and outlives the call, and git makes and removes files under `.git` (locks, temporary
-objects) while the test copies or reads the folder: `a_repository_link_moved_to_another_folder_is_refused`
-failed at random in CI with `NotFound` at the file copy for that reason. `run_store/fixture_git_tests.rs`
-holds the guards: git's own trace (`GIT_TRACE2_EVENT`) shows every top-level fixture call started with
-the settings, and no process is left running in the fixture's folders when the fixture returns
-(Linux). `tree_moves_tests::copy_folder` names the step and the path of any failure, and skips
-nothing: a vanished file is a fixture bug to cure at its source, never to step over. A new fixture
-helper that runs git passes `DETERMINISTIC_GIT` before the subcommand.
+**A git fixture is quiet (#1208).** Every `git` a test starts passes `test_git::DETERMINISTIC_GIT`
+(`gc.auto=0`, `gc.autoDetach=false`, `maintenance.auto=false`, `maintenance.autoDetach=false`,
+`core.fsmonitor=false` and `core.untrackedCache=false`) right after `Command::new("git")`, before the
+subcommand. Without them a commit's automatic maintenance may run detached (git 2.47 and later do so):
+the detached run takes `.git/objects/maintenance.lock` and removes it a moment after the commit has
+returned. That is the cause of the random `NotFound` in
+`a_repository_link_moved_to_another_folder_is_refused`, and it is proven: on CI (git 2.56.1) with the
+fixture on git's default settings the test failed with `copy_folder failed: copy
+<tmp>/acme-api-first/.git/objects/maintenance.lock: No such file or directory`, the copy having listed
+the lock and found it gone. A sandbox with git 2.43 never shows it (there the maintenance run is
+synchronous), so a fixture that passes on a laptop proves nothing about it.
+
+- **Where.** All test code in the workspace that starts git: the shared fixtures (`test_git::git`,
+  `tree_state_tests::system`) and every test that spawns git itself, in `camerata-server`, `camerata`
+  (the command line crate), `camerata-ui` and `camerata-checks` (which keeps its own copy of the
+  constant, as it cannot depend on the server). Not covered by design: a `--version` probe, product
+  code and `tests/git_env_isolation.rs` (it tests how the product isolates git from `GIT_*` variables;
+  its one call is a plain read).
+- **Guards.** `camerata-test-env/tests/quiet_git_fixtures.rs` fails when a test starts git without the
+  constant. `run_store/fixture_git_tests.rs` checks, from git's own trace (`GIT_TRACE2_EVENT`), that
+  every top-level fixture call carries the settings and that no `maintenance --detach` run starts, and
+  watches `.git` for 400 ms after the fixture returns for a file that appears or vanishes. It also
+  checks (Linux) that no process is left in the fixture's folders. The trace test needs the git of a
+  CI runner to bite: on git 2.43 it passes even on the default settings.
+- **The copy.** `tree_moves_tests::copy_folder` names the step and the path of any failure and skips
+  nothing: a vanished file is a fixture bug to cure at its source, never to step over.
+- **A new test that starts git** passes `DETERMINISTIC_GIT` the same way; the scan names the line when
+  it does not.
 
 **Speed.** `perf_history_and_stamp_beside_the_system_git` in `onboard/git_reads_tests.rs` is an
 on-demand harness (`CAMERATA_PERF_REPO`, `CAMERATA_PERF_PATHS`, `--ignored`) that times the history
