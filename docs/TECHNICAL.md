@@ -8802,6 +8802,28 @@ So High A ruled out by name, then the whole place ruled on from the promoted Med
 the route and released by the gate, with `carrier` naming B on the second record (A on the first).
 `decisions/place_head_tests.rs` goes from the route through the real export to the real gate.
 
+- **Confirmed or Tech debt on a held head (#1200)**: `place_plan_ruling` for a non-closing state
+  calls `place_plan`; when the state is Confirmed, Tech debt now or Tech debt later and the head
+  row's own `held` is set (the server's hold, not `needs_own_decision`, which is true for a
+  decided critical row too), it applies `rule_on_a_left_out_head_by_name` as a ruling does, so the
+  plan writes the head's own site decision (`by_name`, no `ruling_scope`) and the prompt says so.
+  A held member that is not the head, a merged member and a head decided alone stay left out.
+  When the plan also writes other ticked rules (`keys` not empty), the head is not folded into
+  that record: `BatchPlan::head_by_name` holds its key and rule, `batch::head_by_name_request`
+  builds its site decision (same reason), and the head stays in the place record's `except`.
+  `commit_batch_partial` posts the head's decision first, then the place record. It answers both
+  ids; a place record refused after the head was written is a `CommitFailure` carrying the head's
+  id, on which the screen closes the prompt, arms Undo for the head's record and refreshes (a
+  second press then rebuilds the plan from the decided row and writes no second head record). The
+  undo bar counts `batch::committed_row_count` rows and revokes through `revoke_undo`: the place
+  record first, then `TreeUndo::also_revoke`. A refused later revoke is an `UndoFailure` saying the
+  place record was undone and naming what is left, and `TreeUndo::left_after_partial_undo` arms
+  Undo again for it. The server's apply-to-kept action takes no row list, so
+  `batch::kept_own_to_offer` answers an empty list (no offer) when the record's `kept_own` holds
+  the head ruled on by name. A decided critical row that a place plan leaves out is worded as
+  keeping its own decision (`LeftOutWhy::KeptOwn`), not as needing one. The failure message names
+  the pressed button (`batch::decision_button_label`).
+
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every
   member whose live record already closes it (a rule ruled out by name keeps its ruling). Over what

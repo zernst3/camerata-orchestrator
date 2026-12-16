@@ -606,6 +606,9 @@ pub struct RecordingWrites {
     pub log: RefCell<Vec<Written>>,
     /// When set, every write is refused with this message.
     pub refuse: RefCell<Option<String>>,
+    /// When set, every write after this many have been logged is refused (a later write of one
+    /// commit fails after an earlier one went through).
+    pub refuse_after: RefCell<Option<usize>>,
     /// The rows a group decision it records says kept their own decision.
     pub kept_own: RefCell<Vec<String>>,
     /// How many rows a group decision it records says replaced a stale decision (#798). A site
@@ -615,10 +618,15 @@ pub struct RecordingWrites {
 
 impl RecordingWrites {
     fn refused(&self) -> Option<ReviewSourceError> {
-        self.refuse
+        if let Some(m) = self.refuse.borrow().as_ref() {
+            return Some(ReviewSourceError { message: m.clone() });
+        }
+        self.refuse_after
             .borrow()
-            .as_ref()
-            .map(|m| ReviewSourceError { message: m.clone() })
+            .filter(|n| self.log.borrow().len() >= *n)
+            .map(|_| ReviewSourceError {
+                message: "The place was refused.".to_string(),
+            })
     }
 
     fn next_id(&self) -> String {
