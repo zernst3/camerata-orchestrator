@@ -1309,7 +1309,7 @@ fn the_escalation_sentence_reads_every_shape() {
         .insert("secret_exposure".to_string(), 17);
     assert_eq!(
         block.sentence(),
-        "Escalated 347 of a budget of 300 (47 over, all unauthenticated reach at critical, and secret exposure at high or critical)"
+        "Escalated 347 of a budget of 300 (47 over, all unauthenticated reach or secret exposure at high or critical)"
     );
     block
         .over_budget_by_reason
@@ -1346,8 +1346,8 @@ fn the_escalation_sentence_names_a_row_a_hold_lifted_and_never_claims_its_reason
         .insert("unauthenticated_reach".to_string(), 1);
     assert_eq!(
         block.sentence(),
-        "Escalated 22 of a budget of 20 (2 over, all unauthenticated reach at critical, and rows \
-         held for a decision at high or critical with a security reason)"
+        "Escalated 22 of a budget of 20 (2 over, all unauthenticated reach at high or critical, \
+         and rows held for a decision at high or critical with a security reason)"
     );
     // Only held rows past the budget: the reason is not claimed at critical.
     block
@@ -1389,7 +1389,13 @@ fn the_ledger_counts_a_row_only_its_hold_lifted_and_not_one_its_reason_lifts() {
     for (c, slot) in candidates.iter_mut().zip([1, 2, 2, 3]) {
         c.slot = slot;
     }
-    let allowed = EscalationReason::default_over_budget_set();
+    // The default set less unauthenticated reach: a high passes the budget for every reason in
+    // the set, as a critical does (#1133), so with the reason in the set b would pass on its
+    // reason and no row would be lifted by its hold alone.
+    let allowed: Vec<EscalationReason> = EscalationReason::default_over_budget_set()
+        .into_iter()
+        .filter(|r| *r != EscalationReason::UnauthenticatedReach)
+        .collect();
     let mut budget = EscalationBudget::compute(1.0, 1, 0);
     camerata_api_types::review::re_mark(&mut candidates, &mut budget, &allowed);
     assert!(candidates.iter().all(|c| c.escalated));

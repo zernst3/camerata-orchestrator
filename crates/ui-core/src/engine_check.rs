@@ -243,11 +243,10 @@ pub fn card_state_text(state: &CardState) -> String {
             with_error("No, corrected: the corrected version is what ships", *error)
         }
         CardState::CorrectedHeld { error, hold } => {
-            let way = match hold {
-                HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision => {
-                    "set its severity, confirm it or mark it a false positive"
-                }
-                _ => "decide it",
+            let way = if hold.needs_own_decision() {
+                "set its severity, confirm it or mark it a false positive"
+            } else {
+                "decide it"
             };
             with_error(
                 &format!("No: corrected, but held from export until you {way}"),

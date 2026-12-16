@@ -37,11 +37,14 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use camerata_server::decisions::{
+    DecisionCtx, DecisionState, DecisionStore, NewDecisionReq, Scope,
+};
 use camerata_server::dep_audit::DEP_AUDIT_RULE_ID;
 use camerata_server::onboard::{
     AuditedRef, CoverageNote, Finding, LanguageVolume, ScanProvenance, ScanReport,
 };
-use camerata_server::report_export::{self, DispositionWire, ReportOptions};
+use camerata_server::report_export::{self, DispositionWire, ReportOptions, ReviewedReport};
 use camerata_server::xlsx_export;
 
 fn finding(rule_id: &str, repo: &str, path: &str, line: usize, severity: &str) -> Finding {
@@ -55,15 +58,26 @@ fn finding(rule_id: &str, repo: &str, path: &str, line: usize, severity: &str) -
     }
 }
 
-#[tokio::test]
-#[ignore = "writes sample-report/ fixtures on demand; not part of the normal test gate"]
-async fn regenerate_sample_report() {
-    // ═══ The fixture: a two-repo Supabase-backed portal, hand-built like the report_export
-    // unit tests' `report_with()` helper — NOT run through the real scanner. Only the
-    // downstream serializer + Typst compiler are "real" here (see module doc comment). ═══
-    const PORTAL: &str = "harbor-portal";
-    const EDGE: &str = "harbor-edge-functions";
+/// The two repositories of the sample.
+const PORTAL: &str = "harbor-portal";
+const EDGE: &str = "harbor-edge-functions";
+/// The project the sample's decisions are recorded under (the store is in memory).
+const PROJECT: &str = "harbor-sample";
+/// The open storage bucket: the high the PO approved as Confirmed in the public sample.
+const STORAGE_RULE: &str = "SUPABASE-STORAGE-PUBLIC-BUCKET-1";
+/// The filename stem of the sample package.
+const STEM: &str = "camerata-sample-audit";
 
+/// The sample inspection as the app holds it before an export: the hand-built report and the
+/// store its reviewer's decisions are recorded in.
+struct Sample {
+    report: ScanReport,
+    decisions: DecisionStore,
+}
+
+/// The sample's ten findings, hand-built like the report_export unit tests' `report_with()`
+/// helper and NOT run through the real scanner.
+fn sample_findings() -> Vec<Finding> {
     // ── 6 real (non-FP) code findings, hitting all four matrix buckets ──────────────────
     let mut rls_enabled = finding(
         "SUPABASE-RLS-ENABLED-1",
@@ -84,7 +98,7 @@ async fn regenerate_sample_report() {
     // serializer mechanically lifts out (`defect_headline`) — the owner's own target voice
     // ("profiles table has no RLS: all member PII publicly readable and writable with the
     // anon key.") — with the remainder of the paragraph supplying the supporting evidence.
-    rls_enabled.detail = "The profiles table has no RLS: all member PII is publicly readable and writable with the anon key. No migration in the timeline ever enables Row Level Security on it, verified by replaying supabase/migrations in order. The anon (public) API key ships in the frontend bundle, so this is exploitable by anyone on the internet with no authentication. No evidence of RLS in the repository is not the same as RLS being disabled in production; confirm against the live database before remediation, since dashboard changes are not visible to a repository scan.".to_string();
+    rls_enabled.detail = "The profiles table has no RLS: all member PII is publicly readable and writable with the anon key. No migration in the timeline ever enables Row Level Security on it, verified by replaying supabase/migrations in order. The anon (public) API key ships in the frontend bundle, so this is exploitable by anyone on the internet with no authentication. No evidence of RLS in the repository is not the same as RLS being disabled in production; confirm against the live database before remediation, since dashboard changes are not visible in the repository.".to_string();
 
     let mut key_service_role = finding(
         "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1",
@@ -218,72 +232,106 @@ async fn regenerate_sample_report() {
     // serializer — 10 reviewed, 3 excluded as false positives, 6 real code findings + 1
     // dependency advisory make up the remaining 7. Nothing is hand-typed independently.
     assert_eq!(all_findings.len(), 10);
+    all_findings
+}
 
-    // ── Dispositions: one Ignored (NOT client-confirmed), rest left Unresolved (the FPs are ──
-    // keyed here too). Item 4 (never fabricate a client disposition): this fixture represents
-    // a realistic PRE-ENGAGEMENT external scan of an OSS-style repo — there is no client yet
-    // to have confirmed anything, so `confirmed_by_client` is `false` on every entry (the
-    // false-positive dispositions are the auditor's own triage call and don't route through
-    // this flag at all; it only shapes the `Ignored` rendering).
-    let mut dispositions: HashMap<String, DispositionWire> = HashMap::new();
-    dispositions.insert(
-        report_export::finding_key(&fn_by_rule(&all_findings, "SEC-NO-RAW-SQL-CONCAT-1")),
-        DispositionWire {
-            state: "FalsePositive".to_string(),
-            reason: "internal reporting script, not a user-facing query path".to_string(),
-            bucket: String::new(),
-            confirmed_by_client: false,
-        },
-    );
-    dispositions.insert(
-        report_export::finding_key(&fn_by_rule(&all_findings, "SEC-NO-HARDCODED-SECRETS-1")),
-        DispositionWire {
-            state: "FalsePositive".to_string(),
-            reason: "test fixture constant, not a live credential".to_string(),
-            bucket: String::new(),
-            confirmed_by_client: false,
-        },
-    );
-    dispositions.insert(
-        report_export::finding_key(&fn_by_rule(&all_findings, "ARCH-NO-SECRETS-IN-URL-1")),
-        DispositionWire {
-            state: "FalsePositive".to_string(),
-            reason: "the token in the URL is a public, non-secret analytics write-key".to_string(),
-            bucket: String::new(),
-            confirmed_by_client: false,
-        },
-    );
-    // The release gate refuses a critical problem with no decision of its own, so the sample's
-    // two critical problems carry the auditor's own confirmation (not a client's).
-    let edge_jwt = fn_by_rule(&all_findings, "SUPABASE-AUTH-EDGE-JWT-1");
-    for critical in [&rls_enabled, &key_service_role, &edge_jwt] {
-        dispositions.insert(
-            report_export::finding_key(critical),
-            DispositionWire {
-                state: "Confirmed".to_string(),
-                reason: "read in person against the repository and confirmed".to_string(),
-                bucket: String::new(),
-                confirmed_by_client: false,
-            },
-        );
+/// The reviewer's decisions on the sample, each as `(rule id, state, reason)`.
+///
+/// Item 4 (never fabricate a client decision): this fixture represents a realistic
+/// PRE-ENGAGEMENT external inspection of an OSS-style repo. There is no client yet to have
+/// confirmed anything, so no decision carries a client's confirmation; the false positives are
+/// the auditor's own triage call.
+///
+/// The release gate refuses a major problem (critical or high, #1133) with no decision of its
+/// own, so the sample's two critical problems and its open high problems carry the auditor's own
+/// confirmation (not a client's). The other high, the getSession row, carries the auditor's
+/// proposed Ignored, which is a decision.
+fn sample_decisions() -> Vec<(&'static str, DecisionState, &'static str)> {
+    const CONFIRMED: &str = "read in person against the repository and confirmed";
+    vec![
+        (
+            "SEC-NO-RAW-SQL-CONCAT-1",
+            DecisionState::FalsePositive,
+            "internal reporting script, not a user-facing query path",
+        ),
+        (
+            "SEC-NO-HARDCODED-SECRETS-1",
+            DecisionState::FalsePositive,
+            "test fixture constant, not a live credential",
+        ),
+        (
+            "ARCH-NO-SECRETS-IN-URL-1",
+            DecisionState::FalsePositive,
+            "the token in the URL is a public, non-secret analytics write-key",
+        ),
+        (
+            "SUPABASE-RLS-ENABLED-1",
+            DecisionState::Confirmed,
+            CONFIRMED,
+        ),
+        (
+            "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1",
+            DecisionState::Confirmed,
+            CONFIRMED,
+        ),
+        (
+            "SUPABASE-AUTH-EDGE-JWT-1",
+            DecisionState::Confirmed,
+            CONFIRMED,
+        ),
+        (STORAGE_RULE, DecisionState::Confirmed, CONFIRMED),
+        // The auditor's OWN proposed rationale, never invented client dialogue ("team
+        // confirmed..."). No client conversation has happened yet, so the row renders as "Needs
+        // client confirmation (auditor's proposed rationale: ...)", not as an accepted decision.
+        (
+            "SUPABASE-AUTH-GETSESSION-SERVER-1",
+            DecisionState::Ignored,
+            "this looks like a defense-in-depth redirect only; primary authorization appears to \
+             run through RLS at the data layer, but that has not been confirmed with the client \
+             yet",
+        ),
+    ]
+}
+
+/// Records the reviewer's decisions on `findings` in `store`, each through
+/// `DecisionStore::record_site`: the record the app's decide action writes
+/// (`POST /api/projects/:id/decisions`), so the release gate sees the sample's decisions exactly
+/// as it sees a reviewer's. Never a disposition set by hand.
+fn record_sample_decisions(store: &DecisionStore, findings: &[Finding], left_out: Option<&str>) {
+    for (rule, state, reason) in sample_decisions() {
+        if left_out == Some(rule) {
+            continue;
+        }
+        let request = NewDecisionReq {
+            scope: Scope::Site,
+            key: report_export::finding_key(&fn_by_rule(findings, rule)),
+            state,
+            reason: reason.to_string(),
+            decided_by: String::new(),
+            needed_me: None,
+            sample_verdict: None,
+            except: Vec::new(),
+            run_id: String::new(),
+            decided_at: String::new(),
+            ruling_scope: None,
+            replaces: None,
+        };
+        store
+            .record_site(
+                PROJECT,
+                &request,
+                DecisionCtx {
+                    run_id: "sample",
+                    engine_version: "0.4.0",
+                    now: "2026-07-26T16:00:00Z",
+                },
+            )
+            .unwrap_or_else(|e| panic!("the decision on {rule} is recorded: {e}"));
     }
-    dispositions.insert(
-        report_export::finding_key(&auth_getsession),
-        DispositionWire {
-            state: "Ignored".to_string(),
-            // The auditor's OWN proposed rationale — never invented client dialogue ("team
-            // confirmed..."). No client conversation has happened yet, so
-            // `confirmed_by_client: false` renders this as "Needs client confirmation
-            // (auditor's proposed rationale: ...)", not as an accepted disposition.
-            reason: "this looks like a defense-in-depth redirect only; primary authorization \
-                     appears to run through RLS at the data layer, but that has not been \
-                     confirmed with the client yet"
-                .to_string(),
-            bucket: String::new(),
-            confirmed_by_client: false,
-        },
-    );
+}
 
+/// The sample report: two repos of a Supabase-backed portal.
+fn sample_report(all_findings: Vec<Finding>) -> ScanReport {
     // ── What's healthy: 22 audited rules, 6 have real findings -> 16 healthy, exercising ──
     // the S6 cap (10 shown + "6 further rules verified clean").
     let audited_rule_ids = vec![
@@ -312,7 +360,7 @@ async fn regenerate_sample_report() {
     ];
     assert_eq!(audited_rule_ids.len(), 22);
 
-    let report = ScanReport {
+    ScanReport {
         run_id: None,
         tree: None,
         discarded: Vec::new(),
@@ -357,12 +405,12 @@ async fn regenerate_sample_report() {
             CoverageNote { tool_failed: false,
  repo: None,
                 tool: "osv-scanner".to_string(),
-                message: "Dependency scan covers the npm ecosystem via package-lock.json. No manifest was found for other ecosystems.".to_string(),
+                message: "The dependency check covers the npm ecosystem via package-lock.json. No manifest was found for other ecosystems.".to_string(),
             },
             CoverageNote { tool_failed: false,
  repo: None,
                 tool: "osv-scanner".to_string(),
-                message: "Advisory data reflects the scan timestamp; re-run before remediation sign-off.".to_string(),
+                message: "Advisory data reflects the inspection timestamp; re-run before the remediation is reviewed.".to_string(),
             },
         ],
         provenance: ScanProvenance { group_review_model: None,
@@ -402,20 +450,52 @@ async fn regenerate_sample_report() {
         recommendations: std::collections::HashMap::new(),
         failed_passes: Vec::new(),
         ledger: camerata_server::scan_ledger::ScanLedger::new(),
-    };
+    }
+}
 
-    // ═══ Load the REAL bundled rule corpus so citations/domains/titles resolve for real ═══
+/// The sample with every decision of its reviewer.
+fn sample() -> Sample {
+    sample_deciding(None)
+}
+
+/// The sample with every decision of its reviewer but the one on `left_out` (a rule id).
+fn sample_deciding(left_out: Option<&str>) -> Sample {
+    let findings = sample_findings();
+    let decisions = DecisionStore::new();
+    record_sample_decisions(&decisions, &findings, left_out);
+    Sample {
+        report: sample_report(findings),
+        decisions,
+    }
+}
+
+/// The sample as the export reads it: the sealed report with the decisions in the store, through
+/// the overlay the app's export route applies (`apply_overlay`).
+fn reviewed(sample: &Sample) -> ReviewedReport {
+    report_export::apply_overlay(
+        &sample.report.clone().seal(),
+        &sample.decisions.list(PROJECT),
+        &[],
+        &[],
+    )
+}
+
+/// The real bundled rule corpus, so citations, domains and titles resolve for real.
+async fn corpus() -> camerata_rules::RuleSet {
     let corpus_path = camerata_rules::corpus_path();
     let (corpus, corpus_errors) = camerata_rules::load_corpus_lenient(&corpus_path).await;
     assert!(
         corpus_errors.is_empty(),
         "corpus must load cleanly: {corpus_errors:?}"
     );
+    corpus
+}
 
+fn options() -> ReportOptions {
     // No `executive_summary_override` — the narrative shown is `default_narrative`'s REAL
     // output, not hand-written prose (this is the S7 self-consistency fix: the old sample
     // had `is_override: false` while showing hand-written narrative text).
-    let opts = ReportOptions {
+    ReportOptions {
         client_name: "Harbor Community Foundation".to_string(),
         project_title: "Harbor Member Portal".to_string(),
         prepared_by: "Zachary Ernst".to_string(),
@@ -428,16 +508,17 @@ async fn regenerate_sample_report() {
         // no-brand fallback is covered by report_export unit tests, not this fixture.
         brand: "Cantus Works".to_string(),
         ..Default::default()
-    };
+    }
+}
 
-    let json = report_export::build_report_json(
-        &camerata_server::report_export::ReviewedReport::unreviewed(
-            &report.clone().seal(),
-            &dispositions,
-        ),
-        Some(&corpus),
-        &opts,
-    );
+#[tokio::test]
+#[ignore = "writes sample-report/ fixtures on demand; not part of the normal test gate"]
+async fn regenerate_sample_report() {
+    let sample = sample();
+    let corpus = corpus().await;
+    let opts = options();
+
+    let json = report_export::build_report_json(&reviewed(&sample), Some(&corpus), &opts);
 
     // Sanity: the reconciliation M1 was fixing.
     //
@@ -472,15 +553,8 @@ async fn regenerate_sample_report() {
         .expect("write sample-report/data.json");
 
     // ═══ Build the REAL Excel workbook (the xlsx sibling of the PDF, same data pass) ═══
-    let xlsx = xlsx_export::build_workbook(
-        &camerata_server::report_export::ReviewedReport::unreviewed(
-            &report.clone().seal(),
-            &dispositions,
-        ),
-        Some(&corpus),
-        &opts,
-    )
-    .expect("build_workbook must succeed for the sample fixture");
+    let xlsx = xlsx_export::build_workbook(&reviewed(&sample), Some(&corpus), &opts)
+        .expect("build_workbook must succeed for the sample fixture");
     assert_eq!(
         &xlsx[0..2],
         b"PK",
@@ -521,15 +595,12 @@ async fn regenerate_sample_report() {
     );
 
     // ═══ Build + write the REAL json/inspection.json (machine-readable sibling of the xlsx) ═══
-    // Same `report`/`dispositions`/`corpus` inputs as the xlsx above, plus the ALREADY-BUILT
+    // Same reviewed sample and `corpus` inputs as the xlsx above, plus the ALREADY-BUILT
     // `json` (`AuditReportJson`) for provenance/summary reuse — see
     // `xlsx_export::build_findings_export`'s doc comment. Both a standalone file (for Zach
     // to eyeball) and the zip entry below come from this one call.
     let findings_export = xlsx_export::build_findings_export(
-        &camerata_server::report_export::ReviewedReport::unreviewed(
-            &report.clone().seal(),
-            &dispositions,
-        ),
+        &reviewed(&sample),
         Some(&corpus),
         &json,
         &std::collections::HashMap::new(),
@@ -563,9 +634,8 @@ async fn regenerate_sample_report() {
     // The sample ships through the SAME assembly and the SAME release path as a real export
     // (`build_product_package` then `release`), so the fixture mirrors the deliverable exactly:
     // csv/*, json/*, manifest.json, and the release gate's checks. Only the filename stem differs.
-    let sealed_for_zip = report.clone().seal();
     let package = camerata_server::release_gate::build_product_package_with_stem(
-        &camerata_server::report_export::ReviewedReport::unreviewed(&sealed_for_zip, &dispositions),
+        &reviewed(&sample),
         Some(&corpus),
         &opts,
         "camerata-sample-audit",
@@ -592,6 +662,197 @@ async fn regenerate_sample_report() {
     eprintln!(
         "regenerate_sample_report: wrote {} bytes to sample-report/camerata-sample-audit.zip",
         zip_bytes.len()
+    );
+}
+
+/// The sample package as the app's export route builds and releases it: the assembly (which
+/// runs the gate's checks of the data) and then the release gate. `Err` is the refusal.
+async fn sample_release(
+    sample: &Sample,
+) -> Result<camerata_server::release_gate::ReleasedZip, String> {
+    let package = camerata_server::release_gate::build_product_package_with_stem(
+        &reviewed(sample),
+        Some(&corpus().await),
+        &options(),
+        STEM,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    camerata_server::release_gate::release(package).map_err(|e| e.to_string())
+}
+
+/// The site key of the sample's open storage bucket.
+fn storage_key() -> String {
+    report_export::finding_key(&fn_by_rule(&sample_findings(), STORAGE_RULE))
+}
+
+/// PO condition 2 (public sample): the open storage bucket's Confirmed is recorded through the
+/// decision store, the record the app's decide action writes (`POST /api/projects/:id/decisions`
+/// calls `DecisionStore::record_site`), not a disposition set by hand.
+#[test]
+fn the_open_storage_bucket_is_decided_through_the_decision_store() {
+    let sample = sample();
+    let key = storage_key();
+    let records: Vec<_> = sample
+        .decisions
+        .active(PROJECT)
+        .into_iter()
+        .filter(|d| d.key == key)
+        .collect();
+    assert_eq!(
+        records.len(),
+        1,
+        "one decision in the store for the open storage bucket: {records:?}"
+    );
+    assert_eq!(
+        records[0].state,
+        camerata_server::decisions::DecisionState::Confirmed
+    );
+}
+
+/// PO condition 2: the release gate passes the sample because of that decision. Without it the
+/// gate refuses the sample and names the open storage bucket.
+#[tokio::test]
+async fn the_release_gate_passes_the_sample_because_of_the_storage_decision() {
+    let without = sample_deciding(Some(STORAGE_RULE));
+    let why = sample_release(&without)
+        .await
+        .expect_err("without the storage decision the sample is refused");
+    assert!(
+        why.contains("supabase/migrations/20240412_storage.sql"),
+        "the refusal names the open storage bucket: {why}"
+    );
+    assert!(why.contains("(1 problem)"), "and nothing else: {why}");
+
+    sample_release(&sample())
+        .await
+        .unwrap_or_else(|e| panic!("with the decision the sample clears the gate: {e}"));
+}
+
+/// PO condition 1: the exported sample still counts the open storage bucket as a major problem
+/// (high) and lists it, in the PDF, the counts and the workbook. It is not downgraded, hidden or
+/// moved out of the major count.
+#[tokio::test]
+async fn the_exported_sample_counts_the_open_storage_bucket_as_a_major_problem_and_lists_it() {
+    let released = sample_release(&sample())
+        .await
+        .unwrap_or_else(|e| panic!("the sample clears the gate: {e}"));
+    let entries =
+        camerata_server::release_gate::read_zip_entries(&released.bytes).expect("the zip reads");
+    let entry = |suffix: &str| -> &Vec<u8> {
+        entries
+            .iter()
+            .find(|(name, _)| name.ends_with(suffix))
+            .map(|(_, bytes)| bytes)
+            .unwrap_or_else(|| panic!("the package holds {suffix}: {:?}", entries.keys()))
+    };
+
+    // The counts, as json/inspection.json carries them (the PDF prints the same object, which
+    // the gate's own count reconciliation checks): two critical and three high problems.
+    let inspection: serde_json::Value =
+        serde_json::from_slice(entry("json/inspection.json")).expect("inspection.json is JSON");
+    let by_severity = &inspection["counts"]["problems"]["by_severity"];
+    assert_eq!(by_severity["critical"], 2, "{by_severity}");
+    assert_eq!(by_severity["high"], 3, "{by_severity}");
+
+    // Listed as a high, in the action tier, in json/inspection.json.
+    let rows: Vec<&serde_json::Value> = inspection["findings"]
+        .as_array()
+        .expect("the findings")
+        .iter()
+        .filter(|row| row["rule_id"] == STORAGE_RULE)
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["severity"], "high", "{}", rows[0]);
+    assert_eq!(rows[0]["bucket"], "do_now", "{}", rows[0]);
+
+    // Listed in the PDF.
+    let pdf = pdf_extract::extract_text_from_mem(entry(".pdf")).expect("the PDF reads");
+    let pdf = pdf.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        pdf.contains("member-documents storage bucket is public"),
+        "the PDF lists the open storage bucket: {pdf}"
+    );
+
+    // Listed as a high on the workbook's All problems sheet.
+    let grid = camerata_server::release_gate::xlsx_sheet_grid(entry(".xlsx"), "All problems")
+        .expect("the All problems sheet");
+    let row = grid
+        .iter()
+        .find(|row| row.iter().any(|cell| cell.contains("20240412_storage.sql")))
+        .unwrap_or_else(|| panic!("the workbook lists the open storage bucket: {grid:?}"));
+    assert!(
+        row.iter().any(|cell| cell.eq_ignore_ascii_case("high")),
+        "as a high: {row:?}"
+    );
+}
+
+/// Where the saved copy of the sample lives.
+const SAVED_COPY: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/count_surfaces/sample_inspection.json"
+);
+
+/// The saved copy as this generator writes it: the report, and the decisions in the store as the
+/// export reads them (`decisions::wire_dispositions`), keyed in order.
+fn saved_copy_of(sample: &Sample) -> String {
+    let dispositions: std::collections::BTreeMap<String, serde_json::Value> =
+        camerata_server::decisions::wire_dispositions(&sample.decisions.active(PROJECT))
+            .into_iter()
+            .map(|(key, wire)| {
+                (
+                    key,
+                    serde_json::json!({
+                        "state": wire.state,
+                        "reason": wire.reason,
+                        "bucket": wire.bucket,
+                        "confirmed_by_client": wire.confirmed_by_client,
+                    }),
+                )
+            })
+            .collect();
+    let saved = serde_json::json!({ "report": sample.report, "dispositions": dispositions });
+    serde_json::to_string_pretty(&saved).expect("the saved copy serializes") + "\n"
+}
+
+/// The saved copy the count golden and the wording guard read
+/// (`tests/fixtures/count_surfaces/sample_inspection.json`) is this generator's sample: the same
+/// report, and the dispositions the export reads from the decision store
+/// (`decisions::wire_dispositions`). So a word the guard finds in the saved copy is a word the
+/// generator writes, and a fix to one is a fix to both.
+///
+/// To write the saved copy again from the generator, run this test with
+/// `CAMERATA_WRITE_SAMPLE_INSPECTION=1`. It refuses to write when the `CI` variable is set, so a
+/// stray variable in CI cannot make it pass. A change that moves a count then rewrites the count
+/// golden with its own switch.
+#[test]
+fn the_saved_copy_is_the_generators_sample() {
+    let sample = sample();
+    if std::env::var_os("CAMERATA_WRITE_SAMPLE_INSPECTION").is_some() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CAMERATA_WRITE_SAMPLE_INSPECTION is set in CI: the saved copy is never written there"
+        );
+        std::fs::write(SAVED_COPY, saved_copy_of(&sample)).expect("write the saved copy");
+    }
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(SAVED_COPY).expect("the saved copy reads"))
+            .expect("the saved copy is JSON");
+
+    let saved_report: ScanReport =
+        serde_json::from_value(saved["report"].clone()).expect("the saved report loads");
+    assert_eq!(
+        serde_json::to_value(&saved_report).expect("the saved report serializes"),
+        serde_json::to_value(&sample.report).expect("the sample report serializes"),
+        "the saved report is the generator's report"
+    );
+
+    let saved_dispositions: HashMap<String, DispositionWire> =
+        serde_json::from_value(saved["dispositions"].clone()).expect("the saved dispositions");
+    assert_eq!(
+        saved_dispositions,
+        camerata_server::decisions::wire_dispositions(&sample.decisions.active(PROJECT)),
+        "the saved dispositions are the decisions in the generator's store"
     );
 }
 

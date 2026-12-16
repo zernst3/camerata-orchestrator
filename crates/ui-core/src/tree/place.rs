@@ -209,7 +209,7 @@ pub fn place_plan(
             plan.excluded_held.push(key);
             plan.left_out.push((
                 m.rule,
-                LeftOutWhy::Held("critical or unsure, needs a decision of its own".to_string()),
+                LeftOutWhy::Held("major or unsure, needs a decision of its own".to_string()),
             ));
         } else if matches!(m.decision, Some(DecisionState::MergedInto(_))) {
             plan.excluded_merged.push(key);
@@ -567,6 +567,19 @@ mod tests {
         c.needs_own_decision = true;
         let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
         assert_eq!(plan.keys, vec!["key3".to_string()], "{plan:?}");
+    }
+
+    /// #1133: a rule left out because the gate needs its own decision says "major or unsure".
+    #[test]
+    fn a_rule_left_out_for_its_own_decision_says_major_or_unsure() {
+        let mut c = carrier();
+        c.carries[0].needs_own_decision = true;
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert!(
+            plan.left_out.iter().any(|(_, why)| *why
+                == LeftOutWhy::Held("major or unsure, needs a decision of its own".to_string())),
+            "{plan:?}"
+        );
     }
 
     /// A place decision never changes a rule the reviewer decided on the row itself, whatever its

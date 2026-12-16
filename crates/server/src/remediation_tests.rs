@@ -39,13 +39,15 @@ async fn send(app: &Router, uri: &str, body: serde_json::Value) -> (StatusCode, 
     (status, json)
 }
 
+/// A medium row: the work set leaves out a major (critical or high) row with no decision in the
+/// store (#1133), and these tests confirm rows through the request's dispositions.
 fn finding(rule: &str, path: &str, line: usize, snippet: &str) -> Finding {
     Finding {
         repo: "acme/api".to_string(),
         path: path.to_string(),
         line,
         rule_id: rule.to_string(),
-        severity: "high".to_string(),
+        severity: "medium".to_string(),
         snippet: snippet.to_string(),
         ..Finding::default()
     }

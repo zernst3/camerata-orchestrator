@@ -53,7 +53,7 @@
           "path": "src/a.rs",
           "line": 5,
           "rule_id": "SEC-A",
-          "severity": "high",
+          "severity": "medium",
           "kind": {
             "kind": "defect"
           },
@@ -114,7 +114,7 @@
           ],
           "carried_by": null,
           "stage1": {
-            "severity": "high",
+            "severity": "medium",
             "real": "",
             "effort": null,
             "confidence": null,

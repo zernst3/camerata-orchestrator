@@ -44,7 +44,7 @@ fn reviewed() -> ReviewedReport {
     let sealed = placed_report();
     apply_overlay(
         &sealed,
-        &with_critical_and_unsure_decided(&sealed, &[]),
+        &with_major_and_unsure_decided(&sealed, &[]),
         &[],
         &[],
     )
@@ -290,7 +290,7 @@ fn a_place_is_as_severe_as_its_worst_rule_even_when_a_less_severe_row_carries_it
     let sealed = report.seal();
     let reviewed = apply_overlay(
         &sealed,
-        &with_critical_and_unsure_decided(&sealed, &[]),
+        &with_major_and_unsure_decided(&sealed, &[]),
         &[],
         &[],
     );
@@ -369,7 +369,7 @@ fn a_place_reads_as_a_defect_when_a_departure_carries_one() {
     let sealed = report.seal();
     let reviewed = apply_overlay(
         &sealed,
-        &with_critical_and_unsure_decided(&sealed, &[]),
+        &with_major_and_unsure_decided(&sealed, &[]),
         &[],
         &[],
     );
@@ -493,7 +493,7 @@ fn a_false_positive_neither_carries_nor_is_carried() {
     );
     let reviewed = apply_overlay(
         &sealed,
-        &with_critical_and_unsure_decided(&sealed, &[fp]),
+        &with_major_and_unsure_decided(&sealed, &[fp]),
         &[],
         &[],
     );
