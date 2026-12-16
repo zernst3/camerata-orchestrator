@@ -116,7 +116,7 @@ fn fetch_with(
     // Moving `refs/remotes/origin/*` writes a reflog entry, which needs a committer. A machine
     // that never set `user.name` and `user.email` has none, and the update would fail on every
     // run. A generic one is installed in memory on this handle only: it is not written to
-    // `.git/config`, and a configured identity still wins.
+    // `.git/config`.
     local
         .committer_or_set_generic_fallback()
         .map_err(|e| chain(&e))?;

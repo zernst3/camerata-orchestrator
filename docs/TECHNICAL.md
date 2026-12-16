@@ -2399,7 +2399,7 @@ process (gitoxide, the same `gix` the re-fetch uses) so no `git` program is need
   `classify_git_failure` of the scrubbed message, so no text of the library reaches the caller (the
   scrubbed text is logged). Moving a remote branch writes a reflog entry, which needs a committer,
   so the handle gets gitoxide's generic fallback identity in memory when the machine has none
-  (never written to `.git/config`; a configured identity wins); `update_tests.rs` opens the clone
+  (never written to `.git/config`); `update_tests.rs` opens the clone
   with no git configuration at all to prove it. After a fetch the clone's `.git` folder (except
   `objects`) is searched for the token.
 - `token_guard.rs`: `Token` (its `Debug` prints `Token([hidden])`, it has no `Display`), `scrub` (masks
