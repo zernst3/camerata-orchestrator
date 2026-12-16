@@ -2,29 +2,65 @@
 //! command returns (since git 2.47 a commit's automatic maintenance runs detached and takes
 //! `.git/objects/maintenance.lock` for a moment), and a test that copies or reads `.git` right
 //! after can then see a file vanish: `a_repository_link_moved_to_another_folder_is_refused`
-//! failed at random in CI with `NotFound` for that reason. Every `git` a test starts passes the
-//! shared settings (`camerata_server::test_git::DETERMINISTIC_GIT`: no auto `gc`, no maintenance,
-//! no fsmonitor) right after `Command::new("git")`.
+//! failed at random in CI with `NotFound` for that reason. Every `git` a test starts through a
+//! literal spawn passes the shared settings (`camerata_server::test_git::DETERMINISTIC_GIT`: no auto
+//! `gc`, no maintenance, no fsmonitor) in the lines right after the spawn.
 //!
-//! This scan holds the line: a `Command::new("git")` in test code whose next lines do not name
-//! `DETERMINISTIC_GIT` fails the build. Three kinds are let through, by design:
+//! # What the scan sees
+//!
+//! A spawn written as the literal `Command::new("git")` (std or tokio) or
+//! `camerata_test_env::offline_command("git")`, in test code:
+//! - a file under `tests/` or `test_support/`, or named `*_test.rs`, `*_tests.rs`, `tests_*.rs`,
+//!   `test_*.rs`, `test.rs`, `tests.rs` or `test_support.rs`;
+//! - a file declared by `#[cfg(test)] mod name;` (with or without `#[path]`), and the modules such
+//!   a file declares in turn;
+//! - from the first `#[cfg(test)]` item (an inline module of any name and indent, or a function or
+//!   `use`) or the first `#[test]` or `#[tokio::test]` function of any other file, to its end.
+//!
+//! # What it lets through, by name
+//!
 //! - a version probe (`--version`), which makes no repository;
-//! - product code (before a file's `mod tests {`), which is not a fixture;
-//! - the files in [`EXEMPT`], each with its reason.
+//! - product code (before the first test item of a file), which is not a fixture;
+//! - [`EXEMPT_FILES`], each with its reason;
+//! - a spawn marked `quiet-git-exempt(<name>)` in the three lines before it or the three after,
+//!   where `<name>` is in [`EXEMPT_MARKS`] and the file is the one listed for it.
+//!
+//! # What it cannot see (and so is not checked)
+//!
+//! - a spawn through a variable, an alias or a function (`Command::new(program)`,
+//!   `use Command as Cmd`, a helper in another crate that names git itself): route test git through
+//!   `camerata_server::test_git::git` or a literal spawn instead;
+//! - git started through a shell (`sh -c "git commit"`) or a script file;
+//! - git that the product code under test starts (greenfield, seed and the workspace commands run
+//!   `git commit` themselves): a test of those reads the folder right after, see the follow up issue;
+//! - the position of the settings: they must be in the lines after the spawn, the scan does not
+//!   check that they come before the subcommand.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Files whose git calls are not fixtures, with the reason.
-const EXEMPT: [(&str, &str); 1] = [(
+const EXEMPT_FILES: [(&str, &str); 1] = [(
     "crates/server/tests/git_env_isolation.rs",
     "tests how the product isolates git from the caller's GIT_* variables; its one git call is a plain read",
 )];
 
-/// The spawn the scan looks for, written in two pieces so that this file's own sample code is not
+/// Named exemptions a spawn may carry, with the only files that may carry each.
+const EXEMPT_MARKS: [(&str, &[&str]); 1] = [(
+    "fsmonitor-control",
+    &[
+        "crates/server/src/tests/runs_feedback.rs",
+        "crates/server/src/onboard.rs",
+        "crates/server/src/dev_implement_run.rs",
+    ],
+)];
+
+/// The spawns the scan looks for, written in pieces so that this file's own sample code is not
 /// read as a spawn by the offline lint of `camerata/tests/no_test_downloads.rs`.
 const SPAWN: &str = concat!("Command::", "new(\"git\")");
+const OFFLINE_SPAWN: &str = concat!("offline_command", "(\"git\")");
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -52,39 +88,171 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A file that is test code from its first line: under `tests/` or `test_support/`, or named
-/// `*_test.rs`, `*_tests.rs`, `test.rs` or `tests.rs`.
+/// A file that is test code from its first line, by its place or its name.
 fn is_test_file(relative: &str) -> bool {
     let name = relative.rsplit('/').next().unwrap_or_default();
     relative.contains("/tests/")
         || relative.contains("/test_support/")
         || name.ends_with("_test.rs")
         || name.ends_with("_tests.rs")
+        || name.starts_with("tests_")
+        || name.starts_with("test_")
         || name == "test.rs"
         || name == "tests.rs"
+        || name == "test_support.rs"
 }
 
-/// Lines (1-based) of `Command::new("git")` in test code that are not followed by the settings.
-fn loud_git_calls(relative: &str, text: &str) -> Vec<usize> {
+fn is_cfg_test(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("#[cfg(test)]")
+        || line.starts_with("#[cfg(all(test")
+        || line.starts_with("#[cfg(any(test")
+}
+
+/// `mod name;` (out of line) in `line`: its name.
+fn out_of_line_mod(line: &str) -> Option<&str> {
+    let mut rest = line.trim();
+    if let Some(after) = rest.strip_prefix("pub") {
+        rest = after.trim_start();
+        if rest.starts_with('(') {
+            rest = rest.split_once(')')?.1.trim_start();
+        }
+    }
+    let name = rest.strip_prefix("mod ")?.trim().strip_suffix(';')?;
+    (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(name)
+}
+
+/// The value of `#[path = "x"]` in `line`.
+fn path_attribute(line: &str) -> Option<&str> {
+    let rest = line.trim().strip_prefix("#[path")?;
+    rest.split('"').nth(1)
+}
+
+/// The files the module declarations of `file` name: those under `#[cfg(test)]`, or all of them
+/// when `all` is set (the file is test code itself).
+fn declared_files(file: &Path, text: &str, all: bool) -> Vec<PathBuf> {
     let lines: Vec<&str> = text.lines().collect();
-    let from = if is_test_file(relative) {
+    let dir = file.parent().unwrap();
+    let stem = file.file_stem().unwrap().to_string_lossy();
+    let base = if matches!(&*stem, "lib" | "main" | "mod") {
+        dir.to_path_buf()
+    } else {
+        dir.join(&*stem)
+    };
+    let mut found = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let Some(name) = out_of_line_mod(line) else {
+            continue;
+        };
+        // The attributes right above the declaration.
+        let mut attrs = Vec::new();
+        let mut j = i;
+        while j > 0 && lines[j - 1].trim_start().starts_with("#[") {
+            j -= 1;
+            attrs.push(lines[j]);
+        }
+        if !all && !attrs.iter().any(|a| is_cfg_test(a)) {
+            continue;
+        }
+        let candidates = match attrs.iter().find_map(|a| path_attribute(a)) {
+            Some(path) => vec![dir.join(path)],
+            None => vec![
+                base.join(format!("{name}.rs")),
+                base.join(name).join("mod.rs"),
+            ],
+        };
+        found.extend(candidates.into_iter().filter(|c| c.is_file()));
+    }
+    found
+}
+
+/// Every file that is test code from its first line: by name, by place and by declaration.
+fn test_files(root: &Path, files: &[PathBuf]) -> BTreeSet<PathBuf> {
+    let mut set: BTreeSet<PathBuf> = files
+        .iter()
+        .filter(|f| is_test_file(&relative(root, f)))
+        .cloned()
+        .collect();
+    for file in files {
+        let text = fs::read_to_string(file).unwrap();
+        set.extend(declared_files(file, &text, false));
+    }
+    // The modules a test file declares are test files too.
+    let mut queue: Vec<PathBuf> = set.iter().cloned().collect();
+    while let Some(file) = queue.pop() {
+        let text = fs::read_to_string(&file).unwrap();
+        for child in declared_files(&file, &text, true) {
+            if set.insert(child.clone()) {
+                queue.push(child);
+            }
+        }
+    }
+    set
+}
+
+fn relative(root: &Path, file: &Path) -> String {
+    file.strip_prefix(root)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// Where test code starts in a file that is not test code from its first line: the first
+/// `#[cfg(test)]` item that is not an out of line `mod`, or the first test function.
+fn first_test_item(lines: &[&str]) -> Option<usize> {
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i].trim_start();
+        if line.starts_with("#[test]") || line.starts_with("#[tokio::test") {
+            return Some(i);
+        }
+        if is_cfg_test(line) {
+            // The item the attribute is on: past the other attributes and comments.
+            let mut j = i + 1;
+            while j < lines.len() {
+                let next = lines[j].trim_start();
+                if next.starts_with("#[") || next.starts_with("//") || next.is_empty() {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            if lines.get(j).is_some_and(|l| out_of_line_mod(l).is_none()) {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Lines (1-based) of git spawns in test code that carry no settings, no probe and no exemption.
+fn loud_git_calls(relative: &str, whole_file_is_test: bool, text: &str) -> Vec<usize> {
+    let lines: Vec<&str> = text.lines().collect();
+    let from = if whole_file_is_test {
         0
     } else {
-        match lines.iter().position(|l| l.starts_with("mod tests {")) {
+        match first_test_item(&lines) {
             Some(start) => start,
             None => return Vec::new(),
         }
     };
     let mut loud = Vec::new();
     for (i, line) in lines.iter().enumerate().skip(from) {
-        if !line.contains(SPAWN) {
+        if !(line.contains(SPAWN) || line.contains(OFFLINE_SPAWN)) {
             continue;
         }
         let window = lines[i..lines.len().min(i + 3)].join("\n");
         if window.contains("DETERMINISTIC_GIT") || window.contains("\"--version\"") {
             continue;
         }
-        loud.push(i + 1);
+        let around = lines[i.saturating_sub(3)..lines.len().min(i + 3)].join("\n");
+        let exempt = EXEMPT_MARKS.iter().any(|(name, files)| {
+            around.contains(&format!("quiet-git-exempt({name})")) && files.contains(&relative)
+        });
+        if !exempt {
+            loud.push(i + 1);
+        }
     }
     loud
 }
@@ -96,21 +264,18 @@ fn every_git_a_test_starts_passes_the_deterministic_settings() {
     rust_files(&root.join("crates"), &mut files);
     rust_files(&root.join("tools"), &mut files);
     files.sort();
+    let whole = test_files(&root, &files);
     let mut loud = Vec::new();
-    for file in files {
-        let relative = file
-            .strip_prefix(&root)
-            .unwrap()
-            .to_string_lossy()
-            .replace('\\', "/");
-        // This file names the pattern as data.
+    for file in &files {
+        let relative = relative(&root, file);
+        // This file names the patterns as data.
         if relative.ends_with("test-env/tests/quiet_git_fixtures.rs")
-            || EXEMPT.iter().any(|(path, _)| *path == relative)
+            || EXEMPT_FILES.iter().any(|(path, _)| *path == relative)
         {
             continue;
         }
-        let text = fs::read_to_string(&file).unwrap();
-        for line in loud_git_calls(&relative, &text) {
+        let text = fs::read_to_string(file).unwrap();
+        for line in loud_git_calls(&relative, whole.contains(file), &text) {
             loud.push(format!("{relative}:{line}"));
         }
     }
@@ -124,18 +289,62 @@ fn every_git_a_test_starts_passes_the_deterministic_settings() {
 }
 
 #[test]
+fn every_named_exemption_is_used_in_the_files_that_may_carry_it() {
+    let root = workspace_root();
+    for (name, files) in EXEMPT_MARKS {
+        for file in files {
+            let text = fs::read_to_string(root.join(file)).unwrap();
+            assert!(
+                text.contains(&format!("quiet-git-exempt({name})")),
+                "{file} no longer carries the exemption {name}: remove it from the list"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_scan_sees_a_loud_call_and_lets_the_quiet_ones_through() {
+    let lib = "crates/x/src/lib.rs";
     let loud = format!(
         "mod tests {{\n    fn a() {{\n        {SPAWN}\n            .arg(\"init\");\n    }}\n}}\n"
     );
-    assert_eq!(loud_git_calls("crates/x/src/lib.rs", &loud), vec![3]);
-    let quiet = format!("mod tests {{\n    fn a() {{\n        {SPAWN}\n            .args(crate::test_git::DETERMINISTIC_GIT)\n            .arg(\"init\");\n    }}\n}}\n");
-    assert!(loud_git_calls("crates/x/src/lib.rs", &quiet).is_empty());
+    // Without a `#[cfg(test)]` the module is not known as test code: the item starts it.
+    let loud = format!("#[cfg(test)]\n{loud}");
+    assert_eq!(loud_git_calls(lib, false, &loud), vec![4]);
+    let quiet = loud.replace(".arg(\"init\")", ".args(DETERMINISTIC_GIT)\n.arg(\"init\")");
+    assert!(loud_git_calls(lib, false, &quiet).is_empty());
     let probe = format!("fn a() {{\n    {SPAWN}\n        .arg(\"--version\");\n}}\n");
-    assert!(loud_git_calls("crates/x/tests/a.rs", &probe).is_empty());
-    // Product code, before the test module, is not a fixture.
-    let product = format!("fn run() {{\n    {SPAWN}.arg(\"fetch\");\n}}\nmod tests {{\n}}\n");
-    assert!(loud_git_calls("crates/x/src/lib.rs", &product).is_empty());
+    assert!(loud_git_calls("crates/x/tests/a.rs", true, &probe).is_empty());
+    // Product code, before the first test item, is not a fixture.
+    let product =
+        format!("fn run() {{\n    {SPAWN}.arg(\"fetch\");\n}}\n#[cfg(test)]\nmod checks {{\n}}\n");
+    assert!(loud_git_calls(lib, false, &product).is_empty());
     // A test file is test code from its first line.
-    assert_eq!(loud_git_calls("crates/x/src/a_tests.rs", &product), vec![2]);
+    assert_eq!(
+        loud_git_calls("crates/x/src/a_tests.rs", true, &product),
+        vec![2]
+    );
+    // An indented test module of any name, and a bare test function.
+    let indented = format!("fn p() {{}}\n    #[cfg(test)]\n    mod extra_checks {{\n        fn a() {{ {SPAWN}.arg(\"x\"); }}\n    }}\n");
+    assert_eq!(loud_git_calls(lib, false, &indented), vec![4]);
+    let bare = format!("fn p() {{}}\n#[test]\nfn t() {{ {OFFLINE_SPAWN}.arg(\"x\"); }}\n");
+    assert_eq!(loud_git_calls(lib, false, &bare), vec![3]);
+    // An out of line test module does not start test code in the declaring file.
+    let declared = format!("#[cfg(test)]\nmod extra;\nfn run() {{ {SPAWN}.arg(\"x\"); }}\n");
+    assert!(loud_git_calls(lib, false, &declared).is_empty());
+}
+
+#[test]
+fn an_exemption_needs_its_name_and_its_file() {
+    let marked = format!(
+        "#[test]\nfn t() {{\n    // quiet-git-exempt(fsmonitor-control): plain on purpose\n    {SPAWN}.arg(\"status\");\n}}\n"
+    );
+    let allowed = "crates/server/src/onboard.rs";
+    assert!(loud_git_calls(allowed, false, &marked).is_empty());
+    assert_eq!(
+        loud_git_calls("crates/x/src/other.rs", false, &marked),
+        vec![4]
+    );
+    let unknown = marked.replace("fsmonitor-control", "something-else");
+    assert_eq!(loud_git_calls(allowed, false, &unknown), vec![4]);
 }
