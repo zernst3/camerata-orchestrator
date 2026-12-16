@@ -224,7 +224,10 @@ a click handler that does not hold the target (the liveview marks each such node
 `data-dioxus-id`). Only a press on something inert (the target's own row or region, or a node
 nothing listens on) is pressed again. Wait on what stays, not on a toast: a toast leaves after a few
 seconds and a burst of others pushes it out sooner, so a loaded machine can look for it too late. A
-save or copy is waited on through the platform's call log (`Stack::wait_for_platform_call`). Never
+save or copy is waited on through the platform's call log (`Stack::wait_for_platform_call`). A loop
+that fails on a refusal while it waits for a save reads only error and warning toasts
+(`.toast.error`, `.toast.warning`), never every toast (#1230): an info toast from an earlier step
+can still be up, and the success toast shows as soon as the save is done. Never
 widen `PATIENCE` to get a test through: a wait that runs out is a bug to find.
 
 **Adding a story's seed and screen.** A story extends the harness from its own test file, with no

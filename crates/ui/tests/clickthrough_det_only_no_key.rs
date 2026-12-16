@@ -208,11 +208,17 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
     let path = stack.data.path().join("package-1159.zip");
     stack.script_platform(&json!({ "saves": [path] }));
     stack.click(".export-clear .btn-run", "Export product");
-    // A refusal shows as a toast and no save dialog is asked: say what it read, not a timeout.
+    // A refusal shows as an error toast and no save dialog is asked: say what it read, not a
+    // timeout. Only error and warning toasts count (#1230). Info toasts are not refusals: one from an
+    // earlier step ("Client name saved.") can still be up, and the success toast ("Product export
+    // saved.") shows once the save is done.
     let started = std::time::Instant::now();
     while stack.platform_calls().len() <= calls_before && started.elapsed().as_secs() < 30 {
-        let toast = stack.js_string("T.all('.toast-msg').map(e => e.textContent).join(' | ')");
-        assert!(toast.is_empty(), "the export said: {toast}");
+        let refusal = stack.js_string(
+            "T.all('.toast.error .toast-msg, .toast.warning .toast-msg')\
+             .map(e => e.textContent).join(' | ')",
+        );
+        assert!(refusal.is_empty(), "the export said: {refusal}");
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let save = stack.wait_for_platform_call(
