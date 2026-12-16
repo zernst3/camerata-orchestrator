@@ -135,8 +135,6 @@ const COULD_NOT_PARSE_PREFIX: &str = "dependency audit (osv-scanner) could not p
 /// empty result, and a missing network. A stored reason equal to one of them stays as written; any
 /// other (a process exit with stderr, an install failure, a spawn error, free text) is the tool's
 /// or the system's own words and becomes the fixed wording.
-///
-/// "no network" is kept for reading older stored notes; no current code writes it.
 const ENGINE_REASONS: [&str; 3] = [
     "subprocess timed out after 120 s",
     "it exited normally but produced no output",
