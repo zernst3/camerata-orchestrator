@@ -8829,6 +8829,26 @@ the route and released by the gate, with `carrier` naming B on the second record
   and was refused (`empty_node`, "has no sites") whenever the scan's own rows were left out. It now
   reads `reviewed.report().tree`, the tree the screens show, so an added finding is a member of its
   place like any other row. Test: `place_head_tests::a_place_decision_writes_its_record_over_a_reviewer_added_finding`.
+- **The stale-view guard (#1215)**: because the members are worked out when the request arrives,
+  a row added after the screen was drawn would be covered under a reason written without seeing
+  it. `NewDecisionReq.seen_members` is the list of member keys the screen showed. A node decision
+  without it is refused (`422 members_not_sent`); one whose list lacks a member the server has is
+  refused (`409 members_changed`, "This place changed since you opened it: N row(s) added. Look
+  again and decide.", with Fix or group in place of place for those nodes) and nothing is
+  written. A list entry the server lacks is fine: it can only make the decision cover less. A site
+  decision reads no list. The screens fill it from the rows they read: `BatchPlan.seen` is every
+  site key of the node's pages, and for a place `SiteRow.place_members` (the server's own
+  `PlaceNode.members` of the row's place), so the two sides count one list. The tree and the queue
+  recognise the refusal by `decisions::is_members_changed`, close the prompt, show the message and
+  read the review again. The app never decides a `fix:` node from a page of sites (a Fix has no
+  such page), so a client of the API that decides a Fix sends the list itself.
+- **Split side effects of the reviewed read (#1215)**: a node made by a split is a decidable node
+  and a sealed sub-group that a split emptied is no longer one (`unknown_node`). Undo works by
+  record id and never reads a tree, so it clears a decision on a node whose split was later
+  discarded, the node record and every row it wrote. Apply-to-kept reads the reviewed tree for
+  "was this Fix split", as the decision route does, so a Fix that the screens show split by
+  repository (a row added in a second repository) is refused `fix_was_split` unless one
+  repository's Fix is named. Tests: `decisions::added_finding_guard_tests`.
 
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every

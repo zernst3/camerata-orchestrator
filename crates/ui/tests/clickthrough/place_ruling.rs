@@ -849,3 +849,83 @@ fn confirmed_on_a_held_critical_place_that_carries_a_merged_duplicate_clears_the
     assert_eq!(merges(&stack), merges_before + 1);
     stack.assert_no_model_calls();
 }
+
+/// #1215, the stale screen: the place prompt is open over the rows the screen read, a finding is
+/// added at the place in a second request, then Confirmed is committed. The server refuses it
+/// because the place changed since the screen opened, the toast says so, the prompt closes, the
+/// view reads the review again and no record is written. The place has no held head, so the commit
+/// is the place record alone (a held head's own ruling is written first and stands, as #1200 says).
+#[test]
+fn a_finding_added_after_the_screen_loaded_refuses_the_decision_and_refreshes_the_view() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Clean);
+    let (carrier, _, place) = the_place(&model);
+    press_confirmed_on_the_carrier(&stack, &carrier, &place);
+    // A second request, as another tab would make it: one more rule at the same line.
+    let (status, body) = support::post_json(
+        &format!("{}/added-findings", stack.api),
+        &json!({
+            "repo": "acme/portal",
+            "path": "src/api/profile.rs",
+            "line": 33,
+            "rule_id": "SEC-NO-EVAL-1",
+            "severity": "low",
+            "snippet": PROFILE_SNIPPET,
+            "headline": "SEC-NO-EVAL-1 also matches the profile update",
+            "detail": "Added in a second request after the screen loaded.",
+            "kind": { "kind": "defect" },
+            "reason": "another tab found it",
+            "by": "zach"
+        }),
+    );
+    assert_eq!(status, 200, "{body}");
+    // The added row keeps a record of its own; the refusal must add none.
+    let records_before = stack.store("decisions")["decisions"]
+        .as_array()
+        .unwrap()
+        .len();
+
+    let mark = stack.mark();
+    stack.type_into(
+        ".queue-reason-prompt .queue-reason-input",
+        "",
+        "a real missing owner check",
+    );
+    stack.click(".queue-reason-prompt .queue-prompt-commit", "");
+    stack.wait_for(
+        "the refusal toast",
+        "T.all('.toast-msg').some((e) => e.textContent.includes('changed since you opened it'))",
+    );
+    let toast = stack.text(".toast-msg");
+    assert!(
+        toast.contains("This place changed since you opened it: 1 row added."),
+        "{toast}"
+    );
+    assert_eq!(
+        stack.js("T.count('.queue-reason-prompt')").as_u64(),
+        Some(0),
+        "the prompt is closed"
+    );
+    assert_eq!(
+        stack.store("decisions")["decisions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        records_before,
+        "no record is written"
+    );
+    let after: Vec<String> = stack
+        .requests_since(mark)
+        .iter()
+        .map(|r| format!("{} {}", r.method, r.path()))
+        .collect();
+    let at = after
+        .iter()
+        .position(|r| r.starts_with("POST") && r.ends_with("/decisions"))
+        .unwrap_or_else(|| panic!("the decision was posted: {after:?}"));
+    assert!(
+        after[at + 1..].iter().any(|r| r.contains("/review/")),
+        "the view reads the review again after the refusal: {after:?}"
+    );
+    stack.assert_no_model_calls();
+}

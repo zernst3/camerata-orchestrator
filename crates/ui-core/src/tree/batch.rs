@@ -75,6 +75,9 @@ pub struct BatchPlan {
     /// rules (#1200): the head's site key and rule, ruled on by name in a second record beside the
     /// place record, so the row the reviewer pressed the button on does not stay held.
     pub head_by_name: Option<(String, PlanRule)>,
+    /// Every member key of the node the screen read when the plan was made (#1215). The request
+    /// sends it, so the server refuses a decision over a member the screen never showed.
+    pub seen: Vec<String>,
 }
 
 /// Whether a Fix or rule group decision covers a row the gate needs a decision on: not one the
@@ -211,6 +214,7 @@ pub fn batch_plan(
         decided_alone: Vec::new(),
         by_name: None,
         head_by_name: None,
+        seen: rows.iter().map(|r| r.site_key.clone()).collect(),
     };
     let covers = covers_needing_decision(node);
     for row in rows {
@@ -409,6 +413,7 @@ pub fn decision_request(
         except: plan.except(),
         run_id: run_id.to_string(),
         decided_at: String::new(),
+        seen_members: Some(plan.seen.clone()),
     })
 }
 
@@ -456,6 +461,7 @@ pub fn site_decision_request(
     run_id: &str,
 ) -> NewDecisionReq {
     NewDecisionReq {
+        seen_members: None,
         replaces: None,
         ruling_scope: None,
         scope: Scope::Site,
@@ -781,6 +787,26 @@ mod tests {
             confirmed_by_client: None,
         });
         r
+    }
+
+    /// #1215: the request carries every key the screen read for the node, the rows a decision
+    /// leaves out included, so the server can refuse a decision over a row the screen never read.
+    #[test]
+    fn the_request_sends_every_key_the_screen_read() {
+        let mut rows: Vec<SiteRow> = (0..3).map(plain).collect();
+        rows.push(merged(400));
+        let plan = batch_plan(
+            "sub:X/1",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        let req = decision_request(&plan, "reviewed", "run-1").unwrap();
+        let read: Vec<String> = rows.iter().map(|r| r.site_key.clone()).collect();
+        assert_eq!(req.seen_members, Some(read));
+        // A decision on one site names no list.
+        let site = site_decision_request("k", DecisionState::Confirmed, "r", "run-1");
+        assert_eq!(site.seen_members, None);
     }
 
     #[test]

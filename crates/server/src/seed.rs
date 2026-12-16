@@ -1015,6 +1015,7 @@ impl Seeding {
     }
 
     async fn decide(&self, d: &DecisionSpec, keys: &Keys) -> Result<DecisionRecorded, SeedError> {
+        let mut seen_members = None;
         let (scope, key) = match (&d.site, &d.node_of) {
             (Some(site), None) => (Scope::Site, key_of(keys, site, "overlays.json decisions")?),
             (None, Some(site)) => {
@@ -1035,10 +1036,12 @@ impl Seeding {
                     .inspections()
                     .latest(&self.project_id)
                     .ok_or_else(|| SeedError::Store("the inspection is not saved".into()))?;
-                let node = latest
-                    .report
-                    .tree
-                    .as_ref()
+                // The tree the screens show (its edits and added rows applied), as the route reads
+                // it: the member list a screen would have sent for this node (#1215).
+                let (_, reviewed) =
+                    crate::edits::routes::review_of(&self.state, &self.project_id, &latest);
+                let tree = reviewed.report().tree.as_ref();
+                let node = tree
                     .and_then(|t| {
                         t.nodes
                             .iter()
@@ -1047,6 +1050,7 @@ impl Seeding {
                     .ok_or_else(|| {
                         SeedError::Fixture(format!("{site} is in no node of that level"))
                     })?;
+                seen_members = tree.map(|t| t.batch_members(&node.id));
                 (Scope::Node(node.id.clone()), String::new())
             }
             _ => {
@@ -1056,6 +1060,7 @@ impl Seeding {
             }
         };
         let req = NewDecisionReq {
+            seen_members,
             replaces: None,
             ruling_scope: None,
             scope,

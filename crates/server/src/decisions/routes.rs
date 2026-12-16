@@ -272,9 +272,44 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 );
             }
             let members = tree.batch_members(node_id);
+            // The screen's own list of the members it showed (#1215): the members above are
+            // worked out now, from the tree the screens show, and a row added since the screen
+            // was drawn must not be covered unseen. A missing list is refused, a member the list
+            // lacks is refused, and the screen looks again.
+            let Some(seen) = req.seen_members.as_ref() else {
+                return refusal(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "members_not_sent",
+                    "This decision did not say which rows the screen showed, so it was not \
+                     written. Look again and decide.",
+                );
+            };
+            let seen: std::collections::HashSet<&str> = seen.iter().map(String::as_str).collect();
+            let added = members
+                .iter()
+                .filter(|m| !seen.contains(m.as_str()))
+                .count();
+            if added > 0 {
+                let what = if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
+                    "place"
+                } else if node_id.starts_with(crate::review_tree::FIX_PREFIX) {
+                    "Fix"
+                } else {
+                    "group"
+                };
+                return refusal(
+                    StatusCode::CONFLICT,
+                    "members_changed",
+                    format!(
+                        "This {what} changed since you opened it: {added} {} added. Look again \
+                         and decide.",
+                        if added == 1 { "row" } else { "rows" }
+                    ),
+                );
+            }
             // Held rows are never covered by a batch: the gate needs a ruling on them by name,
             // and an inherited record would hide that nobody looked (spec U3). The one hold
-            // function reads the sealed report the gate reads (the junk mark and the engine's own
+            // function reads the reviewed report the gate reads (the junk mark and the engine's own
             // merges only exist there), and a row the reviewer merged stays out too: a merge is
             // never overwritten by a batch.
             let mut with_held = req.clone();
@@ -695,7 +730,9 @@ pub(crate) async fn apply_to_kept(
     // A decision made on a Fix before it was split by repository covers every repository. The
     // explicit action acts on what the reviewer sees, so it names the per-repository Fix and
     // changes only that repository's rows (#611).
-    if let Some(tree) = latest.report.tree.as_ref() {
+    // The tree the screens show, as `decide` reads it: a tree stored before the split by
+    // repository is split on load, so both routes answer "was this Fix split" the same way.
+    if let Some(tree) = reviewed.report().tree.as_ref() {
         if tree.is_split_origin(&node_id) {
             let fix = body.and_then(|Json(b)| b.fix).unwrap_or_default();
             let bare = fix

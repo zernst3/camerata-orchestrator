@@ -158,6 +158,13 @@ pub fn place_plan(
         decided_alone: Vec::new(),
         by_name: None,
         head_by_name: None,
+        seen: if carrier.place_members.is_empty() {
+            std::iter::once(carrier.site_key.clone())
+                .chain(carrier.carries.iter().map(|c| c.site_key.clone()))
+                .collect()
+        } else {
+            carrier.place_members.clone()
+        },
     };
     // The carrier, then what it carries, each as (key, rule, held, decision, may be unticked).
     struct Member<'a> {
@@ -618,6 +625,29 @@ mod tests {
         assert_eq!(plan.decided_alone, vec!["key3".to_string()], "{plan:?}");
         assert!(!plan.keys.contains(&"key3".to_string()));
         assert!(plan_sentence(&plan).contains("Kept its own decision and is left as it is: SEC-3"));
+    }
+
+    /// #1215: the plan sends the members the server counted at the place (its own list, which
+    /// holds a rule the reviewer added), so the server can tell a row added since from one the
+    /// reviewer saw. With no list from the server, the carrier and what it carries.
+    #[test]
+    fn a_place_plan_sends_the_servers_member_list_for_the_place() {
+        let mut c = carrier();
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert_eq!(
+            plan.seen,
+            vec![
+                "key0".to_string(),
+                "key1".to_string(),
+                "key2".to_string(),
+                "key3".to_string()
+            ]
+        );
+        c.place_members = vec!["key0".to_string(), "key1".to_string(), "added".to_string()];
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert_eq!(plan.seen, c.place_members);
+        let req = crate::tree::batch::decision_request(&plan, "reviewed", "run-1").unwrap();
+        assert_eq!(req.seen_members, Some(c.place_members.clone()));
     }
 
     #[test]

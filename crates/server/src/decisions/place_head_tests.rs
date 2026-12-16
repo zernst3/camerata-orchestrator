@@ -93,6 +93,7 @@ async fn a_whole_place_ruling_from_the_promoted_row_is_accepted_by_the_route_and
 
     // While the High rule heads the place, a ruling on the whole place is refused...
     let (status, value) = post_decision(
+        &state,
         &app,
         &pid,
         closing_place_req(&place, RulingScope::WholePlace, Vec::new()),
@@ -101,6 +102,7 @@ async fn a_whole_place_ruling_from_the_promoted_row_is_accepted_by_the_route_and
     assert_eq!(status, StatusCode::CONFLICT, "{value}");
     // ...and the High rule is ruled out by name.
     let (status, value) = post_decision(
+        &state,
         &app,
         &pid,
         closing_place_req(
@@ -114,6 +116,7 @@ async fn a_whole_place_ruling_from_the_promoted_row_is_accepted_by_the_route_and
 
     // The promoted Medium row now heads the place: a ruling on the whole place is accepted.
     let (status, value) = post_decision(
+        &state,
         &app,
         &pid,
         closing_place_req(&place, RulingScope::WholePlace, Vec::new()),
@@ -164,8 +167,9 @@ async fn a_whole_place_ruling_from_the_promoted_row_is_accepted_by_the_route_and
 #[tokio::test]
 async fn the_whole_place_refusal_names_the_high_or_critical_rule() {
     // The head is High.
-    let (_state, app, pid, _entry, place) = place_project(three_rule_place());
+    let (state, app, pid, _entry, place) = place_project(three_rule_place());
     let (status, value) = post_decision(
+        &state,
         &app,
         &pid,
         closing_place_req(&place, RulingScope::WholePlace, Vec::new()),
@@ -184,13 +188,14 @@ async fn the_whole_place_refusal_names_the_high_or_critical_rule() {
     rows[0].severity = "medium".to_string();
     rows[1].rule_id = "ARCH-API-VERSIONING-1".to_string();
     rows[1].severity = "high".to_string();
-    let (_state, app, pid, entry, place) = place_project(rows);
+    let (state, app, pid, entry, place) = place_project(rows);
     assert_eq!(
         entry.report.tree.as_ref().unwrap().places[0].carrier,
         key_of_rule(&entry, "SEC-1"),
         "the Medium security rule heads the place"
     );
     let (status, value) = post_decision(
+        &state,
         &app,
         &pid,
         closing_place_req(&place, RulingScope::WholePlace, Vec::new()),
@@ -226,6 +231,7 @@ async fn apply_to_kept_is_refused_for_a_closing_place_ruling() {
         );
         // The High rule is decided on its own row first.
         let (status, value) = post_decision(
+            &state,
             &app,
             &pid,
             req(&high, DecisionState::Confirmed, "the reach is real"),
@@ -237,7 +243,7 @@ async fn apply_to_kept_is_refused_for_a_closing_place_ruling() {
             RulingScope::WholePlace => Vec::new(),
         };
         let (status, value) =
-            post_decision(&app, &pid, closing_place_req(&place, scope, except)).await;
+            post_decision(&state, &app, &pid, closing_place_req(&place, scope, except)).await;
         assert_eq!(status, StatusCode::OK, "{scope:?}: {value}");
         let done: DecisionRecorded = serde_json::from_value(value).unwrap();
         assert_eq!(done.decision.kept_own, vec![high.clone()], "{scope:?}");
@@ -296,7 +302,7 @@ async fn an_ignored_carrier_ruled_out_by_name_hands_the_place_to_the_next_rule_i
     let mut body = node_req(&place, DecisionState::Ignored, "accepted for this release");
     body.ruling_scope = Some(RulingScope::ThisRule);
     body.except = vec![next.clone()];
-    let (status, value) = post_decision(&app, &pid, body).await;
+    let (status, value) = post_decision(&state, &app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
 
     let entries = released(&state, &pid, &entry)
@@ -363,7 +369,7 @@ async fn a_by_name_ruling_on_a_held_head_is_accepted_by_the_route_and_clears_the
 
     let mut body = req(&head, DecisionState::FalsePositive, "test fixture code");
     body.ruling_scope = Some(RulingScope::ThisRule);
-    let (status, value) = post_decision(&app, &pid, body).await;
+    let (status, value) = post_decision(&state, &app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
     assert_eq!(done.decision.key, head);
@@ -444,7 +450,7 @@ async fn a_place_decision_writes_its_record_over_a_reviewer_added_finding() {
     // Confirmed with every scan row at the place left out: only the added row is written.
     let mut body = node_req(&place, DecisionState::Confirmed, "the added rule is real");
     body.except = scan_keys;
-    let (status, value) = post_decision(&app, &pid, body).await;
+    let (status, value) = post_decision(&state, &app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
     assert_eq!(done.decision.applies_to, vec![added_key]);
@@ -462,6 +468,7 @@ async fn a_place_decision_over_an_added_finding_exports_and_passes_the_gate() {
     for rule in ["SEC-1", "SEC-2", "SEC-3"] {
         let key = key_of_rule(&entry, rule);
         let (status, value) = post_decision(
+            &state,
             &app,
             &pid,
             req(&key, DecisionState::Confirmed, "reviewed by hand"),
@@ -474,7 +481,7 @@ async fn a_place_decision_over_an_added_finding_exports_and_passes_the_gate() {
         .iter()
         .map(|r| key_of_rule(&entry, r))
         .collect();
-    let (status, value) = post_decision(&app, &pid, body).await;
+    let (status, value) = post_decision(&state, &app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
     assert_eq!(done.decision.applies_to, vec![added_key.clone()]);
@@ -506,3 +513,6 @@ async fn a_place_decision_over_an_added_finding_exports_and_passes_the_gate() {
     // names a site the reviewed report lacks.
     assert_eq!(records.len(), 5, "{file}");
 }
+
+#[path = "added_finding_guard_tests.rs"]
+mod added_finding_guard_tests;
