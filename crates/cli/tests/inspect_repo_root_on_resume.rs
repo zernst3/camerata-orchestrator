@@ -109,6 +109,56 @@ fn stage_fixture(dest: &Path) {
     git(&["commit", "-q", "-m", "fixture"]);
 }
 
+/// The fixture repo with `folder` written on the SQL line that fires the deterministic floor, so
+/// the folder reaches the saved report and a recheck export the way a copied error would.
+fn stage_fixture_naming_a_folder(dest: &Path, folder: &str) {
+    stage_fixture(dest);
+    std::fs::write(
+        dest.join("src/db.rs"),
+        format!(
+            "pub fn find_user_query(user_id: &str) -> String {{\n    format!(\"SELECT * FROM \
+             users WHERE id = {{user_id}} -- built at {folder}\")\n}}\n"
+        ),
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let out = camerata_test_env::offline_command("git")
+            .current_dir(dest)
+            .args(args)
+            .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "names its folder"]);
+}
+
+/// Moves every folder the gate knows by itself (the home directory, the data folder, the temp
+/// folder) away from where the fixture repo lives, so the only thing that can tell the gate about
+/// the repo's clone folder is the folders the recheck hands it. Hold it for the whole test.
+struct ElsewhereFolders {
+    _root: tempfile::TempDir,
+    _guards: Vec<camerata_test_env::EnvGuard>,
+}
+
+fn elsewhere_folders() -> ElsewhereFolders {
+    let root = tempfile::tempdir().unwrap();
+    for sub in ["home", "tmp", "data"] {
+        std::fs::create_dir_all(root.path().join(sub)).unwrap();
+    }
+    let guards = vec![
+        camerata_test_env::EnvGuard::set("HOME", root.path().join("home")),
+        camerata_test_env::EnvGuard::set("TMPDIR", root.path().join("tmp")),
+        camerata_test_env::EnvGuard::set("CAMERATA_DATA_DIR", root.path().join("data")),
+    ];
+    ElsewhereFolders {
+        _root: root,
+        _guards: guards,
+    }
+}
+
 fn args(repo: &Path, export: &Path) -> InspectArgs {
     InspectArgs {
         repo: repo.to_path_buf(),
@@ -365,6 +415,87 @@ async fn a_recheck_of_a_run_saved_with_a_relative_repo_is_refused_from_another_f
             outcome.export_zip_bytes
         ),
     }
+}
+
+/// #897: `--recheck-saved` hands the release gate the folders the run recorded its repo folder
+/// leading to, beside the saved repo folders. A recheck export that would name the recorded
+/// clone folder is refused, and the refusal names the folder.
+#[tokio::test]
+async fn a_recheck_export_naming_the_repos_clone_folder_is_refused() {
+    let name = "a_recheck_export_naming_the_repos_clone_folder_is_refused";
+    if !camerata_test_env::typst_on_path_for(name) {
+        return;
+    }
+    if delegated_to_child(name) {
+        return;
+    }
+    let _env = env().await;
+    let root = tempfile::tempdir().unwrap();
+    let recorded = root.path().join("first").join("acme-repo");
+    std::fs::create_dir_all(&recorded).unwrap();
+    let recorded = recorded
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let clone = root.path().join("second").join("acme-repo");
+    stage_fixture_naming_a_folder(&clone, &recorded);
+    std::fs::create_dir_all(root.path().join("out")).unwrap();
+    let export = root.path().join("out").join("inspect.zip");
+    let recheck_export = root.path().join("out").join("recheck.zip");
+    let llm = Unreachable;
+    let sink = Mutex::new(Vec::new());
+    let _elsewhere = elsewhere_folders();
+
+    let started = run_inspect_pipeline_with(
+        args(&clone, &export),
+        true,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        seams(&llm, &sink),
+    )
+    .await;
+    let run_id = the_run_id(started);
+    // The run's record holds the folder its repo folder led to at the start (#897).
+    let record_path = camerata_server::run_store::runs_dir()
+        .join(&run_id)
+        .join("run.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
+    record["repos"][0]["resolved"] = serde_json::Value::String(recorded.clone());
+    std::fs::write(&record_path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+    let report_path = camerata_server::run_store::runs_dir()
+        .join(&run_id)
+        .join(camerata_server::run_store::REPORT_FILE);
+    let report = String::from_utf8_lossy(&std::fs::read(&report_path).unwrap()).into_owned();
+    assert!(
+        report.contains(&recorded),
+        "the first run's report names the recorded folder: {recorded}"
+    );
+
+    let rechecked = recheck_saved_inspect(
+        &run_id,
+        &[],
+        Some(recheck_export.clone()),
+        None,
+        None,
+        false,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        seams(&llm, &sink),
+    )
+    .await;
+    match rechecked {
+        Err(InspectError::ReleaseBlocked(failure)) => {
+            let text = failure.to_string();
+            assert!(text.contains("operator paths kept out"), "{text}");
+            assert!(text.contains(&recorded), "{text}");
+        }
+        Err(other) => panic!("expected the release gate to refuse the clone folder, got {other}"),
+        Ok(outcome) => panic!(
+            "expected the release gate to refuse the clone folder, got an export of {} bytes",
+            outcome.export_zip_bytes
+        ),
+    }
+    assert!(!recheck_export.exists(), "no zip is written");
 }
 
 /// PO ruling on #592: `--repo .` is now named for its folder, not `repo`. An exclusion pattern
