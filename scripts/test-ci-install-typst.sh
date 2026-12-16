@@ -78,6 +78,63 @@ grep -q "$(sha_of "$T/arm.tar.xz")" "$T/out" || fail "the failure does not show 
 run unknown-cpu riscv64 "$T/arm.tar.xz" "x"
 [ "$status" -ne 0 ] || fail "exit 0 on a CPU with no pinned build"
 
+# --print-pins prints the pins for a CPU as shell assignments and downloads nothing. Other scripts
+# (the clean-container inspection) read the pins through it, so a change to how this file holds
+# them cannot break them again (#1105: a grep of the file missed the per-CPU sums).
+for cpu in x86_64 aarch64; do
+  scenario="print-pins-$cpu"
+  : > "$T/curl-calls"
+  PATH="$T/bin:$PATH" STUB_ARCHIVE="$T/x86.tar.xz" STUB_CURL_CALLS="$T/curl-calls" \
+    bash "$SCRIPT" --print-pins "$cpu" > "$T/out" 2>&1
+  [ "$?" -eq 0 ] || fail "--print-pins exit non-zero"
+  [ ! -s "$T/curl-calls" ] || fail "--print-pins downloaded something"
+  [ "$(wc -l < "$T/out" | tr -d ' ')" -eq 3 ] || fail "--print-pins did not print exactly three lines"
+  got="$(env -i bash -c 'set -u; eval "$(cat "$1")"; echo "$TYPST_VERSION|$TYPST_ARCHIVE|$TYPST_SHA256"' _ "$T/out" 2>&1)"
+  version="${got%%|*}"
+  rest="${got#*|}"
+  archive="${rest%%|*}"
+  sum="${rest#*|}"
+  [ "$version" = "0.15.0" ] || fail "TYPST_VERSION is '$version'"
+  case "$cpu" in
+    x86_64) want="typst-x86_64-unknown-linux-musl.tar.xz" ;;
+    *) want="typst-aarch64-unknown-linux-musl.tar.xz" ;;
+  esac
+  [ "$archive" = "$want" ] || fail "TYPST_ARCHIVE is '$archive', want $want"
+  [ "${#sum}" -eq 64 ] && [ -z "${sum//[0-9a-f]/}" ] || fail "TYPST_SHA256 is not 64 hex digits: '$sum'"
+  eval "sum_$cpu=$sum"
+done
+[ "$sum_x86_64" != "$sum_aarch64" ] || fail "both CPUs print the same sum"
+scenario="print-pins-unknown-cpu"
+bash "$SCRIPT" --print-pins riscv64 > "$T/out" 2>&1
+[ "$?" -ne 0 ] || fail "--print-pins exit 0 for a CPU with no pinned build"
+
+# The clean-container inspection reads the pins through the helper, its pin step cut out of the
+# script itself (between the "typst pins" marker lines) so the test runs the real step.
+here="$(cd "$(dirname "$SCRIPT")/.." && pwd)"
+sed -n '/^# --- typst pins$/,/^# --- end typst pins$/p' "$here/scripts/ci-clean-container-inspection.sh" > "$T/pin-step.sh"
+
+scenario="clean-container-reads-the-pins"
+[ -s "$T/pin-step.sh" ] || fail "no marked pin step in ci-clean-container-inspection.sh"
+got="$(cd "$here" && env -i PATH="$PATH" bash -c "set -eu; . $T/pin-step.sh; echo \"\$TYPST_VERSION|\$TYPST_ARCHIVE|\$TYPST_SHA256\"" 2>&1)"
+case "$got" in
+  0.15.0\|typst-x86_64-unknown-linux-musl.tar.xz\|????????????????????????????????????????????????????????????????) ;;
+  *) echo "$got" > "$T/out"; fail "the clean-container script cannot read all three pins: $got" ;;
+esac
+
+# Fail closed: a helper that fails (or prints nothing) must stop the step even when the variables
+# are already in the environment, never fall back to them.
+mkdir -p "$T/fake/scripts"
+for helper in 'echo "TYPST_VERSION=\"9\""; exit 3' 'exit 0'; do
+  scenario="clean-container-fails-closed"
+  printf '#!/usr/bin/env bash\n%s\n' "$helper" > "$T/fake/scripts/ci-install-typst.sh"
+  chmod +x "$T/fake/scripts/ci-install-typst.sh"
+  (cd "$T/fake" && env -i PATH="$PATH" TYPST_VERSION=old TYPST_ARCHIVE=old.tar.xz TYPST_SHA256=old \
+    bash -c "set -eu; . $T/pin-step.sh; echo used \"\$TYPST_VERSION\"" > "$T/out" 2>&1)
+  [ "$?" -ne 0 ] || fail "the pin step went on after the helper failed or printed nothing ($helper)"
+  grep -q "used" "$T/out" && fail "the step used variables after the helper failed ($helper)"
+  grep -q "ci-install-typst.sh" "$T/out" || fail "the failure does not name the helper ($helper)"
+done
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
   exit 1

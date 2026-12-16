@@ -166,6 +166,15 @@ if [ "$marker" != "$ver" ]; then
   echo "in-test-image: ${tag} carries the marker '${marker}', not its own version '${ver}'; refusing to run in it." >&2
   exit 1
 fi
+# The tools the click-through cleanup tests call must be there: pgrep and pkill come from procps,
+# which the Dockerfile lists so the image always has them. A missing one fails here, by name, not
+# inside a test.
+for tool in pgrep pkill; do
+  if ! docker run --rm --platform "$platform" "$tag" sh -c "command -v ${tool}" > /dev/null 2>&1; then
+    echo "in-test-image: ${tag} has no ${tool} (procps); refusing to run in it." >&2
+    exit 1
+  fi
+done
 if [ "$mode" = image ]; then
   echo "in-test-image: ${tag} is ready"
   exit 0
@@ -192,7 +201,15 @@ case "$mode" in
   run) cmd=("$@") ;;
 esac
 
-exec docker run --rm --init --platform "$platform" --shm-size=1g \
+# -i always: without it stdin is closed, so `run bash` (a shell in the image) exits at once. -t only
+# when stdin is a terminal: a CI step has none, and docker refuses -t without one.
+# CAMERATA_STDIN_TTY=0|1 is for scripts/test-in-test-image.sh, which has no terminal to give.
+tty_args=(-i)
+if [ "${CAMERATA_STDIN_TTY:-}" = 1 ] || { [ -z "${CAMERATA_STDIN_TTY:-}" ] && [ -t 0 ]; }; then
+  tty_args+=(-t)
+fi
+
+exec docker run --rm "${tty_args[@]}" --init --platform "$platform" --shm-size=1g \
   --user "$(id -u):$(id -g)" \
   -v "${root}:/work" -w /work \
   "${env_args[@]}" \

@@ -383,8 +383,9 @@ Colima) and on GitHub's arm64 Linux runners (`ubuntu-24.04-arm`), and under emul
 | Base image | `ubuntu:24.04` by digest. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. |
 | Packages | apt reads a dated snapshot of Ubuntu's archive (`APT_SNAPSHOT` in the Dockerfile), not the live archive, so a rebuild installs the same versions. The list is `scripts/ci-apt-deps.sh`, the same one the CI jobs use, so it also installs the CJK and emoji fonts the page text can fall back to. |
 | Browser | Chrome for Testing, the version the baselines were approved with (`baselines/CHROME_VERSION`). `scripts/ci-install-chrome.sh` checks the zip against a pinned SHA-256 and a pinned MD5 (Google's own recorded hash of the object) and checks that the binary reports the pinned version. Any difference fails the build and installs nothing. |
-| Rust | The channel in `rust-toolchain.toml`, with its components. |
+| Rust | The toolchain is pinned by **version only**: the channel in `rust-toolchain.toml`, with its components. rustup checks each component against that release's manifest, but the image holds no checksum of its own for it. `rustup-init` is pinned by a versioned URL and a SHA-256 (`RUSTUP_VERSION` and `RUSTUP_INIT_SHA256_AARCH64` in the Dockerfile). The CI job needs no Rust toolchain on the runner itself, so nothing outside the image is unpinned. |
 | typst | `scripts/ci-install-typst.sh`, checked against a pinned SHA-256 (the export click-through reads a PDF). |
+| Process tools | `procps` (`pgrep`, `pkill`) is listed in the package list so the image always has them (the pinned base happens to carry it already, but nothing here relies on that), and the click-through cleanup tests call them. `scripts/in-test-image.sh` fails by name if either is missing. |
 | Locale, time zone | `LANG=LC_ALL=C.UTF-8`, `TZ=UTC`. |
 | Window size, device scale | Fixed by the tests: 1440x1000, `--force-device-scale-factor=1`. |
 | Marker | `CAMERATA_TEST_IMAGE` holds the image's version, the hash of every file it is built from. The runner script refuses to run in an image whose marker is not the version it asked for. |
@@ -399,7 +400,7 @@ the sandbox needs without extra privileges, and the container is the sandbox.
 scripts/in-test-image.sh clickthrough                  # every click-through, in the image
 scripts/in-test-image.sh clickthrough the_owner_clicks # one test, by name filter
 scripts/in-test-image.sh visual                        # the visual check, in the image
-scripts/in-test-image.sh run bash                      # a shell in the image, repo mounted
+scripts/in-test-image.sh run bash                      # a shell in the image, repo mounted (-i, plus -t on a terminal)
 ```
 
 The first run builds the image (several minutes) and tags it with the hash of its files, so it is
@@ -424,11 +425,20 @@ same commit. The committed macOS set is never read or rewritten by that step.
 `feat/audit-report-export` and `main` and after each merge to either. It is **not a required
 check** and `govern` in `ci.yml` does not wait for it (owner, 2026-12-14); the click-throughs
 become blocking only after about three green gates, a later owner call. It builds or loads the
-image (the archive rides in the cargo cache, keyed on the image's files), builds the server, the
+image, builds the server, the
 liveview binary and the test binaries inside it, runs `scripts/clickthrough.sh --no-fail-fast`
 there (**a red click-through fails the job**; a click-through that fails only in the container
 gets a fix or an issue of its own, never a skip or a looser wait) and then the report-only visual
 check.
+
+**The image cache.** The built image is kept as a tar archive in `$RUNNER_TEMP/test-image-archive`
+(outside `target/`, which cache actions clean) by `actions/cache`, keyed on the image's tag, the
+hash of every file it is built from. A run with a cache hit prints `in-test-image: loading` and
+skips the build. The repository's Actions caches are near GitHub's 10 GB limit and the archive is
+about 1.3 GB, so a **pull request only restores** the cache: it is saved on a push to `main` or
+`feat/audit-report-export`, or on a run started by hand (`workflow_dispatch`). A pull request
+therefore builds the image itself until the integration branch has saved one. The build output
+(`target/test-image`) is not cached.
 
 **What stays outside the container, and why.** Only things outside the click-through harness:
 

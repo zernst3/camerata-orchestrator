@@ -8,13 +8,22 @@
 # A mismatch prints the sum that was downloaded and installs nothing.
 #
 # The binary goes to /usr/local/bin with sudo, or without it when already root (the image build).
+# `ci-install-typst.sh --print-pins [CPU]` prints TYPST_VERSION, TYPST_ARCHIVE and TYPST_SHA256 for
+# a CPU (default: this machine's) as shell assignments, downloads nothing and ignores the test
+# overrides. Other scripts read the pins through it (scripts/ci-clean-container-inspection.sh),
+# never by grepping this file, whose layout is free to change.
 # CI_TYPST_ARCH, CI_TYPST_SHA256, CI_TYPST_BIN_DIR are for the shell test
 # (scripts/test-ci-install-typst.sh), which stubs curl.
 
 set -euo pipefail
 
 TYPST_VERSION="0.15.0"
-ARCH="${CI_TYPST_ARCH:-$(uname -m)}"
+print_pins=0
+if [ "${1:-}" = "--print-pins" ]; then
+  print_pins=1
+  shift
+fi
+ARCH="${1:-${CI_TYPST_ARCH:-$(uname -m)}}"
 case "$ARCH" in
   x86_64 | amd64)
     TYPST_TARGET="x86_64-unknown-linux-musl"
@@ -30,8 +39,13 @@ case "$ARCH" in
     exit 1
     ;;
 esac
-TYPST_SHA256="${CI_TYPST_SHA256:-$TYPST_SHA256}"
 TYPST_ARCHIVE="typst-${TYPST_TARGET}.tar.xz"
+if [ "$print_pins" -eq 1 ]; then
+  printf 'TYPST_VERSION="%s"\nTYPST_ARCHIVE="%s"\nTYPST_SHA256="%s"\n' \
+    "$TYPST_VERSION" "$TYPST_ARCHIVE" "$TYPST_SHA256"
+  exit 0
+fi
+TYPST_SHA256="${CI_TYPST_SHA256:-$TYPST_SHA256}"
 BIN_DIR="${CI_TYPST_BIN_DIR:-/usr/local/bin}"
 
 sha_of() {
