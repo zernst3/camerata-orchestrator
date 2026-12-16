@@ -161,7 +161,7 @@ pub const GIT_NO_REPO_COMMANDS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 /// nothing is written to a user's configuration, and the user's repository still gets its
 /// maintenance: it runs before git returns. Passed before the subcommand on every git Camerata
 /// starts that can commit or fetch. A git older than 2.47 never reads the key (git ignores
-/// configuration keys it does not know), and there the run was already in the foreground.
+/// configuration keys it does not know), so there the setting changes nothing.
 pub const GIT_FOREGROUND_MAINTENANCE: [&str; 2] = ["-c", "maintenance.autoDetach=false"];
 
 /// THE ONE way this crate starts `git`: in `cwd`, killed if the future is dropped
