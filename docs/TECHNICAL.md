@@ -10411,7 +10411,14 @@ Queue's decision doors: the pane's keys and buttons, the viewer, the stack, ever
 (`toolbar_decide`: Confirm, Save as tech debt and each "Move to ..."), the toolbar reason prompt
 (`commit_toolbar_reason`) and a rule group header's "Confirm all N" all call it, so every one
 gets the required-reason refusal (`reason_required_message`, which names the count), the
-five-second undo (`Confirmed 29 findings.`) and the table removal. `TriageModel::bulk_confirm` and
+five-second undo (`Confirmed 29 findings.`) and the table removal. A group door reads the
+release gate first (`HeldRows.loaded`) and decides nothing without it (#615), so the header's
+"Confirm all N" and "False positive all N" are `disabled` until that read has landed (#1210):
+`QueueRuleHeader` reads `HeldRows.loaded` itself, so a screen with no provider never turns them
+on, and the hover text says why. Before #1210 a press in that window only raised the refusal toast
+("The release gate has not been read ... Nothing was decided"), which `apply_rows` still raises
+as the backstop. Tests: `render_tests/header_gate_read.rs`, and the header click-throughs wait for
+the button to be on before pressing it (`click_group_decision` in `queue_headers.rs`). `TriageModel::bulk_confirm` and
 `bulk_false_positive` were removed: they took a `DeviationGroup` (a defect group has no headline),
 returned no `UndoEntry`, and had no callers left; their equivalence and required-reason tests now
 run against `dispose_with_undo`. A toolbar target that needs a reason (Ignored, False positive) raises the prompt instead of

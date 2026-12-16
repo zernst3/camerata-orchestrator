@@ -229,8 +229,15 @@ seconds and a burst of others pushes it out sooner, so a loaded machine can look
 save or copy is waited on through the platform's call log (`Stack::wait_for_platform_call`). A loop
 that fails on a refusal while it waits for a save reads only error toasts (`.toast.error`),
 never every toast (#1230): the boot warning or an info toast from an earlier step can still be up,
-and the success toast shows as soon as the save is done. Never
-widen `PATIENCE` to get a test through: a wait that runs out is a bug to find.
+and the success toast shows as soon as the save is done. Wait for a control to be on before you
+press it when the app turns it on only after a read (#1210): a press on a `disabled` button does
+nothing, the harness counts it as landed and never repeats it, and the wait for its effect then
+runs out. Example: the Queue header's **Confirm all N** is off until the release gate has been
+read, and the read lands late on a loaded machine (`click_group_decision` in `queue_headers.rs`).
+When a test takes minutes alone, look first at whether the run rebuilt the `camerata` binaries:
+the first run after a source change builds them inside the test, and that build is not the test's
+own time (a warm run of the same test takes about 20 s).
+Never widen `PATIENCE` to get a test through: a wait that runs out is a bug to find.
 
 **Adding a story's seed and screen.** A story extends the harness from its own test file, with no
 change to `support.rs` or `app_server.rs`; `story_extension.rs` is the worked example.

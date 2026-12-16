@@ -439,7 +439,9 @@ fn click_group_decision(stack: &Stack, control: &str) {
     let sel = format!("[data-control=\"{control}\"]");
     stack.wait_for(
         "the header's whole-rule decisions to be on (the release gate is read)",
-        &format!("(() => {{ const b = document.querySelector('{sel}'); return !!b && !b.disabled; }})()"),
+        &format!(
+            "(() => {{ const b = document.querySelector('{sel}'); return !!b && !b.disabled; }})()"
+        ),
     );
     stack.click(&sel, "");
 }
