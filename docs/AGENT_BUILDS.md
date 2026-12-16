@@ -125,7 +125,7 @@ before any real brief.
    the recorded start commit is in the history of `base` and under the bundle's tip (so the base may
    have moved on during the run), that there is at least one commit and that no commit touches a
    protected path (`.github/`, `.claude/`, `CODEOWNERS`, `scripts/agent-build*`, `scripts/test-agent-build*`, `scripts/in-test-image.sh`,
-   `scripts/ci-free-disk.sh`, `ci/agent-build/`, `ci/test-image/`, `.agent-out/`, matched in any letter case; paths are read NUL
+   `scripts/ci-free-disk.sh`, `ci/agent-build/`, `ci/test-image/`, `.agent-out/`, matched in any letter case, and any path with a character outside plain ASCII refuses the bundle, so agent commits may only use plain ASCII file names; paths are read NUL
    separated with renames off, so a rename or any file name is covered). `scripts/agent-build-publish.sh` pushes only that branch, opens a
    **draft** PR against `base` with the summary as the body (by `--body-file`, cut to a safe size)
    and comments the usage on the issue. A refused bundle, a rejected push, a failed PR creation or

@@ -11,13 +11,15 @@
 # allowed to have moved on during the run (it often does), nothing is rewritten. There must be at
 # least one commit and none, in any commit, may touch a protected path: the workflows, the
 # agent-build scripts and their tests, the prompt, the test image and the two scripts the agent job runs,
-# CODEOWNERS, .claude or the agent's scratch folder. Matching ignores letter case. Paths are read NUL separated with rename detection off, so a
+# CODEOWNERS, .claude or the agent's scratch folder. Matching ignores letter case, and a bundle with any
+# path outside printable ASCII is refused. Paths are read NUL separated with rename detection off, so a
 # rename or any file name (quotes, tabs, newlines, non-ASCII) cannot hide one.
 #
 # On success it fetches the tip into refs/agent-bundle/tip and prints the tip sha as the last
 # line. Tested by scripts/test-agent-build-publish.sh. Kept to bash 3.2.
 
 set -euo pipefail
+export LC_ALL=C
 
 [ "$#" -eq 5 ] || { echo "usage: $0 <bundle> <base-ref> <issue> <run-id> <start-sha>" >&2; exit 2; }
 bundle="$1"
@@ -65,6 +67,8 @@ count="$(git rev-list --count "${start}..${tip}")"
 # NUL separated (-z): git then prints every name raw, with no quoting of quotes, tabs, newlines or
 # backslashes. Read with a NUL-safe loop; a name with a newline stays one name.
 bad=""
+nonascii=""
+n=0
 names="$(mktemp)"
 trap 'rm -f "$names"' EXIT
 # A failing git here aborts the script (set -e) instead of reading as "no protected path".
@@ -73,6 +77,10 @@ trap 'rm -f "$names"' EXIT
 while IFS= read -r -d '' p; do
   # Matched in lower case: GitHub is case sensitive but a checkout on a case-insensitive disk is not,
   # so .GitHub/ would overwrite .github/. The report keeps the original name.
+  n=$((n + 1))
+  # Fail closed on anything but printable ASCII (0x20 to 0x7E, tested on bytes): a case-insensitive
+  # disk also folds non-ASCII letters (long s, the Kelvin sign), which no lowercase match can see.
+  case "$p" in *[!\ -~]*) nonascii="${nonascii}${n} " ;; esac
   lp="$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')"
   case "$lp" in
     .github/* | .claude | .claude/* | codeowners | docs/codeowners | scripts/agent-build* | scripts/test-agent-build* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/test-image/* | .agent-out/*)
@@ -81,6 +89,10 @@ while IFS= read -r -d '' p; do
 done < "$names"
 if [ -n "$bad" ]; then
   refuse "protected path changed: $(printf '%s' "$bad" | tr '\n\t' '  ')"
+fi
+
+if [ -n "$nonascii" ]; then
+  refuse "a path name has a character outside plain ASCII (changed path number(s): ${nonascii% })"
 fi
 
 echo "agent-build-check: ok, ${count} commit(s) after ${start}" >&2

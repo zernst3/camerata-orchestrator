@@ -216,6 +216,18 @@ protected_idx "the guard's own tests" 'scripts/test-agent-build-x.sh'
 protected_idx "mixed-case Codeowners" 'Codeowners'
 protected_idx "docs/CODEOWNERS" 'docs/CODEOWNERS'
 protected_idx "lower-case .github (no regression)" '.github/x'
+# non-ASCII names are refused whole (the disk folds long s and the Kelvin sign onto ASCII letters)
+nonascii_idx() { # label printf-escaped-path
+  git checkout -q -B agent/7-555 "$START"
+  in_index "$(printf "$2")"; git commit -qm c
+  rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$START..agent/7-555" 2>/dev/null
+  git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+  if check; then fail "$1 accepted"; fi
+  grep -q 'outside plain ASCII' "$base/out" || fail "$1: no ASCII reason"
+}
+nonascii_idx "long s in scripts" '\305\277cripts/agent-build-check.sh'
+nonascii_idx "Kelvin sign in ci-free-disK" 'scripts/ci-free-dis\342\204\252.sh'
+nonascii_idx "harmless accent" 'docs/caf\303\251.md'
 # a path that only contains the word still passes
 git checkout -q -B agent/7-555 "$START"
 in_index 'docs/github-notes.md'; git commit -qm c
