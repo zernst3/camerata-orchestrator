@@ -120,7 +120,10 @@ jobs:
   agent:
     name: Agent (builds in the test container)
     needs: gate
-    runs-on: ubuntu-24.04-arm
+    # x86, not arm64: the builder's Rust tests run in the amd64 copy of the test container, which
+    # frees the small arm64 pool for the UI checks (#1269). The base branch's scripts/in-test-image.sh
+    # must build for the runner's arch before this runs (docs/AGENT_BUILDS.md).
+    runs-on: ubuntu-24.04
     # The agent's own wall clock; the turn and dollar caps below stop a run sooner.
     timeout-minutes: 180
     environment: agent-pilot
