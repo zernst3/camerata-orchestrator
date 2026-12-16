@@ -13,7 +13,9 @@ comment event, and never `pull_request_target`.
    Only a collaborator can add a label, so the labels are the owner's go-ahead. `refined` means the
    PO has refined the body: the body is the whole brief and comments are never read, so anything
    the builder needs must be in the body. The gate refuses an issue without `refined`.
-2. Run it from the Actions tab (Agent build, Run workflow) or:
+2. Run it from the Actions tab (Agent build, Run workflow) or the command below. Each run's row in
+   the Actions list reads `#<issue> | <model> | base <branch>` (plus `| smoke` for a smoke run), so
+   the list doubles as a live view of every agent build. Or:
 
    ```bash
    gh workflow run agent-build.yml --ref main -f issue=1234

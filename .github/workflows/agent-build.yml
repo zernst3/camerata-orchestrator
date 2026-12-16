@@ -1,4 +1,7 @@
 name: Agent build
+# Each run's row in the Actions list names the issue, the model and the base, so runs can be told apart
+# at a glance. Display only: run-name is never passed to a shell.
+run-name: "#${{ inputs.issue }} | ${{ inputs.provider == 'openrouter' && inputs.openrouter_model || inputs.model }} | base ${{ inputs.base }}${{ inputs.smoke && ' | smoke' || '' }}"
 
 # Runs a Claude Code builder agent on GitHub's servers, paid from an Anthropic API key, for ONE
 # issue. Manual only: `workflow_dispatch`, never a push, pull request, issue or comment event and
