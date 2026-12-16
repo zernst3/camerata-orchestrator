@@ -2287,9 +2287,12 @@ checkbox) to inspect against."
 **3a. The pre-flight before Start.** The panel headed **Pre-flight** shows what
 `camerata inspect --plan-only` prints for the same inspection, worked out by the server with no model
 call and no credential read: the lines and the files admitted, each repo's files left out by reason,
-the projected cost (projected, API prices), the suggested spend limit (the one `camerata count
---estimate` gives: 1.5 times its full-scan figure), the spend limit the run would go under and every
-warning (a file over the read limit is one). **The plan as the command line prints it** opens the full
+the projected cost (projected, API prices), the suggested spend limit, the spend limit the run would
+go under and every warning (a file over the read limit is one). The suggested limit is the larger of
+the projected cost and the lowest limit this check accepts, with half again as headroom, rounded up to
+the cent, so typing it into **Spend limit** never gets the refusal "resume with a spend limit of at
+least". It can sit above the projected cost and is never under it (`camerata count --estimate` keeps
+its own figure, 1.5 times its full-scan estimate, which the check may not accept). **The plan as the command line prints it** opens the full
 text. **Start inspection** is off while the pre-flight is worked out and when the server says the start
 would be refused, with the reason shown in the panel:
 
@@ -4053,8 +4056,8 @@ reuses the previous findings and costs less than the estimate.
 
 `camerata inspect --plan-only` prints the same figures without starting: what a real run would admit
 (files and lines, and the files left out by reason), the pieces, the pre-flight, the full-scan
-estimate with its suggested spend limit (the figures `camerata count --estimate` prints), the spend
-limit it would run under and every warning, then exits non-zero when a real run would refuse (a limit
+estimate (the figures `camerata count --estimate` prints), the suggested spend limit for this run (one
+its own check accepts), the spend limit it would run under and every warning, then exits non-zero when a real run would refuse (a limit
 under the projection). It makes no model call, reads no credential and saves nothing. The app's
 pre-flight (§3c step 3a) is the same computation.
 

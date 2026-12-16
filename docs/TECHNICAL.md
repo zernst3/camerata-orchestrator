@@ -8272,7 +8272,16 @@ for the `cli` backend); then prints three blocks.
 
 The figures end with the full-scan estimate `camerata count --estimate` prints for the same repos
 (point figure, range, suggested spend limit, `camerata_server::preflight::full_scan`), on the same
-counted lines.
+counted lines. That suggestion is on the earlier engine's basis and may be under what the check
+accepts, so the plan carries its own (#1202): `RunPlan.suggested_limit_usd` and
+`RunPlan.minimum_limit_usd`, from `run_plan/spend_check.rs`. The same function that decides the
+operator's limit (`first_pause`, the judge stage then the finder's first piece on a meter) is run
+under a one cent probe limit, and each stop's advised limit (`CostCheckpoint::resume_limit_usd`,
+rounded up with `ceil_cents`) is read; the largest is the minimum (a batch run uses the projection
+rounded up). `suggested_limit_usd` is the largest of the full-scan suggestion and 1.5 times the
+projection and 1.5 times the minimum, rounded up to the cent, so it is never under what the check
+accepts. The app shows it with one plain sentence saying what it is; a server that sends none shows
+"not available" and no figure.
 
 **`POST /api/onboard/plan`** (behind the source gate) returns the same plan for the inspection on the
 scan screen, fed from the active project the way the app's inspection job resolves it (the project's

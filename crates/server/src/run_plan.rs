@@ -17,7 +17,6 @@
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 use crate::ai_audit::agent_finder::run::{piece_figures, PieceFigures};
 use crate::ai_audit::agent_finder::FinderChoice;
@@ -26,6 +25,9 @@ use crate::llm::{BackendResolution, ProjectBackend};
 use crate::onboard::count::RepoCount;
 use crate::preflight::full_scan::FullScanEstimate;
 use crate::preflight::wording;
+
+mod spend_check;
+pub use spend_check::suggested_limit_usd;
 
 /// The basis every cost figure here is printed under.
 pub const BASIS: &str = "projected, API prices";
@@ -89,6 +91,12 @@ pub struct RunPlan {
     pub projected_usd: Option<f64>,
     /// The full-scan estimate `camerata count --estimate` prints, with the suggested limit.
     pub full_scan: FullScanEstimate,
+    /// The spend limit the pre-flight suggests (#1202): never under the lowest limit its own
+    /// check accepts, rounded up to the cent. The figure the app shows as the suggestion; the
+    /// full-scan estimate's own `limit` is the command line's and may be lower.
+    pub suggested_limit_usd: f64,
+    /// The lowest spend limit the pre-flight's check accepts (`None` when it stops at none).
+    pub minimum_limit_usd: Option<f64>,
     /// The spend limit the run would go under (`None` for no limit).
     pub limit_usd: Option<f64>,
     pub warnings: Vec<String>,
@@ -386,6 +394,38 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
     .ok();
     writeln!(out, "  {}", full_scan.text("Full-scan estimate")).ok();
 
+    // The checkpoint plan a real run projects from, from the one producer the real run builds it
+    // with. A repository that cannot be read refuses the limited run below, in its own words.
+    let checkpoint_plan = if agent {
+        crate::preflight::checkpoint_plan_for_run(&controls, &pf_inputs)
+    } else {
+        Ok(None)
+    };
+
+    // The lowest spend limit the checks below accept, from the same checks (#1202), and the
+    // limit the pre-flight suggests on top of it.
+    let first_repo = facts.first().map_or("", |f| f.repo.as_str());
+    let minimum_limit = if agent {
+        let mut probe = controls.clone();
+        if let Ok(Some(plan)) = &checkpoint_plan {
+            probe.checkpoint.plan = Some(plan.clone());
+        }
+        spend_check::minimum_limit_usd(&probe, judge_selected, first_repo)
+    } else if batch {
+        // The batch gate passes while the spend plus the projection is within the limit.
+        pf.estimate_usd
+            .map(camerata_api_types::cost_checkpoint::ceil_cents)
+    } else {
+        None
+    };
+    let suggested_limit = suggested_limit_usd(full_scan.limit, pf.estimate_usd, minimum_limit);
+    writeln!(
+        out,
+        "\nSuggested spend limit for this run: ${suggested_limit:.2} ({})",
+        spend_check::SUGGESTION_NOTE
+    )
+    .ok();
+
     // The spend limit, decided by the run's own check.
     match (controls.max_cost_usd, pf.estimate_usd) {
         (Some(cap), projected) => {
@@ -396,37 +436,17 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
             .ok();
             if agent {
                 // The real run's own plan, from the one producer the real run builds it with.
-                if let Some(plan) =
-                    crate::preflight::checkpoint_plan_for_run(&controls, &pf_inputs)?
-                {
+                if let Some(plan) = checkpoint_plan.clone()? {
                     controls.checkpoint.plan = Some(plan);
                 }
-                let paused: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-                let slot = paused.clone();
-                controls.checkpoint.run_folder = None;
-                controls.checkpoint.sink = crate::cost_checkpoint::CheckpointSink::new(move |cp| {
-                    slot.lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .get_or_insert_with(|| cp.pause_message());
-                });
-                let meter = UsageMeter::with_controls(controls.clone());
                 // The order a real run checks in: the clone judge's stage boundary (it comes
                 // before the finder when a clone rule is selected, and prices the stages without
                 // the joints calls), then the finder's first piece. The first pause is the
                 // run's.
                 let first_repo = facts.first().map_or("", |f| f.repo.as_str());
-                let judge_stops = judge_selected
-                    && meter.stage_blocked_unless_stored(
-                        first_repo,
-                        crate::ai_audit::STAGE_CLONE_JUDGE,
-                        false,
-                    );
-                if judge_stops || meter.projection_stops_piece() {
-                    let why = paused
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .clone()
-                        .unwrap_or_default();
+                if let Some(pause) = spend_check::first_pause(&controls, judge_selected, first_repo)
+                {
+                    let why = pause.0.map(|cp| cp.pause_message()).unwrap_or_default();
                     flags.push(format!(
                         "WARNING: the spend limit is under the projection ({BASIS}); a real run \
                          would stop before its first piece. {why}"
@@ -471,6 +491,8 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
         total_bytes: t_bytes,
         projected_usd: pf.estimate_usd,
         full_scan,
+        suggested_limit_usd: suggested_limit,
+        minimum_limit_usd: minimum_limit,
         limit_usd: controls.max_cost_usd,
         warnings: flags,
         refusal,

@@ -31,6 +31,8 @@ fn plan(start_refusal: Option<&str>) -> Value {
                 "lines": 1100, "rate": 1.71, "from_flag": false, "point": 1.88,
                 "low": 1.3, "high": 4.06, "limit": 2.82
             },
+            "suggested_limit_usd": 6.31,
+            "minimum_limit_usd": 4.2,
             "limit_usd": null,
             "warnings": ["warning: me/api/seeds/data.js is over the 1 MB file size limit"],
             "refusal": null,
@@ -96,7 +98,8 @@ async fn inspect_shows_the_preflight_and_sends_nothing_until_start() {
         "Files admitted: 10",
         "me/api: 10 files admitted, 1,234 lines; 2 left out (over the file size limit)",
         "Projected cost: about $4.20 (projected, API prices)",
-        "Suggested spend limit: $2.82",
+        "Suggested spend limit: $6.31",
+        "the larger of the projected cost and the lowest limit this check accepts",
         "Warnings (1):",
         "me/api/seeds/data.js is over the 1 MB file size limit",
         "The plan as the command line prints it",
@@ -207,4 +210,30 @@ async fn the_preflight_panel_has_no_dashes_and_no_serial_comma() {
         "{panel}"
     );
     assert!(!panel.contains(", and "), "{panel}");
+}
+
+/// #1202: a plan with no suggestion in it (a server that did not send one) says so, and never
+/// shows a figure the pre-flight did not make.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_plan_with_no_suggested_limit_says_none_was_sent() {
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    mount_job(&server, "running").await;
+    let mut body = plan(None);
+    body["plan"]
+        .as_object_mut()
+        .expect("the plan is an object")
+        .remove("suggested_limit_usd");
+    mount_plan(&server, body).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let screen = inspect_with_limit("50").await;
+    let text = visible_text(&screen.html());
+    assert!(
+        text.contains("Suggested spend limit: not available"),
+        "missing the none-sent line in:\n{text}"
+    );
+    assert!(
+        !text.contains("Suggested spend limit: $"),
+        "a figure the server never sent:\n{text}"
+    );
 }
