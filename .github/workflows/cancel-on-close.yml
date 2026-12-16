@@ -1,0 +1,56 @@
+name: Cancel runs of a closed pull request
+
+# When a pull request is merged or closed, its branch's queued and running workflow runs test a
+# commit nobody will merge any more, yet they hold runners (the arm64 pool is small: about five
+# jobs at once on this account, shared by agent builds and UI checks). This cancels them.
+#
+# A new push already cancels a branch's older run (each workflow's `concurrency` block). That never
+# fires for a branch that is merged and left alone, which is the case handled here.
+#
+# Safety:
+# - Only runs whose head branch is this pull request's head branch, from this repository, are
+#   touched. A pull request from a fork is skipped (its token could not cancel anyway).
+# - The integration line, main and every gate branch are never touched, even if one is a head.
+# - It only cancels. It runs no code from the pull request: no checkout at all.
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  cancel:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the branch's queued and running runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          THIS_RUN: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          case "$HEAD_REF" in
+            main | feat/audit-report-export | feat/gate-*)
+              echo "protected branch, nothing cancelled"
+              exit 0 ;;
+          esac
+          cancelled=0
+          for status in queued in_progress waiting pending requested; do
+            ids="$(gh api -X GET "repos/${REPO}/actions/runs" -f branch="$HEAD_REF" -f status="$status" -f per_page=100 \
+              --jq '.workflow_runs[] | select(.head_branch == env.HEAD_REF) | .id')"
+            for id in $ids; do
+              [ "$id" = "$THIS_RUN" ] && continue
+              if gh api -X POST "repos/${REPO}/actions/runs/${id}/cancel" >/dev/null 2>&1; then
+                cancelled=$((cancelled + 1))
+              else
+                echo "could not cancel run ${id} (it may have just finished)"
+              fi
+            done
+          done
+          echo "cancelled ${cancelled} run(s) on the closed branch"
