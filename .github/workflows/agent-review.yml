@@ -1,0 +1,321 @@
+name: Agent review
+# Each run's row in the Actions list names the PRs and the model. Display only: run-name is never
+# passed to a shell.
+run-name: "review #${{ inputs.prs }} | ${{ inputs.model }}"
+
+# Runs a read-only Claude Code reviewer on GitHub's servers, paid from an Anthropic API key, for 1 to
+# 4 pull requests. Manual only: `workflow_dispatch`, never a push, pull request, issue or comment
+# event and never `pull_request_target`, so nothing a stranger writes on a public repository starts
+# it. How to dispatch, the grouping limits, `review-alone` and the trust model: docs/AGENT_BUILDS.md
+# ("Agent reviews").
+#
+# Three jobs, credentials split so no job holds both a model key and a write token:
+#
+#   gate      no environment, no key. contents/issues/pull-requests: read. Checks the inputs and the
+#             dispatching actor, refuses a closed PR, a fork, a repeat, more than 4, and a group
+#             that mixes in a `review-alone` PR or issue (scripts/agent-review-gate.sh), and saves
+#             each PR's title, body, brief, comments and CI conclusions as plain files.
+#   agent     environment agent-pilot (the key), contents: read. The agent process gets
+#             ANTHROPIC_API_KEY and no GitHub token in its environment, and tools that cannot write.
+#             It writes review.md, one `## PR <n>` section per PR.
+#   publish   no environment, no key. pull-requests/issues: write. Splits review.md, comments each
+#             section on its PR, sets the label and comments the tokens and cost on the first PR.
+#
+# Every action is pinned to a full commit SHA, the version in the trailing comment.
+#
+# This file must be on the default branch (main) before the Actions tab lists it or
+# `gh workflow run` can dispatch it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      prs:
+        description: "1 to 4 pull request numbers, space separated (same repository, open, not a fork)"
+        type: string
+        required: true
+      model:
+        description: "opus (claude-opus-5-5) or fable (claude-fable-5-2, for security, gate and client-facing work). The ids are mapped in scripts/agent-review-gate.sh."
+        type: choice
+        options:
+          - opus
+          - fable
+        default: opus
+      group:
+        description: "true: one reviewer session sees every PR; false: one session per PR. A review-alone PR needs a run of its own either way."
+        type: boolean
+        default: true
+      max_turns:
+        description: "Cap on agent turns per session"
+        type: number
+        default: 120
+      max_budget_usd:
+        description: "Cap on one session's spend in USD (a soft cap: one response can pass it). Hard ceiling 50."
+        type: number
+        default: 10
+
+# Nothing is granted by default; each job names what it needs.
+permissions: {}
+
+env:
+  # The Claude Code version the agent runs: the same pin as agent-build.yml. Bump both on purpose.
+  CLAUDE_CODE_VERSION: "2.1.345"
+
+# One review run per set of PRs at a time; a second dispatch waits, it does not cancel the first.
+concurrency:
+  group: agent-review-${{ inputs.prs }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Gate (actor, PRs, labels)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.gate.outputs.prs }}
+      model_id: ${{ steps.gate.outputs.model_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check the PRs and the actor
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PRS: ${{ inputs.prs }}
+          MODEL: ${{ inputs.model }}
+          GROUP: ${{ inputs.group }}
+          MAX_TURNS: ${{ inputs.max_turns }}
+          MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          OUT_DIR: ${{ runner.temp }}/review-input
+        run: ./scripts/agent-review-gate.sh
+      - name: Keep the gathered PR data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-input
+          path: ${{ runner.temp }}/review-input
+          if-no-files-found: error
+          retention-days: 7
+
+  agent:
+    name: Agent (read-only review)
+    needs: gate
+    runs-on: ubuntu-24.04
+    # Each session is stopped at 50 minutes below; up to four sessions run one after another.
+    timeout-minutes: 230
+    environment: agent-pilot
+    permissions:
+      contents: read
+    steps:
+      # The workflow's own ref: the trusted scripts and prompt.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          persist-credentials: false
+      # The code under review. The full history: every branch, so `git merge-tree` and `git log` work.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-input
+          path: ${{ runner.temp }}/review-input
+      # Pinned: a version number, never `latest`. The key is not in this step's environment.
+      - name: Install Claude Code ${{ env.CLAUDE_CODE_VERSION }}
+        run: |
+          npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+          installed="$(claude --version)"
+          echo "claude --version: ${installed}"
+          case "$installed" in
+            "${CLAUDE_CODE_VERSION}"*) ;;
+            *) echo "expected ${CLAUDE_CODE_VERSION}" >&2; exit 1 ;;
+          esac
+      # Plain git over https (the repository is public, no credential): each PR head as
+      # refs/review/pr-<n>, checked against the sha the gate saw, and each base branch.
+      - name: Fetch the PR heads and the base branches
+        working-directory: work
+        env:
+          PRS: ${{ needs.gate.outputs.prs }}
+          INPUT_DIR: ${{ runner.temp }}/review-input
+        run: |
+          for n in $PRS; do
+            [[ "$n" =~ ^[0-9]{1,9}$ ]] || { echo "bad PR number" >&2; exit 1; }
+            want="$(head -c 40 "${INPUT_DIR}/pr-${n}/head-sha.txt")"
+            base="$(tr -d '\n' < "${INPUT_DIR}/pr-${n}/base-ref.txt")"
+            [[ "$want" =~ ^[0-9a-f]{40}$ ]] || { echo "bad head sha for #${n}" >&2; exit 1; }
+            [[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$ ]] || { echo "bad base for #${n}" >&2; exit 1; }
+            git fetch --no-tags origin "+refs/pull/${n}/head:refs/review/pr-${n}"
+            git fetch --no-tags origin "+refs/heads/${base}:refs/remotes/origin/${base}"
+            got="$(git rev-parse "refs/review/pr-${n}")"
+            if [ "$got" != "$want" ]; then
+              echo "::error::#${n} moved since the gate read it (${want} then ${got}); dispatch again"
+              exit 1
+            fi
+          done
+          git rev-parse HEAD > "${RUNNER_TEMP}/start-sha"
+      # The one step that holds the key. `env -i` hands the agent process an empty environment plus
+      # a short allow list, so no GITHUB_TOKEN or GH_TOKEN reaches its environment. That is NOT a
+      # sandbox: see the trust model in docs/AGENT_BUILDS.md.
+      #
+      # Tools: Read, Glob, Grep and Bash only, Bash limited to `git diff`, `git show`, `git log`,
+      # `git merge-tree`, `ls`, `wc` and `cat`. Edit, Write, WebFetch and WebSearch are removed
+      # (`--tools`) and named again in `--disallowedTools`. `dontAsk` denies anything not allowed.
+      # `--bare` turns off CLAUDE.md, hooks, skills and MCP servers, as in agent-build.
+      #
+      # group=true: one session reviews every PR. group=false: one session per PR, each with its
+      # own budget and turn cap. `timeout` ends one session at 50 minutes (SIGINT, then SIGKILL after
+      # 60 s) so the steps after this one always run. This step never fails by itself: the last step
+      # of the job fails the run from the exit code.
+      - name: Run the reviewer
+        working-directory: work
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PRS: ${{ needs.gate.outputs.prs }}
+          MODEL_ID: ${{ needs.gate.outputs.model_id }}
+          GROUP: ${{ inputs.group }}
+          MAX_TURNS: ${{ inputs.max_turns }}
+          MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
+          INPUT_DIR: ${{ runner.temp }}/review-input
+          OUT: ${{ runner.temp }}/review-out
+          PROMPT_FILE: ${{ github.workspace }}/trusted/ci/agent-review/prompt.md
+        run: |
+          set +e
+          mkdir -p "$OUT"
+          : > "$OUT/review.md"
+          units=()
+          if [ "$GROUP" = true ]; then
+            units=("$PRS")
+          else
+            for n in $PRS; do units+=("$n"); done
+          fi
+          first_exit=0
+          i=0
+          for unit in "${units[@]}"; do
+            i=$((i + 1))
+            HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in the repository root first. Review pull request(s) #${unit// /, #}. The gathered data is under ${INPUT_DIR}/pr-<n>/ for each. Follow your appended rules and reply in the exact shape they give."
+            timeout --signal=INT --kill-after=60 50m \
+            env -i \
+              PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb CI=true \
+              ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
+              claude --bare -p "$HEAD_LINE" \
+                --model "$MODEL_ID" \
+                --effort high \
+                --max-turns "$MAX_TURNS" \
+                --max-budget-usd "$MAX_BUDGET_USD" \
+                --output-format json \
+                --tools "Bash,Read,Glob,Grep" \
+                --allowedTools "Read" "Grep" "Glob" "Bash(git diff:*)" "Bash(git show:*)" "Bash(git log:*)" "Bash(git merge-tree:*)" "Bash(ls:*)" "Bash(wc:*)" "Bash(cat:*)" \
+                --disallowedTools "Edit" "Write" "WebFetch" "WebSearch" \
+                --add-dir "$INPUT_DIR" \
+                --permission-mode dontAsk \
+                --permission-prompts none \
+                --no-session-persistence \
+                --append-system-prompt-file "$PROMPT_FILE" \
+                < /dev/null > "$OUT/result-${i}.json" 2> "$OUT/stderr-${i}.txt"
+            rc=$?
+            echo "session ${i} (#${unit// /, #}): claude exited with ${rc}"
+            if [ "$first_exit" -eq 0 ]; then first_exit=$rc; fi
+            # The reply text is the review. A missing or odd result adds nothing, and publish then
+            # fails closed for the PRs with no section.
+            jq -r '.result // empty' "$OUT/result-${i}.json" >> "$OUT/review.md" 2> /dev/null
+            echo >> "$OUT/review.md"
+          done
+          echo "$first_exit" > "${RUNNER_TEMP}/agent-exit-code"
+          exit 0
+      # Runs whatever way the agent ended, so a paid run always leaves its results.
+      - name: Collect the exit code and the stderr
+        if: ${{ always() }}
+        working-directory: work
+        env:
+          OUT: ${{ runner.temp }}/review-out
+        run: |
+          mkdir -p "$OUT"
+          if [ -s "${RUNNER_TEMP}/agent-exit-code" ]; then cp "${RUNNER_TEMP}/agent-exit-code" "$OUT/exit-code.txt"; else echo 999 > "$OUT/exit-code.txt"; fi
+          git rev-parse HEAD > "$OUT/start-sha.txt" || true
+          for f in "$OUT"/stderr-*.txt; do
+            [ -f "$f" ] || continue
+            echo "--- last lines of $(basename "$f") ---"
+            tail -n 40 "$f"
+          done
+      # The repository is public: any GitHub user can download an artifact and read a comment. The
+      # reviewer can `cat` files, and the key sits in its process environment, so before the upload
+      # and before anything is posted every file is searched for the literal key
+      # (scripts/agent-build-scan.sh, the same scan as agent-build; there is no agent branch here).
+      # On a match the output is withheld, this step fails the run and publish says so.
+      - name: Scan the output for the API key
+        id: scan
+        if: ${{ always() }}
+        working-directory: work
+        env:
+          SCAN_SECRET: ${{ secrets.ANTHROPIC_API_KEY }}
+          OUT: ${{ runner.temp }}/review-out
+        run: |
+          START_SHA="$(cat "${RUNNER_TEMP}/start-sha" 2> /dev/null || git rev-parse HEAD)"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-scan.sh" "$OUT" "$START_SHA" "refs/heads/review-has-no-agent-branch"
+      - name: Upload the review output
+        if: ${{ always() && (steps.scan.outputs.clean == 'true' || steps.scan.outputs.withheld == 'true') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-out
+          path: ${{ runner.temp }}/review-out
+          if-no-files-found: warn
+          retention-days: 14
+      # Last: the run turns red when a session did not exit 0 (a bad flag, a wrong model id, a bad
+      # key, the time limit), after the upload. Publish still comments.
+      - name: Fail the run when the agent failed
+        if: ${{ always() }}
+        run: |
+          code="$(cat "${RUNNER_TEMP}/agent-exit-code" 2> /dev/null || echo missing)"
+          if [ "$code" != 0 ]; then
+            echo "::error::claude exited with ${code}; see the stderr tail above and the review-out artifact"
+            exit 1
+          fi
+
+  publish:
+    name: Publish (comments, labels, usage)
+    needs: [gate, agent]
+    # Runs after a failed agent too: the usage comment is always posted.
+    if: ${{ always() && needs.gate.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # No environment and no model key. This job never runs agent code: it reads text and JSON.
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-out
+          path: ${{ runner.temp }}/review-out
+        continue-on-error: true
+      - name: Comment the reviews, set the labels and comment the usage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PRS: ${{ needs.gate.outputs.prs }}
+          MODEL: ${{ inputs.model }}
+          MODEL_ID: ${{ needs.gate.outputs.model_id }}
+          RUN_ID: ${{ github.run_id }}
+          OUT: ${{ runner.temp }}/review-out
+        run: |
+          WITHHELD=false
+          OUTPUT_MISSING=false
+          if [ -e "${OUT}/withheld.txt" ]; then WITHHELD=true; fi
+          if [ ! -d "$OUT" ] || [ -z "$(ls -A "$OUT" 2> /dev/null)" ]; then OUTPUT_MISSING=true; fi
+          AGENT_EXIT="$(head -c 8 "${OUT}/exit-code.txt" 2> /dev/null || echo 999)"
+          export WITHHELD OUTPUT_MISSING AGENT_EXIT
+          export REVIEW="${OUT}/review.md" RESULTS_DIR="$OUT"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-review-publish.sh"

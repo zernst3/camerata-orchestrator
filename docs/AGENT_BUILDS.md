@@ -137,6 +137,77 @@ A PR opened with the workflow's own token does not start the repository's other 
 rule). Read the diff first, then close and reopen the PR when you want CI to run on it: CI then runs
 the agent's code.
 
+## Agent reviews
+
+`.github/workflows/agent-review.yml` runs a read-only Claude Code reviewer on GitHub's servers, paid
+from the same Anthropic API key, so reviews of builder PRs do not use the owner's subscription. It
+reads 1 to 4 pull requests, posts one review comment per PR and sets a label. It changes no code and
+merges nothing. Like the build workflow it is `workflow_dispatch` only and must be on `main` before
+it can be dispatched.
+
+**Dispatch**
+
+```bash
+gh workflow run agent-review.yml --ref main -f prs="1301 1302" -f model=opus
+gh workflow run agent-review.yml --ref main -f prs=1305 -f model=fable -f group=false
+```
+
+| Input | Default | Meaning |
+|---|---|---|
+| `prs` | required | 1 to 4 PR numbers, space separated. Open, from a branch of this repository (a fork is refused), each number once. |
+| `model` | `opus` | `opus` maps to `claude-opus-5-5`, `fable` to `claude-fable-5-2` (security, gate and client-facing work). The mapping is in one place, `model_id` in `scripts/agent-review-gate.sh`. **Owner check: confirm both ids are right before the first run**; a wrong id fails the run at the first model call, after the gate. |
+| `group` | `true` | `true`: one reviewer session sees every PR (cheaper, and it can see two PRs touching the same file). `false`: one session per PR, each with its own turn and budget cap. |
+| `max_turns` | 120 | Cap on agent turns per session. |
+| `max_budget_usd` | 10 | Cap on one session's spend (soft: one response can pass it; ceiling 50 in the gate). With `group=false` the run can spend up to the cap times the number of PRs. |
+
+The row in the Actions list reads `review #<prs> | <model>`.
+
+**Grouping limits and `review-alone`.** At most 4 PRs per run. A PR labeled `review-alone`, or whose
+linked issue is labeled `review-alone`, must be reviewed on its own: the gate refuses any run with
+more than one PR that includes one, whatever `group` says. Use the label for work that needs the
+reviewer's whole attention (a security or gate change, a large diff).
+
+**What the gate saves for the reviewer** (plain files, no secrets), per PR: the title, the body, the
+base and head refs, the head sha and the age; every linked issue's body (the brief: a closing
+reference or `Refs`, `Closes`, `Fixes` or `Resolves #N` in the PR body, at most 5); the PR's
+comments and the issues' comments (round history and earlier reviews); and the check conclusions at
+the head sha. The reviewer follows `ci/agent-review/prompt.md`, the EM's checklist: the PR does
+exactly the brief; tests are red first and assert; the docs match; the body claims only what was
+checked; no em dashes and no serial commas; a round-N PR closes every earlier must-fix; the PR
+merges cleanly (`git merge-tree` against the PR's base branch, naming conflicting files). A PR older
+than 10 days also gets `STILL RELEVANT: yes|no|unsure` with why.
+
+**What the comment holds.** Each PR gets one comment that starts with `Automated review (<model>,
+API)`, holds that PR's section (what it does, numbered must-fixes as file:line, scenario and fix,
+non-blocking notes) and ends with exactly one `VERDICT: APPROVE` or `VERDICT: CHANGES <n>`, then the
+Claude Code footer. The label `review:approve` or `review:changes` is set and the other removed. A
+PR whose section is missing, empty or without exactly one valid verdict gets no comment and no label
+(fail closed: an unfinished review never looks approved); the run is red and the usage comment names
+it. Every `@` in model text gets a zero-width space after it, so a mention pings nobody.
+
+**The cost line.** One more comment on the first PR, `Agent review usage`, with the model, input,
+output, cache read and cache write tokens, the turns and the cost, summed over every session
+(`scripts/agent-review-usage.sh`, which reuses `agent-build-report.sh`). The cost is Claude Code's
+own estimate, not the bill. It is posted on every path: a withheld output, a dead agent and a
+missing section all still get it.
+
+**Trust model.** The gate job has read permissions only; the agent job has the key and no GitHub
+token in its environment; the publish job has write permissions and no key and runs no agent code.
+Unlike a build, the reviewer reads text that anyone can write (PR and issue comments), so the prompt
+treats all of it as data and the reviewer's tools cannot write: Read, Glob, Grep and Bash limited to
+`git diff`, `git show`, `git log`, `git merge-tree`, `ls`, `wc` and `cat`; Edit, Write, WebFetch and
+WebSearch are removed. Two residual risks, stated plainly. Claude Code's Bash prefix rules are not a
+sandbox (a flag such as `git diff --output=file` could write a file inside the throwaway runner),
+and `cat` or Read could read the agent's own process environment, where the key sits. The comments
+go to a public repository, so before the upload and before anything is posted the same key scan as
+agent-build (`scripts/agent-build-scan.sh`) searches every output file for the literal key and
+withholds the whole output on a match; rotate the key then. The scan catches an accident, not a
+deliberate leak. The model key is prepaid credit, as for builds.
+
+**Not yet verified.** The workflow has not been run. Whether `--allowedTools` accepts the
+`Bash(git diff:*)` prefix form at the pinned Claude Code version, and the two model ids, are the
+first things the first run shows. Make that run a single small PR with `max_turns` 20.
+
 ## Self-check
 
 The builder rules (`ci/agent-build/prompt.md`) end with a required self-check, answered in the PR
@@ -232,6 +303,6 @@ exit code) and when the push or the PR creation failed.
 
 ## Tests
 
-`scripts/test-agent-build-gate.sh` and `scripts/test-agent-build-publish.sh` run in the Script tests
+`scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh` and `scripts/test-agent-review.sh` (header `# script-test-runner: linux`; it stubs `gh` and covers the review gate, the splitter, the label choice, the masking and the usage sum) run in the Script tests
 job (`scripts/ci-script-tests.sh` finds them by the glob). The publish test builds its bundle with
 `scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.
