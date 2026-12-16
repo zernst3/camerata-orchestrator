@@ -11,10 +11,10 @@
 #   PROVIDER           anthropic (default) or openrouter
 #   OPENROUTER_MODEL   a deepseek/ slug; required with openrouter, must be empty with anthropic
 #   OUT_DIR            folder to write brief.md into
-#   OWNER, LABEL       optional; default zernst3 and agent-build
+#   OWNER, LABEL, REFINED_LABEL   optional; default zernst3, agent-build and refined
 #
 # Passes only when the issue (not a pull request) is open, its author is OWNER, it carries LABEL
-# (only collaborators can add labels) and both actors are OWNER. The brief is the issue BODY and
+# and REFINED_LABEL (only collaborators can add labels; refined means the PO refined the body) and both actors are OWNER. The brief is the issue BODY and
 # nothing else: this script asks GitHub for the issue itself and never for its comments, because
 # anyone can comment on a public repository and a comment is a prompt-injection path.
 #
@@ -24,6 +24,7 @@ set -euo pipefail
 
 owner="${OWNER:-zernst3}"
 label="${LABEL:-agent-build}"
+refined_label="${REFINED_LABEL:-refined}"
 : "${REPO:?}" "${ISSUE:?}" "${ACTOR:?}" "${TRIGGERING_ACTOR:?}" "${MODEL:?}" "${BASE:?}"
 : "${MAX_TURNS:?}" "${MAX_BUDGET_USD:?}" "${OUT_DIR:?}"
 
@@ -94,9 +95,12 @@ author="$(printf '%s' "$issue_json" | jq -r '.user.login')"
 if ! printf '%s' "$issue_json" | jq -e --arg l "$label" '[.labels[].name] | index($l) != null' > /dev/null; then
   refuse "issue #${ISSUE} does not carry the label $label"
 fi
+if ! printf '%s' "$issue_json" | jq -e --arg l "$refined_label" '[.labels[].name] | index($l) != null' > /dev/null; then
+  refuse "issue #${ISSUE} does not carry the label $refined_label: the PO refines the body first, because the body is the whole brief"
+fi
 body="$(printf '%s' "$issue_json" | jq -r '.body // empty')"
 [ -n "$body" ] || refuse "issue #${ISSUE} has no body, so there is no brief"
 
 mkdir -p "$OUT_DIR"
 printf '%s\n' "$body" > "${OUT_DIR}/brief.md"
-echo "agent-build-gate: passed for issue #${ISSUE} (author, label and actor checked; brief is the issue body)"
+echo "agent-build-gate: passed for issue #${ISSUE} (author, labels and actor checked; brief is the issue body)"

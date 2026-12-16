@@ -9,8 +9,10 @@ the owner's Mac. It builds one issue and opens a draft pull request. It never me
 The workflow is `workflow_dispatch` only. Nothing else starts it: no push, pull request, issue or
 comment event, and never `pull_request_target`.
 
-1. Write the brief as the issue body and put the label `agent-build` on the issue. Only a
-   collaborator can add a label, so the label is the owner's go-ahead.
+1. Write the brief as the issue body and put both labels `agent-build` and `refined` on the issue.
+   Only a collaborator can add a label, so the labels are the owner's go-ahead. `refined` means the
+   PO has refined the body: the body is the whole brief and comments are never read, so anything
+   the builder needs must be in the body. The gate refuses an issue without `refined`.
 2. Run it from the Actions tab (Agent build, Run workflow) or:
 
    ```bash
@@ -101,14 +103,14 @@ before any real brief.
 ## What happens
 
 1. **gate** (no key, no environment). `scripts/agent-build-gate.sh` fails the run unless the issue is
-   open and is an issue (not a pull request), its author is `zernst3`, it has the label
-   `agent-build` and both `github.actor` and `github.triggering_actor` are `zernst3`. It validates
+   open and is an issue (not a pull request), its author is `zernst3`, it has the labels
+   `agent-build` and `refined` and both `github.actor` and `github.triggering_actor` are `zernst3`. It validates
    the inputs and checks that `base` is a real branch. The brief saved for the agent is the issue
    **body only**. The gate never asks for comments: anyone can comment on a public repository, so a
    comment is a prompt-injection path.
 2. **agent** (environment `agent-pilot`, `contents: read`). Builds the test image, then runs
    `claude --bare -p` at a pinned version (`CLAUDE_CODE_VERSION` in the workflow, the npm `stable`
-   tag) with `--model`, `--max-turns`, `--max-budget-usd` and `--output-format json`. Tools are
+   tag) with `--model`, `--effort high` (both providers), `--max-turns`, `--max-budget-usd` and `--output-format json`. Tools are
    Bash, Read, Edit, Write, Glob and Grep; WebFetch and WebSearch are removed. The Bash tool's time
    limits are raised to 60 minutes (`BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`) for a cold
    build. The agent follows `ci/agent-build/prompt.md` and runs every cargo, click-through and
@@ -132,6 +134,18 @@ before any real brief.
 A PR opened with the workflow's own token does not start the repository's other workflows (a GitHub
 rule). Read the diff first, then close and reopen the PR when you want CI to run on it: CI then runs
 the agent's code.
+
+## Self-check
+
+The builder rules (`ci/agent-build/prompt.md`) end with a required self-check, answered in the PR
+body under `Self-check`: each done-when item of the issue (met with the test name, or not met and
+why); the red-first output (the failing test run before the fix); which doc changed or why none;
+a fail-open hunt of five one-line answers (text normalization and look-alikes; latest event,
+corrections and rerun retries; identity under a second name or path; every missing or empty input
+refuses, with a test; no fallback turns a failure into success); and claims, meaning the body
+states only results whose output it shows and anything not run is listed under `Not done`. The
+builder also reads every file and pull request the brief names before writing code and prefers the
+approach the brief names. The effort level is `high` for every run.
 
 ## Trust model
 

@@ -257,6 +257,7 @@ jobs:
             claude --bare -p "$PROMPT" \
               --model "$CLAUDE_MODEL" \
               "${AUTH_ARGS[@]}" \
+              --effort high \
               --max-turns "$MAX_TURNS" \
               --max-budget-usd "$MAX_BUDGET_USD" \
               --output-format json \

@@ -38,7 +38,7 @@ run_gate() { # leaves exit status in $?; output in $base/out
       MODEL="${MODEL:-claude-sonnet-5-5}" BASE="${BASE:-feat/audit-report-export}" MAX_TURNS="${MAX_TURNS:-200}" \
       MAX_BUDGET_USD="${BUDGET:-15}" SMOKE="${SMOKE:-false}" PROVIDER="${PROVIDER-anthropic}" OPENROUTER_MODEL="${OR_MODEL:-}" OUT_DIR="$base/outdir" "$S" ) > "$base/out" 2>&1
 }
-LABELS='[{"name":"agent-build"},{"name":"bug"}]'
+LABELS='[{"name":"agent-build"},{"name":"refined"},{"name":"bug"}]'
 
 # all good: passes, writes the issue body and nothing else as the brief
 issue zernst3 "$LABELS" open
@@ -60,6 +60,21 @@ issue zernst3 '[{"name":"bug"}]' open
 if run_gate; then fail "missing label accepted"; fi
 grep -q 'agent-build' "$base/out" || fail "missing label: no reason printed"
 [ ! -e "$base/outdir/brief.md" ] || fail "missing label: brief written"
+
+# agent-build without refined: the PO has not refined the body yet, so it is refused
+issue zernst3 '[{"name":"agent-build"},{"name":"bug"}]' open
+if run_gate; then fail "missing refined label accepted"; fi
+grep -q 'refined' "$base/out" || fail "missing refined: no reason printed"
+grep -q 'refines' "$base/out" || fail "missing refined: reason does not say the PO refines the body"
+[ ! -e "$base/outdir/brief.md" ] || fail "missing refined: brief written"
+
+# refined without agent-build is still refused
+issue zernst3 '[{"name":"refined"}]' open
+if run_gate; then fail "refined without agent-build accepted"; fi
+
+# both labels pass
+issue zernst3 '[{"name":"agent-build"},{"name":"refined"}]' open
+run_gate || fail "both labels refused: $(cat "$base/out")"
 
 # wrong actor (dispatcher), and a wrong triggering actor (a re-run by someone else)
 issue zernst3 "$LABELS" open
