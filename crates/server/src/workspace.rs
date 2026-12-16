@@ -570,7 +570,7 @@ async fn fast_forward_current_branch(dir: &Path) {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|b| !b.is_empty() && b != "HEAD");
     if let Some(branch) = branch {
-        let _ = git(
+        let merged = git(
             Some(dir),
             &[
                 "merge",
@@ -579,6 +579,21 @@ async fn fast_forward_current_branch(dir: &Path) {
             ],
         )
         .await;
+        // A branch that cannot fast-forward (a dirty tree, a diverged branch) is left as it is:
+        // the status line shows the state. The reason is logged for whoever looks.
+        match merged {
+            Ok(out) if !out.status.success() => tracing::info!(
+                branch = %branch,
+                detail = %scrub(&stderr_of(&out), None),
+                "update from GitHub: the branch was not fast-forwarded"
+            ),
+            Err(e) => tracing::info!(
+                branch = %branch,
+                detail = %scrub(&e.to_string(), None),
+                "update from GitHub: the fast-forward could not start"
+            ),
+            Ok(_) => {}
+        }
     }
 }
 

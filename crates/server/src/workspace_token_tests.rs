@@ -181,12 +181,14 @@ async fn the_token_is_on_no_command_line_and_in_no_file_when_the_gate_clones_and
     let second = clone_or_pull(root.path(), REPO, &secret).await;
     assert_token_nowhere("after the pull", &secret, root.path(), &second);
     assert!(second.cloned, "{}", second.detail);
-    assert_eq!(
-        std::fs::read_to_string(root.path().join(REPO).join("CHANGELOG.md")).unwrap(),
-        "# Changes\n",
-        "the pull did not bring the new commit: {}",
-        second.detail
+    let changelog = root.path().join(REPO).join("CHANGELOG.md");
+    assert!(
+        changelog.is_file(),
+        "the pull did not bring the new commit: status {:?}, log {}",
+        second.detail,
+        logs.text()
     );
+    assert_eq!(std::fs::read_to_string(changelog).unwrap(), "# Changes\n");
     let pulled = &remote.requests()[before..];
     assert!(
         pulled
