@@ -12747,9 +12747,9 @@ Routines · Repository Workspace · Design Canvas · Docs · Settings.**
 | `Rules` | "Rules" | Active project ruleset management after onboarding. Rule tables grouped by domain (corpus folder), collapsed by default; clicking a row opens a rule-detail modal. Rules-only: model config is in Settings. |
 | `Routines` | "Routines" | Scheduled-routine dashboard. |
 | `Workspace` | "Repository Workspace" | Local workspace: clone repos, checkout status, ship (push + PR). |
-| `Design` | "Design Canvas" | AI-assisted design canvas: create and navigate a draft work-hierarchy tree, author each node with AI, materialize proposed children, and batch-publish. Renders `DesignCanvasView`. |
+| `Design` | "Design Canvas" | AI-assisted design canvas: create and navigate a draft work-hierarchy tree, author each node with AI, materialize proposed children and batch-publish. Renders `DesignCanvasView`. |
 | `Docs` | "Docs" | In-app documentation viewer: `USER_GUIDE.md` and `TECHNICAL.md` rendered as markdown. |
-| `Settings` | "Settings" | Consolidated configuration: cross-project credentials (OpenRouter key + GitHub token, keychain-backed, masked) and Bombe animation controls; per-project model configuration (profile, fleet bands + fallback chains, Designer vision band, helper steps, L3 review). |
+| `Credentials` | "Settings" | Consolidated configuration: cross-project credentials (OpenRouter key + GitHub token, keychain-backed, masked) and Bombe animation controls; per-project model configuration (profile, fleet bands + fallback chains, Designer vision band, helper steps, L3 review). |
 
 `CockpitNav` (`fn CockpitNav(view: Signal<CockpitView>)`) renders the tab bar;
 clicking sets `view.set(...)`.
