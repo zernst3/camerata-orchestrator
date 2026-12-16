@@ -27,6 +27,7 @@ fn make_it_a_client_engagement(project: &SeededProject) {
 
 fn git(dir: &std::path::Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
         .args(args)
         .current_dir(dir)
         .output()

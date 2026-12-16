@@ -11396,6 +11396,62 @@ variables), so a machine's global excludes file or LFS filter cannot change an a
 need a system git to compare against: where none is installed they print `SKIPPED` and return
 (never marked ignored).
 
+**A git fixture is quiet (#1208).** A test that starts git through a literal spawn
+(`Command::new("git")`, std or tokio, or `camerata_test_env::offline_command("git")`) passes
+`test_git::DETERMINISTIC_GIT` (`gc.auto=0`, `gc.autoDetach=false`, `maintenance.auto=false`,
+`maintenance.autoDetach=false`, `core.fsmonitor=false` and `core.untrackedCache=false`) right after
+the spawn, before the subcommand. Without them a commit's automatic maintenance may run detached
+(git 2.47 and later do so): the detached run takes `.git/objects/maintenance.lock` and removes it a
+moment after the commit has returned. That is the cause of the random `NotFound` in
+`a_repository_link_moved_to_another_folder_is_refused`, and it is proven: on CI (git 2.56.1) with the
+fixture on git's default settings the test failed with `copy_folder failed: copy
+<tmp>/acme-api-first/.git/objects/maintenance.lock: No such file or directory`, the copy having listed
+the lock and found it gone. A sandbox with git 2.43 never shows it (there the maintenance run is
+synchronous), so a fixture that passes on a laptop proves nothing about it.
+
+- **Covered.** Test code in `camerata-server`, `camerata` (the command line crate), `camerata-ui` and
+  `camerata-checks` (which keeps its own copy of the constant, as it cannot depend on the server): the
+  shared fixtures (`test_git::git`, `tree_state_tests::system`) and every test that spawns git itself.
+- **Exempt, by name.** A `--version` probe (it makes no repository), product code, and
+  `tests/git_env_isolation.rs` (it tests how the product isolates git from `GIT_*` variables; its one
+  call is a plain read). Three security tests keep one plain `git status` each, marked
+  `quiet-git-exempt(fsmonitor-control)`: the control step of
+  `the_dev_loop_revert_never_runs_the_repositorys_fsmonitor_command`,
+  `recording_the_commit_never_runs_the_repositorys_fsmonitor_command` and
+  `worktree_diff_from_base_never_runs_the_repositorys_fsmonitor_command`. The control shows that the
+  repository's fsmonitor command WOULD fire under an ordinary git, and `-c core.fsmonitor=false` would
+  switch that off. Each control ASSERTS that the command ran (`test_git::assert_fsmonitor_control_ran`
+  checks the marker file it creates). The only skip is a git binary that does not run `core.fsmonitor`
+  commands at all (`test_git::git_runs_fsmonitor_commands` probes that, with the one other marker, in
+  `test_git.rs`), and never under CI: with the `CI` variable set a missing marker panics. A test
+  (`test_git::tests::on_ci_the_probe_finds_a_git_that_runs_fsmonitor_commands`) asserts under CI that
+  the probe is true, so it cannot rot into an always-skip. The scan refuses a marked spawn that
+  carries `DETERMINISTIC_GIT` or `core.fsmonitor`. The exemptions are
+  pinned: each of the four listed files (the three tests' files and `test_git.rs`) carries exactly one
+  marker and no other file carries any, which the scan's self-test counts, so a second marker, or one
+  in another file, fails until `EXEMPT_MARKS` in the scan and this list are changed together.
+- **The scan.** `camerata-test-env/tests/quiet_git_fixtures.rs` fails when a literal git spawn in test
+  code has neither the constant nor an exemption. An unmarked spawn passes only with the constant
+  itself: a bare `-c core.fsmonitor=false` or a `git config core.fsmonitor <hook>` is loud. Test code is: a file under `tests/` or
+  `test_support/`, or named `*_test.rs`, `*_tests.rs`, `tests_*.rs`, `test_*.rs`, `test.rs`, `tests.rs`
+  or `test_support.rs`; a file declared by `#[cfg(test)] mod name;` (and the modules it declares in
+  turn); and, in any other file, everything from the first `#[cfg(test)]` item (a module of any name
+  and indent, or a function) or `#[test]` function.
+- **What the scan cannot see.** A spawn through a variable, an alias or a function
+  (`Command::new(program)`, `use Command as Cmd`, a helper in another crate that names git itself):
+  route test git through `test_git::git` or a literal spawn. Git started through a shell
+  (`sh -c "git commit"`) or a script. Git that the product code under test starts (greenfield, seed
+  and the workspace commands run `git commit` themselves). Whether the settings come before the
+  subcommand (it only checks that they are in the lines after the spawn).
+- **Guards beside it.** `run_store/fixture_git_tests.rs` checks, from git's own trace
+  (`GIT_TRACE2_EVENT`), that every top-level fixture call carries the settings and that no
+  `maintenance --detach` run starts, and watches `.git` for 400 ms after the fixture returns for a file
+  that appears or vanishes. It also checks (Linux) that no process is left in the fixture's folders.
+  The trace test needs the git of a CI runner to bite: on git 2.43 it passes even on the default
+  settings.
+- **The copy.** `tree_moves_tests::copy_folder` names the step and the path of any failure and skips
+  nothing: a vanished file is a fixture bug to cure at its source, never to step over.
+
 **Speed.** `perf_history_and_stamp_beside_the_system_git` in `onboard/git_reads_tests.rs` is an
 on-demand harness (`CAMERATA_PERF_REPO`, `CAMERATA_PERF_PATHS`, `--ignored`) that times the history
 count and the stamp beside the system git on a repository on disk. On rust-lang/cargo (24,803

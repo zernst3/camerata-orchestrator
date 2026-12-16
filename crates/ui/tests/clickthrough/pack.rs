@@ -214,7 +214,8 @@ fn audited_sha(inspection: &Value) -> Option<String> {
 /// (`when` set) carries the made-up client's identity and that date.
 fn git(dir: &Path, args: &[&str], when: Option<&str>) -> String {
     let mut cmd = Command::new("git");
-    cmd.args(args)
+    cmd.args(camerata_server::test_git::DETERMINISTIC_GIT)
+        .args(args)
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null");

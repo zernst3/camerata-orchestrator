@@ -140,6 +140,7 @@ fn a_tracked_path_that_is_not_utf8_does_not_hide_the_other_tracked_files() {
     let blob = {
         use std::io::Write;
         let mut child = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(root)
             .args(["hash-object", "-w", "--stdin"])
             .stdin(std::process::Stdio::piped())
@@ -160,6 +161,7 @@ fn a_tracked_path_that_is_not_utf8_does_not_hide_the_other_tracked_files() {
     let mut arg: Vec<u8> = format!("100644,{blob},").into_bytes();
     arg.extend_from_slice(bad_name.as_bytes());
     let out = std::process::Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
         .current_dir(root)
         .args(["update-index", "--add", "--cacheinfo"])
         .arg(std::ffi::OsStr::from_bytes(&arg))
