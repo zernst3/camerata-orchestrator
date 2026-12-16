@@ -8,7 +8,7 @@ name: Agent build
 # Three jobs, credentials split so no job holds both a model key and a write token:
 #
 #   gate      no environment, no key. contents: read, issues: read. Checks the issue's author, its
-#             `agent-build` label and the dispatching actor (scripts/agent-build-gate.sh), and
+#             `agent-build` and `refined` labels and the dispatching actor (scripts/agent-build-gate.sh), and
 #             saves the issue BODY (never a comment) as the brief.
 #   agent     environment agent-pilot (the key), contents: read. The agent process gets
 #             ANTHROPIC_API_KEY and no GitHub token in its environment. It builds in the pinned test container, commits
@@ -26,7 +26,7 @@ on:
   workflow_dispatch:
     inputs:
       issue:
-        description: "Issue number: the brief is its body. Needs the agent-build label, author zernst3."
+        description: "Issue number: the brief is its body. Needs the agent-build and refined labels, author zernst3."
         type: number
         required: true
       provider:
@@ -257,6 +257,7 @@ jobs:
             claude --bare -p "$PROMPT" \
               --model "$CLAUDE_MODEL" \
               "${AUTH_ARGS[@]}" \
+              --effort high \
               --max-turns "$MAX_TURNS" \
               --max-budget-usd "$MAX_BUDGET_USD" \
               --output-format json \
