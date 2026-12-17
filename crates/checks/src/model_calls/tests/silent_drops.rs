@@ -260,6 +260,19 @@ fn four_a_later_computed_key_with_a_literal_replaces_the_value() {
     );
 }
 
+/// A string escape that spells `model` in a key still names the key: a later computed key and a
+/// later pair key with the escape replace the earlier value.
+#[test]
+fn four_a_later_escaped_key_literal_replaces_the_value() {
+    let found = sites(&[("src/a.ts", fixture!("later_escaped_key.ts"))]);
+    let models: Vec<Option<&str>> = found.iter().map(|s| s.model.value()).collect();
+    assert_eq!(
+        models,
+        vec![Some("acme-b"), Some("acme-c"), Some("acme-d")],
+        "{found:#?}"
+    );
+}
+
 #[test]
 fn four_a_later_computed_key_leaves_the_model_not_determined() {
     let found = sites(&[("src/a.ts", fixture!("later_computed_key.ts"))]);

@@ -251,11 +251,13 @@ enum KeyName {
 
 fn key_name(key: Node<'_>, source: &str) -> KeyName {
     if key.kind() != "computed_property_name" {
-        return KeyName::Is(unquote(text(key, source)).to_string());
+        return KeyName::Is(crate::extract::ecma::unescape_js(unquote(text(
+            key, source,
+        ))));
     }
     match named_children(key).into_iter().next().map(unwrap) {
         Some(inner) if inner.kind() == "string" => {
-            KeyName::Is(string_content(inner, source).to_string())
+            KeyName::Is(crate::extract::ecma::unescape_js(string_content(inner, source)))
         }
         Some(inner)
             if inner.kind() == "template_string"
@@ -263,7 +265,7 @@ fn key_name(key: Node<'_>, source: &str) -> KeyName {
                     .iter()
                     .any(|c| c.kind() == "template_substitution") =>
         {
-            KeyName::Is(string_content(inner, source).to_string())
+            KeyName::Is(crate::extract::ecma::unescape_js(string_content(inner, source)))
         }
         Some(inner) if inner.kind() == "number" => KeyName::Is(text(inner, source).to_string()),
         _ => KeyName::Computed,
