@@ -808,7 +808,7 @@ async fn mark_investigation_reviewed_false_when_not_ok() {
     assert!(!ok);
 }
 
-// ── wire_ci_rules_tier: POST /api/onboard/ci-rules → Ok(url) / Err(message) ──
+// ── wire_ci_rules_tier: POST /api/onboard/ci-rules → Done(Ok(url)) / Done(Err(message)) / Refused ──
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn wire_ci_rules_tier_sends_payload_and_returns_url() {
@@ -840,7 +840,7 @@ async fn wire_ci_rules_tier_sends_payload_and_returns_url() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::wire_ci_rules_tier("o/r", "mechanical", rules).await;
 
-    assert_eq!(out.unwrap(), "http://gh/issue/1");
+    assert_eq!(out.done(), Some(Ok("http://gh/issue/1".to_string())));
 }
 
 #[tokio::test]
@@ -862,5 +862,30 @@ async fn wire_ci_rules_tier_err_uses_message() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
 
-    assert_eq!(out.unwrap_err(), "repo not onboarded");
+    assert_eq!(out.done(), Some(Err("repo not onboarded".to_string())));
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn wire_ci_rules_tier_refusal_is_the_delivery_notice() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/ci-rules"))
+        .respond_with(
+            ResponseTemplate::new(409)
+                .set_body_json(crate::delivery_notice::click_support::refusal_body()),
+        )
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+
+    assert_eq!(
+        out,
+        crate::delivery_notice::Delivery::Refused(crate::delivery_notice::NOTICE.to_string())
+    );
 }

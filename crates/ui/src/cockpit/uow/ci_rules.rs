@@ -1,6 +1,7 @@
 //! CI-tier rule items, wiring them as CI stories, `CiRulesPanel`, and `poll_run_to_done`.
 
 use super::*;
+use crate::delivery_notice::Delivery;
 
 /// A CI-tier rule item for display in `CiRulesPanel` and for posting to the server.
 /// Constructed at each call site from `ProposedRuleView` (onboarding) or from the
@@ -88,38 +89,107 @@ pub(in crate::cockpit) fn ci_story_tier_for(item: &CiRuleItem) -> &'static str {
     }
 }
 
-/// POST /api/onboard/ci-rules for a single tier. Returns the GitHub issue URL on success.
+/// POST /api/onboard/ci-rules for a single tier. `Done(Ok(url))` carries the GitHub issue URL;
+/// `Done(Err(message))` carries the server's own reason the story was not filed; `Refused(notice)`
+/// is the delivery refusal on a client engagement (#785), shown under the clicked button; and
+/// `Failed` is a request or answer that did not reach the server's answer at all.
 pub(in crate::cockpit) async fn wire_ci_rules_tier(
     repo: &str,
     tier: &str,
     rules: Vec<CiRuleItem>,
-) -> Result<String, String> {
+) -> Delivery<Result<String, String>> {
     let payload = serde_json::json!({
         "repo": repo,
         "tier": tier,
         "rules": rules,
     });
-    let v: serde_json::Value = reqwest::Client::new()
-        .post(format!("{}/api/onboard/ci-rules", crate::bff_base()))
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| format!("request failed: {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("invalid response: {e}"))?;
-    let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
-    if !ok {
-        let msg = v
-            .get("message")
-            .and_then(|m| m.as_str())
-            .unwrap_or("unknown error");
-        return Err(msg.to_string());
+    let answer: Option<serde_json::Value> = async {
+        reqwest::Client::new()
+            .post(format!("{}/api/onboard/ci-rules", crate::bff_base()))
+            .json(&payload)
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()
     }
-    v.get("url")
-        .and_then(|u| u.as_str())
-        .map(String::from)
-        .ok_or_else(|| "server returned ok but no url".to_string())
+    .await;
+    let Some(v) = answer else {
+        return Delivery::Failed;
+    };
+    Delivery::from_answer(&v, |v| {
+        let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+        if !ok {
+            let msg = v
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("unknown error");
+            return Some(Err(msg.to_string()));
+        }
+        Some(
+            v.get("url")
+                .and_then(|u| u.as_str())
+                .map(String::from)
+                .ok_or_else(|| "server returned ok but no url".to_string()),
+        )
+    })
+}
+
+/// The delivery notice under one CI-story button, keyed by the repository and control it belongs
+/// to so a panel with several repositories shows it only under the button that was clicked.
+#[derive(Clone, PartialEq)]
+struct CiStoryNotice {
+    repo: String,
+    control: &'static str,
+    notice: String,
+}
+
+/// One CI story tier the panel can file, with its rules.
+#[derive(Clone)]
+struct CiStoryTier {
+    tier: &'static str,
+    control: &'static str,
+    button: &'static str,
+    story: &'static str,
+    rules: Vec<CiRuleItem>,
+}
+
+/// File one CI-story tier for `repo`. A delivery refusal shows as the notice under the clicked
+/// button; a filed story or any other failure keeps the panel's message line.
+async fn file_ci_story(
+    repo: String,
+    tier: CiStoryTier,
+    mut busy: Signal<bool>,
+    mut msg: Signal<String>,
+    mut notice: Signal<Option<CiStoryNotice>>,
+) {
+    let CiStoryTier {
+        tier: tier_name,
+        control,
+        button: _,
+        story,
+        rules,
+    } = tier;
+    match wire_ci_rules_tier(&repo, tier_name, rules).await {
+        Delivery::Done(Ok(url)) => {
+            msg.set(format!("Filed {story} CI-rules story for {repo}: {url}"));
+        }
+        Delivery::Done(Err(e)) => {
+            msg.set(format!("Could not file {story} story for {repo}: {e}"));
+        }
+        Delivery::Refused(refusal) => {
+            notice.set(Some(CiStoryNotice {
+                repo,
+                control,
+                notice: refusal,
+            }));
+        }
+        Delivery::Failed => {
+            msg.set(format!("Could not file {story} story for {repo}"));
+        }
+    }
+    busy.set(false);
 }
 
 /// The "add CI-enforced rules" panel, split by enforcement tier.
@@ -128,13 +198,16 @@ pub(in crate::cockpit) async fn wire_ci_rules_tier(
 /// rules map to an existing off-the-shelf linter (simple to wire). Architectural rules
 /// require a custom checker and team refinement before implementing.
 ///
-/// The panel renders TWO separate "Create story" buttons — one per tier — so the two
-/// tracks land as distinct GitHub issues and can be scheduled independently. A button
-/// is shown only when that tier has at least one rule. Both buttons are per-repo.
+/// The panel renders one "Create story" button per present tier (mechanical, architectural and
+/// VCS-metadata) so the tracks land as distinct GitHub issues and can be scheduled
+/// independently. A button is shown only when that tier has at least one rule. The buttons are
+/// per-repo, and a refusal shows the delivery notice under the clicked button (#1097).
 #[component]
 pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem>) -> Element {
     let mut msg = use_signal(String::new);
     let mut busy = use_signal(|| false);
+    // The delivery notice under a refused CI-story button (#1097), cleared on the next click.
+    let mut notice = use_signal(|| Option::<CiStoryNotice>::None);
 
     // Partition by CI story tier. The four VCS-metadata process rules are
     // `architectural` enforcement in the corpus but route to their own
@@ -156,9 +229,32 @@ pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem
         .cloned()
         .collect();
 
-    let has_mechanical = !mechanical.is_empty();
-    let has_architectural = !architectural.is_empty();
-    let has_vcs_metadata = !vcs_metadata.is_empty();
+    let tiers: Vec<CiStoryTier> = [
+        CiStoryTier {
+            tier: "mechanical",
+            control: crate::delivery_notice::CTRL_CI_STORY_MECHANICAL,
+            button: "Create mechanical-rules CI story",
+            story: "mechanical",
+            rules: mechanical,
+        },
+        CiStoryTier {
+            tier: "architectural",
+            control: crate::delivery_notice::CTRL_CI_STORY_ARCHITECTURAL,
+            button: "Create architectural-rules CI story",
+            story: "architectural",
+            rules: architectural,
+        },
+        CiStoryTier {
+            tier: "vcs-metadata",
+            control: crate::delivery_notice::CTRL_CI_STORY_VCS_METADATA,
+            button: "Create VCS-metadata CI story",
+            story: "VCS-metadata",
+            rules: vcs_metadata,
+        },
+    ]
+    .into_iter()
+    .filter(|tier| !tier.rules.is_empty())
+    .collect();
 
     rsx! {
         div { class: "fix-panel",
@@ -174,101 +270,42 @@ pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem
             for repo in repos.iter() {
                 {
                     let repo = repo.clone();
-                    let mech_rules = mechanical.clone();
-                    let arch_rules = architectural.clone();
-                    let vcs_rules = vcs_metadata.clone();
                     rsx! {
                         div { class: "fix-row", key: "{repo}",
                             span { class: "fix-repo", "{repo}" }
-                            if has_mechanical {
+                            for tier in tiers.iter() {
                                 {
-                                    let repo_m = repo.clone();
-                                    let rules_m = mech_rules;
+                                    let repo = repo.clone();
+                                    let tier = tier.clone();
+                                    let control = tier.control;
+                                    let button = tier.button;
+                                    let shown = notice()
+                                        .filter(|n| n.repo == repo && n.control == control)
+                                        .map(|n| n.notice);
                                     rsx! {
-                                        button {
-                                            class: "btn-run",
-                                            "data-control": crate::delivery_notice::CTRL_CI_STORY_MECHANICAL,
-                                            disabled: busy(),
-                                            onclick: move |_| {
-                                                let r = repo_m.clone();
-                                                let rules = rules_m.clone();
-                                                busy.set(true);
-                                                msg.set(String::new());
-                                                spawn(async move {
-                                                    match wire_ci_rules_tier(&r, "mechanical", rules).await {
-                                                        Ok(url) => msg.set(format!(
-                                                            "Filed mechanical CI-rules story for {r}: {url}"
-                                                        )),
-                                                        Err(e) => msg.set(format!(
-                                                            "Could not file mechanical story for {r}: {e}"
-                                                        )),
-                                                    }
-                                                    busy.set(false);
-                                                });
-                                            },
-                                            "Create mechanical-rules CI story"
-                                        }
-                                    }
-                                }
-                            }
-                            if has_architectural {
-                                {
-                                    let repo_a = repo.clone();
-                                    let rules_a = arch_rules;
-                                    rsx! {
-                                        button {
-                                            class: "btn-run",
-                                            "data-control": crate::delivery_notice::CTRL_CI_STORY_ARCHITECTURAL,
-                                            disabled: busy(),
-                                            onclick: move |_| {
-                                                let r = repo_a.clone();
-                                                let rules = rules_a.clone();
-                                                busy.set(true);
-                                                msg.set(String::new());
-                                                spawn(async move {
-                                                    match wire_ci_rules_tier(&r, "architectural", rules).await {
-                                                        Ok(url) => msg.set(format!(
-                                                            "Filed architectural CI-rules story for {r}: {url}"
-                                                        )),
-                                                        Err(e) => msg.set(format!(
-                                                            "Could not file architectural story for {r}: {e}"
-                                                        )),
-                                                    }
-                                                    busy.set(false);
-                                                });
-                                            },
-                                            "Create architectural-rules CI story"
-                                        }
-                                    }
-                                }
-                            }
-                            if has_vcs_metadata {
-                                {
-                                    let repo_v = repo;
-                                    let rules_v = vcs_rules;
-                                    rsx! {
-                                        button {
-                                            class: "btn-run",
-                                            "data-control": crate::delivery_notice::CTRL_CI_STORY_VCS_METADATA,
-                                            disabled: busy(),
-                                            onclick: move |_| {
-                                                let r = repo_v.clone();
-                                                let rules = rules_v.clone();
-                                                busy.set(true);
-                                                msg.set(String::new());
-                                                spawn(async move {
-                                                    match wire_ci_rules_tier(&r, "vcs-metadata", rules).await {
-                                                        Ok(url) => msg.set(format!(
-                                                            "Filed VCS-metadata CI-rules story for {r}: {url}"
-                                                        )),
-                                                        Err(e) => msg.set(format!(
-                                                            "Could not file VCS-metadata story for {r}: {e}"
-                                                        )),
-                                                    }
-                                                    busy.set(false);
-                                                });
-                                            },
-                                            "Create VCS-metadata CI story"
+                                        div { class: "delivery-control",
+                                            button {
+                                                class: "btn-run",
+                                                "data-control": control,
+                                                disabled: busy(),
+                                                onclick: move |_| {
+                                                    let r = repo.clone();
+                                                    let tier = tier.clone();
+                                                    busy.set(true);
+                                                    msg.set(String::new());
+                                                    notice.set(None);
+                                                    spawn(async move {
+                                                        file_ci_story(r, tier, busy, msg, notice).await;
+                                                    });
+                                                },
+                                                "{button}"
+                                            }
+                                            if let Some(notice) = shown {
+                                                crate::delivery_notice::DeliveryNotice {
+                                                    notice,
+                                                    control: control.to_string(),
+                                                }
+                                            }
                                         }
                                     }
                                 }
