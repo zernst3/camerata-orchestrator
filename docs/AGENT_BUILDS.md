@@ -230,8 +230,27 @@ estimate, not the bill; the Anthropic console has the bill. The comment is poste
 when the agent made no commits, when it failed or timed out (the comment then says so and gives the
 exit code) and when the push or the PR creation failed.
 
+## When a run fails
+
+When a job of a run fails or hits its timeout, the `report` job runs. It adds the label
+`agent-build-failed` to the issue and comments the run link, the failing job and step names (from the
+Actions API for that run) and up to 20 lines of the agent's stderr. Those lines come only from the
+`agent-out` artifact the key scan cleared; with no artifact, or a withheld one, the comment says so
+and shows no tail. It also adds one line (issue, step, run link, date) as a comment on the open issue
+titled "Agent build failures", creating it when missing. Pin that issue once by hand (the workflow
+token cannot pin). A comment, not a body edit, so two runs failing at once never lose a line. The job
+holds only `issues: write` and `actions: read`, no key, and runs no agent code. A gate refusal and a
+user cancel are not reported. To recover, rerun if the cause looks temporary, or fix the base and
+dispatch again. A later run for the same issue that ends well removes the label (the publish job's last
+step). The report script is `scripts/agent-build-failure-report.sh`.
+
+An old base still runs. A base older than `scripts/in-test-image.sh` has no such script, so the
+"Build or load the test image" step logs one line and carries on; the agent merges feat first (the
+prompt says so) and `in-test-image.sh run` builds the image on first use.
+
 ## Tests
 
-`scripts/test-agent-build-gate.sh` and `scripts/test-agent-build-publish.sh` run in the Script tests
+`scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh`,
+`scripts/test-agent-build-failure-report.sh` and `scripts/test-agent-build-workflow.sh` run in the Script tests
 job (`scripts/ci-script-tests.sh` finds them by the glob). The publish test builds its bundle with
 `scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.

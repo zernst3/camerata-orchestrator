@@ -8,7 +8,7 @@ run-name: "#${{ inputs.issue }} | ${{ inputs.provider == 'openrouter' && inputs.
 # never `pull_request_target`, so nothing a stranger writes on a public repository starts it.
 # How to dispatch, what the gate checks, the trust model and the cost cap: docs/AGENT_BUILDS.md.
 #
-# Three jobs, credentials split so no job holds both a model key and a write token:
+# Four jobs, credentials split so no job holds both a model key and a write token:
 #
 #   gate      no environment, no key. contents: read, issues: read. Checks the issue's author, its
 #             `agent-build` and `refined` labels and the dispatching actor (scripts/agent-build-gate.sh), and
@@ -16,6 +16,7 @@ run-name: "#${{ inputs.issue }} | ${{ inputs.provider == 'openrouter' && inputs.
 #   agent     environment agent-pilot (the key), contents: read. The agent process gets
 #             ANTHROPIC_API_KEY and no GitHub token in its environment. It builds in the pinned test container, commits
 #             on a local branch and hands over a git bundle, a summary and the JSON result.
+#   report    runs only after a failure: labels the issue, comments and logs the failure (below).
 #   publish   no environment, no key. contents/pull-requests/issues: write. Checks the bundle only
 #             adds commits after the base commit the agent started from (the base may have moved), pushes ONLY agent/<issue>-<run>, opens a DRAFT pull
 #             request and comments the tokens and cost on the issue.
@@ -159,7 +160,15 @@ jobs:
       - name: Build or load the test image
         if: ${{ !inputs.smoke }}
         working-directory: work
-        run: ./scripts/in-test-image.sh image
+        # A base older than the script has none: the merge round merges feat first (its brief says
+        # how), and `in-test-image.sh run` then builds the image on first use. The base's own copy
+        # runs here, never the trusted one.
+        run: |
+          if [ -f scripts/in-test-image.sh ]; then
+            ./scripts/in-test-image.sh image
+          else
+            echo "the base has no scripts/in-test-image.sh; the agent merges feat first and the image is built on first use"
+          fi
       - name: Prepare the branch
         working-directory: work
         env:
@@ -392,3 +401,50 @@ jobs:
           AGENT_EXIT="$(head -c 8 "${OUT}/exit-code.txt" 2> /dev/null || echo 999)"
           export START_SHA AGENT_EXIT WITHHELD WITHHELD_CAUSE OUTPUT_MISSING
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-publish.sh"
+      # A good run clears the failure label an earlier run left on this issue.
+      - name: Clear the failure label
+        if: ${{ success() && !inputs.smoke && needs.agent.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-failure-report.sh" clear
+
+  # Reports a failed run on its issue. `failure()` is true when a job this one needs failed or hit
+  # its timeout, and false when the user cancels the run, which is not a failure to report. The gate
+  # must have passed: a gate refusal (wrong author, a pull request number) is the dispatcher's input
+  # error, already in the run's own summary, and must not label some other issue. The job holds
+  # only issues: write and actions: read, no key and no environment, and runs no agent code: the
+  # error tail is read from the key-scanned agent-out artifact, never from raw logs.
+  report:
+    name: Report (failed run)
+    needs: [gate, agent, publish]
+    if: ${{ failure() && needs.gate.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          sparse-checkout: scripts/agent-build-failure-report.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-out
+          path: ${{ runner.temp }}/agent-out
+        continue-on-error: true
+      - name: Label the issue, comment and log the failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue }}
+          RUN_ID: ${{ github.run_id }}
+          OUT: ${{ runner.temp }}/agent-out
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-failure-report.sh" fail
