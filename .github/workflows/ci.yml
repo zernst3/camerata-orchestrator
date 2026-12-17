@@ -30,6 +30,10 @@ on:
   # account's runner limit (2026-11-30). Pull requests into main keep their own run.
   pull_request:
     branches: [main]
+  # Run by hand or by the agent-build publish job: a draft PR opened with GITHUB_TOKEN starts no
+  # run of its own, so the publish job dispatches this one on the agent branch. No job here
+  # branches on the event, so a dispatch run is the full set.
+  workflow_dispatch:
 
 # One run per branch: a new push cancels the branch's older run, which tested a commit nobody
 # will merge. Gate branches, the integration line and main keep every run, because the push gate

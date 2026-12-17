@@ -35,6 +35,8 @@ case "$1 $2" in
       shift
     done
     echo "https://github.com/o/r/pull/99" ;;
+  "workflow run")
+    [ -z "${STUB_FAIL_DISPATCH:-}" ] || { echo "stub: dispatch failed" >&2; exit 1; } ;;
 esac
 STUB
 chmod +x "$base/bin/gh"
@@ -114,6 +116,9 @@ grep -q "\[--base\] \[$BASE\]" "$base/gh.log" || fail "PR base wrong"
 grep -q '\[--head\] \[agent/7-555\]' "$base/gh.log" || fail "PR head wrong"
 grep -q '\[--body-file\]' "$base/gh.log" || fail "PR body not passed by file"
 grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "no issue comment"
+# the draft PR gets a CI run: ci.yml is dispatched on the agent branch, after the PR exists
+grep -q '\[workflow\] \[run\] \[ci.yml\] \[--repo\] \[o/r\] \[--ref\] \[agent/7-555\]' "$base/gh.log" || fail "CI was not dispatched on the agent branch"
+[ "$(grep -n 'workflow\] \[run' "$base/gh.log" | cut -d: -f1)" -gt "$(grep -n 'pr\] \[create' "$base/gh.log" | cut -d: -f1)" ] || fail "CI dispatched before the PR"
 START="$NEW_TIP"   # later bundles are cut from the new tip
 
 # @mentions in the summary ping nobody: a zero-width space follows every @ in the PR body
@@ -252,6 +257,15 @@ reset_origin; : > "$base/gh.log"
 STUB_FAIL_PR=1 publish && fail "failed PR creation ended green"
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no comment after PR creation failed"
 tail -n 20 "$base/comments.log" | grep -q 'could not be opened' || fail "PR failure not named in the comment"
+# a failed dispatch warns, is named in the comment and does not fail the run
+reset_origin; : > "$base/gh.log"
+STUB_FAIL_DISPATCH=1 publish || fail "a failed CI dispatch failed the publish: $(cat "$base/out")"
+grep -q '::warning::' "$base/out" || fail "no warning for a failed dispatch"
+tail -n 20 "$base/comments.log" | grep -q 'CI could not be started' || fail "failed dispatch not named in the comment"
+# no dispatch when the PR was not opened
+reset_origin; : > "$base/gh.log"
+STUB_FAIL_PR=1 publish || true
+if grep -q '\[workflow\] \[run\]' "$base/gh.log"; then fail "CI dispatched without a PR"; fi
 # a push that is rejected (the branch exists on origin with other history)
 reset_origin
 git checkout -q -B agent/7-555 "$START"; echo other >> f; git commit -q -am other; git push -q origin agent/7-555; git checkout -q "$BASE"; git branch -q -D agent/7-555
@@ -294,6 +308,7 @@ tail -n 20 "$base/comments.log" | grep -q 'exit code 999' && fail "raw 999 shown
 # smoke: only the usage comment, even with a bundle present
 mv "$base/gone.bundle" "$base/a.bundle"; reset_origin; : > "$base/gh.log"
 SMOKE=true publish || fail "smoke publish failed: $(cat "$base/out")"
+if grep -q '\[workflow\] \[run\]' "$base/gh.log"; then fail "smoke dispatched CI"; fi
 if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "smoke opened a PR"; fi
 [ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "smoke pushed a branch"
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "smoke posted no comment"

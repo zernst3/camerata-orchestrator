@@ -66,6 +66,15 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
       if pr_url="$(gh pr create --repo "$REPO" --draft --base "$BASE" --head "$branch" \
         --title "Agent build for issue #${ISSUE}" --body-file "$body")"; then
         add_note "Draft pull request: ${pr_url}"
+        # A PR opened with GITHUB_TOKEN starts no workflow run, but a workflow_dispatch made with
+        # that token does. The PR exists already, so a failed dispatch warns and never fails the run.
+        if gh workflow run ci.yml --repo "$REPO" --ref "$branch"; then
+          add_note "CI was dispatched on ${branch}."
+        else
+          echo "::warning::CI could not be started on ${branch}; start it by hand from the Actions tab."
+          add_note "CI could not be started on ${branch}. Start it by hand from the Actions tab."
+          [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "CI could not be started on \`${branch}\`." >> "$GITHUB_STEP_SUMMARY"
+        fi
       else
         status=1
         add_note "The branch ${branch} was pushed but the pull request could not be opened. Open it by hand from that branch."

@@ -134,8 +134,12 @@ before any real brief.
    a failed agent never skip the comment; they turn the run red after it.
 
 A PR opened with the workflow's own token does not start the repository's other workflows (a GitHub
-rule). Read the diff first, then close and reopen the PR when you want CI to run on it: CI then runs
-the agent's code.
+rule), but a `workflow_dispatch` made with that token does. So after the draft PR is opened the
+publish job runs `gh workflow run ci.yml --ref agent/<issue>-<run_id>` (it holds `actions: write` for
+this and nothing else). The full CI set then runs on the branch head and reports its check runs on that
+commit, where the agent review reads them. A failed dispatch warns, is named in the usage comment and
+does not fail the publish; start CI by hand from the Actions tab in that case. `ci.yml` must exist on the
+default branch for the dispatch to work. Read the diff before you trust the result: CI runs the agent's code.
 
 ## Agent reviews
 
