@@ -23,7 +23,7 @@ use crate::add_by_url::address::GithubRepo;
 use crate::add_by_url::clone::{clone_repo, CloneJob};
 use crate::add_by_url::progress::CloneProgress;
 use crate::add_by_url::token_guard::{scrub, Token};
-use crate::add_by_url::update::fetch_all_branches;
+use crate::add_by_url::update::{fetch_all_branches_reporting, FetchedBranches};
 
 /// The state of one repo's local working copy, as the cockpit renders it.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -515,15 +515,22 @@ pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout
 
     if is_git_repo(&dir) {
         // Fetch in process, then fast-forward only (never clobber local work; a dirty or
-        // diverged tree just stays as it is and is reported). A fetch that failed is said in the
-        // status, not swallowed: the clone is then NOT current.
-        let fetched = fetch_all_branches(&dir, repo, &remote_url, secret.as_ref()).await;
-        if fetched.is_ok() {
-            fast_forward_current_branch(&dir).await;
-        }
+        // diverged tree just stays as it is and is reported). A fetch that failed and a branch
+        // that could not move forward are both said in the status, not swallowed: the clone is
+        // then NOT current and its line never says `clean`.
+        let fetched = fetch_all_branches_reporting(&dir, repo, &remote_url, secret.as_ref()).await;
+        let fast_forward = match &fetched {
+            Ok(branches) => Some(fast_forward_current_branch(&dir, branches).await),
+            Err(_) => None,
+        };
         let mut status = checkout_status(root, repo).await;
-        if let Err(why) = fetched {
-            status.detail = format!("{} · {why}", status.detail);
+        match (fetched, fast_forward) {
+            (Err(why), _) => status.detail = detail_not_updated(&status.detail, &why),
+            (Ok(_), Some(FastForwardOutcome::NotUpdated(reason))) => {
+                status.detail =
+                    detail_not_updated(&status.detail, &format!("not updated: {reason}"));
+            }
+            (Ok(_), _) => {}
         }
         status.detail = scrub(&status.detail, secret.as_ref());
         return status;
@@ -559,41 +566,103 @@ fn github_remote_url(repo: &str) -> String {
     test_seams::redirect(&clean_url(repo))
 }
 
+/// What moving the checked-out branch forward did, so the status line can say why it did not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FastForwardOutcome {
+    /// The branch is at its namesake on origin: moved forward or already there.
+    Updated,
+    /// The branch was left where it was; the sentence says why.
+    NotUpdated(String),
+}
+
+/// Put `failure` in the status line without leaving `clean` in it: a clone that was not updated
+/// is never reported as current.
+fn detail_not_updated(current: &str, failure: &str) -> String {
+    if let Some(prefix) = current.strip_suffix(" · clean") {
+        format!("{prefix} · {failure}")
+    } else {
+        format!("{current} · {failure}")
+    }
+}
+
 /// Move the checked-out branch forward to its namesake on `origin` when that is a fast-forward
-/// (`git merge --ff-only`). Local only, given no token. Detached HEAD, a branch the remote does
-/// not have, a dirty tree and a diverged branch all leave the folder as it is.
-async fn fast_forward_current_branch(dir: &Path) {
+/// (`git merge --ff-only`). Local only, given no token. Detached HEAD, a branch the remote did
+/// not advertise in this fetch, a dirty tree and a diverged branch all leave the folder as it is
+/// and return why. The namesake is decided from `fetched` (what this fetch received), never from
+/// a leftover `refs/remotes/origin/<branch>` (nothing prunes them).
+async fn fast_forward_current_branch(dir: &Path, fetched: &FetchedBranches) -> FastForwardOutcome {
     let branch = git(Some(dir), &["rev-parse", "--abbrev-ref", "HEAD"])
         .await
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|b| !b.is_empty() && b != "HEAD");
-    if let Some(branch) = branch {
-        let merged = git(
-            Some(dir),
-            &[
-                "merge",
-                "--ff-only",
-                &format!("refs/remotes/origin/{branch}"),
-            ],
-        )
-        .await;
-        // A branch that cannot fast-forward (a dirty tree, a diverged branch) is left as it is:
-        // the status line shows the state. The reason is logged for whoever looks.
-        match merged {
-            Ok(out) if !out.status.success() => tracing::info!(
+        .filter(|b| !b.is_empty());
+    let Some(branch) = branch else {
+        return FastForwardOutcome::NotUpdated(
+            "the checked-out branch could not be read".to_string(),
+        );
+    };
+    if branch == "HEAD" {
+        return FastForwardOutcome::NotUpdated("HEAD is detached".to_string());
+    }
+    if !fetched.has_branch(&branch) {
+        return FastForwardOutcome::NotUpdated(format!("origin has no branch {branch}"));
+    }
+    let merged = git(
+        Some(dir),
+        &[
+            "merge",
+            "--ff-only",
+            &format!("refs/remotes/origin/{branch}"),
+        ],
+    )
+    .await;
+    // A branch that cannot fast-forward (a dirty tree, a diverged branch) is left as it is: the
+    // status line says it was not updated and why. The reason is logged too.
+    match merged {
+        Ok(out) if out.status.success() => FastForwardOutcome::Updated,
+        Ok(out) => {
+            let detail = scrub(&stderr_of(&out), None);
+            tracing::info!(
                 branch = %branch,
-                detail = %scrub(&stderr_of(&out), None),
+                detail = %detail,
                 "update from GitHub: the branch was not fast-forwarded"
-            ),
-            Err(e) => tracing::info!(
-                branch = %branch,
-                detail = %scrub(&e.to_string(), None),
-                "update from GitHub: the fast-forward could not start"
-            ),
-            Ok(_) => {}
+            );
+            FastForwardOutcome::NotUpdated(fast_forward_failure_reason(&branch, &detail))
         }
+        Err(e) => {
+            let detail = scrub(&e.to_string(), None);
+            tracing::info!(
+                branch = %branch,
+                detail = %detail,
+                "update from GitHub: the fast-forward could not start"
+            );
+            FastForwardOutcome::NotUpdated(format!("the fast-forward could not start: {detail}"))
+        }
+    }
+}
+
+/// The plain sentence for a refused fast-forward, from git's own (already scrubbed) message.
+fn fast_forward_failure_reason(branch: &str, stderr: &str) -> String {
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("not possible to fast-forward") || lower.contains("diverg") {
+        return format!("local branch {branch} and origin/{branch} have diverged");
+    }
+    if lower.contains("local changes")
+        || lower.contains("would be overwritten")
+        || lower.contains("untracked working tree files")
+    {
+        return "the working tree has uncommitted changes".to_string();
+    }
+    let first = stderr
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    if first.is_empty() {
+        format!("git could not fast-forward {branch}")
+    } else {
+        scrub(first, None)
     }
 }
 
