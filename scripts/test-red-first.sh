@@ -84,7 +84,8 @@ PYEOF
 resolve() { # runs resolve; output folder $T/res; extra arguments (a dispatch's --expect-*) go after
   rm -rf "$T/res"
   : > "$T/gh-output"
-  GH_DIR="$T/gh" GITHUB_OUTPUT="$T/gh-output" PATH="$T/bin:$PATH" python3 -I "$PY" resolve --repo o/r --pr 7 --out "$T/res" "$@"
+  : > "$T/summary"
+  GH_DIR="$T/gh" GITHUB_STEP_SUMMARY="$T/summary" GITHUB_OUTPUT="$T/gh-output" PATH="$T/bin:$PATH" python3 -I "$PY" resolve --repo o/r --pr 7 --out "$T/res" "$@"
 }
 
 # a spec block in an issue body
@@ -171,6 +172,7 @@ write_pr "Closes #5" '[5]'
 run dispatch-matching-head-and-base resolve --expect-head "$SHA" --expect-base feat/x
 ok
 grep -q '^applies=true$' "$T/gh-output" || fail "a dispatch whose head and base match must resolve the spec"
+[ ! -s "$T/summary" ] || fail "a check:script story must not write the not-a-check:script summary"
 
 run dispatch-head-mismatch resolve --expect-head "$OTHER" --expect-base feat/x
 bad
@@ -219,6 +221,7 @@ ok
 grep -q '^applies=false$' "$T/gh-output" || fail "a dispatch on a PR with no check:script issue must not apply"
 grep -q '^summary=not a check:script story$' "$T/gh-output" || fail "the output lacks the summary: not a check:script story"
 has "not a check:script story"
+grep -q '^Red first: not a check:script story$' "$T/summary" || fail "the step summary lacks: Red first: not a check:script story"
 write_issue 5 '["check:script"]' "$(body_with "$SPEC_BASE")"
 
 # ---- a throwaway repo: base on main, head on a branch ------------------------------------
@@ -442,13 +445,42 @@ else
   # Ruling 1: the grading code is a separate checkout of the trusted ref (the dispatch ref, or the PR's
   # base on pull_request), never the PR's own checkout. Nothing from the PR head runs but the tests.
   grep -q -E '^[[:space:]]+path:[[:space:]]*grader[[:space:]]*$' "$T/wf" || fail "no checkout of the grading code into grader/"
-  grep -q 'github\.base_ref' "$T/wf" || fail "the grader checkout does not use the PR's base on pull_request"
-  grep -q -E "github\.event_name == 'workflow_dispatch' && github\.ref" "$T/wf" || fail "the grader checkout does not use the dispatch ref on a dispatch"
+  # The exact commit, not a branch name: the grader that resolves and the grader that grades are the
+  # one commit that result.json records as grader_sha.
+  gref="github.event_name == 'workflow_dispatch' && github.sha || github.event.pull_request.base.sha"
+  [ "$(grep -c -F "ref: \${{ $gref }}" "$T/wf")" -eq 2 ] || fail "both grader checkouts must use the dispatch sha, or the PR's base sha on pull_request"
+  grep -q -F "GRADER_SHA: \${{ $gref }}" "$T/wf" || fail "grader_sha is not the sha the grader was checked out at"
   n_checkout="$(grep -c 'uses: actions/checkout@' "$T/wf")"
   n_nocred="$(grep -c 'persist-credentials: false' "$T/wf")"
   [ "$n_checkout" -eq "$n_nocred" ] || fail "a checkout keeps its credentials ($n_checkout checkouts, $n_nocred with persist-credentials: false)"
   own_script="$(grep -E 'red-first\.py|red-first-run\.sh|scripts/ci-' "$T/wf" | grep -v -E 'grader/scripts/' || true)"
   [ -z "$own_script" ] || { echo "$own_script" > "$T/out"; fail "a step runs a script from the PR checkout, not the grader copy"; }
+  # Each call is the subcommand, a space, then its flags: a glued `resolve--repo` is an argparse error.
+  for call in 'resolve --repo' 'prepare --spec' 'overlay --plan' 'mutate --plan' 'verdict --plan'; do
+    grep -q -F "python3 grader/scripts/red-first.py $call" "$T/wf" || fail "no call of the form: python3 grader/scripts/red-first.py $call"
+  done
+  # And every call is parsed by the real argparse: the command lines of the workflow, with the
+  # variables they use set to plain values, run against red-first.py with each subcommand's body stubbed.
+  cat > "$T/argcheck.py" <<'PYEOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("rf", sys.argv[1])
+rf = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rf)
+for name in dir(rf):
+    if name.startswith("cmd_"):
+        setattr(rf, name, lambda args: 0)
+sys.exit(rf.main(sys.argv[2:]))
+PYEOF
+  grep -E 'python3 grader/scripts/red-first\.py' "$T/wf" | sed -E 's/^[[:space:]]*(run:[[:space:]]*)?//' > "$T/calls"
+  [ -s "$T/calls" ] || fail "the workflow has no red-first.py calls to parse"
+  while IFS= read -r line; do
+    cmdline="python3 -I \"$T/argcheck.py\" \"$PY\" ${line#python3 grader/scripts/red-first.py }"
+    if ! (REPO=o/r PR=7 RUNNER_TEMP="$T/rt" EXPECT_HEAD="" EXPECT_BASE="" HEAD="$SHA" BASE_REF=main GRADER_REF=main GRADER_SHA="$SHA" eval "$cmdline") > "$T/out" 2>&1; then
+      fail "argparse rejects the workflow line: $line"
+    else
+      echo "argparse accepts: ${line%% --*}"
+    fi
+  done < "$T/calls"
   [ "$(grep -c 'python3 grader/scripts/red-first.py' "$T/wf")" -ge 5 ] || fail "resolve, prepare, overlay, mutate and verdict must all run python3 grader/scripts/red-first.py"
   grep -q -- '--grader-ref "\$GRADER_REF"' "$T/wf" || fail "the verdict step does not record the grader ref"
   grep -q -- '--grader-sha "\$GRADER_SHA"' "$T/wf" || fail "the verdict step does not record the grader sha"

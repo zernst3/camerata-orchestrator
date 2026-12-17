@@ -74,7 +74,7 @@ jobs:
       # `pull_request` run the PR's base. Every red-first.py call below is this copy.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || github.base_ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.pull_request.base.sha }}
           path: grader
           persist-credentials: false
       - name: Resolve the issue and its spec
@@ -87,7 +87,7 @@ jobs:
           # the head input and the branch this run is from, checked against the PR.
           EXPECT_HEAD: ${{ github.event_name == 'workflow_dispatch' && inputs.head || '' }}
           EXPECT_BASE: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || '' }}
-        run: python3 grader/scripts/red-first.py resolve--repo "$REPO" --pr "$PR" --out "$RUNNER_TEMP/spec" --expect-head "$EXPECT_HEAD" --expect-base "$EXPECT_BASE"
+        run: python3 grader/scripts/red-first.py resolve --repo "$REPO" --pr "$PR" --out "$RUNNER_TEMP/spec" --expect-head "$EXPECT_HEAD" --expect-base "$EXPECT_BASE"
       - name: Upload the spec
         if: steps.resolve.outputs.applies == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -121,7 +121,7 @@ jobs:
       # runs except the tests the story names and the build they need.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || github.base_ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.pull_request.base.sha }}
           path: grader
           persist-credentials: false
       - name: Download the spec
@@ -151,7 +151,7 @@ jobs:
         env:
           HEAD: ${{ needs.resolve.outputs.head }}
           BASE_REF: ${{ needs.resolve.outputs.base_ref }}
-        run: python3 grader/scripts/red-first.py prepare--spec "$RUNNER_TEMP/spec/spec.json" --head "$HEAD" --base-ref "$BASE_REF" --out "$RUNNER_TEMP/rf"
+        run: python3 grader/scripts/red-first.py prepare --spec "$RUNNER_TEMP/spec/spec.json" --head "$HEAD" --base-ref "$BASE_REF" --out "$RUNNER_TEMP/rf"
 
       # "base": the merge base with only the PR's test files added. The new tests must fail here.
       - name: First run, base with the PR's test files
@@ -191,8 +191,8 @@ jobs:
           # The ref and commit this run's workflow file and helper scripts come from. On a
           # dispatch that is the trusted integration branch it was started on.
           GRADER_REF: ${{ github.ref_name }}
-          GRADER_SHA: ${{ github.sha }}
-        run: python3 grader/scripts/red-first.py verdict--plan "$RUNNER_TEMP/rf/plan.json" --first "$RUNNER_TEMP/rf/first" --head-run "$RUNNER_TEMP/rf/head" --head "$HEAD" --grader-ref "$GRADER_REF" --grader-sha "$GRADER_SHA" --out "$RUNNER_TEMP/rf/result.json"
+          GRADER_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.pull_request.base.sha }}
+        run: python3 grader/scripts/red-first.py verdict --plan "$RUNNER_TEMP/rf/plan.json" --first "$RUNNER_TEMP/rf/first" --head-run "$RUNNER_TEMP/rf/head" --head "$HEAD" --grader-ref "$GRADER_REF" --grader-sha "$GRADER_SHA" --out "$RUNNER_TEMP/rf/result.json"
 
       # Keyed by the head SHA, so story-check.sh reads the result of exactly this head.
       - name: Upload the result

@@ -210,7 +210,10 @@ run of the same workflow exists.
   round build's base is the previous agent branch, whose copy of `red-first.py` must not grade its
   own PR. The workflow file and `scripts/red-first.py` come from the trusted branch, so a builder's
   branch cannot change the check that judges it. The run reads the PR's code only as the code under
-  test, as the `pull_request` run does. `scripts/red-first*` is also an agent-build protected path.
+  test, as the `pull_request` run does. `scripts/red-first*` becomes an agent-build protected path
+  with the main side change (the protected-path list lives on `main`, not in this branch's copy of
+  the check). The owner's review of `.github/` stays the control on a PR that edits `red-first.yml`,
+  since a `pull_request` run uses the PR's merge-ref copy of the workflow file.
 - Inputs: `pr` (the PR number) and `head` (the full head sha the publish job just pushed). The
   resolve job reads the PR from the API and goes red with a plain reason, writing no spec, if the PR
   head differs from `head`, if the PR is not open or if its base is neither the branch the run is
