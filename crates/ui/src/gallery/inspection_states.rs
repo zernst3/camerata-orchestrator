@@ -37,6 +37,7 @@ fn agent_figure() -> EstimateBlock {
         }],
         &[],
         "Claude Opus 5.5",
+        "Claude Haiku 5.5",
     );
     let AgentEstimateView::Figure(text) = view else {
         unreachable!("one figure was given");
@@ -54,6 +55,10 @@ fn engine_figure() -> EstimateBlock {
         repo_lines: Vec::new(),
         scope_line: camerata_ui_core::scan::inspection_run::engine_scope_line(true),
         basis_line: camerata_ui_core::scan::inspection_run::engine_basis_line("batch"),
+        fix_model_line: camerata_ui_core::scan::inspection_run::fix_model_line(
+            "Claude Haiku 5.5",
+            true,
+        ),
         deep_on: false,
         finder_backend: (ProjectFinder::Engine, ProjectBackend::Api),
     }

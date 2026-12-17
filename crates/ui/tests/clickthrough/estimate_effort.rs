@@ -66,8 +66,14 @@ fn figure(line: &str, label: &str) -> f64 {
 }
 
 #[test]
+#[serial_test::serial(process_env)]
 fn a_raised_stage_effort_raises_that_stage_in_the_inspection_estimate() {
-    let stack = Stack::open_app(Seed::WithProposedRule);
+    // The fix-on-Haiku setting is off: the fix stage moves off Haiku to the calibration model,
+    // and the estimate names that model and prices the fix stage at it.
+    let stack = {
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_EFFICIENCY", "fix_on_haiku=off");
+        Stack::open_app(Seed::WithProposedRule)
+    };
 
     // Opening the project brings the saved scan back with its estimate.
     let before = stack.mark();
@@ -83,6 +89,15 @@ fn a_raised_stage_effort_raises_that_stage_in_the_inspection_estimate() {
     assert!(
         base.contains("Finder stage about $") && base.contains("fix stage about $"),
         "the figure is every stage the plan prices: {base}"
+    );
+    let estimate_text = stack.text("#inspection-estimate");
+    assert!(
+        estimate_text.contains("Fix stage on Claude Opus 5.5."),
+        "the fix stage follows the fix_on_haiku setting: {estimate_text}"
+    );
+    assert!(
+        !estimate_text.contains("Fix stage on Claude Haiku 5.5."),
+        "{estimate_text}"
     );
     assert!(
         stack.text("#inspection-estimate").contains(

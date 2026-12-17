@@ -9,9 +9,23 @@ use super::*;
 /// The estimate block's visible text, the screen mounted for a project on `finder` whose saved
 /// limits are `limits` (none: a project saved before limits existed).
 async fn estimate_with(finder: &str, limits: Option<Value>) -> String {
+    estimate_for_project(finder, |_| {}, limits).await
+}
+
+/// The estimate block's visible text for a project on `finder`, after `change` edits the project
+/// JSON the screen reads.
+async fn estimate_for_project(
+    finder: &str,
+    change: impl FnOnce(&mut Value),
+    limits: Option<Value>,
+) -> String {
     let (server, shared) = stub_server(finder, Sizes::Back).await;
-    if let Some(limits) = limits {
-        shared.0.lock().unwrap()["limits"] = limits;
+    {
+        let mut project = shared.0.lock().unwrap();
+        if let Some(limits) = limits {
+            project["limits"] = limits;
+        }
+        change(&mut project);
     }
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(rules_proposed);
@@ -115,6 +129,72 @@ async fn a_raised_group_review_effort_raises_that_stage_only() {
         dollars_after(&raised, "Estimated cost") > dollars_after(&base, "Estimated cost"),
         "{raised}"
     );
+}
+
+/// The fix stage follows the `fix_on_haiku` setting: with it off, the screen names the
+/// calibration model the setting chose and prices the fix stage at it. The finder stage does not
+/// move, and the total rises.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn with_the_haiku_fix_switch_off_the_screen_names_the_fix_model_and_prices_it() {
+    for finder in ["agent", "engine"] {
+        let on = estimate_with(finder, None).await;
+        assert!(
+            on.contains("Fix stage on Claude Haiku 5.5."),
+            "{finder}: {on}"
+        );
+        let on_total = dollars_after(&on, "Estimated cost");
+
+        let off = {
+            let _env = camerata_test_env::EnvGuard::set("CAMERATA_EFFICIENCY", "fix_on_haiku=off");
+            estimate_with(finder, None).await
+        };
+        assert!(
+            off.contains("Fix stage on Claude Opus 5.5."),
+            "{finder}: {off}"
+        );
+        assert!(
+            !off.contains("Fix stage on Claude Haiku 5.5."),
+            "{finder}: {off}"
+        );
+        let off_total = dollars_after(&off, "Estimated cost");
+        assert!(
+            off_total > on_total,
+            "{finder}: {on_total} -> {off_total}\n{off}"
+        );
+        if finder == "agent" {
+            let on_fix = dollars_after(&on, "fix stage about");
+            let off_fix = dollars_after(&off, "fix stage about");
+            assert!(
+                off_fix > on_fix * 2.0,
+                "{finder}: {on_fix} -> {off_fix}\n{off}"
+            );
+            assert_eq!(
+                dollars_after(&off, "Finder stage about"),
+                dollars_after(&on, "Finder stage about"),
+                "{finder}: {off}"
+            );
+        }
+    }
+}
+
+/// Spend guard: a fix model with no list price reads "not priced", never $0.00.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_unpriced_fix_model_is_named_and_not_priced() {
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_EFFICIENCY", "fix_on_haiku=off");
+    let text = estimate_for_project(
+        "agent",
+        |project| project["step_models"]["calibration"] = json!("vendor/unpriced"),
+        None,
+    )
+    .await;
+    assert!(
+        text.contains("Fix stage on Vendor/unpriced is not priced."),
+        "{text}"
+    );
+    assert!(text.contains("fix stage not priced"), "{text}");
+    assert!(!text.contains("fix stage about $0.00"), "{text}");
 }
 
 /// Fail closed: a saved effort that cannot be read stops the run from starting, so the screen
