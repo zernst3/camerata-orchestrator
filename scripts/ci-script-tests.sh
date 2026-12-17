@@ -5,6 +5,7 @@
 #
 #   scripts/ci-script-tests.sh --runner linux|macos            # the tests next to this file
 #   scripts/ci-script-tests.sh --runner linux|macos <folder>   # the tests in <folder> (its own test uses this)
+#   scripts/ci-script-tests.sh --runner=linux|macos [<folder>] # the same, with the value joined by =
 #
 # Each test declares where it runs in a header line near its top: `# script-test-runner: linux`
 # or `# script-test-runner: macos`. --runner picks the tests that declare that runner. A test
@@ -26,7 +27,7 @@
 set -u
 
 usage() {
-  echo "usage: ci-script-tests.sh --runner linux|macos [<folder>]" >&2
+  echo "usage: ci-script-tests.sh --runner linux|macos [<folder>] (or --runner=linux|macos)" >&2
   exit 1
 }
 

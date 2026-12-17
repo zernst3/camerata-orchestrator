@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # script-test-runner: linux
-# Shell test for scripts/ci-script-tests.sh (#1022), the runner behind the "Script tests" CI job.
+# Shell test for scripts/ci-script-tests.sh (#1022), the runner behind the "Script tests" CI jobs.
 # Each case builds a throwaway folder of stand-in script tests and points the runner at it, so
 # the real scripts/test-*.sh are never run from here (and this test does not run itself).
 #
@@ -151,6 +151,7 @@ grep -q "1 passed, 0 failed" "$T/out" || fail "the macos summary does not read 1
 #    nowhere), and the declared tests still run.
 mkdir -p "$T/undeclared"
 stand "$T/undeclared" test-ok.sh 0 linux
+stand "$T/undeclared" test-mac.sh 0 macos
 printf '#!/usr/bin/env bash\necho "ran test-bare.sh" >> "%s/ran"\nexit 0\n' "$T/undeclared" > "$T/undeclared/test-bare.sh"
 run no-declaration "$T/undeclared" GITHUB_ACTIONS=
 [ "$status" -ne 0 ] || fail "exit 0 although test-bare.sh declares no runner"
@@ -166,6 +167,9 @@ grep -q "test-odd.sh" "$T/out" || fail "the test with an unknown runner is not n
 [ "$(ran "$T/unknown" test-odd.sh)" -eq 0 ] || fail "a test with an unknown runner ran"
 RUNNER_KIND=macos run undeclared-seen-by-macos "$T/undeclared" GITHUB_ACTIONS=
 [ "$status" -ne 0 ] || fail "the macos selection hid the undeclared test-bare.sh"
+grep -q "test-bare.sh" "$T/out" || fail "the macos run does not name the undeclared test-bare.sh"
+grep -q "script-test-runner" "$T/out" || fail "the macos run does not name the missing header"
+[ "$(ran "$T/undeclared" test-mac.sh)" -eq 1 ] || fail "the macos stand-in did not run beside the undeclared test"
 
 # 10. A runner with no tests fails while tests of the other kind exist.
 mkdir -p "$T/onlylinux"
@@ -194,8 +198,37 @@ for n in test-a.sh test-b.sh test-c.sh; do
 done
 grep -q "2 passed, 1 failed" "$T/out" || fail "the summary does not read 2 passed, 1 failed"
 
+# 13. Every argument branch: the --runner=<kind> form works; a trailing --runner with no value,
+#     an unknown flag and a second folder are refused with the usage line, and no test starts.
+runraw() {
+  scenario="$1"
+  shift
+  rm -f "$T/mixed/ran" "$T/green/ran"
+  env GITHUB_ACTIONS= bash "$RUNNER" "$@" > "$T/out" 2>&1 < /dev/null
+  status=$?
+}
+runraw equals-form --runner=linux "$T/green"
+[ "$status" -eq 0 ] || fail "exit $status for --runner=linux, want 0"
+[ "$(ran "$T/green" test-a.sh)" -eq 1 ] || fail "test-a.sh did not run under --runner=linux"
+runraw equals-form-bad --runner=windows "$T/green"
+[ "$status" -ne 0 ] || fail "exit 0 for --runner=windows"
+[ "$(ran "$T/green" test-a.sh)" -eq 0 ] || fail "a test ran under --runner=windows"
+runraw runner-no-value "$T/green" --runner
+[ "$status" -ne 0 ] || fail "exit 0 for a trailing --runner with no value"
+grep -q "usage:" "$T/out" || fail "a trailing --runner does not print the usage line"
+[ "$(ran "$T/green" test-a.sh)" -eq 0 ] || fail "a test ran after a trailing --runner"
+runraw unknown-flag --runner linux --bogus "$T/green"
+[ "$status" -ne 0 ] || fail "exit 0 for an unknown flag"
+grep -q "usage:" "$T/out" || fail "an unknown flag does not print the usage line"
+[ "$(ran "$T/green" test-a.sh)" -eq 0 ] || fail "a test ran after an unknown flag"
+runraw second-folder --runner linux "$T/green" "$T/mixed"
+[ "$status" -ne 0 ] || fail "exit 0 for two folders"
+grep -q "usage:" "$T/out" || fail "a second folder does not print the usage line"
+[ "$(ran "$T/green" test-a.sh)" -eq 0 ] || fail "a test ran although two folders were given"
+[ "$(ran "$T/mixed" test-a.sh)" -eq 0 ] || fail "a test ran in the second folder"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
   exit 1
 fi
-echo "ok: 12 scenarios"
+echo "ok: 13 scenarios"
