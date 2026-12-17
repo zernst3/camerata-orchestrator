@@ -134,7 +134,7 @@ pub(super) async fn run_loop(
         // stuck near 0 across turns signals the prefix is churning. Only logged when the backend
         // reported input-token usage (the CLI/stub paths report none and are silently skipped).
         if let Some(ratio) = resp.cache_hit_ratio() {
-            eprintln!(
+            crate::print::errln!(
                 "[camerata-server/api-agent] turn {iteration} cache-hit {:.0}% (read={} creation={} input={}) session={}",
                 ratio * 100.0,
                 resp.cache_read_input_tokens,

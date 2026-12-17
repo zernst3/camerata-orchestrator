@@ -24,6 +24,11 @@
 //! `camerata-app-core` and `camerata-server` in the dependency graph so any adapter
 //! (Axum today, others later) can pull in the provider stack without a cycle.
 
+// #944: no bare print in this crate; prints go through `print::{outln, out, errln}`, which never
+// panic. Test code may print (it never runs inside an inspection). A deliberate exception carries
+// a named `allow` with its reason.
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
+
 pub mod claude_version;
 pub mod credentials;
 pub mod failure;
@@ -65,3 +70,6 @@ pub use model_registry::ModelRegistry;
 pub use provider_policy::{provider_constraint_for_request, ProviderPolicy, SafeProviders};
 pub use rate_limit::ProviderRateLimiter;
 pub use usage_ledger::UsageLedger;
+
+/// Prints that never panic (#944): a private copy of the command line's writers.
+pub(crate) mod print;

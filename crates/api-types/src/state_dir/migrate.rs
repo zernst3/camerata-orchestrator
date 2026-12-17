@@ -269,7 +269,7 @@ pub(super) fn settled(new: &Path, old: &Path) -> PathBuf {
     }
     let (outcome, in_use) = migrate_holding(old, new, &RealOps);
     if let Some(line) = outcome.log_line(old, new) {
-        eprintln!("{line}");
+        crate::print::errln!("{line}");
     }
     if let Some(file) = in_use {
         HELD.lock()
