@@ -2086,3 +2086,35 @@ fn the_cache_key_changes_with_the_tool_that_found_a_row() {
         super::fix_counts_key(&b, None, "1")
     );
 }
+
+#[test]
+fn the_cache_key_changes_with_the_tool_fix_word_of_a_row() {
+    // A Task of tool-fixable lint reads the tool's own fix word on each row, so the word is an
+    // input of the cached counts.
+    let rows = |fixable: Option<bool>| {
+        let mut r = row("RULE-SEMI", "src/a.js", 5, "low");
+        r.preview_tool = Some("eslint".to_string());
+        r.tool_fixable = fixable;
+        vec![r]
+    };
+    let same_path = |r: &mut crate::onboard::ScanReport| {
+        for f in &mut r.findings {
+            f.group_path = vec![
+                "cat:style".to_string(),
+                "rule:RULE-SEMI".to_string(),
+                "sub:RULE-SEMI/0".to_string(),
+            ];
+        }
+    };
+    let a = apply_overlay(&sealed(rows(Some(true)), same_path), &[], &[], &[]);
+    let b = apply_overlay(&sealed(rows(Some(false)), same_path), &[], &[], &[]);
+    assert_eq!(
+        a.report().findings[0].group_path,
+        b.report().findings[0].group_path,
+        "anti-vacuity: only the tool's fix word differs"
+    );
+    assert_ne!(
+        super::fix_counts_key(&a, None, "1"),
+        super::fix_counts_key(&b, None, "1")
+    );
+}

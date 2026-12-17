@@ -272,6 +272,50 @@ fn rule_4_anything_else_is_one_task_for_each_fix() {
     );
 }
 
+/// A new row's tool fix word is read in place of the fixed table, through the whole export: an
+/// unlisted rule whose row says the tool offered a fix is tool-fixable, and a listed rule whose
+/// row says the tool offered none is not. A row saved before the word was recorded keeps the
+/// table.
+#[test]
+fn the_tool_fix_word_on_a_row_draws_rule_2_and_an_old_row_keeps_the_table() {
+    let mut report = scan_report();
+    report.repos = vec!["acme/web".to_string(), "acme/api".to_string()];
+    let mut unlisted_fixable = lint("acme/web", "eslint", "SYN-UNLISTED-1", "src/a.js", 1);
+    unlisted_fixable.tool_fixable = Some(true);
+    let mut listed_unfixable = lint("acme/web", "eslint", "semi", "src/b.js", 2);
+    listed_unfixable.tool_fixable = Some(false);
+    let legacy_listed = lint("acme/api", "eslint", "semi", "src/c.js", 3);
+    report.findings = vec![unlisted_fixable, listed_unfixable, legacy_listed];
+    let (entries, _) = entries_of(package_for(report));
+    let tasks = tasks_by_kind(&entries);
+    let lint_tasks = &tasks["tool_fixable_lint"];
+    let titles: BTreeSet<&str> = lint_tasks
+        .iter()
+        .map(|t| t["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        BTreeSet::from([
+            "Apply the eslint configuration with auto-fix in acme/api",
+            "Apply the eslint configuration with auto-fix in acme/web"
+        ])
+    );
+    let one = &tasks["one_fix"];
+    assert_eq!(one.len(), 1, "{one:?}");
+    let rows: Value =
+        serde_json::from_slice(&entries[camerata_api_types::package_paths::ALL_FINDINGS_JSON])
+            .unwrap();
+    let listed_unfixable_fix = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["rule_id"] == "semi" && r["repo"] == "acme/web")
+        .unwrap()["fix_id"]
+        .as_str()
+        .unwrap();
+    assert_eq!(one[0]["id"], listed_unfixable_fix);
+}
+
 /// The owner's ruling of 2026-11-30: tool-fixable lint is drawn before the same rule. `semi` is
 /// found by eslint in both repos, so it is two Tasks, one for each repo, and never one Task of
 /// the rule across the two.

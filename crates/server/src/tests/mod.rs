@@ -97,6 +97,7 @@ fn make_scan_report(rule_id: &str) -> crate::onboard::ScanReport {
             also_matches: Vec::new(),
             preview: false,
             preview_tool: None,
+            tool_fixable: None,
             in_test: false,
             needs_review: false,
             confidence: None,

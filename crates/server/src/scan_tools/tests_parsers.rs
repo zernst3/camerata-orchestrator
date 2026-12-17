@@ -429,12 +429,147 @@ fn parse_clippy_ndjson_into_findings() {
 }
 
 #[test]
+fn parse_eslint_json_records_the_tools_own_fix_word() {
+    let raw = r#"[
+          {"filePath":"/repo/a.js","messages":[
+            {"ruleId":"semi","severity":2,"message":"Missing semicolon.","line":1,"fix":{"range":[1,1],"text":";"}},
+            {"ruleId":"no-eval","severity":2,"message":"Unexpected eval.","line":2},
+            {"ruleId":"no-var","severity":2,"message":"Unexpected var.","line":3,"fix":null}
+          ]}
+        ]"#;
+    let (findings, _) = parse_eslint_json("me/web", raw).expect("must parse");
+    let value = |rule: &str| {
+        let f = findings
+            .iter()
+            .find(|f| f.rule_id == rule)
+            .unwrap_or_else(|| panic!("no finding for {rule}"));
+        serde_json::to_value(f).unwrap()
+    };
+    assert_eq!(
+        value("semi")["tool_fixable"],
+        serde_json::json!(true),
+        "an eslint message carrying its own fix object says the tool offered a fix"
+    );
+    assert_eq!(
+        value("no-eval")["tool_fixable"],
+        serde_json::json!(false),
+        "an eslint message with no fix object says the tool offered no fix"
+    );
+    assert_eq!(
+        value("no-var")["tool_fixable"],
+        serde_json::json!(false),
+        "a null fix object says the tool offered no fix"
+    );
+}
+
+#[test]
+fn parse_ruff_json_records_the_fix_applicability() {
+    let json = r#"[
+          {"code":"F401","message":"unused import","filename":"a.py","location":{"row":1,"column":1},"fix":{"applicability":"safe","edits":[],"message":"Remove unused import"}},
+          {"code":"S608","message":"possible SQL injection","filename":"b.py","location":{"row":2,"column":1},"fix":{"applicability":"unsafe","edits":[],"message":"Rewrite query"}},
+          {"code":"E501","message":"line too long","filename":"c.py","location":{"row":3,"column":1}},
+          {"code":"F841","message":"unused variable","filename":"d.py","location":{"row":4,"column":1},"fix":{"applicability":"display-only","edits":[],"message":"Remove it"}},
+          {"code":"F811","message":"redefinition","filename":"e.py","location":{"row":5,"column":1},"fix":{"edits":[],"message":"Remove it"}}
+        ]"#;
+    let findings = parse_ruff_json("me/api", json).unwrap();
+    let value = |rule: &str| {
+        let f = findings
+            .iter()
+            .find(|f| f.rule_id == rule)
+            .unwrap_or_else(|| panic!("no finding for {rule}"));
+        serde_json::to_value(f).unwrap()
+    };
+    assert_eq!(
+        value("F401")["tool_fixable"],
+        serde_json::json!(true),
+        "a fix ruff marks safe is one its auto-fix applies"
+    );
+    assert_eq!(
+        value("S608")["tool_fixable"],
+        serde_json::json!(false),
+        "a fix ruff marks unsafe is not applied by ruff check --fix"
+    );
+    assert_eq!(
+        value("E501")["tool_fixable"],
+        serde_json::json!(false),
+        "a diagnostic with no fix object says the tool offered no fix"
+    );
+    assert_eq!(
+        value("F841")["tool_fixable"],
+        serde_json::json!(false),
+        "a fix whose applicability is not safe is not applied by ruff check --fix"
+    );
+    assert_eq!(
+        value("F811")["tool_fixable"],
+        serde_json::json!(false),
+        "a fix with no applicability word is not treated as safe"
+    );
+}
+
+#[test]
+fn parse_clippy_json_records_a_machine_applicable_suggestion() {
+    let ndjson = r#"{"reason":"compiler-message","message":{"code":{"code":"clippy::needless_return"},"level":"warning","message":"unneeded return","spans":[{"is_primary":true,"file_name":"src/a.rs","line_start":7}],"children":[{"level":"help","message":"remove it","spans":[{"file_name":"src/a.rs","line_start":7,"suggested_replacement":"","suggestion_applicability":"MachineApplicable"}]}]}}
+{"reason":"compiler-message","message":{"code":{"code":"clippy::unwrap_used"},"level":"warning","message":"used unwrap","spans":[{"is_primary":true,"file_name":"src/b.rs","line_start":9}],"children":[{"level":"help","message":"consider","spans":[{"file_name":"src/b.rs","line_start":9,"suggested_replacement":"?","suggestion_applicability":"MaybeIncorrect"}]}]}}
+{"reason":"compiler-message","message":{"code":{"code":"clippy::manual_strip"},"level":"warning","message":"manual strip","spans":[{"is_primary":true,"file_name":"src/c.rs","line_start":11}],"children":[]}}
+{"reason":"compiler-message","message":{"code":{"code":"clippy::manual_let_else"},"level":"warning","message":"manual let else","spans":[{"is_primary":true,"file_name":"src/d.rs","line_start":13}],"children":[{"level":"help","message":"rewrite","spans":[{"file_name":"src/d.rs","line_start":13,"suggested_replacement":null,"suggestion_applicability":"MachineApplicable"}]}]}}"#;
+    let findings = parse_clippy_json("me/svc", ndjson).unwrap();
+    let value = |rule: &str| {
+        let f = findings
+            .iter()
+            .find(|f| f.rule_id == rule)
+            .unwrap_or_else(|| panic!("no finding for {rule}"));
+        serde_json::to_value(f).unwrap()
+    };
+    assert_eq!(
+        value("clippy::needless_return")["tool_fixable"],
+        serde_json::json!(true),
+        "a machine applicable suggestion is one cargo clippy --fix applies"
+    );
+    assert_eq!(
+        value("clippy::unwrap_used")["tool_fixable"],
+        serde_json::json!(false),
+        "a suggestion clippy does not mark machine applicable is not auto-fixed"
+    );
+    assert_eq!(
+        value("clippy::manual_strip")["tool_fixable"],
+        serde_json::json!(false),
+        "a lint with no suggestion says the tool offered no fix"
+    );
+    assert_eq!(
+        value("clippy::manual_let_else")["tool_fixable"],
+        serde_json::json!(false),
+        "a machine applicable span with no replacement text is not a fix"
+    );
+}
+
+#[test]
 fn malformed_json_is_err_not_clean() {
     assert!(parse_sarif("r", ScanTool::Semgrep, "not json").is_err());
     assert!(parse_ruff_json("r", "{not json").is_err());
     // clippy NDJSON skips bad lines rather than erroring (it interleaves text).
     let ok = parse_clippy_json("r", "garbage line\nmore garbage").unwrap();
     assert!(ok.is_empty());
+}
+
+#[test]
+fn a_saved_row_without_the_tool_word_reads_as_none_and_keeps_it_through_serde() {
+    let old: Finding = serde_json::from_value(serde_json::json!({
+        "repo": "me/web",
+        "path": "src/a.js",
+        "line": 1,
+        "rule_id": "semi",
+        "severity": "medium",
+        "snippet": "let x = 1",
+        "detail": "detail"
+    }))
+    .expect("a row saved before the field existed deserializes");
+    assert_eq!(old.tool_fixable, None);
+    let mut with_word = old.clone();
+    with_word.tool_fixable = Some(false);
+    let value = serde_json::to_value(&with_word).unwrap();
+    assert_eq!(value["tool_fixable"], serde_json::json!(false));
+    let back: Finding = serde_json::from_value(value).unwrap();
+    assert_eq!(back.tool_fixable, Some(false));
 }
 
 // ── preview flag round-trips through serde ───────────────────────────────
