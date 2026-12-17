@@ -204,9 +204,12 @@ jobs:
         env:
           ISSUE: ${{ inputs.issue }}
           RUN_ID: ${{ github.run_id }}
+          PROVIDER: ${{ inputs.provider }}
+          ATTRIBUTION_MODEL: ${{ inputs.provider == 'openrouter' && inputs.openrouter_model || inputs.model }}
         run: |
           git config user.name "camerata-agent"
-          git config user.email "noreply@anthropic.com"
+          git config user.email "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-email "$PROVIDER" "$ATTRIBUTION_MODEL")"
+          [ -n "$(git config user.email)" ] || { echo "the commit author address could not be built" >&2; exit 1; }
           git checkout -b "agent/${ISSUE}-${RUN_ID}"
           mkdir -p .agent-out
           echo ".agent-out/" >> .git/info/exclude
@@ -466,7 +469,8 @@ jobs:
           RESULT_JSON: ${{ runner.temp }}/agent-out/result.json
         run: |
           git config user.name "camerata-agent"
-          git config user.email "noreply@anthropic.com"
+          git config user.email "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-email "$PROVIDER" "$MODEL")"
+          [ -n "$(git config user.email)" ] || { echo "the commit author address could not be built" >&2; exit 1; }
           WITHHELD=false
           WITHHELD_CAUSE=found
           OUTPUT_MISSING=false

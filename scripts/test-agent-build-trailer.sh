@@ -27,6 +27,12 @@ got="$("$T" footer anthropic claude-sonnet-5-5)"
 got="$("$T" footer openrouter deepseek/deepseek-v4.1-flash-1214)"
 [ "$got" = "Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter" ] || fail "openrouter footer line wrong: $got"
 
+# The commit author address: Anthropic runs keep theirs, other providers get a GitHub no-reply one.
+got="$("$T" author-email anthropic claude-sonnet-5-5)"
+[ "$got" = "noreply@anthropic.com" ] || fail "anthropic author email wrong: $got"
+got="$("$T" author-email openrouter deepseek/deepseek-v4.1-flash-1214)"
+[ "$got" = "camerata-agent@users.noreply.github.com" ] || fail "openrouter author email wrong: $got"
+
 # Fail closed: nothing on stdout and a non-zero exit.
 refuses() { # <what> <args...>
   what="$1"; shift
@@ -44,6 +50,8 @@ refuses "unknown provider" commit bedrock claude-sonnet-5-5
 refuses "empty provider" commit "" claude-sonnet-5-5
 refuses "unknown anthropic model" commit anthropic claude-unknown-9
 refuses "unknown line kind" other anthropic claude-sonnet-5-5
+refuses "bad model id for the author email" author-email openrouter 'deepseek/a b'
+refuses "unknown provider for the author email" author-email bedrock claude-sonnet-5-5
 refuses "no arguments"
 
 # The publish check. A throwaway repo with a start commit and one agent commit per case.
@@ -95,6 +103,27 @@ bundle_with "$(printf 'change\n\nModel: deepseek/other via OpenRouter')"
 if run_check openrouter "$DS"; then fail "a commit with another model trailer was accepted"; fi
 bundle_with "$(printf 'change\n\n%s\n\nmore text' "$DS")"
 if run_check openrouter "$DS"; then fail "a trailer that is not the last line was accepted"; fi
+# An Anthropic author or committer address on a non-Anthropic run is refused, trailer or not.
+author_bundle() { # <author email> <committer email>
+  git checkout -q -B "agent/${ISSUE}-${RUN}" "$START"
+  echo "$RANDOM" >> f
+  git add -A
+  GIT_AUTHOR_EMAIL="$1" GIT_COMMITTER_EMAIL="$2" git commit -q -m "$(printf 'change\n\n%s' "$DS")"
+  rm -f "$base/a.bundle"
+  git bundle create "$base/a.bundle" "${START}..agent/${ISSUE}-${RUN}" 2> /dev/null
+  git checkout -q main
+  git branch -q -D "agent/${ISSUE}-${RUN}"
+}
+NR=camerata-agent@users.noreply.github.com
+author_bundle "$NR" "$NR"
+run_check openrouter "$DS" || fail "a no-reply author on an openrouter run was refused: $(cat "$base/out")"
+author_bundle noreply@anthropic.com "$NR"
+if run_check openrouter "$DS"; then fail "an Anthropic author email on an openrouter run was accepted"; fi
+grep -qi 'author' "$base/out" || fail "the refusal does not name the author: $(cat "$base/out")"
+author_bundle "$NR" NoReply@Anthropic.com
+if run_check openrouter "$DS"; then fail "an Anthropic committer email on an openrouter run was accepted"; fi
+grep -qi 'committer' "$base/out" || fail "the refusal does not name the committer: $(cat "$base/out")"
+
 # Half an expectation refuses; it never reads as nothing to check. (Both unset is the plain path check
 # the older tests run; the publish script always sets both, see test-agent-build-publish.sh.)
 bundle_with "$(printf 'change\n\n%s' "$DS")"

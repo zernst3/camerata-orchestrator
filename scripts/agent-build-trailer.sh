@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the one attribution line of an agent run (#1399), so the builder never writes it itself.
 #
-#   scripts/agent-build-trailer.sh <commit|footer> <provider> <model-id>
+#   scripts/agent-build-trailer.sh <commit|footer|author-email> <provider> <model-id>
 #
 # commit: the trailer every commit of the run must end with.
 #   anthropic   Co-Authored-By: Claude <Model> <noreply@anthropic.com>
@@ -9,6 +9,9 @@
 #               a company that did not write the commit)
 # footer: the line under "Generated with Claude Code" in the pull request body, the same shape for
 #   every provider: Model: <model id> via <Provider>
+# author-email: the address for `git config user.email` (the commit author and committer). Anthropic
+#   runs keep noreply@anthropic.com; any other provider gets a GitHub no-reply address, so no
+#   Anthropic address appears on a commit that Anthropic did not write.
 #
 # Fails closed: a model id with a character outside letters, digits, / . - _ and :, an unknown
 # provider, an unknown Anthropic model or an unknown kind prints nothing on stdout and exits 1.
@@ -43,10 +46,12 @@ case "$provider" in
     esac
     provider_label="Anthropic"
     commit_line="Co-Authored-By: ${name} <noreply@anthropic.com>"
+    author_email="noreply@anthropic.com"
     ;;
   openrouter)
     provider_label="OpenRouter"
     commit_line="Model: ${model} via ${provider_label}"
+    author_email="camerata-agent@users.noreply.github.com"
     ;;
   *) refuse "unknown provider" ;;
 esac
@@ -54,5 +59,6 @@ esac
 case "$kind" in
   commit) printf '%s\n' "$commit_line" ;;
   footer) printf '%s\n' "Model: ${model} via ${provider_label}" ;;
-  *) refuse "the kind must be commit or footer" ;;
+  author-email) printf '%s\n' "$author_email" ;;
+  *) refuse "the kind must be commit, footer or author-email" ;;
 esac

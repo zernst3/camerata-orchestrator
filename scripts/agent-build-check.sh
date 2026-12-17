@@ -107,6 +107,12 @@ if [ -n "${EXPECTED_PROVIDER:-}" ] || [ -n "${EXPECTED_TRAILER:-}" ]; then
     if [ "$EXPECTED_PROVIDER" != anthropic ] && printf '%s' "$msg" | grep -qiF 'noreply@anthropic.com'; then
       refuse "commit ${c} carries noreply@anthropic.com on a run that is not Anthropic"
     fi
+    if [ "$EXPECTED_PROVIDER" != anthropic ]; then
+      ae="$(git log -1 --format=%ae "$c")"
+      ce="$(git log -1 --format=%ce "$c")"
+      case "$(printf '%s' "$ae" | tr '[:upper:]' '[:lower:]')" in *anthropic.com*) refuse "commit ${c} has an Anthropic author email on a run that is not Anthropic" ;; esac
+      case "$(printf '%s' "$ce" | tr '[:upper:]' '[:lower:]')" in *anthropic.com*) refuse "commit ${c} has an Anthropic committer email on a run that is not Anthropic" ;; esac
+    fi
     last="${msg##*$'\n'}"
     [ "$last" = "$EXPECTED_TRAILER" ] || refuse "commit ${c} does not end with the expected trailer line"
   done
