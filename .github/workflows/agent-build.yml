@@ -13,7 +13,8 @@ run-name: "#${{ inputs.issue }} | ${{ inputs.provider == 'openrouter' && inputs.
 #   gate      no environment, no key. contents: read, issues: read. Checks the issue's author, its
 #             `agent-build` and `refined` labels and the dispatching actor (scripts/agent-build-gate.sh), and
 #             saves the issue BODY (never a comment) as the brief.
-#   agent     environment agent-pilot (the key), contents: read. The agent process gets
+#   agent     environment agent-pilot (the key), contents: read and actions: read (only the compile
+#             cache download step uses the token; see the permissions comment below). The agent process gets
 #             ANTHROPIC_API_KEY and no GitHub token in its environment. It builds in the pinned test container, commits
 #             on a local branch and hands over a git bundle, a summary and the JSON result.
 #   report    runs only after a failure: labels the issue, comments and logs the failure (below).
@@ -125,7 +126,14 @@ jobs:
     # The agent's own wall clock; the turn and dollar caps below stop a run sooner.
     timeout-minutes: 180
     environment: agent-pilot
+    # actions: read is for ONE step, "Download the compile cache": reading another run's artifacts
+    # needs it (`gh run download`). A job's permissions cannot be narrower per step, so the job's
+    # token carries it, and it is passed only to that step's environment; the agent process runs
+    # under `env -i`. The repository is public, so run and artifact data is readable by anyone, and
+    # actions: read adds no write. A separate download job would need a second 6 GB hop through an
+    # artifact of this run to avoid it. This job holds no write permission at all.
     permissions:
+      actions: read
       contents: read
     steps:
       # The workflow's own ref: the trusted scripts and prompt. Never the base branch's copies.
@@ -163,6 +171,34 @@ jobs:
         # Every build starts from feat, which has the script. An old base has none and fails here,
         # loudly: the report job says so. The base's own copy runs, never the trusted one.
         run: ./scripts/in-test-image.sh image
+      # The compile cache (docs/AGENT_BUILDS.md, "Compile cache"). This job never saves anything and
+      # uses no cache action. The warm workflow (agent-cache-warm.yml, run on main, building feat's
+      # head, no agent) uploads the compiled tree and a digest manifest as artifacts of its OWN run,
+      # which only that run can write; an agent run could write a cache entry on main, so a cache
+      # is not a channel to trust. This job downloads both from the latest successful warm run on
+      # main, unpacks the tree into a staging folder and keeps it only when its digest equals the
+      # manifest's. Any other case deletes everything downloaded and builds cold. A problem here
+      # never fails the build, except when an unverified tree cannot be deleted (then the run stops
+      # before the agent starts). The download step alone gets the token.
+      - name: Download the compile cache from the warm run
+        id: download
+        if: ${{ !inputs.smoke }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          started="$(date +%s)"
+          rc=0
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" fetch "$REPO" "${RUNNER_TEMP}/cache-dl" || rc=$?
+          echo "seconds=$(( $(date +%s) - started ))" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+      - name: Verify and unpack the compile cache
+        if: ${{ !inputs.smoke }}
+        env:
+          DOWNLOAD_SECONDS: ${{ steps.download.outputs.seconds || 0 }}
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" install "${RUNNER_TEMP}/cache-dl/tree/tree.tar.gz" "${RUNNER_TEMP}/cache-dl/manifest/manifest.txt" "${GITHUB_WORKSPACE}/work/target/test-image" "$DOWNLOAD_SECONDS" >> "$GITHUB_STEP_SUMMARY"
       - name: Prepare the branch
         working-directory: work
         env:
@@ -261,10 +297,19 @@ jobs:
             PROMPT="${HEAD_LINE} Then build what the issue brief on stdin asks for, following your appended rules."
             INPUT="$BRIEF"
           fi
+          # The cargo env (RUSTFLAGS, CARGO_TERM_COLOR, CI) comes from the one script the warm
+          # workflow uses too, so the compile cache is built with the same flags the agent runs with.
+          if ! CARGO_ENV_TEXT="$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" env)" || [ -z "$CARGO_ENV_TEXT" ]; then
+            echo "the shared cargo env could not be read; not starting the agent without RUSTFLAGS" >&2
+            echo 1 > "$STATUS_FILE"
+            exit 0
+          fi
+          CARGO_ENV=()
+          while IFS= read -r line; do CARGO_ENV+=("$line"); done <<< "$CARGO_ENV_TEXT"
           timeout --signal=INT --kill-after=60 150m \
           env -i \
-            PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb CI=true \
-            CARGO_TERM_COLOR=always RUSTFLAGS="-D warnings" \
+            PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb \
+            "${CARGO_ENV[@]}" \
             BASH_DEFAULT_TIMEOUT_MS=3600000 BASH_MAX_TIMEOUT_MS=3600000 \
             "${PROVIDER_ENV[@]}" \
             claude --bare -p "$PROMPT" \

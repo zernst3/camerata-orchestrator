@@ -110,7 +110,8 @@ before any real brief.
    the inputs and checks that `base` is a real branch. The brief saved for the agent is the issue
    **body only**. The gate never asks for comments: anyone can comment on a public repository, so a
    comment is a prompt-injection path.
-2. **agent** (environment `agent-pilot`, `contents: read`). Builds the test image, then runs
+2. **agent** (environment `agent-pilot`, `contents: read` and `actions: read`). Builds the test image,
+   downloads and verifies the warm run's compile tree ("Compile cache" below; a failure builds cold), then runs
    `claude --bare -p` at a pinned version (`CLAUDE_CODE_VERSION` in the workflow, the npm `stable`
    tag) with `--model`, `--effort high` (both providers), `--max-turns`, `--max-budget-usd` and `--output-format stream-json --verbose`. Tools are
    Bash, Read, Edit, Write, Glob and Grep; WebFetch and WebSearch are removed. The Bash tool's time
@@ -383,8 +384,120 @@ branch because the check reads a plain merge commit against each parent and woul
 path feat changed since the fork. A merge round whose PR branch itself changes protected paths is refused by design,
 and those rounds are merged locally.
 
+## Compile cache
+
+An agent build used to compile the whole workspace cold in the test image, and two builds hit the
+150-minute limit on that alone (#1361). Now a trusted workflow builds the tree and uploads it as an
+artifact of its own run, and the agent job downloads it, checks it and only then uses it.
+
+**Who builds it.** `.github/workflows/agent-cache-warm.yml` runs on `main`, nightly (06:17 UTC) and by
+`workflow_dispatch`. It checks out `feat/audit-report-export` at a fixed ref into `work/`, builds the
+test image, runs the commands the agent runs most (`cargo test --locked --workspace --no-run` and
+`cargo clippy --locked --workspace --all-targets`, through `scripts/in-test-image.sh run`), fits the
+size under a cap, takes a digest and uploads two artifacts of its own run, in this order: `compile-cache`
+(`target/test-image` as a gzip tar, because a zip upload drops file modes and build scripts need their
+execute bits) and then `cache-manifest` (the digest and the feat SHA). The manifest marks a finished
+upload. Both keep for 3 days, so a stale tree ages out. It holds `contents: read`, no model key and
+no environment, and runs no agent code. A failed step fails the run.
+
+**Why the agent never saves.** Agent-written code (build scripts, proc macros, tests) runs in the
+agent job, so nothing that job writes may reach a later run. The agent job never saves or uploads a
+compile cache, and no workflow uses GitHub's cache service for it. `scripts/test-agent-build-cache.sh`
+fails on any cache action in either workflow, on any unpinned action and on any flag or cargo command
+written outside `scripts/agent-build-cache-key.sh`.
+
+**The compile cache is not a cache entry.** A cache entry is an untrusted transport. A rule in the workflow file cannot bind the agent
+process: it is root on its runner and can reach the Actions runtime token (see the trust model), so it
+can save a cache entry on `main` itself with no cache action in the YAML. The cache action also unpacks
+an archive over the workspace before anything checks it, so an agent-made entry under a free key could
+overwrite the trusted scripts the next agent run uses while it holds a model key. An artifact is
+different: it can be written only by the run that made it. So:
+
+1. The warm run digests the tree (every name, type, mode, symlink target and file's bytes, sorted; a
+   special file or a name or link target with a newline fails it) and uploads the tree and then the
+   manifest, both as its own artifacts.
+2. In the agent job, "Download the compile cache" reads the successful runs of `agent-cache-warm.yml`
+   on `main` (`gh api` on the workflow's runs) and takes the newest one that is a `schedule` or
+   `workflow_dispatch` run, whose head repository is this repository and whose path is
+   `.github/workflows/agent-cache-warm.yml`. It downloads both artifacts from that run. This is the only
+   step that gets the token.
+3. "Verify and unpack the compile cache" (the trusted copy of the script, before "Run the agent")
+   parses the manifest strictly (three lines: the feat SHA, the tree digest and the archive's own
+   sha256), checks the archive's sha256 against the manifest before it reads or unpacks anything,
+   refuses an archive that names a path outside its folder, unpacks into
+   `work/target/test-image.staging`, recomputes the digest and moves the folder into place only on a
+   match. A mismatch, a missing or expired artifact, a bad manifest or an unreadable archive deletes
+   everything downloaded, says why in the run summary and builds cold. Only a tree it cannot delete
+   fails the run, before the agent starts.
+
+The agent job's token carries `actions: read` for that one download (a job's permissions cannot be
+narrower per step), passed to the download step's environment alone; the agent process runs under
+`env -i`. The repository is public, so run and artifact data is readable by anyone and `actions: read`
+adds no write. A separate download job would need a second hop of the whole tree through an artifact of
+the agent run to avoid it, and nothing in the agent job holds `actions: write`.
+
+GitHub, read 2026-12-17:
+- Another run's artifacts: `github-token` "is required when downloading artifacts from a different
+  repository or from a different workflow run", and the token needs "actions:read permissions on target
+  repo" (https://github.com/actions/download-artifact).
+- Retention: "By default, GitHub stores build logs and artifacts for 90 days"
+  (https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts); the
+  upload action's `retention-days` is a number of days, 1 at least (https://github.com/actions/upload-artifact).
+- Count: "Within an individual job, there is a limit of 500 artifacts"; no per-artifact size limit is
+  stated on that page or on the limits page. The same README says "File permissions are not maintained
+  during zipped artifact upload", which is why the tree is a tar.
+- Storage: the plan allowances (500 MB on Free up to 50 GB on Enterprise Cloud) are written for private
+  repositories ("For private repositories, usage is measured against two parts of your plan",
+  https://docs.github.com/en/billing/concepts/product-billing/github-actions). Whether a 6 GB artifact
+  in this public repository is accepted is not stated; the first warm run settles it.
+- Whether one run can write to another run's artifacts: not stated in the pages read. Artifacts are
+  described as belonging to the run ("When a workflow run is deleted all artifacts associated with the
+  run are also deleted"). The design relies on it; the owner should confirm.
+
+The residual risk, stated plainly. Branch name and file name alone prove nothing: a stranger can fork
+the repository, name the fork's branch `main` and change `agent-cache-warm.yml` in a pull request, and
+that run is listed under the same workflow with head branch `main`. It could upload a tree and a
+matching manifest of its own, and a digest written by the same run proves nothing. So the download
+accepts only a `schedule` or `workflow_dispatch` run of this repository's own workflow file, and the
+digest and the archive's sha256 then catch a tree that differs from that run's manifest. (Whether a
+repository setting lets other events start the workflow is a GitHub fact the owner should confirm; the
+event filter holds either way.) What it does not cover: a feat head that is itself
+hostile (the warm run builds reviewed code on feat), and the two facts above that the docs do not state
+(a run cannot write another run's artifacts; a 6 GB artifact is accepted). The first warm run and one
+agent run after landing should show `hit, digest verified` in the summary.
+
+**Scope and the default branch.** The agent job looks for the warm workflow's runs on `main`, and the
+workflow file must be on `main` to be dispatched or scheduled. An artifact is found by run, so none of
+GitHub's cache-scope rules apply.
+
+**Flags.** The agent step's cargo env (`RUSTFLAGS=-D warnings`, `CARGO_TERM_COLOR`, `CI`) comes from the
+same script the warm build uses, because a different `RUSTFLAGS` is a different cargo fingerprint and a
+tree built with other flags is all misses. The warm build's host environment does not matter:
+`in-test-image.sh` passes only a short list of variables into the container. If the script cannot be
+read the agent step fails before the agent starts. A feat head that moved since the last warm run still
+uses the last warm run's tree (cargo recompiles what changed).
+
+**Size.** The artifact is a compressed archive and does not count against the 10 GB cache store that
+the `Swatinem/rust-cache` jobs in `ci.yml` use. The warm run still keeps the tree under a cap (input
+`max_cache_mb`, default 6144 MiB of uncompressed directory size) so the download stays quick. Over the
+cap it drops tiers: the incremental state, then the workspace crates' own artifacts and fingerprints
+(a dependency-only tree: the cargo home plus dependency builds; the names come from every package and
+every target in `cargo metadata`, so an integration test binary named after its test file goes too),
+then the dependency builds as well (the cargo home alone). The warm run's summary logs the size before
+and after the fit and the packed archive size. The agent run's summary says hit or cold build and why,
+the unpacked size of a verified tree, the download time and the verify time (unpack and digest)
+separately.
+
+**Warm it by hand.** `gh workflow run agent-cache-warm.yml --ref main`. Do it after a `Cargo.lock`,
+toolchain or test-image change on feat, and before a big batch of dispatches. The workflow file must
+be on `main`.
+
+Workspace crates still recompile after a restore, because their sources have newer file times than
+the cached build. The saving is the dependencies and the cargo home.
+
 ## Tests
 
+`scripts/test-agent-build-cache.sh` covers the compile cache (above).
 `scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh`,
 `scripts/test-agent-build-progress.sh` (a hand-written sample stream, made-up data),
 `scripts/test-agent-build-failure-report.sh`, `scripts/test-agent-build-workflow.sh` and
