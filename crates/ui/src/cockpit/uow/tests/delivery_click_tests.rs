@@ -460,3 +460,53 @@ async fn set_parent_on_an_internal_project_works_as_before() {
         "the typed number is cleared after success: {html}"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn set_parent_that_fails_for_another_reason_still_shows_the_servers_message() {
+    let server = set_parent_stub(
+        ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({ "ok": false, "message": "no such parent" })),
+    )
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(SetParentPage);
+    page.until("the set parent control", |h| h.contains("Parent issue"))
+        .await;
+    page.pump(300).await;
+    page.input(CTRL_SET_PARENT_INPUT, "42");
+    page.pump(50).await;
+    page.click(CTRL_SET_PARENT);
+    let html = page
+        .until("the failure toast", |h| h.contains("no such parent"))
+        .await;
+    assert!(!html.contains("delivery-notice"), "{html}");
+    assert_eq!(
+        non_read_posts(&server).await,
+        vec![SET_PARENT_ROUTE.to_string()],
+        "the one set-parent request"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn set_parent_with_an_unreadable_answer_shows_the_failure_toast() {
+    let server = set_parent_stub(ResponseTemplate::new(200).set_body_string("not json")).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(SetParentPage);
+    page.until("the set parent control", |h| h.contains("Parent issue"))
+        .await;
+    page.pump(300).await;
+    page.input(CTRL_SET_PARENT_INPUT, "42");
+    page.pump(50).await;
+    page.click(CTRL_SET_PARENT);
+    let html = page
+        .until("the failure toast", |h| h.contains("Could not set parent."))
+        .await;
+    assert!(!html.contains("delivery-notice"), "{html}");
+    assert_eq!(
+        non_read_posts(&server).await,
+        vec![SET_PARENT_ROUTE.to_string()],
+        "the one set-parent request"
+    );
+}
