@@ -26,11 +26,12 @@ on:
     # `ci/**` as a base lets a throwaway proof PR be stacked on a branch that holds this file.
     branches: [main, feat/audit-report-export, "ci/**"]
   # Agent PRs (#1395): GitHub holds `pull_request` runs on a PR the workflow token opened, so the
-  # publish job in agent-build.yml dispatches this file on the PR's BASE branch, never on the agent
-  # branch. The workflow file and scripts/red-first.py then come from the base, and a builder's
-  # branch cannot change the check that judges it. The run reads the PR's code only as the code
-  # under test. The resolve job refuses a head that differs from `head`, a closed PR and a PR
-  # based on another branch than the one this run is from.
+  # publish job in agent-build.yml dispatches this file on a trusted integration branch (main when
+  # the PR's base is main, feat/audit-report-export otherwise), never on the agent branch and never
+  # on a build input, so a builder's branch cannot change the workflow that judges it. The run reads
+  # the PR's code only as the code under test. The resolve job refuses a head that differs from
+  # `head`, a closed PR and a PR whose base is neither this run's branch nor an agent/ or claude/
+  # branch (a round build's base). The result records grader_ref and grader_sha.
   workflow_dispatch:
     inputs:
       pr:
@@ -175,7 +176,11 @@ jobs:
         if: always()
         env:
           HEAD: ${{ needs.resolve.outputs.head }}
-        run: python3 scripts/red-first.py verdict --plan "$RUNNER_TEMP/rf/plan.json" --first "$RUNNER_TEMP/rf/first" --head-run "$RUNNER_TEMP/rf/head" --head "$HEAD" --out "$RUNNER_TEMP/rf/result.json"
+          # The ref and commit this run's workflow file and helper scripts come from. On a
+          # dispatch that is the trusted integration branch it was started on.
+          GRADER_REF: ${{ github.ref_name }}
+          GRADER_SHA: ${{ github.sha }}
+        run: python3 scripts/red-first.py verdict --plan "$RUNNER_TEMP/rf/plan.json" --first "$RUNNER_TEMP/rf/first" --head-run "$RUNNER_TEMP/rf/head" --head "$HEAD" --grader-ref "$GRADER_REF" --grader-sha "$GRADER_SHA" --out "$RUNNER_TEMP/rf/result.json"
 
       # Keyed by the head SHA, so story-check.sh reads the result of exactly this head.
       - name: Upload the result

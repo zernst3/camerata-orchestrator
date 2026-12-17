@@ -73,11 +73,11 @@ json.dump({"number": int(number), "labels": [{"name": n} for n in json.loads(lab
 PYEOF
 }
 SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-write_pr() { # $1 = PR body, $2 = closing issues json list of numbers, $3 = state (default OPEN)
-  python3 -I - "$T/gh/pr.json" "$1" "$2" "$SHA" "${3:-OPEN}" <<'PYEOF'
+write_pr() { # $1 = PR body, $2 = closing issues json list of numbers, $3 = state (default OPEN), $4 = base (default feat/x)
+  python3 -I - "$T/gh/pr.json" "$1" "$2" "$SHA" "${3:-OPEN}" "${4:-feat/x}" <<'PYEOF'
 import json, sys
-path, body, closing, sha, state = sys.argv[1:]
-json.dump({"number": 7, "headRefOid": sha, "baseRefName": "feat/x", "body": body, "state": state,
+path, body, closing, sha, state, basename = sys.argv[1:]
+json.dump({"number": 7, "headRefOid": sha, "baseRefName": basename, "body": body, "state": state,
            "closingIssuesReferences": [{"number": n} for n in json.loads(closing)]}, open(path, "w"))
 PYEOF
 }
@@ -189,6 +189,28 @@ run dispatch-other-base resolve --expect-head "$SHA" --expect-base main
 bad
 has "based on"
 [ ! -f "$T/res/spec.json" ] || fail "a PR on another base must write no spec"
+
+# a round PR's base is the previous agent branch: accepted (the grading code is the dispatch ref's, not that branch's)
+write_pr "Closes #5" '[5]' OPEN agent/6-444
+run dispatch-agent-base resolve --expect-head "$SHA" --expect-base feat/x
+ok
+grep -q '^applies=true$' "$T/gh-output" || fail "a PR based on an agent/ branch must be accepted"
+grep -q '^base_ref=agent/6-444$' "$T/gh-output" || fail "the grading must compare against the PR's own base"
+write_pr "Closes #5" '[5]' OPEN claude/story-1
+run dispatch-claude-base resolve --expect-head "$SHA" --expect-base feat/x
+ok
+grep -q '^applies=true$' "$T/gh-output" || fail "a PR based on a claude/ branch must be accepted"
+# any other base is refused, even a branch name that only contains agent/
+write_pr "Closes #5" '[5]' OPEN fix/x
+run dispatch-fix-base resolve --expect-head "$SHA" --expect-base feat/x
+bad
+has "based on"
+[ ! -f "$T/res/spec.json" ] || fail "a PR on fix/x must write no spec"
+write_pr "Closes #5" '[5]' OPEN fix/agent/x
+run dispatch-nested-agent-base resolve --expect-head "$SHA" --expect-base feat/x
+bad
+has "based on"
+write_pr "Closes #5" '[5]'
 
 # a dispatch on a PR with no check:script issue still ends green, and says why
 write_issue 5 '["refined"]' "$(body_with "$SPEC_BASE")"
@@ -303,7 +325,8 @@ junit() { # $1 = file, then triples: classname name pass|fail
 }
 PLAN="$T/vplan.json"
 printf '{"mode": "%s", "issue": 5, "spec_sha256": "abc", "new_tests": ["t::a_new_test"]}' base > "$PLAN"
-verdict() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --out "$T/result.json"; }
+GRADER_SHA="cccccccccccccccccccccccccccccccccccccccc"
+verdict() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --grader-ref feat/audit-report-export --grader-sha "$GRADER_SHA" --out "$T/result.json"; }
 reset_runs() { rm -f "$T"/first.* "$T"/headrun.*; }
 
 reset_runs; junit "$T/first.xml" "foo::t" a_new_test fail; echo 100 > "$T/first.exit"
@@ -312,6 +335,9 @@ run verdict-green verdict
 ok
 grep -q '"ok": true' "$T/result.json" || fail "result.json is not ok"
 grep -q "\"head_sha\": \"$HEAD_SHA\"" "$T/result.json" || fail "result.json lacks the head sha"
+# the ref and sha the grading code came from (#1395): story-check refuses a result from an untrusted ref
+grep -q '"grader_ref": "feat/audit-report-export"' "$T/result.json" || fail "result.json lacks grader_ref"
+grep -q "\"grader_sha\": \"$GRADER_SHA\"" "$T/result.json" || fail "result.json lacks grader_sha"
 
 reset_runs; junit "$T/first.xml" "foo::t" a_new_test pass; echo 0 > "$T/first.exit"
 junit "$T/headrun.xml" "foo::t" a_new_test pass; echo 0 > "$T/headrun.exit"
@@ -413,6 +439,8 @@ else
   printf '%s\n' "$conc_block" | grep -q 'github\.event\.pull_request\.number' || fail "the concurrency group does not use the PR number on pull_request"
   printf '%s\n' "$conc_block" | grep -q 'github\.event_name' || fail "the concurrency group does not tell a dispatch from a pull_request, so the two could cancel each other"
   grep -q -- '--expect-head' "$T/wf" || fail "the resolve step does not pass the dispatched head to the check"
+  grep -q -- '--grader-ref "\$GRADER_REF"' "$T/wf" || fail "the verdict step does not record the grader ref"
+  grep -q -- '--grader-sha "\$GRADER_SHA"' "$T/wf" || fail "the verdict step does not record the grader sha"
   grep -q -- '--expect-base' "$T/wf" || fail "the resolve step does not pass the base ref the run is on to the check"
   grep -q '^permissions:' "$T/wf" || fail "no workflow-level permissions block"
   grep -E '^[[:space:]]+(contents|issues|pull-requests|actions|packages|checks|statuses|id-token):[[:space:]]*write' "$T/wf" && fail "a job has a write permission"

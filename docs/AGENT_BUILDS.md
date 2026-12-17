@@ -188,7 +188,7 @@ the PR body) has the label, and stops in seconds on every other pull request. A 
   helper scripts come from the PR's own checkout, so a PR that edits `.github/` or `scripts/red-first*`
   could rig its own result; story-check's `paths` check and the owner's review of `.github/` are
   what stop that, and a script-checked story never lists those paths. On a dispatched run (agent
-  PRs, below) they come from the base branch instead. The same holds for the PR's
+  PRs, below) the workflow file comes from the trusted branch instead. The same holds for the PR's
   own test code: it runs before the verdict and could tell the first run from the second. A
   mechanical red-first check cannot stop a test that games the two runs, so the spot audit of
   the PR's tests is the control against that.
@@ -204,21 +204,27 @@ script tests. The `pull_request` trigger stays for PRs a person opens; on an age
 `action_required` copy is expected, and the EM's readiness check ignores it when a green dispatched
 run of the same workflow exists.
 
-- The dispatch runs on the PR's BASE branch (`main` or `feat/audit-report-export`), never on the
-  agent branch. The workflow file and `scripts/red-first.py` come from the base, so a builder's
+- The dispatch runs on a trusted integration branch, never on the agent branch and never on the
+  build's base input: `main` when the PR's base is `main`, `feat/audit-report-export` otherwise. A
+  round build's base is the previous agent branch, whose copy of `red-first.py` must not grade its
+  own PR. The workflow file and `scripts/red-first.py` come from the trusted branch, so a builder's
   branch cannot change the check that judges it. The run reads the PR's code only as the code under
   test, as the `pull_request` run does. `scripts/red-first*` is also an agent-build protected path.
 - Inputs: `pr` (the PR number) and `head` (the full head sha the publish job just pushed). The
   resolve job reads the PR from the API and goes red with a plain reason, writing no spec, if the PR
-  head differs from `head`, if the PR is not open or if it is based on another branch than the one
-  the run is from.
+  head differs from `head`, if the PR is not open or if its base is neither the branch the run is
+  from nor an `agent/` or `claude/` branch. What is graded is the PR's diff against its own base,
+  as before; that base tree is code under test only, never grading code.
+- `result.json` records `grader_ref` (the ref the run came from) and `grader_sha` (its commit).
+  `scripts/story-check.sh` is to refuse a result whose `grader_ref` is not `main` or
+  `feat/audit-report-export` (that check comes in a later change).
 - A PR that is not a `check:script` story ends green in seconds after the resolve job, and the
   summary says "not a check:script story". A `check:script` story gets the real run; the result
   artifact is still `red-first-result-<head sha>`.
 - Concurrency: the group key holds the event name and the PR number (the `pr` input on a dispatch),
   so a dispatched run and a `pull_request` run for one PR never cancel each other.
 - Permissions are unchanged: read-only, no secret, no token in the job that runs the PR's code.
-- The dispatch only works once this file, with the trigger, is on the base branch. Until then the
+- The dispatch only works once this file, with the trigger, is on the trusted branch. Until then the
   publish job's dispatch is refused by GitHub.
 
 `scripts/red-first.py` holds the logic (Python 3.11 or newer, standard library only) and

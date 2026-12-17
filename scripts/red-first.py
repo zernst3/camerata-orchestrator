@@ -41,6 +41,7 @@ TEST_NAME_RE = re.compile(r"^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*$")
 PACKAGE_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+ROUND_BASE_PREFIXES = ("agent/", "claude/")
 KEYS = {"paths", "new_tests", "must_still_pass", "red_first", "mutant", "docs_required"}
 
 
@@ -135,8 +136,11 @@ def check_dispatch(pr, args):
                             % (head[:12], args.expect_head[:12]))
     if args.expect_base:
         base = pr.get("baseRefName", "")
-        if base != args.expect_base:
-            raise SpecError("PR %s is based on %s, not on %s, the branch this run is from"
+        # The grading code is the dispatch ref's (a trusted integration branch). The PR's own base
+        # may also be a round build's previous agent branch: it is only the tree the diff is
+        # taken against, never grading code.
+        if base != args.expect_base and not base.startswith(ROUND_BASE_PREFIXES):
+            raise SpecError("PR %s is based on %s, which is neither %s, the branch this run is from, nor an agent/ or claude/ branch"
                             % (pr.get("number"), base, args.expect_base))
     if pr.get("state", "OPEN") != "OPEN":
         raise SpecError("PR %s is not open (%s)" % (pr.get("number"), pr.get("state")))
@@ -364,7 +368,10 @@ def status_of(spec_name, run_data):
 
 
 def cmd_verdict(args):
-    result = {"schema": 1, "head_sha": args.head, "ok": False, "reason": "", "tests": []}
+    # grader_ref and grader_sha: where the grading code (this script and the workflow) came from.
+    # story-check.sh refuses a result whose grader_ref is not a trusted integration branch.
+    result = {"schema": 1, "head_sha": args.head, "grader_ref": args.grader_ref, "grader_sha": args.grader_sha,
+              "ok": False, "reason": "", "tests": []}
     if not os.path.isfile(args.plan):
         result["reason"] = "the job stopped before it had a plan: read the job log"
     else:
@@ -432,6 +439,8 @@ def main(argv):
     p.add_argument("--first", required=True, help="path prefix of the first run: <prefix>.xml, .exit, .log")
     p.add_argument("--head-run", required=True, help="path prefix of the head run")
     p.add_argument("--head", required=True, help="the head sha the result is keyed by")
+    p.add_argument("--grader-ref", default="", help="the ref the grading code came from")
+    p.add_argument("--grader-sha", default="", help="the commit of the grading code")
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_verdict)
     args = parser.parse_args(argv)
