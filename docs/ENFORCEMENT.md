@@ -338,8 +338,10 @@ every push and pull request, by `.github/workflows/ci.yml`:
 - **Tests.** The whole suite must pass: CI runs it under cargo-nextest, split into parallel shards (four partitions plus one runner for each of the two very long tests), plus `cargo test --doc` for the doctests. A separate job proves the shards ran exactly the tests a plain `cargo test` lists. The whole suite runs where code lands: gate branches, the integration branch, `main` and pull requests into `main`. A push to a cloud builder branch (`claude/**`, `cloud/**`) runs the light set instead, the four fast gates plus the tests of the crates it changes and their dependents, and falls back to the whole suite when that set cannot be worked out (#1047, docs/NEXTEST_GATE.md).
 - **Script tests.** The shell tests of the repository's own scripts, every
   `scripts/test-*.sh`, run in a workflow of their own, `.github/workflows/script-tests.yml`,
-  on every pull request into `main` and the integration branch. Any failing script test fails
-  the job, and so does a run that finds none (#1022).
+  on every pull request into `main` and the integration branch. Each test declares its runner
+  (`# script-test-runner: linux` or `macos`) and runs in the matching job, so only the owner's
+  Mac tooling needs a macOS runner. Any failing script test fails its job, and so does a run
+  that finds none or a test with no declared runner (#1022).
 
 What is TRACKED but not yet denied, stated plainly in the same honest spirit as the
 rest of this document (the project does not claim enforcement it does not have):

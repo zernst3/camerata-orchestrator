@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test: every gate step has a runner in CI (#1258).
 #
 # Each `gate step <name>: <command>` line of .config/test-ignore-allowlist.txt is a command the

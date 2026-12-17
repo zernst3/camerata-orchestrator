@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for agent-build-collect.sh, agent-build-check.sh, agent-build-publish.sh and
 # agent-build-report.sh. A throwaway "origin" (bare repo) and a clone stand in for GitHub; `gh` is
 # stubbed and logs its calls. The good path builds its bundle with the collect script, the exact

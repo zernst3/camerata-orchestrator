@@ -1,8 +1,8 @@
 name: Script tests
 
 # The shell tests of the repository's own scripts (#1022). Each scripts/test-*.sh tests one
-# script (today the disk guard, the weekly sweep and its installer, the kept scan build and this
-# job's own runner) in a temp folder, with outside tools stubbed. Before this job no CI step ran
+# script (the CI scripts, the disk guard, the weekly sweep and its installer, the kept scan build
+# and this job's own runner) in a temp folder, with outside tools stubbed. Before this job no CI step ran
 # them, so a change to a script could break its test unseen.
 #
 # scripts/ci-script-tests.sh finds the tests by the glob scripts/test-*.sh, so a new script test
@@ -14,9 +14,16 @@ name: Script tests
 # SHA, the version in the trailing comment (a tag can be moved, a SHA cannot), and the checkout
 # keeps no credentials. Nothing here writes to the repository.
 #
-# macOS runner: most of the scripts under test are the owner's Mac tooling (launchd jobs, the
-# disk guard reads free space with the BSD `df -g`), and each test runs them as they run there.
-# A test of a Linux-only CI script stubs that script's Linux tools on PATH, so it runs here too.
+# Where each test runs: every scripts/test-*.sh declares its runner in a header line,
+# `# script-test-runner: linux` or `# script-test-runner: macos`, and scripts/ci-script-tests.sh
+# --runner <kind> runs only the tests that declare that kind. A test with no declaration fails
+# both jobs, so a new test cannot silently run nowhere. The tests of the Linux CI scripts (apt,
+# Chrome and typst installs, the scope check, the agent-build scripts, the test image and this
+# runner) stub their tools on PATH and run on ubuntu-latest. Only the owner's Mac tooling needs
+# macOS: the disk guard (it reads free space with the BSD `df -g`), the weekly sweep and its
+# launchd installer and the kept scan build. macOS runners are scarce and GitHub drops their
+# jobs under load, so keeping the rest off them keeps the gates moving. No test is skipped: each
+# runs on every pull request, on the runner it declares.
 #
 # This workflow is separate from ci.yml and is not one of the jobs `govern` needs, so the gate
 # jobs and their required checks are unchanged.
@@ -40,14 +47,25 @@ permissions:
   contents: read
 
 jobs:
-  script-tests:
-    name: Script tests (scripts/test-*.sh)
-    runs-on: macos-latest
+  script-tests-linux:
+    name: Script tests (linux)
+    runs-on: ubuntu-latest
     # The tests take seconds; a hung test is stopped long before the six hour default.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Script tests
-        run: ./scripts/ci-gate.sh "Script tests" ./scripts/ci-script-tests.sh
+      - name: Script tests (linux)
+        run: ./scripts/ci-gate.sh "Script tests (linux)" ./scripts/ci-script-tests.sh --runner linux
+
+  script-tests-macos:
+    name: Script tests (macos)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Script tests (macos)
+        run: ./scripts/ci-gate.sh "Script tests (macos)" ./scripts/ci-script-tests.sh --runner macos

@@ -1,4 +1,5 @@
 #!/bin/bash
+# script-test-runner: macos
 # Shell test for scripts/cargo-disk-guard.sh. Builds a throwaway repo with worktrees in a temp
 # folder, asserts with --dry-run which worktrees would be removed, then runs one REAL pass inside
 # that temp repo only (REPOS_ROOT/ORCH_REPO point at the temp folder) and asserts what survives.

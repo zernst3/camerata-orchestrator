@@ -156,5 +156,5 @@ exit code) and when the push or the PR creation failed.
 ## Tests
 
 `scripts/test-agent-build-gate.sh` and `scripts/test-agent-build-publish.sh` run in the Script tests
-job (`scripts/ci-script-tests.sh` finds them by the glob). The publish test builds its bundle with
+jobs (`scripts/ci-script-tests.sh` finds them by the glob; both declare `# script-test-runner: linux`). The publish test builds its bundle with
 `scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.
