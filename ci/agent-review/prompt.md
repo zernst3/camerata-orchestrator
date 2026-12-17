@@ -89,6 +89,9 @@ VERDICT: APPROVE
 - Every must-fix has a file and line, a concrete scenario and a fix. Leave out praise and padding.
   Be strict: a must-fix is something that makes the PR wrong, unsafe, untested or untrue, not a
   matter of taste.
+- If the PR needs a decision that only the owner can make (a product choice, a question the brief
+  leaves open), write one line `OWNER QUESTION: <the question>` in that PR's section, before
+  `Must-fix:`. It stops the pre-review loop until the owner rules. Use it for nothing else.
 - When you review several PRs together, review each against its own brief and say so when two PRs
   touch the same file.
 - Write no em dashes and no serial commas in your own text. Do not write `@name` mentions.

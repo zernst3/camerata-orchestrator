@@ -41,7 +41,12 @@
 
 set -euo pipefail
 
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=scripts/agent-review-lib.sh
+. "${here}/agent-review-lib.sh"
+
 owner="${OWNER:-zernst3}"
+prereview_cap="${PREREVIEW_CAP:-6}"
 : "${REPO:?}" "${PRS:?}" "${MODEL:?}" "${GROUP:?}" "${MAX_TURNS:?}" "${MAX_BUDGET_USD:?}"
 : "${ACTOR:?}" "${TRIGGERING_ACTOR:?}" "${OUT_DIR:?}"
 
@@ -62,10 +67,16 @@ refuse() {
 }
 
 # The one place the review models are mapped. The owner checks these ids (docs/AGENT_BUILDS.md).
+# prereview is the cheap pre-review (#1420): its model is the setting PREREVIEW_MODEL (an OpenRouter
+# deepseek/ slug, the same model the agent builds use), never named anywhere else.
 model_id() {
   case "$1" in
     opus) echo "claude-opus-5-5" ;;
     fable) echo "claude-fable-5-2" ;;
+    prereview)
+      [[ "${PREREVIEW_MODEL:-}" =~ ^deepseek/[a-z0-9][a-z0-9._:-]{0,80}$ ]] || return 1
+      echo "$PREREVIEW_MODEL"
+      ;;
     *) return 1 ;;
   esac
 }
@@ -133,7 +144,10 @@ one_line() { # name value
 one_line prs "$PRS"; one_line model "$MODEL"; one_line group "$GROUP"
 one_line max_turns "$MAX_TURNS"; one_line max_budget_usd "$MAX_BUDGET_USD"
 
-MODEL_ID="$(model_id "$MODEL")" || refuse "model '$MODEL' is not opus or fable"
+MODEL_ID="$(model_id "$MODEL")" || refuse "model '$MODEL' is not opus, fable or prereview, or (prereview) the setting PREREVIEW_MODEL is not a deepseek/ slug"
+PROVIDER=anthropic
+if [ "$MODEL" = prereview ]; then PROVIDER=openrouter; fi
+[[ "$prereview_cap" =~ ^[0-9]{1,3}$ ]] && [ "$prereview_cap" -ge 1 ] || refuse "PREREVIEW_CAP must be a whole number from 1 to 999"
 case "$GROUP" in true | false) ;; *) refuse "group must be true or false" ;; esac
 [[ "$MAX_TURNS" =~ ^[0-9]{1,4}$ ]] || refuse "max_turns must be a whole number"
 [ "$MAX_TURNS" -ge 1 ] && [ "$MAX_TURNS" -le 1000 ] || refuse "max_turns must be 1 to 1000"
@@ -241,6 +255,18 @@ for n in $prs; do
     if printf '%s' "$issue_json" | jq -e '[.labels[].name] | index("review-alone") != null' > /dev/null; then
       alone_seen="${alone_seen} issue #${i} (of #${n})"
     fi
+    if [ "$MODEL" = prereview ]; then
+      # An owner question stops the loop until the PO rules (the label is lifted by hand).
+      if printf '%s' "$issue_json" | jq -e '[.labels[].name] | index("needs-po") != null' > /dev/null; then
+        refuse "issue #${i} (of #${n}) is labeled needs-po: the pre-review loop is stopped until the PO rules"
+      fi
+      # The safety cap: pre-reviews already posted by the bot on the issue's PRs.
+      done_loops="$(prereview_count "$i" "$n")" || refuse "could not count the pre-reviews of issue #${i}"
+      if [ "$done_loops" -ge "$prereview_cap" ]; then
+        if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "stuck_issues=${i}" >> "$GITHUB_OUTPUT"; fi
+        refuse "issue #${i} has ${done_loops} pre-reviews, the cap is ${prereview_cap} (PREREVIEW_CAP): it is stuck; the label prereview-stuck is set and the EM decides"
+      fi
+    fi
     # Only the owner's briefs are saved: anyone can open an issue on a public repository.
     issue_author="$(printf '%s' "$issue_json" | jq -r '(.user.login // "unknown") | gsub("[^-A-Za-z0-9_.]"; "?") | .[0:39]')"
     if [ "$issue_author" != "$owner" ]; then
@@ -327,6 +353,20 @@ for n in $prs; do
     echo "linked issues: ${issues:-none}"
   } > "${dir}/meta.txt"
 
+  # A paid review starts only when the latest pre-review of this PR approved the exact head. Only the
+  # Actions bot's comments count, and a verdict that does not parse is not an approval.
+  if [ "$MODEL" != prereview ]; then
+    pre_all="$(prereview_comments "$n")" || refuse "could not read the pre-reviews of #${n}"
+    pre_body="$(printf '%s' "$pre_all" | jq -r 'if length == 0 then "" else .[-1].body // "" end')"
+    if [ -z "$pre_body" ]; then
+      refuse "no paid review of #${n}: the latest pre-review is none (run the prereview model first)"
+    fi
+    pre_head="$(printf '%s\n' "$pre_body" | sed -n 's/^Head: \([0-9a-f]\{40\}\)$/\1/p' | head -n 1)"
+    pre_verdict="$(printf '%s\n' "$pre_body" | body_verdict)"
+    [ "$pre_head" = "$head_sha" ] || refuse "no paid review of #${n}: its latest pre-review read head ${pre_head:-unknown}, not ${head_sha} (it ended ${pre_verdict})"
+    [ "$pre_verdict" = APPROVE ] || refuse "no paid review of #${n}: its latest pre-review of this head ends ${pre_verdict}, not APPROVE"
+  fi
+
   # Every result above is for head_sha. If the head moved while the gate read, none of it counts.
   again="$(gh api "repos/${REPO}/pulls/${n}")" || refuse "could not read #${n} again to check its head"
   [ "$(printf '%s' "$again" | jq -r '.head.sha // empty')" = "$head_sha" ] \
@@ -340,8 +380,10 @@ fi
 
 printf '%s\n' "$prs" > "${OUT_DIR}/prs.txt"
 printf '%s\n' "$MODEL_ID" > "${OUT_DIR}/model-id.txt"
+printf '%s\n' "$PROVIDER" > "${OUT_DIR}/provider.txt"
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   echo "prs=${prs}" >> "$GITHUB_OUTPUT"
   echo "model_id=${MODEL_ID}" >> "$GITHUB_OUTPUT"
+  echo "provider=${PROVIDER}" >> "$GITHUB_OUTPUT"
 fi
 echo "agent-review-gate: passed for #${prs// /, #} (${MODEL} = ${MODEL_ID}, group=${GROUP})"

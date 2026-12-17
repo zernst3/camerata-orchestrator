@@ -22,7 +22,13 @@ set -uo pipefail
 : "${REPO:?}" "${PRS:?}" "${MODEL:?}" "${MODEL_ID:?}" "${RUN_ID:?}"
 here="$(cd "$(dirname "$0")" && pwd)"
 footer='🤖 Generated with [Claude Code](https://claude.com/claude-code)'
-case "$MODEL" in opus | fable) ;; *) echo "agent-review-publish: bad model" >&2; exit 2 ;; esac
+case "$MODEL" in opus | fable | prereview) ;; *) echo "agent-review-publish: bad model" >&2; exit 2 ;; esac
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=scripts/agent-review-lib.sh
+. "${here}/agent-review-lib.sh"
+owner="${OWNER:-zernst3}"
+start_marker='<!-- prereview-fixes:start -->'
+end_marker='<!-- prereview-fixes:end -->'
 [[ "$RUN_ID" =~ ^[0-9]{1,20}$ ]] || { echo "agent-review-publish: bad run id" >&2; exit 2; }
 agent_exit="${AGENT_EXIT:-0}"
 [[ "$agent_exit" =~ ^[0-9]{1,3}$ ]] || agent_exit=999
@@ -54,6 +60,65 @@ set_label() { # pr-number label
   gh api -X DELETE "repos/${REPO}/issues/${1}/labels/${drop/:/%3A}" > /dev/null 2>&1 || true
 }
 
+add_label() { # issue label
+  gh api -X POST "repos/${REPO}/labels" -f "name=${2}" > /dev/null 2>&1 || true
+  gh api -X POST "repos/${REPO}/issues/${1}/labels" -f "labels[]=${2}" > /dev/null
+}
+
+# The pre-review's own fix section (#1420): at the top of each linked issue, between markers, as
+# "## PRE-REVIEW FIXES <k> for PR <n>". It replaces the previous one; an APPROVE removes it. An owner
+# question in the section stops the loop: needs-po on the issue. Only issues the owner opened are
+# edited. Returns non-zero when something could not be done (the caller turns the run red).
+handle_prereview() { # pr section-file
+  local n="$1" sec="$2" verdict issues i issue_json old stripped fixes k newbody rc=0 asks=false
+  verdict="$("$here/agent-review-verdict.sh" "$sec" 2> /dev/null)" || verdict=""
+  case "$verdict" in
+    review:approve) verdict=APPROVE ;;
+    review:changes) verdict=CHANGES ;;
+    *) add_note "#${n}: the pre-review has no usable verdict, so it counts as not approved."; return 1 ;;
+  esac
+  if grep -q '^OWNER QUESTION:' "$sec"; then asks=true; fi
+  issues="$(sed -n 's/^linked issues: //p' "${INPUT_DIR:-/nonexistent}/pr-${n}/meta.txt" 2> /dev/null | tr ' ' '\n' | grep -E '^[0-9]{1,9}$' || true)"
+  for i in $issues; do
+    if [ "$asks" = true ]; then
+      if add_label "$i" needs-po; then
+        add_note "Owner question in the pre-review of #${n}: issue #${i} is labeled needs-po and the loop is stopped until the PO rules."
+      else
+        rc=1; add_note "Owner question in the pre-review of #${n}: the label needs-po could not be set on issue #${i}."
+      fi
+    fi
+    issue_json="$(gh api "repos/${REPO}/issues/${i}")" || { rc=1; add_note "Issue #${i} could not be read for the fix section."; continue; }
+    if [ "$(printf '%s' "$issue_json" | jq -r '.user.login // ""')" != "$owner" ]; then
+      add_note "Issue #${i} was not opened by ${owner}, so its fix section was not written."
+      continue
+    fi
+    old="$(printf '%s' "$issue_json" | jq -r '.body // ""')"
+    stripped="$(printf '%s\n' "$old" | awk -v s="$start_marker" -v e="$end_marker" 'index($0, s) { skip = 1 } !skip { print } index($0, e) { skip = 0 }' | sed '/./,$!d')"
+    if [ "$verdict" = APPROVE ]; then
+      if ! printf '%s\n' "$old" | grep -qF "$start_marker"; then continue; fi
+      newbody="$stripped"
+    else
+      fixes="$(awk '/^Must-fix:/ { p = 1; next } /^(Non-blocking notes:|VERDICT:)/ { p = 0 } p' "$sec" | sed "s/@/@${zwsp}/g")"
+      k="$(prereview_count "$i" "$n")" || { rc=1; add_note "The pre-reviews of issue #${i} could not be counted, so its fix section was not written."; continue; }
+      newbody="${start_marker}
+## PRE-REVIEW FIXES ${k} for PR ${n}
+
+${fixes}
+${end_marker}
+
+${stripped}"
+    fi
+    if [ "${#newbody}" -gt 60000 ]; then rc=1; add_note "The fix section of issue #${i} would make its body too long; it was not written."; continue; fi
+    printf '%s\n' "$newbody" > "$work/issue-${i}.md"
+    if gh api -X PATCH "repos/${REPO}/issues/${i}" -F "body=@${work}/issue-${i}.md" > /dev/null; then
+      add_note "Issue #${i}: the pre-review ${verdict} of #${n} updated its PRE-REVIEW FIXES section."
+    else
+      rc=1; add_note "Issue #${i}: the fix section could not be written."
+    fi
+  done
+  return "$rc"
+}
+
 review="${REVIEW:-/nonexistent}"
 if [ "${WITHHELD:-false}" = true ]; then
   status=1
@@ -74,7 +139,9 @@ else
     fi
     # The head the review read must still be the PR's head (#1417). Unknown counts as moved.
     first_line="Automated review (${MODEL}, API)"
+    if [ "$MODEL" = prereview ]; then first_line="Pre-review (${MODEL_ID}, OpenRouter)"; fi
     moved=false
+    want=""
     if [ -n "${INPUT_DIR:-}" ]; then
       want="$(head -c 40 "${INPUT_DIR}/pr-${n}/head-sha.txt" 2> /dev/null || true)"
       got="$(gh api "repos/${REPO}/pulls/${n}" 2> /dev/null | jq -r '.head.sha // empty' 2> /dev/null || true)"
@@ -89,6 +156,8 @@ else
     {
       echo "$first_line"
       echo
+      # A pre-review records the head it read: the paid review's gate matches it to the PR's head.
+      if [ "$MODEL" = prereview ] && [[ "$want" =~ ^[0-9a-f]{40}$ ]]; then echo "Head: ${want}"; echo; fi
       head -c 60000 "$work/sections/pr-${n}.md" | iconv -c -f UTF-8 -t UTF-8 | grep -vxF "$footer" | sed "s/@/@${zwsp}/g" || true
       echo
       echo "$footer"
@@ -97,6 +166,11 @@ else
       if [ "$moved" = true ]; then
         status=1
         add_note "#${n}: the head moved since the review read it; the comment says so and no label was set."
+        continue
+      fi
+      if [ "$MODEL" = prereview ]; then
+        # No review label: a pre-review is never a review round.
+        if handle_prereview "$n" "$work/sections/pr-${n}.md"; then add_note "#${n}: pre-review posted."; else status=1; fi
         continue
       fi
       label="$("$here/agent-review-verdict.sh" "$work/sections/pr-${n}.md")" || label=""

@@ -199,7 +199,7 @@ gh workflow run agent-review.yml --ref main -f prs=1305 -f model=fable -f group=
 | Input | Default | Meaning |
 |---|---|---|
 | `prs` | required | 1 to 4 PR numbers, space separated. Open, from a branch of this repository (a fork is refused), each number once. |
-| `model` | `opus` | `opus` maps to `claude-opus-5-5`, `fable` to `claude-fable-5-2` (security, gate and client-facing work). The mapping is in one place, `model_id` in `scripts/agent-review-gate.sh`. **Owner check: confirm both ids are right before the first run**; a wrong id fails the run at the first model call, after the gate. |
+| `model` | `opus` | `opus` maps to `claude-opus-5-5`, `fable` to `claude-fable-5-2` (security, gate and client-facing work). `prereview` is the cheap pre-review (see "The loop, in order" below). The mapping is in one place, `model_id` in `scripts/agent-review-gate.sh`. **Owner check: confirm both ids are right before the first run**; a wrong id fails the run at the first model call, after the gate. |
 | `group` | `true` | `true`: one reviewer session sees every PR (cheaper, and it can see two PRs touching the same file). `false`: one session per PR, each with its own turn and budget cap. |
 | `max_turns` | 120 | Cap on agent turns per session. |
 | `max_budget_usd` | 10 | Cap on one session's spend (soft: one response can pass it; ceiling 50 in the gate). With `group=false` the run can spend up to the cap times the number of PRs. |
@@ -225,6 +225,34 @@ builder. A query that fails, returns nothing or cannot be parsed refuses too, an
 run at the head counts as missing, never as green. The gate reads the PR's head again at the end,
 and the publish job reads it once more before it comments: a head that moved is refused by the gate,
 and a comment for a head that moved says `HEAD MOVED` in its first line and sets no label.
+
+**The loop, in order.** A story goes through these steps, each one a gate for the next:
+
+1. The builder opens its PR.
+2. `agent-precheck` (the check script) runs and its status is success at the head.
+3. CI is green at the head (the rule above).
+4. A pre-review runs: dispatch with `model=prereview`. It runs the same review prompt on the OpenRouter
+   model named by the repository variable `AGENT_OPENROUTER_MODEL` (the one place that model is
+   set; it must be a `deepseek/` slug), with the same input folder and the same read-only tools,
+   and the OpenRouter key in place of the Anthropic key. Its comment starts `Pre-review (` and
+   records `Head: <sha>`. It sets no `review:` label and is never a review round.
+5. Fix loop. A pre-review that ends `VERDICT: CHANGES` writes its must-fix list to the top of the
+   issue, between `<!-- prereview-fixes:start -->` and `<!-- prereview-fixes:end -->`, as
+   `## PRE-REVIEW FIXES <k> for PR <n>`. Each pre-review replaces that section (it never stacks) and
+   an approval removes it. Round counting reads only `## ROUND N FIXES` headings. Only issues the
+   owner opened are edited. The builder fixes, steps 2 to 4 repeat.
+6. A paid review (`opus` or `fable`) starts only when the latest pre-review of the PR is by the Actions
+   bot (a `Pre-review (` comment from anyone else is ignored), is for the exact head sha and has
+   exactly one well formed `VERDICT: APPROVE` line. No pre-review, a CHANGES one, one for an older
+   head or one whose verdict does not parse is refused by the gate, which names the pre-review it
+   found or says none.
+
+Two things stop the loop. A pre-review that writes an `OWNER QUESTION:` line labels the issue
+`needs-po`; the gate refuses a pre-review on such an issue until the label is lifted by hand. And the
+safety cap: the gate counts the bot's pre-review comments on all PRs that mention the issue, and at
+the cap refuses, and the `label-stuck` job labels the issue `prereview-stuck` for the EM to decide.
+The cap is the repository variable `PREREVIEW_CAP` (default 6). A pre-review run that fails or ends
+with no verdict line leaves no approval, so it blocks the paid review.
 
 **Owner override.** `allow_red=true` with an `allow_red_reason` of three words or more runs the
 review anyway, for a red the owner has ruled is noise. It is owner only in code: the gate refuses

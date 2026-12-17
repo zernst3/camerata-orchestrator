@@ -38,11 +38,12 @@ on:
         type: string
         required: true
       model:
-        description: "opus (claude-opus-5-5) or fable (claude-fable-5-2, for security, gate and client-facing work). The ids are mapped in scripts/agent-review-gate.sh."
+        description: "opus (claude-opus-5-5) or fable (claude-fable-5-2, for security, gate and client-facing work), paid; or prereview, the cheap pre-review on the OpenRouter model of the repository variable AGENT_OPENROUTER_MODEL. A paid review needs an approving pre-review of the head. The ids are mapped in scripts/agent-review-gate.sh."
         type: choice
         options:
           - opus
           - fable
+          - prereview
         default: opus
       group:
         description: "true: one reviewer session sees every PR; false: one session per PR. A review-alone PR needs a run of its own either way."
@@ -91,6 +92,9 @@ jobs:
     outputs:
       prs: ${{ steps.gate.outputs.prs }}
       model_id: ${{ steps.gate.outputs.model_id }}
+      provider: ${{ steps.gate.outputs.provider }}
+      # Set when the gate refused at the pre-review cap: the issues to label prereview-stuck.
+      stuck_issues: ${{ steps.gate.outputs.stuck_issues }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -112,6 +116,10 @@ jobs:
           # The required workflows: empty means the default in the gate script. Set the repository
           # variable REVIEW_REQUIRED_WORKFLOWS (`Label=file.yml;...`) to change the list.
           REQUIRED_WORKFLOWS: ${{ vars.REVIEW_REQUIRED_WORKFLOWS }}
+          # The pre-review model (an OpenRouter deepseek/ slug, the agent build's model) and the safety
+          # cap of pre-review loops per story (default 6). Both are repository variables.
+          PREREVIEW_MODEL: ${{ vars.AGENT_OPENROUTER_MODEL }}
+          PREREVIEW_CAP: ${{ vars.PREREVIEW_CAP }}
           OUT_DIR: ${{ runner.temp }}/review-input
         run: ./scripts/agent-review-gate.sh
       - name: Keep the gathered PR data
@@ -121,6 +129,27 @@ jobs:
           path: ${{ runner.temp }}/review-input
           if-no-files-found: error
           retention-days: 7
+
+  # Runs only when the gate refused at the pre-review cap: labels the stuck issues. No key, no agent.
+  label-stuck:
+    name: Label a stuck pre-review loop
+    needs: gate
+    if: ${{ always() && needs.gate.outputs.stuck_issues != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Label the issues prereview-stuck
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUES: ${{ needs.gate.outputs.stuck_issues }}
+        run: ./scripts/agent-review-label-stuck.sh
 
   agent:
     name: Agent (read-only review)
@@ -221,7 +250,11 @@ jobs:
       - name: Run the reviewer
         working-directory: ${{ runner.temp }}/review-input
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # One provider key per run, never both: the Anthropic key for opus and fable, the OpenRouter
+          # key for prereview. A missing key for the run's provider fails closed below.
+          ANTHROPIC_API_KEY: ${{ inputs.model != 'prereview' && secrets.ANTHROPIC_API_KEY || '' }}
+          OPENROUTER_API_KEY: ${{ inputs.model == 'prereview' && secrets.OPENROUTER_API_KEY || '' }}
+          PROVIDER: ${{ needs.gate.outputs.provider }}
           PRS: ${{ needs.gate.outputs.prs }}
           MODEL_ID: ${{ needs.gate.outputs.model_id }}
           GROUP: ${{ inputs.group }}
@@ -243,6 +276,34 @@ jobs:
             echo 998 > "${RUNNER_TEMP}/agent-exit-code"
             exit 0
           fi
+          # The environment handed to claude through env -i. For prereview, claude talks to
+          # OpenRouter's Anthropic-compatible endpoint with the one model, as agent-build does
+          # (docs/AGENT_BUILDS.md, "OpenRouter (DeepSeek)"); every tool flag below is identical.
+          if [ "$PROVIDER" = openrouter ]; then
+            if [ "${#OPENROUTER_API_KEY}" -lt 20 ]; then
+              echo "::error::the OpenRouter key is missing or short; no session was started"
+              echo 998 > "${RUNNER_TEMP}/agent-exit-code"
+              exit 0
+            fi
+            provider_env=(
+              ANTHROPIC_BASE_URL=https://openrouter.ai/api
+              ANTHROPIC_AUTH_TOKEN="$OPENROUTER_API_KEY"
+              ANTHROPIC_API_KEY=
+              OPENROUTER_API_KEY="$OPENROUTER_API_KEY"
+              ANTHROPIC_DEFAULT_SONNET_MODEL="$MODEL_ID"
+              ANTHROPIC_DEFAULT_OPUS_MODEL="$MODEL_ID"
+              ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL_ID"
+              CLAUDE_CODE_SUBAGENT_MODEL="$MODEL_ID"
+            )
+            # --bare reads auth only from ANTHROPIC_API_KEY or an apiKeyHelper in the settings.
+            if ! jq '. + {apiKeyHelper: "printf %s \"$OPENROUTER_API_KEY\""}' "$SETTINGS_FILE" > "$SETTINGS_FILE.tmp" || ! mv "$SETTINGS_FILE.tmp" "$SETTINGS_FILE"; then
+              echo "::error::could not add the key helper to the reviewer's settings; no session was started"
+              echo 998 > "${RUNNER_TEMP}/agent-exit-code"
+              exit 0
+            fi
+          else
+            provider_env=(ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY")
+          fi
           units=()
           if [ "$GROUP" = true ]; then
             units=("$PRS")
@@ -257,7 +318,7 @@ jobs:
             timeout --signal=INT --kill-after=60 50m \
             env -i \
               PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb CI=true \
-              ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
+              "${provider_env[@]}" \
               claude --bare -p "$HEAD_LINE" \
                 --model "$MODEL_ID" \
                 --effort high \
@@ -310,7 +371,7 @@ jobs:
         if: ${{ always() }}
         working-directory: work
         env:
-          SCAN_SECRET: ${{ secrets.ANTHROPIC_API_KEY }}
+          SCAN_SECRET: ${{ inputs.model == 'prereview' && secrets.OPENROUTER_API_KEY || secrets.ANTHROPIC_API_KEY }}
           # Also the key reversed, in base64 or hex, and with spaces or markdown between its characters
           # (scripts/agent-review-scan-encoded.sh); a hit withholds the output like a plain hit.
           SCAN_ENCODED: "true"
