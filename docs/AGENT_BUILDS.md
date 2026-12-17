@@ -337,8 +337,8 @@ largest crates took about two hours of a 150 minute limit.
   number lives. The `timeout` that stops claude reads it, and so does the deadline.
 - **A deadline the agent can read.** The run step passes `AGENT_DEADLINE_EPOCH` (now plus the limit,
   in Unix seconds) through `env -i`. If it cannot be computed the agent does not start.
-- **Order of work.** Red-first test, fix, filtered tests, fmt, clippy, commit, the summary, and only
-  then extra filtered tests if time is left.
+- **Order of work.** Red-first test, fix, filtered tests, fmt, clippy, commit and the summary. Only
+  then extra filtered tests, if time is left.
 - **Stop line.** When fewer than 40 minutes remain before `AGENT_DEADLINE_EPOCH` (the default,
   named in `ci/agent-build/prompt.md`), the agent starts no new test run. It commits what passes,
   finishes the summary and lists what it did not run under `Not done`.

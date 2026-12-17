@@ -67,8 +67,8 @@ stopped, in Unix seconds. Read the minutes left with
 `echo $(( (AGENT_DEADLINE_EPOCH - $(date +%s)) / 60 ))` before each test run. A run that is stopped
 with nothing committed is wasted, so the order matters.
 
-- Order of work: the red-first test, the fix, the filtered tests, fmt, clippy, the commit, the
-  summary in `.agent-out/pr-summary.md`, and only then extra filtered tests if time is left.
+- Order of work: the red-first test, the fix, the filtered tests, fmt, clippy, the commit and the
+  summary in `.agent-out/pr-summary.md`. Only then run extra filtered tests, if time is left.
 - Stop line: when fewer than 40 minutes remain before AGENT_DEADLINE_EPOCH, start no new test run.
   Commit what passes, finish the summary and list what was not run under `Not done`.
 - Test scope. Run the red-first test and the tests for the modules your diff changes, by filter:
