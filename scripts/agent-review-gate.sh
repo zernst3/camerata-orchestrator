@@ -15,11 +15,24 @@
 # fork), and more than one PR in a run when any PR or any linked issue carries the label
 # review-alone (those are reviewed one per run, alone).
 #
+# No review until CI is green at the head (#1417). The gate reads the workflow runs at each PR's head
+# sha (every event, dispatched runs included, the latest run of each workflow) and refuses, spending
+# nothing, unless every required workflow there completed with success. The required workflows are one
+# setting, REQUIRED_WORKFLOWS (default below): `Label=file.yml` entries separated by `;`. CI (ci.yml) is
+# always required; any other entry is required once its file exists on the PR's base branch. The
+# commit statuses in REQUIRED_STATUSES (default agent-precheck) are required once the base tip carries
+# one of that name. The refusal prints one line per workflow that is missing, running or red, with the
+# failing job names. A query that fails, returns nothing or cannot be parsed refuses (fail closed). The
+# head is read again at the end and a head that moved refuses. Owner-only override: ALLOW_RED=true with
+# ALLOW_RED_REASON (three words or more) lets the review run over a red; the reason goes into ci.txt,
+# into OUT_DIR/allow-red-reason.txt and from there into the first line of the review comment.
+#
 # For each PR it saves plain files under OUT_DIR/pr-<n>/ (no secrets): title.txt, body.md, meta.txt,
 # brief-<issue>.md (every linked issue's body: the brief; a note instead when the issue was not
 # opened by the owner), comments.md (the PR's comments from the owner and the Actions bot; any other
 # comment is one `comment by <login> left out` line), issue-<issue>-comments.md (the round history,
-# filtered the same way) and ci.txt (the check runs at the head sha). PR and
+# filtered the same way), ci.txt (the workflow runs, statuses and check runs at the head sha) and
+# base-ci.txt (the same workflows and statuses at the base branch tip, marked with its sha). PR and
 # issue text is attacker-controllable on a public repository, so it is only ever data for the
 # reviewer; the reviewer has no write tool, no network tool and no token.
 # OUT_DIR/prs.txt and OUT_DIR/model-id.txt are written too, and the same values go to GITHUB_OUTPUT.
@@ -31,6 +44,17 @@ set -euo pipefail
 owner="${OWNER:-zernst3}"
 : "${REPO:?}" "${PRS:?}" "${MODEL:?}" "${GROUP:?}" "${MAX_TURNS:?}" "${MAX_BUDGET_USD:?}"
 : "${ACTOR:?}" "${TRIGGERING_ACTOR:?}" "${OUT_DIR:?}"
+
+# The setting: which workflows must be green at the head. One list, read here and nowhere else.
+# `Label=file.yml` entries, `;` between them. CI (ci.yml) is always required; the others are required
+# once their file exists on the base branch.
+DEFAULT_REQUIRED_WORKFLOWS="CI=ci.yml;UI checks (Linux)=ui-checks.yml;Script tests=script-tests.yml;Red first=red-first.yml"
+DEFAULT_REQUIRED_STATUSES="agent-precheck"
+ALWAYS_REQUIRED_FILE="ci.yml"
+required_workflows="${REQUIRED_WORKFLOWS:-$DEFAULT_REQUIRED_WORKFLOWS}"
+required_statuses="${REQUIRED_STATUSES:-$DEFAULT_REQUIRED_STATUSES}"
+allow_red="${ALLOW_RED:-false}"
+allow_red_reason="${ALLOW_RED_REASON:-}"
 
 refuse() {
   echo "agent-review-gate: refused: $1" >&2
@@ -58,6 +82,51 @@ keep_trusted_comments() {
       end'
 }
 
+# The workflow runs at a commit, as one JSON array of runs, for every event and every branch. Fails
+# (returns 1) when the query fails, answers with something that is not a run list or is not JSON.
+runs_at() { # sha
+  local raw
+  raw="$(gh api --paginate "repos/${REPO}/actions/runs?head_sha=${1}&per_page=100")" || return 1
+  printf '%s' "$raw" | jq -s -e 'if length > 0 and all(.[]; type == "object" and (.workflow_runs | type) == "array")
+    then [.[].workflow_runs[]] else error("not a run list") end' 2> /dev/null
+}
+
+# The commit statuses at a commit, as one JSON array. Same failure rule.
+statuses_at() { # sha
+  local raw
+  raw="$(gh api --paginate "repos/${REPO}/commits/${1}/statuses")" || return 1
+  printf '%s' "$raw" | jq -s -e 'if length > 0 and all(.[]; type == "array")
+    then [.[][]] else error("not a status list") end' 2> /dev/null
+}
+
+# The state of one workflow file among the runs: "<state>|<run id>". The latest run (then the latest
+# attempt) of that file decides, so an earlier failed attempt never counts against a green later one.
+# Matches the workflow file (the run name can be a custom run-name), whatever the event.
+workflow_state() { # runs-json file
+  printf '%s' "$1" | jq -r --arg f "$2" '
+    [ .[] | select(((.path // "") | sub("@.*$"; "") | split("/") | last) == $f) ]
+    | sort_by(.created_at, .id, (.run_attempt // 0)) | last
+    | if . == null then "missing|"
+      elif .status != "completed" then "running (" + (.status // "unknown") + ")|" + (.id | tostring)
+      elif .conclusion == "success" then "success|" + (.id | tostring)
+      else "red (" + (.conclusion // "unknown") + ")|" + (.id | tostring) end'
+}
+
+# The state of one commit status context: the newest status of that context decides.
+status_state() { # statuses-json context
+  printf '%s' "$1" | jq -r --arg c "$2" '
+    [ .[] | select(.context == $c) ] | sort_by(.id) | last
+    | if . == null then "missing"
+      elif .state == "success" then "success"
+      else "red (" + (.state // "unknown") + ")" end'
+}
+
+# The names of the jobs that failed in a run, for the operator to send back to the builder.
+failing_jobs() { # run-id
+  gh api --paginate "repos/${REPO}/actions/runs/${1}/jobs?filter=latest&per_page=100" 2> /dev/null \
+    | jq -s -r '[.[].jobs[]? | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name | gsub("[\r\n]"; " ")] | join(", ")' 2> /dev/null || true
+}
+
 one_line() { # name value
   case "$2" in *$'\n'* | *$'\r'*) refuse "$1 must be one line" ;; esac
 }
@@ -72,6 +141,20 @@ case "$GROUP" in true | false) ;; *) refuse "group must be true or false" ;; esa
 if [ "$(awk -v b="$MAX_BUDGET_USD" 'BEGIN { print (b > 50 || b <= 0) ? 1 : 0 }')" -eq 1 ]; then
   refuse "max_budget_usd must be above 0 and at most 50"
 fi
+
+# allow_red: owner only, in code, with a reason of three words or more. Checked before the general
+# actor check so a non-owner is told why. The reason is printed into ci.txt and the review comment.
+one_line allow_red "$allow_red"; one_line allow_red_reason "$allow_red_reason"
+case "$allow_red" in
+  true)
+    { [ "$ACTOR" = "$owner" ] && [ "$TRIGGERING_ACTOR" = "$owner" ]; } || refuse "allow_red is owner-only: only $owner may run a review over a red"
+    allow_red_reason="$(printf '%s' "$allow_red_reason" | tr -c '[:print:]' ' ' | sed 's/^ *//; s/ *$//')"
+    [ "$(printf '%s' "$allow_red_reason" | wc -w | tr -d ' ')" -ge 3 ] || refuse "allow_red needs a reason of at least three words"
+    ;;
+  false) ;;
+  *) refuse "allow_red must be true or false" ;;
+esac
+
 [ "$ACTOR" = "$owner" ] || refuse "the actor who dispatched this run is not $owner"
 [ "$TRIGGERING_ACTOR" = "$owner" ] || refuse "the triggering actor of this run is not $owner"
 
@@ -91,7 +174,28 @@ set +f
 [ "$count" -ge 1 ] || refuse "no pull request number given"
 [ "$count" -le 4 ] || refuse "at most 4 pull requests per run (got $count)"
 
+# The setting, parsed once: `Label=file.yml;...` and `context;...`. Fail closed on a malformed one, and
+# on one that leaves CI out (CI is the floor).
+set -f
+old_ifs="$IFS"; IFS=';'
+wf_entries=($required_workflows)
+st_entries=($required_statuses)
+IFS="$old_ifs"; set +f
+wf_labels=(); wf_files=(); st_contexts=()
+for entry in "${wf_entries[@]}"; do
+  label="${entry%%=*}"; file="${entry#*=}"
+  { [ "$label" != "$entry" ] && [ -n "$label" ] && [[ "$file" =~ ^[A-Za-z0-9._-]+\.ya?ml$ ]]; } \
+    || refuse "REQUIRED_WORKFLOWS entry '$entry' is not Label=file.yml"
+  wf_labels+=("$label"); wf_files+=("$file")
+done
+case ";${required_workflows};" in *"=${ALWAYS_REQUIRED_FILE};"*) ;; *) refuse "REQUIRED_WORKFLOWS must list ${ALWAYS_REQUIRED_FILE} (CI is always required)" ;; esac
+for entry in ${st_entries[@]+"${st_entries[@]}"}; do
+  [[ "$entry" =~ ^[A-Za-z0-9._\ /-]+$ ]] || refuse "REQUIRED_STATUSES entry '$entry' is not a status name"
+  st_contexts+=("$entry")
+done
+
 mkdir -p "$OUT_DIR"
+if [ "$allow_red" = true ]; then printf '%s\n' "$allow_red_reason" > "${OUT_DIR}/allow-red-reason.txt"; fi
 alone_seen=""
 
 for n in $prs; do
@@ -154,9 +258,64 @@ for n in $prs; do
   gh api --paginate "repos/${REPO}/issues/${n}/comments" \
     | keep_trusted_comments \
     > "${dir}/comments.md" || refuse "could not read the comments of #${n}"
-  gh api --paginate "repos/${REPO}/commits/${head_sha}/check-runs" \
-    | jq -r '.check_runs[] | .name + ": " + (.conclusion // .status // "unknown")' \
-    > "${dir}/ci.txt" || refuse "could not read the checks of #${n}"
+  check_runs="$(gh api --paginate "repos/${REPO}/commits/${head_sha}/check-runs" \
+    | jq -r '.check_runs[] | .name + ": " + (.conclusion // .status // "unknown")')" || refuse "could not read the checks of #${n}"
+
+  # No review until CI is green at the head (#1417), and the base's own results for comparison.
+  tip_json="$(gh api "repos/${REPO}/branches/${base_ref}")" || refuse "could not read the tip of the base branch ${base_ref} of #${n}"
+  base_sha="$(printf '%s' "$tip_json" | jq -r '.commit.sha // empty')"
+  [[ "$base_sha" =~ ^[0-9a-f]{40}$ ]] || refuse "the base branch ${base_ref} of #${n} has an odd tip sha"
+  base_files="$(gh api "repos/${REPO}/contents/.github/workflows?ref=${base_ref}" \
+    | jq -r 'if type == "array" then .[].name else error("not a file list") end')" \
+    || refuse "could not read the workflow files on the base branch ${base_ref} of #${n}"
+  head_runs="$(runs_at "$head_sha")" || refuse "could not read the workflow runs at the head of #${n}"
+  [ "$(printf '%s' "$head_runs" | jq 'length')" -gt 0 ] || refuse "no workflow run at the head ${head_sha} of #${n}: CI has not started"
+  head_statuses="$(statuses_at "$head_sha")" || refuse "could not read the commit statuses at the head of #${n}"
+  base_runs="$(runs_at "$base_sha")" || refuse "could not read the workflow runs at the tip of ${base_ref}"
+  base_statuses="$(statuses_at "$base_sha")" || refuse "could not read the commit statuses at the tip of ${base_ref}"
+
+  head_lines=""; base_lines=""; problems=""
+  i=0
+  while [ "$i" -lt "${#wf_files[@]}" ]; do
+    label="${wf_labels[$i]}"; file="${wf_files[$i]}"; i=$((i + 1))
+    hs="$(workflow_state "$head_runs" "$file")"; hstate="${hs%%|*}"; hid="${hs#*|}"
+    bs="$(workflow_state "$base_runs" "$file")"; base_lines="${base_lines}${label}: ${bs%%|*}"$'\n'
+    required=no
+    if [ "$file" = "$ALWAYS_REQUIRED_FILE" ] || printf '%s\n' "$base_files" | grep -qxF "$file"; then required=yes; fi
+    if [ "$required" = no ]; then
+      head_lines="${head_lines}${label}: ${hstate} (not on the base branch, so not required)"$'\n'
+      continue
+    fi
+    head_lines="${head_lines}${label}: ${hstate}"$'\n'
+    if [ "$hstate" != success ]; then
+      jobs=""; [ -z "$hid" ] || jobs="$(failing_jobs "$hid")"
+      problems="${problems}  - ${label}: ${hstate}${jobs:+; failing jobs: $jobs}"$'\n'
+    fi
+  done
+  for ctx in ${st_contexts[@]+"${st_contexts[@]}"}; do
+    hstate="$(status_state "$head_statuses" "$ctx")"; bstate="$(status_state "$base_statuses" "$ctx")"
+    base_lines="${base_lines}${ctx}: ${bstate}"$'\n'
+    if [ "$bstate" = missing ]; then
+      head_lines="${head_lines}${ctx}: ${hstate} (the base branch tip has no such status, so not required)"$'\n'
+      continue
+    fi
+    head_lines="${head_lines}${ctx}: ${hstate}"$'\n'
+    if [ "$hstate" != success ]; then problems="${problems}  - ${ctx}: ${hstate}"$'\n'; fi
+  done
+  if [ -n "$problems" ] && [ "$allow_red" != true ]; then
+    refuse "CI is not green at the head ${head_sha} of #${n}; send it back to its builder with the failing jobs:"$'\n'"${problems%$'\n'}"
+  fi
+  {
+    echo "head sha: ${head_sha}"
+    printf '%s' "$head_lines"
+    if [ "$allow_red" = true ]; then
+      echo "allow_red used by ${owner}. Reason: ${allow_red_reason}"
+      if [ -n "$problems" ]; then echo "Allowed over:"; printf '%s' "$problems"; fi
+    fi
+    echo "check runs:"
+    printf '%s\n' "$check_runs"
+  } > "${dir}/ci.txt"
+  { echo "base branch tip: ${base_ref} ${base_sha}"; printf '%s' "$base_lines"; } > "${dir}/base-ci.txt"
 
   {
     echo "pull request: ${n}"
@@ -167,6 +326,11 @@ for n in $prs; do
     echo "older than 10 days: ${old}"
     echo "linked issues: ${issues:-none}"
   } > "${dir}/meta.txt"
+
+  # Every result above is for head_sha. If the head moved while the gate read, none of it counts.
+  again="$(gh api "repos/${REPO}/pulls/${n}")" || refuse "could not read #${n} again to check its head"
+  [ "$(printf '%s' "$again" | jq -r '.head.sha // empty')" = "$head_sha" ] \
+    || refuse "#${n} moved while the gate read it (it was ${head_sha}); dispatch again"
 done
 
 # Reviewed alone: one PR per run when the PR or its issue asks for it.

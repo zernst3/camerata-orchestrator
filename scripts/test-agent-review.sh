@@ -51,6 +51,10 @@ while [ $# -gt 0 ]; do
 done
 if [ "$method" = GET ]; then
   f="$STUB_DIR/$(printf '%s' "$path" | tr '/' '_').json"
+  # a second read of the same path may return a different fixture (<name>.call2.json): a head that moves
+  c="$STUB_DIR/count-$(printf '%s' "$path" | tr '/?&=' '____')"
+  k=$(( $(cat "$c" 2> /dev/null || echo 0) + 1 )); echo "$k" > "$c"
+  [ ! -f "${f%.json}.call$k.json" ] || f="${f%.json}.call$k.json"
   [ -f "$f" ] || { echo "Not Found: $path" >&2; exit 1; }
   cat "$f"
 else
@@ -69,6 +73,32 @@ export STUB_GH_LOG="$base/gh.log"
 export STUB_DIR="$base/stub"
 
 sha_of() { printf '%040d' "$1"; }
+BASE_SHA="$(sha_of 9000)"
+# run_json <id> <file> <status> <conclusion|-> <created> [attempt] [event]
+run_json() {
+  local concl="\"$4\""; [ "$4" != - ] || concl=null
+  printf '{"id":%s,"path":".github/workflows/%s","status":"%s","conclusion":%s,"created_at":"%s","run_attempt":%s,"event":"%s"}' \
+    "$1" "$2" "$3" "$concl" "$5" "${6:-1}" "${7:-pull_request}"
+}
+# set_runs <sha> <run-json>...  -> the workflow runs at a commit
+set_runs() {
+  local sha="$1" body="" r; shift
+  for r in "$@"; do body="${body:+$body,}$r"; done
+  printf '{"total_count":%s,"workflow_runs":[%s]}\n' "$#" "$body" > "$STUB_DIR/repos_o_r_actions_runs?head_sha=${sha}&per_page=100.json"
+}
+green_ci() { set_runs "$1" "$(run_json "$2" ci.yml completed success 2026-12-17T10:00:00Z)"; }
+# set_statuses <sha> <json-array>
+set_statuses() { printf '%s\n' "$2" > "$STUB_DIR/repos_o_r_commits_${1}_statuses.json"; }
+# on_base <file>...  -> the workflow files on the base branch
+on_base() {
+  local body="" f
+  for f in "$@"; do body="${body:+$body,}{\"name\":\"$f\"}"; done
+  printf '[%s]\n' "$body" > "$STUB_DIR/repos_o_r_contents_.github_workflows?ref=feat_audit-report-export.json"
+}
+printf '{"commit":{"sha":"%s"}}\n' "$BASE_SHA" > "$STUB_DIR/repos_o_r_branches_feat_audit-report-export.json"
+on_base ci.yml agent-review.yml
+green_ci "$BASE_SHA" 9001
+set_statuses "$BASE_SHA" '[]'
 # pr <n> [state] [head-repo] [labels-json] [created]  -> the PR fixture, plus empty comments and checks
 pr() {
   local n="$1" state="${2:-open}" repo="${3:-o/r}" labels="${4:-[]}" created="${5:-2099-01-01T00:00:00Z}" sha
@@ -78,6 +108,8 @@ pr() {
   echo '[]' > "$STUB_DIR/repos_o_r_issues_${n}_comments.json"
   echo '{"check_runs":[{"name":"Format gate","conclusion":"success"},{"name":"Tests","conclusion":"failure"}]}' \
     > "$STUB_DIR/repos_o_r_commits_${sha}_check-runs.json"
+  green_ci "$sha" "$((n + 5000))"
+  set_statuses "$sha" '[]'
   issue "$((n + 100))"
 }
 # issue <n> [labels-json] [state] [author]
@@ -89,7 +121,7 @@ issue() {
     > "$STUB_DIR/repos_o_r_issues_${n}_comments.json"
 }
 run_gate() { # leaves the exit status; output in $base/out
-  rm -rf "$base/outdir"
+  rm -rf "$base/outdir"; rm -f "$STUB_DIR"/count-*
   ( cd "$base" && env REPO=o/r PRS="$1" MODEL="${MODEL:-opus}" GROUP="${GROUP:-true}" MAX_TURNS=120 MAX_BUDGET_USD="${BUDGET:-10}" \
       ACTOR="${ACTOR:-zernst3}" TRIGGERING_ACTOR="${TRIGGERING:-zernst3}" OUT_DIR="$base/outdir" "$GATE" ) > "$base/out" 2>&1
 }
@@ -126,6 +158,196 @@ run_gate 9 || fail "a PR with no linked issue is refused: $(cat "$base/out")"
 [ "$(cat "$base/outdir/prs.txt")" = 9 ] || fail "prs.txt wrong for a PR with no linked issue"
 ls "$base/outdir/pr-9"/brief-*.md > /dev/null 2>&1 && fail "a brief was saved for a PR that links no issue"
 pass "gate: a PR that links no issue is reviewed, with no brief"
+
+# ---- the gate: no review until CI is green at the head, and the reviewer sees the base's CI (#1417)
+pr 60
+run_gate 60 || fail "all green refused: $(cat "$base/out")"
+grep -qx 'CI: success' "$base/outdir/pr-60/ci.txt" || fail "ci.txt has no CI result: $(cat "$base/outdir/pr-60/ci.txt")"
+grep -q 'Tests: failure' "$base/outdir/pr-60/ci.txt" || fail "the check runs are no longer in ci.txt"
+grep -qx "base branch tip: feat/audit-report-export ${BASE_SHA}" "$base/outdir/pr-60/base-ci.txt" || fail "base-ci.txt does not name the base tip: $(cat "$base/outdir/pr-60/base-ci.txt")"
+grep -qx 'CI: success' "$base/outdir/pr-60/base-ci.txt" || fail "base-ci.txt has no CI result"
+pass "gate: all green passes and writes ci.txt and base-ci.txt"
+
+# four_runs <sha> <file under test> <missing|running|red|green>: every other required workflow is green
+four_runs() {
+  local sha="$1" skip="$2" mode="$3" id=7000 f c
+  local runs=()
+  for f in ci.yml ui-checks.yml script-tests.yml red-first.yml; do
+    id=$((id + 1))
+    if [ "$f" = "$skip" ] && [ "$mode" != green ]; then
+      case "$mode" in
+        missing) continue ;;
+        running) runs+=("$(run_json "$id" "$f" in_progress - 2026-12-17T10:00:00Z)") ;;
+        red) runs+=("$(run_json "$id" "$f" completed failure 2026-12-17T10:00:00Z)") ;;
+      esac
+    else
+      runs+=("$(run_json "$id" "$f" completed success 2026-12-17T10:00:00Z)")
+    fi
+    printf '{"jobs":[{"name":"Test gate (partition 2)","conclusion":"failure"},{"name":"Format gate","conclusion":"success"}]}\n' \
+      > "$STUB_DIR/repos_o_r_actions_runs_${id}_jobs?filter=latest&per_page=100.json"
+  done
+  set_runs "$sha" "${runs[@]}"
+}
+on_base ci.yml ui-checks.yml script-tests.yml red-first.yml
+for spec in "CI|ci.yml" "UI checks (Linux)|ui-checks.yml" "Script tests|script-tests.yml" "Red first|red-first.yml"; do
+  label="${spec%%|*}"; file="${spec##*|}"
+  pr 61
+  four_runs "$(sha_of 61)" "$file" green
+  run_gate 61 || fail "every required workflow green refused: $(cat "$base/out")"
+  for mode in missing running red; do
+    four_runs "$(sha_of 61)" "$file" "$mode"
+    if run_gate 61; then fail "$label $mode at the head was accepted"; fi
+    grep -q "${label}: ${mode}" "$base/out" || fail "$label $mode: the refusal does not name it: $(cat "$base/out")"
+  done
+  grep -q 'Test gate (partition 2)' "$base/out" || fail "$label red: the failing job is not listed: $(cat "$base/out")"
+  grep -q 'Format gate' "$base/out" && fail "$label red: a passing job is listed as failing"
+done
+pass "gate: each required workflow missing, running or red refuses, naming it and the failing jobs"
+
+pr 62
+set_runs "$(sha_of 62)" "$(run_json 7101 ci.yml completed failure 2026-12-17T09:00:00Z 1)" "$(run_json 7102 ci.yml completed success 2026-12-17T11:00:00Z 2)" \
+  "$(run_json 7002 ui-checks.yml completed success 2026-12-17T10:00:00Z)" "$(run_json 7003 script-tests.yml completed success 2026-12-17T10:00:00Z)" \
+  "$(run_json 7004 red-first.yml completed success 2026-12-17T10:00:00Z)"
+run_gate 62 || fail "an earlier failed run with a green latest run was refused: $(cat "$base/out")"
+set_runs "$(sha_of 62)" "$(run_json 7101 ci.yml completed success 2026-12-17T09:00:00Z 1)" "$(run_json 7102 ci.yml completed failure 2026-12-17T11:00:00Z 2)" \
+  "$(run_json 7002 ui-checks.yml completed success 2026-12-17T10:00:00Z)" "$(run_json 7003 script-tests.yml completed success 2026-12-17T10:00:00Z)" \
+  "$(run_json 7004 red-first.yml completed success 2026-12-17T10:00:00Z)"
+if run_gate 62; then fail "a green earlier run with a red latest run was accepted"; fi
+pass "gate: the latest run of a workflow decides, not an earlier one"
+
+pr 63
+set_runs "$(sha_of 63)" "$(run_json 7201 ci.yml completed success 2026-12-17T10:00:00Z 1 workflow_dispatch)" \
+  "$(run_json 7002 ui-checks.yml completed success 2026-12-17T10:00:00Z 1 workflow_dispatch)" \
+  "$(run_json 7003 script-tests.yml completed success 2026-12-17T10:00:00Z 1 workflow_dispatch)" \
+  "$(run_json 7004 red-first.yml completed success 2026-12-17T10:00:00Z 1 push)"
+run_gate 63 || fail "dispatched and pushed runs were not counted: $(cat "$base/out")"
+pass "gate: a run of any event counts, dispatched runs included"
+
+# a workflow that is not on the base branch is not required (CI always is)
+on_base ci.yml
+pr 64
+four_runs "$(sha_of 64)" ui-checks.yml missing
+run_gate 64 || fail "a workflow that is not on the base was required: $(cat "$base/out")"
+grep -q '^UI checks (Linux): ' "$base/outdir/pr-64/ci.txt" || fail "ci.txt does not mention the workflow that is not required"
+set_runs "$(sha_of 64)" "$(run_json 7002 ui-checks.yml completed success 2026-12-17T10:00:00Z)"
+if run_gate 64; then fail "a missing CI run was accepted because it is the only one missing"; fi
+grep -q 'CI: missing' "$base/out" || fail "missing CI not named"
+on_base ci.yml ui-checks.yml script-tests.yml red-first.yml
+pass "gate: a workflow not on the base is not required, CI always is"
+
+# the agent-precheck status: required once the base carries it
+pr 65
+set_statuses "$BASE_SHA" '[{"id":1,"context":"agent-precheck","state":"success"}]'
+four_runs "$(sha_of 65)" ci.yml green
+if run_gate 65; then fail "a missing agent-precheck status was accepted"; fi
+grep -q 'agent-precheck: missing' "$base/out" || fail "missing agent-precheck not named: $(cat "$base/out")"
+set_statuses "$(sha_of 65)" '[{"id":9,"context":"agent-precheck","state":"failure"},{"id":3,"context":"agent-precheck","state":"success"}]'
+if run_gate 65; then fail "a failed agent-precheck status was accepted"; fi
+grep -q 'agent-precheck: red (failure)' "$base/out" || fail "failed agent-precheck not named"
+set_statuses "$(sha_of 65)" '[{"id":9,"context":"agent-precheck","state":"success"},{"id":3,"context":"agent-precheck","state":"failure"}]'
+run_gate 65 || fail "a green latest agent-precheck status was refused: $(cat "$base/out")"
+grep -qx 'agent-precheck: success' "$base/outdir/pr-65/ci.txt" || fail "ci.txt lacks the status"
+set_statuses "$BASE_SHA" '[]'
+set_statuses "$(sha_of 65)" '[]'
+run_gate 65 || fail "agent-precheck was required although the base does not carry it: $(cat "$base/out")"
+pass "gate: agent-precheck is required once the base carries it"
+
+# the setting: one list, with a default, overridable
+pr 66
+four_runs "$(sha_of 66)" ci.yml green
+on_base ci.yml extra.yml
+REQUIRED_WORKFLOWS='CI=ci.yml;Extra gate=extra.yml'
+export REQUIRED_WORKFLOWS
+if run_gate 66; then fail "a workflow named in the setting was not required"; fi
+grep -q 'Extra gate: missing' "$base/out" || fail "the setting's workflow is not named in the refusal"
+REQUIRED_WORKFLOWS='CI ci.yml'
+if run_gate 66; then fail "a malformed setting was accepted"; fi
+grep -q 'REQUIRED_WORKFLOWS' "$base/out" || fail "a malformed setting: no reason printed"
+unset REQUIRED_WORKFLOWS
+on_base ci.yml ui-checks.yml script-tests.yml red-first.yml
+pass "gate: the required workflows are one setting with a default"
+
+# allow_red: the owner, with a reason, may run a review over a red
+pr 67
+four_runs "$(sha_of 67)" ui-checks.yml red
+if run_gate 67; then fail "a red was accepted with no allow_red"; fi
+ALLOW_RED=true ALLOW_RED_REASON="the click-through test is noise on two branches" run_gate 67 || fail "allow_red with a reason refused: $(cat "$base/out")"
+grep -q 'allow_red' "$base/outdir/pr-67/ci.txt" || fail "ci.txt does not say allow_red was used"
+grep -q 'the click-through test is noise on two branches' "$base/outdir/pr-67/ci.txt" || fail "the reason is not printed into ci.txt"
+grep -q 'UI checks (Linux): red' "$base/outdir/pr-67/ci.txt" || fail "the allowed red is not in ci.txt"
+grep -q 'the click-through test is noise' "$base/outdir/allow-red-reason.txt" || fail "the reason is not saved for the review comment"
+if ALLOW_RED=true ALLOW_RED_REASON="" run_gate 67; then fail "allow_red with no reason accepted"; fi
+grep -q 'reason' "$base/out" || fail "allow_red with no reason: no reason printed"
+if ALLOW_RED=true ALLOW_RED_REASON="noise" run_gate 67; then fail "allow_red with a one word reason accepted"; fi
+if ALLOW_RED=true ALLOW_RED_REASON="   " run_gate 67; then fail "allow_red with a blank reason accepted"; fi
+if ALLOW_RED=yes ALLOW_RED_REASON="the click-through test is noise" run_gate 67; then fail "allow_red yes (not true) accepted"; fi
+if ACTOR=someone ALLOW_RED=true ALLOW_RED_REASON="the click-through test is noise" run_gate 67; then fail "allow_red by a non-owner accepted"; fi
+grep -q 'allow_red is owner-only' "$base/out" || fail "a non-owner allow_red is not refused as owner-only: $(cat "$base/out")"
+if TRIGGERING=someone ALLOW_RED=true ALLOW_RED_REASON="the click-through test is noise" run_gate 67; then fail "allow_red by a non-owner trigger accepted"; fi
+grep -q 'allow_red is owner-only' "$base/out" || fail "a non-owner trigger is not refused as owner-only"
+pass "gate: allow_red needs the owner and a reason of three words, and prints it into ci.txt"
+
+# fail closed: a query that fails, returns nothing or cannot be parsed refuses
+pr 68
+four_runs "$(sha_of 68)" ci.yml green
+runs68="$STUB_DIR/repos_o_r_actions_runs?head_sha=$(sha_of 68)&per_page=100.json"
+cp "$runs68" "$base/runs68.keep"
+printf '{"total_count":0,"workflow_runs":[]}\n' > "$runs68"
+if run_gate 68; then fail "an empty run list was accepted"; fi
+grep -q 'no workflow run at the head' "$base/out" || fail "an empty run list: the refusal does not say CI has not started: $(cat "$base/out")"
+printf 'not json at all\n' > "$runs68"
+if run_gate 68; then fail "an unparseable run list was accepted"; fi
+printf '{"message":"API rate limit exceeded"}\n' > "$runs68"
+if run_gate 68; then fail "an error object was accepted as a run list"; fi
+grep -q 'could not read the workflow runs' "$base/out" || fail "an error object: the refusal does not say the runs could not be read: $(cat "$base/out")"
+mv "$runs68" "$base/runs68.gone"
+if run_gate 68; then fail "a failed run query was accepted"; fi
+grep -q 'could not read the workflow runs' "$base/out" || fail "a failed run query: no reason printed"
+cp "$base/runs68.keep" "$runs68"
+run_gate 68 || fail "test setup: the restored runs are refused: $(cat "$base/out")"
+st68="$STUB_DIR/repos_o_r_commits_$(sha_of 68)_statuses.json"
+mv "$st68" "$base/st68.gone"
+if run_gate 68; then fail "a failed status query was accepted"; fi
+mv "$base/st68.gone" "$st68"
+br="$STUB_DIR/repos_o_r_branches_feat_audit-report-export.json"
+mv "$br" "$base/br.gone"
+if run_gate 68; then fail "a failed base tip query was accepted"; fi
+mv "$base/br.gone" "$br"
+ct="$STUB_DIR/repos_o_r_contents_.github_workflows?ref=feat_audit-report-export.json"
+mv "$ct" "$base/ct.gone"
+if run_gate 68; then fail "a failed base workflow list was accepted"; fi
+mv "$base/ct.gone" "$ct"
+bruns="$STUB_DIR/repos_o_r_actions_runs?head_sha=${BASE_SHA}&per_page=100.json"
+mv "$bruns" "$base/bruns.gone"
+if run_gate 68; then fail "a failed base run query was accepted"; fi
+mv "$base/bruns.gone" "$bruns"
+run_gate 68 || fail "test setup: everything restored but refused: $(cat "$base/out")"
+pass "gate: a failed, empty or unparseable query refuses"
+
+# the head must not move while the gate reads it
+pr 70
+four_runs "$(sha_of 70)" ci.yml green
+run_gate 70 || fail "test setup: PR 70 with every workflow green was refused: $(cat "$base/out")"
+sed "s/$(sha_of 70)/$(sha_of 71)/" "$STUB_DIR/repos_o_r_pulls_70.json" > "$STUB_DIR/repos_o_r_pulls_70.call2.json"
+if run_gate 70; then fail "a head that moved during the gate was accepted"; fi
+grep -q 'moved' "$base/out" || fail "a moved head: no reason printed: $(cat "$base/out")"
+pass "gate: a head that moves while the gate reads is refused"
+
+# base-ci.txt: the base's own results, so a shared red is told from one the PR caused
+pr 72
+four_runs "$(sha_of 72)" ci.yml green
+set_runs "$BASE_SHA" "$(run_json 9001 ci.yml completed failure 2026-12-17T08:00:00Z)" "$(run_json 9002 ui-checks.yml completed success 2026-12-17T08:00:00Z)"
+set_statuses "$BASE_SHA" '[{"id":1,"context":"agent-precheck","state":"success"}]'
+set_statuses "$(sha_of 72)" '[{"id":4,"context":"agent-precheck","state":"success"}]'
+run_gate 72 || fail "a red on the base blocked a green PR: $(cat "$base/out")"
+bc="$base/outdir/pr-72/base-ci.txt"
+grep -qx 'CI: red (failure)' "$bc" || fail "base-ci.txt does not show the base's red: $(cat "$bc")"
+grep -qx 'UI checks (Linux): success' "$bc" || fail "base-ci.txt lacks the base's UI checks"
+grep -qx 'agent-precheck: success' "$bc" || fail "base-ci.txt lacks the base's status"
+set_runs "$BASE_SHA" "$(run_json 9001 ci.yml completed success 2026-12-17T08:00:00Z)"
+set_statuses "$BASE_SHA" '[]'
+on_base ci.yml agent-review.yml
+pass "gate: base-ci.txt carries the base tip's results"
 
 # ---- the gate refusals
 for n in 1 2 3 4 5; do pr "$n"; done
@@ -299,6 +521,36 @@ zw="$(printf '\342\200\213')"
 grep -q "@${zw}zernst3" "$STUB_DIR/posted-31.md" || fail "an @ in model text was not masked"
 grep -E '@[A-Za-z]' "$STUB_DIR/posted-31.md" > /dev/null && fail "a bare @name is left"
 pass "masking: an @ in model text pings nobody"
+
+# the head must be the one the review read, and an allowed red is said in the first line (#1417)
+for n in 31 32 33; do pr "$n"; mkdir -p "$base/pubin/pr-$n"; sha_of "$n" > "$base/pubin/pr-$n/head-sha.txt"; done
+run_publish INPUT_DIR="$base/pubin" || fail "publish with unmoved heads failed: $(cat "$base/pub.out")"
+head -n1 "$STUB_DIR/posted-32.md" | grep -qx 'Automated review (opus, API)' || fail "an unmoved head changed the first line"
+grep -q 'issues/32/labels -f labels\[\]=review:changes' "$base/gh.log" || fail "an unmoved head lost its label"
+sed "s/$(sha_of 32)/$(sha_of 99)/" "$STUB_DIR/repos_o_r_pulls_32.json" > "$base/pulls32.moved"
+cp "$STUB_DIR/repos_o_r_pulls_32.json" "$base/pulls32.keep"
+cp "$base/pulls32.moved" "$STUB_DIR/repos_o_r_pulls_32.json"
+if run_publish INPUT_DIR="$base/pubin"; then fail "a moved head did not turn the run red"; fi
+head -n1 "$STUB_DIR/posted-32.md" | grep -q 'HEAD MOVED' || fail "a moved head is not said in the first line: $(head -n1 "$STUB_DIR/posted-32.md")"
+grep -q 'issues/32/labels' "$base/gh.log" && fail "a review of a moved head was labeled"
+grep -q 'issues/31/labels -f labels\[\]=review:approve' "$base/gh.log" || fail "a moved head stopped the other PRs"
+cp "$base/pulls32.keep" "$STUB_DIR/repos_o_r_pulls_32.json"
+rm -f "$base/pubin/pr-33/head-sha.txt"
+if run_publish INPUT_DIR="$base/pubin"; then fail "an unknown reviewed head did not turn the run red"; fi
+head -n1 "$STUB_DIR/posted-33.md" | grep -q 'HEAD MOVED' || fail "an unknown reviewed head is not treated as moved"
+sha_of 33 > "$base/pubin/pr-33/head-sha.txt"
+mv "$STUB_DIR/repos_o_r_pulls_31.json" "$base/pulls31.gone"
+if run_publish INPUT_DIR="$base/pubin"; then fail "a head that could not be read did not turn the run red"; fi
+head -n1 "$STUB_DIR/posted-31.md" | grep -q 'HEAD MOVED' || fail "a head that could not be read is not treated as moved"
+mv "$base/pulls31.gone" "$STUB_DIR/repos_o_r_pulls_31.json"
+echo "the click-through test is noise on two branches" > "$base/pubin/allow-red-reason.txt"
+run_publish INPUT_DIR="$base/pubin" || fail "publish with allow_red failed: $(cat "$base/pub.out")"
+for n in 31 32 33; do
+  head -n1 "$STUB_DIR/posted-$n.md" | grep -q 'allow_red' || fail "PR $n: allow_red is not in the first line"
+  head -n1 "$STUB_DIR/posted-$n.md" | grep -q 'the click-through test is noise on two branches' || fail "PR $n: the reason is not in the first line"
+done
+rm -f "$base/pubin/allow-red-reason.txt"
+pass "publish: a moved head is said in the first line and earns no label; an allowed red is named with its reason"
 
 # a missing section: no comment and no label for it, the others and the usage comment still post, run is red
 printf '## PR 31\n\nok\nVERDICT: APPROVE\n\n## PR 33\n\nok\nVERDICT: APPROVE\n' > "$base/review3.md"
@@ -520,5 +772,19 @@ grep -q "$FAKE" "$base/wh.out" && fail "the scan printed the key"
 mkdir -p "$base/ok"; cp "$base/enc-clean/reply-1.md" "$base/ok/"; echo 0 > "$base/ok/exit-code.txt"
 ( cd "$repo" && SCAN_SECRET="$FAKE" SCAN_ENCODED=true "$SCAN" "$base/ok" "$(git rev-parse HEAD)" refs/heads/none ) > "$base/ok.out" 2>&1 || fail "the build scan withheld a clean reply: $(cat "$base/ok.out")"
 pass "scan step: an encoded hit withholds the output, a clean reply is kept"
+
+# ---- the workflow gives the gate what the CI check needs (#1417)
+gate_job="$(sed -n '/^  gate:/,/^  agent:/p' "$WF")"
+printf '%s\n' "$gate_job" | grep -q 'actions: read' || fail "the gate job cannot read workflow runs (actions: read)"
+printf '%s\n' "$gate_job" | grep -q 'statuses: read' || fail "the gate job cannot read commit statuses (statuses: read)"
+printf '%s\n' "$gate_job" | grep -q 'ALLOW_RED: \${{ inputs.allow_red }}' || fail "the gate does not receive the allow_red input"
+printf '%s\n' "$gate_job" | grep -q 'ALLOW_RED_REASON: \${{ inputs.allow_red_reason }}' || fail "the gate does not receive the allow_red reason"
+printf '%s\n' "$gate_job" | grep -q 'REQUIRED_WORKFLOWS:' || fail "the gate does not receive the required workflows setting"
+grep -Eq '^      allow_red:' "$WF" || fail "no allow_red dispatch input"
+grep -Eq '^      allow_red_reason:' "$WF" || fail "no allow_red_reason dispatch input"
+publish_job="$(sed -n '/^  publish:/,$p' "$WF")"
+printf '%s\n' "$publish_job" | grep -q 'name: review-input' || fail "the publish job does not download the review input (reviewed head, allow_red reason)"
+printf '%s\n' "$publish_job" | grep -q 'INPUT_DIR:' || fail "the publish job does not pass INPUT_DIR"
+pass "workflow: the gate reads runs and statuses, takes allow_red, and publish gets the reviewed heads"
 
 echo "all agent-review tests passed ($base)"

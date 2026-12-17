@@ -56,6 +56,14 @@ on:
         description: "Cap on one session's spend in USD (a soft cap: one response can pass it). Hard ceiling 50."
         type: number
         default: 10
+      allow_red:
+        description: "Owner only. true: review although a required workflow is missing, running or red at the head. Needs allow_red_reason. Default false: no review until CI is green at the head."
+        type: boolean
+        default: false
+      allow_red_reason:
+        description: "Required when allow_red is true: at least three words on why the red is noise. Printed into ci.txt and the first line of the review comment."
+        type: string
+        default: ""
 
 # Nothing is granted by default; each job names what it needs.
 permissions: {}
@@ -78,6 +86,8 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
+      actions: read
+      statuses: read
     outputs:
       prs: ${{ steps.gate.outputs.prs }}
       model_id: ${{ steps.gate.outputs.model_id }}
@@ -97,6 +107,11 @@ jobs:
           MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
           ACTOR: ${{ github.actor }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          ALLOW_RED: ${{ inputs.allow_red }}
+          ALLOW_RED_REASON: ${{ inputs.allow_red_reason }}
+          # The required workflows: empty means the default in the gate script. Set the repository
+          # variable REVIEW_REQUIRED_WORKFLOWS (`Label=file.yml;...`) to change the list.
+          REQUIRED_WORKFLOWS: ${{ vars.REVIEW_REQUIRED_WORKFLOWS }}
           OUT_DIR: ${{ runner.temp }}/review-input
         run: ./scripts/agent-review-gate.sh
       - name: Keep the gathered PR data
@@ -344,8 +359,14 @@ jobs:
           name: review-out
           path: ${{ runner.temp }}/review-out
         continue-on-error: true
+      # The gate's saved input: the head sha each review read and the allow_red reason, if any.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-input
+          path: ${{ runner.temp }}/review-input
       - name: Comment the reviews, set the labels and comment the usage
         env:
+          INPUT_DIR: ${{ runner.temp }}/review-input
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PRS: ${{ needs.gate.outputs.prs }}

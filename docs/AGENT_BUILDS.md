@@ -204,7 +204,32 @@ gh workflow run agent-review.yml --ref main -f prs=1305 -f model=fable -f group=
 | `max_turns` | 120 | Cap on agent turns per session. |
 | `max_budget_usd` | 10 | Cap on one session's spend (soft: one response can pass it; ceiling 50 in the gate). With `group=false` the run can spend up to the cap times the number of PRs. |
 
+| `allow_red` | `false` | Owner only. `true` lets a review run although a required workflow is missing, running or red at the head. Needs `allow_red_reason`. |
+| `allow_red_reason` | empty | Required with `allow_red`: three words or more on why the red is noise. It is printed into `ci.txt` and into the first line of the review comment. |
+
 The row in the Actions list reads `review #<prs> | <model>`.
+
+**No review until CI is green at the head.** A review spends money, so the gate checks first, and
+refuses without spending anything unless every required workflow has completed with success at the
+exact head sha the review will read. It reads the workflow runs at that sha for every event
+(dispatched runs count) and takes the latest run of each workflow, so an earlier failed attempt does
+not count against a later green one. The required workflows are one setting, `REQUIRED_WORKFLOWS` in
+`scripts/agent-review-gate.sh`, as `Label=file.yml` entries separated by `;`. The default is
+`CI=ci.yml;UI checks (Linux)=ui-checks.yml;Script tests=script-tests.yml;Red first=red-first.yml`.
+`ci.yml` is always required; any other entry is required once its file exists on the PR's base
+branch. To change the list, set the repository variable `REVIEW_REQUIRED_WORKFLOWS`. The commit
+status `agent-precheck` (`REQUIRED_STATUSES`) is required the same way, once the base branch tip
+carries a status of that name. A refusal prints one line per workflow that is missing, running or
+red, with the names of the failing jobs, so the operator can paste them into the next round for the
+builder. A query that fails, returns nothing or cannot be parsed refuses too, and a workflow with no
+run at the head counts as missing, never as green. The gate reads the PR's head again at the end,
+and the publish job reads it once more before it comments: a head that moved is refused by the gate,
+and a comment for a head that moved says `HEAD MOVED` in its first line and sets no label.
+
+**Owner override.** `allow_red=true` with an `allow_red_reason` of three words or more runs the
+review anyway, for a red the owner has ruled is noise. It is owner only in code: the gate refuses
+it unless both the actor and the triggering actor are the repository owner. The reason is printed
+into `ci.txt` and after `allow_red:` in the first line of each review comment.
 
 **Grouping limits and `review-alone`.** At most 4 PRs per run. A PR labeled `review-alone`, or whose
 linked issue is labeled `review-alone`, must be reviewed on its own: the gate refuses any run with
@@ -214,8 +239,10 @@ reviewer's whole attention (a security or gate change, a large diff).
 **What the gate saves for the reviewer** (plain files, no secrets), per PR: the title, the body, the
 base and head refs, the head sha and the age; every linked issue's body (the brief: a closing
 reference or `Refs`, `Closes`, `Fixes` or `Resolves #N` in the PR body, at most 5); the PR's
-comments and the issues' comments (round history and earlier reviews); and the check conclusions at
-the head sha. Only the owner's and the Actions bot's comments are kept (each other one becomes a
+comments and the issues' comments (round history and earlier reviews); `ci.txt` (the workflow
+results, statuses and check conclusions at the head sha); and `base-ci.txt` (the same workflows and
+statuses at the tip of the PR's base branch, marked with that sha, so a red the base shares can be
+told from one the PR caused). Only the owner's and the Actions bot's comments are kept (each other one becomes a
 `comment by <login> left out` line), and a linked issue not opened by the owner is skipped, with a
 note in its place. The agent job then adds, per PR, `diff.patch`, `log.txt`, `merge-tree.txt`,
 `changed-files.txt` and each changed file in full under `files/`. The reviewer follows `ci/agent-review/prompt.md`, the EM's checklist: the PR does

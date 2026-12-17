@@ -3,7 +3,9 @@
 # Runs in the publish job, which has the write token and no model key and never runs agent code.
 #
 # Environment: REPO PRS (the gate's validated list) MODEL (opus or fable) MODEL_ID RUN_ID
-# REVIEW (the review.md file) RESULTS_DIR (result-*.json files) and optionally AGENT_EXIT,
+# REVIEW (the review.md file) RESULTS_DIR (result-*.json files) and optionally INPUT_DIR (the gate's
+# saved input: the head sha each review read, and allow-red-reason.txt when the owner allowed a red),
+# AGENT_EXIT,
 # WITHHELD (true: the key scan withheld the output), OUTPUT_MISSING (true: nothing was uploaded).
 #
 # review.md is split by scripts/agent-review-split.sh (fail closed: a PR without a usable section
@@ -70,14 +72,33 @@ else
       missing="${missing:+$missing, }#${n}"
       continue
     fi
+    # The head the review read must still be the PR's head (#1417). Unknown counts as moved.
+    first_line="Automated review (${MODEL}, API)"
+    moved=false
+    if [ -n "${INPUT_DIR:-}" ]; then
+      want="$(head -c 40 "${INPUT_DIR}/pr-${n}/head-sha.txt" 2> /dev/null || true)"
+      got="$(gh api "repos/${REPO}/pulls/${n}" 2> /dev/null | jq -r '.head.sha // empty' 2> /dev/null || true)"
+      if [[ ! "$want" =~ ^[0-9a-f]{40}$ ]] || [ "$want" != "$got" ]; then
+        moved=true
+        first_line="${first_line} | HEAD MOVED: this review read ${want:-an unknown head}, the head is now ${got:-unknown}; it is not counted"
+      fi
+      if [ -s "${INPUT_DIR}/allow-red-reason.txt" ]; then
+        first_line="${first_line} | allow_red: $(head -c 300 "${INPUT_DIR}/allow-red-reason.txt" | head -n1 | iconv -c -f UTF-8 -t UTF-8 | sed "s/@/@${zwsp}/g")"
+      fi
+    fi
     {
-      echo "Automated review (${MODEL}, API)"
+      echo "$first_line"
       echo
       head -c 60000 "$work/sections/pr-${n}.md" | iconv -c -f UTF-8 -t UTF-8 | grep -vxF "$footer" | sed "s/@/@${zwsp}/g" || true
       echo
       echo "$footer"
     } > "$work/comment-${n}.md"
     if post "$n" "$work/comment-${n}.md"; then
+      if [ "$moved" = true ]; then
+        status=1
+        add_note "#${n}: the head moved since the review read it; the comment says so and no label was set."
+        continue
+      fi
       label="$("$here/agent-review-verdict.sh" "$work/sections/pr-${n}.md")" || label=""
       if [ -n "$label" ] && set_label "$n" "$label"; then
         add_note "#${n}: review posted, label ${label}."

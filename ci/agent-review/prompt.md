@@ -25,7 +25,8 @@ environments, credentials or keys, and never reach the network.
   is the brief the PR must do; a one-line note instead when the issue was left out),
   `issue-<issue>-comments.md` and `comments.md` (round history and earlier reviews; a line
   `comment by <login> left out` stands for a comment from anyone but the owner or the Actions bot),
-  `ci.txt` (the checks at the head sha), `diff.patch` (the whole change against the base),
+  `ci.txt` (the workflow results, statuses and checks at the head sha), `base-ci.txt` (the same
+  workflows and statuses at the base branch tip, with its sha), `diff.patch` (the whole change against the base),
   `log.txt` (the commits), `merge-tree.txt` (`clean`, or `CONFLICT` and the conflicting files),
   `changed-files.txt` and `files/<path>` (each changed file in full, as it is at the head).
 - Read `repo-rules/AGENTS.md` and `repo-rules/CONVENTIONS.md` first. Both apply to what you review.
@@ -50,7 +51,10 @@ environments, credentials or keys, and never reach the network.
    comments for the earlier verdicts and check each numbered must-fix against the diff, one by one.
 7. The PR merges cleanly: read `merge-tree.txt`. If it reports a conflict, name the conflicting
    files.
-8. Look at `ci.txt`: a red check is a finding unless you can say why it is unrelated.
+8. Look at `ci.txt` and `base-ci.txt`. The review runs only once CI is green at the head, unless the
+   owner allowed a red (a line `allow_red` in `ci.txt` gives the reason). A red check that
+   `base-ci.txt` shows red on the base branch tip too is not a finding against this PR. A red the PR
+   caused is a finding.
 9. Rules from AGENTS.md and CONVENTIONS.md: cite the rule ID for any breach.
 
 An old PR (`older than 10 days: yes` in `meta.txt`) also gets one line: `STILL RELEVANT: yes`,
