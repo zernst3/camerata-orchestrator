@@ -657,12 +657,40 @@ impl Drop for ReleaseStoreOnDrop {
 pub const CANCEL_POLL: Duration = Duration::from_millis(200);
 
 /// A task that stops a run's control when the app's cancel flag is set; it ends with the guard.
-/// Hold it for as long as the run lasts.
-pub struct CancelWatch(tokio::task::JoinHandle<()>);
+/// Hold it for as long as the run lasts, then [`CancelWatch::finish`] it.
+pub struct CancelWatch {
+    task: Option<tokio::task::JoinHandle<()>>,
+    control: Arc<RunControl>,
+}
+
+impl CancelWatch {
+    /// The run is over. A stop that has begun is let finish: each of its cancels is bounded by
+    /// [`CANCEL_TIMEOUT`], and until it ends it holds the batch APIs it cancels through, and so the
+    /// run's folder and lock. It writes its note on the run's record (the batches it could not
+    /// cancel) at its end, so the control keeps the folder until then. Otherwise the watch is
+    /// ended. Either way the watch's task is gone and the control has let go of the folder when
+    /// this returns, so a job that reads its end after it (#947) never reads it while the stop
+    /// still holds the run.
+    pub async fn finish(mut self) {
+        if let Some(task) = self.task.take() {
+            if !self.control.is_stopped() {
+                task.abort();
+            }
+            // An aborted task has dropped everything it held once its handle answers.
+            let _ = task.await;
+        }
+        self.control.release_store();
+    }
+}
 
 impl Drop for CancelWatch {
+    /// A watch dropped without [`CancelWatch::finish`] (its run's future was dropped) ends its
+    /// task and lets go of the run's folder.
     fn drop(&mut self) {
-        self.0.abort();
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        self.control.release_store();
     }
 }
 
@@ -675,18 +703,22 @@ pub fn stop_on_cancel(
     control: Arc<RunControl>,
     canceled: impl Fn() -> bool + Send + 'static,
 ) -> CancelWatch {
-    CancelWatch(tokio::spawn(async move {
-        loop {
-            if control.is_stopped() {
-                return;
+    let watched = control.clone();
+    CancelWatch {
+        task: Some(tokio::spawn(async move {
+            loop {
+                if watched.is_stopped() {
+                    return;
+                }
+                if canceled() {
+                    watched.stop().await;
+                    return;
+                }
+                tokio::time::sleep(CANCEL_POLL).await;
             }
-            if canceled() {
-                control.stop().await;
-                return;
-            }
-            tokio::time::sleep(CANCEL_POLL).await;
-        }
-    }))
+        })),
+        control,
+    }
 }
 
 #[cfg(test)]

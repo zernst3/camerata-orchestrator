@@ -1354,7 +1354,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **Stop button and stall warning during the scan.** A **Stop** button is always visible while the
    scan is running; the operator does not have to wait for a stall to stop it. Clicking Stop ends the scan in a
-   **Cancelled** state. Separately, if the scan makes no progress for approximately 2 minutes, an
+   **Cancelled** state, after **Stopping...** while the run cancels its work at the model provider:
+   usually a few seconds, at most seven for each batch still running there (see §3c, step 6). Separately, if the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
    is informational; the scan continues until the operator clicks Stop or it finishes normally.
    Progress is any model call that starts or comes back, a tool that starts or ends, and a stage
@@ -2383,7 +2384,20 @@ limit of at least $318.20." Two buttons:
 - **Stop here.** "The run stays paused. It can be resumed later." with a **Back** button.
 
 **6. During the run.** "Camerata is auditing your code..." with a **■ Stop scan** button (it ends the
-scan as Cancelled). A job shows a progress bar and `done/total passes · N finding(s) so far` (with
+scan as Cancelled). Right after the click the scan reads **Stopping...**: the run is still canceling
+its work at the model provider (each live batch is canceled there) and still holds the saved run, so
+**Run what remains** stays off, with the note "Stopping: the run is still canceling its work at the
+model provider. Run what remains turns on once it has stopped." On the batch path this usually takes
+a few seconds: the run gives the provider at most seven seconds to answer the cancel of each live
+batch. A batch whose cancel the provider does not confirm in that time is named on the saved run as
+one that may still run and be billed; cancel it in the Anthropic console. With the **Engine**
+finder, the scan pass's own batch is read until the provider has ended it, which can take longer.
+Once the run has let go, the scan reads Cancelled and **Run what remains** turns on. If the stop is
+not over after two minutes, the screen stops waiting and shows **Scan still stopping** with "The
+scan has not finished stopping after two minutes: the model provider has not confirmed the cancel.
+It is saved. Wait a few minutes and reopen this inspection; Run what remains works once it has
+stopped." A job
+shows a progress bar and `done/total passes · N finding(s) so far` (with
 `· M NOT RUN (spend limit)` when the limit stopped some). A multi-repo run lists the repos in scope,
 scanned one at a time. The **Deterministic scan** box shows per-tool progress. After about two
 minutes with no progress an amber warning reads "No progress for 2m ... scan may be stalled" with its
@@ -5720,6 +5734,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | Message or symptom | What it means | What to do |
 |---|---|---|
 | "No progress for 2m ... scan may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop scan**. |
+| "Stopping..." with **Run what remains** off | **■ Stop scan** was pressed and the run is still canceling its work at the model provider. | Wait: usually a few seconds, at most seven for each batch still running there (longer with the **Engine** finder). The scan then reads Cancelled and **Run what remains** turns on. |
+| "Scan still stopping" | The stop was not over after two minutes: the provider has not confirmed a cancel. The scan is saved and may still hold its run. | Wait a few minutes and reopen the inspection. Do not start it again. A batch named on the saved run as possibly still billed can be canceled in the Anthropic console. |
 | "Paused before going over the approved amount..." | The cost projection passed the spend limit (§3c). | **Approve and continue** then **Confirm and resume**; or **Stop here**. |
 | "Incomplete: N pass(es) or stage(s) did not run" | A part failed or the spend limit stopped it. | Read the list, then **Run what remains**. Do not give a client the result. |
 | "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it), or the spend limit cannot count what it already spent (a stored reply recorded no cost and its model has no list price). **Start: run only these parts** stays on screen but is switched off; hovering over it or focusing it gives the same reason, and pressing it sends nothing. | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. When the spend limit cannot count the run, start the inspection again from the Inspection setup to run it under a limit. |
