@@ -4236,11 +4236,11 @@ the `Cargo.toml` of every local package (unknown for the whole lockfile when one
 dependency cannot be resolved) and `pubspec.lock` (`direct dev` is unknown: the lockfile has no
 tree). `Pipfile.lock` gives production for a `default` entry and unknown for a `develop` entry or
 for a name in any other top-level section. `poetry.lock` gives production only for
-`groups = ["main"]` and unknown for any other group value or no `groups` key. `composer.lock` is
-unknown (no Composer-written lockfile was seen). A package listed as both production and unknown is
-production, except two cases that read unknown: a Pipfile name in any top-level section other than
-`_meta`, `default` and `develop`, or a Poetry package with `groups = ["main", "dev"]` (any group
-value other than exactly `["main"]`). `pnpm-lock.yaml`, `bun.lock` and other lockfiles are unknown.
+`groups = ["main"]` and unknown for any other group value or no `groups` key. A package listed as
+both production and unknown is production, except two cases that read unknown: a Pipfile name in
+any top-level section other than `_meta`, `default` and `develop`, or a Poetry package with
+`groups = ["main", "dev"]` (any group value other than exactly `["main"]`). `composer.lock`,
+`pnpm-lock.yaml`, `bun.lock` and other lockfiles are not read yet, so their packages are unknown.
 `--recheck-saved` applies it to a saved inspection with no
 model call; what the lockfile now reads wins over what an earlier read stored, and a clone with no
 lockfile gives a transitive package unknown scope. The severity feeds the High and Critical triage
