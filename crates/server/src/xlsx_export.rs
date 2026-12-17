@@ -3264,10 +3264,39 @@ fn json_array_to_csv(value: &serde_json::Value) -> anyhow::Result<Vec<u8>> {
     Ok(wtr.into_inner()?)
 }
 
+/// The Dependencies CSV columns added after the original ones (#692 follow-up), written at the
+/// end of every row so every existing column keeps its position for scripts that read by index.
+const DEPENDENCY_CSV_TRAILING_COLUMNS: [&str; 2] = ["scope", "severity_adjustments"];
+
+/// Move `columns` to the end of every row object's key order, keeping their own order.
+fn move_columns_last(rows: &mut serde_json::Value, columns: &[&str]) {
+    let Some(rows) = rows.as_array_mut() else {
+        return;
+    };
+    for row in rows {
+        let Some(object) = row.as_object_mut() else {
+            continue;
+        };
+        let mut reordered = serde_json::Map::new();
+        for (key, value) in object.iter() {
+            if !columns.contains(&key.as_str()) {
+                reordered.insert(key.clone(), value.clone());
+            }
+        }
+        for column in columns {
+            if let Some(value) = object.get(*column) {
+                reordered.insert((*column).to_string(), value.clone());
+            }
+        }
+        *object = reordered;
+    }
+}
+
 /// Build the per-dataset CSV exports that ride in the product ZIP under `csv/` - the plain-table
 /// sibling of [`build_json_exports`]. Each CSV is derived from the EXACT JSON that file's `json/`
 /// sibling carries (via [`json_array_to_csv`]), so `csv/`, `json/`, the xlsx, and `json/inspection.json`
-/// all trace to the one `partition_rows` pass and cannot disagree. Returns `(csv/<name>.csv,
+/// all trace to the one `partition_rows` pass and cannot disagree. The Dependencies CSV moves its
+/// two newest columns to the end ([`DEPENDENCY_CSV_TRAILING_COLUMNS`]). Returns `(csv/<name>.csv,
 /// bytes)` pairs mirroring the eight JSON tables.
 pub fn build_csv_exports(
     reviewed: &ReviewedReport,
@@ -3283,7 +3312,10 @@ pub fn build_csv_exports(
                 .strip_prefix(JSON_DIR)
                 .and_then(|s| s.strip_suffix(".json"))
                 .unwrap_or(&path);
-            let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let mut value: serde_json::Value = serde_json::from_slice(&bytes)?;
+            if name == DS_DEPENDENCIES {
+                move_columns_last(&mut value, &DEPENDENCY_CSV_TRAILING_COLUMNS);
+            }
             Ok((csv_path(name), json_array_to_csv(&value)?))
         })
         .collect::<anyhow::Result<_>>()?;

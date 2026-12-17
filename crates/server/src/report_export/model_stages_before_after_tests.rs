@@ -39,7 +39,9 @@ fn section_rows(stages: &ModelStagesJson) -> Vec<Value> {
 }
 
 /// Drop the two Dependencies columns added after Severity and re-letter the rest, so the
-/// worksheet can be compared with the export before they existed (#692 follow-up).
+/// worksheet can be compared with the export before they existed (#692 follow-up). It drops only
+/// cells whose text equals the two header names, not cells in fixed positions; that works
+/// because the saved runs have no dependency data rows, so only the header carries those names.
 fn without_dependency_scope_columns(sheets: &mut [Value]) {
     let dep = sheets
         .iter_mut()
