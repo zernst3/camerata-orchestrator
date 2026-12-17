@@ -82,3 +82,58 @@ async fn ci_story_on_an_internal_project_works_as_before() {
         "the one request to file the story"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn ci_story_other_server_failure_keeps_the_message_line() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(ROUTE))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "ok": false, "message": "repo not onboarded" })),
+        )
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(CiStoryPage);
+    page.pump(100).await;
+    page.click(CTRL_CI_STORY_MECHANICAL);
+    let html = page
+        .until("the failure line", |h| {
+            h.contains("Could not file mechanical story for acme/app: repo not onboarded")
+        })
+        .await;
+    assert!(!html.contains("delivery-notice"), "{html}");
+    assert_eq!(
+        delivery_posts(&server).await,
+        vec![ROUTE.to_string()],
+        "the one request to file the story"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn ci_story_unreadable_answer_keeps_the_message_line() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(ROUTE))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(CiStoryPage);
+    page.pump(100).await;
+    page.click(CTRL_CI_STORY_MECHANICAL);
+    let html = page
+        .until("the failure line", |h| {
+            h.contains("Could not file mechanical story for acme/app")
+        })
+        .await;
+    assert!(!html.contains("delivery-notice"), "{html}");
+    assert_eq!(
+        delivery_posts(&server).await,
+        vec![ROUTE.to_string()],
+        "the one request to file the story"
+    );
+}

@@ -889,3 +889,63 @@ async fn wire_ci_rules_tier_refusal_is_the_delivery_notice() {
         crate::delivery_notice::Delivery::Refused(crate::delivery_notice::NOTICE.to_string())
     );
 }
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn wire_ci_rules_tier_missing_url_is_an_error() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/ci-rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+
+    assert_eq!(
+        out.done(),
+        Some(Err("server returned ok but no url".to_string()))
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn wire_ci_rules_tier_missing_message_uses_unknown_error() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/ci-rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": false })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+
+    assert_eq!(out.done(), Some(Err("unknown error".to_string())));
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn wire_ci_rules_tier_unreadable_answer_is_failed() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/ci-rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+
+    assert_eq!(out, crate::delivery_notice::Delivery::Failed);
+}
