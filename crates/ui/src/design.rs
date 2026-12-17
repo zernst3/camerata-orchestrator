@@ -208,8 +208,10 @@ async fn api_design_delete_node(root_id: &str, node_id: &str) -> bool {
 
 /// Publish the whole design tree. Sends an EMPTY body: the server reads each node's own
 /// `publish_repos` assignment (falling back to the project repos), so no repo is passed
-/// from the UI. Returns `(ok, human-readable message)`.
-async fn api_design_publish(root_id: &str) -> (bool, String) {
+/// from the UI. `Done((ok, human-readable message))` is the server's answer; a delivery refusal
+/// on a client engagement (#785) is `Refused` with the notice to show under the button (#1097).
+async fn api_design_publish(root_id: &str) -> crate::delivery_notice::Delivery<(bool, String)> {
+    use crate::delivery_notice::Delivery;
     let v: serde_json::Value = match reqwest::Client::new()
         .post(format!(
             "{}/api/designs/{}/publish",
@@ -219,36 +221,37 @@ async fn api_design_publish(root_id: &str) -> (bool, String) {
         .json(&serde_json::json!({}))
         .send()
         .await
-        .ok()
     {
-        Some(r) => r.json().await.unwrap_or_default(),
-        None => return (false, "network error".to_string()),
+        Ok(r) => r.json().await.unwrap_or_default(),
+        Err(_) => return Delivery::Failed,
     };
-    if v.get("nodes").is_some() {
-        let count = v["nodes"].as_array().map(|a| a.len()).unwrap_or(0);
-        let warnings: Vec<String> = v
-            .get("warnings")
-            .and_then(|w| w.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|w| w.as_str())
-                    .map(String::from)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut msg = format!("Published {count} node(s) to GitHub.");
-        if !warnings.is_empty() {
-            msg.push_str(&format!(" Warnings: {}", warnings.join("; ")));
+    Delivery::from_answer(&v, |v| {
+        if v.get("nodes").is_some() {
+            let count = v["nodes"].as_array().map(|a| a.len()).unwrap_or(0);
+            let warnings: Vec<String> = v
+                .get("warnings")
+                .and_then(|w| w.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|w| w.as_str())
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut msg = format!("Published {count} node(s) to GitHub.");
+            if !warnings.is_empty() {
+                msg.push_str(&format!(" Warnings: {}", warnings.join("; ")));
+            }
+            Some((true, msg))
+        } else {
+            let msg = v
+                .get("error")
+                .and_then(|e| e.as_str())
+                .unwrap_or("unknown error")
+                .to_string();
+            Some((false, msg))
         }
-        (true, msg)
-    } else {
-        let msg = v
-            .get("error")
-            .and_then(|e| e.as_str())
-            .unwrap_or("unknown error")
-            .to_string();
-        (false, msg)
-    }
+    })
 }
 
 // ── Saved-designs list API (designs persistence) ─────────────────────────────
@@ -786,6 +789,8 @@ fn DesignNodeAuthorPanel(
     let mut sending = use_signal(|| false);
     let mut publishing = use_signal(|| false);
     let mut pub_msg = use_signal(String::new);
+    // The delivery notice under Publish all, cleared when it is clicked again (#1097).
+    let mut publish_notice = use_signal(|| Option::<String>::None);
 
     // The active project's connected repos + its hierarchy schema — drive the per-node
     // repo assignment and the no-children leaf/atomic distinction respectively.
@@ -1138,24 +1143,36 @@ fn DesignNodeAuthorPanel(
                         }
                         p { class: "ws-hint", "{summary}" }
                         div { class: "design-publish-row",
-                            button {
-                                class: "btn-run",
-                                disabled: publishing() || !can_publish,
-                                onclick: move |_| {
-                                    let root = root.clone();
-                                    publishing.set(true);
-                                    pub_msg.set(String::new());
-                                    spawn(async move {
-                                        let (ok, msg) = api_design_publish(&root).await;
-                                        publishing.set(false);
-                                        pub_msg.set(if ok {
-                                            msg
-                                        } else {
-                                            format!("Error: {msg}")
+                            div { class: "delivery-control",
+                                button {
+                                    class: "btn-run",
+                                    "data-control": crate::delivery_notice::CTRL_PUBLISH_DESIGN,
+                                    disabled: publishing() || !can_publish,
+                                    onclick: move |_| {
+                                        let root = root.clone();
+                                        publishing.set(true);
+                                        pub_msg.set(String::new());
+                                        publish_notice.set(None);
+                                        spawn(async move {
+                                            match api_design_publish(&root).await {
+                                                crate::delivery_notice::Delivery::Done((ok, msg)) => {
+                                                    pub_msg.set(if ok { msg } else { format!("Error: {msg}") });
+                                                }
+                                                crate::delivery_notice::Delivery::Refused(notice) => {
+                                                    publish_notice.set(Some(notice));
+                                                }
+                                                crate::delivery_notice::Delivery::Failed => {
+                                                    pub_msg.set("Error: network error".to_string());
+                                                }
+                                            }
+                                            publishing.set(false);
                                         });
-                                    });
-                                },
-                                if publishing() { "Publishing…" } else { "Publish all" }
+                                    },
+                                    if publishing() { "Publishing…" } else { "Publish all" }
+                                }
+                                if let Some(notice) = publish_notice() {
+                                    crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_PUBLISH_DESIGN.to_string() }
+                                }
                             }
                         }
                         if !pub_msg().is_empty() {
@@ -1439,13 +1456,79 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let (ok, msg) = super::api_design_publish("root-1").await;
+        let (ok, msg) = super::api_design_publish("root-1")
+            .await
+            .done()
+            .expect("the server answered");
 
         assert!(ok, "nodes present => success");
         assert!(
             msg.contains("2"),
             "message must mention the count of published nodes"
         );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn api_design_publish_refusal_is_a_delivery_refusal() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/designs/root-1/publish"))
+            .respond_with(
+                ResponseTemplate::new(409)
+                    .set_body_json(crate::delivery_notice::click_support::refusal_body()),
+            )
+            .mount(&server)
+            .await;
+
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let out = super::api_design_publish("root-1").await;
+
+        match out {
+            crate::delivery_notice::Delivery::Refused(notice) => {
+                assert_eq!(notice, crate::delivery_notice::NOTICE)
+            }
+            _ => panic!("a 409 refusal must map to Delivery::Refused"),
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn api_design_publish_error_keeps_the_servers_words() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/designs/root-1/publish"))
+            .respond_with(
+                ResponseTemplate::new(400)
+                    .set_body_json(serde_json::json!({ "error": "no repos to publish into" })),
+            )
+            .mount(&server)
+            .await;
+
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let out = super::api_design_publish("root-1").await;
+
+        match out {
+            crate::delivery_notice::Delivery::Done((false, msg)) => {
+                assert_eq!(msg, "no repos to publish into")
+            }
+            _ => panic!("a 400 must map to Done((false, reason))"),
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn api_design_publish_transport_failure_is_failed() {
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:1");
+        let out = super::api_design_publish("root-1").await;
+
+        assert!(matches!(out, crate::delivery_notice::Delivery::Failed));
     }
 
     #[test]
@@ -1741,5 +1824,145 @@ mod tests {
         assert!(html.contains("Draft"), "draft badge renders");
         // No node_type → meta drops the type prefix and pluralizes correctly.
         assert!(html.contains("1 node"), "singular node label renders");
+    }
+
+    // ── #1097: publishing a design on a client engagement ────────────────────────
+
+    use crate::delivery_notice::click_support::{
+        assert_notice_under, posts, refusal_body, Mounted, ToastList,
+    };
+    use crate::delivery_notice::CTRL_PUBLISH_DESIGN;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const PUBLISH_ROUTE: &str = "/api/designs/root-1/publish";
+
+    #[component]
+    fn DesignPublishPage() -> Element {
+        use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+        rsx! {
+            DesignNodeAuthorPanel {
+                node: DesignNode {
+                    story_id: "draft-1".to_string(),
+                    node_type: Some("Epic".to_string()),
+                    ..Default::default()
+                },
+                root_id: "root-1".to_string(),
+                on_refresh: move |_| {},
+            }
+            ToastList {}
+        }
+    }
+
+    /// A stub server whose active project is `client_engagement` and whose publish route answers
+    /// `answer`.
+    async fn design_stub(client_engagement: bool, answer: ResponseTemplate) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/projects/active"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "proj-1", "name": "Acme", "repos": ["acme/app"],
+                "client_engagement": client_engagement,
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/projects/proj-1/hierarchy"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "hierarchy": { "relations": [] },
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/designs/root-1/nodes"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "nodes": [
+                    { "story_id": "draft-1", "node_type": "Epic", "publish_repos": [] }
+                ],
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(PUBLISH_ROUTE))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    /// The opening tag of the button marked `control`.
+    fn button_tag(html: &str, control: &str) -> String {
+        let at = html
+            .find(&format!("data-control=\"{control}\""))
+            .unwrap_or_else(|| panic!("no {control} control: {html}"));
+        let start = html[..at].rfind("<button").expect("a button");
+        let end = html[at..].find('>').expect("a tag end") + at;
+        html[start..=end].to_string()
+    }
+
+    async fn post_paths(server: &MockServer) -> Vec<String> {
+        posts(server).await.into_iter().map(|(p, _)| p).collect()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn publish_on_a_client_engagement_shows_the_notice_under_itself_and_sends_nothing() {
+        let server = design_stub(
+            true,
+            ResponseTemplate::new(409).set_body_json(refusal_body()),
+        )
+        .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut page = Mounted::mount(DesignPublishPage);
+        let html = page
+            .until("the Publish all button, enabled", |h| {
+                h.contains("Publish all")
+                    && !button_tag(h, CTRL_PUBLISH_DESIGN).contains("disabled")
+            })
+            .await;
+        assert!(!html.contains("delivery-notice"), "{html}");
+        page.click(CTRL_PUBLISH_DESIGN);
+        assert_notice_under(&mut page, &server, CTRL_PUBLISH_DESIGN).await;
+        assert_eq!(
+            post_paths(&server).await,
+            vec![PUBLISH_ROUTE.to_string()],
+            "the one publish request and nothing else"
+        );
+        let html = page.html();
+        assert!(html.contains("Publish all"), "the control stays");
+        assert!(
+            !html.contains("Error:"),
+            "the refusal is not shown as an error line: {html}"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn publish_on_an_internal_project_works_as_before() {
+        let server = design_stub(
+            false,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "nodes": ["acme/app#1"], "warnings": [],
+            })),
+        )
+        .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut page = Mounted::mount(DesignPublishPage);
+        page.until("the Publish all button, enabled", |h| {
+            h.contains("Publish all") && !button_tag(h, CTRL_PUBLISH_DESIGN).contains("disabled")
+        })
+        .await;
+        page.click(CTRL_PUBLISH_DESIGN);
+        let html = page
+            .until("the published message", |h| {
+                h.contains("Published 1 node(s) to GitHub.")
+            })
+            .await;
+        assert_eq!(
+            post_paths(&server).await,
+            vec![PUBLISH_ROUTE.to_string()],
+            "the one publish request"
+        );
+        assert!(!html.contains("delivery-notice"), "{html}");
     }
 }

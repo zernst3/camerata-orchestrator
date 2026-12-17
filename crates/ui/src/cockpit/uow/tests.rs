@@ -9,6 +9,7 @@ mod ci_story_tier_tests;
 mod context_empty_tests;
 mod delivery_click_tests;
 mod delivery_comment_click_tests;
+mod delivery_publish_click_tests;
 mod issue_group_label_tests;
 mod render_tests;
 mod run_branch_tests;

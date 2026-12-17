@@ -45,6 +45,10 @@ pub(crate) const CTRL_INTAKE_COMMENT_TEXT: &str = "intake-comment-text";
 pub(crate) const CTRL_INTAKE_POST_COMMENT: &str = "intake-post-comment";
 /// The Ship panel's "Comment link" on the story (#814).
 pub(crate) const CTRL_COMMENT_LINK: &str = "comment-link";
+/// "Push to board & link" on the story-authoring panel: publishes a unit of work (#1097).
+pub(crate) const CTRL_PUBLISH_UNIT: &str = "publish-unit";
+/// "Publish all" on a design node's panel: publishes the design tree (#1097).
+pub(crate) const CTRL_PUBLISH_DESIGN: &str = "publish-design";
 
 /// Whether one repository's result in a per-repository answer (Apply, Open governance PR, Emit
 /// rules locally) is a delivery refusal: the server marks it with `refused` (#814).
