@@ -658,6 +658,17 @@ async fn legacy_uow_state_of_another_active_project_is_refused() {
     assert_eq!(super::fetch_uow_snapshot("p-1").await, None);
 }
 
+/// The legacy `/api/uow` fallback keeps its second read (PO ruling, 2026-12-16): when no project
+/// is active (`GET /api/projects/active` answers null), the state is refused.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn legacy_uow_state_is_refused_when_no_project_is_active() {
+    let server = wiremock::MockServer::start().await;
+    mount_legacy_uow_with_active(&server, serde_json::Value::Null).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    assert_eq!(super::fetch_uow_snapshot("p-1").await, None);
+}
+
 /// The reason the context check logs names both project ids, and is absent when they match.
 #[test]
 fn context_project_mismatch_refuses_missing_empty_and_other_projects() {
@@ -945,7 +956,7 @@ fn chat_reply_text_flags_empty_success() {
 #[test]
 fn development_context_response_parses_object_wrapper_not_bare_array() {
     // Locks the server contract: /api/development/context is an OBJECT
-    // {"ok":true,"project_id":"p-1","units_of_work":[...]} — parsing it as a bare array was the bug.
+    // {"ok":true,"project_id":"p-1","units_of_work":[...]}: parsing it as a bare array was the bug.
     let body = r#"{"ok":true,"project_id":"p-1","units_of_work":[{"story_id":"CAM-1","stage":"development","updated":"2026-06-24T00:00:00Z"}]}"#;
     let parsed: DevelopmentContextResponse =
         serde_json::from_str(body).expect("object wrapper must deserialize");
