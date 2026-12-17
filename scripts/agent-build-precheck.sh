@@ -70,28 +70,40 @@ fi
 # --- 2: serial commas ---
 awk -F'\t' '
   function words(s,   t, k) { t = s; gsub(/^[ ]+|[ ]+$/, "", t); if (t == "") return 0; return split(t, k, /[ ]+/) }
-  {
-    label = $1; ln = $2; text = $0; sub(/^[^\t]*\t[^\t]*\t/, "", text)
-    if (label != cur) { cur = label; fence = 0 }
-    if (text ~ /^[ ]*```/) { fence = !fence; next }
-    if (fence) next
-    gsub(/`[^`]*`/, "", text)
-    ns = split(text, sent, /[.;:!?]( |$)/)
+  # One paragraph is scanned at a time: consecutive lines of one label (with consecutive line
+  # numbers) that are not blank, a list item, a heading or a table row are joined, so a list
+  # wrapped over two lines is seen whole. The hit names the first line.
+  function scan(lab, num, txt,   ns, s, np, i, a, b, ph) {
+    gsub(/`[^`]*`/, "code", txt)
+    ns = split(txt, sent, /[.;:!?]( |$)/)
     for (s = 1; s <= ns; s++) {
       np = split(sent[s], p, ",")
       for (i = 3; i <= np; i++) {
         if (p[i] ~ /^ (and|or) /) {
           a = words(p[i-1]); b = words(p[i-2])
-          if (a >= 1 && a <= 5 && b >= 1 && b <= 5) {
+          if (a >= 1 && a <= 5 && b >= 1 && (i - 2 == 1 || b <= 5)) {
             ph = p[i-2] "," p[i-1] "," p[i]
             gsub(/^[ ]+/, "", ph)
-            printf "check 2: %s:%s: a serial comma in: %s\n", label, ln, substr(ph, 1, 80)
+            printf "check 2: %s:%s: a serial comma in: %s\n", lab, num, substr(ph, (length(ph) > 100 ? length(ph) - 99 : 1))
             break
           }
         }
       }
     }
   }
+  function flushp() { if (buf != "") scan(buflabel, bufln, buf); buf = "" }
+  {
+    label = $1; ln = $2; text = $0; sub(/^[^\t]*\t[^\t]*\t/, "", text)
+    if (label != cur) { flushp(); cur = label; fence = 0; prevln = -1 }
+    if (text ~ /^[ ]*```/) { flushp(); fence = !fence; next }
+    if (fence) next
+    if (text ~ /^[ ]*$/) { flushp(); next }
+    if (text ~ /^[ ]*([-*+]|[0-9]+[.)])[ ]/ || text ~ /^[ ]*(#|\|)/) flushp()
+    if (buf != "" && ln == prevln + 1) buf = buf " " text
+    else { flushp(); buf = text; bufln = ln; buflabel = label }
+    prevln = ln
+  }
+  END { flushp() }
 ' "$lines" >> "$hits" || die "the serial comma check failed"
 
 # --- 3: rule IDs ---
@@ -106,7 +118,9 @@ awk -F'\t' -v re="$RULE_RE" '
   {
     label = $1; ln = $2; text = $0; sub(/^[^\t]*\t[^\t]*\t/, "", text)
     while (match(text, re)) {
-      print label "\t" ln "\t" substr(text, RSTART, RLENGTH)
+      id = substr(text, RSTART, RLENGTH)
+      # Advisory identifiers fit the pattern but are not rules.
+      if (id !~ /^(RUSTSEC|CVE|GHSA)-/) print label "\t" ln "\t" id
       text = substr(text, RSTART + RLENGTH)
     }
   }
@@ -152,7 +166,7 @@ awk '
 # --- 6: removed tests are named in the body ---
 git -c core.quotepath=off diff --unified=3 --no-color "${base}...${head}" > "$tmp/fulldiff" || die "could not diff $base...$head"
 awk '
-  /^diff --git/ { inhunk = 0; pend = 0; next }
+  /^diff --git/ { if (pend) rem[f "\t?"] = 1; inhunk = 0; pend = 0; next }
   !inhunk && /^\+\+\+ / { f = $0; sub(/^\+\+\+ (b\/)?/, "", f); next }
   /^@@ / { if (pend) rem[f "\t?"] = 1; pend = 0; inhunk = 1; next }
   !inhunk { next }

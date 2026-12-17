@@ -88,6 +88,10 @@ want_no_hit() { # label check-number
   ok
   if grep -q "^check $2:" "$out"; then fail "$1: false hit on check $2 ($(grep "^check $2:" "$out" | head -n 1))"; fi
 }
+want_out() { # label fixed-text: the output holds this exact text
+  ok
+  grep -q -F -- "$2" "$out" || fail "$1: output lacks '$2' ($(head -n 3 "$out" | tr '\n' '|'))"
+}
 want_clean() { # label
   ok
   [ "$rc" -eq 0 ] || fail "$1: exit $rc, wanted 0 ($(head -n 3 "$out" | tr '\n' '|'))"
@@ -141,7 +145,21 @@ B_WHAT="$(printf '%s\n%s\n%s\n%s' "$FENCE" 'a, b, and c' "$FENCE" 'Done.')" mkbo
 newhead c9; write docs/new.md "Clean."; commit "Add a doc"
 run c9 "$T/b-c9.md"; want_no_hit "a fenced block is skipped" 2
 newhead c11; write docs/c.md "When the long build step finished on the runner, it passed, and we shipped."; commit "Add a doc"
-run c11; want_no_hit "a long intro clause is not a list item" 2
+run c11; want_hit "a long intro clause then a short item is flagged (known false hit, recall wins)" 2
+newhead c13; write docs/c.md 'It reads `a.md`, `b.md`, and `c.md` there.'; commit "Add a doc"
+run c13; want_hit "a list of backticked items" 2
+newhead c14; write docs/c.md "The precheck now also reads the docs, the prompt, and the body."; commit "Add a doc"
+run c14; want_hit "a list after a lead-in longer than five words" 2
+newhead c15; write docs/c.md "We use the builder, the prompt,
+and the docs."; commit "Add a doc"
+run c15; want_hit "a list wrapped over two added lines" 2
+newhead c16; write docs/c.md "We use the builder, the prompt,
+
+and the docs."; commit "Add a doc"
+run c16; want_no_hit "a blank line ends the paragraph" 2
+newhead c17; write docs/c.md "We use the builder, the prompt,
+- and the docs."; commit "Add a doc"
+run c17; want_no_hit "a list item starts a new paragraph" 2
 newhead c12; write docs/c.md "We fixed it, then ran all the long test suites again, and left."; commit "Add a doc"
 run c12; want_no_hit "a long clause before , and is not a list item" 2
 newhead c10; write docs/c.md "One sentence ends. Then we bought apples, pears, and plums."; commit "Add a doc"
@@ -162,6 +180,12 @@ run r5; want_hit "an ID in a commit message" 3
 newhead r6; write AGENTS.md "### NEW-RULE-5 - Added by this PR"; commit "Add a rule"
 B_WHAT="Follows NEW-RULE-5 here." mkbody "$T/b-r6.md"
 run r6 "$T/b-r6.md"; want_hit "an ID defined only by the PR itself is not defined on the base" 3
+newhead r8; write docs/new.md "Fixes RUSTSEC-2024-0370."; commit "Add a doc"
+run r8; want_no_hit "a RUSTSEC id is not a rule ID" 3
+newhead r9; write docs/new.md "Fixes CVE-2026-1234."; commit "Add a doc"
+run r9; want_no_hit "a CVE id is not a rule ID" 3
+newhead r10; write docs/new.md "Fixes GHSA-ABCD-EFGH-1234."; commit "Add a doc"
+run r10; want_no_hit "a GHSA id is not a rule ID" 3
 newhead r7; write docs/new.md "Version SHA-256 and UTF-8 text."; commit "Add a doc"
 run r7; want_no_hit "SHA-256 and UTF-8 are not rule IDs" 3
 
@@ -174,8 +198,13 @@ B_NONOTDONE=1 mkbody "$T/b-s3.md"
 run clean "$T/b-s3.md"; want_hit "no Not done section" 4
 B_SMOKE="Smoke test: x" mkbody "$T/b-s4.md"
 run clean "$T/b-s4.md"; want_no_hit "a body with all three passes" 4
-printf '## What changed\nx\n\nThe self-check passed and nothing is not done.\n' > "$T/b-s5.md"
+printf '## What changed\nx\n\nSmoke test: ran it.\n\nThe self-check passed.\n\n## Not done\nx\n' > "$T/b-s5.md"
 run clean "$T/b-s5.md"; want_hit "prose that mentions the words is not a section" 4
+want_out "prose that mentions Self-check is named as the missing heading" "check 4: body: no 'Self-check' heading"
+printf '## What changed\nx\n\nThe self-check passed.\n\n## Not done\nx\n' > "$T/b-s6.md"
+run clean "$T/b-s6.md"; want_out "a body with no Smoke test line is named" "check 4: body: no line starting 'Smoke test:'"
+printf '## What changed\nI ran it. Smoke test: it worked.\n\n## Self-check\nx\n\n## Not done\nx\n' > "$T/b-s7.md"
+run clean "$T/b-s7.md"; want_out "a Smoke test phrase inside a line is not a Smoke test line" "check 4: body: no line starting 'Smoke test:'"
 
 # 5. each listed test command is followed by a pasted result line in the same block
 B_TESTED="${FENCE}
@@ -296,6 +325,19 @@ run t1 "$T/b-x8.md"; want_hit "a longer name does not name the test" 6
 
 newhead t7; write src/tail.rs "fn x() {}"; commit "Remove a trailing attribute"
 run t7; want_hit "a removed test attribute with no function in view" 6
+newhead t8; write src/tail.rs "fn x() {}"; write src/zlast.rs "fn z() {}"; commit "Remove a trailing attribute in a file that is not the last"
+run t8; want_hit "a pending removed attribute at a file boundary" 6
+
+# the diff is against the merge base (three dots): work the base gained after the fork is not the
+# head's own. Main later cleans a dash line and adds a test file that the head does not have.
+git checkout -q -f main
+write docs/olddash.md "Old text $EM with a dash."; commit "A doc with a dash lands on main"
+newhead mb1; write docs/new.md "Clean."; commit "Add a doc"
+git checkout -q -f main
+write docs/olddash.md "Old text, now clean."; write src/mainonly.rs "#[test]
+fn main_only() {}"; commit "Main cleans the dash and adds a test"
+run mb1; want_no_hit "a dash that main cleaned after the fork is not the head's" 1
+want_no_hit "a test that main added after the fork is not removed by the head" 6
 
 # 7. the merge with the base is clean
 newhead m1; write conflict.txt "head"; commit "Change the head side"
@@ -304,6 +346,10 @@ write conflict.txt "main"; commit "Change the main side"
 run m1; want_hit "a merge conflict with the base" 7
 newhead m2; write docs/m.md "Clean."; commit "Add a doc"
 run m2; want_no_hit "a clean merge" 7
+mkdir -p "$T/shimbin"
+printf '#!/usr/bin/env bash\nif [ "${1:-}" = merge-tree ]; then echo "shim: merge-tree refused" >&2; exit 128; fi\nexec %s "$@"\n' "$(command -v git)" > "$T/shimbin/git"
+chmod +x "$T/shimbin/git"
+PATH="$T/shimbin:$PATH" run m2; want_error "a failed git merge-tree is an error, not a clean merge"
 git update-ref refs/heads/unrelated "$(git commit-tree -m unrelated "$(git hash-object -t tree /dev/null)")"
 run unrelated; want_error "a head with no common history is an error, not a pass"
 
