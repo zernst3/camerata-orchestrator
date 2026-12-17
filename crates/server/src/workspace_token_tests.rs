@@ -3,9 +3,9 @@
 //!
 //! The token is searched for in every place it could be read: the command line and environment
 //! of every `git` the call started, the requests the test remote received (apart from the
-//! `Authorization` header it is meant to travel in), the clone's own files, the log, and the
+//! `Authorization` header it is meant to travel in), the clone's own files, the log and the
 //! text the call returns. The failure paths (a bad address, refused credentials, an unreachable
-//! host, a folder that is already there) are searched the same way.
+//! host and a folder that is already there) are searched the same way.
 
 use std::io::Write;
 use std::path::Path;
@@ -107,8 +107,8 @@ fn file_holding(dir: &Path, token: &Token) -> Option<std::path::PathBuf> {
     None
 }
 
-/// Fail when `secret` is in any place a person or another program could read it.
-fn assert_token_nowhere(label: &str, secret: &str, root: &Path, out: &RepoCheckout) {
+/// Fail when `secret` is in a command line, an environment value or the text the call returned.
+fn assert_token_not_in_commands_or_text(label: &str, secret: &str, out: &RepoCheckout) {
     let token = Token::new(secret).unwrap();
     for command in test_seams::started_commands() {
         assert!(
@@ -122,6 +122,12 @@ fn assert_token_nowhere(label: &str, secret: &str, root: &Path, out: &RepoChecko
             "{label}: the token is in the text the call returned: {text}"
         );
     }
+}
+
+/// Fail when `secret` is in any place a person or another program could read it.
+fn assert_token_nowhere(label: &str, secret: &str, root: &Path, out: &RepoCheckout) {
+    assert_token_not_in_commands_or_text(label, secret, out);
+    let token = Token::new(secret).unwrap();
     let repo_dir = root.join(REPO);
     if let Some(found) = file_holding(&repo_dir.join(".git"), &token) {
         panic!("{label}: the token is in {}", found.display());
@@ -133,6 +139,23 @@ fn assert_token_nowhere(label: &str, secret: &str, root: &Path, out: &RepoChecko
             "{label}: .git/config holds the token"
         );
     }
+}
+
+/// Fail when `secret` is in the log, in any request address or in any header other than the
+/// `Authorization` header it is meant to travel in.
+fn assert_token_only_in_authorization(label: &str, secret: &str, remote: &TestRemote, logs: &str) {
+    let token = Token::new(secret).unwrap();
+    for request in remote.requests() {
+        assert!(
+            !contains_token(request.target.as_bytes(), &token)
+                && !contains_token(request.other_headers.as_bytes(), &token),
+            "{label}: the token travelled outside the Authorization header: {request:?}"
+        );
+    }
+    assert!(
+        !contains_token(logs.as_bytes(), &token),
+        "{label}: the token is in the log: {logs}"
+    );
 }
 
 // ── The clone and the pull, with the token travelling only in the Authorization header ──────
@@ -320,4 +343,285 @@ async fn every_failure_path_returns_text_and_leaves_files_without_the_token() {
             logs.text()
         );
     }
+}
+
+// ── A branch that is not updated says why and is never called clean ──────────────────────────
+
+#[tokio::test]
+async fn a_branch_with_no_namesake_on_origin_is_not_updated_and_says_why() {
+    let secret = made_up_token();
+    let remote = remote_with_portal(Access::Token(secret.clone()));
+    let _github = github_is(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let (logs, _guard) = capture_logs();
+
+    let first = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(first.cloned, "{}", first.detail);
+    let clone = root.path().join(REPO);
+    crate::test_git::git(&clone, &["checkout", "-q", "-b", "feature"]);
+    // A tracking ref left behind by an earlier fetch: nothing prunes it, so the update must
+    // decide from the branches this fetch advertised, not from this leftover ref.
+    crate::test_git::git(
+        &clone,
+        &["update-ref", "refs/remotes/origin/feature", "HEAD"],
+    );
+
+    let second = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(second.cloned, "{}", second.detail);
+    assert_eq!(
+        second.branch.as_deref(),
+        Some("feature"),
+        "{}",
+        second.detail
+    );
+    assert!(
+        second
+            .detail
+            .contains("not updated: origin has no branch feature"),
+        "{}",
+        second.detail
+    );
+    assert!(!second.detail.contains("clean"), "{}", second.detail);
+    assert_token_nowhere("branch with no namesake", &secret, root.path(), &second);
+    assert_token_only_in_authorization("branch with no namesake", &secret, &remote, &logs.text());
+}
+
+#[tokio::test]
+async fn a_detached_head_is_not_updated_and_never_reported_as_clean() {
+    let secret = made_up_token();
+    let remote = remote_with_portal(Access::Token(secret.clone()));
+    let _github = github_is(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let (logs, _guard) = capture_logs();
+
+    let first = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(first.cloned, "{}", first.detail);
+    let clone = root.path().join(REPO);
+    crate::test_git::git(&clone, &["checkout", "-q", "--detach", "HEAD"]);
+    remote.add_commit("acme", "portal", "NEXT.md", "next\n");
+
+    let second = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(second.cloned, "{}", second.detail);
+    assert!(
+        second.detail.contains("not updated: HEAD is detached"),
+        "{}",
+        second.detail
+    );
+    assert!(!second.detail.contains("clean"), "{}", second.detail);
+    assert!(
+        !clone.join("NEXT.md").exists(),
+        "a detached HEAD was moved forward"
+    );
+    assert_token_nowhere("detached HEAD", &secret, root.path(), &second);
+    assert_token_only_in_authorization("detached HEAD", &secret, &remote, &logs.text());
+}
+
+#[tokio::test]
+async fn a_branch_that_cannot_be_read_is_not_updated_and_never_reported_as_clean() {
+    let secret = made_up_token();
+    let remote = remote_with_portal(Access::Token(secret.clone()));
+    let _github = github_is(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let (logs, _guard) = capture_logs();
+
+    let first = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(first.cloned, "{}", first.detail);
+    let clone = root.path().join(REPO);
+    // HEAD names a branch that has no commit yet, so `rev-parse --abbrev-ref HEAD` fails.
+    crate::test_git::git(&clone, &["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+    remote.add_commit("acme", "portal", "NEXT.md", "next\n");
+
+    let second = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(second.cloned, "{}", second.detail);
+    assert!(
+        second
+            .detail
+            .contains("not updated: the checked-out branch could not be read"),
+        "{}",
+        second.detail
+    );
+    assert!(!second.detail.contains("clean"), "{}", second.detail);
+    assert!(
+        !clone.join("NEXT.md").exists(),
+        "an unreadable branch was moved forward"
+    );
+    assert_token_nowhere("unreadable branch", &secret, root.path(), &second);
+    assert_token_only_in_authorization("unreadable branch", &secret, &remote, &logs.text());
+}
+
+#[tokio::test]
+async fn a_diverged_branch_is_not_updated_and_never_reported_as_clean() {
+    let secret = made_up_token();
+    let remote = remote_with_portal(Access::Token(secret.clone()));
+    let _github = github_is(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let (logs, _guard) = capture_logs();
+
+    let first = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(first.cloned, "{}", first.detail);
+    let clone = root.path().join(REPO);
+    std::fs::write(clone.join("LOCAL.md"), "local work\n").unwrap();
+    crate::test_git::commit_all(&clone, "local work");
+    remote.add_commit("acme", "portal", "REMOTE.md", "remote work\n");
+
+    let second = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(second.cloned, "{}", second.detail);
+    assert!(second.detail.contains("not updated:"), "{}", second.detail);
+    assert!(!second.detail.contains("clean"), "{}", second.detail);
+    assert!(
+        second.detail.to_lowercase().contains("diverg"),
+        "{}",
+        second.detail
+    );
+    assert!(clone.join("LOCAL.md").is_file(), "the local work was lost");
+    assert!(
+        !clone.join("REMOTE.md").exists(),
+        "a diverged branch was moved forward"
+    );
+    assert_token_nowhere("diverged branch", &secret, root.path(), &second);
+    assert_token_only_in_authorization("diverged branch", &secret, &remote, &logs.text());
+}
+
+// ── An old clone that holds the token and a repository the remote answers 404 for ───────────
+
+#[tokio::test]
+async fn a_clone_with_the_token_in_its_git_config_is_not_updated_and_says_why() {
+    let secret = made_up_token();
+    let remote = remote_with_portal(Access::Token(secret.clone()));
+    let _github = github_is(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let (logs, _guard) = capture_logs();
+
+    let first = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(first.cloned, "{}", first.detail);
+    let clone = root.path().join(REPO);
+    // An old hand-made clone: its .git/config holds the token in the origin address.
+    let token_url = format!("https://x-access-token:{secret}@github.com/{REPO}.git");
+    crate::test_git::git(&clone, &["remote", "set-url", "origin", &token_url]);
+    assert!(
+        std::fs::read_to_string(clone.join(".git/config"))
+            .unwrap()
+            .contains(&secret),
+        "the test did not plant the token in .git/config"
+    );
+    remote.add_commit("acme", "portal", "NEXT.md", "next\n");
+
+    let second = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(second.cloned, "{}", second.detail);
+    assert!(second.detail.contains("not updated"), "{}", second.detail);
+    assert!(
+        second
+            .detail
+            .contains("access token was found in the files"),
+        "{}",
+        second.detail
+    );
+    assert!(!second.detail.contains("clean"), "{}", second.detail);
+    assert!(
+        !clone.join("NEXT.md").exists(),
+        "the clone was moved forward despite the token in its files"
+    );
+    assert_token_not_in_commands_or_text("token in .git/config", &secret, &second);
+    assert_token_only_in_authorization("token in .git/config", &secret, &remote, &logs.text());
+}
+
+#[tokio::test]
+async fn a_repository_the_remote_answers_404_for_is_not_cloned_or_updated_and_says_why() {
+    let secret = made_up_token();
+    let remote = remote_with_portal(Access::Token(secret.clone()));
+    let root = tempfile::tempdir().unwrap();
+    let (logs, _guard) = capture_logs();
+
+    // A clone of a repository the remote does not have.
+    {
+        let _missing_github =
+            test_seams::rewrite_remote(&clean_url("acme/missing"), &remote.url("acme", "missing"));
+        let missing = clone_or_pull(root.path(), "acme/missing", &secret).await;
+        assert!(!missing.cloned, "{missing:?}");
+        assert!(
+            missing
+                .detail
+                .contains("GitHub has no repository acme/missing"),
+            "{}",
+            missing.detail
+        );
+        assert!(
+            missing.detail.contains("the saved token cannot see it"),
+            "{}",
+            missing.detail
+        );
+        assert_token_nowhere("404 on clone", &secret, root.path(), &missing);
+        assert!(!root.path().join("acme/missing").exists());
+    }
+
+    // A clone whose repository the remote now answers 404 for.
+    let github = github_is(&remote);
+    let first = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(first.cloned, "{}", first.detail);
+    remote.add_commit("acme", "portal", "NEXT.md", "next\n");
+    drop(github);
+    let _missing_github =
+        test_seams::rewrite_remote(&clean_url(REPO), &remote.url("acme", "missing"));
+    let pulled = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(pulled.cloned, "{}", pulled.detail);
+    assert!(pulled.detail.contains("not updated"), "{}", pulled.detail);
+    assert!(
+        pulled
+            .detail
+            .contains("GitHub has no repository acme/portal"),
+        "{}",
+        pulled.detail
+    );
+    assert!(!pulled.detail.contains("clean"), "{}", pulled.detail);
+    assert!(
+        !root.path().join(REPO).join("NEXT.md").exists(),
+        "a 404 update still moved the clone forward"
+    );
+    assert_token_nowhere("404 on pull", &secret, root.path(), &pulled);
+    assert_token_only_in_authorization("404 on pull", &secret, &remote, &logs.text());
+}
+
+#[tokio::test]
+async fn uncommitted_changes_to_a_file_named_divergence_are_reported_as_uncommitted() {
+    let secret = made_up_token();
+    let remote = TestRemote::start(Access::Token(secret.clone()));
+    remote.add_repo(
+        "acme",
+        "portal",
+        &[
+            ("README.md", "# Portal\n"),
+            ("docs/divergence.md", "original\n"),
+        ],
+    );
+    let _github = github_is(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let (logs, _guard) = capture_logs();
+
+    let first = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(first.cloned, "{}", first.detail);
+    let clone = root.path().join(REPO);
+    std::fs::write(clone.join("docs/divergence.md"), "local edit\n").unwrap();
+    remote.add_commit("acme", "portal", "docs/divergence.md", "remote edit\n");
+
+    let second = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(second.cloned, "{}", second.detail);
+    assert!(
+        second
+            .detail
+            .contains("not updated: the working tree has uncommitted changes"),
+        "{}",
+        second.detail
+    );
+    assert!(
+        !second.detail.to_lowercase().contains("diverg"),
+        "a file name was read as a diverged branch: {}",
+        second.detail
+    );
+    assert_eq!(
+        std::fs::read_to_string(clone.join("docs/divergence.md")).unwrap(),
+        "local edit\n",
+        "the local edit was overwritten"
+    );
+    assert_token_nowhere("dirty tree", &secret, root.path(), &second);
+    assert_token_only_in_authorization("dirty tree", &secret, &remote, &logs.text());
 }

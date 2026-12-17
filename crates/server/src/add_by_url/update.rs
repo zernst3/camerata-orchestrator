@@ -12,6 +12,8 @@
 //!
 //! This step only fetches the remote's branches into `refs/remotes/origin/*`. Moving the
 //! checked-out branch forward is a local step the caller makes, and it never needs the token.
+//! The fetch reports the branches the remote advertised this time, so the caller can tell a
+//! branch with no namesake on origin from a leftover tracking ref (nothing prunes them).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -23,6 +25,43 @@ use super::clone::{
 use super::token_guard::{scrub, Token};
 use crate::client_source::remote::{classify_git_failure, RefetchError, FULL_CLONE_REFSPEC};
 
+/// The branches the remote advertised in one fetch, by their short names (`refs/heads/` removed).
+/// A leftover `refs/remotes/origin/*` ref from an earlier fetch is not in here: nothing prunes
+/// them, so a branch deleted on the remote would still have a local ref.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct FetchedBranches {
+    branches: Vec<String>,
+}
+
+impl FetchedBranches {
+    /// Whether this fetch received a branch with this short name.
+    pub(crate) fn has_branch(&self, branch: &str) -> bool {
+        self.branches.iter().any(|name| name == branch)
+    }
+
+    fn from_ref_map(ref_map: &gix::protocol::fetch::RefMap) -> Self {
+        use gix::protocol::handshake::Ref;
+        let mut branches: Vec<String> = ref_map
+            .remote_refs
+            .iter()
+            .filter_map(|remote| {
+                let full_ref_name = match remote {
+                    Ref::Peeled { full_ref_name, .. }
+                    | Ref::Direct { full_ref_name, .. }
+                    | Ref::Symbolic { full_ref_name, .. }
+                    | Ref::Unborn { full_ref_name, .. } => full_ref_name,
+                };
+                full_ref_name
+                    .strip_prefix(b"refs/heads/")
+                    .map(|name| String::from_utf8_lossy(name).into_owned())
+            })
+            .collect();
+        branches.sort();
+        branches.dedup();
+        Self { branches }
+    }
+}
+
 /// Fetch every branch of `repo` from `remote_url` (an address without credentials) into the
 /// clone at `dir`. `Err` is a plain sentence for the operator, and holds no token.
 pub async fn fetch_all_branches(
@@ -31,6 +70,19 @@ pub async fn fetch_all_branches(
     remote_url: &str,
     token: Option<&Token>,
 ) -> Result<(), String> {
+    fetch_all_branches_reporting(dir, repo, remote_url, token)
+        .await
+        .map(|_| ())
+}
+
+/// The same fetch as [`fetch_all_branches`], also reporting the branches the remote advertised
+/// this time so the caller can tell whether the checked-out branch has a namesake on origin.
+pub(crate) async fn fetch_all_branches_reporting(
+    dir: &Path,
+    repo: &str,
+    remote_url: &str,
+    token: Option<&Token>,
+) -> Result<FetchedBranches, String> {
     let offered = if token_may_travel(remote_url) {
         token.cloned()
     } else {
@@ -48,7 +100,7 @@ pub async fn fetch_all_branches(
     })
     .await;
     let text = match outcome {
-        Ok(Ok(())) => return check_files(dir, repo, token),
+        Ok(Ok(branches)) => return check_files(dir, repo, token).map(|()| branches),
         Ok(Err(text)) => text,
         Err(e) => format!("the fetch stopped: {e}"),
     };
@@ -84,8 +136,8 @@ fn check_files(dir: &Path, repo: &str, token: Option<&Token>) -> Result<(), Stri
                 "update from GitHub: the token reached the clone's own files"
             );
             Err(format!(
-                "The access token was found in the files of {repo}'s clone, which it must never \
-                 be. Check that clone before using it."
+                "{repo} was not updated: the access token was found in the files of its clone, \
+                 which it must never be. Check that clone before using it."
             ))
         }
     }
@@ -97,7 +149,7 @@ fn fetch_blocking(
     url: &str,
     token: Option<Token>,
     stop: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<FetchedBranches, String> {
     fetch_with(dir, url, token, stop, gix::open::Options::default())
 }
 
@@ -109,7 +161,7 @@ fn fetch_with(
     token: Option<Token>,
     stop: &AtomicBool,
     open: gix::open::Options,
-) -> Result<(), String> {
+) -> Result<FetchedBranches, String> {
     let dir: PathBuf = camerata_checks::repo_path::absolute_for_gix(dir)?;
     let chain = |e: &dyn std::fmt::Debug| format!("{e:?}");
     let mut local = gix::open_opts(&dir, open).map_err(|e| chain(&e))?;
@@ -120,7 +172,7 @@ fn fetch_with(
     local
         .committer_or_set_generic_fallback()
         .map_err(|e| chain(&e))?;
-    local
+    let outcome = local
         .remote_at(url)
         .map_err(|e| chain(&e))?
         .with_refspecs([FULL_CLONE_REFSPEC], gix::remote::Direction::Fetch)
@@ -132,7 +184,7 @@ fn fetch_with(
         .map_err(|e| chain(&e))?
         .receive(gix::progress::Discard, stop)
         .map_err(|e| chain(&e))?;
-    Ok(())
+    Ok(FetchedBranches::from_ref_map(&outcome.ref_map))
 }
 
 #[cfg(test)]
