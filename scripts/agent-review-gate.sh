@@ -47,6 +47,16 @@ here="$(cd "$(dirname "$0")" && pwd)"
 
 owner="${OWNER:-zernst3}"
 prereview_cap="${PREREVIEW_CAP:-6}"
+# Which model reviews what (#1422). With MODEL=auto a review of a fix round or a merge round runs on
+# sonnet when sonnet_fix_rounds is true and the round's diff is at most round_max_lines changed code
+# lines (tests excluded); anything else runs on first_round_model. An explicit MODEL always wins.
+sonnet_fix_rounds="${SONNET_FIX_ROUNDS:-true}"
+first_round_model="${FIRST_ROUND_MODEL:-opus}"
+round_max_lines="${ROUND_MAX_LINES:-400}"
+# A story needs a Fable final when its issue has this label or its PR touches one of these paths.
+fable_label="fable-final"
+fable_path_re='^(\.github/|ci/|scripts/agent-|scripts/[^/]*(gate|guard))'
+test_path_re='(^|/)(tests?|__tests__)/|(^|/)test-[^/]*$|_tests?\.|\.test\.|\.spec\.'
 : "${REPO:?}" "${PRS:?}" "${MODEL:?}" "${GROUP:?}" "${MAX_TURNS:?}" "${MAX_BUDGET_USD:?}"
 : "${ACTOR:?}" "${TRIGGERING_ACTOR:?}" "${OUT_DIR:?}"
 
@@ -73,6 +83,7 @@ model_id() {
   case "$1" in
     opus) echo "claude-opus-5-5" ;;
     fable) echo "claude-fable-5-2" ;;
+    sonnet) echo "claude-sonnet-5-5" ;;
     prereview)
       [[ "${PREREVIEW_MODEL:-}" =~ ^deepseek/[a-z0-9][a-z0-9._:-]{0,80}$ ]] || return 1
       echo "$PREREVIEW_MODEL"
@@ -157,7 +168,14 @@ one_line() { # name value
 one_line prs "$PRS"; one_line model "$MODEL"; one_line group "$GROUP"
 one_line max_turns "$MAX_TURNS"; one_line max_budget_usd "$MAX_BUDGET_USD"
 
-MODEL_ID="$(model_id "$MODEL")" || refuse "model '$MODEL' is not opus, fable or prereview, or (prereview) the setting PREREVIEW_MODEL is not a deepseek/ slug"
+case "$sonnet_fix_rounds" in true | false) ;; *) refuse "SONNET_FIX_ROUNDS must be true or false" ;; esac
+case "$first_round_model" in opus | fable) ;; *) refuse "FIRST_ROUND_MODEL must be opus or fable" ;; esac
+[[ "$round_max_lines" =~ ^[0-9]{1,6}$ ]] || refuse "ROUND_MAX_LINES must be a whole number"
+MODEL_ID=""
+# auto is resolved after the PRs are read, when it is known whether each is a fix round
+if [ "$MODEL" != auto ]; then
+  MODEL_ID="$(model_id "$MODEL")" || refuse "model '$MODEL' is not auto, opus, fable, sonnet or prereview, or (prereview) the setting PREREVIEW_MODEL is not a deepseek/ slug"
+fi
 PROVIDER=anthropic
 if [ "$MODEL" = prereview ]; then PROVIDER=openrouter; fi
 [[ "$prereview_cap" =~ ^[0-9]{1,3}$ ]] && [ "$prereview_cap" -ge 1 ] || refuse "PREREVIEW_CAP must be a whole number from 1 to 999"
@@ -222,6 +240,7 @@ for entry in ${st_entries[@]+"${st_entries[@]}"}; do
 done
 
 mkdir -p "$OUT_DIR"
+all_rounds_small=yes
 if [ "$allow_red" = true ]; then printf '%s\n' "$allow_red_reason" > "${OUT_DIR}/allow-red-reason.txt"; fi
 alone_seen=""
 
@@ -264,6 +283,7 @@ for n in $prs; do
   [ "$pr_alone" = false ] || alone_seen="${alone_seen} #${n}"
 
   earlier_found=no
+  fix_round=""; prev_cand=0; fable_why=""
   : > "${dir}/earlier-reviews.md"
   for i in $issues; do
     issue_json="$(gh api "repos/${REPO}/issues/${i}")" || refuse "could not read issue #${i} linked from #${n}"
@@ -300,11 +320,61 @@ for n in $prs; do
     for p in $earlier_prs; do
       [ "$p" != "$n" ] || continue
       earlier_found=yes
+      if [ "$p" -lt "$n" ] && [ "$p" -gt "$prev_cand" ]; then prev_cand="$p"; fi
       { echo "## Earlier PR #${p} (issue #${i})"; echo; gh api --paginate "repos/${REPO}/issues/${p}/comments" | keep_trusted_review_comments; } \
         >> "${dir}/earlier-reviews.md" || refuse "could not read the comments of the earlier PR #${p} of issue #${i}"
     done
+    # A fix round: the issue has a "## ROUND N FIXES" section with N of 2 or more.
+    issue_round="$(printf '%s' "$issue_json" | jq -r '.body // ""' | sed -n 's/^## ROUND \([0-9][0-9]*\) FIXES.*$/\1/p' | sort -n | tail -n 1)"
+    if [ -n "$issue_round" ] && [ "$issue_round" -ge 2 ] && [ "$issue_round" -gt "${fix_round:-0}" ]; then fix_round="$issue_round"; fi
+    if printf '%s' "$issue_json" | jq -e --arg l "$fable_label" '[.labels[].name] | index($l) != null' > /dev/null; then
+      fable_why="label ${fable_label} on issue #${i}"
+    fi
   done
   if [ "$earlier_found" = no ]; then echo "no earlier reviews" > "${dir}/earlier-reviews.md"; fi
+
+  # What kind of round is this (#1422)? A merge round (a new PR that says it replaces an earlier one)
+  # counts as a fix round and is diffed against the replaced PR's last head; so is a PR whose issue has a
+  # ROUND N FIXES section (N of 2 or more), against the latest earlier PR of that issue.
+  replaced="$(printf '%s' "$pr_json" | jq -r '.body // ""' | grep -oiE 'replaces (pr |#)?[0-9]{1,9}' | head -n 1 | grep -oE '[0-9]+$' || true)"
+  round_kind="first round"; prev_pr=""
+  if [ -n "$replaced" ] && [ "$replaced" != "$n" ]; then
+    round_kind="merge round"; prev_pr="$replaced"
+  elif [ -n "$fix_round" ]; then
+    if [ "$prev_cand" -gt 0 ]; then
+      round_kind="fix round ${fix_round}"; prev_pr="$prev_cand"
+    else
+      round_kind="first round (ROUND ${fix_round} FIXES, but no earlier PR was found to diff against)"
+    fi
+  fi
+  printf '%s\n' "$round_kind" > "${dir}/round-kind.txt"
+  round_ok=no
+  if [ -n "$prev_pr" ]; then
+    prev_json="$(gh api "repos/${REPO}/pulls/${prev_pr}")" || refuse "could not read the previous round PR #${prev_pr} of #${n}"
+    prev_sha="$(printf '%s' "$prev_json" | jq -r '.head.sha // empty')"
+    [[ "$prev_sha" =~ ^[0-9a-f]{40}$ ]] || refuse "the previous round PR #${prev_pr} of #${n} has an odd head sha"
+    round_lines="$(gh api --paginate "repos/${REPO}/compare/${prev_sha}...${head_sha}" \
+      | jq -s -e --arg t "$test_path_re" 'if length > 0 and all(.[]; type == "object" and (.files | type) == "array")
+          then [.[].files[]] | unique_by(.filename) | map(select(.filename | test($t) | not))
+               | map((.additions // 0) + (.deletions // 0)) | add // 0
+          else error("not a compare result") end')" \
+      || refuse "could not read the round diff of #${n} against #${prev_pr}"
+    printf '%s\n' "$prev_pr" > "${dir}/prev-pr.txt"
+    printf '%s\n' "$prev_sha" > "${dir}/prev-head-sha.txt"
+    printf '%s\n' "$round_lines" > "${dir}/round-lines.txt"
+    if [ "$round_lines" -le "$round_max_lines" ]; then round_ok=yes; fi
+  fi
+  if [ "$round_ok" = no ]; then all_rounds_small=no; fi
+
+  # A Fable final is required for a story with the label or a PR touching the guarded paths.
+  changed_paths="$(gh api --paginate "repos/${REPO}/pulls/${n}/files" \
+    | jq -s -r 'if length > 0 and all(.[]; type == "array") then .[][].filename else error("not a file list") end')" \
+    || refuse "could not read the files changed by #${n}"
+  if [ -z "$fable_why" ]; then
+    hit="$(printf '%s\n' "$changed_paths" | grep -E "$fable_path_re" | head -n 1 || true)"
+    if [ -n "$hit" ]; then fable_why="path ${hit}"; fi
+  fi
+  if [ -n "$fable_why" ]; then printf '%s\n' "$fable_why" > "${dir}/fable-required.txt"; fi
 
   gh api --paginate "repos/${REPO}/issues/${n}/comments" \
     | keep_trusted_comments \
@@ -404,11 +474,17 @@ if [ -n "$alone_seen" ] && [ "$count" -gt 1 ]; then
 fi
 
 printf '%s\n' "$prs" > "${OUT_DIR}/prs.txt"
+if [ "$MODEL" = auto ]; then
+  if [ "$sonnet_fix_rounds" = true ] && [ "$all_rounds_small" = yes ]; then MODEL=sonnet; else MODEL="$first_round_model"; fi
+  MODEL_ID="$(model_id "$MODEL")" || refuse "the model chosen for the run is not mapped"
+fi
+printf '%s\n' "$MODEL" > "${OUT_DIR}/model.txt"
 printf '%s\n' "$MODEL_ID" > "${OUT_DIR}/model-id.txt"
 printf '%s\n' "$PROVIDER" > "${OUT_DIR}/provider.txt"
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   echo "prs=${prs}" >> "$GITHUB_OUTPUT"
   echo "model_id=${MODEL_ID}" >> "$GITHUB_OUTPUT"
   echo "provider=${PROVIDER}" >> "$GITHUB_OUTPUT"
+  echo "model=${MODEL}" >> "$GITHUB_OUTPUT"
 fi
 echo "agent-review-gate: passed for #${prs// /, #} (${MODEL} = ${MODEL_ID}, group=${GROUP})"

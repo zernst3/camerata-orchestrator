@@ -23,6 +23,8 @@ environments, credentials or keys, and never reach the network.
 - That folder has one `pr-<n>` folder per PR: `meta.txt` (base branch, head sha, age, linked
   issues), `title.txt`, `body.md` (the PR body), `brief-<issue>.md` (each linked issue's body: that
   is the brief the PR must do; a one-line note instead when the issue was left out),
+  `round-kind.txt` (`first round`, `fix round N` or `merge round`) and, in a fix or merge round,
+  `round-diff.patch` (the new head against the previous round's head: review this first),
   `earlier-reviews.md` (the review comments of the issue's earlier PRs), `issue-<issue>-comments.md`
   and `comments.md` (round history and earlier reviews; a line
   `comment by <login> left out` stands for a comment from anyone but the owner or the Actions bot),

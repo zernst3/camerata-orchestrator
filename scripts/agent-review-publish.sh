@@ -22,7 +22,7 @@ set -uo pipefail
 : "${REPO:?}" "${PRS:?}" "${MODEL:?}" "${MODEL_ID:?}" "${RUN_ID:?}"
 here="$(cd "$(dirname "$0")" && pwd)"
 footer='🤖 Generated with [Claude Code](https://claude.com/claude-code)'
-case "$MODEL" in opus | fable | prereview) ;; *) echo "agent-review-publish: bad model" >&2; exit 2 ;; esac
+case "$MODEL" in opus | fable | sonnet | prereview) ;; *) echo "agent-review-publish: bad model" >&2; exit 2 ;; esac
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=scripts/agent-review-lib.sh
 . "${here}/agent-review-lib.sh"
@@ -153,6 +153,13 @@ else
         first_line="${first_line} | allow_red: $(head -c 300 "${INPUT_DIR}/allow-red-reason.txt" | head -n1 | iconv -c -f UTF-8 -t UTF-8 | sed "s/@/@${zwsp}/g")"
       fi
     fi
+    # A sonnet approval of a story that needs a Fable final (#1422) is not yet an approval: the comment
+    # says "needs fable final" and the label needs-fable-final stands until a Fable review approves.
+    needs_final=false
+    if [ "$MODEL" = sonnet ] && [ -n "${INPUT_DIR:-}" ] && [ -s "${INPUT_DIR}/pr-${n}/fable-required.txt" ] \
+      && [ "$("$here/agent-review-verdict.sh" "$work/sections/pr-${n}.md" 2> /dev/null || true)" = review:approve ]; then
+      needs_final=true
+    fi
     {
       echo "$first_line"
       echo
@@ -160,6 +167,11 @@ else
       if [ "$MODEL" = prereview ] && [[ "$want" =~ ^[0-9a-f]{40}$ ]]; then echo "Head: ${want}"; echo; fi
       head -c 60000 "$work/sections/pr-${n}.md" | iconv -c -f UTF-8 -t UTF-8 | grep -vxF "$footer" | sed "s/@/@${zwsp}/g" || true
       echo
+      if [ "$needs_final" = true ]; then
+        echo "needs fable final"
+        echo "($(head -c 200 "${INPUT_DIR}/pr-${n}/fable-required.txt" | head -n1 | tr -d '\r' | sed "s/@/@${zwsp}/g"))"
+        echo
+      fi
       echo "$footer"
     } > "$work/comment-${n}.md"
     if post "$n" "$work/comment-${n}.md"; then
@@ -173,8 +185,21 @@ else
         if handle_prereview "$n" "$work/sections/pr-${n}.md"; then add_note "#${n}: pre-review posted."; else status=1; fi
         continue
       fi
+      if [ "$needs_final" = true ]; then
+        if add_label "$n" needs-fable-final; then
+          gh api -X DELETE "repos/${REPO}/issues/${n}/labels/review%3Aapprove" > /dev/null 2>&1 || true
+          add_note "#${n}: approved on sonnet, but it needs a Fable final review (label needs-fable-final)."
+        else
+          status=1; add_note "#${n}: the label needs-fable-final could not be set."
+        fi
+        continue
+      fi
       label="$("$here/agent-review-verdict.sh" "$work/sections/pr-${n}.md")" || label=""
       if [ -n "$label" ] && set_label "$n" "$label"; then
+        # A Fable approval is the final review a sonnet approval was waiting for.
+        if [ "$MODEL" = fable ] && [ "$label" = review:approve ]; then
+          gh api -X DELETE "repos/${REPO}/issues/${n}/labels/needs-fable-final" > /dev/null 2>&1 || true
+        fi
         add_note "#${n}: review posted, label ${label}."
       else
         status=1

@@ -101,6 +101,25 @@ printf '{"commit":{"sha":"%s"}}\n' "$BASE_SHA" > "$STUB_DIR/repos_o_r_branches_f
 on_base ci.yml agent-review.yml
 green_ci "$BASE_SHA" 9001
 set_statuses "$BASE_SHA" '[]'
+# set_files <pr> <path>...  -> the files the PR changes
+set_files() {
+  local n="$1" body="" p; shift
+  for p in "$@"; do body="${body:+$body,}{\"filename\":\"$p\"}"; done
+  printf '[%s]\n' "$body" > "$STUB_DIR/repos_o_r_pulls_${n}_files.json"
+}
+# pr_body <pr> <text>  -> replace the PR's body
+pr_body() { jq --arg b "$2" '.body = $b' "$STUB_DIR/repos_o_r_pulls_${1}.json" > "$base/prb.json"; cp "$base/prb.json" "$STUB_DIR/repos_o_r_pulls_${1}.json"; }
+# issue_body <issue> <text>  -> replace the issue's body
+issue_body() { jq --arg b "$2" '.body = $b' "$STUB_DIR/repos_o_r_issues_${1}.json" > "$base/ib.json"; cp "$base/ib.json" "$STUB_DIR/repos_o_r_issues_${1}.json"; }
+# set_compare <from-sha> <to-sha> <file:additions:deletions>...  -> the round diff
+set_compare() {
+  local from="$1" to="$2" body="" s f a d; shift 2
+  for s in "$@"; do
+    f="${s%%:*}"; a="${s#*:}"; d="${a#*:}"; a="${a%%:*}"
+    body="${body:+$body,}{\"filename\":\"$f\",\"additions\":$a,\"deletions\":$d}"
+  done
+  printf '{"files":[%s]}\n' "$body" > "$STUB_DIR/repos_o_r_compare_${from}...${to}.json"
+}
 # set_comments <pr> <json-array>  -> the PR's comments
 set_comments() { printf '%s\n' "$2" > "$STUB_DIR/repos_o_r_issues_${1}_comments.json"; }
 # pre_json <id> <login> <created> <sha> <verdict line>  -> one pre-review comment
@@ -122,6 +141,7 @@ pr() {
   prereview_comment "$n" "$sha" APPROVE
   echo '{"check_runs":[{"name":"Format gate","conclusion":"success"},{"name":"Tests","conclusion":"failure"}]}' \
     > "$STUB_DIR/repos_o_r_commits_${sha}_check-runs.json"
+  set_files "$n" 'crates/x/src/a.rs'
   green_ci "$sha" "$((n + 5000))"
   set_statuses "$sha" '[]'
   issue "$((n + 100))"
@@ -156,7 +176,7 @@ pass "gate: good case saves brief, history and CI"
 
 MODEL=fable run_gate 7 || fail "fable refused"
 [ "$(cat "$base/outdir/model-id.txt")" = claude-fable-5-2 ] || fail "fable is not mapped to claude-fable-5-2"
-if MODEL=sonnet run_gate 7; then fail "a model outside opus and fable accepted"; fi
+if MODEL=gpt run_gate 7; then fail "a model outside the mapped ones accepted"; fi
 pass "gate: model ids mapped in one place; others refused"
 
 pr 8 open o/r '[]' 2020-01-01T00:00:00Z
@@ -493,6 +513,110 @@ if run_gate 95; then fail "a failed timeline read did not refuse"; fi
 mv "$base/t195.gone" "$STUB_DIR/repos_o_r_issues_195_timeline.json"
 pass "gate: earlier-reviews.md holds the trusted review comments of the issue's earlier PRs, never a pre-review, and fails closed"
 
+# ---- fix rounds run on sonnet (#1422)
+run_gate 7 || fail "test setup"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "the model chosen is not written to model.txt"
+MODEL=sonnet run_gate 7 || fail "sonnet refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/model-id.txt")" = claude-sonnet-5-5 ] || fail "sonnet is not mapped to claude-sonnet-5-5"
+MODEL=auto run_gate 7 || fail "auto refused on a first round PR: $(cat "$base/out")"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "auto on a first round PR is not the first-round model"
+grep -qx 'first round' "$base/outdir/pr-7/round-kind.txt" || fail "a first round PR is not marked first round"
+FIRST_ROUND_MODEL=fable MODEL=auto run_gate 7 || fail "FIRST_ROUND_MODEL refused"
+[ "$(cat "$base/outdir/model.txt")" = fable ] || fail "the first-round model is not a setting"
+if FIRST_ROUND_MODEL=sonnet MODEL=auto run_gate 7; then fail "sonnet accepted as the first-round model"; fi
+pass "gate: sonnet is mapped, auto on a first round is the first-round model setting"
+
+# a round 2 PR: issue 200 has a ROUND 2 FIXES section and round 1 was PR 99
+pr 99; pr 100
+issue_body 200 "## ROUND 2 FIXES
+
+1. a.rs:3: fix it
+
+The brief of 200."
+xref 200 99 100
+set_compare "$(sha_of 99)" "$(sha_of 100)" 'scripts/a.sh:10:5' 'tests/a_test.rs:900:100'
+MODEL=auto run_gate 100 || fail "auto on a round 2 PR refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/model.txt")" = sonnet ] || fail "a round 2 PR did not default to sonnet: $(cat "$base/outdir/model.txt")"
+[ "$(cat "$base/outdir/model-id.txt")" = claude-sonnet-5-5 ] || fail "the sonnet id is not written"
+grep -qx 'fix round 2' "$base/outdir/pr-100/round-kind.txt" || fail "round kind: $(cat "$base/outdir/pr-100/round-kind.txt")"
+[ "$(cat "$base/outdir/pr-100/prev-pr.txt")" = 99 ] || fail "the previous round PR is not 99"
+[ "$(cat "$base/outdir/pr-100/prev-head-sha.txt")" = "$(sha_of 99)" ] || fail "the previous round's head is not saved"
+[ "$(cat "$base/outdir/pr-100/round-lines.txt")" = 15 ] || fail "round code lines (tests excluded) are not 15: $(cat "$base/outdir/pr-100/round-lines.txt")"
+MODEL=opus run_gate 100 || fail "explicit opus refused"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "an explicit model did not win over the fix round choice"
+MODEL=fable run_gate 100 || fail "explicit fable refused"
+[ "$(cat "$base/outdir/model.txt")" = fable ] || fail "an explicit fable did not win"
+SONNET_FIX_ROUNDS=false MODEL=auto run_gate 100 || fail "refused with the setting off"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "SONNET_FIX_ROUNDS=false did not turn the choice off"
+pass "gate: a ROUND 2 PR defaults to sonnet, an explicit model wins, the choice is a setting"
+
+# a big round gets a full review
+set_compare "$(sha_of 99)" "$(sha_of 100)" 'scripts/a.sh:300:100' 'tests/a_test.rs:900:100'
+MODEL=auto run_gate 100 || fail "auto refused on a 400 line round"
+[ "$(cat "$base/outdir/model.txt")" = sonnet ] || fail "a round of exactly 400 code lines did not stay on sonnet"
+set_compare "$(sha_of 99)" "$(sha_of 100)" 'scripts/a.sh:300:101'
+MODEL=auto run_gate 100 || fail "auto refused on a 401 line round"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a round over 400 code lines did not get the first-round model"
+FIRST_ROUND_MODEL=fable MODEL=auto run_gate 100 || fail "refused"
+[ "$(cat "$base/outdir/model.txt")" = fable ] || fail "a big round does not use the first-round model setting"
+set_compare "$(sha_of 99)" "$(sha_of 100)" 'scripts/a.sh:30:11'
+ROUND_MAX_LINES=40 MODEL=auto run_gate 100 || fail "refused"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "ROUND_MAX_LINES is not a setting"
+pass "gate: a round over 400 changed code lines (tests excluded, a setting) gets the first-round model"
+
+# round 1 is not a fix round; a fix round with no earlier PR found is reviewed in full
+issue_body 200 "## ROUND 1 FIXES
+
+1. a.rs:3: fix it"
+set_compare "$(sha_of 99)" "$(sha_of 100)" 'scripts/a.sh:3:1'
+MODEL=auto run_gate 100 || fail "refused"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "ROUND 1 FIXES counted as a fix round of 2 or more"
+issue_body 200 "## ROUND 2 FIXES
+
+1. a.rs:3: fix it"
+xref 200 100
+MODEL=auto run_gate 100 || fail "refused"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a fix round with no earlier PR was sent to sonnet with no diff base"
+xref 200 99 100
+mv "$STUB_DIR/repos_o_r_compare_$(sha_of 99)...$(sha_of 100).json" "$base/cmp.gone"
+if MODEL=auto run_gate 100; then fail "a failed round diff read did not refuse"; fi
+grep -q 'round diff' "$base/out" || fail "a failed round diff read: no reason printed: $(cat "$base/out")"
+mv "$base/cmp.gone" "$STUB_DIR/repos_o_r_compare_$(sha_of 99)...$(sha_of 100).json"
+pass "gate: ROUND 1 is not a fix round, no earlier PR means a full review, a failed round diff read refuses"
+
+# a merge round: a new PR that replaces an earlier one, diffed against the replaced PR's last head
+pr 98; pr 101
+pr_body 101 "Replaces PR 98. Refs #201"
+set_compare "$(sha_of 98)" "$(sha_of 101)" 'scripts/a.sh:5:5'
+MODEL=auto run_gate 101 || fail "a merge round refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/model.txt")" = sonnet ] || fail "a merge round did not default to sonnet"
+grep -qx 'merge round' "$base/outdir/pr-101/round-kind.txt" || fail "a merge round is not marked"
+[ "$(cat "$base/outdir/pr-101/prev-head-sha.txt")" = "$(sha_of 98)" ] || fail "the merge round's diff base is not the replaced PR's head"
+# a group is reviewed in full when any PR is a first round
+MODEL=auto run_gate "101 7" || fail "a mixed group refused"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a group with a first round PR went to sonnet"
+pass "gate: a merge round counts as a fix round against the replaced PR's last head; a mixed group gets the first-round model"
+
+# Fable final: the label or a path
+pr 102
+issue 202 '[{"name":"fable-final"}]'
+MODEL=auto run_gate 102 || fail "refused"
+grep -q 'fable-final' "$base/outdir/pr-102/fable-required.txt" || fail "the fable-final label did not require a Fable final"
+pr 103
+run_gate 103 || fail "refused"
+[ ! -e "$base/outdir/pr-103/fable-required.txt" ] || fail "a plain PR requires a Fable final"
+for path in .github/workflows/x.yml ci/agent-review/prompt.md scripts/agent-review-gate.sh scripts/cargo-disk-guard.sh scripts/some-gate.sh; do
+  set_files 103 crates/x/src/a.rs "$path"
+  run_gate 103 || fail "refused"
+  [ -f "$base/outdir/pr-103/fable-required.txt" ] || fail "the path $path did not require a Fable final"
+done
+for path in crates/x/src/a.rs scripts/test-agent-review.sh docs/GATE_NOTES.md; do
+  set_files 103 "$path"
+  run_gate 103 || fail "refused"
+  [ ! -e "$base/outdir/pr-103/fable-required.txt" ] || fail "the path $path wrongly required a Fable final"
+done
+pass "gate: the fable-final label or a .github, ci, agent script, gate or guard path requires a Fable final"
+
 # ---- the review prompt (#1419): the lines are pinned
 PROMPT="$here/../ci/agent-review/prompt.md"
 for line in \
@@ -772,6 +896,25 @@ printf '## PR 32\n\nno verdict line\n' > "$base/review6.md"
 if run_publish MODEL=prereview MODEL_ID=deepseek/test-model-1 PRS=32 INPUT_DIR="$base/pubin" REVIEW="$base/review6.md"; then fail "a pre-review with no verdict did not turn the run red"; fi
 pass "publish: an owner question labels needs-po, an unparseable pre-review is red"
 
+# ---- publish: a sonnet approval of a story that needs a Fable final (#1422)
+echo "label fable-final" > "$base/pubin/pr-31/fable-required.txt"
+printf '## PR 31\n\nok\nVERDICT: APPROVE\n\n## PR 32\n\n1. a.rs:3: x\nVERDICT: CHANGES 1\n\n## PR 33\n\nok\nVERDICT: APPROVE\n' > "$base/review7.md"
+echo "label fable-final" > "$base/pubin/pr-32/fable-required.txt"
+run_publish MODEL=sonnet MODEL_ID=claude-sonnet-5-5 INPUT_DIR="$base/pubin" REVIEW="$base/review7.md" || fail "publish of a sonnet review failed: $(cat "$base/pub.out")"
+grep -qx 'needs fable final' "$STUB_DIR/posted-31.md" || fail "a sonnet approval of a Fable-final story does not say needs fable final"
+grep -q 'issues/31/labels -f labels\[\]=needs-fable-final' "$base/gh.log" || fail "needs-fable-final not set on PR 31"
+grep -q 'issues/31/labels -f labels\[\]=review:approve' "$base/gh.log" && fail "a sonnet approval of a Fable-final story got review:approve"
+grep -q 'issues/32/labels -f labels\[\]=review:changes' "$base/gh.log" || fail "a sonnet CHANGES on a Fable-final story lost its label"
+grep -q 'needs fable final' "$STUB_DIR/posted-32.md" && fail "a CHANGES review says needs fable final"
+grep -q 'issues/33/labels -f labels\[\]=review:approve' "$base/gh.log" || fail "a sonnet approval of an ordinary story lost review:approve"
+grep -q 'needs fable final' "$STUB_DIR/posted-33.md" && fail "an ordinary story needs a Fable final"
+run_publish MODEL=fable MODEL_ID=claude-fable-5-2 INPUT_DIR="$base/pubin" REVIEW="$base/review7.md" || fail "publish of a fable review failed: $(cat "$base/pub.out")"
+grep -q 'issues/31/labels -f labels\[\]=review:approve' "$base/gh.log" || fail "a Fable approval of a Fable-final story did not get review:approve"
+grep -q 'DELETE repos/o/r/issues/31/labels/needs-fable-final' "$base/gh.log" || fail "a Fable approval did not clear needs-fable-final"
+grep -q 'needs fable final' "$STUB_DIR/posted-31.md" && fail "a Fable approval says needs fable final"
+rm -f "$base/pubin/pr-31/fable-required.txt" "$base/pubin/pr-32/fable-required.txt"
+pass "publish: a sonnet approval of a Fable-final story says needs fable final and earns no approve label; a Fable approval clears it"
+
 # the stuck label job
 LBL="$here/agent-review-label-stuck.sh"
 [ -x "$LBL" ] || fail "missing script $LBL (red: the stuck label script does not exist yet)"
@@ -903,6 +1046,21 @@ grep -qx 'sub/n.txt' "$base/in/pr-51/changed-files.txt" || fail "the changed fil
 [ "$(wc -l < "$base/in/pr-51/files/a.txt" | tr -d ' ')" = 4 ] || fail "a changed file is not written in full"
 pass "materialize: diff, log, merge result and changed files written for the agent to Read"
 
+# the round diff: the new head against the previous round's head, only when the gate named one
+( cd "$repo" && git update-ref refs/review/prev-51 "$(git rev-parse refs/review/pr-52)" ) > /dev/null 2>&1
+git -C "$repo" show-ref --verify -q refs/review/prev-51 || fail "test repo setup failed (prev ref)"
+git -C "$repo" cat-file -e "$(git -C "$repo" rev-parse refs/review/pr-51):a.txt" || fail "test repo setup failed"
+printf 'x\n' > "$base/in/pr-51/prev-pr.txt"
+git -C "$repo" rev-parse refs/review/pr-52 > "$base/in/pr-51/prev-head-sha.txt"
+( cd "$repo" && env INPUT_DIR="$base/in" PRS="51 52" "$MAT" ) > "$base/mat2.out" 2>&1 || fail "materialize with a round diff failed: $(cat "$base/mat2.out")"
+[ -s "$base/in/pr-51/round-diff.patch" ] || fail "the round diff is not written"
+grep -q '^+four' "$base/in/pr-51/round-diff.patch" || fail "the round diff is not the change from the previous head to this head: $(head -n 20 "$base/in/pr-51/round-diff.patch")"
+grep -q 'ONE' "$base/in/pr-51/round-diff.patch" || fail "the round diff does not start from the previous round's head"
+[ ! -e "$base/in/pr-52/round-diff.patch" ] || fail "a round diff was written for a PR with no previous head"
+git -C "$repo" update-ref -d refs/review/prev-51
+if ( cd "$repo" && env INPUT_DIR="$base/in" PRS="51" "$MAT" ) > /dev/null 2>&1; then fail "a missing previous head did not refuse"; fi
+pass "materialize: the round diff is written against the previous round's head, and a missing ref refuses"
+
 # ---- the reviewer's file tools are scoped to the input folder (round 3)
 SETTINGS="$here/agent-review-settings.sh"
 ENC="$here/agent-review-scan-encoded.sh"
@@ -1026,6 +1184,11 @@ grep -q 'PREREVIEW_MODEL: \${{ vars.AGENT_OPENROUTER_MODEL }}' "$WF" || fail "th
 grep -q 'stuck_issues: \${{ steps.gate.outputs.stuck_issues }}' "$WF" || fail "the gate does not pass the stuck issues on"
 sed -n '/^  label-stuck:/,/^  agent:/p' "$WF" | grep -q 'issues: write' || fail "the stuck label job cannot write labels"
 sed -n '/^  label-stuck:/,/^  agent:/p' "$WF" | grep -q 'ANTHROPIC_API_KEY\|OPENROUTER_API_KEY' && fail "the stuck label job holds a model key"
+grep -Eq '^          - sonnet$' "$WF" && grep -Eq '^          - auto$' "$WF" || fail "sonnet and auto are not model options"
+grep -Eq '^        default: auto$' "$WF" || fail "the model dispatch default is not auto"
+grep -q 'MODEL: \${{ needs.gate.outputs.model }}' "$WF" || fail "publish does not get the model the gate chose"
+grep -q 'refs/review/prev-' "$WF" || fail "the previous round's head is not fetched for the round diff"
+grep -q 'ROUND_MAX_LINES: \${{ vars.ROUND_MAX_LINES }}' "$WF" || fail "the round size setting is not passed to the gate"
 pass "workflow: prereview runs on OpenRouter with the run's own key; a stuck loop is labeled by a job with no key"
 
 echo "all agent-review tests passed ($base)"

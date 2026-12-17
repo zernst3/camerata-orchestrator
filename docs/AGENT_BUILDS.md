@@ -209,6 +209,26 @@ gh workflow run agent-review.yml --ref main -f prs=1305 -f model=fable -f group=
 
 The row in the Actions list reads `review #<prs> | <model>`.
 
+**Which model reviews what.** The default `model` is `auto`; setting it to `opus`, `fable` or `sonnet`
+always wins. `sonnet` maps to `claude-sonnet-5-5` in `model_id`, the one place ids are mapped.
+
+| Review | Model with `auto` |
+|---|---|
+| First round of a story | `opus`, or `fable` when the repository variable `FIRST_ROUND_MODEL` says so |
+| Fix round (the issue has a `## ROUND N FIXES` section, N of 2 or more) or merge round (the PR body says `Replaces PR <n>`) of at most 400 changed code lines | `sonnet` (turn off with `SONNET_FIX_ROUNDS=false`) |
+| The same, over 400 changed code lines (tests excluded; `ROUND_MAX_LINES`) | the first-round model |
+| A fix round with no earlier PR found to diff against | the first-round model |
+| A group of PRs | the first-round model unless every PR qualifies for `sonnet` |
+| Final round of a story with the label `fable-final`, or a PR touching `.github/`, `ci/`, `scripts/agent-*` or a gate or guard script | `fable` is required (below) |
+
+The round diff is the new head against the previous round's head (for a merge round, the replaced PR's
+last head), written as `round-diff.patch` next to `earlier-reviews.md`; the gate counts its changed
+code lines from the compare API and refuses if it cannot read it. A `sonnet` approval of a story that
+needs a Fable final says `needs fable final` in its comment and sets the label `needs-fable-final`
+instead of `review:approve`; the story is not ready to merge until a Fable review approves it, which
+sets `review:approve` and clears the label. The gate writes `fable-required.txt` with the reason.
+`sonnet` still hunts a fail-open or security bug anywhere in the PR (see the fix-round rule).
+
 **No review until CI is green at the head.** A review spends money, so the gate checks first, and
 refuses without spending anything unless every required workflow has completed with success at the
 exact head sha the review will read. It reads the workflow runs at that sha for every event

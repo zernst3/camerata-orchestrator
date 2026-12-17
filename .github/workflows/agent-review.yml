@@ -38,13 +38,15 @@ on:
         type: string
         required: true
       model:
-        description: "opus (claude-opus-5-5) or fable (claude-fable-5-2, for security, gate and client-facing work), paid; or prereview, the cheap pre-review on the OpenRouter model of the repository variable AGENT_OPENROUTER_MODEL. A paid review needs an approving pre-review of the head. The ids are mapped in scripts/agent-review-gate.sh."
+        description: "auto (the default: sonnet for a fix round or merge round of at most 400 changed code lines, else the first-round model, opus unless FIRST_ROUND_MODEL says fable), or set one: sonnet (claude-sonnet-5-5), opus (claude-opus-5-5) or fable (claude-fable-5-2, for security, gate and client-facing work), paid; or prereview, the cheap pre-review on the OpenRouter model of the repository variable AGENT_OPENROUTER_MODEL. A paid review needs an approving pre-review of the head. The ids are mapped in scripts/agent-review-gate.sh."
         type: choice
         options:
+          - auto
           - opus
           - fable
+          - sonnet
           - prereview
-        default: opus
+        default: auto
       group:
         description: "true: one reviewer session sees every PR; false: one session per PR. A review-alone PR needs a run of its own either way."
         type: boolean
@@ -93,6 +95,8 @@ jobs:
       prs: ${{ steps.gate.outputs.prs }}
       model_id: ${{ steps.gate.outputs.model_id }}
       provider: ${{ steps.gate.outputs.provider }}
+      # The model the gate chose (auto is resolved there): opus, fable, sonnet or prereview.
+      model: ${{ steps.gate.outputs.model }}
       # Set when the gate refused at the pre-review cap: the issues to label prereview-stuck.
       stuck_issues: ${{ steps.gate.outputs.stuck_issues }}
     steps:
@@ -119,6 +123,12 @@ jobs:
           # The pre-review model (an OpenRouter deepseek/ slug, the agent build's model) and the safety
           # cap of pre-review loops per story (default 6). Both are repository variables.
           PREREVIEW_MODEL: ${{ vars.AGENT_OPENROUTER_MODEL }}
+          # With model auto: fix rounds use sonnet (SONNET_FIX_ROUNDS, default true) unless the round's
+          # diff is over ROUND_MAX_LINES changed code lines (default 400); then FIRST_ROUND_MODEL
+          # (opus or fable, default opus). Empty means the default in the gate script.
+          SONNET_FIX_ROUNDS: ${{ vars.SONNET_FIX_ROUNDS }}
+          FIRST_ROUND_MODEL: ${{ vars.FIRST_ROUND_MODEL }}
+          ROUND_MAX_LINES: ${{ vars.ROUND_MAX_LINES }}
           PREREVIEW_CAP: ${{ vars.PREREVIEW_CAP }}
           OUT_DIR: ${{ runner.temp }}/review-input
         run: ./scripts/agent-review-gate.sh
@@ -201,6 +211,12 @@ jobs:
             [[ "$want" =~ ^[0-9a-f]{40}$ ]] || { echo "bad head sha for #${n}" >&2; exit 1; }
             [[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$ ]] || { echo "bad base for #${n}" >&2; exit 1; }
             git fetch --no-tags origin "+refs/pull/${n}/head:refs/review/pr-${n}"
+            # A fix or merge round: the previous round's head too, for the round diff.
+            if [ -f "${INPUT_DIR}/pr-${n}/prev-pr.txt" ]; then
+              prev="$(tr -d '\n' < "${INPUT_DIR}/pr-${n}/prev-pr.txt")"
+              [[ "$prev" =~ ^[0-9]{1,9}$ ]] || { echo "bad previous PR for #${n}" >&2; exit 1; }
+              git fetch --no-tags origin "+refs/pull/${prev}/head:refs/review/prev-${n}"
+            fi
             git fetch --no-tags origin "+refs/heads/${base}:refs/remotes/origin/${base}"
             got="$(git rev-parse "refs/review/pr-${n}")"
             if [ "$got" != "$want" ]; then
@@ -431,7 +447,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PRS: ${{ needs.gate.outputs.prs }}
-          MODEL: ${{ inputs.model }}
+          MODEL: ${{ needs.gate.outputs.model }}
           MODEL_ID: ${{ needs.gate.outputs.model_id }}
           RUN_ID: ${{ github.run_id }}
           OUT: ${{ runner.temp }}/review-out
