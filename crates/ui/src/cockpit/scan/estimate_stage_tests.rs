@@ -178,6 +178,24 @@ async fn with_the_haiku_fix_switch_off_the_screen_names_the_fix_model_and_prices
     }
 }
 
+/// The project's Fix model setting wins over the switch and is named and priced.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_project_fix_model_setting_is_named_and_priced() {
+    let default = estimate_with("agent", None).await;
+    let opus = estimate_for_project(
+        "agent",
+        |project| project["step_models"]["fix"] = json!("claude-opus-5-5"),
+        None,
+    )
+    .await;
+    assert!(opus.contains("Fix stage on Claude Opus 5.5."), "{opus}");
+    assert!(
+        dollars_after(&opus, "fix stage about") > dollars_after(&default, "fix stage about") * 2.0,
+        "{default}\n{opus}"
+    );
+}
+
 /// Spend guard: a fix model with no list price reads "not priced", never $0.00.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
