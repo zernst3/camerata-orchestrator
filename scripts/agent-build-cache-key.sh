@@ -1,35 +1,37 @@
 #!/usr/bin/env bash
-# The one source of truth for the agent compile cache (#1361): the cargo flags, the cache key, the
-# build commands, the size tiers and the integrity check. Both .github/workflows/agent-build.yml
-# (restore and verify only) and .github/workflows/agent-cache-warm.yml (the only saver) call it, so
-# a flag change moves both jobs and cannot silently miss the cache. scripts/test-agent-build-cache.sh
-# pins that neither workflow writes a flag, a key part or a build command of its own.
+# The one source of truth for the agent compile cache (#1361): the cargo flags, the build commands,
+# the size tiers and the integrity check. Both .github/workflows/agent-build.yml (download, verify
+# and unpack only) and .github/workflows/agent-cache-warm.yml (the only job that builds and uploads
+# the tree) call it, so a flag change moves both jobs and cannot silently miss the cache.
+# scripts/test-agent-build-cache.sh pins that neither workflow writes a flag or a build command of
+# its own.
 #
-# The cache is an UNTRUSTED transport. The agent is root on its runner and can reach the Actions
-# runtime token, so it can save a cache entry on its own ref (main). The warm run therefore
-# publishes {key, digest} as an artifact of its own run (which another run cannot write), and the
-# agent job restores that exact key, recomputes the digest and keeps the tree only when it matches.
+# The compiled tree travels as an ARTIFACT of the warm run, never through actions/cache. The agent
+# is root on its runner and can reach the Actions runtime token, so it can save cache entries on main
+# and the cache action would unpack such an archive before anything checked it. An artifact can be
+# written only by the run that made it. The warm run also uploads a manifest with the tree's digest;
+# the agent job unpacks the tree into a staging folder and keeps it only when the digest matches.
 #
 #   agent-build-cache-key.sh env                  NAME=VALUE lines: the cargo env the agent runs with
 #   agent-build-cache-key.sh commands             the commands the warm build runs, one per line
-#   agent-build-cache-key.sh nonce                32 hex characters from the system's random source
-#   agent-build-cache-key.sh outputs <work-dir> <nonce>
-#                                                 key= and feat-sha= lines for GITHUB_OUTPUT
 #   agent-build-cache-key.sh fit <target-dir> <cap-mb> <names-file>
 #                                                 shrink a target dir under the cap; line 1 is the tier
-#   agent-build-cache-key.sh digest <dir>         content digest: names, modes, symlink targets, bytes
-#   agent-build-cache-key.sh manifest-write <file> <key> <digest>
-#   agent-build-cache-key.sh manifest-read <file> strict parse; prints key= and digest= lines
-#   agent-build-cache-key.sh verify <dir> <restore-outcome> <cache-hit> <key> <digest>
-#                                                 keep <dir> only when its digest is <digest>; else
-#                                                 delete it. Prints markdown for the run summary and
-#                                                 exits 0, except when a bad tree could not be deleted.
+#   agent-build-cache-key.sh digest <dir>         content digest: names, types, modes, link targets, bytes
+#   agent-build-cache-key.sh manifest-write <file> <feat-sha> <digest>
+#   agent-build-cache-key.sh manifest-read <file> strict parse; prints feat-sha= and digest= lines
+#   agent-build-cache-key.sh pack <dir> <archive> the tree as a gzip tar (a zip artifact would drop
+#                                                 the execute bits that build scripts need)
+#   agent-build-cache-key.sh fetch <repo> <dest>  download the latest successful warm run's two
+#                                                 artifacts (needs GH_TOKEN with actions: read)
+#   agent-build-cache-key.sh install <archive> <manifest> <target-dir> <download-seconds>
+#                                                 unpack into <target-dir>.staging, compare the
+#                                                 digest, move into place on a match; otherwise
+#                                                 delete everything and say why. Prints markdown for
+#                                                 the run summary and exits 0, except when a bad tree
+#                                                 could not be deleted.
 #
 # Kept to bash 3.2 (the tests run on a Mac too).
 set -euo pipefail
-
-# Bump the version to start a new cache lineage (an old one then ages out on its own).
-KEY_PREFIX="agent-cache-v1"
 
 mode="${1:-}"
 
@@ -41,32 +43,49 @@ sha_of() {
   fi
 }
 
-valid_key() { printf '%s\n' "$1" | grep -Eq '^agent-cache-v[0-9]+-[A-Za-z0-9]+-[0-9a-f]{16}-[0-9a-f]{16}-[0-9a-f]{40}-[0-9a-f]{32}$'; }
+valid_sha() { printf '%s\n' "$1" | grep -Eq '^[0-9a-f]{40}$'; }
 valid_digest() { printf '%s\n' "$1" | grep -Eq '^[0-9a-f]{64}$'; }
 
-# A digest over every entry: its name, its mode, a symlink's target and a file's bytes, in sorted
-# order. A name with a newline and any special file (fifo, socket, device) make it fail, so it
-# cannot be fooled by a name that forges a line, and a cache holds only files, folders and links.
+# A digest over every entry: its name, its type, its mode, a symlink's target and a file's bytes, in
+# sorted order. A name or a link target with a newline and any special file (fifo, socket, device)
+# make it fail, so a name cannot forge a line, and a cache holds only files, folders and links.
 digest_of() {
-  local d="$1" body hasher
+  local d="$1" body hasher nl
+  nl=$'\n'
   [ -d "$d" ] || return 1
-  if [ -n "$(find "$d" -name $'*\n*' -print -quit)" ]; then return 1; fi
+  if [ -n "$(find "$d" -name "*${nl}*" -print -quit)" ]; then return 1; fi
   if [ -n "$(find "$d" ! -type f ! -type d ! -type l -print -quit)" ]; then return 1; fi
   if command -v sha256sum > /dev/null 2>&1; then hasher=(sha256sum); else hasher=(shasum -a 256); fi
   body="$(
     cd "$d"
     echo "modes"
-    if stat -c '%a' . > /dev/null 2>&1; then
-      find . -print0 | LC_ALL=C sort -z | xargs -0 stat -c '%a %n'
+    if stat -c '%F %a' . > /dev/null 2>&1; then
+      find . -print0 | LC_ALL=C sort -z | xargs -0 stat -c '%F %a %n'
     else
-      find . -print0 | LC_ALL=C sort -z | xargs -0 stat -f '%Lp %N'
+      find . -print0 | LC_ALL=C sort -z | xargs -0 stat -f '%HT %Lp %N'
     fi
     echo "links"
-    find . -type l -exec sh -c 'for p; do printf "%s -> %s\n" "$p" "$(readlink "$p")"; done' sh {} + | LC_ALL=C sort
+    links="$(
+      while IFS= read -r -d '' p; do
+        t="$(readlink "$p")"
+        if [[ "$t" == *"$nl"* ]]; then exit 1; fi
+        printf '%s -> %s\n' "$p" "$t"
+      done < <(find . -type l -print0) | LC_ALL=C sort
+    )" || exit 1
+    printf '%s\n' "$links"
     echo "files"
     find . -type f -exec "${hasher[@]}" {} + | LC_ALL=C sort
   )" || return 1
   printf '%s\n' "$body" | sha_of
+}
+
+# Delete a path and fail loudly when it is still there.
+delete_or_die() {
+  rm -rf "${1:?}"
+  if [ -e "$1" ]; then
+    echo "agent-build-cache-key: could not delete ${1}; failing the run rather than starting the agent on an unverified cache" >&2
+    exit 1
+  fi
 }
 
 case "$mode" in
@@ -81,35 +100,6 @@ case "$mode" in
     # The two commands an agent runs most: compile every test binary, and clippy on all targets.
     echo "cargo test --locked --workspace --no-run"
     echo "cargo clippy --locked --workspace --all-targets"
-    ;;
-  nonce)
-    od -An -N16 -tx1 /dev/urandom | tr -d ' \n'
-    echo
-    ;;
-  outputs)
-    work="${2:?usage: $0 outputs <work-dir> <nonce>}"
-    nonce="${3:?usage: $0 outputs <work-dir> <nonce>}"
-    if ! printf '%s\n' "$nonce" | grep -Eq '^[0-9a-f]{32}$'; then
-      echo "agent-build-cache-key: the nonce must be 32 hex characters" >&2
-      exit 1
-    fi
-    # The image tag is a hash of the Dockerfile, the toolchain file and the install scripts, so it
-    # is the "image digest" part of the key. `tag` needs no docker.
-    tag="$("${work}/scripts/in-test-image.sh" tag)"
-    img="${tag#*:}"
-    lock="$(sha_of < "${work}/Cargo.lock" | cut -c1-16)"
-    if [ -f "${work}/rust-toolchain.toml" ]; then
-      tool="$(sha_of < "${work}/rust-toolchain.toml" | cut -c1-16)"
-    elif [ -f "${work}/rust-toolchain" ]; then
-      tool="$(sha_of < "${work}/rust-toolchain" | cut -c1-16)"
-    else
-      echo "agent-build-cache-key: no rust-toolchain(.toml) in ${work}" >&2
-      exit 1
-    fi
-    head_sha="$(git -C "$work" rev-parse HEAD)"
-    # The nonce is known only to the warm run that saves, so no other run can take this key first.
-    echo "key=${KEY_PREFIX}-${img}-${tool}-${lock}-${head_sha}-${nonce}"
-    echo "feat-sha=${head_sha}"
     ;;
   fit)
     t="${2:?usage: $0 fit <target-dir> <cap-mb> <names-file>}"
@@ -156,18 +146,18 @@ case "$mode" in
   digest)
     d="${2:?usage: $0 digest <dir>}"
     if ! out="$(digest_of "$d")"; then
-      echo "agent-build-cache-key: cannot digest ${d} (missing, a name with a newline or a special file)" >&2
+      echo "agent-build-cache-key: cannot digest ${d} (missing, a name or link target with a newline or a special file)" >&2
       exit 1
     fi
     echo "$out"
     ;;
   manifest-write)
-    f="${2:?usage: $0 manifest-write <file> <key> <digest>}"
-    key="${3:?key}"
+    f="${2:?usage: $0 manifest-write <file> <feat-sha> <digest>}"
+    fs="${3:?feat sha}"
     dig="${4:?digest}"
-    valid_key "$key" || { echo "agent-build-cache-key: malformed key" >&2; exit 1; }
+    valid_sha "$fs" || { echo "agent-build-cache-key: malformed feat sha" >&2; exit 1; }
     valid_digest "$dig" || { echo "agent-build-cache-key: malformed digest" >&2; exit 1; }
-    printf 'key=%s\ndigest=%s\n' "$key" "$dig" > "$f"
+    printf 'feat-sha=%s\ndigest=%s\n' "$fs" "$dig" > "$f"
     ;;
   manifest-read)
     f="${2:?usage: $0 manifest-read <file>}"
@@ -175,55 +165,89 @@ case "$mode" in
     [ "$(wc -l < "$f" | tr -d ' ')" -eq 2 ] || { echo "agent-build-cache-key: the manifest is not exactly two lines" >&2; exit 1; }
     l1="$(sed -n 1p "$f")"
     l2="$(sed -n 2p "$f")"
-    case "$l1" in key=*) ;; *) echo "agent-build-cache-key: manifest line 1 is not key=" >&2; exit 1 ;; esac
+    case "$l1" in feat-sha=*) ;; *) echo "agent-build-cache-key: manifest line 1 is not feat-sha=" >&2; exit 1 ;; esac
     case "$l2" in digest=*) ;; *) echo "agent-build-cache-key: manifest line 2 is not digest=" >&2; exit 1 ;; esac
-    valid_key "${l1#key=}" || { echo "agent-build-cache-key: malformed key in the manifest" >&2; exit 1; }
+    valid_sha "${l1#feat-sha=}" || { echo "agent-build-cache-key: malformed feat sha in the manifest" >&2; exit 1; }
     valid_digest "${l2#digest=}" || { echo "agent-build-cache-key: malformed digest in the manifest" >&2; exit 1; }
     echo "$l1"
     echo "$l2"
     ;;
-  verify)
-    d="${2:?usage: $0 verify <dir> <restore-outcome> <cache-hit> <key> <digest>}"
-    outcome="${3:-}"
-    hit="${4:-}"
-    key="${5:-}"
-    want="${6:-}"
+  pack)
+    d="${2:?usage: $0 pack <dir> <archive>}"
+    out="${3:?archive}"
+    [ -d "$d" ] || { echo "agent-build-cache-key: ${d} is not a directory" >&2; exit 1; }
+    # Level 1: the build output is mostly object files and the speed matters more than the last bytes.
+    tar -cf - -C "$d" . | gzip -1 > "$out"
+    ;;
+  fetch)
+    repo="${2:?usage: $0 fetch <repo> <dest>}"
+    dest="${3:?dest}"
+    # The latest successful run of the warm workflow on main. Only that workflow's own runs on main
+    # count; an agent run cannot add one (its token has no actions: write).
+    run_id="$(gh run list --repo "$repo" --workflow agent-cache-warm.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+    case "$run_id" in
+      '' | null | *[!0-9]*) echo "agent-build-cache-key: no successful warm run on main" >&2; exit 1 ;;
+    esac
+    echo "warm run: ${run_id}"
+    mkdir -p "$dest"
+    gh run download "$run_id" --repo "$repo" --name cache-manifest --dir "${dest}/manifest"
+    gh run download "$run_id" --repo "$repo" --name compile-cache --dir "${dest}/tree"
+    ;;
+  install)
+    archive="${2:?usage: $0 install <archive> <manifest> <target-dir> <download-seconds>}"
+    manifest="${3:?manifest}"
+    target="${4:?target dir}"
+    dl_seconds="${5:-0}"
+    staging="${target}.staging"
     started="$(date +%s)"
     why=""
     kept=false
-    if [ -z "$key" ] || [ -z "$want" ]; then
-      why="no manifest (the warm run's artifact is missing, expired or unreadable)"
-    elif [ "$outcome" != success ]; then
-      why="the restore step did not succeed (${outcome:-unknown})"
-    elif [ "$hit" != true ]; then
-      why="restore miss (no entry for the exact key)"
-    elif ! got="$(digest_of "$d")"; then
-      why="digest mismatch: the restored tree could not be digested (a special file or an odd name)"
-    elif [ "$got" != "$want" ]; then
-      why="digest mismatch: the restored tree is not what the warm run saved"
+    feat=""
+    want=""
+    delete_or_die "$staging"
+    if ! mo="$("$0" manifest-read "$manifest" 2> /dev/null)"; then
+      why="no usable manifest (the warm run's artifact is missing, expired or malformed)"
+    elif [ ! -f "$archive" ]; then
+      why="no archive (the warm run's tree artifact is missing or expired)"
     else
-      kept=true
-    fi
-    echo "### Agent compile cache"
-    if [ "$kept" = true ]; then
-      size_kb="$(du -sk "$d" | cut -f1)"
-      echo "- result: hit, digest verified against the warm run's manifest"
-      echo "- key: \`${key}\`"
-      echo "- restored size: $(( size_kb / 1024 )) MiB"
-    else
-      echo "- result: cold build, ${why}"
-      if [ -n "$key" ]; then echo "- key asked for: \`${key}\`"; fi
-      # Whatever was restored is deleted, never used.
-      rm -rf "${d:?}"
-      if [ -e "$d" ]; then
-        echo "agent-build-cache-key: could not delete the unverified cache at ${d}; failing the run rather than starting the agent on it" >&2
-        exit 1
+      feat="$(printf '%s\n' "$mo" | sed -n 's/^feat-sha=//p')"
+      want="$(printf '%s\n' "$mo" | sed -n 's/^digest=//p')"
+      if ! listing="$(tar -tzf "$archive" 2> /dev/null)"; then
+        why="the archive could not be read"
+      elif printf '%s\n' "$listing" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+        why="the archive names a path outside its folder (unsafe)"
+      else
+        mkdir -p "$staging"
+        if ! tar -xzf "$archive" -C "$staging" -p --no-same-owner 2> /dev/null; then
+          why="the archive could not be unpacked"
+        elif ! got="$(digest_of "$staging")"; then
+          why="digest mismatch: the unpacked tree could not be digested (a special file or an odd name)"
+        elif [ "$got" != "$want" ]; then
+          why="digest mismatch: the unpacked tree is not what the warm run digested"
+        else
+          kept=true
+        fi
       fi
     fi
-    echo "- verify time: $(( $(date +%s) - started )) s"
+    delete_or_die "$target"
+    echo "### Agent compile cache"
+    if [ "$kept" = true ]; then
+      mkdir -p "$(dirname "$target")"
+      mv "$staging" "$target"
+      size_kb="$(du -sk "$target" | cut -f1)"
+      echo "- result: hit, digest verified against the warm run's manifest (feat ${feat})"
+      echo "- size: $(( size_kb / 1024 )) MiB unpacked"
+    else
+      echo "- result: cold build, ${why}"
+      # Whatever was downloaded or unpacked is deleted, never used.
+      delete_or_die "$staging"
+      rm -f "$archive" "$manifest"
+    fi
+    echo "- download time: ${dl_seconds} s"
+    echo "- verify time (unpack and digest): $(( $(date +%s) - started )) s"
     ;;
   *)
-    echo "usage: $0 env | commands | nonce | outputs <work-dir> <nonce> | fit <target-dir> <cap-mb> <names-file> | digest <dir> | manifest-write <file> <key> <digest> | manifest-read <file> | verify <dir> <outcome> <hit> <key> <digest>" >&2
+    echo "usage: $0 env | commands | fit <target-dir> <cap-mb> <names-file> | digest <dir> | manifest-write <file> <feat-sha> <digest> | manifest-read <file> | pack <dir> <archive> | fetch <repo> <dest> | install <archive> <manifest> <target-dir> <download-seconds>" >&2
     exit 2
     ;;
 esac

@@ -8,14 +8,13 @@ run-name: "#${{ inputs.issue }} | ${{ inputs.provider == 'openrouter' && inputs.
 # never `pull_request_target`, so nothing a stranger writes on a public repository starts it.
 # How to dispatch, what the gate checks, the trust model and the cost cap: docs/AGENT_BUILDS.md.
 #
-# Five jobs, credentials split so no job holds both a model key and a write token:
+# Four jobs, credentials split so no job holds both a model key and a write token:
 #
 #   gate      no environment, no key. contents: read, issues: read. Checks the issue's author, its
 #             `agent-build` and `refined` labels and the dispatching actor (scripts/agent-build-gate.sh), and
 #             saves the issue BODY (never a comment) as the brief.
-#   cache-manifest  no environment, no key. actions: read only. Reads the {key, digest} manifest the
-#             warm workflow uploaded as its own run's artifact (docs/AGENT_BUILDS.md, "Compile cache").
-#   agent     environment agent-pilot (the key), contents: read. The agent process gets
+#   agent     environment agent-pilot (the key), contents: read and actions: read (only the compile
+#             cache download step uses the token; see the permissions comment below). The agent process gets
 #             ANTHROPIC_API_KEY and no GitHub token in its environment. It builds in the pinned test container, commits
 #             on a local branch and hands over a git bundle, a summary and the JSON result.
 #   report    runs only after a failure: labels the issue, comments and logs the failure (below).
@@ -120,58 +119,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Finds the latest successful run of the warm workflow on main and reads the {key, digest}
-  # manifest that run uploaded as ITS OWN artifact, a place no other run can write. It holds
-  # actions: read only (to list runs and download one artifact), no key, no environment and no
-  # agent code, and every step continues on error: with no manifest the agent job builds cold.
-  cache-manifest:
-    name: Compile cache manifest (from the warm run)
-    needs: gate
-    if: ${{ !inputs.smoke }}
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    outputs:
-      key: ${{ steps.read.outputs.key }}
-      digest: ${{ steps.read.outputs.digest }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          path: trusted
-          sparse-checkout: scripts/agent-build-cache-key.sh
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: Download the latest warm run's manifest
-        id: fetch
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          run_id="$(gh run list --repo "$REPO" --workflow agent-cache-warm.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
-          case "$run_id" in
-            '' | null | *[!0-9]*) echo "no successful warm run on main"; exit 1 ;;
-          esac
-          echo "warm run: ${run_id}"
-          gh run download "$run_id" --repo "$REPO" --name cache-manifest --dir "${RUNNER_TEMP}/manifest"
-      - name: Read the manifest strictly
-        id: read
-        if: ${{ steps.fetch.outcome == 'success' }}
-        continue-on-error: true
-        run: |
-          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" manifest-read "${RUNNER_TEMP}/manifest/manifest.txt" >> "$GITHUB_OUTPUT"
-
   agent:
     name: Agent (builds in the test container)
-    needs: [gate, cache-manifest]
-    # Runs after a skipped (smoke) or failed manifest job too: no manifest means a cold build.
-    if: ${{ always() && needs.gate.result == 'success' }}
+    needs: gate
     runs-on: ubuntu-24.04-arm
     # The agent's own wall clock; the turn and dollar caps below stop a run sooner.
     timeout-minutes: 180
     environment: agent-pilot
+    # actions: read is for ONE step, "Download the compile cache": reading another run's artifacts
+    # needs it (`gh run download`). A job's permissions cannot be narrower per step, so the job's
+    # token carries it, and it is passed only to that step's environment; the agent process runs
+    # under `env -i`. The repository is public, so run and artifact data is readable by anyone, and
+    # actions: read adds no write. A separate download job would need a second 6 GB hop through an
+    # artifact of this run to avoid it. This job holds no write permission at all.
     permissions:
+      actions: read
       contents: read
     steps:
       # The workflow's own ref: the trusted scripts and prompt. Never the base branch's copies.
@@ -209,37 +171,34 @@ jobs:
         # Every build starts from feat, which has the script. An old base has none and fails here,
         # loudly: the report job says so. The base's own copy runs, never the trusted one.
         run: ./scripts/in-test-image.sh image
-      # The compile cache (docs/AGENT_BUILDS.md, "Compile cache"). This job only RESTORES it, with
-      # the restore-only action: the plain cache action saves in its post step, and agent-written
-      # code (build scripts, proc macros, tests) runs in this job, so a save from here could carry
-      # agent-made artifacts into later runs. Only the warm workflow (agent-cache-warm.yml, run on
-      # main, building feat's head, no agent) saves.
-      #
-      # The cache is an untrusted transport: the agent can reach the Actions runtime token, so a
-      # run on main may have saved an entry of its own. So this job restores EXACTLY the key the
-      # cache-manifest job read from the warm run's artifact (no prefix fallback), and the
-      # verify step, run from the trusted copy of the script before the agent starts, keeps the
-      # tree only when its content digest equals the warm run's. Any other case deletes it and
-      # builds cold. A cache problem never fails the build, except when an unverified tree cannot
-      # be deleted (then the run stops before the agent starts).
-      - name: Restore the compile cache (the warm run's exact key)
-        id: cache
-        if: ${{ !inputs.smoke && needs.cache-manifest.outputs.key != '' }}
+      # The compile cache (docs/AGENT_BUILDS.md, "Compile cache"). This job never saves anything and
+      # uses no cache action. The warm workflow (agent-cache-warm.yml, run on main, building feat's
+      # head, no agent) uploads the compiled tree and a digest manifest as artifacts of its OWN run,
+      # which only that run can write; an agent run could write a cache entry on main, so a cache
+      # is not a channel to trust. This job downloads both from the latest successful warm run on
+      # main, unpacks the tree into a staging folder and keeps it only when its digest equals the
+      # manifest's. Any other case deletes everything downloaded and builds cold. A problem here
+      # never fails the build, except when an unverified tree cannot be deleted (then the run stops
+      # before the agent starts). The download step alone gets the token.
+      - name: Download the compile cache from the warm run
+        id: download
+        if: ${{ !inputs.smoke }}
         continue-on-error: true
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: work/target/test-image
-          key: ${{ needs.cache-manifest.outputs.key }}
-      - name: Verify the compile cache against the warm run's digest
-        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          started="$(date +%s)"
+          rc=0
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" fetch "$REPO" "${RUNNER_TEMP}/cache-dl" || rc=$?
+          echo "seconds=$(( $(date +%s) - started ))" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+      - name: Verify and unpack the compile cache
         if: ${{ !inputs.smoke }}
         env:
-          RESTORE_OUTCOME: ${{ steps.cache.outcome }}
-          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
-          MANIFEST_KEY: ${{ needs.cache-manifest.outputs.key }}
-          MANIFEST_DIGEST: ${{ needs.cache-manifest.outputs.digest }}
+          DOWNLOAD_SECONDS: ${{ steps.download.outputs.seconds || 0 }}
         run: |
-          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" verify work/target/test-image "$RESTORE_OUTCOME" "$CACHE_HIT" "$MANIFEST_KEY" "$MANIFEST_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" install "${RUNNER_TEMP}/cache-dl/tree/tree.tar.gz" "${RUNNER_TEMP}/cache-dl/manifest/manifest.txt" "${GITHUB_WORKSPACE}/work/target/test-image" "$DOWNLOAD_SECONDS" >> "$GITHUB_STEP_SUMMARY"
       - name: Prepare the branch
         working-directory: work
         env:

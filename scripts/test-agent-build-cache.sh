@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # script-test-runner: linux
-# Text and behavior tests for the agent compile cache (#1361). The cache is an untrusted transport:
-# the agent job restores one exact key and checks it against a digest the warm workflow published
-# as an artifact of its own run, so an entry an agent saved with the runtime token never reaches a
-# later run. Also pinned: the agent job only restores, the warm workflow only saves, every cache
-# action is pinned by commit SHA and both jobs take the cargo flags, the key parts and the build
-# commands from scripts/agent-build-cache-key.sh.
+# Text and behavior tests for the agent compile cache (#1361). The compiled tree travels as the warm
+# workflow's own run artifact, never through actions/cache: an agent run can write cache entries on
+# main (it holds the Actions runtime token) and the cache action unpacks an archive before anything
+# checks it, while an artifact can be written only by the run that made it. The agent job downloads
+# that artifact, unpacks it into a staging folder and keeps it only when its digest equals the one
+# in the warm run's manifest. Also pinned: both jobs take the cargo flags and the build commands from
+# scripts/agent-build-cache-key.sh and every action is pinned by commit SHA.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$here/.."
@@ -19,111 +20,93 @@ fail() { echo "FAIL: $1" >&2; exit 1; }
 [ -f "$Wm" ] || fail "no .github/workflows/agent-cache-warm.yml"
 [ -f "$S" ] || fail "no scripts/agent-build-cache-key.sh"
 
+# No cache action anywhere in either workflow, in any letter case: not a restore, not a save, not
+# the plain action (which saves in its post step).
+grep -Eiq 'actions/cache' "$A" && fail "agent-build.yml names actions/cache"
+grep -Eiq 'actions/cache' "$Wm" && fail "the warm workflow names actions/cache"
+grep -Eiq 'restore-keys|lookup-only|cache-hit' "$A" "$Wm" && fail "a cache key fallback or lookup is still in a workflow"
+
 agent="$(awk '/^  agent:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$A")"
 [ -n "$agent" ] || fail "no agent job"
-cm="$(awk '/^  cache-manifest:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$A")"
-[ -n "$cm" ] || fail "no cache-manifest job"
+grep -Eq '^  cache-manifest:' "$A" && fail "the cache-manifest job is still there"
 
-# agent_job_has_no_cache_save: only the restore-only action, never the plain action (it saves in its
-# post step) and never cache/save.
-printf '%s\n' "$agent" | grep -Eiq 'uses: actions/cache/restore@[0-9a-f]{40}( |$)' || fail "agent job has no SHA-pinned actions/cache/restore"
-printf '%s\n' "$agent" | grep -Eiq 'actions/cache@' && fail "agent job uses the plain actions/cache (it saves in its post step)"
-printf '%s\n' "$agent" | grep -Eiq 'actions/cache/save' && fail "agent job uses actions/cache/save"
-printf '%s\n' "$agent" | grep -i 'uses: actions/cache' | grep -vqi 'actions/cache/restore@' && fail "agent job uses a cache action other than restore"
-# No other job of agent-build.yml touches a cache.
-[ "$(grep -ci 'actions/cache' "$A")" -eq 1 ] || fail "agent-build.yml names a cache action more than once"
+# The agent job: gate decides whether it runs, and Cancel still stops it (no always()).
+printf '%s\n' "$agent" | grep -Eq '^    needs: gate$' || fail "agent job does not simply need the gate"
+printf '%s\n' "$agent" | grep -Eq '^    if:' && fail "the agent job has an if: that could change what Cancel does"
+# The token: actions: read (to download another run's artifact) and contents: read, nothing more,
+# and it is handed to the download step alone.
+aperms="$(printf '%s\n' "$agent" | awk '/^    permissions:/{f=1;next} f&&/^    [a-z]/{exit} f' | sed 's/^ *//' | sort | tr '\n' ' ')"
+[ "$aperms" = "actions: read contents: read " ] || fail "agent permissions are not exactly actions: read and contents: read (got: $aperms)"
+dl="$(printf '%s\n' "$agent" | awk '/- name: Download the compile cache/{f=1;print;next} f&&/^      - /{exit} f')"
+[ -n "$dl" ] || fail "agent job has no Download the compile cache step"
+printf '%s\n' "$dl" | grep -q 'GH_TOKEN: ${{ github.token }}' || fail "the download step has no token"
+[ "$(printf '%s\n' "$agent" | grep -c 'github.token')" -eq 1 ] || fail "the token is given to more than the download step"
+grep -Eq -- 'gh run list .*--workflow agent-cache-warm.yml' "$S" || fail "fetch does not read the warm workflow's runs"
+grep -Eq -- 'gh run list .*--branch main' "$S" || fail "fetch does not limit itself to warm runs on main"
+grep -Eq -- 'gh run list .*--status success' "$S" || fail "fetch does not limit itself to successful warm runs"
+grep -Eq -- '--name compile-cache' "$S" && grep -Eq -- '--name cache-manifest' "$S" || fail "fetch does not download both artifacts"
+printf '%s\n' "$dl" | grep -q 'continue-on-error: true' || fail "the download step can fail the build"
+printf '%s\n' "$dl" | grep -q 'trusted/scripts/agent-build-cache-key.sh" fetch' || fail "the download does not run the trusted script"
+inst="$(printf '%s\n' "$agent" | awk '/- name: Verify and unpack the compile cache/{f=1;print;next} f&&/^      - /{exit} f')"
+[ -n "$inst" ] || fail "agent job has no verify and unpack step"
+printf '%s\n' "$inst" | grep -q 'trusted/scripts/agent-build-cache-key.sh" install' || fail "the unpack does not run the trusted copy of the script"
+printf '%s\n' "$inst" | grep -Eq 'if: *\$\{\{ *!inputs.smoke' || fail "the unpack step is not skipped on a smoke run"
+# Order: image, download, unpack, then the agent. The unpack never needs the token.
+printf '%s\n' "$inst" | grep -Eq 'GH_TOKEN|github.token' && fail "the unpack step holds the token"
+a1="$(printf '%s\n' "$agent" | grep -n -- '- name: Build or load the test image' | head -1 | cut -d: -f1)"
+a2="$(printf '%s\n' "$agent" | grep -n -- '- name: Download the compile cache' | head -1 | cut -d: -f1)"
+a3="$(printf '%s\n' "$agent" | grep -n -- '- name: Verify and unpack the compile cache' | head -1 | cut -d: -f1)"
+a4="$(printf '%s\n' "$agent" | grep -n -- '- name: Run the agent' | head -1 | cut -d: -f1)"
+[ "$a1" -lt "$a2" ] && [ "$a2" -lt "$a3" ] && [ "$a3" -lt "$a4" ] || fail "the order is not image, download, unpack, agent"
+# The summary shows the download time and the verify time separately.
+printf '%s\n' "$inst" | grep -q 'steps.download.outputs.seconds' || fail "the unpack step does not get the download time"
 
-# The cache is an untrusted transport: the agent job restores EXACTLY the key a trusted job read
-# from the warm run's manifest, with no restore-keys fallback.
-printf '%s\n' "$agent" | grep -Eiq 'restore-keys' && fail "agent job has a restore-keys fallback"
-printf '%s\n' "$agent" | grep -Eq 'key: *\$\{\{ *needs\.cache-manifest\.outputs\.key' || fail "the agent job's restore key is not the manifest's key"
-printf '%s\n' "$agent" | grep -Eq 'needs: *\[ *gate, *cache-manifest *\]' || fail "agent job does not need the cache-manifest job"
-# The verify step runs after the restore and before the agent starts, and it uses the trusted script.
-r="$(printf '%s\n' "$agent" | grep -n 'actions/cache/restore' | head -1 | cut -d: -f1)"
-v="$(printf '%s\n' "$agent" | grep -n 'agent-build-cache-key.sh" verify' | head -1 | cut -d: -f1)"
-g="$(printf '%s\n' "$agent" | grep -n -- '- name: Run the agent' | head -1 | cut -d: -f1)"
-[ -n "$v" ] || fail "agent job has no verify step"
-[ "$r" -lt "$v" ] || fail "the verify step is not after the restore"
-[ "$v" -lt "$g" ] || fail "the verify step is not before Run the agent"
-printf '%s\n' "$agent" | grep -q 'trusted/scripts/agent-build-cache-key.sh" verify' || fail "verify does not run the trusted copy of the script"
-
-# The manifest job: no key, no environment, actions: read only, reads the warm run's artifact, and
-# a failure never stops the build (the steps continue on error).
-cmperms="$(printf '%s\n' "$cm" | awk '/^    permissions:/{f=1;next} f&&/^    [a-z]/{exit} f' | sed 's/^ *//' | sort | tr '\n' ' ')"
-[ "$cmperms" = "actions: read " ] || fail "cache-manifest permissions are not exactly actions: read (got: $cmperms)"
-printf '%s\n' "$cm" | grep -Eq 'secrets\.|environment:' && fail "cache-manifest names a secret or an environment"
-printf '%s\n' "$cm" | grep -q 'agent-cache-warm.yml' || fail "cache-manifest does not read the warm workflow's runs"
-printf '%s\n' "$cm" | grep -Eq -- '--branch main' || fail "cache-manifest does not limit itself to warm runs on main"
-printf '%s\n' "$cm" | grep -Eq -- '--status success' || fail "cache-manifest does not limit itself to successful warm runs"
-printf '%s\n' "$cm" | grep -q 'agent-build-cache-key.sh" manifest-read' || fail "cache-manifest does not validate the manifest through the script"
-printf '%s\n' "$cm" | grep -q 'continue-on-error: true' || fail "cache-manifest steps do not continue on error"
-printf '%s\n' "$agent" | grep -Eq "if: .*always\(\) && needs\.gate\.result == 'success'" || fail "agent job does not run when the manifest job is skipped or failed"
-
-# The warm workflow: runs on main by dispatch and schedule, saves only, holds no key and no agent.
+# The warm workflow: runs on main by dispatch and schedule, holds no key and no agent.
 grep -Eq '^  workflow_dispatch:' "$Wm" || fail "warm workflow has no workflow_dispatch"
 grep -Eq '^  schedule:' "$Wm" || fail "warm workflow has no schedule"
 grep -Eq '^  (push|pull_request|pull_request_target|issues|issue_comment):' "$Wm" && fail "warm workflow has an untrusted trigger"
-grep -Eiq 'uses: actions/cache/save@[0-9a-f]{40}( |$)' "$Wm" || fail "warm workflow has no SHA-pinned actions/cache/save"
-grep -Eiq 'actions/cache@' "$Wm" && fail "warm workflow uses the plain actions/cache"
 grep -Eiq 'secrets\.|environment:|ANTHROPIC|OPENROUTER|claude|agent-pilot' "$Wm" && fail "warm workflow names a secret, an environment, a model key or claude"
 grep -Eiq -- '--append-system-prompt|CLAUDE_CODE|anthropic-ai' "$Wm" && fail "warm workflow has an agent step"
-# trusted_job_saves_only_from_feat_head: the checked-out code is feat's head, and the only save is
-# of the cache path.
 grep -q 'ref: feat/audit-report-export' "$Wm" || fail "warm workflow does not check out feat's head"
 grep -Eq 'ref: *\$\{\{ *inputs' "$Wm" && fail "warm workflow checks out an input-chosen ref"
-[ "$(grep -ci 'actions/cache/save@' "$Wm")" -eq 1 ] || fail "warm workflow must save exactly once"
 wperms="$(awk '/^permissions:/{f=1;next} f&&/^[a-z]/{exit} f' "$Wm" | sed 's/^ *//' | grep -v '^#' | grep -v '^$' | sort | tr '\n' ' ')"
 [ "$wperms" = "contents: read " ] || fail "warm workflow permissions are not exactly contents: read (got: $wperms)"
 grep -Eq '^    permissions:' "$Wm" && { jp="$(awk '/^    permissions:/{f=1;next} f&&/^    [a-z]/{exit} f' "$Wm" | sed 's/^ *//' | sort | tr '\n' ' ')"; [ "$jp" = "contents: read " ] || fail "warm job permissions are not exactly contents: read (got: $jp)"; }
-grep -q 'work/target/test-image' "$Wm" || fail "warm workflow does not save work/target/test-image"
-# An existing key is never proof the warm run saved it: no lookup-only skip, no cache-hit gate, and
-# a nonce only this run knows is part of the key.
-grep -Eiq 'lookup-only|cache-hit' "$Wm" && fail "warm workflow trusts an existing key (lookup-only or cache-hit)"
-grep -Eq 'agent-build-cache-key.sh" nonce' "$Wm" || fail "warm workflow does not make a nonce for its key"
-# The manifest is uploaded as the run's own artifact, only after a successful save, and holds a
-# digest of the directory as saved.
-wsave="$(grep -n 'actions/cache/save@' "$Wm" | head -1 | cut -d: -f1)"
-wup="$(grep -n 'actions/upload-artifact@' "$Wm" | head -1 | cut -d: -f1)"
-wdig="$(grep -n 'agent-build-cache-key.sh" digest' "$Wm" | head -1 | cut -d: -f1)"
-wfit="$(grep -n 'agent-build-cache-key.sh" fit' "$Wm" | head -1 | cut -d: -f1)"
-[ -n "$wup" ] || fail "warm workflow uploads no manifest"
-[ -n "$wdig" ] || fail "warm workflow computes no digest"
-[ "$wfit" -lt "$wdig" ] || fail "the digest is not computed after the size fit"
-[ "$wdig" -lt "$wsave" ] || fail "the digest is not computed before the save"
-[ "$wsave" -lt "$wup" ] || fail "the manifest is uploaded before the save"
-wupblock="$(awk '/uses: actions\/upload-artifact@/{f=1} f' "$Wm")"
-printf '%s\n' "$wupblock" | grep -Eq 'if: .*(success\(\)|!cancelled|always|failure)' && fail "the manifest upload can run after a failed save"
-printf '%s\n' "$wupblock" | grep -q 'name: cache-manifest' || fail "the manifest artifact is not named cache-manifest"
-grep -q 'agent-build-cache-key.sh" manifest-write' "$Wm" || fail "warm workflow does not write the manifest through the script"
-# No step between the save and the upload runs anything that could save again.
 grep -Eq 'ACTIONS_RUNTIME_TOKEN|ACTIONS_CACHE_URL' "$Wm" && fail "warm workflow touches the cache runtime directly"
+# The tree and the manifest are artifacts of this run, uploaded in that order (the manifest marks a
+# complete upload) with a short retention. An upload that fails fails the run (no continue-on-error).
+[ "$(grep -c 'actions/upload-artifact@' "$Wm")" -eq 2 ] || fail "warm workflow must upload exactly two artifacts"
+grep -q 'name: compile-cache' "$Wm" || fail "no compile-cache artifact"
+grep -q 'name: cache-manifest' "$Wm" || fail "no cache-manifest artifact"
+grep -q 'continue-on-error' "$Wm" && fail "a warm step continues on error"
+grep -Eq 'retention-days: *3$' "$Wm" || fail "artifact retention is not 3 days"
+[ "$(grep -Ec 'retention-days: *3$' "$Wm")" -eq 2 ] || fail "both artifacts need the 3 day retention"
+grep -q 'if-no-files-found: error' "$Wm" || fail "an empty upload does not fail"
+wfit="$(grep -n 'agent-build-cache-key.sh" fit' "$Wm" | head -1 | cut -d: -f1)"
+wdig="$(grep -n 'agent-build-cache-key.sh" digest' "$Wm" | head -1 | cut -d: -f1)"
+wpack="$(grep -n 'agent-build-cache-key.sh" pack' "$Wm" | head -1 | cut -d: -f1)"
+wup1="$(grep -n 'name: compile-cache' "$Wm" | head -1 | cut -d: -f1)"
+wman="$(grep -n 'agent-build-cache-key.sh" manifest-write' "$Wm" | head -1 | cut -d: -f1)"
+wup2="$(grep -n 'name: cache-manifest' "$Wm" | head -1 | cut -d: -f1)"
+[ -n "$wfit" ] && [ -n "$wdig" ] && [ -n "$wpack" ] && [ -n "$wman" ] || fail "warm workflow lacks fit, digest, pack or manifest-write"
+[ "$wfit" -lt "$wdig" ] && [ "$wdig" -lt "$wpack" ] && [ "$wpack" -lt "$wup1" ] && [ "$wup1" -lt "$wman" ] && [ "$wman" -lt "$wup2" ] || fail "the warm order is not fit, digest, pack, upload the tree, write the manifest, upload the manifest"
+wuptext="$(awk '/uses: actions\/upload-artifact@/{f=1} f' "$Wm")"
+printf '%s\n' "$wuptext" | grep -Eq 'if: ' && fail "an upload step has a condition, so it could run after a failure"
 
-# cache_actions_are_pinned_by_sha: every uses: in all three files is a 40-hex pin, and the restore
-# and the save are the same release of the action.
+# Every uses: in both files is a 40-hex pin.
 for f in "$A" "$Wm"; do
   bad="$(grep -E '^ *(- )?uses:' "$f" | grep -Ev '@[0-9a-f]{40}( |$)' || true)"
   [ -z "$bad" ] || fail "an action is not pinned by commit SHA in $f: $bad"
 done
-rs="$(grep -o 'actions/cache/restore@[0-9a-f]\{40\}' "$A" | cut -d@ -f2 | sort -u)"
-ss="$(grep -o 'actions/cache/save@[0-9a-f]\{40\}' "$Wm" | cut -d@ -f2 | sort -u)"
-[ -n "$rs" ] && [ "$rs" = "$ss" ] || fail "restore and save are not pinned to the same commit"
 
-# The key parts, the flags and the commands come from the one script, in both jobs.
+# The flags and the commands come from the one script, in both jobs.
 grep -q 'agent-build-cache-key.sh' "$A" || fail "agent-build.yml does not use the shared script"
-grep -q 'agent-build-cache-key.sh' "$Wm" || fail "warm workflow does not use the shared script"
-grep -Eq 'agent-build-cache-key.sh" *outputs' "$Wm" || fail "warm workflow does not take its key from the script"
 grep -Eq 'agent-build-cache-key.sh" *env' "$A" || fail "the agent step does not take its cargo env from the script"
 grep -Eq 'agent-build-cache-key.sh" *env' "$Wm" || fail "the warm build does not take its cargo env from the script"
 grep -Eq 'agent-build-cache-key.sh" *commands' "$Wm" || fail "the warm build does not take its commands from the script"
-grep -Eq 'agent-build-cache-key.sh" *digest' "$Wm" || fail "the warm build does not take its digest from the script"
-printf '%s\n' "$agent" | grep -Eq 'agent-build-cache-key.sh" *verify' || fail "the agent job does not verify through the same script"
-# No second copy of a flag, a key part or a build command in either file. RUSTFLAGS and the key
-# prefix and the cargo commands may only live in the script. (CARGO_TERM_COLOR is also set as a
-# workflow-wide display setting in agent-build.yml and never reaches the agent's env -i.)
 for f in "$A" "$Wm"; do
-  grep -Eq 'RUSTFLAGS *=|-D warnings|hashFiles|agent-cache-v[0-9]|cargo (test|clippy|build)' "$f" && fail "a flag, key part or command is written in $f instead of the shared script"
+  grep -Eq 'RUSTFLAGS *=|-D warnings|cargo (test|clippy|build)' "$f" && fail "a flag or command is written in $f instead of the shared script"
 done
-# The agent step fails closed when the shared env cannot be read (no silent run without RUSTFLAGS).
 printf '%s\n' "$agent" | grep -q 'shared cargo env' || fail "the agent step has no fail-closed check for the shared cargo env"
 
 # The script itself.
@@ -133,37 +116,13 @@ printf '%s\n' "$envout" | grep -qx 'CARGO_TERM_COLOR=always' || fail "script env
 cmds="$("$S" commands)"
 printf '%s\n' "$cmds" | grep -q 'cargo test --locked --workspace --no-run' || fail "script commands lack the workspace test compile"
 printf '%s\n' "$cmds" | grep -q 'cargo clippy --locked --workspace --all-targets' || fail "script commands lack clippy"
+grep -Eq 'nonce|KEY_PREFIX|restore-keys' "$S" && fail "the script still has a cache key or nonce"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-n1="$("$S" nonce)"
-n2="$("$S" nonce)"
-printf '%s' "$n1" | grep -Eq '^[0-9a-f]{32}$' || fail "nonce is not 32 hex characters"
-[ "$n1" != "$n2" ] || fail "two nonces are equal"
+sha="0123456789abcdef0123456789abcdef01234567"
 
-# outputs: a fixture work tree with a stub in-test-image.sh.
-mkdir -p "$tmp/w/scripts"
-printf '#!/bin/sh\necho camerata-test-image:abc123\n' > "$tmp/w/scripts/in-test-image.sh"
-chmod +x "$tmp/w/scripts/in-test-image.sh"
-echo 'lock one' > "$tmp/w/Cargo.lock"
-printf '[toolchain]\nchannel = "1.95.0"\n' > "$tmp/w/rust-toolchain.toml"
-git -C "$tmp/w" init -q
-git -C "$tmp/w" -c user.name=t -c user.email=t@t add -A
-git -C "$tmp/w" -c user.name=t -c user.email=t@t commit -qm c
-sha="$(git -C "$tmp/w" rev-parse HEAD)"
-o1="$("$S" outputs "$tmp/w" "$n1")"
-printf '%s\n' "$o1" | grep -Eq "^key=agent-cache-v[0-9]+-abc123-[0-9a-f]{16}-[0-9a-f]{16}-${sha}-${n1}$" || fail "key shape is wrong: $o1"
-printf '%s\n' "$o1" | grep -q 'restore-keys' && fail "outputs still print restore keys"
-printf '%s\n' "$o1" | grep -q "^feat-sha=${sha}$" || fail "outputs do not print the feat sha"
-"$S" outputs "$tmp/w" 'not a nonce' > /dev/null 2>&1 && fail "outputs accepted a malformed nonce"
-echo 'lock two' > "$tmp/w/Cargo.lock"
-o2="$("$S" outputs "$tmp/w" "$n1")"
-[ "$(printf '%s\n' "$o1" | grep '^key=')" != "$(printf '%s\n' "$o2" | grep '^key=')" ] || fail "a changed Cargo.lock does not change the key"
-echo 'x' >> "$tmp/w/rust-toolchain.toml"
-o3="$("$S" outputs "$tmp/w" "$n1")"
-[ "$(printf '%s\n' "$o2" | grep '^key=')" != "$(printf '%s\n' "$o3" | grep '^key=')" ] || fail "a changed toolchain does not change the key"
-
-# digest: covers file bytes, file modes, symlink targets and names.
+# digest: covers file bytes, file modes, entry types, symlink targets and names.
 mkd() { # <dir>
   d="$1"; mkdir -p "$d/a/b"
   printf 'one' > "$d/a/f1"; printf 'two' > "$d/a/b/f2"
@@ -186,45 +145,84 @@ mkd "$tmp/d6"; printf 'x' > "$tmp/d6/a/extra"
 [ "$g1" != "$("$S" digest "$tmp/d6")" ] || fail "digest ignores an added file"
 mkd "$tmp/d7"; mkfifo "$tmp/d7/a/pipe"
 "$S" digest "$tmp/d7" > /dev/null 2>&1 && fail "digest accepted a fifo"
+mkd "$tmp/d8"; ln -s "$(printf 'a\nb')" "$tmp/d8/a/nl"
+"$S" digest "$tmp/d8" > /dev/null 2>&1 && fail "digest accepted a symlink target with a newline"
+# A symlink and an empty folder of the same name and mode must not collide.
+mkdir -p "$tmp/e1" "$tmp/e2"; ln -s x "$tmp/e1/n"; mkdir "$tmp/e2/n"
+[ "$("$S" digest "$tmp/e1")" != "$("$S" digest "$tmp/e2")" ] || fail "a symlink and a folder digest the same"
 
 # manifest-write and manifest-read: strict.
-key="agent-cache-v1-abc123-0123456789abcdef-0123456789abcdef-${sha}-${n1}"
-"$S" manifest-write "$tmp/m1" "$key" "$g1"
+"$S" manifest-write "$tmp/m1" "$sha" "$g1"
 mo="$("$S" manifest-read "$tmp/m1")"
-printf '%s\n' "$mo" | grep -qx "key=${key}" || fail "manifest-read lost the key"
+printf '%s\n' "$mo" | grep -qx "feat-sha=${sha}" || fail "manifest-read lost the feat sha"
 printf '%s\n' "$mo" | grep -qx "digest=${g1}" || fail "manifest-read lost the digest"
-printf 'key=bad key\ndigest=%s\n' "$g1" > "$tmp/m2"
-"$S" manifest-read "$tmp/m2" > /dev/null 2>&1 && fail "manifest-read accepted a key with a space"
-printf 'key=%s\ndigest=xyz\n' "$key" > "$tmp/m3"
+printf 'feat-sha=%s\ndigest=xyz\n' "$sha" > "$tmp/m3"
 "$S" manifest-read "$tmp/m3" > /dev/null 2>&1 && fail "manifest-read accepted a short digest"
-printf 'key=%s\ndigest=%s\nextra=1\n' "$key" "$g1" > "$tmp/m4"
+printf 'feat-sha=nope\ndigest=%s\n' "$g1" > "$tmp/m2"
+"$S" manifest-read "$tmp/m2" > /dev/null 2>&1 && fail "manifest-read accepted a bad feat sha"
+printf 'feat-sha=%s\ndigest=%s\nextra=1\n' "$sha" "$g1" > "$tmp/m4"
 "$S" manifest-read "$tmp/m4" > /dev/null 2>&1 && fail "manifest-read accepted an extra line"
 "$S" manifest-read "$tmp/nonexistent" > /dev/null 2>&1 && fail "manifest-read accepted a missing file"
+"$S" manifest-write "$tmp/m5" "$sha" "short" > /dev/null 2>&1 && fail "manifest-write accepted a short digest"
 
-# verify: a restored tree is kept only when the digest matches; every other case deletes it, says why
+# pack and install: the round trip keeps modes and the digest; every failure deletes and says why,
 # and exits 0.
-vt="$tmp/v1"; mkd "$vt"
-out="$("$S" verify "$vt" success true "$key" "$g1")"
-[ -d "$vt" ] || fail "verify deleted a tree whose digest matches"
-printf '%s\n' "$out" | grep -qi 'hit' || fail "verify does not report a hit"
-vt="$tmp/v2"; mkd "$vt"; printf 'poison' > "$vt/a/f1"
-out="$("$S" verify "$vt" success true "$key" "$g1")" || fail "verify failed the run on a mismatch"
-[ ! -e "$vt" ] || fail "verify kept a tree whose digest does not match"
-printf '%s\n' "$out" | grep -qi 'mismatch' || fail "verify does not say mismatch"
-vt="$tmp/v3"; mkd "$vt"
-out="$("$S" verify "$vt" success true "" "")" || fail "verify failed on a missing manifest"
-[ ! -e "$vt" ] || fail "verify kept a tree with no manifest"
-printf '%s\n' "$out" | grep -qi 'manifest' || fail "verify does not say the manifest is missing"
-vt="$tmp/v4"; mkd "$vt"
-"$S" verify "$vt" failure true "$key" "$g1" > /dev/null || fail "verify failed on a failed restore"
-[ ! -e "$vt" ] || fail "verify kept a tree after a failed restore"
-vt="$tmp/v5"; mkd "$vt"
-"$S" verify "$vt" success false "$key" "$g1" > /dev/null || fail "verify failed on a restore miss"
-[ ! -e "$vt" ] || fail "verify kept a tree after a restore miss"
-vt="$tmp/v6"; mkd "$vt"; mkfifo "$vt/a/pipe"
-"$S" verify "$vt" success true "$key" "$g1" > /dev/null || fail "verify failed on an unreadable tree"
-[ ! -e "$vt" ] || fail "verify kept a tree it could not digest"
-"$S" verify "$tmp/never-made" skipped false "" "" > /dev/null || fail "verify failed when nothing was restored"
+mkdir -p "$tmp/src/cargo-home" "$tmp/src/debug"
+printf 'dep' > "$tmp/src/cargo-home/dep.crate"
+printf '#!/bin/sh\necho hi\n' > "$tmp/src/debug/build-script"
+chmod 755 "$tmp/src/debug/build-script"
+ln -s ../cargo-home/dep.crate "$tmp/src/debug/link"
+gs="$("$S" digest "$tmp/src")"
+"$S" pack "$tmp/src" "$tmp/tree.tar.gz"
+[ -s "$tmp/tree.tar.gz" ] || fail "pack made no archive"
+"$S" manifest-write "$tmp/man" "$sha" "$gs"
+inst_run() { # <archive> <manifest> <target> : install deletes its inputs, so give it copies
+  ia="$1"; im="$2"
+  if [ -f "$1" ]; then cp "$1" "$tmp/in.archive"; ia="$tmp/in.archive"; fi
+  if [ -f "$2" ]; then cp "$2" "$tmp/in.manifest"; im="$tmp/in.manifest"; fi
+  "$S" install "$ia" "$im" "$3" 7
+}
+out="$(inst_run "$tmp/tree.tar.gz" "$tmp/man" "$tmp/work/target/test-image")" || fail "install failed on a good archive"
+[ -d "$tmp/work/target/test-image" ] || fail "install did not leave the verified tree"
+[ -x "$tmp/work/target/test-image/debug/build-script" ] || fail "install lost the execute bit"
+[ -L "$tmp/work/target/test-image/debug/link" ] || fail "install lost the symlink"
+[ "$("$S" digest "$tmp/work/target/test-image")" = "$gs" ] || fail "the installed tree digests differently"
+printf '%s\n' "$out" | grep -qi 'hit' || fail "install does not report a hit"
+printf '%s\n' "$out" | grep -qi 'download' || fail "install does not show the download time"
+printf '%s\n' "$out" | grep -qi 'verify' || fail "install does not show the verify time"
+printf '%s\n' "$out" | grep -qi 'MiB' || fail "install does not show the size"
+[ ! -e "$tmp/work/target/test-image.staging" ] || fail "install left its staging folder"
+# A tampered tree: one more file than the warm run digested.
+cp -R "$tmp/src" "$tmp/bad"; printf 'poison' > "$tmp/bad/debug/evil"
+"$S" pack "$tmp/bad" "$tmp/bad.tar.gz"
+out="$(inst_run "$tmp/bad.tar.gz" "$tmp/man" "$tmp/w2/target/test-image")" || fail "install failed the run on a mismatch"
+[ ! -e "$tmp/w2/target/test-image" ] || fail "install kept a tree whose digest does not match"
+[ ! -e "$tmp/w2/target/test-image.staging" ] || fail "install left staging after a mismatch"
+printf '%s\n' "$out" | grep -qi 'mismatch' || fail "install does not say mismatch"
+printf '%s\n' "$out" | grep -qi 'cold' || fail "install does not say cold build"
+# A missing archive, a missing manifest and a bad manifest.
+mkdir -p "$tmp/w3/target/test-image"; printf 'x' > "$tmp/w3/target/test-image/f"
+out="$(inst_run "$tmp/none.tar.gz" "$tmp/man" "$tmp/w3/target/test-image")" || fail "install failed on a missing archive"
+[ ! -e "$tmp/w3/target/test-image" ] || fail "install kept a tree after a missing archive"
+printf '%s\n' "$out" | grep -qi 'archive' || fail "install does not say the archive is missing"
+out="$(inst_run "$tmp/tree.tar.gz" "$tmp/none-man" "$tmp/w4/target/test-image")" || fail "install failed on a missing manifest"
+[ ! -e "$tmp/w4/target/test-image" ] || fail "install kept a tree with no manifest"
+printf '%s\n' "$out" | grep -qi 'manifest' || fail "install does not say the manifest is missing"
+printf 'junk\n' > "$tmp/badman"
+inst_run "$tmp/tree.tar.gz" "$tmp/badman" "$tmp/w5/target/test-image" > /dev/null || fail "install failed on a bad manifest"
+[ ! -e "$tmp/w5/target/test-image" ] || fail "install kept a tree with a bad manifest"
+# A corrupt archive, and an archive that names a path outside the folder.
+printf 'not a tar' > "$tmp/corrupt.tar.gz"
+inst_run "$tmp/corrupt.tar.gz" "$tmp/man" "$tmp/w6/target/test-image" > /dev/null || fail "install failed on a corrupt archive"
+[ ! -e "$tmp/w6/target/test-image" ] || fail "install kept a tree from a corrupt archive"
+mkdir -p "$tmp/trav/in"; printf 'x' > "$tmp/trav/escape.txt"
+( cd "$tmp/trav/in" && tar -czf "$tmp/trav.tar.gz" ../escape.txt 2> /dev/null ) || true
+if [ -s "$tmp/trav.tar.gz" ]; then
+  out="$(inst_run "$tmp/trav.tar.gz" "$tmp/man" "$tmp/w7/target/test-image")" || fail "install failed on a traversal archive"
+  [ ! -e "$tmp/w7/target/test-image" ] || fail "install kept a tree from a traversal archive"
+  [ ! -e "$tmp/w7/target/escape.txt" ] && [ ! -e "$tmp/w7/escape.txt" ] || fail "a traversal archive wrote outside the staging folder"
+  printf '%s\n' "$out" | grep -qi 'unsafe' || fail "install does not say the archive is unsafe"
+fi
 
 # fit: the size tiers.
 mk() { # <dir> : a fake target/test-image
@@ -265,11 +263,10 @@ tier="$("$S" fit "$t" 1 "$names" | head -1)"
 : > "$tmp/empty-names"
 t="$tmp/t5"; mk "$t"
 "$S" fit "$t" 3 "$tmp/empty-names" > /dev/null 2>&1 && fail "fit accepted an empty names file"
-# The warm build builds the names file from every target, with a pipefail guard.
 grep -q 'targets\[\]' "$Wm" || fail "the names file does not include every target name"
 grep -q 'pipefail' "$Wm" || fail "the names pipeline has no pipefail"
 
-# Every run: block of the warm workflow and of the manifest job parses as bash.
+# Every run: block of the warm workflow parses as bash.
 td="$(mktemp -d)"
 awk -v d="$td" '
   /^ *run: \|$/ { match($0, /^ */); ind = RLENGTH; n++; f = d "/run" n ".sh"; inrun = 1; next }
@@ -290,7 +287,8 @@ rm -rf "$td"
 # Docs.
 grep -q '^## Compile cache' "$D" || fail "docs have no Compile cache section"
 sec="$(awk '/^## Compile cache/{f=1;next} f&&/^## /{exit} f' "$D")"
-for w in 'never saves' 'main' 'gh workflow run agent-cache-warm.yml' '10 GB' 'dependency' 'digest' 'manifest' 'untrusted' 'residual' 'cold'; do
+for w in 'never saves' 'main' 'gh workflow run agent-cache-warm.yml' 'artifact' 'digest' 'manifest' 'untrusted' 'residual' 'cold' 'actions: read' '3 days'; do
   printf '%s\n' "$sec" | grep -q "$w" || fail "Compile cache docs lack: $w"
 done
+printf '%s\n' "$sec" | grep -q 'actions/cache' && fail "the Compile cache docs still describe actions/cache as the transport"
 echo "OK: agent-build cache tests passed"

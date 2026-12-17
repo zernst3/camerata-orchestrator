@@ -110,7 +110,8 @@ before any real brief.
    the inputs and checks that `base` is a real branch. The brief saved for the agent is the issue
    **body only**. The gate never asks for comments: anyone can comment on a public repository, so a
    comment is a prompt-injection path.
-2. **agent** (environment `agent-pilot`, `contents: read`). Builds the test image, then runs
+2. **agent** (environment `agent-pilot`, `contents: read` and `actions: read`). Builds the test image,
+   downloads and verifies the warm run's compile tree ("Compile cache" below; a failure builds cold), then runs
    `claude --bare -p` at a pinned version (`CLAUDE_CODE_VERSION` in the workflow, the npm `stable`
    tag) with `--model`, `--effort high` (both providers), `--max-turns`, `--max-budget-usd` and `--output-format json`. Tools are
    Bash, Read, Edit, Write, Glob and Grep; WebFetch and WebSearch are removed. The Bash tool's time
@@ -354,86 +355,97 @@ and those rounds are merged locally.
 ## Compile cache
 
 An agent build used to compile the whole workspace cold in the test image, and two builds hit the
-150-minute limit on that alone (#1361). Now a trusted workflow saves a compile cache and the agent
-job only restores it.
+150-minute limit on that alone (#1361). Now a trusted workflow builds the tree and uploads it as an
+artifact of its own run, and the agent job downloads it, checks it and only then uses it.
 
-**Who saves.** `.github/workflows/agent-cache-warm.yml` runs on `main`, nightly (06:17 UTC) and by
+**Who builds it.** `.github/workflows/agent-cache-warm.yml` runs on `main`, nightly (06:17 UTC) and by
 `workflow_dispatch`. It checks out `feat/audit-report-export` at a fixed ref into `work/`, builds the
 test image, runs the commands the agent runs most (`cargo test --locked --workspace --no-run` and
-`cargo clippy --locked --workspace --all-targets`, through `scripts/in-test-image.sh run`) and saves
-`work/target/test-image` (the cargo home and the target dir) with the save-only cache action. It holds
-`contents: read`, no model key and no environment, and runs no agent code.
+`cargo clippy --locked --workspace --all-targets`, through `scripts/in-test-image.sh run`), fits the
+size under a cap, takes a digest and uploads two artifacts of its own run, in this order: `compile-cache`
+(`target/test-image` as a gzip tar, because a zip upload drops file modes and build scripts need their
+execute bits) and then `cache-manifest` (the digest and the feat SHA). The manifest marks a finished
+upload. Both keep for 3 days, so a stale tree ages out. It holds `contents: read`, no model key and
+no environment, and runs no agent code. A failed step fails the run.
 
 **Why the agent never saves.** Agent-written code (build scripts, proc macros, tests) runs in the
-agent job. A cache saved from there could carry agent-made artifacts into later runs, so the agent job
-uses only the restore-only action. The plain cache action saves in its post step and counts as a save,
-so it is not allowed there either. `scripts/test-agent-build-cache.sh` fails on any save or plain cache
-action in the agent job, on any unpinned action and on any key part, flag or command written outside
-`scripts/agent-build-cache-key.sh`.
+agent job, so nothing that job writes may reach a later run. The agent job never saves or uploads a
+compile cache, and no workflow uses GitHub's cache service for it. `scripts/test-agent-build-cache.sh`
+fails on any cache action in either workflow, on any unpinned action and on any flag or cargo command
+written outside `scripts/agent-build-cache-key.sh`.
 
-**The cache is an untrusted transport.** "The agent never saves" is a rule about the workflow file,
-and the file cannot bind the agent process: it is root on its runner and can reach the Actions
-runtime token (see the trust model), so it can save a cache entry on `main` itself with no cache action
-in the YAML. An entry it saved could hold a compiled build script or proc-macro that runs in every
-later agent build, each of which holds a model key. So the agent job never trusts what the cache
-holds. It checks it against a digest that came through a channel an agent run cannot write:
+**The compile cache is not a cache entry.** A cache entry is an untrusted transport. A rule in the workflow file cannot bind the agent
+process: it is root on its runner and can reach the Actions runtime token (see the trust model), so it
+can save a cache entry on `main` itself with no cache action in the YAML. The cache action also unpacks
+an archive over the workspace before anything checks it, so an agent-made entry under a free key could
+overwrite the trusted scripts the next agent run uses while it holds a model key. An artifact is
+different: it can be written only by the run that made it. So:
 
-1. The warm run makes a nonce, so its key (`.../<head SHA>-<nonce>`) cannot have been saved first by
-   another run, and it never skips because a key exists.
-2. After the size fit and before the save it takes a digest of the directory (every name, mode,
-   symlink target and file's bytes, sorted; a special file or a name with a newline fails it).
-3. After a successful save it uploads `{key, digest}` as the artifact `cache-manifest` of its own
-   run. Another run cannot write that run's artifacts.
-4. The `cache-manifest` job (only `actions: read`) finds the latest successful warm run on `main`,
-   downloads that artifact and parses it strictly. The agent job restores that exact key with no
-   fallback to a key prefix, and the `verify` step (the trusted copy of the script, before "Run the
-   agent") recomputes the digest. A mismatch, a missing or expired manifest, a restore miss or a
-   tree it cannot digest deletes the restored directory, says why in the run summary and builds cold.
-   Only a tree it cannot delete fails the run, before the agent starts.
+1. The warm run digests the tree (every name, type, mode, symlink target and file's bytes, sorted; a
+   special file or a name or link target with a newline fails it) and uploads the tree and then the
+   manifest, both as its own artifacts.
+2. In the agent job, "Download the compile cache" finds the latest successful run of
+   `agent-cache-warm.yml` on `main` (`gh run list --branch main --status success`) and downloads both
+   artifacts. This is the only step that gets the token.
+3. "Verify and unpack the compile cache" (the trusted copy of the script, before "Run the agent")
+   parses the manifest strictly, refuses an archive that names a path outside its folder, unpacks into
+   `work/target/test-image.staging`, recomputes the digest and moves the folder into place only on a
+   match. A mismatch, a missing or expired artifact, a bad manifest or an unreadable archive deletes
+   everything downloaded, says why in the run summary and builds cold. Only a tree it cannot delete
+   fails the run, before the agent starts.
 
-GitHub on artifacts from another run (https://github.com/actions/download-artifact): `github-token`
-"is required when downloading artifacts from a different repository or from a different workflow
-run", and the token needs "actions:read permissions on target repo". Artifacts are kept 90 days by
-default (https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts);
-the manifest is uploaded with a 30 day retention, and an expired one means a cold build.
+The agent job's token carries `actions: read` for that one download (a job's permissions cannot be
+narrower per step), passed to the download step's environment alone; the agent process runs under
+`env -i`. The repository is public, so run and artifact data is readable by anyone and `actions: read`
+adds no write. A separate download job would need a second hop of the whole tree through an artifact of
+the agent run to avoid it, and nothing in the agent job holds `actions: write`.
 
-The residual risk, stated plainly: an agent can still save junk entries on `main`. They are never used,
-because no manifest names them, but they count against the 10 GB limit and, with enough size, can
-evict the warm entry (a slower cold build, not a compromise). The check relies on two facts this
-repository has not confirmed against GitHub's current docs: that an agent run's token can write
-artifacts only for its own run, and that restoring a key returns exactly the entry saved under it.
-The first warm run and one agent run after landing should show a `hit, digest verified` summary and
-the owner should confirm both facts. The digest does not cover a feat head that is itself hostile:
-the warm run builds the code on feat's head, which is reviewed code.
+GitHub, read 2026-12-17:
+- Another run's artifacts: `github-token` "is required when downloading artifacts from a different
+  repository or from a different workflow run", and the token needs "actions:read permissions on target
+  repo" (https://github.com/actions/download-artifact).
+- Retention: "By default, GitHub stores build logs and artifacts for 90 days"
+  (https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts); the
+  upload action's `retention-days` is a number of days, 1 at least (https://github.com/actions/upload-artifact).
+- Count: "Within an individual job, there is a limit of 500 artifacts"; no per-artifact size limit is
+  stated on that page or on the limits page. The same README says "File permissions are not maintained
+  during zipped artifact upload", which is why the tree is a tar.
+- Storage: the plan allowances (500 MB on Free up to 50 GB on Enterprise Cloud) are written for private
+  repositories ("For private repositories, usage is measured against two parts of your plan",
+  https://docs.github.com/en/billing/concepts/product-billing/github-actions). Whether a 6 GB artifact
+  in this public repository is accepted is not stated; the first warm run settles it.
+- Whether one run can write to another run's artifacts: not stated in the pages read. Artifacts are
+  described as belonging to the run ("When a workflow run is deleted all artifacts associated with the
+  run are also deleted"). The design relies on it; the owner should confirm.
 
-**Scope.** GitHub: "Workflow runs can restore caches created in either the current branch or the
-default branch (usually `main`)" (https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching).
-Agent builds are dispatched with `--ref main`, so the warm run must also be on `main`: a cache saved by
-a push run on feat would not be visible to them. That is why the warm workflow is a `main` workflow
-that checks feat out, not a step in `ci.yml`.
+The residual risk, stated plainly. A run on `main` cannot add a successful `agent-cache-warm.yml`
+run (that needs `actions: write`), so the tree comes from a run of the trusted workflow, and the digest
+catches a tree that differs from the manifest. What it does not cover: a feat head that is itself
+hostile (the warm run builds reviewed code on feat), and the two facts above that the docs do not state
+(a run cannot write another run's artifacts; a 6 GB artifact is accepted). The first warm run and one
+agent run after landing should show `hit, digest verified` in the summary.
 
-**Key.** `agent-cache-v1-<image version>-<toolchain hash>-<Cargo.lock hash>-<head SHA>-<nonce>`, built
-by `scripts/agent-build-cache-key.sh outputs`. The agent job reads the whole key from the manifest;
-there are no restore keys, so a feat head that moved since the last warm run still restores the last
-warm run's tree (cargo recompiles what changed). The agent step's cargo env (`RUSTFLAGS=-D warnings`,
-`CARGO_TERM_COLOR`, `CI`) comes from the same script, because a different `RUSTFLAGS` is a different
-cargo fingerprint and a cache built with other flags is all misses. The warm build's host environment
-does not matter: `in-test-image.sh` passes only a short list of variables into the container. If the
-script cannot be read the agent step fails before the agent starts.
+**Scope and the default branch.** The agent job looks for the warm workflow's runs on `main`, and the
+workflow file must be on `main` to be dispatched or scheduled. An artifact is found by run, so none of
+GitHub's cache-scope rules apply.
 
-**Size.** GitHub: "By default, the limit is 10 GB per repository"; past it GitHub "will begin evicting
-caches until the total size is less than the repository limit", oldest last access first, and removes
-entries not accessed in over 7 days. The six Rust jobs in `ci.yml` save to the same 10 GB store through
-`Swatinem/rust-cache`, so the warm cache does not get all of it: the cap (input `max_cache_mb`,
-default 6144 MiB of uncompressed directory size, a conservative proxy for the compressed archive)
-leaves the rest to them. The warm run logs the size before and after the fit in its summary. Over the
+**Flags.** The agent step's cargo env (`RUSTFLAGS=-D warnings`, `CARGO_TERM_COLOR`, `CI`) comes from the
+same script the warm build uses, because a different `RUSTFLAGS` is a different cargo fingerprint and a
+tree built with other flags is all misses. The warm build's host environment does not matter:
+`in-test-image.sh` passes only a short list of variables into the container. If the script cannot be
+read the agent step fails before the agent starts. A feat head that moved since the last warm run still
+uses the last warm run's tree (cargo recompiles what changed).
+
+**Size.** The artifact is a compressed archive and does not count against the 10 GB cache store that
+the `Swatinem/rust-cache` jobs in `ci.yml` use. The warm run still keeps the tree under a cap (input
+`max_cache_mb`, default 6144 MiB of uncompressed directory size) so the download stays quick. Over the
 cap it drops tiers: the incremental state, then the workspace crates' own artifacts and fingerprints
-(a dependency-only cache: the cargo home plus dependency builds; the names come from every package and
+(a dependency-only tree: the cargo home plus dependency builds; the names come from every package and
 every target in `cargo metadata`, so an integration test binary named after its test file goes too),
-then the dependency builds as well (the cargo home alone). Every nightly run builds and saves a new
-entry (its key has a nonce), so the older one is evicted first by last access. The tier is not part of
-the key: dispatching with a different cap saves a new entry. The agent run's summary says hit or cold
-build and why, the key, the restored size (of a verified tree only) and the verify time.
+then the dependency builds as well (the cargo home alone). The warm run's summary logs the size before
+and after the fit and the packed archive size. The agent run's summary says hit or cold build and why,
+the unpacked size of a verified tree, the download time and the verify time (unpack and digest)
+separately.
 
 **Warm it by hand.** `gh workflow run agent-cache-warm.yml --ref main`. Do it after a `Cargo.lock`,
 toolchain or test-image change on feat, and before a big batch of dispatches. The workflow file must

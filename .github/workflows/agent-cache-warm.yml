@@ -1,22 +1,20 @@
 name: Warm the agent compile cache
 
-# Builds feat's head in the pinned test image and saves the compile cache the agent builds restore
-# (#1361, docs/AGENT_BUILDS.md "Compile cache"). This is the ONLY job that saves that cache: the
-# agent job only restores it, because agent-written code (build scripts, proc macros, tests) runs
-# there and a cache saved from it could carry agent-made artifacts into later runs.
+# Builds feat's head in the pinned test image and uploads the compiled tree for the agent builds
+# (#1361, docs/AGENT_BUILDS.md "Compile cache"). The tree travels as an ARTIFACT of this run, not
+# through GitHub's cache service. The agent is root on its runner and can reach the Actions runtime token, so
+# it can save cache entries on main, and the cache action unpacks an archive before anything checks
+# it. An artifact can be written only by the run that made it, so a later agent run that downloads
+# it from here knows who wrote it, and it still checks the digest below before using the tree.
 #
-# Why it runs on main: GitHub lets a run restore only caches saved on its own branch or the default
-# branch. Agent builds are dispatched with `--ref main`, so a cache saved by a run on main is visible
-# to them; one saved from a push on feat would not be. This workflow's own code is main's copy; the
-# code it BUILDS is feat's head, checked out at a fixed ref (never an input). It runs no agent code,
-# holds no model key and has no environment.
+# Runs on main so that it is the workflow the agent job looks for (the latest successful run of this
+# file on main). Its own code is main's copy; the code it BUILDS is feat's head, checked out at a
+# fixed ref (never an input). It runs no agent code, holds no model key and has no environment.
 #
-# The cache itself is an untrusted transport. The agent is root on its runner and can reach the
-# Actions runtime token, so it can save cache entries on main too. So this run never treats an
-# existing entry as its own: the key carries a nonce only this run knows (no run can take it
-# first), nothing is skipped because a key exists, and after the save it uploads {key, digest} as
-# an artifact of THIS run, which no other run can write. The agent job restores that exact key and
-# keeps the tree only when its digest equals the one here.
+# Two uploads, in this order: the tree, then the manifest (the digest and the feat SHA). The manifest
+# marks a complete run. Retention is 3 days, so a stale tree ages out and a failed night leaves the
+# last good run usable for a short while only. Any failed step fails the run and the agent job then
+# finds an older successful run or builds cold.
 #
 # Same as agent-build.yml: every action is pinned to a full commit SHA, the version in the comment.
 
@@ -24,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       max_cache_mb:
-        description: "Size cap in MiB for the saved cache. GitHub's repository limit is 10 GB in all and the CI jobs share it; past this cap the save drops tiers (docs/AGENT_BUILDS.md)."
+        description: "Size cap in MiB for the uploaded tree (uncompressed). Past it the build drops tiers (docs/AGENT_BUILDS.md)."
         type: number
         default: 6144
   schedule:
@@ -40,7 +38,7 @@ concurrency:
 
 jobs:
   warm:
-    name: Build feat's head and save the compile cache
+    name: Build feat's head and upload the compiled tree
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
     permissions:
@@ -58,12 +56,6 @@ jobs:
           path: work
           fetch-depth: 0
           persist-credentials: false
-      # The key ends in a nonce made here, so no other run can have saved this key already.
-      - name: Compute the cache key
-        id: key
-        run: |
-          nonce="$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" nonce)"
-          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" outputs work "$nonce" >> "$GITHUB_OUTPUT"
       - name: Free disk space
         working-directory: work
         run: ./scripts/ci-free-disk.sh
@@ -83,15 +75,14 @@ jobs:
             env "${cargo_env[@]}" ./scripts/in-test-image.sh run $cmd
             echo "::endgroup::"
           done < <("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" commands)
-      # Keep the saved size under the cap, dropping tiers when it is over (the script names the tier).
+      # Keep the tree under the cap, dropping tiers when it is over (the script names the tier).
       # The names file holds every package name and every target name: a test binary is named after
       # its test file, and a [[bin]] or [lib] can be renamed.
-      - name: Fit the cache under the size cap
+      - name: Fit the tree under the size cap
         id: fit
         working-directory: work
         env:
           CAP_MB: ${{ inputs.max_cache_mb || 6144 }}
-          CACHE_KEY: ${{ steps.key.outputs.key }}
         run: |
           set -euo pipefail
           names="${RUNNER_TEMP}/workspace-names"
@@ -102,38 +93,45 @@ jobs:
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" fit target/test-image "$CAP_MB" "$names" > "${RUNNER_TEMP}/fit.txt"
           tier="$(head -1 "${RUNNER_TEMP}/fit.txt")"
           after="$(du -sk target/test-image | cut -f1)"
-          echo "tier=${tier}" >> "$GITHUB_OUTPUT"
           {
-            echo "### Agent compile cache saved"
-            echo "- key: \`${CACHE_KEY}\`"
+            echo "### Agent compile cache built"
             echo "- tier: ${tier} (cap ${CAP_MB} MiB)"
-            echo "- size before the fit: $((before / 1024)) MiB, saved: $((after / 1024)) MiB"
+            echo "- size before the fit: $((before / 1024)) MiB, after: $((after / 1024)) MiB"
           } >> "$GITHUB_STEP_SUMMARY"
-      # The digest of exactly what the next step saves, taken after the fit and before the save.
-      - name: Digest the directory to save
+      # The digest of exactly what the next step packs, taken after the fit.
+      - name: Digest the tree
         id: digest
         working-directory: work
         run: |
           digest="$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" digest target/test-image)"
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
-      - name: Save the compile cache
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      # A gzip tar, not the artifact's own zip: a zip upload drops file modes, and build scripts and
+      # test binaries need their execute bits.
+      - name: Pack the tree
+        run: |
+          mkdir -p "${RUNNER_TEMP}/tree"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" pack work/target/test-image "${RUNNER_TEMP}/tree/tree.tar.gz"
+          echo "- packed archive: $(( $(du -sk "${RUNNER_TEMP}/tree/tree.tar.gz" | cut -f1) / 1024 )) MiB" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the tree
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: work/target/test-image
-          key: ${{ steps.key.outputs.key }}
-      # Only after a successful save (no `if:`, so a failed save skips these). The manifest is this
-      # run's own artifact: the agent job reads it from here, never from the cache.
+          name: compile-cache
+          path: ${{ runner.temp }}/tree/tree.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      # Last, so that a manifest exists only for a tree that uploaded.
       - name: Write the manifest
         env:
-          CACHE_KEY: ${{ steps.key.outputs.key }}
-          CACHE_DIGEST: ${{ steps.digest.outputs.digest }}
+          TREE_DIGEST: ${{ steps.digest.outputs.digest }}
         run: |
           mkdir -p "${RUNNER_TEMP}/manifest"
-          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" manifest-write "${RUNNER_TEMP}/manifest/manifest.txt" "$CACHE_KEY" "$CACHE_DIGEST"
+          feat_sha="$(git -C work rev-parse HEAD)"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" manifest-write "${RUNNER_TEMP}/manifest/manifest.txt" "$feat_sha" "$TREE_DIGEST"
       - name: Upload the manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cache-manifest
           path: ${{ runner.temp }}/manifest/manifest.txt
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
