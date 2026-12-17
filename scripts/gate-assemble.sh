@@ -6,18 +6,28 @@
 # Each PR is squashed onto the previous one as a single commit whose message is
 # "<PR title> (PR N)". Every prefix is kept as a local ref: refs/gate/prefix/0 is the base and
 # refs/gate/prefix/k is the base plus the first k PRs, so a gate can drop the last PR and test
-# the prefix before it. A PR whose diff conflicts is refused by number. A PR that changes
-# .github/workflows/ is refused with the reason "workflow file change: use the local gate".
+# the prefix before it. A PR that is not open, is not based on GATE_BASE_BRANCH or conflicts is
+# refused by number. A PR that changes .github/workflows/ is refused from the paths that differ
+# between the previous prefix and the new tree, with the reason "workflow file change: use the
+# local gate". A binary change is refused as a binary change and an empty diff is refused
+# without making an empty commit. A refusal exits 2 and an internal failure exits 1.
 #
 # No code from a PR runs: the diff is applied to a temporary index with `git apply --cached` and
 # committed with `git commit-tree`, so no working tree file is written and no git hook runs.
 # gh is the only network tool. Set REPO to owner/name; otherwise gh reads it from the checkout.
-# Tested by scripts/test-gate-assemble.sh. Kept to bash 3.2.
+# GATE_BASE_BRANCH is the branch a PR must target (default feat/audit-report-export). Tested by
+# scripts/test-gate-assemble.sh. Kept to bash 3.2.
 
 set -u
 
+GATE_BASE_BRANCH="${GATE_BASE_BRANCH:-feat/audit-report-export}"
+
 usage() {
   echo "usage: $0 <base> <pr...>" >&2
+  exit 2
+}
+refuse() {
+  echo "gate-assemble: $1" >&2
   exit 2
 }
 fail() {
@@ -26,20 +36,39 @@ fail() {
 }
 refuse_pr() { # number reason
   echo "gate-assemble: refused PR ${1}: ${2}" >&2
-  exit 1
+  exit 2
+}
+
+# Prints the first path under .github/workflows/ in the paths on stdin, else nothing.
+workflow_path_in() {
+  local path lower
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    lower="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
+    case "$lower" in
+      .github/workflows/*)
+        printf '%s' "$path"
+        return 0
+        ;;
+    esac
+  done
+  return 0
 }
 
 [ "$#" -ge 2 ] || usage
 base_arg="$1"
 shift
 case "$base_arg" in
-  '' | -* | *$'\n'* | *$'\r'*) fail "base '${base_arg}' is not a commit" ;;
+  '' | -* | *$'\n'* | *$'\r'*) refuse "base '${base_arg}' is not a commit" ;;
 esac
 for pr in "$@"; do
   case "$pr" in
-    '' | *[!0-9]*) fail "PR '${pr}' is not a PR number" ;;
+    '' | *[!0-9]*) refuse "PR '${pr}' is not a PR number" ;;
   esac
-  [ "$pr" != 0 ] || fail "PR '${pr}' is not a PR number"
+  case "$pr" in
+    [1-9]*) ;;
+    *) refuse "PR '${pr}' is not a PR number" ;;
+  esac
 done
 
 top="$(git rev-parse --show-toplevel 2> /dev/null)" || fail "not inside a git checkout"
@@ -77,43 +106,60 @@ git update-ref refs/gate/prefix/0 "$base_commit" || fail "could not create the b
 cur="$base_commit"
 k=0
 for pr in "$@"; do
-  if ! title_raw="$(gh api "repos/${repo}/pulls/${pr}" --jq '.title' 2> "$gh_err")"; then
-    refuse_pr "$pr" "could not read the PR title"
-  fi
+  meta="$(gh api "repos/${repo}/pulls/${pr}" \
+    --jq '[.title, .state, (.base.ref // "")] | @tsv' 2> "$gh_err")" \
+    || fail "could not read the PR ${pr} metadata"
+  IFS=$'\t' read -r title_raw state base_ref <<META_END
+$meta
+META_END
+  [ "$state" = "open" ] || refuse_pr "$pr" "the PR is not open (state: ${state:-unknown})"
+  [ "$base_ref" = "$GATE_BASE_BRANCH" ] \
+    || refuse_pr "$pr" "the PR is not based on ${GATE_BASE_BRANCH} (base: ${base_ref:-unknown})"
   title="$(printf '%s' "$title_raw" | tr '\r\n' '  ')"
   [ -n "$(printf '%s' "$title" | tr -d '[:space:]')" ] || refuse_pr "$pr" "the PR title is empty"
 
-  if ! files="$(gh api --paginate "repos/${repo}/pulls/${pr}/files" \
-      --jq '.[] | .filename, (.previous_filename // "")' 2> "$gh_err")"; then
-    refuse_pr "$pr" "could not read the PR file list"
-  fi
-  printf '%s\n' "$files" > "$tmp/files"
-  workflow_hit=""
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
-    lower="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
-    case "$lower" in
-      .github/workflows/*) workflow_hit="$path"; break ;;
-    esac
-  done < "$tmp/files"
+  files="$(gh api --paginate "repos/${repo}/pulls/${pr}/files" \
+      --jq '.[] | .filename, (.previous_filename // "")' 2> "$gh_err")" \
+    || fail "could not read the PR ${pr} file list"
+  workflow_hit="$(printf '%s\n' "$files" | workflow_path_in)"
   if [ -n "$workflow_hit" ]; then
     refuse_pr "$pr" "workflow file change: use the local gate"
   fi
 
   patch="$tmp/pr-${pr}.patch"
   if ! gh pr diff "$pr" --repo "$repo" > "$patch" 2> "$gh_err"; then
-    refuse_pr "$pr" "could not read the PR diff"
+    fail "could not read the PR ${pr} diff"
+  fi
+  if [ ! -s "$patch" ]; then
+    refuse_pr "$pr" "the diff is empty"
+  fi
+  if grep -Eq '^(Binary files .* differ|GIT binary patch)$' "$patch"; then
+    refuse_pr "$pr" "binary change: the gate cannot apply a binary file"
   fi
 
+  cur_tree="$(git rev-parse "${cur}^{tree}" 2> "$git_err")" \
+    || fail "git rev-parse failed before PR ${pr}"
   GIT_INDEX_FILE="$index" git read-tree "$cur" 2> "$git_err" \
     || fail "git read-tree failed before PR ${pr}"
-  if [ -s "$patch" ]; then
-    if ! GIT_INDEX_FILE="$index" git apply --cached --whitespace=nowarn "$patch" 2> "$git_err"; then
-      refuse_pr "$pr" "conflict on ${base_arg}"
+  if ! GIT_INDEX_FILE="$index" git apply --cached --whitespace=nowarn "$patch" 2> "$git_err"; then
+    if grep -qi 'binary' "$git_err"; then
+      refuse_pr "$pr" "binary change: the gate cannot apply a binary file"
     fi
+    refuse_pr "$pr" "the diff does not apply"
   fi
   tree="$(GIT_INDEX_FILE="$index" git write-tree 2> "$git_err")" \
     || fail "git write-tree failed for PR ${pr}"
+  if [ "$tree" = "$cur_tree" ]; then
+    refuse_pr "$pr" "the diff is empty"
+  fi
+
+  changed="$(git diff-tree -r --no-renames --name-only "$cur" "$tree" 2> "$git_err")" \
+    || fail "git diff-tree failed for PR ${pr}"
+  workflow_hit="$(printf '%s\n' "$changed" | workflow_path_in)"
+  if [ -n "$workflow_hit" ]; then
+    refuse_pr "$pr" "workflow file change: use the local gate"
+  fi
+
   printf '%s (PR %s)\n' "$title" "$pr" > "$msg" || fail "cannot write the commit message"
   new="$(GIT_AUTHOR_NAME="$author_name" GIT_AUTHOR_EMAIL="$author_email" \
     GIT_COMMITTER_NAME="$committer_name" GIT_COMMITTER_EMAIL="$committer_email" \
