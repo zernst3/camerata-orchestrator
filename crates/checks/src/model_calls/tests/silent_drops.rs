@@ -59,6 +59,34 @@ fn one_completions_on_the_aws_foundry_and_google_cloud_clients_are_call_sites() 
     }
 }
 
+/// A module-level constant that aliases an imported cloud client class still names that class.
+#[test]
+fn one_a_class_alias_keeps_completions_on_the_three_extended_cloud_clients() {
+    let found = sites(&[(
+        "src/legacy_alias.ts",
+        fixture!("hosted_completions_alias.ts"),
+    )]);
+    assert_eq!(found.len(), 3, "{found:#?}");
+    for (model, library, class) in [
+        ("acme-legacy-aws", "@anthropic-ai/aws-sdk", "AnthropicAws"),
+        (
+            "acme-legacy-foundry",
+            "@anthropic-ai/foundry-sdk",
+            "AnthropicFoundry",
+        ),
+        (
+            "acme-legacy-gcp",
+            "@anthropic-ai/google-cloud-sdk",
+            "AnthropicGoogleCloud",
+        ),
+    ] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, library);
+        assert_eq!(operation(site), Some(Operation::Generation));
+        assert!(provider_reason(site).contains(class), "{site:#?}");
+    }
+}
+
 #[test]
 fn one_twin_completions_on_the_bedrock_and_vertex_clients_have_no_kind() {
     // Neither class has `completions`, so neither call is a generation. Each names a model on
@@ -98,6 +126,47 @@ fn two_python_a_listed_and_an_unlisted_client_in_one_variable_keep_the_call() {
     let chat = with_model(&found, "acme-chat-1");
     assert_eq!(chat.library, "openai");
     assert!(provider_reason(chat).contains("more than one SDK"));
+}
+
+/// A conditional expression that chooses between a listed client and an unlisted class stores
+/// both branches under the variable.
+#[test]
+fn two_a_conditional_expression_of_a_listed_client_and_an_unlisted_class_keeps_the_call() {
+    for (path, source, messages_library, future_library) in [
+        (
+            "src/reply.ts",
+            fixture!("conditional_unlisted.ts"),
+            "@anthropic-ai/sdk",
+            "@anthropic-ai/sdk or openai",
+        ),
+        (
+            "app/reply.py",
+            fixture!("conditional_unlisted.py"),
+            "anthropic",
+            "anthropic or openai",
+        ),
+    ] {
+        let found = sites(&[(path, source)]);
+        assert_eq!(found.len(), 2, "{path}: {found:#?}");
+        let messages = with_model(&found, "acme-sonnet-1");
+        assert_eq!(messages.library, messages_library, "{path}");
+        assert_eq!(operation(messages), Some(Operation::Generation), "{path}");
+        assert!(
+            provider_reason(messages).contains("more than one SDK"),
+            "{path}: {messages:#?}"
+        );
+        let future = with_model(&found, "acme-sonnet-2");
+        assert_eq!(future.library, future_library, "{path}");
+        assert!(operation(future).is_none(), "{path}: {future:#?}");
+        let reason = future
+            .operation
+            .reason()
+            .unwrap_or_else(|| panic!("{path}: expected no kind: {future:#?}"));
+        assert!(
+            reason.as_str().contains("not in the table"),
+            "{path}: {reason}"
+        );
+    }
 }
 
 #[test]
@@ -148,6 +217,20 @@ fn three_nonlocal_binds_the_nearest_function_that_has_the_name() {
     assert!(provider_reason(&site).contains("more than one SDK"));
 }
 
+/// An import inside a function binds a local name, so a `nonlocal` in a nested function refers
+/// to that function and not to a module-level variable of the same name.
+#[test]
+fn three_nonlocal_binds_an_imported_name_of_the_enclosing_function() {
+    let found = sites(&[("app/reply.py", fixture!("nonlocal_import_binding.py"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for model in ["acme-sonnet-1", "acme-sonnet-2"] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, "anthropic");
+        assert_eq!(provider(&site), Some("anthropic"), "{site:#?}");
+        assert_eq!(operation(&site), Some(Operation::Generation));
+    }
+}
+
 #[test]
 fn three_twin_a_local_of_the_same_name_without_nonlocal_stays_in_its_function() {
     let site = one("app/reply.py", fixture!("nonlocal_twin.py"));
@@ -166,6 +249,19 @@ fn four_a_later_shorthand_in_a_constant_object_replaces_the_value() {
 #[test]
 fn four_a_later_computed_key_with_a_literal_replaces_the_value() {
     let found = sites(&[("src/a.ts", fixture!("later_literal_computed_key.ts"))]);
+    let models: Vec<Option<&str>> = found.iter().map(|s| s.model.value()).collect();
+    assert_eq!(
+        models,
+        vec![Some("acme-b"), Some("acme-c"), Some("acme-d")],
+        "{found:#?}"
+    );
+}
+
+/// A string escape that spells `model` in a key still names the key: a later computed key and a
+/// later pair key with the escape replace the earlier value.
+#[test]
+fn four_a_later_escaped_key_literal_replaces_the_value() {
+    let found = sites(&[("src/a.ts", fixture!("later_escaped_key.ts"))]);
     let models: Vec<Option<&str>> = found.iter().map(|s| s.model.value()).collect();
     assert_eq!(
         models,

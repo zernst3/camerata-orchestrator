@@ -83,6 +83,13 @@ impl<'t> Names<'t> {
         names
     }
 
+    /// The name a module-level constant aliases, when its value is a plain identifier
+    /// (`const Aws = AnthropicAws`).
+    pub(super) fn alias_of(&self, name: &str, source: &str) -> Option<String> {
+        let value = unwrap(*self.consts.get(name)?);
+        (value.kind() == "identifier").then(|| text(value, source).to_string())
+    }
+
     /// Whether the file writes into `base` (as it is visible at the write) at `keys`, a prefix of
     /// them or a key inside them.
     fn written_into(&self, base: &str, keys: &[&str], source: &str) -> bool {
@@ -244,19 +251,23 @@ enum KeyName {
 
 fn key_name(key: Node<'_>, source: &str) -> KeyName {
     if key.kind() != "computed_property_name" {
-        return KeyName::Is(unquote(text(key, source)).to_string());
+        return KeyName::Is(crate::extract::ecma::unescape_js(unquote(text(
+            key, source,
+        ))));
     }
     match named_children(key).into_iter().next().map(unwrap) {
-        Some(inner) if inner.kind() == "string" => {
-            KeyName::Is(string_content(inner, source).to_string())
-        }
+        Some(inner) if inner.kind() == "string" => KeyName::Is(crate::extract::ecma::unescape_js(
+            string_content(inner, source),
+        )),
         Some(inner)
             if inner.kind() == "template_string"
                 && !named_children(inner)
                     .iter()
                     .any(|c| c.kind() == "template_substitution") =>
         {
-            KeyName::Is(string_content(inner, source).to_string())
+            KeyName::Is(crate::extract::ecma::unescape_js(string_content(
+                inner, source,
+            )))
         }
         Some(inner) if inner.kind() == "number" => KeyName::Is(text(inner, source).to_string()),
         _ => KeyName::Computed,
