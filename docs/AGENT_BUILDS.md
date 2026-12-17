@@ -316,8 +316,35 @@ estimate, not the bill; the Anthropic console has the bill. The comment is poste
 when the agent made no commits, when it failed or timed out (the comment then says so and gives the
 exit code) and when the push or the PR creation failed.
 
+## When a run fails
+
+When a job of a run fails or hits its timeout, the `report` job runs. It adds the label
+`agent-build-failed` to the issue and comments the run link, the failing job and step names (from the
+Actions API for that run) and up to 20 lines of the agent's stderr. Those lines come only from the
+`agent-out` artifact the key scan cleared; with no artifact, or a withheld one, the comment says so
+and shows no tail. It also adds one line (issue, step, run link, date) as a comment on the open issue
+titled "Agent build failures", creating it when missing. Pin that issue once by hand (the workflow
+token cannot pin). A comment, not a body edit, so two runs failing at once never lose a line. The job
+holds only `issues: write` and `actions: read`, no key, and runs no agent code. A gate refusal and a
+user cancel are not reported. To recover, rerun if the cause looks temporary, or fix the base and
+dispatch again. A later run for the same issue that ends well removes the label (the publish job's last
+step). The report script is `scripts/agent-build-failure-report.sh`.
+
+Every build starts from feat (base `feat/audit-report-export`), which has `scripts/in-test-image.sh`.
+An old base has no such script, so the "Build or load the test image" step fails and the report job
+says so. A merge round starts from feat too: its brief's first line is a `MERGE ROUND` heading naming
+the old PR branch, the agent runs `git merge --squash origin/<that branch>` (the one exception to the no-merge
+rule; the work checkout uses `fetch-depth: 0`, so every branch is there), resolves conflicts and makes
+one ordinary commit, and the publish job opens a new PR into feat. Merge rounds squash-merge the old
+branch because the check reads a plain merge commit against each parent and would list every protected
+path feat changed since the fork. A merge round whose PR branch itself changes protected paths is refused by design,
+and those rounds are merged locally.
+
 ## Tests
 
-`scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh` and `scripts/test-agent-review.sh` (header `# script-test-runner: linux`; it stubs `gh` and covers the review gate, the splitter, the label choice, the masking and the usage sum) run in the Script tests
+`scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh`,
+`scripts/test-agent-build-failure-report.sh`, `scripts/test-agent-build-workflow.sh` and
+`scripts/test-agent-review.sh` (header `# script-test-runner: linux`; it stubs `gh` and covers the review
+gate, the splitter, the label choice, the masking and the usage sum) run in the Script tests
 job (`scripts/ci-script-tests.sh` finds them by the glob). The publish test builds its bundle with
 `scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.

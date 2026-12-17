@@ -298,4 +298,34 @@ if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "smoke opened a PR"; fi
 [ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "smoke pushed a branch"
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "smoke posted no comment"
 
+# merge rounds: the agent starts from feat, which later gained a protected file (.github/w.yml), and
+# brings in an old PR branch that forked before that. A plain merge commit is diffed by the check
+# against each parent (-m), so it lists what feat changed since the fork and is REFUSED; the prompt
+# therefore says `git merge --squash`, one ordinary commit whose diff against start is only the PR's
+# own change. The prompt is not executable, so both forms are run here against the real check.
+git checkout -q -f -B "$BASE" "origin/$BASE"
+git checkout -q -b old-pr-ok "origin/main"; echo o > old-file; git add -A; git commit -q -m "old pr"
+git checkout -q -b old-pr-bad "origin/main"; mkdir -p .github; echo o > .github/x.yml; git add -A; git commit -q -m "old pr changes a protected path"
+git checkout -q "$BASE"; mkdir -p .github; echo w > .github/w.yml; git add -A; git commit -q -m "feat adds a protected file"
+git push -q origin "$BASE"; git fetch -q origin
+START="$(git rev-parse "origin/$BASE")"
+merge_round() { # <old branch> <plain|squash>
+  git checkout -q -f -B agent/7-555 "$START"
+  if [ "$2" = squash ]; then
+    git merge --squash "$1" > /dev/null 2>&1; git commit -q -m "merge round (squash)"
+  else
+    git merge --no-ff -q -m "merge round (plain)" "$1" > /dev/null 2>&1
+  fi
+  rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$START..agent/7-555" 2>/dev/null
+  git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+}
+merge_round old-pr-ok plain
+if check; then fail "merge round: a plain merge commit was accepted (the prompt reason for --squash is gone)"; fi
+grep -q 'protected' "$base/out" || fail "merge round: the plain merge was refused for another reason: $(cat "$base/out")"
+merge_round old-pr-ok squash
+check || fail "merge round (a): a squash merge of a clean old branch was refused: $(cat "$base/out")"
+merge_round old-pr-bad squash
+if check; then fail "merge round (b): a branch that changes .github was accepted"; fi
+grep -q 'protected' "$base/out" || fail "merge round (b): no protected-path reason"
+
 echo "agent-build-publish tests passed in $base"
