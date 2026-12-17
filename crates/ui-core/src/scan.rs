@@ -1057,11 +1057,27 @@ pub const RULE_FIT_INPUT_TOKENS_PER_CALL: f64 = 11_000.0;
 pub const RULE_FIT_OUTPUT_TOKENS_PER_CALL: f64 = 1_000.0;
 /// The possible-duplicate check asks about at most this many candidate pairs in one call
 /// (`camerata_server::possible_duplicate::check::MAX_PAIRS_PER_CALL`). Every assumed problem is
-/// priced as one candidate pair, an upper bound for a report where few rows sit near another.
+/// priced as one call, the upper bound: `plan_calls` sends at least one call for every file that
+/// holds a candidate pair, and a file holding a pair holds at least two rows.
 pub const DUPLICATE_CHECK_PAIRS_PER_CALL: usize = 20;
-/// Input tokens one duplicate check call sends: twenty pairs, each item a third the size of a
-/// rule fit id (the judge's module docs), rounded up from 20 x 1,100 / 3.
-pub const DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL: f64 = 8_000.0;
+/// The longest headline one row shows in a duplicate check call, in characters
+/// (`camerata_server::possible_duplicate::check::MAX_HEADLINE_CHARS`).
+pub const DUPLICATE_CHECK_HEADLINE_CHARS: usize = 200;
+/// The longest what-and-why text one row shows in a duplicate check call, in characters
+/// (`camerata_server::possible_duplicate::check::MAX_DETAIL_CHARS`).
+pub const DUPLICATE_CHECK_DETAIL_CHARS: usize = 700;
+/// The longest code quote one row shows in a duplicate check call, in characters
+/// (`camerata_server::possible_duplicate::check::MAX_SNIPPET_CHARS`).
+pub const DUPLICATE_CHECK_SNIPPET_CHARS: usize = 400;
+/// Input tokens one duplicate check call can send, sized from the clip limits: a full call shows
+/// `DUPLICATE_CHECK_PAIRS_PER_CALL` pairs, two rows a pair, and each row at most its clipped
+/// headline, explanation and code quote, at 4 characters a token (13,000 tokens for twenty pairs).
+pub const DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL: f64 = (DUPLICATE_CHECK_PAIRS_PER_CALL as f64
+    * 2.0
+    * (DUPLICATE_CHECK_HEADLINE_CHARS
+        + DUPLICATE_CHECK_DETAIL_CHARS
+        + DUPLICATE_CHECK_SNIPPET_CHARS) as f64)
+    / 4.0;
 /// Output tokens one duplicate check call writes: 80 tokens a pair for twenty pairs (the check's
 /// `OUTPUT_TOKENS_PER_PAIR`), rounded up with room for the model's thinking.
 pub const DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL: f64 = 2_000.0;
@@ -1621,10 +1637,13 @@ fn estimate_run_stages_with_regeneration<'a>(
 
     // ── Rule fit judge and the possible-duplicate check: priced from the assumed problems. ──
     // Every assumed problem is priced as one invented id for the rule fit judge (at most
-    // RULE_FIT_IDS_PER_CALL a call) and one candidate pair for the duplicate check (at most
-    // DUPLICATE_CHECK_PAIRS_PER_CALL a call). Both are upper bounds: most rows belong to a known
-    // rule and only rows near another make a pair, so the figure never counts fewer calls than
-    // the stages can make.
+    // RULE_FIT_IDS_PER_CALL a call) and as one call for the duplicate check. The duplicate
+    // check's `plan_calls` sends one call for every file that holds a candidate pair, at most
+    // DUPLICATE_CHECK_PAIRS_PER_CALL pairs a call, and a file holding a pair holds at least two
+    // rows, so one call per assumed problem never counts fewer calls than the stage can make.
+    // The stage has no cap on candidate pairs per run. Known gap: one file holding more than 41
+    // rows can make more calls than its share of the assumed problems prices (a file's pairs
+    // grow with the square of its rows), so the estimate can under-count that report.
     let assumed_problems = if selected > 0 {
         findings.ceil().max(0.0) as usize
     } else {
@@ -1653,7 +1672,7 @@ fn estimate_run_stages_with_regeneration<'a>(
     };
     let (dup_in, dup_out, dup_dollars, dup_calls) = match models.duplicate_check.map(billed_as) {
         Some(m) if assumed_problems > 0 => {
-            let calls = assumed_problems.div_ceil(DUPLICATE_CHECK_PAIRS_PER_CALL);
+            let calls = assumed_problems;
             let tin = match flags.backend {
                 ProjectBackend::Cli => {
                     calls as f64
