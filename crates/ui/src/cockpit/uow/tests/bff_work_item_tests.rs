@@ -933,7 +933,7 @@ async fn wire_ci_rules_tier_missing_message_uses_unknown_error() {
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn wire_ci_rules_tier_unreadable_answer_is_failed() {
+async fn wire_ci_rules_tier_unreadable_answer_keeps_the_reason() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -947,5 +947,28 @@ async fn wire_ci_rules_tier_unreadable_answer_is_failed() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
 
-    assert_eq!(out, crate::delivery_notice::Delivery::Failed);
+    assert_eq!(
+        out.done(),
+        Some(Err(
+            "invalid response: error decoding response body".to_string()
+        ))
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn wire_ci_rules_tier_send_error_keeps_the_reason() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a free port");
+    let port = listener.local_addr().expect("local addr").port();
+    drop(listener);
+    let base = format!("http://127.0.0.1:{port}");
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", &base);
+    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+
+    assert_eq!(
+        out.done(),
+        Some(Err(format!(
+            "request failed: error sending request for url ({base}/api/onboard/ci-rules)"
+        )))
+    );
 }

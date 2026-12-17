@@ -90,9 +90,9 @@ pub(in crate::cockpit) fn ci_story_tier_for(item: &CiRuleItem) -> &'static str {
 }
 
 /// POST /api/onboard/ci-rules for a single tier. `Done(Ok(url))` carries the GitHub issue URL;
-/// `Done(Err(message))` carries the server's own reason the story was not filed; `Refused(notice)`
-/// is the delivery refusal on a client engagement (#785), shown under the clicked button; and
-/// `Failed` is a request or answer that did not reach the server's answer at all.
+/// `Done(Err(reason))` carries the server's own reason the story was not filed or the send or
+/// answer failure reason; `Refused(notice)` is the delivery refusal on a client engagement (#785),
+/// shown under the clicked button.
 pub(in crate::cockpit) async fn wire_ci_rules_tier(
     repo: &str,
     tier: &str,
@@ -103,20 +103,17 @@ pub(in crate::cockpit) async fn wire_ci_rules_tier(
         "tier": tier,
         "rules": rules,
     });
-    let answer: Option<serde_json::Value> = async {
-        reqwest::Client::new()
-            .post(format!("{}/api/onboard/ci-rules", crate::bff_base()))
-            .json(&payload)
-            .send()
-            .await
-            .ok()?
-            .json()
-            .await
-            .ok()
-    }
-    .await;
-    let Some(v) = answer else {
-        return Delivery::Failed;
+    let v: serde_json::Value = match reqwest::Client::new()
+        .post(format!("{}/api/onboard/ci-rules", crate::bff_base()))
+        .json(&payload)
+        .send()
+        .await
+    {
+        Ok(response) => match response.json().await {
+            Ok(v) => v,
+            Err(e) => return Delivery::Done(Err(format!("invalid response: {e}"))),
+        },
+        Err(e) => return Delivery::Done(Err(format!("request failed: {e}"))),
     };
     Delivery::from_answer(&v, |v| {
         let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
@@ -201,12 +198,12 @@ async fn file_ci_story(
 /// The panel renders one "Create story" button per present tier (mechanical, architectural and
 /// VCS-metadata) so the tracks land as distinct GitHub issues and can be scheduled
 /// independently. A button is shown only when that tier has at least one rule. The buttons are
-/// per-repo, and a refusal shows the delivery notice under the clicked button (#1097).
+/// per-repo, and a refusal shows the delivery notice under the clicked button (#1281).
 #[component]
 pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem>) -> Element {
     let mut msg = use_signal(String::new);
     let mut busy = use_signal(|| false);
-    // The delivery notice under a refused CI-story button (#1097), cleared on the next click.
+    // The delivery notice under a refused CI-story button (#1281), cleared on the next click.
     let mut notice = use_signal(|| Option::<CiStoryNotice>::None);
 
     // Partition by CI story tier. The four VCS-metadata process rules are

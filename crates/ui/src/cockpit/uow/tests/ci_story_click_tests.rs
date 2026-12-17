@@ -1,4 +1,4 @@
-//! Real-click tests for the Create story controls on a client engagement (#785, round 4, #1097).
+//! Real-click tests for the Create story controls on a client engagement (#785, round 4, #1281).
 //! The real panel is mounted over a stub server that answers the CI-rules route the way the
 //! server does on a client engagement; the operator clicks, and the screen must show the owner's
 //! notice directly under the clicked button with the link button, and the stub must have seen
@@ -125,15 +125,40 @@ async fn ci_story_unreadable_answer_keeps_the_message_line() {
     let mut page = Mounted::mount(CiStoryPage);
     page.pump(100).await;
     page.click(CTRL_CI_STORY_MECHANICAL);
-    let html = page
-        .until("the failure line", |h| {
-            h.contains("Could not file mechanical story for acme/app")
-        })
-        .await;
+    let line = "Could not file mechanical story for acme/app: invalid response: error decoding response body";
+    let html = page.until("the failure line", |h| h.contains(line)).await;
+    assert!(
+        html.contains(&format!("<p class=\"fix-msg\">{line}</p>")),
+        "{html}"
+    );
     assert!(!html.contains("delivery-notice"), "{html}");
     assert_eq!(
         delivery_posts(&server).await,
         vec![ROUTE.to_string()],
         "the one request to file the story"
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn ci_story_send_error_keeps_the_message_line() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a free port");
+    let port = listener.local_addr().expect("local addr").port();
+    drop(listener);
+    let base = format!("http://127.0.0.1:{port}");
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", &base);
+    let mut page = Mounted::mount(CiStoryPage);
+    page.pump(100).await;
+    page.click(CTRL_CI_STORY_MECHANICAL);
+    let line = format!(
+        "Could not file mechanical story for acme/app: request failed: error sending request for url ({base}{ROUTE})"
+    );
+    let html = page
+        .until("the failure line", |h| h.contains(line.as_str()))
+        .await;
+    assert!(
+        html.contains(&format!("<p class=\"fix-msg\">{line}</p>")),
+        "{html}"
+    );
+    assert!(!html.contains("delivery-notice"), "{html}");
 }
