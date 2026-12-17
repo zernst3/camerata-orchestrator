@@ -2394,14 +2394,18 @@ process (gitoxide, the same `gix` the re-fetch uses) so no `git` program is need
   fixed sentence per case (`message`) and a stable `code`.
 - `update.rs` (#1197): `fetch_all_branches` brings an existing clone up to date the same way the clone
   is made: in process, against the plain address, every branch into `refs/remotes/origin/*`, the
-  token answering the credential request from memory. A failure is one of three fixed sentences
+  token answering the credential request from memory. The fetch also reports the branches the
+  remote advertised in this fetch (`fetch_all_branches_reporting`), not the clone's leftover
+  `refs/remotes/origin/*` refs (nothing prunes them). A failure is one of three fixed sentences
   (token not accepted, no such repository, not reached or not saved here), chosen from
   `classify_git_failure` of the scrubbed message, so no text of the library reaches the caller (the
   scrubbed text is logged). Moving a remote branch writes a reflog entry, which needs a committer,
   so the handle gets gitoxide's generic fallback identity in memory when the machine has none
   (never written to `.git/config`); `update_tests.rs` opens the clone
   with no git configuration at all to prove it. After a fetch the clone's `.git` folder (except
-  `objects`) is searched for the token.
+  `objects`) is searched for the token; a clone that already holds it (an old hand-made clone with
+  the token in `.git/config`) is not moved forward and the sentence says `{repo} was not updated`
+  and why.
 - `token_guard.rs`: `Token` (its `Debug` prints `Token([hidden])`, it has no `Display`), `scrub` (masks
   the token raw, percent-encoded and base64 forms, plus `camerata_secrets::redact_str`) and
   `contains_token`.
@@ -2427,14 +2431,18 @@ token: a clone that holds it is discarded.
 
 `workspace::clone_or_pull` (the readiness gate's clone, and the one behind Clone / update all repos
 and the apply step) uses this module since #1197: a repository that is not on disk goes through
-`clone_repo`, one that is goes through `update::fetch_all_branches` and then
+`clone_repo`, one that is goes through `update::fetch_all_branches_reporting` and then
 `fast_forward_current_branch` (`git merge --ff-only refs/remotes/origin/<branch>`, local, given no
 token). So the token is on no command line, in no environment variable and in no URL on this path. A
-failed update is said in the checkout's status line (`... not updated`), never reported as current.
-The fast-forward follows the checked-out branch's namesake on `origin`; the old command followed the
-remote's default branch. The other network steps of `workspace.rs` (`pull_branch`, `fetch_branch`,
-push) still put the token in the address of the one `git` command. In a test build `github_remote_url`
-maps the plain address through `workspace::test_seams::rewrite_remote` to a `TestRemote`, and
+failed update is said in the checkout's status line (`... not updated`), never reported as current,
+and its line never keeps `clean`. The fast-forward follows the checked-out branch's namesake on
+`origin`; the old command followed the remote's default branch. A branch `origin` did not advertise
+in this fetch is left as it is and the status says `not updated: origin has no branch <name>`, even
+when an old `refs/remotes/origin/<name>` ref is still on disk. A refused fast-forward (a diverged
+branch or a dirty working tree) leaves the folder as it is and the status says `not updated:
+<reason>`. The other network steps of `workspace.rs` (`pull_branch`, `fetch_branch`, push) still put
+the token in the address of the one `git` command. In a test build `github_remote_url` maps the plain
+address through `workspace::test_seams::rewrite_remote` to a `TestRemote`;
 `test_seams::started_commands` records every command line and environment value `workspace::git`
 set, so a test can search them.
 
@@ -2447,7 +2455,9 @@ apply unchanged.
 
 **Tests.** `workspace_token_tests.rs` (#1197: the made-up token searched for in every command line
 and environment, in the requests, in the clone's files, in the log and in each failure's text, for the
-clone, the pull, a bad address, refused credentials, an unreachable host and an existing folder),
+clone, the pull, a bad address, refused credentials, an unreachable host, an existing folder, a
+branch with no namesake on origin, a diverged branch, an old clone whose `.git/config` holds the
+token and a repository the remote answers 404 for),
 `add_by_url/*_tests.rs` (engine, store, routes), the component tests in
 `repo_address_tests.rs`, and the click-through `crates/ui/tests/clickthrough/add_by_url.rs` (a clone from
 a local test remote, then each error, each checked for a left-behind folder and for the made-up token in
