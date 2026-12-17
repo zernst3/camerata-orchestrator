@@ -256,16 +256,18 @@ fn key_name(key: Node<'_>, source: &str) -> KeyName {
         ))));
     }
     match named_children(key).into_iter().next().map(unwrap) {
-        Some(inner) if inner.kind() == "string" => {
-            KeyName::Is(crate::extract::ecma::unescape_js(string_content(inner, source)))
-        }
+        Some(inner) if inner.kind() == "string" => KeyName::Is(crate::extract::ecma::unescape_js(
+            string_content(inner, source),
+        )),
         Some(inner)
             if inner.kind() == "template_string"
                 && !named_children(inner)
                     .iter()
                     .any(|c| c.kind() == "template_substitution") =>
         {
-            KeyName::Is(crate::extract::ecma::unescape_js(string_content(inner, source)))
+            KeyName::Is(crate::extract::ecma::unescape_js(string_content(
+                inner, source,
+            )))
         }
         Some(inner) if inner.kind() == "number" => KeyName::Is(text(inner, source).to_string()),
         _ => KeyName::Computed,

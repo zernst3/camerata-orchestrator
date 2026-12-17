@@ -221,10 +221,7 @@ fn three_nonlocal_binds_the_nearest_function_that_has_the_name() {
 /// to that function and not to a module-level variable of the same name.
 #[test]
 fn three_nonlocal_binds_an_imported_name_of_the_enclosing_function() {
-    let found = sites(&[(
-        "app/reply.py",
-        fixture!("nonlocal_import_binding.py"),
-    )]);
+    let found = sites(&[("app/reply.py", fixture!("nonlocal_import_binding.py"))]);
     assert_eq!(found.len(), 2, "{found:#?}");
     for model in ["acme-sonnet-1", "acme-sonnet-2"] {
         let site = with_model(&found, model);
