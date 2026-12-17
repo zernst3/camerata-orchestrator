@@ -40,8 +40,9 @@ use crate::llm::{LlmPort, LlmRequest, LlmResponse};
 use crate::onboard::{Finding, ScanReport};
 use crate::stage_telemetry::Stage;
 
-/// The most candidate pairs one call asks about.
-pub const MAX_PAIRS_PER_CALL: usize = 20;
+/// The most candidate pairs one call asks about. Shared with the run estimate so the two cannot
+/// drift apart.
+pub const MAX_PAIRS_PER_CALL: usize = camerata_ui_core::scan::DUPLICATE_CHECK_PAIRS_PER_CALL;
 
 /// The stage checkpoint's name.
 pub const CHECKPOINT_NAME: &str = "duplicate-check";

@@ -216,6 +216,8 @@ fn estimate_with(fit: &RunFit, run: &SavedRun) -> RunStageDollars {
         scan: priced("claude-sonnet-5-5", 2.0, 10.0),
         calibration: priced("claude-opus-5-5", 4.0, 20.0),
         group_review: Some(priced("claude-fable-5-1", 10.0, 50.0)),
+        rule_fit: None,
+        duplicate_check: None,
         fix: Some(priced("claude-haiku-5-5", 0.10, 0.50)),
         clone_judge: Some(priced("claude-haiku-5-5", 0.10, 0.50)),
     };
@@ -306,6 +308,8 @@ fn the_stages_add_up_to_the_estimate_the_pre_flight_prints() {
         scan: priced("claude-sonnet-5-5", 2.0, 10.0),
         calibration: priced("claude-opus-5-5", 4.0, 20.0),
         group_review: Some(priced("claude-fable-5-1", 10.0, 50.0)),
+        rule_fit: None,
+        duplicate_check: None,
         fix: Some(priced("claude-haiku-5-5", 0.10, 0.50)),
         clone_judge: Some(priced("claude-haiku-5-5", 0.10, 0.50)),
     };
@@ -465,6 +469,8 @@ fn the_estimate_follows_the_files_of_the_repository() {
         scan: priced("claude-sonnet-5-5", 2.0, 10.0),
         calibration: priced("claude-opus-5-5", 4.0, 20.0),
         group_review: Some(priced("claude-fable-5-1", 10.0, 50.0)),
+        rule_fit: None,
+        duplicate_check: None,
         fix: Some(priced("claude-haiku-5-5", 0.10, 0.50)),
         clone_judge: Some(priced("claude-haiku-5-5", 0.10, 0.50)),
     };
@@ -510,6 +516,8 @@ fn the_ceiling_covers_the_site_rate_spread() {
             scan: priced("claude-sonnet-5-5", 2.0, 10.0),
             calibration: priced("claude-opus-5-5", 4.0, 20.0),
             group_review: Some(priced("claude-fable-5-1", 10.0, 50.0)),
+            rule_fit: None,
+            duplicate_check: None,
             fix: Some(priced("claude-haiku-5-5", 0.10, 0.50)),
             clone_judge: Some(priced("claude-haiku-5-5", 0.10, 0.50)),
         };
@@ -580,6 +588,8 @@ fn the_api_estimate_for_the_fixture_matches_both_recorded_api_runs_with_its_file
             scan: model,
             calibration: model,
             group_review: None,
+            rule_fit: None,
+            duplicate_check: None,
             fix: Some(priced("claude-haiku-5-5", 0.10, 0.50)),
             clone_judge: Some(judge),
         };

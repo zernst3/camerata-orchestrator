@@ -6548,9 +6548,10 @@ spend ceiling (four times the estimate of its piece, at least a floor) prices th
 run's finder model (`run/piece.rs` `estimate_usd`), so a refit moves the estimate and the ceiling
 together; the fit record also asserts that no recorded piece costs more than half its ceiling. A run saved before a refit keeps the `estimate_usd` it stored; it is not
 rewritten, and a saved run loads as before. The cockpit
-shows a line for each repo ("finder stage about ... (range ... to ...), N piece(s)"). The
-group review, the fix stage, the rule fit judge and the duplicate check are not in the figure. See section 6j for how
-the estimate, the limit and the cost checkpoint behave.
+shows a line for each repo ("finder stage about ... (range ... to ...), N piece(s)"). That figure
+is the finder stage alone; section 6j prices the group review, the rule fit judge, the duplicate
+check and the fix stage beside it. See section 6j for how the estimate, the limit and the cost
+checkpoint behave.
 
 ### Checkpoints and resume
 
@@ -8008,9 +8009,10 @@ allowance, the most a reply may think. The extra is added to that stage's output
 model and call count, in the expected figure, the "at most" ceiling and the token count, so a
 raised effort raises that stage's share only. A stage set at or below its default keeps its default
 share: a lower effort is not priced lower, so the figure errs high. The scan passes, resolution,
-calibration, group review, alternatives, detail regeneration and fix stages are priced this way;
-the rule fit judge is not in the figure at all (below). When a stage is raised, the pre-flight
-text names it: "stage efforts above their default, priced: Calibration at high". Tests:
+calibration, group review, rule fit judge, alternatives, detail regeneration and fix stages are
+priced this way; the duplicate check has no effort setting and is priced at its fixed output size.
+When a stage is raised, the pre-flight text names it: "stage efforts above their default, priced:
+Calibration at high". Tests:
 `ui-core/src/scan/stage_effort_tests.rs`
 (`a_higher_effort_raises_the_estimate_for_that_stage_only`), `preflight::wording` tests
 (`a_raised_stage_effort_raises_the_preflight_and_is_named`).
@@ -8019,27 +8021,43 @@ text names it: "stage efforts above their default, priced: Calibration at high".
 previous scan's cache exists; unchanged files reuse its findings, so this run can cost less"). With
 `terse_output` the detail step is an upper bound, and "rule routing by declared scope is not
 modeled, so a scan that skips rules costs less". The engine finder's figure prices the scan,
-calibration, group review, fix and (when a clone rule is selected) clone judge models. It does not
-price the duplicate check or the rule fit judge (section 6p: its calls are known only once the finder has named its findings; a recheck's `--dry-run` prints them). A model with no list price leaves its stage out of the figure, and the
-figure says so (the group review model is named when that happens).
+calibration, group review, rule fit judge, duplicate check, fix and (when a clone rule is selected)
+clone judge models. The rule fit judge and the duplicate check are priced from the assumed
+problems: every problem the run estimate expects (`estimated_sites` for the agent finder) is priced
+as one invented id for the rule fit judge and one candidate pair for the duplicate check, an upper
+bound because most rows belong to a known rule and only rows near another make a pair. The rule
+fit judge sends at most `RULE_FIT_IDS_PER_CALL` (10) ids a call, priced at
+`RULE_FIT_INPUT_TOKENS_PER_CALL` (11,000) input and `RULE_FIT_OUTPUT_TOKENS_PER_CALL` (1,000)
+output tokens a call, plus the thinking allowance when its effort is raised above medium; the
+duplicate check sends at most `DUPLICATE_CHECK_PAIRS_PER_CALL` (20) pairs a call, priced at
+`DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL` (8,000) input and `DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL`
+(2,000) output tokens a call. Each is priced at its own model (`rule_fit_model`,
+`duplicate_check_model`), with the CLI backend's call overhead and cache write price when that
+backend runs. A model with no list price leaves its stage out of the figure, and the figure says
+so: the stage's model is named on its own line when that happens.
 
 **The agent finder's estimate** (#891) is the finder stage and the stages after it. The finder stage
 is the token fit of section 6e (tokens per 1,000 counted lines and per piece, priced for the finder
 model, plus a figure per joints call, with a low and a high multiple, the range applying to the
-finder stage alone). The group review and the fix stage (and the clone judge when a clone rule is
-selected) are priced by the engine finder's arithmetic over the same plan
-(`preflight::wording::agent_later_stages`, `estimate_run_stage_dollars`): the problems the run
-estimate expects for the files read (`estimated_sites`), at each stage's model and effort, at API
-prices. The agent finder writes each finding whole, so there is no calibration, alternatives or
-detail stage to price. The figure is their sum ("finder: agent. Estimated cost: about $T. The finder
-stage is about $F, most likely between $L and $H; the group review about $G, the fix stage about
+finder stage alone). The group review, the rule fit judge, the duplicate check and the fix stage
+(and the clone judge when a clone rule is selected) are priced by the engine finder's arithmetic
+over the same plan (`preflight::wording::agent_later_stages`, `estimate_run_stage_dollars`): the
+problems the run estimate expects for the files read (`estimated_sites`), at each stage's model and
+effort, at API prices. The rule fit judge and the duplicate check take one invented id and one
+candidate pair per assumed problem, priced at the token sizes of each call as described above, at
+`rule_fit_model` and `duplicate_check_model`. The agent finder writes each finding whole, so there
+is no calibration, alternatives or detail stage to price. The figure is their sum ("finder: agent.
+Estimated cost: about $T. The finder stage is about $F, most likely between $L and $H; the group
+review about $G, the rule fit judge about $R, the duplicate check about $D, the fix stage about
 $X"), and the run saves it as `estimate_usd`. A stage whose model has no list price is named on its
 own line ("the group review model <id> has no known list price, so the group review is NOT in this
-figure", worded as the engine finder's text words it) and left out, never counted as $0. The rule fit judge and the duplicate check are not in the figure and the text
-says so: their calls are known only once the finder has named its findings. The cockpit shows the
-same figure (`agent_estimate_block`, `camerata_ui_core::scan::agent_later_stages` per repo, with
-the stages on a line of their own: "Finder stage about $F, group review about $G, fix stage about
-$X."); a repository whose rules are not chosen yet has its later stages named as not priced.
+figure", worded as the engine finder's text words it) and left out, never counted as $0; its share
+in the headline reads "not priced". A priced stage is in the figure and no line says it is not.
+The cockpit screen's own figure prices the finder stage, the group review and the fix stage
+(`agent_estimate_block`, `camerata_ui_core::scan::agent_later_stages` per repo, with the stages on
+a line of their own: "Finder stage about $F, group review about $G, fix stage about $X."); the
+pre-flight estimate and the estimate the run saves price the rule fit judge and the duplicate check
+too. A repository whose rules are not chosen yet has its later stages named as not priced.
 Help text differences (the code is stated throughout this file): the `--calibration-model` help says "project-less model floor" (`main.rs`) while the default is Opus 5.5; the `integrity-gate --ledger` help names the old repo path of the ledger (section 6i); the outage rule of three failures in a row that must span 120 seconds is in a code comment (`run_health.rs`), not in the CLI help.
 
 ### The spend limit
@@ -8141,7 +8159,9 @@ spend limit has no checkpoint.
   `later_stages_usd` and `assumed_problems` (the checkpoint scales the later stages by the problems
   the finder really names), and `later_stages`, one `LaterStageFigure` per part (the group review
   for the run, the fix text per repository: its model and its figure, `None` when the model has no
-  list price). A plan kept before #891 has none, and its later stages are not priced. It is `None`
+  list price). `later_stages_usd` also includes the rule fit judge and the duplicate check priced
+  from the assumed problems; their per-part figures are not carried in `later_stages` yet. A plan
+  kept before #891 has none, and its later stages are not priced. It is `None`
   when a model is unpriced or a repository could not be read. The plan's builder in `preflight::wording` is
   crate-private, so nothing else builds the plan inline. The synchronous `POST /api/onboard/audit`
   handler, which did not set it, is gone (#829).
@@ -14114,7 +14134,8 @@ reached in this order:
    with nothing stored, and a run whose finder and fix stage are done, both read "up to" with the
    whole figure. While the finder is still to run, a line "not in this figure: the rule fit judge
    and the duplicate check (their calls are known only once the finder has named its findings)"
-   names what no figure made before the run can count. Tests: `run_store/tests/resume_cost.rs`
+   names what the resume's part-by-part figure does not count; the pre-flight estimate prices both
+   from the assumed problems. Tests: `run_store/tests/resume_cost.rs`
    (`an_agent_finder_run_that_stored_nothing_is_priced_in_full_from_its_plan`,
    `a_partly_finished_agent_finder_run_prices_only_the_stages_left`,
    `a_later_stage_with_no_figure_is_named_not_priced`,

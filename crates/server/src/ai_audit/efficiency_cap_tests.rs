@@ -1032,6 +1032,8 @@ fn the_batch_fallback_estimate_is_the_run_estimate() {
                 scan: priced,
                 calibration: priced,
                 group_review: None,
+                rule_fit: None,
+                duplicate_check: None,
                 fix: None,
                 clone_judge: None,
             },
