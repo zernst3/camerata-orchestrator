@@ -54,7 +54,11 @@ pub(crate) async fn create_project(
 pub(crate) async fn create_app(
     State(state): State<AppState>,
     Json(reqs): Json<camerata_scaffold::AppRequirements>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if let Err(refusal) = crate::create_app::refuse_create_app(&state) {
+        return refusal.into_response();
+    }
     let token = state.github_token().unwrap_or_default();
     let transport = match camerata_worktracker::ReqwestTransport::new(format!("Bearer {token}")) {
         Ok(t) => t,
@@ -63,12 +67,15 @@ pub(crate) async fn create_app(
                 "ok": false,
                 "message": format!("failed to build GitHub HTTP client: {e}"),
             }))
+            .into_response()
         }
     };
     let pusher = crate::create_app::LiveRepoPusher(state.projects.clone());
     match crate::create_app::run_create_app(&state, reqs, &transport, &pusher).await {
-        Ok(body) => Json(body),
-        Err(message) => Json(serde_json::json!({ "ok": false, "message": message })),
+        Ok(body) => Json(body).into_response(),
+        Err(message) => {
+            Json(serde_json::json!({ "ok": false, "message": message })).into_response()
+        }
     }
 }
 

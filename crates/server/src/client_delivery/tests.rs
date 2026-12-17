@@ -1740,6 +1740,22 @@ async fn run_create_app_on_a_client_engagement_sends_nothing_creates_nothing() {
 }
 
 #[tokio::test]
+async fn the_create_app_route_refuses_a_client_engagement_with_the_refusal_body() {
+    let rig = rig();
+    rig.state.projects.set_active(&rig.client);
+    let (status, json) = call(
+        &rig.state,
+        "/api/apps",
+        serde_json::json!({ "name": "New App", "description": "" }),
+    )
+    .await;
+    assert!(is_refusal(status, &json), "{status} {json}");
+    assert_eq!(json["message"], NOTICE, "{json}");
+    assert_eq!(json["error"], NOTICE, "{json}");
+    assert_eq!(rig.state.projects.list().len(), 2, "no project was created");
+}
+
+#[tokio::test]
 async fn run_create_app_on_an_unreadable_project_store_refuses_before_any_request() {
     let rig = rig();
     rig.state.projects.poison_for_test();

@@ -130,6 +130,9 @@ mod tests;
 mod project_home_tests;
 
 #[cfg(test)]
+mod projects_home_delivery_click_tests;
+
+#[cfg(test)]
 mod import_toast_tests;
 
 #[cfg(test)]

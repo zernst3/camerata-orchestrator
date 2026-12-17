@@ -229,6 +229,21 @@ pub async fn run_create_app(
     }
 }
 
+/// The Create App guard (#785): refuses when the active project is a client engagement or when
+/// the project store cannot be read. With no active project and a readable store it passes, so
+/// the app's own internal project can be made.
+pub fn refuse_create_app(state: &crate::AppState) -> Result<(), crate::client_delivery::Refusal> {
+    if state.projects().active().is_some() {
+        crate::client_delivery::refuse_client_delivery(state.projects(), None)
+    } else if state.projects().repo_listing("owner/repo").is_none() {
+        Err(crate::client_delivery::Refusal(
+            crate::governed_push::HoldReason::EngagementUnknown,
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 async fn scaffold_and_register(
     state: &crate::AppState,
     reqs: camerata_scaffold::AppRequirements,
@@ -239,14 +254,7 @@ async fn scaffold_and_register(
     // engagement; the pusher checks again before the push.
     // An unreadable project store refuses too: the new project could not be recorded, and the
     // guard could not tell whose repository this is.
-    if state.projects().active().is_some() {
-        crate::client_delivery::refuse_client_delivery(state.projects(), None)?;
-    } else if state.projects().repo_listing("owner/repo").is_none() {
-        return Err(crate::client_delivery::Refusal(
-            crate::governed_push::HoldReason::EngagementUnknown,
-        )
-        .into());
-    }
+    refuse_create_app(state)?;
     let root = state.settings().workspace_root().ok_or_else(|| {
         anyhow::anyhow!(
             "no workspace folder is set. Pick a workspace folder first (Settings → Workspace), then try again."
