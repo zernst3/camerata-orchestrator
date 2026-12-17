@@ -41,7 +41,9 @@ or filtered out. Only the runner and the scheduling change.
 - **Script tests.** A second workflow, `.github/workflows/script-tests.yml`, runs the shell tests
   of the repository's own scripts, every `scripts/test-*.sh`, in its job "Script tests
   (scripts/test-*.sh)" (#1022). It runs on every pull request into `main` and the integration
-  branch and on every push to those two branches. `scripts/ci-script-tests.sh` finds the tests by
+  branch and on every push to those two branches. It also takes a manual dispatch, which agent builds
+  use to start it on their own branch (#1345); `scripts/test-workflow-dispatch-triggers.sh` keeps that
+  trigger on this workflow, `ci.yml` and `ui-checks.yml`. `scripts/ci-script-tests.sh` finds the tests by
   the glob, so a new script test runs with no workflow edit; it runs every test even after one
   fails, and it fails when any test fails or when the glob finds none. The job runs on macOS,
   where most of the scripts it tests (the disk guard, the weekly sweep) run, and downloads
