@@ -20,7 +20,7 @@ name: Script tests
 # Chrome and typst installs, the scope check, the agent-build scripts, the test image and this
 # runner) stub their tools on PATH and run on ubuntu-latest. Only the owner's Mac tooling needs
 # macOS: the disk guard (it reads free space with the BSD `df -g`), the weekly sweep and its
-# launchd installer, and the kept scan build. macOS runners are scarce and GitHub drops their
+# launchd installer and the kept scan build. macOS runners are scarce and GitHub drops their
 # jobs under load, so keeping the rest off them keeps the gates moving. No test is skipped: each
 # runs on every pull request, on the runner it declares.
 #

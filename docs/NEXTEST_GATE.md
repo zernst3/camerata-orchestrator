@@ -34,7 +34,7 @@ or filtered out. Only the runner and the scheduling change.
   and "Script tests (macos)" (#1022). It runs on every pull request into `main` and the integration
   branch and on every push to those two branches. `scripts/ci-script-tests.sh` finds the tests by
   the glob, so a new script test runs with no workflow edit; it runs every test even after one
-  fails, and it fails when any test fails, when the glob finds none, or when a test declares no
+  fails, and it fails when any test fails, when the glob finds none or when a test declares no
   runner. Each test declares where it runs in a header line (`# script-test-runner: linux` or
   `macos`) and `scripts/ci-script-tests.sh --runner <kind>` runs those tests. The Linux CI
   scripts' tests stub their tools and run on ubuntu-latest; only the owner's Mac tooling (disk
