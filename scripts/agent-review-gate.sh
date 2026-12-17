@@ -138,6 +138,19 @@ failing_jobs() { # run-id
     | jq -s -r '[.[].jobs[]? | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name | gsub("[\r\n]"; " ")] | join(", ")' 2> /dev/null || true
 }
 
+# The same filter for an earlier PR's comments, which also leaves out the bot's pre-review comments:
+# a pre-review is a cheap first pass and never an earlier verdict of a paid review (#1419).
+keep_trusted_review_comments() {
+  jq -r --arg owner "$owner" '.[]
+    | (.user.login // "unknown") as $raw
+    | ($raw | gsub("[^-A-Za-z0-9_.]"; "?") | .[0:39]) as $login
+    | if $raw == $owner or $raw == "github-actions[bot]"
+      then (if ((.body // "") | startswith("Pre-review (")) then empty
+            else "### " + $login + " at " + (.created_at // "") + "\n\n" + (.body // "") + "\n" end)
+      else "### comment by " + $login + " left out\n"
+      end'
+}
+
 one_line() { # name value
   case "$2" in *$'\n'* | *$'\r'*) refuse "$1 must be one line" ;; esac
 }
@@ -250,6 +263,8 @@ for n in $prs; do
   if printf '%s' "$pr_json" | jq -e '[.labels[].name] | index("review-alone") != null' > /dev/null; then pr_alone=true; fi
   [ "$pr_alone" = false ] || alone_seen="${alone_seen} #${n}"
 
+  earlier_found=no
+  : > "${dir}/earlier-reviews.md"
   for i in $issues; do
     issue_json="$(gh api "repos/${REPO}/issues/${i}")" || refuse "could not read issue #${i} linked from #${n}"
     if printf '%s' "$issue_json" | jq -e '[.labels[].name] | index("review-alone") != null' > /dev/null; then
@@ -279,7 +294,17 @@ for n in $prs; do
     gh api --paginate "repos/${REPO}/issues/${i}/comments" \
       | keep_trusted_comments \
       > "${dir}/issue-${i}-comments.md" || refuse "could not read the comments of issue #${i}"
+    # The review comments of this issue's earlier PRs (each round is a new PR), so a fix round can
+    # check the earlier must-fixes. The PR itself is left out.
+    earlier_prs="$(issue_prs "$i")" || refuse "could not list the earlier PRs of issue #${i}"
+    for p in $earlier_prs; do
+      [ "$p" != "$n" ] || continue
+      earlier_found=yes
+      { echo "## Earlier PR #${p} (issue #${i})"; echo; gh api --paginate "repos/${REPO}/issues/${p}/comments" | keep_trusted_review_comments; } \
+        >> "${dir}/earlier-reviews.md" || refuse "could not read the comments of the earlier PR #${p} of issue #${i}"
+    done
   done
+  if [ "$earlier_found" = no ]; then echo "no earlier reviews" > "${dir}/earlier-reviews.md"; fi
 
   gh api --paginate "repos/${REPO}/issues/${n}/comments" \
     | keep_trusted_comments \

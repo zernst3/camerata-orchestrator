@@ -272,12 +272,26 @@ results, statuses and check conclusions at the head sha); and `base-ci.txt` (the
 statuses at the tip of the PR's base branch, marked with that sha, so a red the base shares can be
 told from one the PR caused). Only the owner's and the Actions bot's comments are kept (each other one becomes a
 `comment by <login> left out` line), and a linked issue not opened by the owner is skipped, with a
-note in its place. The agent job then adds, per PR, `diff.patch`, `log.txt`, `merge-tree.txt`,
+note in its place. Each round is a new PR, so for each linked issue the gate also saves the review
+comments of that issue's earlier PRs (open or closed, found from the issue's timeline, owner and
+Actions bot only, the bot's pre-reviews left out) as `earlier-reviews.md`: a fix round reads the
+earlier verdict there. With no earlier PRs the file is the single line `no earlier reviews`; a fetch
+that fails refuses the review. The agent job then adds, per PR, `diff.patch`, `log.txt`, `merge-tree.txt`,
 `changed-files.txt` and each changed file in full under `files/`. The reviewer follows `ci/agent-review/prompt.md`, the EM's checklist: the PR does
 exactly the brief; tests are red first and assert; the docs match; the body claims only what was
 checked; no em dashes and no serial commas; a round-N PR closes every earlier must-fix; the PR
 merges cleanly (the `merge-tree.txt` result against the PR's base branch, naming conflicting files). A PR older
 than 10 days also gets `STILL RELEVANT: yes|no|unsure` with why.
+
+**What is not a must-fix, and fix rounds.** Commit message prose is never a must-fix, a failing
+aggregate job is not a second finding from the job it sums and a prose-only slip in a PR body is a
+non-blocking note unless it is in shipped docs or user-facing text. The reviewer never asks for a
+whole-crate run of `camerata-server`, `camerata` or `camerata-ui` (CI runs the full suite); it may ask
+for a missing filtered run or a missing red-first run. In a fix round it first lists each earlier
+must-fix as fixed or not fixed, and new must-fixes are allowed only for an earlier must-fix not
+fixed, something the round's own diff introduced or a fail-open or security bug anywhere in the PR;
+anything else is a non-blocking note. Non-blocking notes stay non-blocking, so whatever must change
+goes in Must-fix. The prompt lines are pinned by `scripts/test-agent-review.sh`.
 
 **What the comment holds.** Each PR gets one comment that starts with `Automated review (<model>,
 API)`, holds that PR's section (what it does, numbered must-fixes as file:line, scenario and fix,
