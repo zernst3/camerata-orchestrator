@@ -210,7 +210,7 @@ run of the same workflow exists.
   test, as the `pull_request` run does. `scripts/red-first*` is also an agent-build protected path.
 - Inputs: `pr` (the PR number) and `head` (the full head sha the publish job just pushed). The
   resolve job reads the PR from the API and goes red with a plain reason, writing no spec, if the PR
-  head differs from `head`, if the PR is not open, or if it is based on another branch than the one
+  head differs from `head`, if the PR is not open or if it is based on another branch than the one
   the run is from.
 - A PR that is not a `check:script` story ends green in seconds after the resolve job, and the
   summary says "not a check:script story". A `check:script` story gets the real run; the result
