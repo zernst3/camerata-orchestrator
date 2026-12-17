@@ -2,7 +2,8 @@
 # The collect step of the agent job: gathers what the agent left, whatever way it ended.
 #
 # Environment: ISSUE RUN_ID START_SHA (the base commit the agent started from, recorded before it
-# ran), OUT (folder to fill, uploaded as the agent-out artifact), RESULT_JSON, STDERR_FILE,
+# ran), OUT (folder to fill, uploaded as the agent-out artifact), RESULT_JSON, COST_FILE (the
+# openrouter cost meter's output, optional; copied to OUT/cost.json), STDERR_FILE,
 # EXIT_CODE_FILE (claude's exit status), BRANCH_DIR (the checkout; default the current folder).
 #
 # The bundle is cut by the branch's NAME (refs/heads/agent/<issue>-<run>), never HEAD: a bundle of
@@ -20,6 +21,7 @@ mkdir -p "$OUT"
 
 printf '%s\n' "$START_SHA" > "$OUT/start-sha.txt"
 if [ -s "${RESULT_JSON:-/nonexistent}" ]; then cp "$RESULT_JSON" "$OUT/result.json"; fi
+if [ -s "${COST_FILE:-/nonexistent}" ]; then cp "$COST_FILE" "$OUT/cost.json"; fi
 if [ -s "${EXIT_CODE_FILE:-/nonexistent}" ]; then cp "$EXIT_CODE_FILE" "$OUT/exit-code.txt"; else echo 999 > "$OUT/exit-code.txt"; fi
 # The agent's stderr is kept (GitHub masks the secret in logs; the artifact is the reason a run died).
 if [ -f "${STDERR_FILE:-/nonexistent}" ]; then
