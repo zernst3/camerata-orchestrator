@@ -19,10 +19,37 @@ pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 /// The model the fix stage runs on when no fix model is set and the `fix_on_haiku` efficiency
 /// measure is on (the default). The fix call is short, narrow, evidence-bound prose and every
 /// answer is checked by the self-check, so it is the stage where a cheaper model costs the least
-/// quality. Named once, here beside [`DEFAULT_MODEL`]: the server resolves it
-/// (`camerata_server::ai_audit::resolve_fix_model`) and the cockpit hint and the CLI help print
-/// its name through [`model_display_name`].
+/// quality. Named once, here beside [`DEFAULT_MODEL`]: the server and the cockpit estimate both
+/// resolve it through [`resolve_fix_model`], and the cockpit hint and the CLI help print its
+/// name through [`model_display_name`].
 pub const FIX_STAGE_HAIKU_MODEL: &str = "claude-haiku-5-5";
+
+/// The model the fix stage runs on, in precedence order:
+///
+/// 1. `explicit`: the fix model the operator set (the project's fix step model, or
+///    `camerata inspect --fix-model`). Blank counts as unset.
+/// 2. With `fix_on_haiku` on: [`FIX_STAGE_HAIKU_MODEL`].
+/// 3. With it off: `calibration_model.or(model)`, exactly the pre-rank-10 choice (`None` lets
+///    the transport pick its default, as it always has).
+///
+/// The ONE place this is decided: the fix call, the spend-limit preflight
+/// (`camerata_server::cost_cap::models_the_run_will_use`), the pre-flight estimate and the
+/// cockpit estimate all come through here, so the model the screen prices is the model the run
+/// calls. The server re-exports it as `camerata_server::ai_audit::resolve_fix_model`.
+pub fn resolve_fix_model<'a>(
+    explicit: Option<&'a str>,
+    fix_on_haiku: bool,
+    model: Option<&'a str>,
+    calibration_model: Option<&'a str>,
+) -> Option<&'a str> {
+    if let Some(explicit) = explicit.map(str::trim).filter(|m| !m.is_empty()) {
+        return Some(explicit);
+    }
+    if fix_on_haiku {
+        return Some(FIX_STAGE_HAIKU_MODEL);
+    }
+    calibration_model.or(model)
+}
 
 /// A model id as a person reads it: `claude-haiku-5-5` is `Claude Haiku 5.5`. Words are
 /// capitalized and an all-digit run becomes a dotted version; an id that does not follow the

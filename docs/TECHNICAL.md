@@ -4000,7 +4000,8 @@ every model-calling stage already receives, so no stage signature grew. The
 stage writes one concrete fix per finding, and every fix it writes is re-checked
 (identifier grounding, non-contradiction, no methodology leak) before it ships, so it
 is the stage where a cheaper model risks the least. Its model is decided in one place,
-`ai_audit::resolve_fix_model`, in this order:
+`camerata_api_types::project::resolve_fix_model` (re-exported as
+`ai_audit::resolve_fix_model`), in this order:
 
 1. an explicit fix model: the project's `fix` step model (`StepModels::fix`, set from
    the desktop app's helper-agent model list or `POST /api/projects/:id/step-models`
@@ -4017,6 +4018,15 @@ override the switch. The spend-limit check (`models_the_run_will_use`) resolves 
 fix model through the same function, so the model checked for a price is the model
 called. `claude-haiku-5-5` is priced in the model registry, so a spend-limited run with
 no explicit fix model is admitted and its fix spend is counted at Haiku 5.5 rates.
+The `fix_on_haiku` setting is `EfficiencyConfig::fix_on_haiku`, now defined in
+`camerata-api-types::efficiency` and re-exported as `camerata_server::efficiency`, so
+the cockpit estimate reads the same setting and the same resolver the run uses. The
+estimate screen names the fix stage model ("Fix stage on Claude Haiku 5.5.") and prices
+the fix stage at it; with the measure off the screen names and prices the calibration
+model, else the scan model, and a fix model with no list price reads "not priced" rather
+than $0.00. Tests: `ui-core/src/scan/stage_effort_tests.rs`
+(`fix_model_follows_the_fix_on_haiku_setting`), `crates/ui/src/cockpit/scan/estimate_stage_tests.rs`
+(`with_the_haiku_fix_switch_off_the_screen_names_the_fix_model_and_prices_it`).
 
 The model is a parameter of `generate_fix_specifics` and `run_fix_specifics_round`
 (`fix_model`), never read from the environment inside them. **Effort:** Haiku 5.5
@@ -8039,7 +8049,11 @@ figure", worded as the engine finder's text words it) and left out, never counte
 says so: their calls are known only once the finder has named its findings. The cockpit shows the
 same figure (`agent_estimate_block`, `camerata_ui_core::scan::agent_later_stages` per repo, with
 the stages on a line of their own: "Finder stage about $F, group review about $G, fix stage about
-$X."); a repository whose rules are not chosen yet has its later stages named as not priced.
+$X.", and a line naming the fix stage model: "Fix stage on Claude Haiku 5.5."); a repository whose
+rules are not chosen yet has its later stages named as not priced. The fix stage model comes from
+the same resolver and `fix_on_haiku` setting the run uses: with the measure off it is the
+calibration model, else the scan model, and an unpriced model reads "not priced". The Engine
+finder's cockpit estimate names the same model on its own line.
 Help text differences (the code is stated throughout this file): the `--calibration-model` help says "project-less model floor" (`main.rs`) while the default is Opus 5.5; the `integrity-gate --ledger` help names the old repo path of the ledger (section 6i); the outage rule of three failures in a row that must span 120 seconds is in a code comment (`run_health.rs`), not in the CLI help.
 
 ### The spend limit

@@ -204,6 +204,44 @@ fn the_raised_stages_are_named_in_the_settings_words() {
     assert_eq!(e.raised(), ["Calibration at high", "Fix writing at medium"]);
 }
 
+/// The estimate's fix model follows the same `fix_on_haiku` setting and resolver the run uses:
+/// on, it is Haiku; off, the calibration model, else the scan model; an explicit fix model wins
+/// either way, and a blank explicit setting counts as unset.
+#[test]
+fn fix_model_follows_the_fix_on_haiku_setting() {
+    use camerata_api_types::efficiency::EfficiencyConfig;
+    use camerata_api_types::project::FIX_STAGE_HAIKU_MODEL;
+
+    use super::stage_effort::fix_model_for_estimate;
+
+    let on = EfficiencyConfig::from_env_value(None).unwrap().fix_on_haiku;
+    let off = EfficiencyConfig::from_env_value(Some("fix_on_haiku=off"))
+        .unwrap()
+        .fix_on_haiku;
+    assert!(on, "the measure is on by default");
+    assert!(!off, "the setting turns it off");
+
+    let scan = Some("claude-sonnet-5-5");
+    let calibration = Some("claude-opus-5-5");
+    assert_eq!(
+        fix_model_for_estimate(None, on, scan, calibration),
+        Some(FIX_STAGE_HAIKU_MODEL)
+    );
+    assert_eq!(
+        fix_model_for_estimate(None, off, scan, calibration),
+        calibration
+    );
+    assert_eq!(fix_model_for_estimate(None, off, scan, None), scan);
+    assert_eq!(
+        fix_model_for_estimate(Some("claude-sonnet-5-5"), on, scan, calibration),
+        scan
+    );
+    assert_eq!(
+        fix_model_for_estimate(Some("  "), off, scan, calibration),
+        calibration
+    );
+}
+
 /// #891 with #866: the Agent finder's later stages are the run estimate's own group review and fix
 /// figures, at API prices and at each stage's effort; a stage with no priced model is `None`.
 #[test]

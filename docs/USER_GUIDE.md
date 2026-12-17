@@ -2132,7 +2132,11 @@ line alone, the figure graded runs judge the index on.
 
 With the agent finder on, the pre-scan estimate is the finder stage, the group review and the fix
 stage, added up, and a line under the figure gives each one: "Finder stage about $4.20, group review
-about $0.40, fix stage about $0.60." With several repositories, each has a line of its own with its
+about $0.40, fix stage about $0.60." A line under it names the fix stage's model: "Fix stage on
+Claude Haiku 5.5." The fix stage follows the Fix model setting when one is set. With no Fix model
+set it runs on Haiku 5.5 while the `fix_on_haiku` efficiency measure is on (the default), and on
+the calibration model, else the scan model, when that measure is off, so the figure changes with the
+setting. A fix model the app cannot price is named as not priced, never counted as free. With several repositories, each has a line of its own with its
 share and its pieces. The finder stage is built from the number of pieces and the counted lines in
 them (the same lines `camerata count` reports: blank lines are left out, so a repository has one size
 everywhere in the app), and it is an estimate, not a quote. The group review and the fix stage are
@@ -2345,7 +2349,10 @@ included and is the most expensive option. With the agent finder, the figure is 
 group review and the fix stage (§3b); the rule fit judge and the duplicate check come on top. Each
 stage is priced at the effort set for it under **Inspection stage effort** (Settings, This project,
 Limits): a stage set above its default may think more on every call, so its share rises, and a
-stage set below its default keeps its default share. If a saved limit cannot be read, the box says
+stage set below its default keeps its default share. The fix stage is priced at the model the run
+will call: the Fix model setting when set, else Haiku 5.5 while the `fix_on_haiku` efficiency
+measure is on, else the calibration model, else the scan model. The estimate names that model, and a
+fix model with no list price reads "not priced" rather than counting as free. If a saved limit cannot be read, the box says
 "Estimate not available." with the sentence naming it, as the run would not start. After the run, the box is replaced by
 **Actual cost**: the real billed dollars, tokens, calls and "est. was ~$Y"; if some calls reported
 no cost the dollar figure shows "n/a" rather than understating; the API backend also shows the prompt

@@ -1,5 +1,10 @@
 //! The per-measure switches for the token-efficiency work (`SPIKE_TOKEN_EFFICIENCY_RESULTS.md`).
 //!
+//! This lives at the wire-contract leaf so the server's run controls and the cockpit estimate
+//! read the same setting through one parser and one default: the `fix_on_haiku` measure picks the
+//! fix stage's model when no explicit fix model is set, and the estimate prices the model the
+//! run will call. `camerata_server::efficiency` re-exports this module for existing server paths.
+//!
 //! # Why one struct
 //!
 //! Every efficiency measure changes how a scan is run, not what it finds, and each is meant to
@@ -97,7 +102,7 @@ efficiency_measures! {
     /// remediation with no model call. Off: it is sent to the fix model like any other.
     fix_prefilter => "findings with no code context skip the fix model when the rule has an authored fix",
     /// Rank 10: with no fix model set, the fix stage runs on
-    /// [`crate::ai_audit::FIX_STAGE_HAIKU_MODEL`] at effort [`crate::ai_audit::FIX_STAGE_EFFORT`].
+    /// [`crate::project::FIX_STAGE_HAIKU_MODEL`] at the fix stage's low effort.
     /// Off: it runs on the calibration model, else the scan model (the pre-rank-10 choice).
     fix_on_haiku => "the fix stage runs on Haiku unless a fix model is set",
     /// Rank 4: scan passes ask for a one-sentence `detail` and no `proposed_rules` (the advisory
