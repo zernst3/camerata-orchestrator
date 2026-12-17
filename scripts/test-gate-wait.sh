@@ -695,7 +695,7 @@ cli_red_run_fails_and_names_workflow() {
   [ "$status" -eq 1 ] || test_fail "exit $status, want 1"
   grep -q 'ci' "$T/out" || test_fail "failure does not name ci"
   grep -q 'failure' "$T/out" || test_fail "failure does not name the conclusion"
-  if grep -qF '[run] [view] [202]' "$STUB_GH_LOG"; then fail "jobs read for a red run"; fi
+  if grep -qF '[run] [view] [202]' "$STUB_GH_LOG"; then test_fail "jobs read for a red run"; fi
 }
 
 cli_cancelled_and_skipped_runs_fail() {
@@ -741,7 +741,7 @@ cli_failed_ui_run_fails_without_jobs_read() {
   run_cli "$SHA"
   [ "$status" -eq 1 ] || test_fail "exit $status, want 1"
   grep -q 'ui-checks' "$T/out" || test_fail "failure does not name ui-checks"
-  if grep -qF '[run] [view] [202]' "$STUB_GH_LOG"; then fail "jobs read for a failed UI run"; fi
+  if grep -qF '[run] [view] [202]' "$STUB_GH_LOG"; then test_fail "jobs read for a failed UI run"; fi
 }
 
 cli_wait_cap_ends_red_not_green() {
@@ -821,7 +821,7 @@ cli_default_workflows_are_ci_ui_script_tests() {
   grep -qF '[--workflow] [ci.yml]' "$STUB_GH_LOG" || test_fail "ci.yml not requested"
   grep -qF '[--workflow] [ui-checks.yml]' "$STUB_GH_LOG" || test_fail "ui-checks.yml not requested"
   grep -qF '[--workflow] [script-tests.yml]' "$STUB_GH_LOG" || test_fail "script-tests.yml not requested"
-  if grep -q 'mac-checks' "$STUB_GH_LOG"; then fail "mac-checks was requested"; fi
+  if grep -q 'mac-checks' "$STUB_GH_LOG"; then test_fail "mac-checks was requested"; fi
 }
 
 cli_workflows_setting_overrides_default_list() {
@@ -830,13 +830,15 @@ cli_workflows_setting_overrides_default_list() {
   write_shape 202 shape_d_jobs
   WORKFLOWS="ci.yml ui-checks.yml" run_cli "$SHA"
   [ "$status" -eq 0 ] || test_fail "exit $status, want 0"
-  if grep -qF '[--workflow] [script-tests.yml]' "$STUB_GH_LOG"; then fail "script-tests was requested despite the setting"; fi
+  if grep -qF '[--workflow] [script-tests.yml]' "$STUB_GH_LOG"; then test_fail "script-tests was requested despite the setting"; fi
 }
 
 cli_workflows_setting_without_ui_is_refused() {
   WORKFLOWS="ci.yml script-tests.yml" run_cli "$SHA"
-  [ "$status" -eq 2 ] || test_fail "exit $status, want 2"
-  if grep -q 'run list' "$STUB_GH_LOG"; then fail "gh run list was called for an invalid workflow setting"; fi
+  [ "$status" -eq 2 ] || test_fail "missing ui: exit $status, want 2"
+  WORKFLOWS=" " run_cli "$SHA"
+  [ "$status" -eq 2 ] || test_fail "blank list: exit $status, want 2"
+  if grep -q 'run list' "$STUB_GH_LOG"; then test_fail "gh run list was called for an invalid workflow setting"; fi
 }
 
 cli_gh_failures_fail_closed() {
@@ -863,6 +865,8 @@ cli_gh_failures_fail_closed() {
 cli_invalid_inputs_are_refused_with_exit_2() {
   run_cli
   [ "$status" -eq 2 ] || test_fail "no SHA exit $status, want 2"
+  run_cli ""
+  [ "$status" -eq 2 ] || test_fail "empty SHA exit $status, want 2"
   run_cli abc
   [ "$status" -eq 2 ] || test_fail "non-hex SHA exit $status, want 2"
   run_cli 1234
@@ -873,7 +877,7 @@ cli_invalid_inputs_are_refused_with_exit_2() {
   [ "$status" -eq 2 ] || test_fail "negative cap exit $status, want 2"
   POLL=abc run_cli "$SHA"
   [ "$status" -eq 2 ] || test_fail "non-numeric poll exit $status, want 2"
-  if grep -q 'run list' "$STUB_GH_LOG"; then fail "gh was called for invalid inputs"; fi
+  if grep -q 'run list' "$STUB_GH_LOG"; then test_fail "gh was called for invalid inputs"; fi
 }
 
 scenarios=(

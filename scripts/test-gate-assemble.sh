@@ -312,7 +312,19 @@ grep -q 'PR 2' "$T/out" || fail "wrong base: refusal does not name PR 2"
 grep -qi 'not based on' "$T/out" || fail "wrong base: refusal does not say the base is wrong"
 if git rev-parse --verify --quiet refs/gate/prefix/1 > /dev/null; then fail "prefix created for a wrongly based PR"; fi
 
-# 10. Every prefix is kept as a local ref, so the last PR can be dropped from the gate.
+# 10. An empty PR title is refused by number and creates no prefix.
+begin "an_empty_pr_title_is_refused"
+reset_repo
+new_pr 1 "   "
+printf 'one\n' > f1.txt
+finish_pr 1
+run_assemble "$BASE" 1
+[ "$status" -eq 2 ] || fail "exit $status, want 2"
+grep -q 'PR 1' "$T/out" || fail "refusal does not name PR 1"
+grep -qi 'title' "$T/out" || fail "refusal does not say the title is empty"
+if git rev-parse --verify --quiet refs/gate/prefix/1 > /dev/null; then fail "prefix created for an empty title PR"; fi
+
+# 11. Every prefix is kept as a local ref, so the last PR can be dropped from the gate.
 begin "prefixes_are_kept_for_drop_last"
 reset_repo
 new_pr 1 "Add one"
@@ -336,7 +348,7 @@ done
 if git cat-file -e "refs/gate/prefix/2:f3.txt" 2> /dev/null; then fail "drop-last prefix has PR 3"; fi
 [ "$(git show refs/gate/prefix/3:f3.txt)" = "three" ] || fail "final prefix lacks PR 3"
 
-# 11. A later, shorter assembly clears stale prefix refs from an earlier run.
+# 12. A later, shorter assembly clears stale prefix refs from an earlier run.
 begin "a_shorter_assembly_clears_stale_prefixes"
 reset_repo
 new_pr 1 "Add one"
@@ -352,7 +364,7 @@ run_assemble "$BASE" 1
 if git rev-parse --verify --quiet refs/gate/prefix/2 > /dev/null; then fail "stale prefix 2 kept after a shorter assembly"; fi
 git rev-parse --verify --quiet "refs/gate/prefix/1^{commit}" > /dev/null || fail "prefix 1 missing after the shorter assembly"
 
-# 12. No PR code or git hook runs and the title is data rather than a command.
+# 13. No PR code or git hook runs and the title is data rather than a command.
 begin "never_runs_code_or_hooks_from_a_pr"
 reset_repo
 new_pr 1 "Title \$(touch $T/pwned)"
@@ -371,7 +383,7 @@ run_assemble "$BASE" 1
 [ "$(git log -1 --format=%s refs/gate/prefix/1)" = "Title \$(touch $T/pwned) (PR 1)" ] || fail "title not kept verbatim"
 rm -f .git/hooks/post-commit
 
-# 13. Missing PR data is an internal failure (exit 1), names that PR and creates no prefix.
+# 14. Missing PR data is an internal failure (exit 1), names that PR and creates no prefix.
 begin "missing_pr_data_is_an_internal_failure"
 for missing in pr.json files.json diff; do
   reset_repo
@@ -385,7 +397,7 @@ for missing in pr.json files.json diff; do
   if git rev-parse --verify --quiet refs/gate/prefix/1 > /dev/null; then fail "prefix created with missing $missing"; fi
 done
 
-# 14. Bad arguments are refused before anything is assembled and a leading zero is not a PR number.
+# 15. Bad arguments are refused before anything is assembled and a leading zero is not a PR number.
 begin "invalid_arguments_are_refused"
 reset_repo
 run_assemble
