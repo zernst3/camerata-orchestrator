@@ -12,6 +12,8 @@
 # author-email: the address for `git config user.email` (the commit author and committer). Anthropic
 #   runs keep noreply@anthropic.com; any other provider gets agent-build@camerata.invalid, an address
 #   no account can verify, so the commit links to nobody and carries no Anthropic address.
+# author-name: the name for `git config user.name`. Anthropic runs keep camerata-agent; any other
+#   provider gets the model text, <model id> via <Provider> (#1399 ruling 6).
 #
 # Fails closed: a model id with a character outside letters, digits, / . - _ and :, an unknown
 # provider, an unknown Anthropic model or an unknown kind prints nothing on stdout and exits 1.
@@ -31,7 +33,7 @@ refuse() {
   exit 1
 }
 
-[ "$#" -eq 3 ] || refuse "usage: $0 <commit|footer|author-email> <provider> <model-id>"
+[ "$#" -eq 3 ] || refuse "usage: $0 <commit|footer|author-email|author-name> <provider> <model-id>"
 kind="$1"
 provider="$2"
 model="$3"
@@ -53,11 +55,13 @@ case "$provider" in
     provider_label="Anthropic"
     commit_line="Co-Authored-By: ${name} <noreply@anthropic.com>"
     author_email="noreply@anthropic.com"
+    author_name="camerata-agent"
     ;;
   openrouter)
     provider_label="OpenRouter"
     commit_line="Model: ${model} via ${provider_label}"
     author_email="$NON_ANTHROPIC_AUTHOR_EMAIL"
+    author_name="${model} via ${provider_label}"
     ;;
   *) refuse "unknown provider" ;;
 esac
@@ -66,5 +70,6 @@ case "$kind" in
   commit) printf '%s\n' "$commit_line" ;;
   footer) printf '%s\n' "Model: ${model} via ${provider_label}" ;;
   author-email) printf '%s\n' "$author_email" ;;
-  *) refuse "the kind must be commit, footer or author-email" ;;
+  author-name) printf '%s\n' "$author_name" ;;
+  *) refuse "the kind must be commit, footer, author-email or author-name" ;;
 esac

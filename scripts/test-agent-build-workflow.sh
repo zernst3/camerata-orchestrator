@@ -131,6 +131,8 @@ grep -q 'EXPECTED_PROVIDER' "$PUB" || fail "publish does not pass the provider t
 grep -q 'agent-build-trailer.sh' "$PUB" || fail "publish does not build the lines with agent-build-trailer.sh"
 [ "$(grep -c 'git config user.email "' "$W")" -eq 2 ] || fail "expected exactly two git config user.email lines in the workflow"
 grep 'git config user.email "' "$W" | grep -qv 'agent-build-trailer.sh" author-email' && fail "a git config user.email line does not use the script"
+[ "$(grep -c 'git config user.name "' "$W")" -eq 2 ] || fail "expected exactly two git config user.name lines in the workflow"
+grep 'git config user.name "' "$W" | grep -qv 'agent-build-trailer.sh" author-name' && fail "a git config user.name line does not use the script"
 grep -q 'user.email "noreply@anthropic.com"' "$W" && fail "the workflow still hard-codes the Anthropic author address"
 grep -q 'agent-build@camerata.invalid' "$D" || fail "docs lack the non-Anthropic author address"
 grep -q 'camerata-agent@users.noreply.github.com' "$D" && fail "docs still name the old users.noreply author address"

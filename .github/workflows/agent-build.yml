@@ -207,7 +207,8 @@ jobs:
           PROVIDER: ${{ inputs.provider }}
           ATTRIBUTION_MODEL: ${{ inputs.provider == 'openrouter' && inputs.openrouter_model || inputs.model }}
         run: |
-          git config user.name "camerata-agent"
+          git config user.name "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-name "$PROVIDER" "$ATTRIBUTION_MODEL")"
+          [ -n "$(git config user.name)" ] || { echo "the commit author name could not be built" >&2; exit 1; }
           git config user.email "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-email "$PROVIDER" "$ATTRIBUTION_MODEL")"
           [ -n "$(git config user.email)" ] || { echo "the commit author address could not be built" >&2; exit 1; }
           git checkout -b "agent/${ISSUE}-${RUN_ID}"
@@ -468,7 +469,8 @@ jobs:
           SUMMARY: ${{ runner.temp }}/agent-out/pr-summary.md
           RESULT_JSON: ${{ runner.temp }}/agent-out/result.json
         run: |
-          git config user.name "camerata-agent"
+          git config user.name "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-name "$PROVIDER" "$MODEL")"
+          [ -n "$(git config user.name)" ] || { echo "the commit author name could not be built" >&2; exit 1; }
           git config user.email "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-email "$PROVIDER" "$MODEL")"
           [ -n "$(git config user.email)" ] || { echo "the commit author address could not be built" >&2; exit 1; }
           WITHHELD=false

@@ -386,7 +386,9 @@ Why `.invalid`: it is a reserved top-level domain (RFC 2606) that no account can
 links the commit to no one. A `users.noreply.github.com` address would link it to whoever holds that
 login, and anyone can register one. The address is held in one place, a constant in
 `scripts/agent-build-trailer.sh`; the workflow and the publish check both read it from there. The
-name stays `camerata-agent`. On a non-Anthropic run the publish check refuses a commit whose author
+author and committer name follows the provider the same way (`agent-build-trailer.sh author-name`):
+Anthropic runs keep `camerata-agent`, any other provider uses the model text, for example
+`deepseek/deepseek-v4.1-flash-1214 via OpenRouter`. On a non-Anthropic run the publish check refuses a commit whose author
 or committer email is anything else, and still refuses an Anthropic address.
 
 ## Cost cap

@@ -34,6 +34,12 @@ got="$("$T" author-email anthropic claude-sonnet-5-5)"
 got="$("$T" author-email openrouter deepseek/deepseek-v4.1-flash-1214)"
 [ "$got" = "agent-build@camerata.invalid" ] || fail "openrouter author email wrong: $got"
 
+# The commit author name: Anthropic runs keep camerata-agent, other providers get the model text.
+got="$("$T" author-name anthropic claude-sonnet-5-5)"
+[ "$got" = "camerata-agent" ] || fail "anthropic author name wrong: $got"
+got="$("$T" author-name openrouter deepseek/deepseek-v4.1-flash-1214)"
+[ "$got" = "deepseek/deepseek-v4.1-flash-1214 via OpenRouter" ] || fail "openrouter author name wrong: $got"
+
 # Fail closed: nothing on stdout and a non-zero exit.
 refuses() { # <what> <args...>
   what="$1"; shift
@@ -53,6 +59,8 @@ refuses "unknown anthropic model" commit anthropic claude-unknown-9
 refuses "unknown line kind" other anthropic claude-sonnet-5-5
 refuses "bad model id for the author email" author-email openrouter 'deepseek/a b'
 refuses "unknown provider for the author email" author-email bedrock claude-sonnet-5-5
+refuses "bad model id for the author name" author-name openrouter 'deepseek/a b'
+refuses "unknown provider for the author name" author-name bedrock claude-sonnet-5-5
 refuses "no arguments"
 
 # The publish check. A throwaway repo with a start commit and one agent commit per case.
