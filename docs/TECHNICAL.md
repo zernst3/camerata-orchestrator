@@ -8277,12 +8277,26 @@ counted lines.
 **`POST /api/onboard/plan`** (behind the source gate) returns the same plan for the inspection on the
 scan screen, fed from the active project the way the app's inspection job resolves it (the project's
 models, finder, exclusion list and baseline; the request's rules, mode and limit), as
-`{ ok, client_engagement, plan, start_refusal }` or `{ ok: false, error }`. It makes no model call and
-reads no credential: the backend is resolved as if a key were saved. The scan screen's **Inspect code
-against selected rules** opens its result as the **Pre-flight** panel (`cockpit/scan/preflight_panel.rs`);
-**Start inspection** there sends the inspection and is off while the plan loads and when
-`start_refusal` is set. Changing a run choice closes the panel, so the inspection sent is the one
-shown.
+`{ ok, client_engagement, plan, start_refusal, missing_credential }` or `{ ok: false, error }`. It makes
+no model call. The plan's figures are worked out as if a key were saved, and the route then looks at
+one thing only, whether the Anthropic API key is saved (`anthropic_api_key_present`, the resolver every
+model client uses: the app's keychain first, the environment as the fallback; the value is never read
+into the answer). When the project's Backend is `api`, the AI review is on and no key is saved,
+`missing_credential` is `{ name: "anthropic_api_key", label, message }` (`scan_plan::missing_key`),
+else `null`; it is separate from `start_refusal`, so a missing key and a spend refusal both show. The
+scan screen's **Inspect code against selected rules** opens its result as the **Pre-flight** panel
+(`cockpit/scan/preflight_panel.rs`); **Start inspection** there sends the inspection and is off while
+the plan loads and when `start_refusal` or `missing_credential` is set. A missing key shows its
+sentence and a **Go to the Anthropic API key** button, which sets `credentials::CredentialFocus` and
+opens Settings; the row (`credential-row-anthropic_api_key`) scrolls into view and its input takes
+focus once drawn. The Anthropic API Key row is in the always-shown credential list
+(`credentials::ALL_CREDENTIALS`), whatever the Chat backend is (#1185); the key's storage is unchanged. Changing a run choice closes the panel, so the inspection sent is the one
+shown. The missing key is checked by the plan route only: `POST /api/onboard/audit/start` has no key
+check of its own. With the API backend, the AI review on and no key, `audit_repos` resolves the
+backend to `Blocked`, switches the AI review off, runs the deterministic checks and puts the reason on
+the report's `ai_blocked_reason` (the "AI review did not run" banner); a run asking for the AI review
+alone stops with that reason. Plan and start therefore differ here on purpose: a refusal in the
+pre-flight, a partial result from a start that bypasses it.
 
 Exit code: 0 when a real run would start; 1 with the reason when it would refuse (a spend limit under
 the projection, a build with uncommitted changes on a client run, any validation or scope refusal, an
@@ -8292,7 +8306,8 @@ agent finder run with a current baseline and no `--full`, refused with the real 
 (one cut into several pieces, one with a file for each not-read reason a fixture can make) the plan's
 admitted files, its not-read counts per reason and its pieces, in order, must equal the real run's
 pieces and Coverage (#358).
-The API key is not looked up, so a missing key is not reported (a real run refuses without one).
+The command line's `--plan-only` does not look up the API key, so a missing key is not reported there
+(a real run refuses without one); the app's pre-flight does report it (above).
 
 ### `--rerun-deterministic`
 
