@@ -121,9 +121,31 @@ def gh_json(args):
 LINK_RE = re.compile(r"\b(?:closes|closed|fixes|fixed|resolves|resolved|refs?|issue|story)\b:?\s+#(\d+)", re.IGNORECASE)
 
 
+def check_dispatch(pr, args):
+    """Refuse a dispatched run whose inputs do not describe the PR as it is now (#1395).
+
+    A dispatch carries the head sha the publish job pushed and runs on the PR's base branch.
+    The PR must still be open, still be on that head and still be based on that branch; if not,
+    the run goes red with the reason, and no spec is written.
+    """
+    if args.expect_head:
+        head = pr.get("headRefOid", "")
+        if head != args.expect_head:
+            raise SpecError("the PR head %s differs from the dispatched head %s: the PR moved on, dispatch again"
+                            % (head[:12], args.expect_head[:12]))
+    if args.expect_base:
+        base = pr.get("baseRefName", "")
+        if base != args.expect_base:
+            raise SpecError("PR %s is based on %s, not on %s, the branch this run is from"
+                            % (pr.get("number"), base, args.expect_base))
+    if pr.get("state", "OPEN") != "OPEN":
+        raise SpecError("PR %s is not open (%s)" % (pr.get("number"), pr.get("state")))
+
+
 def cmd_resolve(args):
     pr = gh_json(["pr", "view", str(args.pr), "--repo", args.repo, "--json",
-                  "number,headRefOid,baseRefName,body,closingIssuesReferences"])
+                  "number,state,headRefOid,baseRefName,body,closingIssuesReferences"])
+    check_dispatch(pr, args)
     candidates = [ref["number"] for ref in pr.get("closingIssuesReferences") or []]
     for number in LINK_RE.findall(pr.get("body") or ""):
         if int(number) not in candidates:
@@ -133,7 +155,7 @@ def cmd_resolve(args):
         issue = gh_json(["issue", "view", str(number), "--repo", args.repo, "--json", "number,labels,body"])
         if LABEL in [label["name"] for label in issue.get("labels", [])]:
             labelled.append(issue)
-    out = {"applies": "false"}
+    out = {"applies": "false", "summary": "not a check:script story"}
     if len(labelled) > 1:
         raise SpecError("the PR links %d issues labelled %s; it must link one" % (len(labelled), LABEL))
     os.makedirs(args.out, exist_ok=True)
@@ -150,6 +172,9 @@ def cmd_resolve(args):
         out = {"applies": "true", "head": head, "base_ref": base, "issue": str(issue["number"])}
     emit_outputs(out)
     print("resolve:", json.dumps(out))
+    if out.get("summary") and os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as handle:
+            handle.write("Red first: %s\n" % out["summary"])
     return 0
 
 
@@ -383,6 +408,8 @@ def main(argv):
     p.add_argument("--repo", required=True)
     p.add_argument("--pr", type=int, required=True)
     p.add_argument("--out", required=True)
+    p.add_argument("--expect-head", default="", help="a dispatch: the head sha it was started for")
+    p.add_argument("--expect-base", default="", help="a dispatch: the branch the run is from, the PR's base")
     p.set_defaults(fn=cmd_resolve)
     p = sub.add_parser("prepare")
     p.add_argument("--spec", required=True)

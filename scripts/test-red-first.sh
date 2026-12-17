@@ -73,18 +73,18 @@ json.dump({"number": int(number), "labels": [{"name": n} for n in json.loads(lab
 PYEOF
 }
 SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-write_pr() { # $1 = PR body, $2 = closing issues json list of numbers
-  python3 -I - "$T/gh/pr.json" "$1" "$2" "$SHA" <<'PYEOF'
+write_pr() { # $1 = PR body, $2 = closing issues json list of numbers, $3 = state (default OPEN)
+  python3 -I - "$T/gh/pr.json" "$1" "$2" "$SHA" "${3:-OPEN}" <<'PYEOF'
 import json, sys
-path, body, closing, sha = sys.argv[1:]
-json.dump({"number": 7, "headRefOid": sha, "baseRefName": "feat/x", "body": body,
+path, body, closing, sha, state = sys.argv[1:]
+json.dump({"number": 7, "headRefOid": sha, "baseRefName": "feat/x", "body": body, "state": state,
            "closingIssuesReferences": [{"number": n} for n in json.loads(closing)]}, open(path, "w"))
 PYEOF
 }
-resolve() { # runs resolve; output folder $T/res
+resolve() { # runs resolve; output folder $T/res; extra arguments (a dispatch's --expect-*) go after
   rm -rf "$T/res"
   : > "$T/gh-output"
-  GH_DIR="$T/gh" GITHUB_OUTPUT="$T/gh-output" PATH="$T/bin:$PATH" python3 -I "$PY" resolve --repo o/r --pr 7 --out "$T/res"
+  GH_DIR="$T/gh" GITHUB_OUTPUT="$T/gh-output" PATH="$T/bin:$PATH" python3 -I "$PY" resolve --repo o/r --pr 7 --out "$T/res" "$@"
 }
 
 # a spec block in an issue body
@@ -163,6 +163,41 @@ write_pr "Closes #5 and #6" '[5, 6]'
 run resolve-two-issues resolve
 bad
 has "must link one"
+
+# ---- a dispatched run (#1395): the inputs are checked against the PR before anything else ----
+OTHER="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+write_issue 5 '["check:script"]' "$(body_with "$SPEC_BASE")"
+write_pr "Closes #5" '[5]'
+run dispatch-matching-head-and-base resolve --expect-head "$SHA" --expect-base feat/x
+ok
+grep -q '^applies=true$' "$T/gh-output" || fail "a dispatch whose head and base match must resolve the spec"
+
+run dispatch-head-mismatch resolve --expect-head "$OTHER" --expect-base feat/x
+bad
+has "head"
+has "differs"
+[ ! -f "$T/res/spec.json" ] || fail "a head mismatch must write no spec"
+
+write_pr "Closes #5" '[5]' CLOSED
+run dispatch-closed-pr resolve --expect-head "$SHA" --expect-base feat/x
+bad
+has "not open"
+[ ! -f "$T/res/spec.json" ] || fail "a closed PR must write no spec"
+
+write_pr "Closes #5" '[5]'
+run dispatch-other-base resolve --expect-head "$SHA" --expect-base main
+bad
+has "based on"
+[ ! -f "$T/res/spec.json" ] || fail "a PR on another base must write no spec"
+
+# a dispatch on a PR with no check:script issue still ends green, and says why
+write_issue 5 '["refined"]' "$(body_with "$SPEC_BASE")"
+run dispatch-not-check-script resolve --expect-head "$SHA" --expect-base feat/x
+ok
+grep -q '^applies=false$' "$T/gh-output" || fail "a dispatch on a PR with no check:script issue must not apply"
+grep -q '^summary=not a check:script story$' "$T/gh-output" || fail "the output lacks the summary: not a check:script story"
+has "not a check:script story"
+write_issue 5 '["check:script"]' "$(body_with "$SPEC_BASE")"
 
 # ---- a throwaway repo: base on main, head on a branch ------------------------------------
 R="$T/repo"
@@ -368,6 +403,17 @@ else
   grep -q 'secrets\.' "$T/wf" && fail "the workflow reads a secret"
   grep -q 'pull_request_target' "$T/wf" && fail "the workflow uses pull_request_target"
   grep -q '^  pull_request:' "$T/wf" || fail "the workflow does not run on pull_request"
+  # #1395: agent PRs get the check from a dispatch on the base ref, with the PR number and the head sha.
+  grep -q '^  workflow_dispatch:' "$T/wf" || fail "the workflow does not take workflow_dispatch"
+  disp_block="$(awk '/^  workflow_dispatch:/ { on = 1; print; next } on && /^  [A-Za-z_]+:/ { on = 0 } on && /^[^ ]/ { on = 0 } on { print }' "$T/wf")"
+  printf '%s\n' "$disp_block" | grep -q -E '^      pr:' || fail "workflow_dispatch has no pr input"
+  printf '%s\n' "$disp_block" | grep -q -E '^      head:' || fail "workflow_dispatch has no head input"
+  conc_block="$(awk '/^concurrency:/ { on = 1; print; next } on && /^[^ ]/ { on = 0 } on { print }' "$T/wf")"
+  printf '%s\n' "$conc_block" | grep -q 'inputs\.pr' || fail "the concurrency group does not use the pr input on a dispatch"
+  printf '%s\n' "$conc_block" | grep -q 'github\.event\.pull_request\.number' || fail "the concurrency group does not use the PR number on pull_request"
+  printf '%s\n' "$conc_block" | grep -q 'github\.event_name' || fail "the concurrency group does not tell a dispatch from a pull_request, so the two could cancel each other"
+  grep -q -- '--expect-head' "$T/wf" || fail "the resolve step does not pass the dispatched head to the check"
+  grep -q -- '--expect-base' "$T/wf" || fail "the resolve step does not pass the base ref the run is on to the check"
   grep -q '^permissions:' "$T/wf" || fail "no workflow-level permissions block"
   grep -E '^[[:space:]]+(contents|issues|pull-requests|actions|packages|checks|statuses|id-token):[[:space:]]*write' "$T/wf" && fail "a job has a write permission"
   grep -q 'persist-credentials: false' "$T/wf" || fail "the checkout keeps its credentials"

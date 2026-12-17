@@ -25,10 +25,28 @@ on:
   pull_request:
     # `ci/**` as a base lets a throwaway proof PR be stacked on a branch that holds this file.
     branches: [main, feat/audit-report-export, "ci/**"]
+  # Agent PRs (#1395): GitHub holds `pull_request` runs on a PR the workflow token opened, so the
+  # publish job in agent-build.yml dispatches this file on the PR's BASE branch, never on the agent
+  # branch. The workflow file and scripts/red-first.py then come from the base, and a builder's
+  # branch cannot change the check that judges it. The run reads the PR's code only as the code
+  # under test. The resolve job refuses a head that differs from `head`, a closed PR and a PR
+  # based on another branch than the one this run is from.
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The pull request number
+        required: true
+        type: number
+      head:
+        description: The full head sha the publish job pushed
+        required: true
+        type: string
 
 # One run per pull request: a new push replaces the older run, which tested a commit nobody merges.
+# A dispatch and a `pull_request` run for one PR get different groups (the event name is in the
+# key), so neither cancels the other.
 concurrency:
-  group: red-first-${{ github.event.pull_request.number }}
+  group: red-first-${{ github.event_name }}-${{ inputs.pr || github.event.pull_request.number }}
   cancel-in-progress: true
 
 # Read the files only. `gh` needs pull-requests and issues read in the resolve job alone; the job
@@ -59,8 +77,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-        run: python3 scripts/red-first.py resolve --repo "$REPO" --pr "$PR" --out "$RUNNER_TEMP/spec"
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+          # Empty on a `pull_request` run, which the PR's own head and base define; on a dispatch
+          # the head input and the branch this run is from, checked against the PR.
+          EXPECT_HEAD: ${{ github.event_name == 'workflow_dispatch' && inputs.head || '' }}
+          EXPECT_BASE: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || '' }}
+        run: python3 scripts/red-first.py resolve --repo "$REPO" --pr "$PR" --out "$RUNNER_TEMP/spec" --expect-head "$EXPECT_HEAD" --expect-base "$EXPECT_BASE"
       - name: Upload the spec
         if: steps.resolve.outputs.applies == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
