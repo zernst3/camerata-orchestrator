@@ -1,11 +1,10 @@
 //! A synthetic 30,000-row report goes through the collapse, the grouping pass, the tree assembly
 //! and the final keying, and the test checks the work stays linear in the rows (#1174).
 //!
-//! What the check covers: the comparisons the collapse makes between a row and its followers, and
-//! the pairs the grouping offers to the same-cause test (`work_count`), at three sizes. What it
-//! does not cover: the rest of `group_semantic`, `write_links`, the tree assembly and the keying
-//! make no counted comparison. A quadratic loop added there meets only the 120 s watchdog at the
-//! end of the test, which stops a hang and is no speed check.
+//! What the check covers: every counted site in `work_count` (the collapse's followers, the
+//! grouping's pair tests, the rest of `group_semantic`, `write_links`, the tree assembly and the
+//! keying) and the whole-pipeline total, at three sizes. Each site and the total must pass the
+//! same per-doubling growth check. The 120 s watchdog at the end of the test only stops a hang.
 
 use std::time::Instant;
 
@@ -73,7 +72,7 @@ fn synthetic_report(n: usize) -> Vec<Finding> {
     rows
 }
 
-fn run(n: usize) -> (std::time::Duration, [u64; 2]) {
+fn run(n: usize) -> (std::time::Duration, [u64; work_count::COUNT]) {
     let rows = synthetic_report(n);
     assert_eq!(rows.len(), n);
     let tools = ToolMap::builtin();
@@ -146,16 +145,14 @@ fn run(n: usize) -> (std::time::Duration, [u64; 2]) {
     (total, counts)
 }
 
-/// Which row counts (see [`work_count::Site`]) a size ran with: the comparisons the collapse made
-/// and the pairs the grouping offered to the same-cause test.
-const SITES: [&str; 2] = ["collapse followers", "grouping pair tests"];
-
 /// The room a count gets over exactly twice the count at half the rows. Each count is a straight
-/// line in the rows with a small negative intercept, so doubling the rows gives a little MORE than
-/// twice the count: measured on the code as it stands, 123 more for the collapse and 1,167 more for the
-/// grouping (2,477 against 2 x 1,177 and 153,673 against 2 x 76,253). 1,500 is the larger of the
-/// two with about a quarter to spare. It is a fixed number, not a share of the count, so it
-/// cannot grow into the room a light quadratic needs.
+/// line in the rows plus a small intercept: measured on the code as it stands, the largest
+/// overshoot over twice the half-size count is 1,167 for the grouping pair tests (153,673 against
+/// 2 x 76,253), then 441 for `write_links`, 123 for the collapse and 0 for the keying. The
+/// `group_semantic` and tree assembly counts and the whole-pipeline total come in slightly under
+/// twice because of a positive intercept. 1,500 is the largest overshoot with about a quarter to
+/// spare. It is a fixed number, not a share of the count, so it cannot grow into the room a light
+/// quadratic needs.
 const FIXED_ALLOWANCE: u64 = 1_500;
 
 /// Nothing in the review tree is quadratic, counted rather than timed (#1174). The argument is the
@@ -200,9 +197,15 @@ fn thirty_thousand_rows_collapse_group_and_build_a_tree_in_linear_work() {
     let (_, quarter) = run(ROWS / 4);
     let (_, half) = run(ROWS / 2);
     let (full_time, full) = run(ROWS);
-    for (k, site) in SITES.iter().enumerate() {
+    let sites = work_count::Site::ALL.map(work_count::Site::label);
+    for (k, site) in sites.iter().enumerate() {
         assert_linear(site, [quarter[k], half[k], full[k]]);
     }
+    let total = work_count::TOTAL;
+    assert_linear(
+        "whole pipeline total",
+        [quarter[total], half[total], full[total]],
+    );
     // Not a speed check: a watchdog far above the time it takes (about 15 s in a debug build),
     // which only stops a run that hangs. The growth is proved by the counts above, never by a
     // clock, so a loaded machine cannot fail it.

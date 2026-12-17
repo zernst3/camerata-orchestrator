@@ -8657,18 +8657,21 @@ captured value are compared through an inverted index (`VALUE_PAIR_CAP` 32 pair 
 the chain).
 
 The scale test (`review_tree/scale_tests.rs`, #1174) proves this stays linear by counting, not by a
-clock. In test builds only, each of two places counts one comparison on a per-thread counter
-(`review_tree/work_count.rs`): a row looked at as the follower of another in `collapse_identical`,
-and a pair offered to the same-cause test in `cluster_rows`. A release build has neither counter nor
-call. The test runs a synthetic report at 7,500, 15,000 and 30,000 rows and holds each count to two
+clock. In test builds only, a per-thread counter (`review_tree/work_count.rs`) counts the inner work
+of every review tree stage that loops over rows or pairs: a row looked at as the follower of another
+in `collapse_identical`; a pair offered to the same-cause test in `cluster_rows`; the rest of
+`group_semantic`, which is its row loops and the non-pair loops of `cluster_rows`; `write_links`; the
+tree assembly (`build_tree`, `resolve_rule_categories`, the Fix merge and the place merge); and the
+keying (`assign_site_keys`, `backfill_site_keys` and `site_keys_of`). Every count also adds to the
+whole-pipeline total. A release build has neither counter nor call. The test runs a synthetic report
+at 7,500, 15,000 and 30,000 rows and holds each site count and the whole-pipeline total to two
 checks: doubling the rows at most doubles the count plus a fixed allowance of 1,500 (the measured
-overshoot is 123 for the collapse and 1,167 for the grouping), and the second doubling adds at most
-2 percent more than twice what the first added, so a constant term cannot hide a quadratic. The
-count does not depend on the load of the machine. Scope: only those two loops are counted. The rest
-of `group_semantic`, `write_links` (its same-line pair loop is skipped for a line with
-`SAME_LINE_PAIR_CAP` (64) rows or more, so a constant bounds it), the tree assembly and the keying
-are not, and a quadratic loop added there is guarded only by the test's 120 s watchdog, which stops
-a hang and is never a speed check. A count over the whole pipeline is a separate follow-up.
+overshoot is 123 for the collapse, 1,167 for the grouping pair tests, 441 for `write_links` and 0 for
+the keying; the `group_semantic` and tree assembly counts and the total come in slightly under
+twice), and the second doubling adds at most 2 percent more than twice what the first added, so a
+constant term cannot hide a quadratic. The count does not depend on the load of the machine. The
+120 s watchdog at the end of the test only stops a hang. The shared `camerata_api_types::site_key`
+helper is outside the review tree and is not counted.
 
 The rows connected by those pairs form components. Inside one rule node, a component of two or more
 rows becomes a rule group (`sub:<rule>/<n>`, ordinals handed out by `SubgroupAllocator`, so ids are

@@ -1,4 +1,4 @@
-//! A count of the pair tests the review tree makes, for the scale test (#1174).
+//! A count of the work the review tree makes, for the scale test (#1174).
 //!
 //! The scale test used to hold the time of 30,000 rows to 3.5 times the time of 15,000. A clock
 //! measures how long the test waited for a core as much as what the code costs, so the bound had
@@ -10,51 +10,90 @@
 //! `camerata_checks::extract::highlight`, #994): every call site is behind `#[cfg(test)]`, so a
 //! release build has no counter, no call and no cost.
 //!
-//! Scope: two loops are counted, the collapse's follower comparison and the grouping's pair test
-//! (see [`Site`]). Nothing else in the review tree is: not the rest of `group_semantic`, not
-//! `write_links` (its same-line pair loop is skipped for a line with `SAME_LINE_PAIR_CAP` rows or
-//! more, so a constant bounds it), not the tree assembly and not the keying. A quadratic loop in
-//! any of those is guarded only by the 120 s watchdog in the scale test.
+//! Scope: every review tree stage that loops over rows or pairs has a [`Site`]: the collapse's
+//! follower comparison, the grouping's pair test, the rest of `group_semantic` (its row loops and
+//! the non-pair loops of `cluster_rows`), `write_links`, the tree assembly (`build_tree`,
+//! `resolve_rule_categories`, the Fix merge and the place merge) and the keying
+//! (`assign_site_keys`, `backfill_site_keys` and `site_keys_of`). Every tick also counts in the
+//! whole-pipeline total at [`TOTAL`]. The shared `camerata_api_types::site_key` helper is outside
+//! the review tree and is not counted.
 //!
-//! The grouping and the collapse run on the calling thread, so a test reads exactly the work its
-//! own call made, whatever else the test binary runs in parallel.
+//! The review tree stages run on the calling thread, so a test reads exactly the work its own
+//! call made, whatever else the test binary runs in parallel.
 
 use std::cell::Cell;
 
-/// The place in the code that makes a comparison. One count per place, so a quadratic loop in one
-/// of them shows under its own name and the other places cannot hide it.
+/// The place in the code that makes a comparison or visits a row. One count per stage, so a
+/// quadratic loop in one of them shows under its own name and the other places cannot hide it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Site {
+pub(crate) enum Site {
     /// `collapse_identical`: a row looked at as the follower of another row in its bucket.
     CollapseFollower,
     /// `cluster_rows`: a pair offered to the same-cause test (a repeat pair counts too).
     ClusterPair,
+    /// The rest of `group_semantic`: its row loops and the non-pair loops of `cluster_rows`.
+    GroupSemantic,
+    /// `write_links`: a row or pair looked at while a duplicate link is chosen.
+    WriteLinks,
+    /// Tree assembly: `build_tree`, `resolve_rule_categories`, the Fix merge and the place merge.
+    TreeAssembly,
+    /// Keying: `assign_site_keys`, `backfill_site_keys` and `site_keys_of`.
+    Keying,
 }
 
 impl Site {
+    pub(crate) const ALL: [Site; 6] = [
+        Site::CollapseFollower,
+        Site::ClusterPair,
+        Site::GroupSemantic,
+        Site::WriteLinks,
+        Site::TreeAssembly,
+        Site::Keying,
+    ];
+
     fn index(self) -> usize {
         self as usize
     }
+
+    /// The name the scale test prints and fails under.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Site::CollapseFollower => "collapse followers",
+            Site::ClusterPair => "grouping pair tests",
+            Site::GroupSemantic => "group_semantic rows",
+            Site::WriteLinks => "write_links",
+            Site::TreeAssembly => "tree assembly",
+            Site::Keying => "keying",
+        }
+    }
 }
+
+/// The slot of the whole-pipeline total, after the last site.
+pub(crate) const TOTAL: usize = Site::ALL.len();
+/// One counter per site and one for the whole-pipeline total.
+pub(crate) const COUNT: usize = TOTAL + 1;
 
 thread_local! {
-    static COUNTS: [Cell<u64>; 2] = const { [Cell::new(0), Cell::new(0)] };
+    static COUNTS: [Cell<u64>; COUNT] = [const { Cell::new(0) }; COUNT];
 }
 
-/// Count one comparison made at `site`.
-pub(super) fn tick(site: Site) {
+/// Count one comparison or row visit made at `site`, and one in the whole-pipeline total.
+pub(crate) fn tick(site: Site) {
     COUNTS.with(|c| {
         let cell = &c[site.index()];
         cell.set(cell.get() + 1);
+        let total = &c[TOTAL];
+        total.set(total.get() + 1);
     });
 }
 
 /// Set every count on this thread to zero.
-pub(super) fn reset() {
+pub(crate) fn reset() {
     COUNTS.with(|c| c.iter().for_each(|cell| cell.set(0)));
 }
 
-/// The counts on this thread, in the order of the [`Site`] variants.
-pub(super) fn counts() -> [u64; 2] {
-    COUNTS.with(|c| [c[0].get(), c[1].get()])
+/// The counts on this thread, in the order of [`Site::ALL`], then the whole-pipeline total at
+/// [`TOTAL`].
+pub(crate) fn counts() -> [u64; COUNT] {
+    COUNTS.with(|c| std::array::from_fn(|i| c[i].get()))
 }
