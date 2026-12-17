@@ -4,6 +4,7 @@
 
 use super::journal::{request_key, CallEntry, CallFile, EntryStatus, StoredResponse};
 use super::*;
+use crate::ai_audit::agent_finder::run::StoredPiece;
 use crate::checkpoint::{checkpoint_dir_of, AbsorbedLine, StageCheckpoint};
 use crate::cost_checkpoint::CheckpointPlan;
 
@@ -841,8 +842,8 @@ fn resume_and_live_checkpoint_give_the_same_later_stage_figure() {
             later_stages_usd: 0.8,
             assumed_problems: Some(12),
             problems_found: 9,
-            pieces_done: 3,
-            pieces_planned: 5,
+            pieces_done: 3.0,
+            pieces_planned: 5.0,
             ..Default::default()
         });
     let finder_left = 2.0 * 0.25;
@@ -855,4 +856,187 @@ fn resume_and_live_checkpoint_give_the_same_later_stage_figure() {
         "resume later figure {} matches live {live_later}: {estimate:?}",
         estimate.usd - finder_left
     );
+}
+
+/// #1104 round 2: while the finder is open, the basis states the real count and the projection
+/// separately, in whole numbers.
+#[test]
+#[serial_test::serial(process_env)]
+fn resume_basis_names_the_real_count_and_the_projection_while_the_finder_is_open() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Pending);
+    for i in 0..3 {
+        store_finder_piece_with_problems(&store, &format!("piece-{}", i + 1), "claude-a", 0.4, 3);
+    }
+    let estimate = estimate_of(&store);
+    assert!(
+        estimate
+            .basis
+            .contains("9 problems found in 3 of 5 pieces, about 15 expected, against 12 assumed"),
+        "the basis states the real count and the projection separately: {}",
+        estimate.basis
+    );
+}
+
+/// #1104 round 2: a later stage whose stored calls already cost at or above its scaled figure
+/// reads "not priced" with the true reason, never a $0 remaining figure.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_later_stage_paid_more_than_its_scaled_figure_is_named_not_priced() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    for (i, problems) in [2usize, 1, 1, 1, 1].into_iter().enumerate() {
+        store_finder_piece_with_problems(
+            &store,
+            &format!("piece-{}", i + 1),
+            "claude-a",
+            0.4,
+            problems,
+        );
+    }
+    let model = priced_model();
+    // The group review's $0.30 scales to $0.15 with 6 problems against 12 assumed. Stored calls
+    // of $0.20 already cost more than the scaled figure.
+    store_call(
+        &store,
+        "a group review call",
+        PartKind::GroupReview,
+        good_call(&model, Some(0.2)),
+    );
+    let reason = "group review (it has already cost more than the scaled figure, so what is left \
+                  cannot be estimated)";
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.not_priced, [reason], "{estimate:?}");
+    let text = estimate.render();
+    assert!(text.contains(reason), "{text}");
+    assert!(!estimate_line(&text).contains("$0.00"), "{text}");
+
+    // At the scaled figure exactly ($0.15) it is still not priced.
+    let (_s2, _g2) = state_dir();
+    let (_repo2, store2) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    store2.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    for (i, problems) in [2usize, 1, 1, 1, 1].into_iter().enumerate() {
+        store_finder_piece_with_problems(
+            &store2,
+            &format!("piece-{}", i + 1),
+            "claude-a",
+            0.4,
+            problems,
+        );
+    }
+    store_call(
+        &store2,
+        "a group review call",
+        PartKind::GroupReview,
+        good_call(&model, Some(0.15)),
+    );
+    let estimate = estimate_of(&store2);
+    assert_eq!(estimate.not_priced, [reason], "{estimate:?}");
+}
+
+/// #1104 round 2: while the finder is open and has found no problem yet, the later stages keep
+/// the pre-flight assumption; there is no data to scale from yet.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_finder_open_with_no_problems_found_keeps_the_preflight_later_stage_figure() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Pending);
+    for i in 0..3 {
+        store_finder_piece_with_problems(&store, &format!("piece-{}", i + 1), "claude-a", 0.4, 0);
+    }
+    let estimate = estimate_of(&store);
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    assert!(
+        (estimate.usd - (2.0 * 0.4 + 0.1 + 0.8)).abs() < 1e-9,
+        "later stages stay at the pre-flight $0.80: {estimate:?}"
+    );
+    assert!(
+        estimate
+            .basis
+            .contains("0 problems found in 3 of 5 pieces so far"),
+        "{}",
+        estimate.basis
+    );
+    let live_later =
+        crate::cost_checkpoint::projected_total(&crate::cost_checkpoint::ProjectionInput {
+            later_stages_usd: 0.8,
+            assumed_problems: Some(12),
+            problems_found: 0,
+            pieces_done: 3.0,
+            pieces_planned: 5.0,
+            ..Default::default()
+        });
+    assert!(
+        (live_later - 0.8).abs() < 1e-9,
+        "the live checkpoint also keeps the pre-flight figure: {live_later}"
+    );
+}
+
+/// #1104 round 2: once the finder is finished and found no problems, a later stage with no
+/// stored calls is not needed and shows no dollar figure.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_finished_finder_with_no_problems_makes_a_later_stage_not_needed() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    for i in 0..5 {
+        store_finder_piece_with_problems(&store, &format!("piece-{}", i + 1), "claude-a", 0.4, 0);
+    }
+    let estimate = estimate_of(&store);
+    assert_eq!(
+        estimate.not_priced,
+        ["group review (not needed: the finder found no problems)"],
+        "{estimate:?}"
+    );
+    let text = estimate.render();
+    assert!(
+        text.contains("not needed: the finder found no problems"),
+        "{text}"
+    );
+    assert!(!text.contains("$0.00"), "{text}");
+}
+
+/// #1104 round 2: fractional finished pieces scale as the fraction they are, with no rounding up
+/// to a whole piece. 4.5 of 5 pieces finished with 9 problems found projects 10 problems over the
+/// 5 planned pieces, against 12 assumed: $0.80 x 10 / 12 = $0.6667.
+#[test]
+#[serial_test::serial(process_env)]
+fn resume_scales_fractional_pieces_without_rounding_up() {
+    let (_s, _g) = state_dir();
+    let mut plan = plan_with_later_stages();
+    plan.joints_usd = 0.0;
+    let (_repo, store) = agent_run_under(plan, PartStatus::Pending);
+    for i in 0..4 {
+        store_finder_piece_with_problems(&store, &format!("piece-{}", i + 1), "claude-a", 0.4, 2);
+    }
+    store_finder_piece_with_problems(&store, "piece-5/a", "claude-a", 0.2, 1);
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.finder_pieces_stored, 4.5, "{estimate:?}");
+    // Half a piece left at $0.40 plus the later stages at $0.80 x 10 / 12.
+    let expected = 0.5 * 0.4 + 0.8 * 10.0 / 12.0;
+    assert!(
+        (estimate.usd - expected).abs() < 1e-9,
+        "4.5 of 5 pieces scales to 10 expected problems: {estimate:?}"
+    );
+}
+
+/// #1104 round 2: the writer's [`StoredPiece`] and the reader's `line_problems` share one type,
+/// so a real stored piece's problem count reads back. A line without the count reads as unknown,
+/// never zero.
+#[test]
+fn a_stored_piece_problem_count_reads_back_through_line_problems() {
+    let stored = StoredPiece {
+        runs: Vec::new(),
+        problems: Some(7),
+    };
+    let text = serde_json::to_string(&stored).unwrap();
+    assert_eq!(crate::run_store::resume_cost::line_problems(&text), Some(7));
+    let old = StoredPiece {
+        runs: Vec::new(),
+        problems: None,
+    };
+    let text = serde_json::to_string(&old).unwrap();
+    assert_eq!(crate::run_store::resume_cost::line_problems(&text), None);
 }

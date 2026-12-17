@@ -39,7 +39,8 @@ use crate::scan_routing::AuditRule;
 use crate::stage_telemetry::Stage;
 pub use activity::FinderActivity;
 use camerata_api_types::audit::RuleConvention;
-use piece::{PieceReport, Shared, StoredPiece};
+pub(crate) use piece::StoredPiece;
+use piece::{PieceReport, Shared};
 pub use plan::{piece_figures, PieceFigures};
 
 /// Settings of one finder run that are not on [`RunControls`].
