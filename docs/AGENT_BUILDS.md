@@ -351,8 +351,58 @@ branch because the check reads a plain merge commit against each parent and woul
 path feat changed since the fork. A merge round whose PR branch itself changes protected paths is refused by design,
 and those rounds are merged locally.
 
+## Compile cache
+
+An agent build used to compile the whole workspace cold in the test image, and two builds hit the
+150-minute limit on that alone (#1361). Now a trusted workflow saves a compile cache and the agent
+job only restores it.
+
+**Who saves.** `.github/workflows/agent-cache-warm.yml` runs on `main`, nightly (06:17 UTC) and by
+`workflow_dispatch`. It checks out `feat/audit-report-export` at a fixed ref into `work/`, builds the
+test image, runs the commands the agent runs most (`cargo test --locked --workspace --no-run` and
+`cargo clippy --locked --workspace --all-targets`, through `scripts/in-test-image.sh run`) and saves
+`work/target/test-image` (the cargo home and the target dir) with the save-only cache action. It holds
+`contents: read`, no model key and no environment, and runs no agent code.
+
+**Why the agent never saves.** Agent-written code (build scripts, proc macros, tests) runs in the
+agent job. A cache saved from there could carry agent-made artifacts into later runs, so the agent job
+uses only the restore-only action. The plain cache action saves in its post step and counts as a save,
+so it is not allowed there either. `scripts/test-agent-build-cache.sh` fails on any save or plain cache
+action in the agent job, on any unpinned action and on any key part, flag or command written outside
+`scripts/agent-build-cache-key.sh`.
+
+**Scope.** GitHub: "Workflow runs can restore caches created in either the current branch or the
+default branch (usually `main`)" (https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching).
+Agent builds are dispatched with `--ref main`, so the warm run must also be on `main`: a cache saved by
+a push run on feat would not be visible to them. That is why the warm workflow is a `main` workflow
+that checks feat out, not a step in `ci.yml`.
+
+**Key.** `agent-cache-v1-<image version>-<toolchain hash>-<Cargo.lock hash>-<head SHA>`, built by
+`scripts/agent-build-cache-key.sh outputs`. Restore keys fall back to the same image, toolchain and
+lock, then to the same image and toolchain with any lock. The agent step's cargo env
+(`RUSTFLAGS=-D warnings`, `CARGO_TERM_COLOR`, `CI`) comes from the same script, because a different
+`RUSTFLAGS` is a different cargo fingerprint and a cache built with other flags is all misses.
+
+**Size.** GitHub: "By default, the limit is 10 GB per repository"; past it GitHub "will begin evicting
+caches until the total size is less than the repository limit", oldest last access first, and removes
+entries not accessed in over 7 days. The warm run keeps the saved directory under a cap (input
+`max_cache_mb`, default 8192 MiB, below the 10 GB limit so other caches have room) and logs the size in
+its summary. Over the cap it drops tiers: the incremental state, then the workspace crates' own
+artifacts and fingerprints (a dependency-only cache: the cargo home plus dependency builds), then the
+dependency builds too (the cargo home alone). A run whose exact key is already cached builds and saves
+nothing, so a quiet night does not push an older entry out. The agent run's summary logs the hit or
+miss, the matched key, the restored size and the restore time.
+
+**Warm it by hand.** `gh workflow run agent-cache-warm.yml --ref main`. Do it after a `Cargo.lock`,
+toolchain or test-image change on feat, and before a big batch of dispatches. The workflow file must
+be on `main`.
+
+Workspace crates still recompile after a restore, because their sources have newer file times than
+the cached build. The saving is the dependencies and the cargo home.
+
 ## Tests
 
+`scripts/test-agent-build-cache.sh` covers the compile cache (above).
 `scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh`,
 `scripts/test-agent-build-failure-report.sh`, `scripts/test-agent-build-workflow.sh` and
 `scripts/test-agent-review.sh` (header `# script-test-runner: linux`; it stubs `gh` and covers the review

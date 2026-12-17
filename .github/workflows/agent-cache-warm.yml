@@ -1,0 +1,122 @@
+name: Warm the agent compile cache
+
+# Builds feat's head in the pinned test image and saves the compile cache the agent builds restore
+# (#1361, docs/AGENT_BUILDS.md "Compile cache"). This is the ONLY job that saves that cache: the
+# agent job only restores it, because agent-written code (build scripts, proc macros, tests) runs
+# there and a cache saved from it could carry agent-made artifacts into later runs.
+#
+# Why it runs on main: GitHub lets a run restore only caches saved on its own branch or the default
+# branch. Agent builds are dispatched with `--ref main`, so a cache saved by a run on main is visible
+# to them; one saved from a push on feat would not be. This workflow's own code is main's copy; the
+# code it BUILDS is feat's head, checked out at a fixed ref (never an input). It runs no agent code,
+# holds no model key and has no environment.
+#
+# Same as agent-build.yml: every action is pinned to a full commit SHA, the version in the comment.
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_cache_mb:
+        description: "Size cap in MiB for the saved cache. GitHub's repository limit is 10 GB in all; past this cap the save drops tiers (docs/AGENT_BUILDS.md)."
+        type: number
+        default: 8192
+  schedule:
+    # Nightly, 06:17 UTC. Scheduled runs use the default branch's copy of this file.
+    - cron: "17 6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-cache-warm
+  cancel-in-progress: false
+
+jobs:
+  warm:
+    name: Build feat's head and save the compile cache
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+      # This workflow's own ref (main): the trusted scripts. Never feat's copies.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          persist-credentials: false
+      # The code to build: feat's head, the base agent builds default to. Same layout as the agent job.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: feat/audit-report-export
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compute the cache key
+        id: key
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" outputs work >> "$GITHUB_OUTPUT"
+      # An entry for this exact key already exists: nothing to build, and no new entry to evict
+      # an older one under the repository's size limit.
+      - name: Is this key already cached
+        id: exists
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: work/target/test-image
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - name: Free disk space
+        if: ${{ steps.exists.outputs.cache-hit != 'true' }}
+        working-directory: work
+        run: ./scripts/ci-free-disk.sh
+      - name: Build or load the test image
+        if: ${{ steps.exists.outputs.cache-hit != 'true' }}
+        working-directory: work
+        run: ./scripts/in-test-image.sh image
+      # The same cargo env and commands the agent runs (scripts/agent-build-cache-key.sh).
+      - name: Build what an agent builds
+        if: ${{ steps.exists.outputs.cache-hit != 'true' }}
+        working-directory: work
+        run: |
+          cargo_env=()
+          while IFS= read -r line; do cargo_env+=("$line"); done < <("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" env)
+          while IFS= read -r cmd; do
+            echo "::group::${cmd}"
+            # shellcheck disable=SC2086
+            env "${cargo_env[@]}" ./scripts/in-test-image.sh run $cmd
+            echo "::endgroup::"
+          done < <("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" commands)
+      # Keep the saved size under the cap, dropping tiers when it is over (the script names the tier).
+      - name: Fit the cache under the size cap
+        id: fit
+        if: ${{ steps.exists.outputs.cache-hit != 'true' }}
+        working-directory: work
+        env:
+          CAP_MB: ${{ inputs.max_cache_mb || 8192 }}
+          CACHE_KEY: ${{ steps.key.outputs.key }}
+        run: |
+          names="${RUNNER_TEMP}/workspace-names"
+          ./scripts/in-test-image.sh run cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[].name' > "$names"
+          before="$(du -sk target/test-image | cut -f1)"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" fit target/test-image "$CAP_MB" "$names" > "${RUNNER_TEMP}/fit.txt"
+          tier="$(head -1 "${RUNNER_TEMP}/fit.txt")"
+          after="$(du -sk target/test-image | cut -f1)"
+          echo "tier=${tier}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Agent compile cache saved"
+            echo "- key: \`${CACHE_KEY}\`"
+            echo "- tier: ${tier} (cap ${CAP_MB} MiB)"
+            echo "- size before the fit: $((before / 1024)) MiB, saved: $((after / 1024)) MiB"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Save the compile cache
+        if: ${{ steps.exists.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: work/target/test-image
+          key: ${{ steps.key.outputs.key }}
+      - name: Say when nothing was built
+        if: ${{ steps.exists.outputs.cache-hit == 'true' }}
+        env:
+          CACHE_KEY: ${{ steps.key.outputs.key }}
+        run: |
+          echo "### Agent compile cache" >> "$GITHUB_STEP_SUMMARY"
+          echo "The key \`${CACHE_KEY}\` is already cached; nothing built or saved." >> "$GITHUB_STEP_SUMMARY"

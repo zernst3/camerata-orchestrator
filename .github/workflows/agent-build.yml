@@ -163,6 +163,50 @@ jobs:
         # Every build starts from feat, which has the script. An old base has none and fails here,
         # loudly: the report job says so. The base's own copy runs, never the trusted one.
         run: ./scripts/in-test-image.sh image
+      # The compile cache (docs/AGENT_BUILDS.md, "Compile cache"). This job only RESTORES it, with
+      # the restore-only action: the plain cache action saves in its post step, and agent-written
+      # code (build scripts, proc macros, tests) runs in this job, so a save from here could carry
+      # agent-made artifacts into later runs. Only the warm workflow (agent-cache-warm.yml, run on
+      # main, building feat's head, no agent) saves. The key parts come from the shared script. A
+      # cache problem never fails the build: both steps continue on error and a miss is a cold build.
+      - name: Compute the compile cache key
+        id: cachekey
+        if: ${{ !inputs.smoke }}
+        continue-on-error: true
+        run: |
+          date +%s | sed 's/^/started=/' >> "$GITHUB_OUTPUT"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" outputs work >> "$GITHUB_OUTPUT"
+      - name: Restore the compile cache
+        id: cache
+        if: ${{ !inputs.smoke && steps.cachekey.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: work/target/test-image
+          key: ${{ steps.cachekey.outputs.key }}
+          restore-keys: ${{ steps.cachekey.outputs.restore-keys }}
+      - name: Log the compile cache hit or miss
+        if: ${{ !inputs.smoke }}
+        env:
+          OUTCOME: ${{ steps.cache.outcome }}
+          EXACT_HIT: ${{ steps.cache.outputs.cache-hit }}
+          MATCHED_KEY: ${{ steps.cache.outputs.cache-matched-key }}
+          STARTED: ${{ steps.cachekey.outputs.started }}
+        run: |
+          now="$(date +%s)"
+          size="$(du -sk work/target/test-image 2> /dev/null | cut -f1 || true)"
+          if [ -n "$MATCHED_KEY" ]; then
+            if [ "$EXACT_HIT" = true ]; then result="hit (exact key)"; else result="hit (restore key ${MATCHED_KEY})"; fi
+          else
+            result="miss (a cold build)"
+          fi
+          {
+            echo "### Agent compile cache"
+            echo "- result: ${result}"
+            echo "- step outcome: ${OUTCOME:-skipped}"
+            echo "- restored size: $(( ${size:-0} / 1024 )) MiB"
+            echo "- key and restore time: $(( now - ${STARTED:-$now} )) s"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Prepare the branch
         working-directory: work
         env:
@@ -254,10 +298,14 @@ jobs:
             PROMPT="${HEAD_LINE} Then build what the issue brief on stdin asks for, following your appended rules."
             INPUT="$BRIEF"
           fi
+          # The cargo env (RUSTFLAGS, CARGO_TERM_COLOR, CI) comes from the one script the warm
+          # workflow uses too, so the compile cache is built with the same flags the agent runs with.
+          CARGO_ENV=()
+          while IFS= read -r line; do CARGO_ENV+=("$line"); done < <("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" env)
           timeout --signal=INT --kill-after=60 150m \
           env -i \
-            PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb CI=true \
-            CARGO_TERM_COLOR=always RUSTFLAGS="-D warnings" \
+            PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb \
+            "${CARGO_ENV[@]}" \
             BASH_DEFAULT_TIMEOUT_MS=3600000 BASH_MAX_TIMEOUT_MS=3600000 \
             "${PROVIDER_ENV[@]}" \
             claude --bare -p "$PROMPT" \
