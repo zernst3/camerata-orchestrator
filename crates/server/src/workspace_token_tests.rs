@@ -387,6 +387,69 @@ async fn a_branch_with_no_namesake_on_origin_is_not_updated_and_says_why() {
 }
 
 #[tokio::test]
+async fn a_detached_head_is_not_updated_and_never_reported_as_clean() {
+    let secret = made_up_token();
+    let remote = remote_with_portal(Access::Token(secret.clone()));
+    let _github = github_is(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let (logs, _guard) = capture_logs();
+
+    let first = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(first.cloned, "{}", first.detail);
+    let clone = root.path().join(REPO);
+    crate::test_git::git(&clone, &["checkout", "-q", "--detach", "HEAD"]);
+    remote.add_commit("acme", "portal", "NEXT.md", "next\n");
+
+    let second = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(second.cloned, "{}", second.detail);
+    assert!(
+        second.detail.contains("not updated: HEAD is detached"),
+        "{}",
+        second.detail
+    );
+    assert!(!second.detail.contains("clean"), "{}", second.detail);
+    assert!(
+        !clone.join("NEXT.md").exists(),
+        "a detached HEAD was moved forward"
+    );
+    assert_token_nowhere("detached HEAD", &secret, root.path(), &second);
+    assert_token_only_in_authorization("detached HEAD", &secret, &remote, &logs.text());
+}
+
+#[tokio::test]
+async fn a_branch_that_cannot_be_read_is_not_updated_and_never_reported_as_clean() {
+    let secret = made_up_token();
+    let remote = remote_with_portal(Access::Token(secret.clone()));
+    let _github = github_is(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let (logs, _guard) = capture_logs();
+
+    let first = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(first.cloned, "{}", first.detail);
+    let clone = root.path().join(REPO);
+    // HEAD names a branch that has no commit yet, so `rev-parse --abbrev-ref HEAD` fails.
+    crate::test_git::git(&clone, &["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+    remote.add_commit("acme", "portal", "NEXT.md", "next\n");
+
+    let second = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(second.cloned, "{}", second.detail);
+    assert!(
+        second
+            .detail
+            .contains("not updated: the checked-out branch could not be read"),
+        "{}",
+        second.detail
+    );
+    assert!(!second.detail.contains("clean"), "{}", second.detail);
+    assert!(
+        !clone.join("NEXT.md").exists(),
+        "an unreadable branch was moved forward"
+    );
+    assert_token_nowhere("unreadable branch", &secret, root.path(), &second);
+    assert_token_only_in_authorization("unreadable branch", &secret, &remote, &logs.text());
+}
+
+#[tokio::test]
 async fn a_diverged_branch_is_not_updated_and_never_reported_as_clean() {
     let secret = made_up_token();
     let remote = remote_with_portal(Access::Token(secret.clone()));
@@ -516,4 +579,49 @@ async fn a_repository_the_remote_answers_404_for_is_not_cloned_or_updated_and_sa
     );
     assert_token_nowhere("404 on pull", &secret, root.path(), &pulled);
     assert_token_only_in_authorization("404 on pull", &secret, &remote, &logs.text());
+}
+
+#[tokio::test]
+async fn uncommitted_changes_to_a_file_named_divergence_are_reported_as_uncommitted() {
+    let secret = made_up_token();
+    let remote = TestRemote::start(Access::Token(secret.clone()));
+    remote.add_repo(
+        "acme",
+        "portal",
+        &[
+            ("README.md", "# Portal\n"),
+            ("docs/divergence.md", "original\n"),
+        ],
+    );
+    let _github = github_is(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let (logs, _guard) = capture_logs();
+
+    let first = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(first.cloned, "{}", first.detail);
+    let clone = root.path().join(REPO);
+    std::fs::write(clone.join("docs/divergence.md"), "local edit\n").unwrap();
+    remote.add_commit("acme", "portal", "docs/divergence.md", "remote edit\n");
+
+    let second = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(second.cloned, "{}", second.detail);
+    assert!(
+        second
+            .detail
+            .contains("not updated: the working tree has uncommitted changes"),
+        "{}",
+        second.detail
+    );
+    assert!(
+        !second.detail.to_lowercase().contains("diverg"),
+        "a file name was read as a diverged branch: {}",
+        second.detail
+    );
+    assert_eq!(
+        std::fs::read_to_string(clone.join("docs/divergence.md")).unwrap(),
+        "local edit\n",
+        "the local edit was overwritten"
+    );
+    assert_token_nowhere("dirty tree", &secret, root.path(), &second);
+    assert_token_only_in_authorization("dirty tree", &secret, &remote, &logs.text());
 }

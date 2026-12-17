@@ -586,10 +586,12 @@ fn detail_not_updated(current: &str, failure: &str) -> String {
 }
 
 /// Move the checked-out branch forward to its namesake on `origin` when that is a fast-forward
-/// (`git merge --ff-only`). Local only, given no token. Detached HEAD, a branch the remote did
-/// not advertise in this fetch, a dirty tree and a diverged branch all leave the folder as it is
-/// and return why. The namesake is decided from `fetched` (what this fetch received), never from
-/// a leftover `refs/remotes/origin/<branch>` (nothing prunes them).
+/// (`git merge --ff-only`). Local only, given no token. Detached HEAD, an unreadable branch, a
+/// branch the remote did not advertise in this fetch, a dirty tree and a diverged branch all leave
+/// the folder as it is and return why. Divergence is decided by ancestry
+/// (`git merge-base --is-ancestor`), never by searching git's message, which lists file paths. The
+/// namesake is decided from `fetched` (what this fetch received), never from a leftover
+/// `refs/remotes/origin/<branch>` (nothing prunes them).
 async fn fast_forward_current_branch(dir: &Path, fetched: &FetchedBranches) -> FastForwardOutcome {
     let branch = git(Some(dir), &["rev-parse", "--abbrev-ref", "HEAD"])
         .await
@@ -608,27 +610,23 @@ async fn fast_forward_current_branch(dir: &Path, fetched: &FetchedBranches) -> F
     if !fetched.has_branch(&branch) {
         return FastForwardOutcome::NotUpdated(format!("origin has no branch {branch}"));
     }
-    let merged = git(
-        Some(dir),
-        &[
-            "merge",
-            "--ff-only",
-            &format!("refs/remotes/origin/{branch}"),
-        ],
-    )
-    .await;
+    let remote_ref = format!("refs/remotes/origin/{branch}");
+    let merged = git(Some(dir), &["merge", "--ff-only", &remote_ref]).await;
     // A branch that cannot fast-forward (a dirty tree, a diverged branch) is left as it is: the
     // status line says it was not updated and why. The reason is logged too.
     match merged {
         Ok(out) if out.status.success() => FastForwardOutcome::Updated,
         Ok(out) => {
             let detail = scrub(&stderr_of(&out), None);
+            // Never read divergence from git's message: it lists the paths it would overwrite, and
+            // a path such as `docs/divergence.md` contains "diverg". Ask git about ancestry.
+            let diverged = head_is_ancestor_of(dir, &remote_ref).await == Some(false);
             tracing::info!(
                 branch = %branch,
                 detail = %detail,
                 "update from GitHub: the branch was not fast-forwarded"
             );
-            FastForwardOutcome::NotUpdated(fast_forward_failure_reason(&branch, &detail))
+            FastForwardOutcome::NotUpdated(fast_forward_failure_reason(&branch, &detail, diverged))
         }
         Err(e) => {
             let detail = scrub(&e.to_string(), None);
@@ -642,10 +640,28 @@ async fn fast_forward_current_branch(dir: &Path, fetched: &FetchedBranches) -> F
     }
 }
 
-/// The plain sentence for a refused fast-forward, from git's own (already scrubbed) message.
-fn fast_forward_failure_reason(branch: &str, stderr: &str) -> String {
+/// Whether `HEAD` is an ancestor of `remote_ref` (`git merge-base --is-ancestor`): `Some(true)`
+/// when it is (the remote is ahead), `Some(false)` when the two have diverged and `None` when git
+/// could not answer.
+async fn head_is_ancestor_of(dir: &Path, remote_ref: &str) -> Option<bool> {
+    let out = git(
+        Some(dir),
+        &["merge-base", "--is-ancestor", "HEAD", remote_ref],
+    )
+    .await
+    .ok()?;
+    match out.status.code() {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
+/// The plain sentence for a refused fast-forward, from git's own (already scrubbed) message and
+/// the ancestry check. `stderr` is never searched for "diverg", because it lists file paths.
+fn fast_forward_failure_reason(branch: &str, stderr: &str, diverged: bool) -> String {
     let lower = stderr.to_ascii_lowercase();
-    if lower.contains("not possible to fast-forward") || lower.contains("diverg") {
+    if diverged || lower.contains("not possible to fast-forward") {
         return format!("local branch {branch} and origin/{branch} have diverged");
     }
     if lower.contains("local changes")
