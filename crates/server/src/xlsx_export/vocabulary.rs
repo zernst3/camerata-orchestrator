@@ -1807,7 +1807,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Scope",
-        "On Reviewer decisions, whether a decision was made on one place or on a group of places. On Dependencies, whether a package ships to production, is used only to build, test or lint, or is unknown.",
+        "On Reviewer decisions, whether a decision was made on one place or on a group of places. On Dependencies, whether a package ships to production (Production), is used only to build, test or lint (Development) or cannot be told (Unknown).",
         "Reviewer decisions; Dependencies",
     ),
     e(

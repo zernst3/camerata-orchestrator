@@ -132,3 +132,94 @@ fn dependencies_sheet_has_a_why_the_severity_changed_column_after_scope() {
         ""
     );
 }
+
+fn dependencies_csv(findings: Vec<Finding>) -> Vec<Vec<String>> {
+    let report = report_with(findings, vec![]);
+    let exports = build_csv_exports(
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
+        None,
+        &empty_opts(),
+    )
+    .expect("build_csv_exports must succeed");
+    let bytes = exports
+        .into_iter()
+        .find(|(name, _)| name == "csv/dependencies.csv")
+        .expect("csv/dependencies.csv")
+        .1;
+    let mut reader = csv::Reader::from_reader(bytes.as_slice());
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    rows.push(
+        reader
+            .headers()
+            .expect("a header")
+            .iter()
+            .map(String::from)
+            .collect(),
+    );
+    for record in reader.records() {
+        let record = record.expect("a readable row");
+        rows.push(record.iter().map(String::from).collect());
+    }
+    rows
+}
+
+#[test]
+fn dependencies_csv_keeps_the_old_columns_in_place_and_puts_the_new_ones_last() {
+    let rows = dependencies_csv(vec![
+        advisory(
+            "express@4.0.0",
+            "high",
+            "GHSA-1 affects express@4.0.0. Dependency scope: production.",
+        ),
+        advisory(
+            "jest@29.0.0",
+            "medium",
+            "GHSA-2 affects jest@29.0.0. Dependency scope: development. Severity lowered from \
+             high to medium: development-only package.",
+        ),
+    ]);
+    assert_eq!(
+        rows[0],
+        vec![
+            "package",
+            "path",
+            "site_id",
+            "review_level",
+            "group",
+            "fix_id",
+            "sub_group",
+            "sub_group_cause",
+            "escalated",
+            "merged_into",
+            "carried_by",
+            "reviewer_edited",
+            "edit_ids",
+            "advisory",
+            "severity",
+            "repo",
+            "fixed_version",
+            "ownership",
+            "action",
+            "scope",
+            "severity_adjustments",
+        ],
+        "the old columns keep their order and the two new ones come last"
+    );
+    let col = |header: &str| {
+        rows[0]
+            .iter()
+            .position(|h| h == header)
+            .unwrap_or_else(|| panic!("no {header:?} column: {:?}", rows[0]))
+    };
+    let package = col("package");
+    let jest = rows
+        .iter()
+        .skip(1)
+        .find(|r| r[package] == "jest@29.0.0")
+        .expect("the jest row");
+    assert_eq!(jest[col("scope")], "development");
+    assert_eq!(
+        jest[col("severity_adjustments")],
+        "Severity lowered from high to medium: development-only package."
+    );
+}

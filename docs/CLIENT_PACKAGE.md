@@ -306,7 +306,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Represented by | A link to the row that stands for this source row on the other sheets. | All source rows |
 | Shown on | The sheet that holds the row standing for this source row. | All source rows |
 | Decision id | A code that names one recorded decision. | Reviewer decisions |
-| Scope | On Reviewer decisions, whether a decision was made on one place or on a group of places. On Dependencies, whether a package ships to production, is used only to build, test or lint, or is unknown. | Reviewer decisions; Dependencies |
+| Scope | On Reviewer decisions, whether a decision was made on one place or on a group of places. On Dependencies, whether a package ships to production (Production), is used only to build, test or lint (Development) or cannot be told (Unknown). | Reviewer decisions; Dependencies |
 | State | What the decision was: confirmed, ignored, ruled out, merged and so on. | Reviewer decisions |
 | Places covered | How many places a group decision covers. | Reviewer decisions |
 | Reason recorded | Yes when the reviewer wrote a reason down. | Reviewer decisions |
