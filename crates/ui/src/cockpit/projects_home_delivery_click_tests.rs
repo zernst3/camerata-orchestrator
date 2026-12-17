@@ -68,6 +68,24 @@ async fn create_app_on_a_client_engagement_shows_the_notice_under_itself_and_sen
 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
+async fn create_app_with_an_empty_name_sends_nothing() {
+    let server = stub(refused()).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(ProjectsHomePage);
+    page.until("the Create App control", |h| h.contains("Create App"))
+        .await;
+    page.input("create-app-name", "   ");
+    page.click(CTRL_CREATE_APP);
+    page.pump(300).await;
+    assert!(
+        posts(&server).await.is_empty(),
+        "an empty name sent a request"
+    );
+    assert!(!page.html().contains("delivery-notice"), "{}", page.html());
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
 async fn create_app_on_an_internal_project_works_as_before() {
     let server = stub(ResponseTemplate::new(200).set_body_json(serde_json::json!({
         "ok": true,
