@@ -1236,14 +1236,16 @@ pub(crate) fn QueueHost(
                 let api = api.clone();
                 let run = run_id();
                 spawn(async move {
-                    match super::tree::commit_batch_recorded(&*api.writes, &plan, &p.reason, &run)
+                    match super::tree::commit_batch_partial(&*api.writes, &plan, &p.reason, &run)
                         .await
                     {
-                        Ok(recorded) => {
+                        Ok((recorded, also)) => {
                             undo.set(Some(
                                 TreeUndo::for_batch(
                                     &recorded.decision.id,
-                                    plan.keys.len(),
+                                    camerata_ui_core::tree::batch::committed_row_count(
+                                        &plan, &also,
+                                    ),
                                     p.state,
                                     crate::cockpit::undo_clock::now_ms(epoch),
                                 )
@@ -1251,15 +1253,43 @@ pub(crate) fn QueueHost(
                                     camerata_ui_core::edits::replaces::replaced_count_sentence(
                                         recorded.replaced,
                                     ),
+                                )
+                                .with_also_revoke(
+                                    also,
+                                    &camerata_ui_core::tree::batch::head_rule_name(&plan),
                                 ),
                             ));
                             prompt.set(None);
                             super::viewer::focus_element(QUEUE_REGION_ID);
                             after_write.call(());
                         }
-                        Err(message) => {
+                        // The head's own record stands: close the prompt, arm Undo for it and
+                        // refresh the screen (#1200).
+                        Err(failure) if failure.head_written.is_some() => {
+                            let head_id = failure.head_written.unwrap_or_default();
+                            undo.set(Some(TreeUndo::for_site(
+                                &head_id,
+                                p.state,
+                                crate::cockpit::undo_clock::now_ms(epoch),
+                            )));
+                            prompt.set(None);
+                            toast.call((crate::toast::ToastKind::Error, failure.message));
+                            after_write.call(());
+                        }
+                        // The place changed under the screen (#1215): say so, close the prompt
+                        // and read the queue again.
+                        Err(failure)
+                            if camerata_api_types::decisions::is_members_changed(
+                                &failure.message,
+                            ) =>
+                        {
+                            prompt.set(None);
+                            toast.call((crate::toast::ToastKind::Error, failure.message));
+                            after_write.call(());
+                        }
+                        Err(failure) => {
                             if let Some(open) = prompt.write().as_mut() {
-                                open.error = Some(message);
+                                open.error = Some(failure.message);
                             }
                         }
                     }
@@ -1432,8 +1462,8 @@ pub(crate) fn QueueHost(
             let armed = entry.armed_at_ms;
             let api = api.clone();
             spawn(async move {
-                match api.writes.revoke_decision(&entry.decision_id).await {
-                    Ok(_) => {
+                match super::tree::revoke_undo(&*api.writes, &entry).await {
+                    Ok(()) => {
                         // Only if the dock is still this one (another decision may have replaced it).
                         let current = undo.peek().clone();
                         if let Some(mut cur) = current.filter(|u| u.used && u.armed_at_ms == armed)
@@ -1443,7 +1473,17 @@ pub(crate) fn QueueHost(
                         }
                         after_write.call(());
                     }
-                    Err(e) => toast.call((crate::toast::ToastKind::Error, e.message)),
+                    Err(failure) => {
+                        let left_dock = entry.left_after_partial_undo(
+                            &failure.left,
+                            crate::cockpit::undo_clock::now_ms(epoch),
+                        );
+                        if let Some(dock) = left_dock {
+                            undo.set(Some(dock));
+                            after_write.call(());
+                        }
+                        toast.call((crate::toast::ToastKind::Error, failure.message));
+                    }
                 }
             });
         }

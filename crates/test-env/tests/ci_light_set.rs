@@ -23,13 +23,14 @@ use std::path::Path;
 /// Run on every push, with no condition.
 const LIGHT: [&str; 4] = ["paths", "ignores", "fmt", "clippy"];
 /// The full suite's jobs that need `scope` and run unless it answered light.
-const FULL_ONLY: [&str; 6] = [
+const FULL_ONLY: [&str; 7] = [
     "self-measurement",
     "build",
     "clean-container",
     "doctests",
     "deny",
     "strict-frontier",
+    "export-scale",
 ];
 /// The jobs that run from the test archive, exactly when `build` passed.
 const AFTER_BUILD: [&str; 3] = ["test", "test-long", "rehearsal"];

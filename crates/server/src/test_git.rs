@@ -14,10 +14,31 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The `-c` settings every git call of a test fixture starts with (#1208). A commit may start an
+/// auto `gc` or a maintenance run that detaches and outlives the call, and a file manager or
+/// `fsmonitor` daemon may watch the folder: any of them can make or remove files under `.git`
+/// while a test copies or reads the folder. With these settings git does its work inside the call
+/// and nothing is left running when it returns. Pass them before the git subcommand.
+pub const DETERMINISTIC_GIT: [&str; 12] = [
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "gc.autoDetach=false",
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "maintenance.autoDetach=false",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.untrackedCache=false",
+];
+
 /// Run `git <args>` in `dir`, panicking with git's stderr when it fails. Returns trimmed stdout.
 pub fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .current_dir(dir)
+        .args(DETERMINISTIC_GIT)
         .args([
             "-c",
             "user.name=Camerata Test",
@@ -114,6 +135,64 @@ pub fn clone_as(url: &str, dest: &Path, origin_url: &str) -> String {
     git(dest, &["rev-parse", "HEAD"])
 }
 
+/// The control step of an fsmonitor security test (#1208 round 4): after the plain `git status`
+/// the test ran in a repository whose `core.fsmonitor` is a command that creates `marker`, the
+/// marker MUST be there. Without it the test's own assertion (the product never ran the command)
+/// would hold for any git that never runs one, and could not fail.
+///
+/// The only skip: a git binary that does not run `core.fsmonitor` commands at all (found by
+/// [`git_runs_fsmonitor_commands`]), never under CI (the `CI` variable is set), where it panics.
+#[cfg(test)]
+pub fn assert_fsmonitor_control_ran(marker: &Path, test: &str) {
+    if marker.exists() {
+        return;
+    }
+    assert!(
+        std::env::var_os("CI").is_none() && !git_runs_fsmonitor_commands(),
+        "{test}: a plain `git status` in the repository did not run its core.fsmonitor command \
+         (no {}), so the assertion before it proves nothing",
+        marker.display()
+    );
+    eprintln!(
+        "\n*** SKIPPED the control of {test}: this git binary does not run core.fsmonitor commands ***\n"
+    );
+}
+
+/// Whether the git on this machine runs a repository's `core.fsmonitor` command on a plain
+/// `git status`, found on a repository of its own.
+#[cfg(test)]
+pub fn git_runs_fsmonitor_commands() -> bool {
+    #[cfg(not(unix))]
+    {
+        false
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::TempDir::new().expect("a probe folder");
+        git(dir.path(), &["init", "-q"]);
+        let marker = dir.path().join("ran");
+        let hook = dir.path().join("hook.sh");
+        std::fs::write(
+            &hook,
+            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        )
+        .expect("write the probe command");
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git(
+            dir.path(),
+            &["config", "core.fsmonitor", &hook.display().to_string()],
+        );
+        // quiet-git-exempt(fsmonitor-control): plain git ON PURPOSE, as in the tests this probe
+        // serves: `-c core.fsmonitor=false` would switch off the very thing it looks for.
+        let _ = Command::new("git")
+            .current_dir(dir.path())
+            .args(["status", "--porcelain"])
+            .output();
+        marker.exists()
+    }
+}
+
 /// Git configuration isolated for an agreement test (#587): gitoxide in this process and every
 /// system git the test starts read no system or global configuration (no identity, no global
 /// excludes file, no filter the machine set up), so the comparison gives the same answer on
@@ -147,6 +226,21 @@ pub fn isolated_git_config() -> (tempfile::TempDir, Vec<camerata_test_env::EnvGu
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    /// The probe behind the fsmonitor controls must not rot into an always-skip: on CI (the `CI`
+    /// variable is set) the git of the runner does run a repository's `core.fsmonitor` command.
+    #[test]
+    #[serial_test::serial(process_env)]
+    fn on_ci_the_probe_finds_a_git_that_runs_fsmonitor_commands() {
+        if std::env::var_os("CI").is_none() {
+            return;
+        }
+        assert!(
+            git_runs_fsmonitor_commands(),
+            "the git on this CI runner did not run a repository's core.fsmonitor command, so the \
+             three fsmonitor controls would all skip"
+        );
+    }
 
     #[test]
     fn fixtures_build_a_remote_a_clone_and_a_newer_commit() {

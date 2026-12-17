@@ -157,6 +157,14 @@ pub fn place_plan(
         ruling_scope: None,
         decided_alone: Vec::new(),
         by_name: None,
+        head_by_name: None,
+        seen: if carrier.place_members.is_empty() {
+            std::iter::once(carrier.site_key.clone())
+                .chain(carrier.carries.iter().map(|c| c.site_key.clone()))
+                .collect()
+        } else {
+            carrier.place_members.clone()
+        },
     };
     // The carrier, then what it carries, each as (key, rule, held, decision, may be unticked).
     struct Member<'a> {
@@ -206,11 +214,16 @@ pub fn place_plan(
             plan.decided_alone.push(key);
             plan.left_out.push((m.rule, LeftOutWhy::KeptOwn));
         } else if m.needs_own {
+            // Left out of a place decision whatever its state (the gate counts none for it), but a
+            // row the reviewer already ruled on by name is said to have its own decision, not to
+            // still need one.
             plan.excluded_held.push(key);
-            plan.left_out.push((
-                m.rule,
-                LeftOutWhy::Held("critical or unsure, needs a decision of its own".to_string()),
-            ));
+            let why = if m.decided_alone {
+                LeftOutWhy::KeptOwn
+            } else {
+                LeftOutWhy::Held("critical or unsure, needs a decision of its own".to_string())
+            };
+            plan.left_out.push((m.rule, why));
         } else if matches!(m.decision, Some(DecisionState::MergedInto(_))) {
             plan.excluded_merged.push(key);
             plan.left_out.push((m.rule, LeftOutWhy::Merged));
@@ -254,7 +267,33 @@ pub fn place_plan_ruling(
 ) -> BatchPlan {
     use camerata_api_types::decisions::RulingScope;
     if !state.is_closing() {
-        return place_plan(carrier, state, unticked);
+        let mut plan = place_plan(carrier, state, unticked);
+        // #1200: Confirmed (and Tech debt) is a ruling too. A held head (the carrier, with or
+        // without merged duplicates) needs a ruling on the row itself, by name, so the decision
+        // there writes that row's own record. Only a head that is HELD (`held`, the server's own hold): a critical
+        // head with a decision of its own needs no ruling, and a held member that is not the head
+        // stays left out.
+        let by_name_state = matches!(
+            state,
+            DecisionState::Confirmed | DecisionState::TechDebtNow | DecisionState::TechDebtLater
+        );
+        if by_name_state && carrier.held.is_some() && plan.excluded_held.contains(&carrier.site_key)
+        {
+            if plan.keys.is_empty() {
+                rule_on_a_left_out_head_by_name(&mut plan, carrier);
+            } else {
+                // The place decision also writes other ticked rules: the head is ruled on by name
+                // in a second record, so the row Confirmed was pressed on does not stay held. It
+                // stays in the place record's `except` (a place record never covers a held row).
+                if let Some(at) = plan.left_out.iter().position(|(r, why)| {
+                    r.rule_id == carrier.rule_id && matches!(why, LeftOutWhy::Held(_))
+                }) {
+                    let (rule, _) = plan.left_out.remove(at);
+                    plan.head_by_name = Some((carrier.site_key.clone(), rule));
+                }
+            }
+        }
+        return plan;
     }
     let (effective, scope): (BTreeSet<String>, RulingScope) = if whole_place {
         let mut left = unticked.clone();
@@ -446,6 +485,12 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
     if plan.by_name.is_some() {
         s.push_str(" It is a ruling on that rule by name, the ruling its hold needs.");
     }
+    if let Some((_, head)) = &plan.head_by_name {
+        s.push_str(&format!(
+            " It also writes a ruling on {} by name, the ruling its hold needs.",
+            rule_text(head)
+        ));
+    }
     for (what, pick) in [
         ("held", 0usize),
         ("unticked", 1),
@@ -580,6 +625,29 @@ mod tests {
         assert_eq!(plan.decided_alone, vec!["key3".to_string()], "{plan:?}");
         assert!(!plan.keys.contains(&"key3".to_string()));
         assert!(plan_sentence(&plan).contains("Kept its own decision and is left as it is: SEC-3"));
+    }
+
+    /// #1215: the plan sends the members the server counted at the place (its own list, which
+    /// holds a rule the reviewer added), so the server can tell a row added since from one the
+    /// reviewer saw. With no list from the server, the carrier and what it carries.
+    #[test]
+    fn a_place_plan_sends_the_servers_member_list_for_the_place() {
+        let mut c = carrier();
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert_eq!(
+            plan.seen,
+            vec![
+                "key0".to_string(),
+                "key1".to_string(),
+                "key2".to_string(),
+                "key3".to_string()
+            ]
+        );
+        c.place_members = vec!["key0".to_string(), "key1".to_string(), "added".to_string()];
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert_eq!(plan.seen, c.place_members);
+        let req = crate::tree::batch::decision_request(&plan, "reviewed", "run-1").unwrap();
+        assert_eq!(req.seen_members, Some(c.place_members.clone()));
     }
 
     #[test]

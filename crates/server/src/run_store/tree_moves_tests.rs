@@ -349,22 +349,43 @@ fn a_new_run_records_the_folder_its_path_leads_to() {
     );
 }
 
-/// A byte-for-byte copy of the folder `from` (its `.git` included) at `to`.
+/// A byte-for-byte copy of the folder `from` (its `.git` included) at `to`. A failure panics
+/// naming the path it failed on and the step, so a file that vanished mid-copy is named (#1208).
+/// Nothing is skipped: a folder that changes while it is copied is a fixture bug, and the fixture
+/// is made quiet (`test_git::DETERMINISTIC_GIT`) so that it cannot.
 #[cfg(unix)]
-fn copy_folder(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
+pub(super) fn copy_folder(from: &Path, to: &Path) {
+    if let Err(failure) = try_copy_folder(from, to) {
+        panic!("copy_folder failed: {failure}");
+    }
+}
+
+#[cfg(unix)]
+fn try_copy_folder(from: &Path, to: &Path) -> Result<(), String> {
+    let step = |what: &str, path: &Path, result: std::io::Result<()>| {
+        result.map_err(|e| format!("{what} {}: {e}", path.display()))
+    };
+    step("create folder", to, std::fs::create_dir_all(to))?;
+    let entries =
+        std::fs::read_dir(from).map_err(|e| format!("read folder {}: {e}", from.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("read an entry of {}: {e}", from.display()))?;
+        let source = entry.path();
         let dest = to.join(entry.file_name());
-        let kind = entry.file_type().unwrap();
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("read the type of {}: {e}", source.display()))?;
         if kind.is_dir() {
-            copy_folder(&entry.path(), &dest);
+            try_copy_folder(&source, &dest)?;
         } else if kind.is_symlink() {
-            std::os::unix::fs::symlink(std::fs::read_link(entry.path()).unwrap(), dest).unwrap();
+            let target = std::fs::read_link(&source)
+                .map_err(|e| format!("read link {}: {e}", source.display()))?;
+            step("link", &dest, std::os::unix::fs::symlink(target, &dest))?;
         } else {
-            std::fs::copy(entry.path(), dest).unwrap();
+            step("copy", &source, std::fs::copy(&source, &dest).map(|_| ()))?;
         }
     }
+    Ok(())
 }
 
 /// Review round 1, must-fix 2: a submodule whose `.git` is not a repository of its own (an empty

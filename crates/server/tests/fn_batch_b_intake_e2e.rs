@@ -118,6 +118,7 @@ impl LlmPort for Script {
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
         .current_dir(dir)
         .args(args)
         .output()

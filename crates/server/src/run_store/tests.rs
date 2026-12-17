@@ -92,6 +92,7 @@ fn git_repo() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(dir.path())
             .args(args)
             .output()
@@ -581,6 +582,7 @@ fn a_resume_is_refused_in_plain_words_when_anything_it_depends_on_differs() {
     std::fs::write(repo.path().join("a.txt"), "two\n").unwrap();
     let g = |args: &[&str]| {
         assert!(std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(repo.path())
             .args(args)
             .output()
