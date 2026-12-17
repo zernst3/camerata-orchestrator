@@ -837,6 +837,7 @@ pub fn correction_request(
     };
     let decision = |state: DecisionState, needed_me: Option<bool>, reason: &str| {
         CorrectionRequest::Decision(NewDecisionReq {
+            seen_members: None,
             replaces: None,
             ruling_scope: None,
             scope: Scope::Site,

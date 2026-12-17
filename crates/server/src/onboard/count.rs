@@ -458,6 +458,7 @@ mod tests {
 
     fn git(root: &Path, args: &[&str]) {
         let ok = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(args)
             .current_dir(root)
             .status()

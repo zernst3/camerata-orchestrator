@@ -52,6 +52,7 @@ fn plant(saved: &Saved, with_lock: bool) {
     }
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(repo)
             .args(args)
             .output()

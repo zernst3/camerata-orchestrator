@@ -232,6 +232,7 @@ fn stage_fixture(dest: &Path) {
         &["commit", "-q", "-m", "fixture"],
     ] {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dest)
             .args(args)
             .output()

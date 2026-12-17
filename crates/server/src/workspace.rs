@@ -7,15 +7,23 @@
 //! `ship` step pushes the branch and opens a PR. Nothing auto-merges.
 //!
 //! Git is driven by shelling out to the system `git` (the desktop dev tool assumes
-//! git is installed — it gets the user's credentials/SSH config for free). The token
-//! is injected ONLY into the transient network commands (clone / fetch / push) via an
-//! `x-access-token` URL, and the persisted `origin` is rewritten to the tokenless URL
-//! so the secret never lands in `.git/config` on disk.
+//! git is installed, which gets the user's credentials/SSH config for free). The exception is
+//! [`clone_or_pull`], the clone and update the readiness gate runs (#1197): it runs in process
+//! (gitoxide) and hands the token over in memory, so it is on no command line. The other network
+//! commands here (fetch / push for a branch) inject the token via an `x-access-token` URL into
+//! the transient command, and the persisted `origin` is the tokenless URL so the secret never
+//! lands in `.git/config` on disk.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
+
+use crate::add_by_url::address::GithubRepo;
+use crate::add_by_url::clone::{clone_repo, CloneJob};
+use crate::add_by_url::progress::CloneProgress;
+use crate::add_by_url::token_guard::{scrub, Token};
+use crate::add_by_url::update::fetch_all_branches;
 
 /// The state of one repo's local working copy, as the cockpit renders it.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -189,6 +197,49 @@ pub(crate) mod test_seams {
         static BUILT: Cell<usize> = const { Cell::new(0) };
         /// `(from, to)` pairs rewritten for this thread's network git steps.
         static INSTEAD_OF: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+        /// Every command line (program, arguments) and every environment value set on a `git`
+        /// started through [`super::git`] on this thread, as one text each.
+        static STARTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Remember what `cmd` was given, so a test can search it for a secret.
+    pub(super) fn record(cmd: &std::process::Command) {
+        let mut text = cmd.get_program().to_string_lossy().into_owned();
+        for arg in cmd.get_args() {
+            text.push(' ');
+            text.push_str(&arg.to_string_lossy());
+        }
+        for (name, value) in cmd.get_envs() {
+            if let Some(value) = value {
+                text.push_str(&format!(
+                    " {}={}",
+                    name.to_string_lossy(),
+                    value.to_string_lossy()
+                ));
+            }
+        }
+        STARTED.with(|s| s.borrow_mut().push(text));
+    }
+
+    /// Every `git` started through [`super::git`] on this thread so far: the program, its
+    /// arguments and the environment values set on it.
+    pub(crate) fn started_commands() -> Vec<String> {
+        STARTED.with(|s| s.borrow().clone())
+    }
+
+    /// `url` as this thread's rewrite pairs map it: the first pair whose `from` it starts with
+    /// is replaced by `to`. What a network step that runs in this process (the clone engine)
+    /// uses, where the `git` steps use the same pairs as `url.<to>.insteadOf`.
+    pub(crate) fn redirect(url: &str) -> String {
+        INSTEAD_OF.with(|r| {
+            r.borrow()
+                .iter()
+                .find_map(|(from, to)| {
+                    url.strip_prefix(from.as_str())
+                        .map(|rest| format!("{to}{rest}"))
+                })
+                .unwrap_or_else(|| url.to_string())
+        })
     }
 
     /// Commands built on this thread so far.
@@ -201,7 +252,12 @@ pub(crate) mod test_seams {
     /// a route that clones a GitHub URL reaches a local bare repository instead, offline. Undone
     /// when the guard drops.
     pub(crate) fn rewrite_remote(from: &str, to: &str) -> RewriteGuard {
-        INSTEAD_OF.with(|r| r.borrow_mut().push((from.to_string(), to.to_string())));
+        INSTEAD_OF.with(|r| {
+            let mut pairs = r.borrow_mut();
+            // One target per address: a later rewrite of the same address replaces the earlier.
+            pairs.retain(|(f, _)| f != from);
+            pairs.push((from.to_string(), to.to_string()));
+        });
         RewriteGuard
     }
 
@@ -269,6 +325,8 @@ pub(crate) async fn git(
 ) -> std::io::Result<std::process::Output> {
     let mut cmd = git_command(cwd, GitEnv::Network);
     cmd.args(args);
+    #[cfg(test)]
+    test_seams::record(cmd.as_std());
     cmd.output().await
 }
 
@@ -403,8 +461,15 @@ pub async fn checkout_status_resolved(
 }
 
 /// Clone the repo into the workspace, or fast-forward an existing clone. Returns the
-/// resulting status. The token is used only for this network step and is scrubbed
-/// from the persisted remote.
+/// resulting status.
+///
+/// The token never leaves memory (#1197). Both halves run in this process (gitoxide) against the
+/// tokenless `https://github.com/<owner>/<repo>.git`, and the token is the answer to GitHub's
+/// request for credentials, in the `Authorization` header of that request. It is not in a URL, a
+/// command line, an environment variable, `.git/config` or a log line, and every message
+/// returned from here is a plain sentence with no token in it. See
+/// [`crate::add_by_url::clone`] for the clone and [`crate::add_by_url::update`] for the fetch;
+/// the only `git` started here is the local fast-forward, which is given no token.
 pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout {
     // Belt-and-suspenders: a `repo` containing a NUL byte is never a real `owner/repo` — it
     // is the UI-internal single-repo sentinel (`"\u{0}__single_repo__"`) that leaked into an
@@ -430,7 +495,7 @@ pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout
             detail: e.to_string(),
         };
     }
-    if !is_owner_repo_spec(repo) {
+    let Some((owner, name)) = repo.split_once('/').filter(|_| is_owner_repo_spec(repo)) else {
         // Built directly, not through `RepoCheckout::error`, which would probe the folder the
         // bad spec names.
         return RepoCheckout {
@@ -443,34 +508,92 @@ pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout
                      folder"
                 .to_string(),
         };
-    }
+    };
     let dir = repo_dir(root, repo);
-    let authed = authed_url(repo, token);
+    let secret = Token::new(token);
+    let remote_url = github_remote_url(repo);
 
     if is_git_repo(&dir) {
-        // Fetch from the authenticated URL and fast-forward only (never clobber local
-        // work; a dirty/diverged tree just stays as-is and is reported).
-        let _ = git(Some(&dir), &["fetch", "--prune", &authed]).await;
-        let _ = git(Some(&dir), &["merge", "--ff-only", "FETCH_HEAD"]).await;
-        return checkout_status(root, repo).await;
+        // Fetch in process, then fast-forward only (never clobber local work; a dirty or
+        // diverged tree just stays as it is and is reported). A fetch that failed is said in the
+        // status, not swallowed: the clone is then NOT current.
+        let fetched = fetch_all_branches(&dir, repo, &remote_url, secret.as_ref()).await;
+        if fetched.is_ok() {
+            fast_forward_current_branch(&dir).await;
+        }
+        let mut status = checkout_status(root, repo).await;
+        if let Err(why) = fetched {
+            status.detail = format!("{} · {why}", status.detail);
+        }
+        status.detail = scrub(&status.detail, secret.as_ref());
+        return status;
     }
 
-    if let Some(parent) = dir.parent() {
-        if let Err(e) = tokio::fs::create_dir_all(parent).await {
-            return RepoCheckout::error(root, repo, format!("create workspace dir: {e}"));
-        }
+    let job = CloneJob {
+        repo: GithubRepo {
+            owner: owner.to_string(),
+            name: name.to_string(),
+        },
+        remote_url,
+        token: secret.clone(),
+        parent: root.to_path_buf(),
+        // The workspace folder is the operator's own setting; its owner folders are made here.
+        create_parent: true,
+    };
+    match clone_repo(job, CloneProgress::new()).await {
+        Ok(_) => checkout_status(root, repo).await,
+        Err(e) => RepoCheckout::error(root, repo, scrub(&e.message(), secret.as_ref())),
     }
-    let out = git(None, &["clone", &authed, &dir.to_string_lossy()]).await;
-    // Scrub the token from origin so it never persists on disk.
-    let _ = git(
-        Some(&dir),
-        &["remote", "set-url", "origin", &clean_url(repo)],
-    )
-    .await;
-    match out {
-        Ok(o) if o.status.success() => checkout_status(root, repo).await,
-        Ok(o) => RepoCheckout::error(root, repo, format!("git clone failed: {}", stderr_of(&o))),
-        Err(e) => RepoCheckout::error(root, repo, format!("git clone failed: {e}")),
+}
+
+/// The tokenless address every network step of this module's clone and fetch runs against. A
+/// test build maps it through the thread's rewrite pairs ([`test_seams::rewrite_remote`]) to a
+/// remote the test serves, so nothing leaves the machine.
+#[cfg(not(test))]
+fn github_remote_url(repo: &str) -> String {
+    clean_url(repo)
+}
+
+#[cfg(test)]
+fn github_remote_url(repo: &str) -> String {
+    test_seams::redirect(&clean_url(repo))
+}
+
+/// Move the checked-out branch forward to its namesake on `origin` when that is a fast-forward
+/// (`git merge --ff-only`). Local only, given no token. Detached HEAD, a branch the remote does
+/// not have, a dirty tree and a diverged branch all leave the folder as it is.
+async fn fast_forward_current_branch(dir: &Path) {
+    let branch = git(Some(dir), &["rev-parse", "--abbrev-ref", "HEAD"])
+        .await
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|b| !b.is_empty() && b != "HEAD");
+    if let Some(branch) = branch {
+        let merged = git(
+            Some(dir),
+            &[
+                "merge",
+                "--ff-only",
+                &format!("refs/remotes/origin/{branch}"),
+            ],
+        )
+        .await;
+        // A branch that cannot fast-forward (a dirty tree, a diverged branch) is left as it is:
+        // the status line shows the state. The reason is logged for whoever looks.
+        match merged {
+            Ok(out) if !out.status.success() => tracing::info!(
+                branch = %branch,
+                detail = %scrub(&stderr_of(&out), None),
+                "update from GitHub: the branch was not fast-forwarded"
+            ),
+            Err(e) => tracing::info!(
+                branch = %branch,
+                detail = %scrub(&e.to_string(), None),
+                "update from GitHub: the fast-forward could not start"
+            ),
+            Ok(_) => {}
+        }
     }
 }
 
@@ -2526,6 +2649,10 @@ pub(crate) mod outbound {
 }
 
 #[cfg(test)]
+#[path = "workspace_token_tests.rs"]
+mod token_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2809,6 +2936,7 @@ mod tests {
         // Build a tiny upstream repo with one commit on `main`.
         let g = |dir: &Path, args: &[&str]| {
             std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()
@@ -3011,6 +3139,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let g = |dir: &Path, args: &[&str]| {
             std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()
@@ -3098,6 +3227,7 @@ mod tests {
     fn init_repo_with_commit(dir: &Path) {
         let g = |args: &[&str]| {
             std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()
@@ -3652,6 +3782,7 @@ mod tests {
         // Make `clone` a real git repo so the janitor's git-worktree-list query
         // succeeds and the orphan is genuinely unregistered (not just "unknown").
         assert!(std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(&clone)
             .args(["init", "-q"])
             .status()
@@ -3693,6 +3824,7 @@ mod tests {
     fn ensure_disk_headroom_still_insufficient_names_zone_b_candidates_never_deletes() {
         let clone = isolated_empty_dir("t4-zone-b");
         assert!(std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(&clone)
             .args(["init", "-q"])
             .status()
@@ -3760,27 +3892,32 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         // Init git repo with an initial commit.
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["init"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.email", "t@t.com"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.name", "T"])
             .current_dir(&dir)
             .output()
             .await;
         std::fs::write(dir.join("README.md"), "hello").unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "."])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["commit", "-m", "init"])
             .current_dir(&dir)
             .output()
@@ -3797,27 +3934,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["init"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.email", "t@t.com"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.name", "T"])
             .current_dir(&dir)
             .output()
             .await;
         std::fs::write(dir.join("README.md"), "hello").unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "."])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["commit", "-m", "init"])
             .current_dir(&dir)
             .output()
@@ -3830,6 +3972,7 @@ mod tests {
         let _ = result; // we just check no error
                         // Verify the new file is now committed (git status clean).
         let status = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["status", "--porcelain"])
             .current_dir(&dir)
             .output()
@@ -3848,27 +3991,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["init"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.email", "t@t.com"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.name", "T"])
             .current_dir(&dir)
             .output()
             .await;
         std::fs::write(dir.join("f.txt"), "a").unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "."])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["commit", "-m", "init"])
             .current_dir(&dir)
             .output()
@@ -3880,6 +4028,7 @@ mod tests {
             .unwrap();
         // Verify commit message.
         let log = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["log", "-1", "--pretty=%s"])
             .current_dir(&dir)
             .output()
@@ -3910,6 +4059,7 @@ mod tests {
             .expect("init + commit must succeed even with no global git identity");
 
         let status = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["status", "--porcelain"])
             .current_dir(dir.path())
             .output()
@@ -3921,6 +4071,7 @@ mod tests {
         );
 
         let log = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["log", "-1", "--pretty=%s"])
             .current_dir(dir.path())
             .output()
@@ -3929,6 +4080,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&log.stdout).contains("Initial scaffold (Camerata)"));
 
         let branch = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["rev-parse", "--abbrev-ref", "HEAD"])
             .current_dir(dir.path())
             .output()
@@ -3953,6 +4105,7 @@ mod tests {
             .expect("set_origin");
 
         let remote = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["remote", "get-url", "origin"])
             .current_dir(dir.path())
             .output()
@@ -4014,6 +4167,7 @@ mod tests {
     fn init_repo_with_origin(dir: &Path, origin: &str) {
         let g = |args: &[&str]| {
             std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()
@@ -4245,6 +4399,7 @@ mod tests {
         let dir = root.path().join("internal-tool");
         std::fs::create_dir_all(&dir).unwrap();
         let init = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(&dir)
             .args(["init", "-q", "-b", "main"])
             .output()
@@ -4344,6 +4499,7 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         let g = |args: &[&str]| {
             let out = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()

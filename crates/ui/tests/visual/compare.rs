@@ -3,7 +3,7 @@
 //! default `cargo test`; `visual.rs` (behind the `visual-baselines` feature) drives Chrome with it.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use image::RgbaImage;
 
@@ -424,6 +424,24 @@ pub fn parse_chrome_version(output: &str) -> Option<String> {
 
 pub fn major(version: &str) -> &str {
     version.split('.').next().unwrap_or(version)
+}
+
+/// The folder the baselines are read from and approved into: `committed` (the macOS set in the
+/// repository), or the folder named by `CAMERATA_VISUAL_BASELINES` (#1105). The Linux CI job names
+/// a folder under `target/` so that its own renders never mix with the committed macOS set. An
+/// empty name is an error, never the default: a variable that was meant to point elsewhere must
+/// not silently read the committed set.
+pub fn baselines_dir_from(
+    committed: &Path,
+    requested: Option<std::ffi::OsString>,
+) -> Result<PathBuf, String> {
+    match requested {
+        None => Ok(committed.to_path_buf()),
+        Some(name) if name.is_empty() => {
+            Err("CAMERATA_VISUAL_BASELINES is set but empty; name a folder or unset it".to_string())
+        }
+        Some(name) => Ok(PathBuf::from(name)),
+    }
 }
 
 /// The platform half of `CHROME_VERSION`: fonts and anti-aliasing differ per OS and CPU.

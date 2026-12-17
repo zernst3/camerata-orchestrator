@@ -685,6 +685,7 @@ fn site_decision(
     reason: &str,
 ) -> crate::decisions::NewDecisionReq {
     crate::decisions::NewDecisionReq {
+        seen_members: None,
         replaces: None,
         ruling_scope: None,
         scope: camerata_api_types::decisions::Scope::Site,

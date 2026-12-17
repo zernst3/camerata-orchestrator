@@ -149,6 +149,38 @@ impl TestRemote {
         );
     }
 
+    /// Add one more commit to the served `owner/name`: `path` now holds `text` on `main`. For a
+    /// test that updates a clone it already has.
+    pub fn add_commit(&self, owner: &str, name: &str, path: &str, text: &str) {
+        let bare = self.inner.root.join(owner).join(format!("{name}.git"));
+        let work = tempfile::tempdir().expect("a work folder");
+        git(
+            work.path(),
+            &["clone", "-q", &bare.to_string_lossy(), "work"],
+        );
+        let tree = work.path().join("work");
+        let file = tree.join(path);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).expect("a folder");
+        }
+        std::fs::write(&file, text).expect("a file");
+        git(&tree, &["add", "-A"]);
+        git(
+            &tree,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "next",
+            ],
+        );
+        git(&tree, &["push", "-q", "origin", "main"]);
+    }
+
     /// Serve `owner/name` with no commits.
     pub fn add_empty_repo(&self, owner: &str, name: &str) {
         let bare = self.inner.root.join(owner).join(format!("{name}.git"));

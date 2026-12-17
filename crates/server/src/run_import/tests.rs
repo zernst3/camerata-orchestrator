@@ -1044,6 +1044,7 @@ fn decide(app: &App, key: &str, state: crate::decisions::DecisionState) {
         .record_site(
             &app.project_id,
             &crate::decisions::NewDecisionReq {
+                seen_members: None,
                 replaces: None,
                 ruling_scope: None,
                 scope: crate::decisions::Scope::Site,

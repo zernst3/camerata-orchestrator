@@ -3566,7 +3566,8 @@ mod tests {
     /// H2 review: the diff the dev loop collects goes through `workspace::git_command`, which
     /// switches off `core.fsmonitor`, so a repository whose own git configuration names a program
     /// never gets it run. The control step prints SKIPPED when this git does not honour
-    /// `core.fsmonitor`, in which case the assertion proves nothing on that machine.
+    /// `core.fsmonitor`, in which case the assertion proves nothing on that machine (and it panics
+    /// under CI, where a git that honours the setting is required).
     #[cfg(unix)]
     #[tokio::test]
     async fn worktree_diff_from_base_never_runs_the_repositorys_fsmonitor_command() {
@@ -3597,14 +3598,18 @@ mod tests {
         );
 
         // Control: plain `git status` in the same repository does run it.
+        // quiet-git-exempt(fsmonitor-control): plain git ON PURPOSE. This step shows that the
+        // repository's fsmonitor command WOULD fire under an ordinary git; `-c core.fsmonitor=false`
+        // would switch it off and the marker would never appear.
         let _ = std::process::Command::new("git")
             .current_dir(&dir)
             .args(["status", "--porcelain"])
             .output()
             .unwrap();
-        if !marker.exists() {
-            eprintln!("SKIPPED control: this git does not run core.fsmonitor hooks");
-        }
+        crate::test_git::assert_fsmonitor_control_ran(
+            &marker,
+            "worktree_diff_from_base_never_runs_the_repositorys_fsmonitor_command",
+        );
     }
 
     /// In a real git repo, worktree_diff_from_base with the current HEAD returns an empty diff
@@ -3615,32 +3620,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["init"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.email", "test@example.com"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.name", "Test"])
             .current_dir(&dir)
             .output()
             .await;
         std::fs::write(dir.join("README.md"), "hello").unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "."])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["commit", "-m", "init"])
             .current_dir(&dir)
             .output()
             .await;
         let head = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["rev-parse", "HEAD"])
             .current_dir(&dir)
             .output()
@@ -3663,32 +3674,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["init"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.email", "test@example.com"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.name", "Test"])
             .current_dir(&dir)
             .output()
             .await;
         std::fs::write(dir.join("README.md"), "initial").unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "."])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["commit", "-m", "init"])
             .current_dir(&dir)
             .output()
             .await;
         let head = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["rev-parse", "HEAD"])
             .current_dir(&dir)
             .output()
@@ -3697,11 +3714,13 @@ mod tests {
         let base_sha = String::from_utf8_lossy(&head.stdout).trim().to_string();
         std::fs::write(dir.join("src.rs"), "fn new_fn() {}").unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "."])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["commit", "-m", "add feature"])
             .current_dir(&dir)
             .output()
@@ -4178,6 +4197,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
             let out = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .args(args)
                 .current_dir(dir.path())
                 .output()

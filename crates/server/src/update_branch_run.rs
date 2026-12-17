@@ -603,6 +603,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let g = |dir: &std::path::Path, args: &[&str]| {
             std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()
@@ -673,6 +674,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let g = |dir: &std::path::Path, args: &[&str]| {
             std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()
@@ -739,6 +741,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let g = |dir: &std::path::Path, args: &[&str]| {
             std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()

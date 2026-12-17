@@ -3,6 +3,7 @@
 //!
 //! * [`address`]: reads the https address an operator types.
 //! * [`clone`]: the clone itself, with the token handled so it is never written anywhere.
+//! * [`update`]: brings an existing clone up to date the same way (#1197).
 //! * [`progress`]: what the operator sees while it runs.
 //! * [`token_guard`]: the token wrapper and the scrub applied to every message.
 //!
@@ -16,6 +17,7 @@ pub mod jobs;
 pub mod progress;
 pub mod routes;
 pub mod token_guard;
+pub mod update;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_remote;

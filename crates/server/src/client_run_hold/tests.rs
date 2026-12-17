@@ -657,6 +657,7 @@ async fn the_update_branch_run_refuses_before_any_git_write() {
     std::fs::create_dir_all(&base).unwrap();
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(&base)
             .args(args)
             .output()
