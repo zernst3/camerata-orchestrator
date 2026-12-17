@@ -71,8 +71,8 @@ fi
 awk -F'\t' '
   function words(s,   t, k) { t = s; gsub(/^[ ]+|[ ]+$/, "", t); if (t == "") return 0; return split(t, k, /[ ]+/) }
   # One paragraph is scanned at a time: consecutive lines of one label (with consecutive line
-  # numbers) that are not blank, a list item, a heading or a table row are joined, so a list
-  # wrapped over two lines is seen whole. The hit names the first line.
+  # numbers) and no blank line between are joined, so a list wrapped over two lines is seen whole.
+  # The hit names the first line.
   function scan(lab, num, txt,   ns, s, np, i, a, b, ph) {
     gsub(/`[^`]*`/, "code", txt)
     ns = split(txt, sent, /[.;:!?]( |$)/)
@@ -98,7 +98,6 @@ awk -F'\t' '
     if (text ~ /^[ ]*```/) { flushp(); fence = !fence; next }
     if (fence) next
     if (text ~ /^[ ]*$/) { flushp(); next }
-    if (text ~ /^[ ]*([-*+]|[0-9]+[.)])[ ]/ || text ~ /^[ ]*(#|\|)/) flushp()
     if (buf != "" && ln == prevln + 1) buf = buf " " text
     else { flushp(); buf = text; bufln = ln; buflabel = label }
     prevln = ln
