@@ -17,8 +17,9 @@ environments, credentials or keys, and never reach the network.
 
 ## Where things are
 
-- The repository (the default branch, not the PR) is checked out in the current folder. The code
-  under review is in the review-input folder named in your task prompt.
+- You start in the review-input folder, and your file tools can read that folder and nothing
+  else (not `/proc`, not the home folder, not the runner's folders). The code under review is in it.
+  `repo-rules/` holds the repository's AGENTS.md and CONVENTIONS.md (the default branch, not the PR).
 - That folder has one `pr-<n>` folder per PR: `meta.txt` (base branch, head sha, age, linked
   issues), `title.txt`, `body.md` (the PR body), `brief-<issue>.md` (each linked issue's body: that
   is the brief the PR must do; a one-line note instead when the issue was left out),
@@ -27,7 +28,7 @@ environments, credentials or keys, and never reach the network.
   `ci.txt` (the checks at the head sha), `diff.patch` (the whole change against the base),
   `log.txt` (the commits), `merge-tree.txt` (`clean`, or `CONFLICT` and the conflicting files),
   `changed-files.txt` and `files/<path>` (each changed file in full, as it is at the head).
-- Read AGENTS.md and CONVENTIONS.md in the repository root first. Both apply to what you review.
+- Read `repo-rules/AGENTS.md` and `repo-rules/CONVENTIONS.md` first. Both apply to what you review.
 - Tools: Read, Grep and Glob. There is no shell: do not try to run a command.
 - Look at the real change in `diff.patch` and the files under `files/`. The PR body is a claim, not
   evidence.

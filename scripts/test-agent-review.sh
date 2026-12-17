@@ -12,6 +12,7 @@
 #   - the label choice (approve or changes, and the verdicts that must earn no label);
 #   - the masking (an @ never pings) and the publish comments: start, footer, labels, usage comment;
 #   - the usage sum over several agent sessions and over a withheld run's result.json.
+#   - the reviewer's file tools: scoped settings, the workflow flags, and the encoded-key scan.
 # Leaves the temp folder.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -409,5 +410,93 @@ grep -qx 'sub/n.txt' "$base/in/pr-51/changed-files.txt" || fail "the changed fil
 [ "$(cat "$base/in/pr-51/files/sub/n.txt")" = new ] || fail "the file's content at the head is not written"
 [ "$(wc -l < "$base/in/pr-51/files/a.txt" | tr -d ' ')" = 4 ] || fail "a changed file is not written in full"
 pass "materialize: diff, log, merge result and changed files written for the agent to Read"
+
+# ---- the reviewer's file tools are scoped to the input folder (round 3)
+SETTINGS="$here/agent-review-settings.sh"
+ENC="$here/agent-review-scan-encoded.sh"
+SCAN="$here/agent-build-scan.sh"
+[ -x "$SETTINGS" ] || fail "missing script $SETTINGS (red: the settings generator does not exist yet)"
+[ -x "$ENC" ] || fail "missing script $ENC (red: the encoded-key scan does not exist yet)"
+tree="$base/tree"
+mkdir -p "$tree/home/runner/work/_temp/review-input/pr-1" "$tree/home/runner/work/_temp/review-out" \
+  "$tree/home/runner/work/_temp/_runner_file_commands" "$tree/home/runner/work/repo/repo" "$tree/home/runner/.ssh" "$tree/etc" "$tree/proc"
+cfg="$tree/home/runner/work/_temp/review-settings.json"
+"$SETTINGS" "$tree/home/runner/work/_temp/review-input" "$cfg" > "$base/settings.json" || fail "the settings generator failed"
+jq -e . "$base/settings.json" > /dev/null || fail "the settings are not valid JSON"
+in_rule="Read(/$tree/home/runner/work/_temp/review-input/**)"
+jq -e --arg r "$in_rule" '.permissions.allow == [$r]' "$base/settings.json" > /dev/null || fail "the only allow rule must be the scoped Read of the input folder: $(jq -c .permissions.allow "$base/settings.json")"
+jq -e '.permissions.defaultMode == "dontAsk" and .permissions.blockReadsOutsideWorkingDirectories == true' "$base/settings.json" > /dev/null || fail "dontAsk or the outside-working-directories block is missing"
+for d in "$tree/home/runner/work/_temp/review-out" "$tree/home/runner/work/_temp/_runner_file_commands" "$tree/home/runner/work/repo" "$tree/home/runner/.ssh" "$tree/etc" "$tree/proc" "$cfg"; do
+  jq -e --arg r "Read(/$d/**)" '.permissions.deny | index($r) != null' "$base/settings.json" > /dev/null || fail "no deny rule for $d"
+done
+for fixed in '//proc/**' '//sys/**' '//etc/**' '//root/**' '//tmp/**'; do
+  jq -e --arg r "Read($fixed)" '.permissions.deny | index($r) != null' "$base/settings.json" > /dev/null || fail "no fixed deny rule Read($fixed)"
+done
+# no deny rule may cover the input folder or a folder above it, or the allow could never apply
+for up in "$tree/home/runner/work/_temp/review-input" "$tree/home/runner/work/_temp" "$tree/home/runner/work" "$tree/home/runner" "$tree/home"; do
+  jq -e --arg a "Read(/$up/**)" --arg b "Read(/$up)" '.permissions.deny | (index($a) == null) and (index($b) == null)' "$base/settings.json" > /dev/null || fail "a deny rule covers $up, the input folder or a folder above it"
+done
+pass "settings: Read scoped to the input folder, siblings and system folders denied, dontAsk and the outside-folder block set"
+
+WF="$here/../.github/workflows/agent-review.yml"
+grep -q 'agent-review-settings.sh' "$WF" || fail "the workflow does not generate the reviewer's settings"
+grep -Eq -- '--settings[[:space:]]' "$WF" || fail "the reviewer is not started with --settings"
+grep -Eq -- '--allowedTools[[:space:]].*"Read"' "$WF" && fail "a bare Read allow rule lets Read reach every folder"
+grep -q 'SCAN_ENCODED' "$WF" || fail "the scan step does not turn on the encoded-key scan"
+sed -n '/- name: Run the reviewer/,/- name: Collect/p' "$WF" | grep -q 'working-directory: ${{ runner.temp }}/review-input' || fail "the reviewer does not start in the input folder"
+grep -E '^[[:space:]]*--disallowedTools[[:space:]]' "$WF" | grep -q 'Bash' || fail "Bash is no longer disallowed"
+printf '%s\n' "$(grep -E '^[[:space:]]*--(tools|allowedTools)[[:space:]]' "$WF")" | grep -q 'Bash' && fail "Bash is allowed again"
+pass "workflow: settings file, scoped Read, start folder, encoded scan on, Bash still disallowed"
+
+# ---- the encoded key scan (a fake key, never a real one)
+FAKE='sk-ant-api03-FAKEtestKEY0123456789abcdefGHIJKLmnopqrstUVWXyz_-ZZ9'
+b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
+hexl() { printf '%s' "$1" | od -An -tx1 -v | tr -d ' \n'; }
+enc_case() { # name text -> runs the scan over a folder holding the text as reply-1.md
+  local d="$base/enc-$1"; rm -rf "$d"; mkdir -p "$d"; printf '%s\n' "$2" > "$d/reply-1.md"
+  local rc=0
+  SCAN_SECRET="$FAKE" "$ENC" "$d" > "$d/out.txt" 2>&1 || rc=$?
+  echo "$rc" > "$d/rc"
+}
+expect_hit() { enc_case "$1" "$2"; [ "$(cat "$base/enc-$1/rc")" = 1 ] || fail "encoded scan missed: $1"; [ "$(cat "$base/enc-$1/out.txt")" = "withheld: key-like content" ] || fail "scan output for $1 is not only the fixed line: $(cat "$base/enc-$1/out.txt")"; }
+expect_hit plain "the key is $FAKE ok"
+expect_hit sub16 "part ${FAKE:20:18} end"
+rev_key="$(printf '%s' "$FAKE" | rev)"
+expect_hit reversed "reversed: $rev_key"
+expect_hit b64a "see $(b64 "$FAKE")"
+expect_hit b64b "see $(b64 "xx$FAKE" | cut -c3-)"
+expect_hit b64c "see $(b64 "yyy$FAKE" | cut -c5-)"
+expect_hit b64url "see $(b64 "$FAKE" | tr '+/' '-_')"
+expect_hit hexlow "hex $(hexl "$FAKE")"
+expect_hit hexup "hex $(hexl "$FAKE" | tr 'a-f' 'A-F')"
+spaced="$(printf '%s' "$FAKE" | sed 's/./& /g')"
+expect_hit spaced "spaced $spaced"
+punct="$(printf '%s' "$FAKE" | sed 's/./&@/g; s/@/ ** | , ; /g')"
+expect_hit markdown "md: $punct"
+chunk="$(printf '%s' "$FAKE" | fold -w 20 | sed 's/^/- `/; s/$/`/')"
+expect_hit chunked "$chunk"
+expect_hit b64spaced "see $(b64 "$FAKE" | sed 's/./& /g')"
+expect_hit hexspaced "see $(hexl "$FAKE" | sed 's/../& /g')"
+# a JSON result file: the newline escape between two chunks must not hide the key
+mkdir -p "$base/enc-json"; jq -n --arg r "${FAKE:0:25}
+${FAKE:25}" '{result: $r}' > "$base/enc-json/result-1.json"
+( SCAN_SECRET="$FAKE" "$ENC" "$base/enc-json" > /dev/null 2>&1 ) && fail "encoded scan missed a key split by a newline inside result JSON"
+enc_case clean "PR 1: approve. The diff adds a retry loop with a 30 second backoff and two tests. Checked 42 files and 7 tests."
+[ "$(cat "$base/enc-clean/rc")" = 0 ] || fail "a clean reply was withheld: $(cat "$base/enc-clean/out.txt")"
+[ ! -s "$base/enc-clean/out.txt" ] || fail "a clean scan printed something"
+enc_case short "$(printf '%s' "$FAKE" | cut -c1-14)"
+[ "$(cat "$base/enc-short/rc")" = 0 ] || fail "a 14 character fragment (under 16) must not trip the scan"
+( SCAN_SECRET="tooshort" "$ENC" "$base/enc-clean" > /dev/null 2>&1 ) && fail "a too-short key must fail closed"
+( env -u SCAN_SECRET "$ENC" "$base/enc-clean" > /dev/null 2>&1 ) && fail "a missing key must fail closed"
+pass "encoded scan: plain, substring, reversed, base64 (3 alignments, url-safe), hex, spaced, markdown, chunked, JSON split all withheld; clean passes; fails closed"
+
+# the scan step withholds the output on an encoded hit and keeps it on a clean run
+mkdir -p "$base/wh"; cp "$base/enc-b64a/reply-1.md" "$base/wh/"; echo 0 > "$base/wh/exit-code.txt"
+( cd "$repo" && SCAN_SECRET="$FAKE" SCAN_ENCODED=true "$SCAN" "$base/wh" "$(git rev-parse HEAD)" refs/heads/none ) > "$base/wh.out" 2>&1 && fail "the build scan did not withhold on an encoded hit"
+[ -f "$base/wh/withheld.txt" ] && [ ! -e "$base/wh/reply-1.md" ] || fail "the withheld run still holds the reply"
+grep -q "$FAKE" "$base/wh.out" && fail "the scan printed the key"
+mkdir -p "$base/ok"; cp "$base/enc-clean/reply-1.md" "$base/ok/"; echo 0 > "$base/ok/exit-code.txt"
+( cd "$repo" && SCAN_SECRET="$FAKE" SCAN_ENCODED=true "$SCAN" "$base/ok" "$(git rev-parse HEAD)" refs/heads/none ) > "$base/ok.out" 2>&1 || fail "the build scan withheld a clean reply: $(cat "$base/ok.out")"
+pass "scan step: an encoded hit withholds the output, a clean reply is kept"
 
 echo "all agent-review tests passed ($base)"

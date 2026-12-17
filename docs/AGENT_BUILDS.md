@@ -205,14 +205,23 @@ changed files of each PR are written into the input folder by a step before the 
 (`scripts/agent-review-materialize.sh`, no key). Comments and linked issues from anyone but the
 owner and the Actions bot are left out of the input (`comment by <login> left out`), because a
 stranger's comment on a public PR is the way to inject. With `group=false` only the sections of a
-session's own PR are kept from its reply. One residual risk, stated plainly: Read could read the
-agent's own process environment, where the key sits. The comments go to a public repository, so before the upload and before anything is posted the same key scan as
-agent-build (`scripts/agent-build-scan.sh`) searches every output file for the literal key and
-withholds the whole output on a match; rotate the key then. The scan catches an accident, not a
-deliberate leak. The model key is prepaid credit, as for builds.
+session's own PR are kept from its reply. The key sits in the reviewer's process environment, so its file tools are confined: it
+starts in the input folder, and a settings file the workflow writes outside the PR tree
+(`scripts/agent-review-settings.sh`) turns on `permissions.blockReadsOutsideWorkingDirectories`
+(Read, Grep and Glob refuse every other path, `/proc/self/environ` included), allows only
+`Read(//<input folder>/**)` and denies the system folders and every sibling of the input folder and
+of its parents. The repository's AGENTS.md and CONVENTIONS.md are copied into the input folder for it.
+The comments go to a public repository, so before the upload and before anything is posted the same
+key scan as agent-build (`scripts/agent-build-scan.sh`, with `SCAN_ENCODED=true`) searches every
+output file for the key and for any 16 character piece of it written plain, reversed, in base64
+(all three alignments, standard and url-safe) or in hex, with spaces, punctuation and markdown
+between the characters ignored, and withholds the whole output on a match; rotate the key then.
+Still not caught: a key re-encoded some other way, chunks shorter than 16 characters with words
+between them, or a description of the key in prose. The spend cap and the workspace limit bound
+that damage. The model key is prepaid credit, as for builds.
 
 **Not yet verified.** The workflow has not been run. Whether `--tools "Read,Glob,Grep"` is accepted
-at the pinned Claude Code version, and the two model ids, are the first things the first run shows. Make that run a single small PR with `max_turns` 20.
+at the pinned Claude Code version, and the two model ids, are the first things the first run shows. Make that run a single small PR with `max_turns` 20. Also check in that run that `--settings` is honoured with `--bare` and that a Read outside the input folder is refused (the Claude Code docs say so; it has not been run).
 
 ## Self-check
 

@@ -19,7 +19,8 @@ run-name: "review #${{ inputs.prs }} | ${{ inputs.model }}"
 #   agent     environment agent-pilot (the key), contents: read. A step without the key first writes
 #             each PR's diff, log, merge result and changed files into the input folder
 #             (scripts/agent-review-materialize.sh). The agent process then gets ANTHROPIC_API_KEY,
-#             no GitHub token and no shell: Read, Grep and Glob only. Each session's reply is cut to
+#             no GitHub token and no shell: Read, Grep and Glob only, and those can read the input
+#             folder and nothing else (scripts/agent-review-settings.sh). Each session's reply is cut to
 #             its own PRs' sections and appended to review.md, one `## PR <n>` section per PR.
 #   publish   no environment, no key. pull-requests/issues: write. Splits review.md, comments each
 #             section on its PR, sets the label and comments the tokens and cost on the first PR.
@@ -171,7 +172,12 @@ jobs:
         env:
           PRS: ${{ needs.gate.outputs.prs }}
           INPUT_DIR: ${{ runner.temp }}/review-input
-        run: "${GITHUB_WORKSPACE}/trusted/scripts/agent-review-materialize.sh"
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-review-materialize.sh"
+          # The reviewer reads only the input folder, so the two rules files go in it too (from the
+          # trusted checkout, the default branch).
+          mkdir -p "${INPUT_DIR}/repo-rules"
+          cp -- "${GITHUB_WORKSPACE}/trusted/AGENTS.md" "${GITHUB_WORKSPACE}/trusted/CONVENTIONS.md" "${INPUT_DIR}/repo-rules/"
       # The one step that holds the key. `env -i` hands the agent process an empty environment plus
       # a short allow list, so no GITHUB_TOKEN or GH_TOKEN reaches its environment. That is NOT a
       # sandbox: see the trust model in docs/AGENT_BUILDS.md.
@@ -181,6 +187,15 @@ jobs:
       # so the diffs are written by the step above instead. Edit, Write, Bash, WebFetch and
       # WebSearch are removed (`--tools`) and named again in `--disallowedTools`. `dontAsk` denies
       # anything not allowed.
+      #
+      # The key sits in the agent's process environment, so its file tools are confined to the input
+      # folder: the step starts IN that folder, and `--settings` points at a file written here, in
+      # RUNNER_TEMP, never from the PR (scripts/agent-review-settings.sh): it sets
+      # `permissions.blockReadsOutsideWorkingDirectories` (Read, Grep and Glob refuse any path
+      # outside the working directory, /proc/self/environ included), allows only
+      # `Read(//<input folder>/**)` (no bare `Read` allow, which would pre-approve every folder) and
+      # denies the system folders and every sibling of the input folder and of its parents.
+      # Claude Code 2.1.345 is past v2.1.257, which that setting needs.
       # `--bare` turns off CLAUDE.md, hooks, skills and MCP servers, as in agent-build.
       #
       # group=true: one session reviews every PR. group=false: one session per PR, each with its
@@ -189,7 +204,7 @@ jobs:
       # 60 s) so the steps after this one always run. This step never fails by itself: the last step
       # of the job fails the run from the exit code.
       - name: Run the reviewer
-        working-directory: work
+        working-directory: ${{ runner.temp }}/review-input
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           PRS: ${{ needs.gate.outputs.prs }}
@@ -201,10 +216,18 @@ jobs:
           OUT: ${{ runner.temp }}/review-out
           PROMPT_FILE: ${{ github.workspace }}/trusted/ci/agent-review/prompt.md
           OWN_SECTIONS: ${{ github.workspace }}/trusted/scripts/agent-review-own-sections.sh
+          SETTINGS_SCRIPT: ${{ github.workspace }}/trusted/scripts/agent-review-settings.sh
+          SETTINGS_FILE: ${{ runner.temp }}/review-settings.json
         run: |
           set +e
           mkdir -p "$OUT"
           : > "$OUT/review.md"
+          # A failure here means no settings and so no confined reviewer: no session starts.
+          if ! "$SETTINGS_SCRIPT" "$INPUT_DIR" "$SETTINGS_FILE" > "$SETTINGS_FILE.tmp" || ! mv "$SETTINGS_FILE.tmp" "$SETTINGS_FILE"; then
+            echo "::error::could not write the reviewer's settings; no session was started"
+            echo 998 > "${RUNNER_TEMP}/agent-exit-code"
+            exit 0
+          fi
           units=()
           if [ "$GROUP" = true ]; then
             units=("$PRS")
@@ -215,7 +238,7 @@ jobs:
           i=0
           for unit in "${units[@]}"; do
             i=$((i + 1))
-            HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in the repository root first. Review pull request(s) #${unit// /, #}. The gathered data, the diff, the log and the merge result are under ${INPUT_DIR}/pr-<n>/ for each. Follow your appended rules and reply in the exact shape they give."
+            HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in ${INPUT_DIR}/repo-rules/ first. Review pull request(s) #${unit// /, #}. The gathered data, the diff, the log and the merge result are under ${INPUT_DIR}/pr-<n>/ for each. Follow your appended rules and reply in the exact shape they give."
             timeout --signal=INT --kill-after=60 50m \
             env -i \
               PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb CI=true \
@@ -227,9 +250,8 @@ jobs:
                 --max-budget-usd "$MAX_BUDGET_USD" \
                 --output-format json \
                 --tools "Read,Glob,Grep" \
-                --allowedTools "Read" "Grep" "Glob" \
+                --settings "$SETTINGS_FILE" \
                 --disallowedTools "Bash" "Edit" "Write" "WebFetch" "WebSearch" \
-                --add-dir "$INPUT_DIR" \
                 --permission-mode dontAsk \
                 --permission-prompts none \
                 --no-session-persistence \
@@ -263,9 +285,10 @@ jobs:
             tail -n 40 "$f"
           done
       # The repository is public: any GitHub user can download an artifact and read a comment. The
-      # reviewer can `cat` files, and the key sits in its process environment, so before the upload
-      # and before anything is posted every file is searched for the literal key
-      # (scripts/agent-build-scan.sh, the same scan as agent-build; there is no agent branch here).
+      # key sits in the reviewer's process environment (its file tools are confined to the input
+      # folder, but that is a second line, not the only one), so before the upload and before
+      # anything is posted every file is searched for the literal key and its encoded forms
+      # (scripts/agent-build-scan.sh with SCAN_ENCODED; there is no agent branch here).
       # On a match the output is withheld, this step fails the run and publish says so.
       - name: Scan the output for the API key
         id: scan
@@ -273,6 +296,9 @@ jobs:
         working-directory: work
         env:
           SCAN_SECRET: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Also the key reversed, in base64 or hex, and with spaces or markdown between its characters
+          # (scripts/agent-review-scan-encoded.sh); a hit withholds the output like a plain hit.
+          SCAN_ENCODED: "true"
           OUT: ${{ runner.temp }}/review-out
         run: |
           START_SHA="$(cat "${RUNNER_TEMP}/start-sha" 2> /dev/null || git rev-parse HEAD)"

@@ -9,7 +9,8 @@
 # files, files with a diff attribute, tree entries and author and committer names are covered and no
 # agent-set textconv or diff driver runs. The key comes from the environment only and is never
 # printed; grep reads it from a file, not an argument. One trailing newline or carriage return on
-# the secret is stripped. The scan catches accidents (a key pasted into a log, a file or a commit
+# the secret is stripped. With SCAN_ENCODED=true (agent-review) the encoded forms are searched too.
+# The scan catches accidents (a key pasted into a log, a file or a commit
 # message), not a deliberate leak: an agent with Bash and network could send the key out another way.
 #
 # FAIL CLOSED: only a clean "no match" (grep exit 1) counts as clean. A grep error, a git failure, a
@@ -61,6 +62,14 @@ scan_all() {
   rc=$?
   if [ "$rc" -eq 0 ]; then cause=found; return 1; fi
   [ "$rc" -eq 1 ] || return 1                       # anything else is an error: a hit
+  # agent-review sets SCAN_ENCODED=true: also look for the key reversed, in base64 or hex, or with
+  # characters between (scripts/agent-review-scan-encoded.sh; it prints one fixed line, never the key).
+  if [ "${SCAN_ENCODED:-}" = true ]; then
+    SCAN_SECRET="$key" "$(dirname "$0")/agent-review-scan-encoded.sh" "$out" 2> /dev/null
+    rc=$?
+    if [ "$rc" -eq 1 ]; then cause=found; return 1; fi
+    [ "$rc" -eq 0 ] || return 1
+  fi
 
   git -C "$repo" rev-parse --verify --quiet "${branch}^{commit}" > /dev/null 2>&1
   rc=$?
