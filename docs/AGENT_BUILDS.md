@@ -381,9 +381,13 @@ end with the expected line, or on a non-Anthropic run carries `noreply@anthropic
 
 The commit author and committer address follows the provider too, chosen by the same script
 (`agent-build-trailer.sh author-email`) in both places the workflow runs `git config user.email`.
-Anthropic runs keep `noreply@anthropic.com`. Any other provider uses
-`camerata-agent@users.noreply.github.com`. The name stays `camerata-agent`. On a non-Anthropic run
-the publish check also refuses a commit whose author or committer email is an Anthropic address.
+Anthropic runs keep `noreply@anthropic.com`. Any other provider uses `agent-build@camerata.invalid`.
+Why `.invalid`: it is a reserved top-level domain (RFC 2606) that no account can verify, so GitHub
+links the commit to no one. A `users.noreply.github.com` address would link it to whoever holds that
+login, and anyone can register one. The address is held in one place, a constant in
+`scripts/agent-build-trailer.sh`; the workflow and the publish check both read it from there. The
+name stays `camerata-agent`. On a non-Anthropic run the publish check refuses a commit whose author
+or committer email is anything else, and still refuses an Anthropic address.
 
 ## Cost cap
 

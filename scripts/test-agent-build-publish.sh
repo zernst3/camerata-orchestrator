@@ -63,7 +63,8 @@ make_bundle() {
   git checkout -q -B "$1" "$START"
   mkdir -p "$(dirname "${3:-f}")"
   echo "$2" >> "${3:-f}"
-  git add -A; git commit -q -m "agent change" -m "${TRAILER:-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>}"
+  # AEMAIL and CEMAIL set the author and committer address (default t@example.test, the repo's own).
+  git add -A; GIT_AUTHOR_EMAIL="${AEMAIL:-t@example.test}" GIT_COMMITTER_EMAIL="${CEMAIL:-t@example.test}" git commit -q -m "agent change" -m "${TRAILER:-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>}"
   rm -f "$base/a.bundle"
   git bundle create "$base/a.bundle" "$START..$1" 2>/dev/null
   git checkout -q "$BASE"; git branch -q -D "$1"
@@ -268,7 +269,8 @@ grep -q 'made up' "$base/prbody.log" && fail "an agent-written Model line reache
 [ "$(grep -c '^Model: ' "$base/prbody.log")" -eq 1 ] || fail "the PR body has not exactly one Model line"
 # a non-Anthropic run: the Model trailer passes, the footer names the slug and no Anthropic address is shown
 DSM=deepseek/deepseek-v4.1-flash-1214
-TRAILER="Model: $DSM via OpenRouter" make_bundle agent/7-555 ok2
+NAMED=agent-build@camerata.invalid
+AEMAIL=$NAMED CEMAIL=$NAMED TRAILER="Model: $DSM via OpenRouter" make_bundle agent/7-555 ok2
 reset_origin; : > "$base/gh.log"; : > "$base/prbody.log"
 MODEL_ID="$DSM" PROV=openrouter publish || fail "an openrouter run with the Model trailer was refused: $(cat "$base/out")"
 tail -n 1 "$base/prbody.log" | grep -qxF "Model: $DSM via OpenRouter" || fail "the openrouter PR body does not end with its model line"
@@ -280,6 +282,19 @@ MODEL_ID="$DSM" PROV=openrouter publish && fail "an Anthropic address on an open
 if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "a PR was opened for an Anthropic address on an openrouter run"; fi
 [ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "that bundle was pushed"
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no usage comment for the refused trailer"
+# a non-Anthropic run whose author or committer address is not the named one is refused at publish
+# (#1399 ruling 6): any other address, and an anthropic.com address, on either side
+refused_address() { # <label> <author email> <committer email>
+  AEMAIL="$2" CEMAIL="$3" TRAILER="Model: $DSM via OpenRouter" make_bundle agent/7-555 addr
+  reset_origin; : > "$base/gh.log"
+  MODEL_ID="$DSM" PROV=openrouter publish && fail "$1: published"
+  if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "$1: a PR was opened"; fi
+  [ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "$1: the bundle was pushed"
+}
+refused_address "another author address" someone@example.test $NAMED
+refused_address "another committer address" $NAMED someone@example.test
+refused_address "an Anthropic author address" noreply@anthropic.com $NAMED
+refused_address "an Anthropic committer address" $NAMED noreply@anthropic.com
 # a model id that cannot become a trailer: nothing is published
 TRAILER="Model: bad id via OpenRouter" make_bundle agent/7-555 ok4
 reset_origin; : > "$base/gh.log"

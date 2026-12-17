@@ -27,11 +27,12 @@ got="$("$T" footer anthropic claude-sonnet-5-5)"
 got="$("$T" footer openrouter deepseek/deepseek-v4.1-flash-1214)"
 [ "$got" = "Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter" ] || fail "openrouter footer line wrong: $got"
 
-# The commit author address: Anthropic runs keep theirs, other providers get a GitHub no-reply one.
+# The commit author address: Anthropic runs keep theirs, other providers get agent-build@camerata.invalid
+# (a reserved .invalid domain, so no account can verify it).
 got="$("$T" author-email anthropic claude-sonnet-5-5)"
 [ "$got" = "noreply@anthropic.com" ] || fail "anthropic author email wrong: $got"
 got="$("$T" author-email openrouter deepseek/deepseek-v4.1-flash-1214)"
-[ "$got" = "camerata-agent@users.noreply.github.com" ] || fail "openrouter author email wrong: $got"
+[ "$got" = "agent-build@camerata.invalid" ] || fail "openrouter author email wrong: $got"
 
 # Fail closed: nothing on stdout and a non-zero exit.
 refuses() { # <what> <args...>
@@ -64,6 +65,8 @@ git config user.name t
 echo a > f
 git add -A
 git commit -q -m one
+# The agent commits below are made with the named non-Anthropic address, as the workflow sets it.
+git config user.email agent-build@camerata.invalid
 START="$(git rev-parse HEAD)"
 git update-ref refs/remotes/origin/main "$START"
 ISSUE=7 RUN=555
@@ -127,9 +130,18 @@ author_bundle() { # <author email> <committer email>
   git checkout -q main
   git branch -q -D "agent/${ISSUE}-${RUN}"
 }
-NR=camerata-agent@users.noreply.github.com
+NR=agent-build@camerata.invalid
 author_bundle "$NR" "$NR"
-run_check openrouter "$DS" || fail "a no-reply author on an openrouter run was refused: $(cat "$base/out")"
+run_check openrouter "$DS" || fail "the named author address on an openrouter run was refused: $(cat "$base/out")"
+# Any other author or committer address is refused on a non-Anthropic run (#1399 ruling 6).
+author_bundle someone@example.test "$NR"
+if run_check openrouter "$DS"; then fail "another author address on an openrouter run was accepted"; fi
+grep -qi 'author' "$base/out" || fail "the refusal does not name the author: $(cat "$base/out")"
+author_bundle "$NR" someone@example.test
+if run_check openrouter "$DS"; then fail "another committer address on an openrouter run was accepted"; fi
+grep -qi 'committer' "$base/out" || fail "the refusal does not name the committer: $(cat "$base/out")"
+author_bundle camerata-agent@users.noreply.github.com "$NR"
+if run_check openrouter "$DS"; then fail "the old users.noreply author address was accepted"; fi
 author_bundle noreply@anthropic.com "$NR"
 if run_check openrouter "$DS"; then fail "an Anthropic author email on an openrouter run was accepted"; fi
 grep -qi 'author' "$base/out" || fail "the refusal does not name the author: $(cat "$base/out")"

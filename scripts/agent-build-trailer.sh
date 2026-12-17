@@ -10,8 +10,8 @@
 # footer: the line under "Generated with Claude Code" in the pull request body, the same shape for
 #   every provider: Model: <model id> via <Provider>
 # author-email: the address for `git config user.email` (the commit author and committer). Anthropic
-#   runs keep noreply@anthropic.com; any other provider gets a GitHub no-reply address, so no
-#   Anthropic address appears on a commit that Anthropic did not write.
+#   runs keep noreply@anthropic.com; any other provider gets agent-build@camerata.invalid, an address
+#   no account can verify, so the commit links to nobody and carries no Anthropic address.
 #
 # Fails closed: a model id with a character outside letters, digits, / . - _ and :, an unknown
 # provider, an unknown Anthropic model or an unknown kind prints nothing on stdout and exits 1.
@@ -20,12 +20,18 @@
 
 set -uo pipefail
 
+# The one copy of the author and committer address on a run that is not Anthropic (#1399 ruling 6).
+# .invalid is a reserved top-level domain (RFC 2606): no account can verify it, so GitHub links the
+# commit to nobody. The workflow reads it through `author-email` and the publish check
+# (agent-build-check.sh) reads it the same way; nothing else spells it out.
+NON_ANTHROPIC_AUTHOR_EMAIL="agent-build@camerata.invalid"
+
 refuse() {
   echo "agent-build-trailer: $1" >&2
   exit 1
 }
 
-[ "$#" -eq 3 ] || refuse "usage: $0 <commit|footer> <provider> <model-id>"
+[ "$#" -eq 3 ] || refuse "usage: $0 <commit|footer|author-email> <provider> <model-id>"
 kind="$1"
 provider="$2"
 model="$3"
@@ -51,7 +57,7 @@ case "$provider" in
   openrouter)
     provider_label="OpenRouter"
     commit_line="Model: ${model} via ${provider_label}"
-    author_email="camerata-agent@users.noreply.github.com"
+    author_email="$NON_ANTHROPIC_AUTHOR_EMAIL"
     ;;
   *) refuse "unknown provider" ;;
 esac
