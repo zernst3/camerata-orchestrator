@@ -433,9 +433,21 @@ for fixed in '//proc/**' '//sys/**' '//etc/**' '//root/**' '//tmp/**'; do
   jq -e --arg r "Read($fixed)" '.permissions.deny | index($r) != null' "$base/settings.json" > /dev/null || fail "no fixed deny rule Read($fixed)"
 done
 # no deny rule may cover the input folder or a folder above it, or the allow could never apply
-for up in "$tree/home/runner/work/_temp/review-input" "$tree/home/runner/work/_temp" "$tree/home/runner/work" "$tree/home/runner" "$tree/home"; do
+# every folder from the input folder up to its top-level folder under /, so a sibling rule built
+# at / (where the glob yields //name) cannot deny the input folder's own top-level folder
+up="$tree/home/runner/work/_temp/review-input"
+ups=""
+while [ "$up" != / ]; do ups="$ups $up"; up="$(dirname "$up")"; done
+for up in $ups; do
   jq -e --arg a "Read(/$up/**)" --arg b "Read(/$up)" '.permissions.deny | (index($a) == null) and (index($b) == null)' "$base/settings.json" > /dev/null || fail "a deny rule covers $up, the input folder or a folder above it"
 done
+# a sibling that is a symlink to a folder above the input folder (macOS /tmp -> /private/tmp) is not
+# denied, since Claude Code resolves symlinks and the rule would then deny the input folder itself
+ln -s "$tree/home/runner/work" "$tree/home/runner/worklink"
+"$SETTINGS" "$tree/home/runner/work/_temp/review-input" "$cfg" > "$base/settings-link.json" || fail "the settings generator failed with a symlinked sibling"
+jq -e --arg r "Read(/$tree/home/runner/worklink/**)" '.permissions.deny | index($r) == null' "$base/settings-link.json" > /dev/null || fail "a symlink to a folder above the input folder is denied, which would deny the input folder"
+jq -e --arg r "Read(/$tree/home/runner/.ssh/**)" '.permissions.deny | index($r) != null' "$base/settings-link.json" > /dev/null || fail "the other siblings are no longer denied when a symlink is present"
+rm "$tree/home/runner/worklink"
 pass "settings: Read scoped to the input folder, siblings and system folders denied, dontAsk and the outside-folder block set"
 
 WF="$here/../.github/workflows/agent-review.yml"

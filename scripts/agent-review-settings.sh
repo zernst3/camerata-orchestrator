@@ -44,7 +44,17 @@ check_abs "$settings" || { echo "agent-review-settings: the settings path must b
 
 tmp="$(mktemp)" || exit 1
 trap 'rm -f "$tmp"' EXIT
+real_input="$(cd "$input" 2>/dev/null && pwd -P)" || { echo "agent-review-settings: the input folder does not exist" >&2; exit 2; }
+# true when a path resolves (through symlinks) to the input folder or a folder above it: Claude Code
+# resolves symlinks, so denying such a path (macOS /tmp -> /private/tmp) would deny the input folder
+covers_input() { # absolute path
+  local real
+  real="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
+  case "$real_input/" in "$real"/*) return 0 ;; esac
+  return 1
+}
 deny() { # absolute path: the path and everything under it
+  covers_input "$1" && return 0
   printf 'Read(/%s)\nRead(/%s/**)\n' "$1" "$1" >> "$tmp"
 }
 
@@ -53,6 +63,7 @@ for sys in /proc /sys /etc /root /tmp; do
   case "$input" in
     "$sys" | "$sys"/*) continue ;;
   esac
+  covers_input "$sys" && continue
   printf 'Read(/%s/**)\n' "$sys" >> "$tmp"
 done
 
@@ -62,11 +73,13 @@ while [ "$cur" != / ]; do
   parent="$(dirname "$cur")"
   for entry in "$parent"/* "$parent"/.[!.]* "$parent"/..?*; do
     [ -e "$entry" ] || [ -L "$entry" ] || continue
-    [ "$entry" != "$cur" ] || continue
     name="${entry##*/}"
-    [[ "$name" =~ $safe ]] || continue
+    # at / the glob yields //name, so compare the normalised path, or the input folder's own
+    # top-level folder (/home on the runner) would be denied and the reviewer could read nothing
     full="$entry"
     [ "$parent" != / ] || full="/$name"
+    [ "$full" != "$cur" ] || continue
+    [[ "$name" =~ $safe ]] || continue
     deny "$full"
   done
   cur="$parent"
