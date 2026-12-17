@@ -310,3 +310,141 @@ fn a_decided_critical_head_is_not_said_to_need_a_decision() {
     let (plan, _) = place_ruling(&c, &DecisionState::Confirmed, &BTreeSet::new());
     assert!(place_sentence(&plan).contains("needs a decision of its own"));
 }
+
+/// #1207: a held Medium head that carries open rules below High, ruled False positive for the
+/// whole place. The place record closes the carried rules and the head is ruled on by name too,
+/// so the row the reviewer pressed on is not left held.
+#[test]
+fn false_positive_for_the_whole_place_on_a_held_head_rules_on_the_head_by_name() {
+    use crate::tree::batch::head_by_name_request;
+    let mut c = carrier();
+    c.severity = "medium".to_string();
+    c.held = Some(HoldReason::UnsureWithoutDecision);
+    c.carries[0].severity = "medium".to_string();
+    let (mut plan, choice) = place_ruling(&c, &DecisionState::FalsePositive, &BTreeSet::new());
+    let mut choice = choice.expect("the question is asked");
+    assert!(
+        choice.question.whole_place.is_some(),
+        "whole place is offered"
+    );
+    choice.pick(&mut plan, true);
+    assert_eq!(plan.ruling_scope, Some(RulingScope::WholePlace), "{plan:?}");
+    assert_eq!(
+        plan.keys,
+        vec!["key1".to_string(), "key2".to_string(), "key3".to_string()],
+        "{plan:?}"
+    );
+    assert_eq!(plan.by_name, None, "{plan:?}");
+    assert_eq!(
+        plan.head_by_name.as_ref().map(|h| h.0.as_str()),
+        Some("key0"),
+        "{plan:?}"
+    );
+    let place = decision_request(&plan, "test fixture code", "run-1").unwrap();
+    assert_eq!(place.scope, Scope::Node("place:abc".to_string()));
+    assert_eq!(place.ruling_scope, Some(RulingScope::WholePlace));
+    assert!(place.except.contains(&"key0".to_string()), "{place:?}");
+    assert!(head_by_name_request(&plan, "  ", "run-1").is_err());
+    let head = head_by_name_request(&plan, "test fixture code", "run-1")
+        .unwrap()
+        .expect("the head's own request");
+    assert_eq!(head.scope, Scope::Site);
+    assert_eq!(head.key, "key0");
+    assert_eq!(head.state, DecisionState::FalsePositive);
+    let sentence = place_sentence(&plan);
+    assert!(
+        sentence.contains("also writes a ruling on SEC-0 (medium, defect) by name"),
+        "{sentence}"
+    );
+    assert!(!sentence.contains("Held and left out"), "{sentence}");
+}
+
+/// #1207: the same whole-place Ignored on a held Medium head rules on the head by name.
+#[test]
+fn ignored_for_the_whole_place_on_a_held_head_rules_on_the_head_by_name() {
+    use crate::tree::batch::head_by_name_request;
+    let mut c = carrier();
+    c.severity = "medium".to_string();
+    c.held = Some(HoldReason::UnsureWithoutDecision);
+    c.carries[0].severity = "medium".to_string();
+    let (mut plan, choice) = place_ruling(&c, &DecisionState::Ignored, &BTreeSet::new());
+    let mut choice = choice.expect("the question is asked");
+    choice.pick(&mut plan, true);
+    assert_eq!(plan.ruling_scope, Some(RulingScope::WholePlace), "{plan:?}");
+    assert_eq!(
+        plan.keys,
+        vec!["key1".to_string(), "key2".to_string(), "key3".to_string()],
+        "{plan:?}"
+    );
+    assert_eq!(plan.by_name, None, "{plan:?}");
+    assert_eq!(
+        plan.head_by_name.as_ref().map(|h| h.0.as_str()),
+        Some("key0"),
+        "{plan:?}"
+    );
+    let place = decision_request(&plan, "accepted for now", "run-1").unwrap();
+    assert_eq!(place.scope, Scope::Node("place:abc".to_string()));
+    assert_eq!(place.ruling_scope, Some(RulingScope::WholePlace));
+    assert!(place.except.contains(&"key0".to_string()), "{place:?}");
+    assert!(head_by_name_request(&plan, "  ", "run-1").is_err());
+    let head = head_by_name_request(&plan, "accepted for now", "run-1")
+        .unwrap()
+        .expect("the head's own request");
+    assert_eq!(head.scope, Scope::Site);
+    assert_eq!(head.key, "key0");
+    assert_eq!(head.state, DecisionState::Ignored);
+    let sentence = place_sentence(&plan);
+    assert!(
+        sentence.contains("also writes a ruling on SEC-0 (medium, defect) by name"),
+        "{sentence}"
+    );
+}
+
+/// #1207: the whole-place answer when every carried rule is High or Critical writes nothing at the
+/// place, so the held head is ruled on alone by name, as a this-rule site decision.
+#[test]
+fn the_whole_place_answer_on_a_held_head_alone_rules_on_the_head_by_name() {
+    let mut c = carrier();
+    c.severity = "medium".to_string();
+    c.held = Some(HoldReason::UnsureWithoutDecision);
+    c.carries.retain(|r| r.severity == "high");
+    let (mut plan, choice) = place_ruling(&c, &DecisionState::FalsePositive, &BTreeSet::new());
+    let mut choice = choice.expect("the question is asked");
+    choice.pick(&mut plan, true);
+    assert_eq!(plan.keys, vec!["key0".to_string()], "{plan:?}");
+    assert_eq!(plan.by_name.as_deref(), Some("key0"), "{plan:?}");
+    assert_eq!(plan.head_by_name, None, "{plan:?}");
+    assert_eq!(plan.ruling_scope, Some(RulingScope::ThisRule), "{plan:?}");
+    assert!(decision_request(&plan, "  ", "run-1").is_err());
+    let req = decision_request(&plan, "test fixture code", "run-1").unwrap();
+    assert_eq!(req.scope, Scope::Site);
+    assert_eq!(req.key, "key0");
+    assert_eq!(req.state, DecisionState::FalsePositive);
+    assert_eq!(req.ruling_scope, Some(RulingScope::ThisRule));
+}
+
+/// #1207 twin: the this-rule answer on the same held head is unchanged: only the head is ruled on
+/// by name, with no place record and no second head record.
+#[test]
+fn this_rule_on_a_held_head_is_unchanged() {
+    for state in [DecisionState::FalsePositive, DecisionState::Ignored] {
+        let mut c = carrier();
+        c.severity = "medium".to_string();
+        c.held = Some(HoldReason::UnsureWithoutDecision);
+        c.carries[0].severity = "medium".to_string();
+        let (plan, choice) = place_ruling(&c, &state, &BTreeSet::new());
+        assert!(choice.is_some(), "{state:?}: the question is asked");
+        assert_eq!(plan.keys, vec!["key0".to_string()], "{state:?}: {plan:?}");
+        assert_eq!(plan.by_name.as_deref(), Some("key0"), "{state:?}: {plan:?}");
+        assert_eq!(plan.head_by_name, None, "{state:?}: {plan:?}");
+        assert_eq!(
+            plan.ruling_scope,
+            Some(RulingScope::ThisRule),
+            "{state:?}: {plan:?}"
+        );
+        let req = decision_request(&plan, "test fixture code", "run-1").unwrap();
+        assert_eq!(req.scope, Scope::Site, "{state:?}");
+        assert_eq!(req.key, "key0", "{state:?}");
+        assert_eq!(req.state, state, "{state:?}");
+    }
+}
