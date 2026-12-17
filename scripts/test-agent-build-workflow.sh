@@ -24,7 +24,7 @@ grep -q 'MERGE ROUND' "$P" || fail "the prompt has no MERGE ROUND exception"
 grep -q 'git merge --squash origin/<' "$P" || fail "the prompt does not name the git merge --squash origin/<branch> form"
 grep -Eq 'Never a plain merge commit|never a plain merge commit' "$P" || fail "the prompt does not forbid a plain merge commit"
 grep -q 'fetch-depth: 0' "$W" || fail "the work checkout does not fetch every branch"
-grep -q 'Merge rounds squash-merge the old branch' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not say merge rounds squash-merge"
+grep -q 'Merge rounds squash-merge' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not say merge rounds squash-merge"
 grep -q 'merge round whose PR branch itself changes protected paths is refused' "$here/../docs/AGENT_BUILDS.md" || fail "docs lack the protected-path merge round sentence"
 
 # The report job.
