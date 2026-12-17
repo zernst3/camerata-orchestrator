@@ -181,24 +181,54 @@ the PR body) has the label, and stops in seconds on every other pull request. A 
   `spec_sha256`), `plan.json` and both logs. `scripts/story-check.sh` (#1266) reads it. The hash
   is the SHA-256 of the text between the fences with CRLF turned into LF, the last newline
   included; story-check compares it with the PO's `check-spec sha256:` comment, the job does not.
-- Trust: `pull_request` only, no secret anywhere, no `write` permission. The job that runs the PR's
+- Trust: `pull_request` and `workflow_dispatch`, never `pull_request_target`, no secret anywhere,
+  no `write` permission. The job that runs the PR's
   code holds `contents: read` only (the `pull-requests` and `issues` read access that `gh` needs is
-  on the resolve job alone), and its checkout keeps no credentials. The job runs the
-  helper scripts from the PR's own checkout, so a PR that edits `.github/` or `scripts/red-first*`
+  on the resolve job alone), and its checkout keeps no credentials. On a `pull_request` run the
+  helper scripts come from the PR's own checkout, so a PR that edits `.github/` or `scripts/red-first*`
   could rig its own result; story-check's `paths` check and the owner's review of `.github/` are
-  what stop that, and a script-checked story never lists those paths. The same holds for the PR's
+  what stop that, and a script-checked story never lists those paths. On a dispatched run (agent
+  PRs, below) they come from the base branch instead. The same holds for the PR's
   own test code: it runs before the verdict and could tell the first run from the second. A
   mechanical red-first check cannot stop a test that games the two runs, so the spot audit of
   the PR's tests is the control against that.
-- It cannot be started by hand: GitHub lists a `workflow_dispatch` workflow only once its file is on
-  the default branch, so the job is `pull_request` only. Its base list includes `ci/**` so a proof
-  PR can be stacked on a branch holding the file.
+- The `pull_request` base list includes `ci/**` so a proof PR can be stacked on a branch holding
+  the file.
+
+### How agent PRs get the check (#1395)
+
+GitHub holds a `pull_request` run on a PR the workflow token opened, so on an agent PR the
+`pull_request` copy of this job stays `action_required` and nothing turns it green. The publish
+job in `agent-build.yml` therefore also dispatches this workflow, next to CI, the UI checks and the
+script tests. The `pull_request` trigger stays for PRs a person opens; on an agent PR its
+`action_required` copy is expected, and the EM's readiness check ignores it when a green dispatched
+run of the same workflow exists.
+
+- The dispatch runs on the PR's BASE branch (`main` or `feat/audit-report-export`), never on the
+  agent branch. The workflow file and `scripts/red-first.py` come from the base, so a builder's
+  branch cannot change the check that judges it. The run reads the PR's code only as the code under
+  test, as the `pull_request` run does. `scripts/red-first*` is also an agent-build protected path.
+- Inputs: `pr` (the PR number) and `head` (the full head sha the publish job just pushed). The
+  resolve job reads the PR from the API and goes red with a plain reason, writing no spec, if the PR
+  head differs from `head`, if the PR is not open, or if it is based on another branch than the one
+  the run is from.
+- A PR that is not a `check:script` story ends green in seconds after the resolve job, and the
+  summary says "not a check:script story". A `check:script` story gets the real run; the result
+  artifact is still `red-first-result-<head sha>`.
+- Concurrency: the group key holds the event name and the PR number (the `pr` input on a dispatch),
+  so a dispatched run and a `pull_request` run for one PR never cancel each other.
+- Permissions are unchanged: read-only, no secret, no token in the job that runs the PR's code.
+- The dispatch only works once this file, with the trigger, is on the base branch. Until then the
+  publish job's dispatch is refused by GitHub.
 
 `scripts/red-first.py` holds the logic (Python 3.11 or newer, standard library only) and
 `scripts/red-first-run.sh` runs nextest once and keeps the output. `scripts/test-red-first.sh` tests
 both with throwaway git repos and a stub `gh` and `cargo`, and checks the workflow's trust rules
 (no secrets, no `pull_request_target`, no write permission, the run job holding `contents: read`
-only, every action pinned to a SHA).
+only, every action pinned to a SHA), the dispatch inputs and the concurrency key. The resolve
+step's refusals (a head mismatch, a closed PR, another base) each have a scenario there.
+`scripts/test-workflow-dispatch-triggers.sh` pins the `workflow_dispatch` trigger and the two
+required inputs.
 
 ## Tests
 
