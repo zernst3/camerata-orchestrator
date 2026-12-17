@@ -37,6 +37,7 @@ fn keeps_beta() {}
 #[tokio::test]
 async fn keeps_gamma() {}
 RS
+printf 'fn x() {}\n#[test]\n' > src/tail.rs
 git add -A
 git commit -q -m "base commit with a dash $EM already on main"
 
@@ -139,6 +140,10 @@ run c8; want_hit "serial comma in a new commit message" 2
 B_WHAT="$(printf '%s\n%s\n%s\n%s' "$FENCE" 'a, b, and c' "$FENCE" 'Done.')" mkbody "$T/b-c9.md"
 newhead c9; write docs/new.md "Clean."; commit "Add a doc"
 run c9 "$T/b-c9.md"; want_no_hit "a fenced block is skipped" 2
+newhead c11; write docs/c.md "When the long build step finished on the runner, it passed, and we shipped."; commit "Add a doc"
+run c11; want_no_hit "a long intro clause is not a list item" 2
+newhead c12; write docs/c.md "We fixed it, then ran all the long test suites again, and left."; commit "Add a doc"
+run c12; want_no_hit "a long clause before , and is not a list item" 2
 newhead c10; write docs/c.md "One sentence ends. Then we bought apples, pears, and plums."; commit "Add a doc"
 run c10; want_hit "serial comma in the second sentence" 2
 
@@ -202,7 +207,11 @@ scripts/test-x.sh
 PASS: all 3 cases
 ${FENCE}" mkbody "$T/b-t6.md"
 run clean "$T/b-t6.md"; want_hit "two commands with one result" 5
-B_NOTESTED=1
+B_TESTED="${FENCE}
+cargo test --locked -p core
+running 3 tests
+${FENCE}" mkbody "$T/b-t11.md"
+run clean "$T/b-t11.md"; want_hit "a cargo test followed by a line that is not a result" 5
 printf '## What changed\nx\n\nSmoke test: ran it.\n\n## Self-check\nx\n\n## Not done\nx\n' > "$T/b-t7.md"
 run clean "$T/b-t7.md"; want_hit "no How it was tested section" 5
 B_TESTED="Ran cargo test --locked and it passed." mkbody "$T/b-t8.md"
@@ -280,6 +289,9 @@ run t6 "$T/b-x7.md"; want_no_hit "two removed and both named" 6
 B_WHAT="Removed keeps_alpha_test." mkbody "$T/b-x8.md"
 run t1 "$T/b-x8.md"; want_hit "a longer name does not name the test" 6
 
+newhead t7; write src/tail.rs "fn x() {}"; commit "Remove a trailing attribute"
+run t7; want_hit "a removed test attribute with no function in view" 6
+
 # 7. the merge with the base is clean
 newhead m1; write conflict.txt "head"; commit "Change the head side"
 git checkout -q main
@@ -287,6 +299,8 @@ write conflict.txt "main"; commit "Change the main side"
 run m1; want_hit "a merge conflict with the base" 7
 newhead m2; write docs/m.md "Clean."; commit "Add a doc"
 run m2; want_no_hit "a clean merge" 7
+git update-ref refs/heads/unrelated "$(git commit-tree -m unrelated "$(git hash-object -t tree /dev/null)")"
+run unrelated; want_error "a head with no common history is an error, not a pass"
 
 # fail closed: an error is exit 2 and never success
 run clean "$T/no-such-body.md"; want_error "a missing body file"
