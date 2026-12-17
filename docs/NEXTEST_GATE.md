@@ -15,6 +15,7 @@ or filtered out. Only the runner and the scheduling change.
   integration branch gets its run from the branch push on the same commit, not a second one. A
   new push cancels the same branch's older run. Gate branches (`feat/gate-*`), the integration
   branch and `main` keep every run, because the push gate waits on that exact run.
+  `ci.yml` also has a `workflow_dispatch` trigger (no inputs) that runs the full set; the agent-build publish job uses it, with the `ui-checks.yml` and `script-tests.yml` dispatches, on each draft PR's branch.
 - **CI.** `.github/workflows/ci.yml` runs each gate as its own job, in parallel. One `build` job
   compiles the test binaries once (`cargo nextest archive`), four `test` jobs each run a
   quarter of them from that archive (`--partition count:i/4`), and a `test-long` job runs the two

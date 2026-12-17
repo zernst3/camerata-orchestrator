@@ -348,6 +348,8 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      # Only to dispatch ci.yml on the agent branch after the draft PR is opened.
+      actions: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
