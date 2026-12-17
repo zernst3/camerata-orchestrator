@@ -25,11 +25,13 @@
 //!   - pub (`pubspec.lock`): `direct main` is production. `direct dev` reflects only the root
 //!     pubspec (the lockfile has no tree), so it is unknown. A transitive package is production
 //!     when the lockfile has no `direct dev` entry at all;
-//!   - Pipfile (`Pipfile.lock`), Composer (`composer.lock`) and Poetry (`poetry.lock`): see
-//!     `lockfiles`. They record each package's group, so a package is read straight off the file
-//!     (no tree is walked). Poetry gives a scope only for a package that names its `groups`;
-//!   - `pnpm-lock.yaml` and `bun.lock`: not read yet, so unknown (their format has not been
-//!     checked against the tools' own docs: nothing is guessed);
+//!   - Pipfile (`Pipfile.lock`): a `default` entry is production. Every `develop` entry is
+//!     unknown, and a name in any top-level section other than `_meta`, `default` and `develop`
+//!     is unknown. The tool-written files seen had an empty `develop`;
+//!   - Composer (`composer.lock`): unknown (no Composer-written lockfile was seen);
+//!   - Poetry (`poetry.lock`): production only for `groups = ["main"]`, the only value seen in a
+//!     Poetry-written lockfile; any other group value or no `groups` key is unknown;
+//!   - `pnpm-lock.yaml` and `bun.lock`: not read, so unknown;
 //!   - any other lockfile, or a file that cannot be read: unknown.
 //! * **severity**: a development-only advisory is lowered one level, never below low. The
 //!   severity the advisory had is kept on the row (`dep_severity_original`) and stated beside the
@@ -149,21 +151,18 @@ struct Index {
     shipped: BTreeSet<String>,
 }
 
-/// How an ecosystem spells one package: Python names compare after PEP 503 normalisation and
-/// Composer names ignore case, with a leading `v` on a version ignored.
+/// How an ecosystem spells one package: Python names compare after PEP 503 normalisation.
 #[derive(Default, Clone, Copy)]
 enum Fold {
     #[default]
     Exact,
     Python,
-    Composer,
 }
 
 impl Fold {
     fn name(self, name: &str) -> String {
         match self {
             Fold::Exact => name.to_string(),
-            Fold::Composer => name.to_ascii_lowercase(),
             // PEP 503: lower case, with each run of `-`, `_` and `.` one `-`.
             Fold::Python => {
                 let mut out = String::with_capacity(name.len());
@@ -180,21 +179,11 @@ impl Fold {
             }
         }
     }
-
-    fn version(self, version: &str) -> String {
-        match self {
-            Fold::Composer => version
-                .strip_prefix(['v', 'V'])
-                .unwrap_or(version)
-                .to_string(),
-            _ => version.to_string(),
-        }
-    }
 }
 
 impl Index {
     fn add(&mut self, name: &str, version: &str, facts: Facts) {
-        let (name, version) = (&self.fold.name(name), &self.fold.version(version));
+        let name = &self.fold.name(name);
         let key = (name.to_string(), version.to_string());
         let merged = self.coords.get(&key).map_or(facts, |f| f.merge(facts));
         self.coords.insert(key, merged);
@@ -203,7 +192,7 @@ impl Index {
     }
 
     fn lookup(&self, name: &str, version: &str) -> Facts {
-        let (name, version) = (&self.fold.name(name), &self.fold.version(version));
+        let name = &self.fold.name(name);
         let found = if version.is_empty() {
             self.names.get(name)
         } else {
