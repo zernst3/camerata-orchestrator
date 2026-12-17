@@ -15,7 +15,8 @@
 #
 # Masking: every printed line has "@", "%40" (any letter case) and the full-width at sign (U+FF20)
 # replaced by "[at]", so an address in a command or an error never reaches the log. Control
-# characters and line breaks become spaces, so one event is one line. The text is cut after masking,
+# characters and line breaks become spaces, so one event is one line. "##[" becomes "# #[" because the
+# runner reads the legacy `##[command]` form anywhere in a line, not only at its start. The text is cut after masking,
 # so a line never passes its limit. GitHub masks the secrets on its own.
 #
 # The optional argument is the result file. It gets the LAST `result` event of the stream, the raw
@@ -37,7 +38,7 @@ trap 'cat > /dev/null' EXIT
 
 read -r -d '' PROGRAM <<'JQ' || true
 def g(f): try f catch null;
-def mask: gsub("@"; "[at]") | gsub("%40"; "[at]"; "i") | gsub("＠"; "[at]");
+def mask: gsub("@"; "[at]") | gsub("%40"; "[at]"; "i") | gsub("＠"; "[at]") | gsub("##\\["; "# #[");
 def clean($n): (if type == "string" then . else tostring end) | mask | gsub("[\u0000-\u001f\u007f]+"; " ") | .[0:$n];
 def pad: tostring | if length < 2 then "0" + . else . end;
 def mmss($s): ($s | floor) as $s | "\($s / 60 | floor | pad):\($s % 60 | pad)";
