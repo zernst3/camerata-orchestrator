@@ -3006,8 +3006,8 @@ Once a work item is a Unit of Work, the UoW surface keeps it in step with the bo
 - **Assign to me.** When a GitHub token is configured, the header shows an **Assign to me** button. It
   resolves the GitHub login (once, via `GET /api/me`, cached server side), adds the operator as an assignee on
   the source issue, and updates the displayed assignee on success. The button hides when there is no
-  token (no identity to assign) and shows that the issue is already assigned to the operator once the operator is on the issue. A failure
-  toasts rather than silently doing nothing.
+  token (no identity to assign) and shows that the issue is already assigned to the operator once the operator is on the issue. A delivery
+  refusal on a client engagement shows the notice under the button; any other failure toasts rather than silently doing nothing.
 - **Update notification + Pull latest.** A **quiet background poll (~60s)** checks whether any of this
   project's UoW issues changed on the board (it is a passive check: it never runs an agent and never
   spams toasts; a failed poll is silent and keeps the prior state). When an issue's last-updated time
