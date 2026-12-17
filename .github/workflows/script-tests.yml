@@ -6,7 +6,8 @@ name: Script tests
 # them, so a change to a script could break its test unseen.
 #
 # scripts/ci-script-tests.sh finds the tests by the glob scripts/test-*.sh, so a new script test
-# runs here with no edit to this file. It runs every test even after one fails, and it fails
+# runs here with no edit to this file. Among them scripts/test-ci-workflow-steps.sh fails when a
+# `gate step` row of .config/test-ignore-allowlist.txt has no runner in any workflow (#1258). It runs every test even after one fails, and it fails
 # when any test fails or when the glob finds none.
 #
 # Guard area: this job downloads and runs nothing. Its one action is pinned to a full commit
@@ -33,6 +34,8 @@ on:
   # The integration branch and main are checked again after each merge.
   push:
     branches: [main, feat/audit-report-export]
+  # Run by hand on any branch: Actions tab, Script tests, "Run workflow" (#1258).
+  workflow_dispatch:
 
 # A new push to a pull request cancels its older run; the integration branch and main keep
 # every run.

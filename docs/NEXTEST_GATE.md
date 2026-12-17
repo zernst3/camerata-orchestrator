@@ -54,19 +54,22 @@ since the last push, clippy, nextest and `cargo test --doc`. Every change is pus
 throwaway branch first, and the gate pushes the real branch only when CI is green for that exact
 commit. There are two full size rehearsals (`#[ignore]`d wall time harnesses), the command
 line's (`scan_rehearsal_e2e`) and the app's routes (`app_rehearsal_e2e`, which also checks its
-export against the command line's); each runs alone. The command line's runs in CI too, as the
-`rehearsal` job ("Full size rehearsal") on its own runner from the test archive, with
-`--run-ignored only`; its JUnit file is named `rehearsal-junit`, outside `junit-*`, because the
-count proof compares only tests that are not ignored. It once failed there (#631): its spend
-figures then depended on the lint tools on the machine's `PATH`, which the Mac had and the runner
-did not. Since #587 and #719 they come from the rig's own fixture tools, so every machine gets the
-same figures (see TECHNICAL.md, "Where the full size runs"). The app's full size rehearsal runs only
-in the local gate.
+export against the command line's); each runs alone. Both run in CI too, as the `rehearsal` job
+("Full size rehearsal") on its own runner, one `cargo test` per rehearsal, the exact
+`gate step full-size-rehearsal` commands (#1258); they build on that runner rather than run from
+the test archive, so the command is the allowlist's own. The command line's once failed there
+(#631): its spend figures then depended on the lint tools on the machine's `PATH`, which the Mac
+had and the runner did not. Since #587 and #719 they come from the rig's own fixture tools, so
+every machine gets the same figures (see TECHNICAL.md, "Where the full size runs").
 
-Every wall time ignore is run by a named step of the local gate, and the step's commands are the
+Every wall time ignore is run by a named step of the gate, and the step's commands are the
 `gate step` lines of [`.config/test-ignore-allowlist.txt`](../.config/test-ignore-allowlist.txt):
-`full-size-rehearsal` (the two rehearsals) and `30000-row-export` (the 30,000-row workbook and
-PDF export, which stays local for its several GB of memory). The compiled-PDF key check (a key
+`full-size-rehearsal` (the two rehearsals, the `rehearsal` job) and `30000-row-export` (the
+30,000-row workbook and PDF export, the `export-scale` job on its own runner for its several GB
+of memory; before #1258 nothing ran it). `scripts/test-ci-workflow-steps.sh`, one of the script
+tests in `script-tests.yml`, fails when a `gate step` command is in no workflow, so a new row with
+no runner breaks the build. The clippy job also lints the click-through build
+(`--features liveview-review`), which the workspace run leaves out. The compiled-PDF key check (a key
 printed only in a compiled report PDF is refused, `release_gate::evasion_tests`) is not ignored
 and has no step: it takes about two seconds, every CI test job installs the pinned typst
 (`scripts/ci-install-typst.sh`) and it runs in the partitions with the rest of the suite (#832).

@@ -272,6 +272,8 @@ pub(super) fn cluster_rows(
     let mut tested: HashSet<(usize, usize)> = HashSet::new();
     let mut test =
         |a: usize, b: usize, findings: &[Finding], uf: &mut UnionFind, edges: &mut Vec<Edge>| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::ClusterPair);
             let (a, b) = if a < b { (a, b) } else { (b, a) };
             if a == b || !tested.insert((a, b)) {
                 return;

@@ -14,9 +14,11 @@
 #
 # The base image: the digest below is the multi-platform index of ubuntu:24.04 (checked against
 # Docker Hub on 2026-12-14: the same digest, listing a linux/arm64 manifest), so the arm64 image
-# is selected by --platform. In-test-image.sh refuses to build while it is the all-zero
+# is selected by --platform. It is fetched from Google's Docker Hub mirror (mirror.gcr.io) because
+# Docker Hub throttles anonymous pulls from GitHub's runners; the digest pins the bytes, so the
+# mirror cannot change them. In-test-image.sh refuses to build while it is the all-zero
 # placeholder, and prints the digest the tag resolves to so it can be reviewed and pinned.
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+FROM mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ARG IMAGE_VERSION
 # The package archive as it was at this moment: apt reads Ubuntu's snapshot service, not the live

@@ -5736,7 +5736,7 @@ shared helper.
 **Proofs.** `crates/cli/tests/inspect_clean_container_e2e.rs` runs the real binary with only basic
 utilities, a stand-in `claude` and recorders of "the user's own" tools on `PATH`; the CI job "Clean
 container inspection" (`scripts/ci-clean-container-inspection.sh`) runs it in a bare `ubuntu:24.04`
-image with no `python3`, `node`, `git`, `typst` or `ruff`, its PDF rendered by the official Typst
+image (fetched from `mirror.gcr.io`, Google's Docker Hub mirror, same digest, because Docker Hub throttles GitHub's runners) with no `python3`, `node`, `git`, `typst` or `ruff`, its PDF rendered by the official Typst
 release installed through its real pin. The real first-run download and checksum check is the
 on-demand `real_first_run_provision` test (`--ignored`, needs the network).
 
@@ -8655,6 +8655,20 @@ pair, a larger one inside a line window of `WINDOW_FOLLOWERS` (24) rows and alon
 rule. Rows of one finder problem are joined across files. Rows of different files that name one
 captured value are compared through an inverted index (`VALUE_PAIR_CAP` 32 pair by pair, more along
 the chain).
+
+The scale test (`review_tree/scale_tests.rs`, #1174) proves this stays linear by counting, not by a
+clock. In test builds only, each of two places counts one comparison on a per-thread counter
+(`review_tree/work_count.rs`): a row looked at as the follower of another in `collapse_identical`,
+and a pair offered to the same-cause test in `cluster_rows`. A release build has neither counter nor
+call. The test runs a synthetic report at 7,500, 15,000 and 30,000 rows and holds each count to two
+checks: doubling the rows at most doubles the count plus a fixed allowance of 1,500 (the measured
+overshoot is 123 for the collapse and 1,167 for the grouping), and the second doubling adds at most
+2 percent more than twice what the first added, so a constant term cannot hide a quadratic. The
+count does not depend on the load of the machine. Scope: only those two loops are counted. The rest
+of `group_semantic`, `write_links` (its same-line pair loop is skipped for a line with
+`SAME_LINE_PAIR_CAP` (64) rows or more, so a constant bounds it), the tree assembly and the keying
+are not, and a quadratic loop added there is guarded only by the test's 120 s watchdog, which stops
+a hang and is never a speed check. A count over the whole pipeline is a separate follow-up.
 
 The rows connected by those pairs form components. Inside one rule node, a component of two or more
 rows becomes a rule group (`sub:<rule>/<n>`, ordinals handed out by `SubgroupAllocator`, so ids are
@@ -13590,7 +13604,8 @@ The three patterns:
   tokio clock (`with_no_test_deadline_the_timer_of_the_bound_stops_the_call`), where the bound
   passes in virtual time with no real wait.
 - **A counted bound** where the property is a count (the Fix counts cache: three shells, one walk
-  of the report).
+  of the report; the review tree scale test, #1174, where the count of comparisons at 7,500, 15,000
+  and 30,000 rows replaces the 3.5 times timing ratio, see section 6l).
 - **A work meter** when the test truly measures speed (`review_view/work_meter.rs`). While the
   measured work runs, a second thread repeats a fixed reference unit (string building, hashing and
   sorting, none of the product's code) and counts the units it finishes. The check is that count:

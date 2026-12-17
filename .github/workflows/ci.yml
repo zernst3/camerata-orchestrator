@@ -12,8 +12,9 @@ name: CI
 #   test (partitions 1..N)   need `build`; each runs 1/N of the tests from the archive, except
 #                            the two very long tests
 #   test-long                needs `build`; one runner for each of those two tests
-#   rehearsal                needs `build`; the full size rehearsal of the whole scan, an
-#                            `#[ignore]`d wall time test, on its own runner (#631)
+#   rehearsal                needs `build`; the two full size rehearsals, command line and app, `#[ignore]`d
+#                            wall time tests, on their own runner (#631, #1258)
+#   export-scale             the 30,000-row export, an `#[ignore]`d wall time test, on its own runner (#1258)
 #   verify-tests             needs the test jobs; proves the sharded run ran exactly the tests a
 #                            plain `cargo test` lists
 #   govern                   needs every blocking gate; green only if all of them are
@@ -156,6 +157,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Clippy gate (deny all warnings)
         run: ./scripts/ci-gate.sh "Clippy gate" cargo clippy --workspace --all-targets -- -D warnings
+      # The click-through build (feature liveview-review) that the workspace run above leaves
+      # unlinted; the command the Mac gate ran (#1258).
+      - name: Clippy gate (liveview build)
+        run: ./scripts/ci-gate.sh "Clippy gate (liveview build)" cargo clippy -p camerata-ui --all-targets --features liveview-review --locked -- -D warnings
 
   # Light or full (#1047). Runs only for a push to a cloud builder branch; everywhere else it is
   # skipped, and a skipped `scope` leaves its outputs empty, so every full suite job runs as
@@ -500,13 +505,15 @@ jobs:
   # Proof that sharding dropped nothing: the tests the shards ran (JUnit) must equal, name for
   # name and count for count, the tests a plain `cargo test` lists, minus the `#[ignore]`d ones
   # (which neither runner runs; their number is printed so a new ignore is visible).
-  # Gate 4b'': the full size rehearsal of the whole scan (zero model calls, about 200K lines and
-  # three attempts). It is `#[ignore]`d in the normal suite for wall time only, so it is in
-  # neither the partitions nor the count proof; it runs here, on its own runner, from the same
-  # archive, with the same binary and assertions. It failed here once (#631) because its spend
-  # figures then depended on the lint tools on the machine's PATH; since #587 and #719 they come
-  # from the rig's own fixture tools, so Linux and macOS give the same figures. Its JUnit file is
-  # named outside `junit-*` on purpose: verify-tests compares only the tests that are not ignored.
+  # Gate 4b'': the two full size rehearsals (zero model calls, about 200K lines): the command
+  # line's and the app's routes (#1258). Both are `#[ignore]`d in the normal suite for wall time
+  # only, so they are in neither the partitions nor the count proof. This job runs the exact
+  # `gate step full-size-rehearsal` commands of .config/test-ignore-allowlist.txt, each one test
+  # alone, with the same assertions; scripts/test-ci-workflow-steps.sh fails if a command here
+  # drifts from its allowlist line. They build here, not from the test archive, so a command is
+  # the one the allowlist names. The command line rehearsal failed on a runner once (#631)
+  # because its spend figures depended on the lint tools on the machine's PATH; since #587 and
+  # #719 they come from the rig's own fixture tools, so every machine gets the same figures.
   rehearsal:
     name: Full size rehearsal
     needs: build
@@ -532,29 +539,42 @@ jobs:
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           components: rustfmt, clippy
-      - name: Install cargo-nextest (pinned)
-        run: ./scripts/ci-install-nextest.sh
-      - name: Download the test archive
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Full size rehearsal (command line)
+        run: ./scripts/ci-gate.sh "Full size rehearsal (command line)" cargo test -p camerata --locked --test scan_rehearsal_e2e -- --ignored --exact the_full_size_rehearsal_of_the_whole_scan_runs_to_a_gated_export
+      - name: Full size rehearsal (app routes)
+        run: ./scripts/ci-gate.sh "Full size rehearsal (app routes)" cargo test -p camerata --locked --test app_rehearsal_e2e -- --ignored --exact the_full_size_rehearsal_through_the_app_routes_matches_the_command_line_export
+
+  # Gate 4c: the 30,000-row workbook and PDF export (#1258), an `#[ignore]`d wall time test that
+  # needs about a minute and several GB of memory, so it has its own runner. The exact
+  # `gate step 30000-row-export` command of .config/test-ignore-allowlist.txt. Before this job no
+  # workflow and no local gate ran it, so the ignored test never ran.
+  export-scale:
+    name: 30000-row export
+    # Full suite only: off in the light set (#1047), on wherever `scope` did not answer light.
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'light' }}
+    runs-on: ubuntu-latest
+    env:
+      CAMERATA_NO_KEYCHAIN: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        run: ./scripts/ci-free-disk.sh
+      - name: Install system packages
+        run: ./scripts/ci-apt-deps.sh
+      - name: Install typst (pinned)
+        run: ./scripts/ci-install-typst.sh
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95.0 branch
         with:
-          name: nextest-archive
-      - name: Full size rehearsal
-        run: >
-          ./scripts/ci-gate.sh "Full size rehearsal"
-          cargo nextest run --profile ci --no-fail-fast
-          --archive-file nextest-archive.tar.zst
-          --workspace-remap .
-          --extract-to .
-          --run-ignored only
-          --filterset 'test(=the_full_size_rehearsal_of_the_whole_scan_runs_to_a_gated_export)'
-      - name: Upload JUnit results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rehearsal-junit
-          path: target/nextest/ci/junit.xml
-          if-no-files-found: warn
-          retention-days: 14
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: 30000-row export
+        run: ./scripts/ci-gate.sh "30000-row export" cargo test -p camerata-server --locked --lib -- --ignored --exact xlsx_export::tests::export_scale::a_report_of_30000_rows_across_100_rules_exports_to_xlsx_and_pdf
 
   verify-tests:
     name: Every test ran (sharded run equals cargo test list)
@@ -657,7 +677,7 @@ jobs:
   # or be skipped. A light answer anywhere else is not trusted: the full suite rule applies.
   govern:
     name: Camerata governs its own code
-    needs: [paths, ignores, fmt, clippy, self-measurement, build, test, test-long, rehearsal, verify-tests, doctests, deny, clean-container, scope, changed-crates]
+    needs: [paths, ignores, fmt, clippy, self-measurement, build, test, test-long, rehearsal, export-scale, verify-tests, doctests, deny, clean-container, scope, changed-crates]
     if: always()
     runs-on: ubuntu-latest
     steps:
