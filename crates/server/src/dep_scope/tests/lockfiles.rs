@@ -107,7 +107,7 @@ fn a_pipfile_without_both_sections_or_a_package_it_does_not_list_is_unknown() {
         dir.path(),
         advisory("Pipfile.lock", "acme-lint@3.1.0", "high", "GHSA-pf-4"),
     );
-    // Without `default`, the file cannot show that a production dependency is not the same package.
+    // A file missing `default` is a shape no tool-written file showed, so nothing is claimed.
     assert_eq!(scope_of(&f), "unknown");
     write(dir.path(), "Pipfile.lock", PIPFILE_LOCK);
     for coord in ["acme-unlisted@1.0.0", "acme-lint@9.9.9"] {
@@ -118,6 +118,41 @@ fn a_pipfile_without_both_sections_or_a_package_it_does_not_list_is_unknown() {
         assert_eq!(scope_of(&f), "unknown", "{coord}");
         assert_eq!(f.severity, "high");
     }
+}
+
+#[test]
+fn a_pipfile_with_a_pinned_default_entry_and_no_develop_is_unknown() {
+    // Every tool-written file seen had both `default` and `develop` as objects; a file without
+    // `develop` is a shape not seen, so it claims nothing.
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "Pipfile.lock",
+        r#"{ "default": { "acme-web": { "version": "==2.6.1" } } }"#,
+    );
+    let f = settled(
+        dir.path(),
+        advisory("Pipfile.lock", "acme-web@2.6.1", "high", "GHSA-pf-8"),
+    );
+    assert_eq!(scope_of(&f), "unknown");
+    assert_eq!(f.severity, "high");
+}
+
+#[test]
+fn a_pipfile_whose_develop_is_not_an_object_is_unknown() {
+    // A `develop` that is not an object (a list here) is a shape not seen, so it claims nothing.
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "Pipfile.lock",
+        r#"{ "default": { "acme-web": { "version": "==2.6.1" } }, "develop": [] }"#,
+    );
+    let f = settled(
+        dir.path(),
+        advisory("Pipfile.lock", "acme-web@2.6.1", "high", "GHSA-pf-9"),
+    );
+    assert_eq!(scope_of(&f), "unknown");
+    assert_eq!(f.severity, "high");
 }
 
 #[test]
