@@ -38,6 +38,7 @@ fn keeps_beta() {}
 async fn keeps_gamma() {}
 RS
 printf 'fn x() {}\n#[test]\n' > src/tail.rs
+printf 'line one\nkept line\nline three\n' > docs/gap.md
 git add -A
 git commit -q -m "base commit with a dash $EM already on main"
 
@@ -157,6 +158,10 @@ newhead c16; write docs/c.md "We use the builder, the prompt,
 
 and the docs."; commit "Add a doc"
 run c16; want_no_hit "a blank line ends the paragraph" 2
+newhead c18; write docs/gap.md "We use the builder, the prompt,
+kept line
+and the docs."; commit "Add a doc"
+run c18; want_no_hit "added lines with an unchanged line between are not one paragraph" 2
 newhead c17; write docs/c.md "We use the builder, the prompt,
 - and the docs."; commit "Add a doc"
 run c17; want_no_hit "a list item starts a new paragraph" 2
