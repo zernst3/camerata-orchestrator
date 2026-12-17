@@ -3,8 +3,26 @@
 # folder, asserts with --dry-run which worktrees would be removed, then runs one REAL pass inside
 # that temp repo only (REPOS_ROOT/ORCH_REPO point at the temp folder) and asserts what survives.
 # The temp folder is left in place; its path is printed. Usage: test-cargo-disk-guard.sh [guard-script]
+#
+# Why the process scans are limited: every guard run calls collect_procs, which runs lsof over
+# every process of the user, and still_idle calls it again before each removal. This test runs the
+# guard about a dozen times, so with the real lsof its run time grew with whatever else was
+# running on the machine and it hit the Script tests job's 15 minute limit. The test points the
+# guard's CARGO_GUARD_LSOF hook at a small wrapper in its temp folder. The wrapper calls the real
+# lsof with the guard's flags, with -p <the stand-in build PIDs> in place of -u <user>, and prints
+# no lines of its own, so the running cargo, rustc args and test binary cases still exercise real
+# lsof and ps detection. CARGO_GUARD_LSOF is for tests only: the launchd plist and the installer
+# never set it (nor CARGO_GUARD_PS), and this test asserts that.
+#
+# Load proof: CARGO_GUARD_TEST_LOADS=300 starts that many unrelated sleep processes, so a run of
+# this test with it shows the run time no longer grows with the machine's process table. The EXIT
+# trap kills those too.
 set -u
-GUARD="${1:-$(cd "$(dirname "$0")" && pwd)/cargo-disk-guard.sh}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+GUARD="${1:-$HERE/cargo-disk-guard.sh}"
+REAL_LSOF="$(command -v lsof || true)"
+[ -n "$REAL_LSOF" ] || { [ -x /usr/sbin/lsof ] && REAL_LSOF=/usr/sbin/lsof; }
+[ -n "$REAL_LSOF" ] || { echo "test-cargo-disk-guard: real lsof not found" >&2; exit 1; }
 T="$(mktemp -d)"; T="$(cd -P "$T" && pwd)"
 echo "temp folder: $T"
 ORCH="$T/orch"; WT="$ORCH/.claude/worktrees"
@@ -74,11 +92,39 @@ PIDS=""
 (cd "$WT/run" && exec "$T/bin/cargo" 120) >/dev/null 2>&1 & PIDS="$PIDS $!"
 (cd "$T" && exec "$T/bin/rustc" --manifest-path "$WT/ra/Cargo.toml" --out-dir "$WT/ra/target") >/dev/null 2>&1 & PIDS="$PIDS $!"
 (cd "$T" && exec "$WT/tb/target/debug/deps/testbin" 120) >/dev/null 2>&1 & PIDS="$PIDS $!"
-trap 'pkill -P ${PIDS// /,} 2>/dev/null; kill $PIDS 2>/dev/null' EXIT
+LOAD_PIDS=""
+trap 'pkill -P ${PIDS// /,} 2>/dev/null; kill $PIDS $LOAD_PIDS 2>/dev/null' EXIT
+LOADS="${CARGO_GUARD_TEST_LOADS:-0}"
+case "$LOADS" in ''|*[!0-9]*) echo "CARGO_GUARD_TEST_LOADS must be a whole number, not '$LOADS'" >&2; exit 1 ;; esac
+i=0
+while [ "$i" -lt "$LOADS" ]; do
+    sleep 120 >/dev/null 2>&1 &
+    LOAD_PIDS="$LOAD_PIDS $!"
+    i=$((i + 1))
+done
+# Test-only lsof wrapper: forwards the guard's flags to the real lsof, replacing -u <user> with
+# -p <the stand-in build PIDs>. It never prints made-up lines; the real lsof does the detection.
+STANDIN_PIDS="$(printf '%s' "$PIDS" | tr -s ' ' | sed 's/^ //; s/ /,/g')"
+cat > "$T/bin/guard-lsof" <<EOF
+#!/bin/bash
+new=()
+skip=0
+for a in "\$@"; do
+  if [ "\$skip" = 1 ]; then skip=0; continue; fi
+  case "\$a" in
+    -u) new+=(-p "$STANDIN_PIDS"); skip=1 ;;
+    *) new+=("\$a") ;;
+  esac
+done
+exec "$REAL_LSOF" "\${new[@]}"
+EOF
+chmod +x "$T/bin/guard-lsof"
+[ -x "$T/bin/guard-lsof" ] || { echo "test-cargo-disk-guard: could not create lsof wrapper" >&2; exit 1; }
 cd "$T"   # the test shell must not sit inside the repo under test
 sleep 1
 
 runguard() { # extra env first via env, args after
+    CARGO_GUARD_LSOF="${CARGO_GUARD_LSOF:-$T/bin/guard-lsof}" \
     CARGO_GUARD_REPOS_ROOT="$T" CARGO_GUARD_ORCH_REPO="$ORCH" CARGO_GUARD_MERGE_TARGETS=main \
     CARGO_GUARD_ACTIVE_MINUTES=0 CARGO_GUARD_STAMP="$T/stamp" CARGO_GUARD_VOLUME="$T" \
     CARGO_GUARD_TIER1_GIB="${T1:-${TIER:-0}}" CARGO_GUARD_TIER2_GIB="${T2:-${TIER:-0}}" CARGO_GUARD_TIER3_GIB="${T3:-${TIER:-0}}" \
@@ -121,8 +167,16 @@ CARGO_GUARD_LSOF=/nonexistent/lsof runguard >/dev/null; rc=$?
 [ "$rc" != 0 ] && r=aborted || r=ran; ok "lsof missing aborts" aborted "$r"
 [ -d "$WT/mc" ] && r=present || r=gone; ok "lsof missing leaves mc" present "$r"
 
+# The scan hooks are for tests only: a real install that set one could hide a running build and
+# let the guard delete its target folder.
+for f in "$HERE/launchd/dev.camerata.cargo-disk-guard.plist" "$HERE/install-cargo-disk-guard.sh"; do
+    if [ ! -f "$f" ]; then echo "FAIL missing $f"; fail=1; continue; fi
+    grep -qE 'CARGO_GUARD_(LSOF|PS)' "$f" && r=set || r=unset
+    ok "no scan hook in $(basename "$f")" unset "$r"
+done
+
 # fail closed on freshness: with 5 minutes of activity window everything just created is kept
-out5="$(CARGO_GUARD_ACTIVE_MINUTES=5 bash -c 'true'; CARGO_GUARD_REPOS_ROOT="$T" CARGO_GUARD_ORCH_REPO="$ORCH" CARGO_GUARD_MERGE_TARGETS=main CARGO_GUARD_ACTIVE_MINUTES=5 CARGO_GUARD_STAMP="$T/stamp" CARGO_GUARD_VOLUME="$T" CARGO_GUARD_TIER1_GIB=0 CARGO_GUARD_TIER2_GIB=0 CARGO_GUARD_TIER3_GIB=0 bash "$GUARD" --dry-run 2>&1)"
+out5="$(CARGO_GUARD_ACTIVE_MINUTES=5 bash -c 'true'; CARGO_GUARD_LSOF="$T/bin/guard-lsof" CARGO_GUARD_REPOS_ROOT="$T" CARGO_GUARD_ORCH_REPO="$ORCH" CARGO_GUARD_MERGE_TARGETS=main CARGO_GUARD_ACTIVE_MINUTES=5 CARGO_GUARD_STAMP="$T/stamp" CARGO_GUARD_VOLUME="$T" CARGO_GUARD_TIER1_GIB=0 CARGO_GUARD_TIER2_GIB=0 CARGO_GUARD_TIER3_GIB=0 bash "$GUARD" --dry-run 2>&1)"
 echo "$out5" | grep -qF "would remove merged worktree" && r=removed || r=none; ok "recent activity keeps all" none "$r"
 
 # um/target (fresh unmerged) and uo/target (unmerged, 2 days old) under the tier rules, dry-run
@@ -177,9 +231,9 @@ runguard --dry-run > "$T/dry.out"; grep -qF "camerata-triage-build/target (owner
 runguard --dry-run > "$T/dry.out"; grep -qF "marked/target (kept by $T/marked/.cargo-guard-keep, never swept)" "$T/dry.out" && r=logged || r=silent; ok "keep marker is logged" logged "$r"
 [ -d "$T/old-camerata-triage-build/target" ] && r=present || r=gone; ok "old-camerata-triage-build is NOT protected (component match only)" gone "$r"
 # resolved roots: relative '.' from inside the kept folder, and a symlink with a trailing slash
-(cd "$T/camerata-scan-t2" && CARGO_GUARD_REPOS_ROOT=. CARGO_GUARD_ORCH_REPO="$ORCH" CARGO_GUARD_MERGE_TARGETS=main CARGO_GUARD_ACTIVE_MINUTES=0 CARGO_GUARD_STAMP="$T/stamp" CARGO_GUARD_VOLUME="$T" CARGO_GUARD_TIER1_GIB=100000 CARGO_GUARD_TIER2_GIB=100000 CARGO_GUARD_TIER3_GIB=100000 exec bash "$GUARD" 2>&1) | sed 's/^/  rel: /'
+(cd "$T/camerata-scan-t2" && CARGO_GUARD_LSOF="$T/bin/guard-lsof" CARGO_GUARD_REPOS_ROOT=. CARGO_GUARD_ORCH_REPO="$ORCH" CARGO_GUARD_MERGE_TARGETS=main CARGO_GUARD_ACTIVE_MINUTES=0 CARGO_GUARD_STAMP="$T/stamp" CARGO_GUARD_VOLUME="$T" CARGO_GUARD_TIER1_GIB=100000 CARGO_GUARD_TIER2_GIB=100000 CARGO_GUARD_TIER3_GIB=100000 exec bash "$GUARD" 2>&1) | sed 's/^/  rel: /'
 [ -f "$T/camerata-scan-t2/target/release/camerata-server" ] && r=present || r=gone; ok "REPOS_ROOT=. inside the kept folder survives" present "$r"
-CARGO_GUARD_REPOS_ROOT="$T/lnk/" CARGO_GUARD_ORCH_REPO="$ORCH" CARGO_GUARD_MERGE_TARGETS=main CARGO_GUARD_ACTIVE_MINUTES=0 CARGO_GUARD_STAMP="$T/stamp" CARGO_GUARD_VOLUME="$T" CARGO_GUARD_TIER1_GIB=100000 CARGO_GUARD_TIER2_GIB=100000 CARGO_GUARD_TIER3_GIB=100000 bash "$GUARD" 2>&1 | sed 's/^/  lnk: /'
+CARGO_GUARD_LSOF="$T/bin/guard-lsof" CARGO_GUARD_REPOS_ROOT="$T/lnk/" CARGO_GUARD_ORCH_REPO="$ORCH" CARGO_GUARD_MERGE_TARGETS=main CARGO_GUARD_ACTIVE_MINUTES=0 CARGO_GUARD_STAMP="$T/stamp" CARGO_GUARD_VOLUME="$T" CARGO_GUARD_TIER1_GIB=100000 CARGO_GUARD_TIER2_GIB=100000 CARGO_GUARD_TIER3_GIB=100000 bash "$GUARD" 2>&1 | sed 's/^/  lnk: /'
 [ -f "$T/camerata-scan-t3/target/release/camerata-server" ] && r=present || r=gone; ok "REPOS_ROOT=symlink/ to the kept folder survives" present "$r"
 # remove_path backstop: pull the two functions out of the guard and call remove_path directly
 mkdir -p "$T/camerata-scan-t4/target/release"; echo bin > "$T/camerata-scan-t4/target/release/b"
