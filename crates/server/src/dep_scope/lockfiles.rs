@@ -1,10 +1,11 @@
 //! Scope from `Pipfile.lock`, `composer.lock` and `poetry.lock` (a follow-up to #692).
 //!
-//! None of the three has a tree to walk: the file says which group a package was locked for, and
-//! a package listed in a production group and an unknown group is production (the merge rule of
-//! [`Scope`]), except a Pipfile name in another top-level section, which is unknown. Every shape
-//! the file does not show plainly is unknown, never development: development is read only from
-//! what a tool-written file proves.
+//! None of the three has a tree to walk: the file says which group a package was locked for. A
+//! package listed as both production and unknown is production, except two cases that read
+//! unknown: a Pipfile name in any top-level section other than `_meta`, `default` and `develop`,
+//! or a Poetry package with `groups = ["main", "dev"]` (any group value other than exactly
+//! `["main"]`). Every shape the file does not show plainly is unknown, never development:
+//! development is read only from what a tool-written file proves.
 //!
 //! What was seen. This run had no network and no doc page was read, so each format is read only
 //! from what lockfiles written by the tools themselves showed (ORCH-TRAINING-CUTOFF-1):

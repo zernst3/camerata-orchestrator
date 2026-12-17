@@ -68,7 +68,7 @@ fn a_pipfile_package_in_both_sections_is_production_under_any_spelling_of_its_na
 #[test]
 fn a_pipfile_name_in_another_top_level_section_is_unknown() {
     // A section other than `_meta`, `default` and `develop` was not seen, so a name in one is
-    // unknown even when `default` also lists it.
+    // unknown even when `default` also lists it under another spelling (`Acme_Web` here).
     let dir = tempfile::tempdir().unwrap();
     write(
         dir.path(),
@@ -80,7 +80,7 @@ fn a_pipfile_name_in_another_top_level_section_is_unknown() {
             },
             "develop": {},
             "custom": {
-                "acme-web": { "version": "==2.6.1" },
+                "Acme_Web": { "version": "==2.6.1" },
                 "acme-other": { "version": "==1.0.0" }
             }
         }"#,
