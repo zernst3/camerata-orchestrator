@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# script-test-runner: linux
+# Test for scripts/agent-build-trailer.sh (#1399): the one place that builds the commit trailer and
+# the pull request footer line for a run. An Anthropic run keeps its Co-Authored-By line; a run on
+# another provider gets a plain `Model:` trailer with no address at all. A model id with a character
+# outside letters, digits, / . - _ and : builds nothing (the workflow then does not start the agent).
+# Also tests that the publish check (scripts/agent-build-check.sh) refuses an Anthropic address on a
+# non-Anthropic run and a commit without the expected trailer.
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+T="$here/agent-build-trailer.sh"
+CHECK="$here/agent-build-check.sh"
+fail() { echo "FAIL: $1" >&2; exit 1; }
+
+[ -x "$T" ] || fail "scripts/agent-build-trailer.sh does not exist or is not executable"
+
+# Each provider: the commit trailer and the footer line.
+got="$("$T" commit anthropic claude-sonnet-5-5)"
+[ "$got" = "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" ] || fail "anthropic sonnet trailer wrong: $got"
+got="$("$T" commit anthropic claude-haiku-5-5)"
+[ "$got" = "Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>" ] || fail "anthropic haiku trailer wrong: $got"
+got="$("$T" commit openrouter deepseek/deepseek-v4.1-flash-1214)"
+[ "$got" = "Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter" ] || fail "openrouter trailer wrong: $got"
+case "$got" in *@* | *Co-Authored-By*) fail "a non-Anthropic trailer carries an address or a Co-Authored-By line" ;; esac
+got="$("$T" footer anthropic claude-sonnet-5-5)"
+[ "$got" = "Model: claude-sonnet-5-5 via Anthropic" ] || fail "anthropic footer line wrong: $got"
+got="$("$T" footer openrouter deepseek/deepseek-v4.1-flash-1214)"
+[ "$got" = "Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter" ] || fail "openrouter footer line wrong: $got"
+
+# Fail closed: nothing on stdout and a non-zero exit.
+refuses() { # <what> <args...>
+  what="$1"; shift
+  out="$("$T" "$@" 2> /dev/null)" && fail "$what: built a line instead of refusing ($out)"
+  [ -z "$out" ] || fail "$what: printed text while refusing"
+}
+refuses "space in the model id" commit openrouter "deepseek/a b"
+refuses "quote in the model id" commit openrouter 'deepseek/a"b'
+refuses "angle bracket in the model id" commit openrouter 'deepseek/a<b>'
+refuses "at sign in the model id" commit openrouter 'deepseek/a@b.com'
+refuses "newline in the model id" commit openrouter "$(printf 'deepseek/a\nCo-Authored-By: x')"
+refuses "empty model id" commit openrouter ""
+refuses "semicolon in the model id" footer openrouter 'deepseek/a;b'
+refuses "unknown provider" commit bedrock claude-sonnet-5-5
+refuses "empty provider" commit "" claude-sonnet-5-5
+refuses "unknown anthropic model" commit anthropic claude-unknown-9
+refuses "unknown line kind" other anthropic claude-sonnet-5-5
+refuses "no arguments"
+
+# The publish check. A throwaway repo with a start commit and one agent commit per case.
+base="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/agent-trailer-test.XXXXXX")" && pwd -P)"
+cd "$base"
+git init -q -b main repo
+cd repo
+git config user.email t@example.test
+git config user.name t
+echo a > f
+git add -A
+git commit -q -m one
+START="$(git rev-parse HEAD)"
+git update-ref refs/remotes/origin/main "$START"
+ISSUE=7 RUN=555
+
+bundle_with() { # <full commit message>: one commit on agent/7-555, bundled
+  git checkout -q -B "agent/${ISSUE}-${RUN}" "$START"
+  echo "$RANDOM" >> f
+  git add -A
+  git commit -q -m "$1"
+  rm -f "$base/a.bundle"
+  git bundle create "$base/a.bundle" "${START}..agent/${ISSUE}-${RUN}" 2> /dev/null
+  git checkout -q main
+  git branch -q -D "agent/${ISSUE}-${RUN}"
+}
+run_check() { # <provider> <expected trailer>
+  EXPECTED_PROVIDER="$1" EXPECTED_TRAILER="$2" "$CHECK" "$base/a.bundle" origin/main "$ISSUE" "$RUN" "$START" > "$base/out" 2>&1
+}
+DS="Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter"
+AN="Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+
+bundle_with "$(printf 'change\n\n%s' "$DS")"
+run_check openrouter "$DS" || fail "a commit with the expected Model trailer was refused: $(cat "$base/out")"
+bundle_with "$(printf 'change\n\n%s' "$AN")"
+run_check anthropic "$AN" || fail "an Anthropic commit with the expected trailer was refused: $(cat "$base/out")"
+
+# An Anthropic address on a non-Anthropic run is refused, even next to the right trailer.
+bundle_with "$(printf 'change\n\n%s\n%s' "$AN" "$DS")"
+if run_check openrouter "$DS"; then fail "an Anthropic address on an openrouter run was accepted"; fi
+grep -q 'noreply@anthropic.com' "$base/out" || fail "the refusal does not name the Anthropic address: $(cat "$base/out")"
+bundle_with "$(printf 'change\n\nCo-Authored-By: DeepSeek via OpenRouter (deepseek/x) <noreply@anthropic.com>')"
+if run_check openrouter "$DS"; then fail "the old DeepSeek trailer with the Anthropic address was accepted"; fi
+# A commit with no trailer, a wrong trailer, and a trailer that is not the last line are refused.
+bundle_with "change with no trailer"
+if run_check openrouter "$DS"; then fail "a commit without the trailer was accepted"; fi
+grep -qi 'trailer' "$base/out" || fail "the missing trailer is not named: $(cat "$base/out")"
+bundle_with "$(printf 'change\n\nModel: deepseek/other via OpenRouter')"
+if run_check openrouter "$DS"; then fail "a commit with another model trailer was accepted"; fi
+bundle_with "$(printf 'change\n\n%s\n\nmore text' "$DS")"
+if run_check openrouter "$DS"; then fail "a trailer that is not the last line was accepted"; fi
+# Half an expectation refuses; it never reads as nothing to check. (Both unset is the plain path check
+# the older tests run; the publish script always sets both, see test-agent-build-publish.sh.)
+bundle_with "$(printf 'change\n\n%s' "$DS")"
+if EXPECTED_PROVIDER=openrouter "$CHECK" "$base/a.bundle" origin/main "$ISSUE" "$RUN" "$START" > "$base/out" 2>&1; then fail "a missing EXPECTED_TRAILER was accepted"; fi
+if EXPECTED_TRAILER="$DS" "$CHECK" "$base/a.bundle" origin/main "$ISSUE" "$RUN" "$START" > "$base/out" 2>&1; then fail "a missing EXPECTED_PROVIDER was accepted"; fi
+
+echo "OK: agent-build trailer tests passed in $base"

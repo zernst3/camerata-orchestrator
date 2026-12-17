@@ -95,5 +95,22 @@ if [ -n "$nonascii" ]; then
   refuse "a path name has a character outside plain ASCII (changed path number(s): ${nonascii% })"
 fi
 
+# Attribution (#1399). The publish script sets EXPECTED_PROVIDER and EXPECTED_TRAILER (the line from
+# scripts/agent-build-trailer.sh). Every commit must END with exactly that line, and on a run that is
+# not Anthropic no commit message may carry the Anthropic address. Both unset skips this check (the
+# plain path check); only one set refuses.
+if [ -n "${EXPECTED_PROVIDER:-}" ] || [ -n "${EXPECTED_TRAILER:-}" ]; then
+  [ -n "${EXPECTED_PROVIDER:-}" ] || refuse "EXPECTED_PROVIDER is missing, so the commit trailer cannot be checked"
+  [ -n "${EXPECTED_TRAILER:-}" ] || refuse "EXPECTED_TRAILER is missing, so the commit trailer cannot be checked"
+  for c in $(git rev-list "${start}..${tip}"); do
+    msg="$(git log -1 --format=%B "$c")"
+    if [ "$EXPECTED_PROVIDER" != anthropic ] && printf '%s' "$msg" | grep -qiF 'noreply@anthropic.com'; then
+      refuse "commit ${c} carries noreply@anthropic.com on a run that is not Anthropic"
+    fi
+    last="${msg##*$'\n'}"
+    [ "$last" = "$EXPECTED_TRAILER" ] || refuse "commit ${c} does not end with the expected trailer line"
+  done
+fi
+
 echo "agent-build-check: ok, ${count} commit(s) after ${start}" >&2
 echo "$tip"
