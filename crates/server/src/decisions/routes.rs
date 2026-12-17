@@ -284,7 +284,8 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                      written. Look again and decide.",
                 );
             };
-            let seen: std::collections::HashSet<&str> = seen.iter().map(String::as_str).collect();
+            let seen: std::collections::HashSet<&str> =
+                seen.iter().map(|m| m.key.as_str()).collect();
             let added = members
                 .iter()
                 .filter(|m| !seen.contains(m.as_str()))

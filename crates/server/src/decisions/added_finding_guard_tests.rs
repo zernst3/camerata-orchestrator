@@ -171,7 +171,7 @@ async fn fix_that_a_reviewer_added_row_splits() -> (
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let mut body = node_req(&node, DecisionState::Confirmed, "the change is real");
-    body.seen_members = Some(sealed.batch_members(&node));
+    body.seen_members = Some(reviewed_members(&state, &pid, &node));
     let (status, value) = post_decision(&state, &app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     (state, app, pid, entry, node, alone, covered)
@@ -312,7 +312,10 @@ async fn matching_member_lists_write_and_an_extra_entry_is_harmless() {
 
     // Another place decision, with a key the server lacks in the list.
     let (state, app, pid, _entry, place) = place_project(three_rule_place());
-    seen.push("a-row-that-is-gone".to_string());
+    seen.push(SeenMember {
+        key: "a-row-that-is-gone".to_string(),
+        held: false,
+    });
     let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
     body.seen_members = Some(seen);
     let (status, value) = post_decision_raw(&app, &pid, body).await;
@@ -342,7 +345,7 @@ async fn a_node_decision_with_no_member_list_is_refused() {
     );
 
     // A site decision needs no list.
-    let key = reviewed_members(&state, &pid, &place)[0].clone();
+    let key = reviewed_members(&state, &pid, &place)[0].key.clone();
     let (status, value) = post_decision_raw(
         &app,
         &pid,
@@ -663,7 +666,14 @@ async fn a_sealed_node_that_a_split_removed_is_refused() {
     );
 
     let mut body = node_req(&sealed_sub, DecisionState::Confirmed, "the old group");
-    body.seen_members = Some(keys.clone());
+    body.seen_members = Some(
+        keys.iter()
+            .map(|key| SeenMember {
+                key: key.clone(),
+                held: false,
+            })
+            .collect(),
+    );
     let (status, value) = post_decision_raw(&app, &pid, body).await;
     assert!(!status.is_success(), "{status}: {value}");
     assert_eq!(value["code"], "unknown_node", "{value}");

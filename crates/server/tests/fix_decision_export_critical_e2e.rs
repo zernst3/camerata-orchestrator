@@ -498,22 +498,30 @@ async fn raised_rows() -> Raised {
 
 impl Raised {
     async fn decide_node(&self, node: String) -> (StatusCode, serde_json::Value) {
+        let members = self
+            .entry
+            .report
+            .tree
+            .as_ref()
+            .unwrap()
+            .batch_members(&node)
+            .into_iter()
+            .map(|key| camerata_api_types::decisions::SeenMember {
+                held: key == self.other,
+                key,
+            })
+            .collect();
         post_body(
             &self.app,
             &format!("/api/projects/{}/decisions", self.project),
-            seen_members::with_list(
+            seen_members::with_members(
                 decision(
                     Scope::Node(node.clone()),
                     "",
                     DecisionState::Confirmed,
                     "the group is real",
                 ),
-                self.entry
-                    .report
-                    .tree
-                    .as_ref()
-                    .unwrap()
-                    .batch_members(&node),
+                members,
             ),
         )
         .await

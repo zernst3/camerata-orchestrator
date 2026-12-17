@@ -49,7 +49,9 @@ use std::path::{Path, PathBuf};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use camerata_api_types::decisions::{DecisionRecorded, DecisionState, NewDecisionReq, Scope};
+use camerata_api_types::decisions::{
+    DecisionRecorded, DecisionState, NewDecisionReq, Scope, SeenMember,
+};
 use camerata_api_types::edits::{EditField, MergeReq, NewEditReq};
 use camerata_api_types::review::{
     re_mark, EscalationBudget, EscalationCandidate, EscalationReason, OutlierReason,
@@ -1050,7 +1052,20 @@ impl Seeding {
                     .ok_or_else(|| {
                         SeedError::Fixture(format!("{site} is in no node of that level"))
                     })?;
-                seen_members = tree.map(|t| t.batch_members(&node.id));
+                seen_members = tree.map(|t| {
+                    let held = crate::release_gate::holds::hold_set_with(
+                        &reviewed,
+                        Some(&self.rules),
+                    )
+                    .awaiting_a_ruling;
+                    t.batch_members(&node.id)
+                        .into_iter()
+                        .map(|key| SeenMember {
+                            held: held.contains(&key),
+                            key,
+                        })
+                        .collect()
+                });
                 (Scope::Node(node.id.clone()), String::new())
             }
             _ => {

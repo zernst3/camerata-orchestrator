@@ -5,7 +5,9 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use camerata_api_types::decisions::{effective_by_key, DecisionState, NewDecisionReq, Scope};
+use camerata_api_types::decisions::{
+    effective_by_key, DecisionState, NewDecisionReq, Scope, SeenMember,
+};
 use camerata_server::inspections::{InspectionEntry, InspectionKind};
 use camerata_server::onboard::{Finding, ScanReport};
 use camerata_server::{router, AppState};
@@ -126,8 +128,13 @@ async fn a_decision_on_a_dependency_fix_covers_its_advisories_and_no_other_upgra
         .expect("the qs upgrade is a Fix");
     assert_eq!(fix.members.len(), 1, "one upgrade, one Fix");
     let fix_node = fix.node_id();
-    // A Fix is not one of the tree's own nodes (no page of sites): the list is the tree's.
-    let seen = tree.batch_members(&fix_node);
+    // A Fix is not one of the tree's own nodes (no page of sites): the list is the tree's. Both
+    // advisories are critical and undecided, so the screen reads them as held.
+    let seen: Vec<SeenMember> = tree
+        .batch_members(&fix_node)
+        .into_iter()
+        .map(|key| SeenMember { key, held: true })
+        .collect();
     state.inspections().append(entry).unwrap();
     keep_bundled_rules(&state, &project.id);
     let app = router(state.clone());

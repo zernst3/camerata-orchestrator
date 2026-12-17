@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope};
+use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope, SeenMember};
 use camerata_api_types::edits::{EditField, NewEditReq};
 use camerata_api_types::review_view::{HoldReason, SiteRow, TreeNodeView};
 
@@ -75,9 +75,10 @@ pub struct BatchPlan {
     /// rules (#1200): the head's site key and rule, ruled on by name in a second record beside the
     /// place record, so the row the reviewer pressed the button on does not stay held.
     pub head_by_name: Option<(String, PlanRule)>,
-    /// Every member key of the node the screen read when the plan was made (#1215). The request
-    /// sends it, so the server refuses a decision over a member the screen never showed.
-    pub seen: Vec<String>,
+    /// Every member of the node the screen read when the plan was made, with its key and held
+    /// flag (#1215, #1225). The request sends it, so the server refuses a decision over a member
+    /// the screen never showed or whose hold changed since.
+    pub seen: Vec<SeenMember>,
 }
 
 /// Whether a Fix or rule group decision covers a row the gate needs a decision on: not one the
@@ -214,7 +215,13 @@ pub fn batch_plan(
         decided_alone: Vec::new(),
         by_name: None,
         head_by_name: None,
-        seen: rows.iter().map(|r| r.site_key.clone()).collect(),
+        seen: rows
+            .iter()
+            .map(|r| SeenMember {
+                key: r.site_key.clone(),
+                held: r.held.is_some(),
+            })
+            .collect(),
     };
     let covers = covers_needing_decision(node);
     for row in rows {
@@ -789,12 +796,14 @@ mod tests {
         r
     }
 
-    /// #1215: the request carries every key the screen read for the node, the rows a decision
-    /// leaves out included, so the server can refuse a decision over a row the screen never read.
+    /// #1215, #1225: the request carries every member the screen read for the node, the rows a
+    /// decision leaves out included, with each member's held flag, so the server can refuse a
+    /// decision over a row the screen never read or whose hold changed.
     #[test]
     fn the_request_sends_every_key_the_screen_read() {
         let mut rows: Vec<SiteRow> = (0..3).map(plain).collect();
         rows.push(merged(400));
+        rows.push(held(401));
         let plan = batch_plan(
             "sub:X/1",
             &DecisionState::Confirmed,
@@ -802,8 +811,22 @@ mod tests {
             &BTreeSet::new(),
         );
         let req = decision_request(&plan, "reviewed", "run-1").unwrap();
-        let read: Vec<String> = rows.iter().map(|r| r.site_key.clone()).collect();
+        let read: Vec<SeenMember> = rows
+            .iter()
+            .map(|r| SeenMember {
+                key: r.site_key.clone(),
+                held: r.held.is_some(),
+            })
+            .collect();
         assert_eq!(req.seen_members, Some(read));
+        assert!(
+            req.seen_members
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|m| m.held),
+            "the held row is sent as held"
+        );
         // A decision on one site names no list.
         let site = site_decision_request("k", DecisionState::Confirmed, "r", "run-1");
         assert_eq!(site.seen_members, None);

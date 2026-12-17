@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use camerata_api_types::decisions::DecisionState;
+use camerata_api_types::decisions::{DecisionState, SeenMember};
 use camerata_api_types::review_view::{CarriedRuleView, SiteRow};
 
 use super::batch::{BatchPlan, LeftOutWhy, PlanRule};
@@ -159,9 +159,15 @@ pub fn place_plan(
         by_name: None,
         head_by_name: None,
         seen: if carrier.place_members.is_empty() {
-            std::iter::once(carrier.site_key.clone())
-                .chain(carrier.carries.iter().map(|c| c.site_key.clone()))
-                .collect()
+            std::iter::once(SeenMember {
+                key: carrier.site_key.clone(),
+                held: carrier.held.is_some(),
+            })
+            .chain(carrier.carries.iter().map(|c| SeenMember {
+                key: c.site_key.clone(),
+                held: c.held.is_some(),
+            }))
+            .collect()
         } else {
             carrier.place_members.clone()
         },
@@ -637,13 +643,38 @@ mod tests {
         assert_eq!(
             plan.seen,
             vec![
-                "key0".to_string(),
-                "key1".to_string(),
-                "key2".to_string(),
-                "key3".to_string()
+                SeenMember {
+                    key: "key0".to_string(),
+                    held: false,
+                },
+                SeenMember {
+                    key: "key1".to_string(),
+                    held: false,
+                },
+                SeenMember {
+                    key: "key2".to_string(),
+                    held: false,
+                },
+                SeenMember {
+                    key: "key3".to_string(),
+                    held: false,
+                },
             ]
         );
-        c.place_members = vec!["key0".to_string(), "key1".to_string(), "added".to_string()];
+        c.place_members = vec![
+            SeenMember {
+                key: "key0".to_string(),
+                held: true,
+            },
+            SeenMember {
+                key: "key1".to_string(),
+                held: false,
+            },
+            SeenMember {
+                key: "added".to_string(),
+                held: false,
+            },
+        ];
         let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
         assert_eq!(plan.seen, c.place_members);
         let req = crate::tree::batch::decision_request(&plan, "reviewed", "run-1").unwrap();

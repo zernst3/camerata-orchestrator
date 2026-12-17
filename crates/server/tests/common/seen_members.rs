@@ -34,7 +34,7 @@ pub async fn with_seen_members(
         return body;
     }
     let base = decisions_uri.trim_end_matches("/decisions");
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: Vec<serde_json::Value> = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
         let mut uri = format!("{base}/review/sites?node={}", query_value(&node));
@@ -62,7 +62,10 @@ pub async fn with_seen_members(
             .to_bytes();
         let page: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         for row in page["rows"].as_array().unwrap() {
-            seen.push(row["site_key"].as_str().unwrap().to_string());
+            seen.push(serde_json::json!({
+                "key": row["site_key"].as_str().unwrap(),
+                "held": !row["held"].is_null(),
+            }));
         }
         match page["next_cursor"].as_str() {
             Some(c) => cursor = Some(c.to_string()),
@@ -73,8 +76,20 @@ pub async fn with_seen_members(
     body
 }
 
-/// `body` with the list of members the screen showed set to `members`.
-pub fn with_list(mut body: serde_json::Value, members: Vec<String>) -> serde_json::Value {
-    body["seen_members"] = serde_json::json!(members);
+/// `body` with the list of members the screen showed set to `members`, each with its held flag.
+pub fn with_members(
+    mut body: serde_json::Value,
+    members: Vec<camerata_api_types::decisions::SeenMember>,
+) -> serde_json::Value {
+    body["seen_members"] = serde_json::to_value(members).unwrap();
     body
+}
+
+/// `body` with the list of member keys the screen showed, none of them held.
+pub fn with_list(body: serde_json::Value, members: Vec<String>) -> serde_json::Value {
+    let members: Vec<camerata_api_types::decisions::SeenMember> = members
+        .into_iter()
+        .map(|key| camerata_api_types::decisions::SeenMember { key, held: false })
+        .collect();
+    with_members(body, members)
 }

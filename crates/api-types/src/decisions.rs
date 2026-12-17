@@ -342,10 +342,19 @@ pub fn restored_keys(decisions: &[Decision]) -> HashSet<&str> {
 /// server writes its message with them and the app reads them to close the prompt and refresh.
 pub const MEMBERS_CHANGED_FRAGMENT: &str = "changed since you opened it";
 
-/// Whether `message` is the server's refusal of a node decision over rows added since the screen
-/// was drawn.
+/// Whether `message` is the server's refusal of a node decision over a screen that changed since
+/// it was drawn: a row added, or a member's hold changed (#1225).
 pub fn is_members_changed(message: &str) -> bool {
     message.contains(MEMBERS_CHANGED_FRAGMENT)
+}
+
+/// One member of a node as the screen read it (#1215, #1225): its site key and whether the
+/// release gate held it then. The screen sends the list with a node decision so the server can
+/// refuse a decision over a row it never showed or whose hold changed since.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenMember {
+    pub key: String,
+    pub held: bool,
 }
 
 // ── Requests and responses ────────────────────────────────────────────────────────────────
@@ -392,13 +401,15 @@ pub struct NewDecisionReq {
     /// was out of date. Ignored on a group decision, where the server links each row itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
-    /// Node scope: every member key of the node the screen showed when the reviewer decided
-    /// (#1215). The server works the members out when the request arrives, from the tree the
-    /// screens show; a row added since (another tab, another reviewer) is a member the reviewer
-    /// never saw, so a request whose list lacks a member is refused and the screen looks again.
-    /// Required on a node decision: absent is refused. Not read on a site decision.
+    /// Node scope: every member of the node the screen showed when the reviewer decided, with its
+    /// key and whether the release gate held it then (#1215, #1225). The server works the members
+    /// out when the request arrives, from the tree the screens show; a row added since (another
+    /// tab, another reviewer) is a member the reviewer never saw, and a member whose hold changed
+    /// makes the screen out of date, so a request whose list lacks a member or gives a different
+    /// hold is refused and the screen looks again. Required on a node decision: absent is
+    /// refused. Not read on a site decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seen_members: Option<Vec<String>>,
+    pub seen_members: Option<Vec<SeenMember>>,
 }
 
 /// One disposition as the UI's onboarding draft held it. The states and buckets are the strings
@@ -706,16 +717,31 @@ mod tests {
             "scope": { "node": "place:abc" },
             "state": "confirmed",
             "reason": "r",
-            "seen_members": ["k1", "k2"]
+            "seen_members": [
+                { "key": "k1", "held": false },
+                { "key": "k2", "held": true }
+            ]
         }))
         .unwrap();
         assert_eq!(
             new.seen_members,
-            Some(vec!["k1".to_string(), "k2".to_string()])
+            Some(vec![
+                SeenMember {
+                    key: "k1".to_string(),
+                    held: false,
+                },
+                SeenMember {
+                    key: "k2".to_string(),
+                    held: true,
+                },
+            ])
         );
         assert_eq!(
             serde_json::to_value(&new).unwrap()["seen_members"],
-            serde_json::json!(["k1", "k2"])
+            serde_json::json!([
+                { "key": "k1", "held": false },
+                { "key": "k2", "held": true }
+            ])
         );
         new.seen_members = None;
         assert!(serde_json::to_value(&new)

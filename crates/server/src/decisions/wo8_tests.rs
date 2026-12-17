@@ -1092,16 +1092,30 @@ fn key_of_rule(entry: &InspectionEntry, rule: &str) -> String {
         .clone()
 }
 
-/// Every member key of a node as the screens' tree holds it now (#1215): the reviewed report's
-/// tree, which holds the rows the reviewer added and the splits made.
-pub(super) fn reviewed_members(state: &AppState, pid: &str, node_id: &str) -> Vec<String> {
+/// Every member of a node as the screens' tree holds it now (#1215, #1225): the reviewed
+/// report's tree, which holds the rows the reviewer added and the splits made, with each
+/// member's key and held flag read from the release gate's hold set.
+pub(super) fn reviewed_members(state: &AppState, pid: &str, node_id: &str) -> Vec<SeenMember> {
     let latest = state.inspections.latest(pid).expect("an inspection");
     let (_, reviewed) = crate::edits::routes::review_of(state, pid, &latest);
+    let held = crate::release_gate::holds::hold_set_with(
+        &reviewed,
+        Some(crate::export_rules::test_support::bundled_rules()),
+    )
+    .awaiting_a_ruling;
     reviewed
         .report()
         .tree
         .as_ref()
-        .map(|t| t.batch_members(node_id))
+        .map(|t| {
+            t.batch_members(node_id)
+                .into_iter()
+                .map(|key| SeenMember {
+                    held: held.contains(&key),
+                    key,
+                })
+                .collect()
+        })
         .unwrap_or_default()
 }
 

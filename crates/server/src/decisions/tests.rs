@@ -104,8 +104,28 @@ pub(super) fn node_req_seen(
     reason: &str,
 ) -> NewDecisionReq {
     let mut req = node_req(node_id, state, reason);
-    req.seen_members = Some(tree.batch_members(node_id));
+    req.seen_members = Some(
+        tree.batch_members(node_id)
+            .into_iter()
+            .map(|key| SeenMember { key, held: false })
+            .collect(),
+    );
     req
+}
+
+/// Every member of `node_id` in `tree`, with the keys in `held` sent as held and the rest not.
+pub(super) fn seen_with_held(
+    tree: &ReviewTree,
+    node_id: &str,
+    held: &[&str],
+) -> Vec<SeenMember> {
+    tree.batch_members(node_id)
+        .into_iter()
+        .map(|key| SeenMember {
+            held: held.contains(&key.as_str()),
+            key,
+        })
+        .collect()
 }
 
 pub(super) fn site_req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
@@ -951,7 +971,7 @@ pub(super) async fn with_seen_members(
         return body;
     }
     let base = decisions_uri.trim_end_matches("/decisions");
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: Vec<serde_json::Value> = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
         let mut uri = format!("{base}/review/sites?node={}", query_value(&node));
@@ -964,7 +984,10 @@ pub(super) async fn with_seen_members(
             break;
         }
         for row in page["rows"].as_array().unwrap() {
-            seen.push(row["site_key"].as_str().unwrap().to_string());
+            seen.push(serde_json::json!({
+                "key": row["site_key"].as_str().unwrap(),
+                "held": !row["held"].is_null(),
+            }));
         }
         match page["next_cursor"].as_str() {
             Some(c) => cursor = Some(c.to_string()),
@@ -2040,16 +2063,13 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
 
     // A decision without a reason is refused: a place with carried rules is a batch.
     let uri = format!("/api/projects/{pid}/decisions");
+    let mut no_reason = node_req_seen(tree, &place, DecisionState::Confirmed, "");
+    no_reason.seen_members = Some(seen_with_held(tree, &place, &[held.as_str()]));
     let (status, _) = call(
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req_seen(
-            tree,
-            &place,
-            DecisionState::Confirmed,
-            "",
-        ))))),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(no_reason)))),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -2060,6 +2080,7 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
         DecisionState::Confirmed,
         "one secret, four rules",
     );
+    req.seen_members = Some(seen_with_held(tree, &place, &[held.as_str()]));
     req.except = vec![unticked.clone()];
     let (status, body) = call(
         &app,
@@ -2103,6 +2124,7 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
         DecisionState::MergedInto(carrier.clone()),
         "same thing",
     );
+    merge.seen_members = Some(seen_with_held(tree, &place, &[held.as_str()]));
     merge.key = String::new();
     let (status, _) = call(
         &app,
