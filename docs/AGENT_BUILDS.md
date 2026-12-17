@@ -34,7 +34,8 @@ repeats and the push is rejected.
 | `openrouter_model` | none | Only with `provider=openrouter`: a slug matching `^deepseek/[a-z0-9][a-z0-9._:-]{0,80}$`. Must be empty with `provider=anthropic`. |
 | `base` | `feat/audit-report-export` | The branch the agent builds on and the draft PR targets. A plain branch name that exists; never `main`, never a `refs/` or `heads/` spelling. |
 | `max_turns` | 200 | Cap on agent turns, 1 to 1000. |
-| `max_budget_usd` | 15 | Cap on the run's spend, above 0 and at most 50. |
+| `max_budget_usd` | 15 | Cap on the run's spend, above 0 and at most 50. Claude Code's own estimate: for provider `openrouter` it is forced to 50 and `max_cost_usd` decides. |
+| `max_cost_usd` | 2 | Provider `openrouter` only: cap in USD on the cost metered at OpenRouter's prices, above 0 and at most 10. |
 | `smoke` | false | One turn, a fixed trivial prompt, no commits, no image build, budget 1. The first run to make: it confirms the model id and the flags for a few cents. Publish posts only the usage comment. |
 
 Every input is checked by the gate as a whole string on one line.
@@ -238,6 +239,38 @@ already be pasted into the issue body by the PO) and prefers the approach the br
   `timeout-minutes` stop a run that loops.
 - One run per issue at a time (a `concurrency` group per issue; nothing is cancelled). GitHub gives
   no cheap cap on runs across different issues; dispatch one at a time unless you want several.
+
+### DeepSeek runs: the real cost meter and cap
+
+Claude Code prices every token at its own Anthropic table, so `--max-budget-usd` ends a long
+DeepSeek run at a made-up cost: one #1104 build was stopped at a "$15.23" estimate that was about
+$0.17 off-peak at OpenRouter's prices (430k input, 68k output and 22.8M cache-read tokens). For
+provider `openrouter` the workflow therefore meters the run itself:
+
+- **Prices.** The step "Read the model's prices" fetches OpenRouter's public models list
+  (`https://openrouter.ai/api/v1/models`, no key is sent) and `scripts/agent-build-prices.sh` takes
+  the pinned model's `prompt`, `completion` and `input_cache_read` prices, plus its weekday UTC
+  windows (`overrides`, where the price can double). The cache write price is the prompt price (the
+  list has no separate field). The log line names the model and the prices. If the fetch fails, the
+  list is odd or the model is missing, `ci/agent-build/openrouter-prices.json` is used: the HIGHEST
+  known price of each kind, no time windows, and the log says FALLBACK. A run never starts with no
+  price: with no usable fallback the step fails. Refresh the fallback from the list now and then; it
+  only matters when a live read fails.
+- **Meter.** `scripts/agent-build-progress.sh` counts each assistant message's usage once by
+  `message.id` (a repeated id adds only what grew), prices it at the price in effect at that moment
+  and prints `turn N, cost $x.xx` every 10 turns. The `done` line shows the metered cost.
+- **Cap.** Input `max_cost_usd` (default 2, at most 10, openrouter only). When the metered cost
+  passes it the script sends SIGTERM to the claude run (`timeout` passes it on); the last log line is
+  `done: stopped at the real cost cap ($x.xx of $y)`. The run is red (claude exits non-zero) and the
+  commits made so far are still published. Claude Code's own `--max-budget-usd` is set to 50 for
+  openrouter runs, so its wrong estimate never stops them. Anthropic runs are unchanged.
+- **Usage comment.** It leads with `Cost (OpenRouter prices at run time)`, says when the cap stopped
+  the run, and labels Claude Code's figure as Anthropic-priced and wrong for this model. The meter
+  writes `cost.json` (numbers only) into the agent-out artifact; publish coerces it like the result.
+  A run whose output the key scan withheld has no cost line.
+- Not covered: the clock for the price windows is the runner's, read when each event arrives, and the
+  OpenRouter dashboard is still the bill. `scripts/test-agent-build-cost.sh` tests all of this with a
+  stub price list and no network.
 
 ## First runs
 
