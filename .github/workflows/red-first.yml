@@ -57,7 +57,7 @@ permissions:
 
 jobs:
   # Finds the PR's issue and keeps it only when it has the check:script label. Holds the read-only
-  # token for `gh`; checks out no PR code beyond the helper script.
+  # token for `gh`; checks out no PR code at all, only the grading code (grader/, see below).
   resolve:
     name: Find the check:script spec
     runs-on: ubuntu-latest
@@ -70,8 +70,12 @@ jobs:
       head: ${{ steps.resolve.outputs.head }}
       base_ref: ${{ steps.resolve.outputs.base_ref }}
     steps:
+      # The grading code (#1395, ruling 1): the trusted ref the dispatch was started on, or on a
+      # `pull_request` run the PR's base. Every red-first.py call below is this copy.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || github.base_ref }}
+          path: grader
           persist-credentials: false
       - name: Resolve the issue and its spec
         id: resolve
@@ -83,7 +87,7 @@ jobs:
           # the head input and the branch this run is from, checked against the PR.
           EXPECT_HEAD: ${{ github.event_name == 'workflow_dispatch' && inputs.head || '' }}
           EXPECT_BASE: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || '' }}
-        run: python3 scripts/red-first.py resolve --repo "$REPO" --pr "$PR" --out "$RUNNER_TEMP/spec" --expect-head "$EXPECT_HEAD" --expect-base "$EXPECT_BASE"
+        run: python3 grader/scripts/red-first.py resolve--repo "$REPO" --pr "$PR" --out "$RUNNER_TEMP/spec" --expect-head "$EXPECT_HEAD" --expect-base "$EXPECT_BASE"
       - name: Upload the spec
         if: steps.resolve.outputs.applies == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -105,12 +109,20 @@ jobs:
       # One target folder for the base tree and the head, so the second build reuses the first.
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
-      # The exact head the PR was opened at, with its history to find the merge base. No token
-      # is kept in the checkout and none is in this job's environment.
+      # The exact head the PR was opened at, with its history to find the merge base. It is the code
+      # under test only. No token is kept in the checkout and none is in this job's environment.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.resolve.outputs.head }}
           fetch-depth: 0
+          persist-credentials: false
+      # The grading code, checked out apart from the PR's tree. Every script this job runs is from
+      # here (red-first.py, red-first-run.sh and the ci-*.sh installers); nothing from the PR head
+      # runs except the tests the story names and the build they need.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || github.base_ref }}
+          path: grader
           persist-credentials: false
       - name: Download the spec
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -118,11 +130,11 @@ jobs:
           name: red-first-spec
           path: ${{ runner.temp }}/spec
       - name: Free disk space
-        run: ./scripts/ci-free-disk.sh
+        run: ./grader/scripts/ci-free-disk.sh
       - name: Install system packages
-        run: ./scripts/ci-apt-deps.sh
+        run: ./grader/scripts/ci-apt-deps.sh
       - name: Install typst (pinned)
-        run: ./scripts/ci-install-typst.sh
+        run: ./grader/scripts/ci-install-typst.sh
       - name: Read the pinned toolchain
         id: toolchain
         run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
@@ -132,14 +144,14 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install cargo-nextest (pinned)
-        run: ./scripts/ci-install-nextest.sh
+        run: ./grader/scripts/ci-install-nextest.sh
 
       - name: Plan the run
         id: plan
         env:
           HEAD: ${{ needs.resolve.outputs.head }}
           BASE_REF: ${{ needs.resolve.outputs.base_ref }}
-        run: python3 scripts/red-first.py prepare --spec "$RUNNER_TEMP/spec/spec.json" --head "$HEAD" --base-ref "$BASE_REF" --out "$RUNNER_TEMP/rf"
+        run: python3 grader/scripts/red-first.py prepare--spec "$RUNNER_TEMP/spec/spec.json" --head "$HEAD" --base-ref "$BASE_REF" --out "$RUNNER_TEMP/rf"
 
       # "base": the merge base with only the PR's test files added. The new tests must fail here.
       - name: First run, base with the PR's test files
@@ -150,8 +162,8 @@ jobs:
           FILTERSET: ${{ steps.plan.outputs.filterset }}
         run: |
           git worktree add --detach "$RUNNER_TEMP/base-tree" "$MERGE_BASE"
-          python3 scripts/red-first.py overlay --plan "$RUNNER_TEMP/rf/plan.json" --dst "$RUNNER_TEMP/base-tree"
-          ./scripts/red-first-run.sh "$RUNNER_TEMP/base-tree" "$RUNNER_TEMP/rf" first
+          python3 grader/scripts/red-first.py overlay --plan "$RUNNER_TEMP/rf/plan.json" --dst "$RUNNER_TEMP/base-tree"
+          ./grader/scripts/red-first-run.sh "$RUNNER_TEMP/base-tree" "$RUNNER_TEMP/rf" first
 
       # "mutant": the head with the PO's mutants applied. The new tests must fail here.
       - name: First run, head with the mutant
@@ -160,8 +172,8 @@ jobs:
           PKG_ARGS: ${{ steps.plan.outputs.pkg_args }}
           FILTERSET: ${{ steps.plan.outputs.filterset }}
         run: |
-          python3 scripts/red-first.py mutate --plan "$RUNNER_TEMP/rf/plan.json"
-          ./scripts/red-first-run.sh . "$RUNNER_TEMP/rf" first
+          python3 grader/scripts/red-first.py mutate --plan "$RUNNER_TEMP/rf/plan.json"
+          ./grader/scripts/red-first-run.sh . "$RUNNER_TEMP/rf" first
           git checkout -- .
           test -z "$(git status --porcelain --untracked-files=no)"
 
@@ -170,7 +182,7 @@ jobs:
         env:
           PKG_ARGS: ${{ steps.plan.outputs.pkg_args }}
           FILTERSET: ${{ steps.plan.outputs.filterset }}
-        run: ./scripts/red-first-run.sh . "$RUNNER_TEMP/rf" head
+        run: ./grader/scripts/red-first-run.sh . "$RUNNER_TEMP/rf" head
 
       - name: Verdict
         if: always()
@@ -180,7 +192,7 @@ jobs:
           # dispatch that is the trusted integration branch it was started on.
           GRADER_REF: ${{ github.ref_name }}
           GRADER_SHA: ${{ github.sha }}
-        run: python3 scripts/red-first.py verdict --plan "$RUNNER_TEMP/rf/plan.json" --first "$RUNNER_TEMP/rf/first" --head-run "$RUNNER_TEMP/rf/head" --head "$HEAD" --grader-ref "$GRADER_REF" --grader-sha "$GRADER_SHA" --out "$RUNNER_TEMP/rf/result.json"
+        run: python3 grader/scripts/red-first.py verdict--plan "$RUNNER_TEMP/rf/plan.json" --first "$RUNNER_TEMP/rf/first" --head-run "$RUNNER_TEMP/rf/head" --head "$HEAD" --grader-ref "$GRADER_REF" --grader-sha "$GRADER_SHA" --out "$RUNNER_TEMP/rf/result.json"
 
       # Keyed by the head SHA, so story-check.sh reads the result of exactly this head.
       - name: Upload the result

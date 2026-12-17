@@ -185,10 +185,11 @@ the PR body) has the label, and stops in seconds on every other pull request. A 
   no `write` permission. The job that runs the PR's
   code holds `contents: read` only (the `pull-requests` and `issues` read access that `gh` needs is
   on the resolve job alone), and its checkout keeps no credentials. On a `pull_request` run the
-  helper scripts come from the PR's own checkout, so a PR that edits `.github/` or `scripts/red-first*`
-  could rig its own result; story-check's `paths` check and the owner's review of `.github/` are
-  what stop that, and a script-checked story never lists those paths. On a dispatched run (agent
-  PRs, below) the workflow file comes from the trusted branch instead. The same holds for the PR's
+  helper scripts come from a separate checkout of the PR's base (`grader/`), and on a dispatched
+  run (agent PRs, below) from the trusted branch the run was started on. No `red-first.py`,
+  `red-first-run.sh` or `ci-*.sh` script is ever run from the PR's own checkout, so a PR that edits
+  `scripts/red-first*` cannot rig its own result; the PR's tree is the code under test, and nothing
+  from it runs but the tests the story names and the build they need. The same holds for the PR's
   own test code: it runs before the verdict and could tell the first run from the second. A
   mechanical red-first check cannot stop a test that games the two runs, so the spot audit of
   the PR's tests is the control against that.
@@ -217,7 +218,13 @@ run of the same workflow exists.
   as before; that base tree is code under test only, never grading code.
 - `result.json` records `grader_ref` (the ref the run came from) and `grader_sha` (its commit).
   `scripts/story-check.sh` is to refuse a result whose `grader_ref` is not `main` or
-  `feat/audit-report-export` (that check comes in a later change).
+  `feat/audit-report-export` (that check comes in a later change). On a `pull_request` run
+  `grader_ref` is the truthful merge ref, so story-check will refuse those results on purpose:
+  agent PRs use the dispatched run.
+- The grading code is a separate checkout (`grader/`) of the dispatch ref, or of the PR's base on
+  `pull_request`. Resolve, prepare, overlay, mutate, verdict, `red-first-run.sh` and the `ci-*.sh`
+  installers all run from it, and the PR head is checked out beside it as the code under test.
+  `scripts/test-red-first.sh` pins that every such call is the `grader/` copy.
 - A PR that is not a `check:script` story ends green in seconds after the resolve job, and the
   summary says "not a check:script story". A `check:script` story gets the real run; the result
   artifact is still `red-first-result-<head sha>`.

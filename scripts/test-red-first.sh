@@ -439,6 +439,17 @@ else
   printf '%s\n' "$conc_block" | grep -q 'github\.event\.pull_request\.number' || fail "the concurrency group does not use the PR number on pull_request"
   printf '%s\n' "$conc_block" | grep -q 'github\.event_name' || fail "the concurrency group does not tell a dispatch from a pull_request, so the two could cancel each other"
   grep -q -- '--expect-head' "$T/wf" || fail "the resolve step does not pass the dispatched head to the check"
+  # Ruling 1: the grading code is a separate checkout of the trusted ref (the dispatch ref, or the PR's
+  # base on pull_request), never the PR's own checkout. Nothing from the PR head runs but the tests.
+  grep -q -E '^[[:space:]]+path:[[:space:]]*grader[[:space:]]*$' "$T/wf" || fail "no checkout of the grading code into grader/"
+  grep -q 'github\.base_ref' "$T/wf" || fail "the grader checkout does not use the PR's base on pull_request"
+  grep -q -E "github\.event_name == 'workflow_dispatch' && github\.ref" "$T/wf" || fail "the grader checkout does not use the dispatch ref on a dispatch"
+  n_checkout="$(grep -c 'uses: actions/checkout@' "$T/wf")"
+  n_nocred="$(grep -c 'persist-credentials: false' "$T/wf")"
+  [ "$n_checkout" -eq "$n_nocred" ] || fail "a checkout keeps its credentials ($n_checkout checkouts, $n_nocred with persist-credentials: false)"
+  own_script="$(grep -E 'red-first\.py|red-first-run\.sh|scripts/ci-' "$T/wf" | grep -v -E 'grader/scripts/' || true)"
+  [ -z "$own_script" ] || { echo "$own_script" > "$T/out"; fail "a step runs a script from the PR checkout, not the grader copy"; }
+  [ "$(grep -c 'python3 grader/scripts/red-first.py' "$T/wf")" -ge 5 ] || fail "resolve, prepare, overlay, mutate and verdict must all run python3 grader/scripts/red-first.py"
   grep -q -- '--grader-ref "\$GRADER_REF"' "$T/wf" || fail "the verdict step does not record the grader ref"
   grep -q -- '--grader-sha "\$GRADER_SHA"' "$T/wf" || fail "the verdict step does not record the grader sha"
   grep -q -- '--expect-base' "$T/wf" || fail "the resolve step does not pass the base ref the run is on to the check"
