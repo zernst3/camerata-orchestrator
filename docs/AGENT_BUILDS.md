@@ -150,17 +150,21 @@ dispatched on feature branches before they reached `main`. GitHub also creates `
 the draft PR in an approval-required state; those held runs are expected noise, are never approved and
 expire after 30 days. Read the diff before you trust the result: CI runs the agent's code.
 
-**Red first (#1395).** The publish job also dispatches `red-first.yml`, but on the PR's BASE branch
-(`--ref <base>`, not the agent branch) with `-f pr=<PR number> -f head=<the head sha it just pushed>`.
-The red-first check is a guard: run from the base, the workflow file and `scripts/red-first.py` are
-the base's copy, so a builder's branch cannot change the check that judges it (and `scripts/red-first*`
+**Red first (#1395).** The publish job also dispatches `red-first.yml`, but on a trusted integration
+branch, never the agent branch and never the build's base input: `main` when the PR's base is `main`,
+`feat/audit-report-export` otherwise. A fixed rule in the script picks it, because a round build's
+base is the previous agent branch, whose copy of `red-first.py` would grade its own PR. The dispatch
+carries `-f pr=<PR number> -f head=<the head sha it just pushed>`.
+The red-first check is a guard: run from the trusted branch, the workflow file and `scripts/red-first.py` are
+that branch's copy, so a builder's branch cannot change the check that judges it (and `scripts/red-first*`
 is a protected path, so a builder cannot edit it on its branch either). The run reads the PR's code
 only as the code under test. Its resolve job refuses, with a plain reason, a head that differs from
-`head`, a PR that is closed and a PR based on another branch than the run's. A PR that is not a
+`head`, a PR that is closed and a PR whose base is neither the trusted branch nor an `agent/` or
+`claude/` branch. A PR that is not a
 `check:script` story ends green in seconds ("not a check:script story"). The `pull_request` copy of
 the job stays for PRs a person opens; on an agent PR it sits at `action_required`, which is expected
 and ignored by the EM's readiness check when a green dispatched run exists. This dispatch is separate
-and non-fatal like the three above. It needs the base branch's `red-first.yml` to carry
+and non-fatal like the three above. It needs the trusted branch's `red-first.yml` to carry
 `workflow_dispatch:` with the `pr` and `head` inputs, so the red-first feat PR must land first; until
 it does, GitHub refuses the dispatch and the publish run logs the warning and names it in the comment.
 

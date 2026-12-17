@@ -129,6 +129,29 @@ if grep -F '[red-first.yml]' "$base/gh.log" | grep -qF '[agent/7-555]'; then fai
 [ "$(grep -n 'workflow\] \[run' "$base/gh.log" | head -1 | cut -d: -f1)" -gt "$(grep -n 'pr\] \[create' "$base/gh.log" | head -1 | cut -d: -f1)" ] || fail "CI dispatched before the PR"
 START="$NEW_TIP"   # later bundles are cut from the new tip
 
+# The ref Red first is dispatched on comes from a fixed rule (#1395, ruling 1 amended): main when the
+# PR's base is main, feat/audit-report-export otherwise. It is never the build's base input (a round
+# build's base is the previous agent branch, whose copy of red-first.py would grade its own PR) and
+# never the agent branch.
+red_first_ref() { grep -F '[red-first.yml]' "$base/gh.log" | sed -n 's/.*\[--ref\] \[\([^]]*\)\].*/\1/p'; }
+# a feat base dispatches on feat
+[ "$(red_first_ref)" = "$BASE" ] || fail "a feat base did not dispatch red-first.yml on feat: $(red_first_ref)"
+# an agent-branch base (a round build) dispatches on feat, not on that agent branch
+reset_origin; git push -q origin "$START:refs/heads/agent/6-444"; git fetch -q origin
+make_bundle agent/7-555 round; : > "$base/gh.log"
+BASE=agent/6-444 publish || fail "publish on an agent base failed: $(cat "$base/out")"
+[ "$(red_first_ref)" = "$BASE" ] || fail "an agent-branch base did not dispatch red-first.yml on feat: $(red_first_ref)"
+[ "$(red_first_ref)" != agent/6-444 ] || fail "red-first.yml was dispatched on the build's base input"
+[ "$(red_first_ref)" != agent/7-555 ] || fail "red-first.yml was dispatched on the agent branch"
+grep -qF '[--base] [agent/6-444]' "$base/gh.log" || fail "test setup: the PR was not based on the agent branch"
+# a main base dispatches on main
+reset_origin
+MAIN_START="$(git rev-parse origin/main)"; FEAT_START="$START"; START="$MAIN_START"
+make_bundle agent/7-555 mainwork; : > "$base/gh.log"
+BASE=main publish || fail "publish on a main base failed: $(cat "$base/out")"
+[ "$(red_first_ref)" = main ] || fail "a main base did not dispatch red-first.yml on main: $(red_first_ref)"
+START="$FEAT_START"; reset_origin
+
 # @mentions in the summary ping nobody: a zero-width space follows every @ in the PR body
 grep -q '@name' "$base/prbody.log" && fail "a raw @name reached the PR body"
 grep -q "@$(printf '\342\200\213')name" "$base/prbody.log" || fail "the @ was not broken with a zero-width space"

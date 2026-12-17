@@ -58,7 +58,9 @@ created="$(grep -n 'gh pr create' "$PUB" | head -1 | cut -d: -f1)"
 [ "$dispatch" -gt "$created" ] || fail "the dispatch is not after the PR creation"
 # Red first (#1395): dispatched on the PR's base, with the PR number and the head sha, as a separate
 # non-fatal dispatch. scripts/red-first* is a protected path, in the check and in the builder's prompt.
-grep -q 'gh workflow run red-first.yml --repo "\$REPO" --ref "\$BASE" -f "pr=' "$PUB" || fail "publish script does not dispatch red-first.yml on the base ref with pr"
+grep -q 'gh workflow run red-first.yml --repo "\$REPO" --ref "\$grader_ref" -f "pr=' "$PUB" || fail "publish script does not dispatch red-first.yml on the trusted grader ref with pr"
+grep -q 'gh workflow run red-first.yml.*--ref "\$BASE"' "$PUB" && fail "red-first.yml is dispatched on the build's base input"
+grep -q 'grader_ref=feat/audit-report-export' "$PUB" || fail "the trusted grader ref rule does not name feat/audit-report-export"
 grep -q -- '-f "head=' "$PUB" || fail "publish script does not pass head to red-first.yml"
 grep -A6 'gh workflow run red-first.yml' "$PUB" | grep -q '::warning::' || fail "a failed red-first dispatch does not log a warning"
 grep -A6 'gh workflow run red-first.yml' "$PUB" | grep -q 'status=1' && fail "a failed red-first dispatch fails the publish"
