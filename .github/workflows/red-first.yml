@@ -1,0 +1,170 @@
+name: Red first
+
+# The red-first proof of a `check:script` story (#1267, epic #1265). Runs on a pull request whose
+# linked issue carries the `check:script` label and holds a PO written `toml check-spec` block;
+# on every other pull request it stops after the first job, in seconds.
+#
+#   red_first = "base"    the merge base plus only the PR's test files must FAIL every `new_tests`
+#                         test, and the head must PASS them.
+#   red_first = "mutant"  the head with the PO's mutants applied must FAIL them (each `find` must
+#                         match exactly once), and the clean head must PASS them.
+#
+# The result is uploaded as the artifact `red-first-result-<head sha>`, which scripts/story-check.sh
+# reads (#1266). A new test that passes when it must fail makes the job red and names the test.
+# What the scripts do, and the limits of the check: docs/AGENT_BUILDS.md, "The red-first job".
+#
+# Trust: `pull_request`, never `pull_request_target`, so a fork's run has no write access either.
+# No job reads a secret. The token is read-only (no `write` permission anywhere). The job that
+# runs the PR's code gets no token at all in its environment and its checkout keeps no
+# credentials. This file and scripts/red-first* are guard files: a PR that changes them is not a
+# script-checked story (its `paths` cannot cover them without the owner's review).
+#
+# Every action is pinned to a full commit SHA, the version in the trailing comment.
+
+on:
+  pull_request:
+    # `ci/**` as a base lets a throwaway proof PR be stacked on a branch that holds this file.
+    branches: [main, feat/audit-report-export, "ci/**"]
+
+# One run per pull request: a new push replaces the older run, which tested a commit nobody merges.
+concurrency:
+  group: red-first-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# Read the files only. `gh` needs pull-requests and issues read in the resolve job alone; the job
+# that runs the PR's code never gets them.
+permissions:
+  contents: read
+
+jobs:
+  # Finds the PR's issue and keeps it only when it has the check:script label. Holds the read-only
+  # token for `gh`; checks out no PR code beyond the helper script.
+  resolve:
+    name: Find the check:script spec
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      applies: ${{ steps.resolve.outputs.applies }}
+      head: ${{ steps.resolve.outputs.head }}
+      base_ref: ${{ steps.resolve.outputs.base_ref }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Resolve the issue and its spec
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 scripts/red-first.py resolve --repo "$REPO" --pr "$PR" --out "$RUNNER_TEMP/spec"
+      - name: Upload the spec
+        if: steps.resolve.outputs.applies == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: red-first-spec
+          path: ${{ runner.temp }}/spec/spec.json
+          retention-days: 14
+
+  red-first:
+    name: Red first
+    needs: resolve
+    if: ${{ needs.resolve.outputs.applies == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: always
+      # One target folder for the base tree and the head, so the second build reuses the first.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      # The exact head the PR was opened at, with its history to find the merge base. No token
+      # is kept in the checkout and none is in this job's environment.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.resolve.outputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download the spec
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: red-first-spec
+          path: ${{ runner.temp }}/spec
+      - name: Free disk space
+        run: ./scripts/ci-free-disk.sh
+      - name: Install system packages
+        run: ./scripts/ci-apt-deps.sh
+      - name: Install typst (pinned)
+        run: ./scripts/ci-install-typst.sh
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95.0 branch
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install cargo-nextest (pinned)
+        run: ./scripts/ci-install-nextest.sh
+
+      - name: Plan the run
+        id: plan
+        env:
+          HEAD: ${{ needs.resolve.outputs.head }}
+          BASE_REF: ${{ needs.resolve.outputs.base_ref }}
+        run: python3 scripts/red-first.py prepare --spec "$RUNNER_TEMP/spec/spec.json" --head "$HEAD" --base-ref "$BASE_REF" --out "$RUNNER_TEMP/rf"
+
+      # "base": the merge base with only the PR's test files added. The new tests must fail here.
+      - name: First run, base with the PR's test files
+        if: steps.plan.outputs.mode == 'base'
+        env:
+          MERGE_BASE: ${{ steps.plan.outputs.merge_base }}
+          PKG_ARGS: ${{ steps.plan.outputs.pkg_args }}
+          FILTERSET: ${{ steps.plan.outputs.filterset }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base-tree" "$MERGE_BASE"
+          python3 scripts/red-first.py overlay --plan "$RUNNER_TEMP/rf/plan.json" --dst "$RUNNER_TEMP/base-tree"
+          ./scripts/red-first-run.sh "$RUNNER_TEMP/base-tree" "$RUNNER_TEMP/rf" first
+
+      # "mutant": the head with the PO's mutants applied. The new tests must fail here.
+      - name: First run, head with the mutant
+        if: steps.plan.outputs.mode == 'mutant'
+        env:
+          PKG_ARGS: ${{ steps.plan.outputs.pkg_args }}
+          FILTERSET: ${{ steps.plan.outputs.filterset }}
+        run: |
+          python3 scripts/red-first.py mutate --plan "$RUNNER_TEMP/rf/plan.json"
+          ./scripts/red-first-run.sh . "$RUNNER_TEMP/rf" first
+          git checkout -- .
+          test -z "$(git status --porcelain --untracked-files=no)"
+
+      # Both modes: the clean head. The new tests must pass here.
+      - name: Second run, the clean head
+        env:
+          PKG_ARGS: ${{ steps.plan.outputs.pkg_args }}
+          FILTERSET: ${{ steps.plan.outputs.filterset }}
+        run: ./scripts/red-first-run.sh . "$RUNNER_TEMP/rf" head
+
+      - name: Verdict
+        if: always()
+        env:
+          HEAD: ${{ needs.resolve.outputs.head }}
+        run: python3 scripts/red-first.py verdict --plan "$RUNNER_TEMP/rf/plan.json" --first "$RUNNER_TEMP/rf/first" --head-run "$RUNNER_TEMP/rf/head" --head "$HEAD" --out "$RUNNER_TEMP/rf/result.json"
+
+      # Keyed by the head SHA, so story-check.sh reads the result of exactly this head.
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: red-first-result-${{ needs.resolve.outputs.head }}
+          path: |
+            ${{ runner.temp }}/rf/result.json
+            ${{ runner.temp }}/rf/plan.json
+            ${{ runner.temp }}/rf/first.log
+            ${{ runner.temp }}/rf/head.log
+          if-no-files-found: warn
+          retention-days: 14

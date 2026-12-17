@@ -153,8 +153,55 @@ estimate, not the bill; the Anthropic console has the bill. The comment is poste
 when the agent made no commits, when it failed or timed out (the comment then says so and gives the
 exit code) and when the push or the PR creation failed.
 
+## The red-first job
+
+`.github/workflows/red-first.yml` proves red first for a story labelled `check:script` (#1267, epic
+#1265). The PO writes a `toml check-spec` block in the issue body at refinement; the job reads it,
+never the PR. It runs on a pull request whose linked issue (a closing keyword, or `Issue #N` in
+the PR body) has the label, and stops in seconds on every other pull request. A PR that links two
+`check:script` issues, or an issue with no spec or two specs, makes the job red.
+
+- `red_first = "base"`: the job checks out the merge base, adds only the PR's test files (every
+  changed file under a `tests/` folder, a fixture or snapshot included, and a `.rs` file named
+  `tests.rs`, `*_tests.rs` or `*_test.rs`) and runs
+  `new_tests`. Each must fail. A build error there counts as a failure, since a test of a new API
+  cannot compile on the base. Then it runs them on the head, where each must pass. Tests written
+  inline in a source file cannot be split from the fix, so such a story uses `mutant`.
+- `red_first = "mutant"`: it applies each `{ file, find, replace }` to the head. Each `find` must
+  match exactly once in its file, or the job fails; a mutant may not touch `.git` or `.github`.
+  The new tests must fail with the mutant (a mutant that does not compile is red, because it proves
+  nothing), then pass on the clean head.
+- A test that passes when it must fail turns the job red and the log names it. A test not found in
+  the run is red too.
+- Each test name is `binary::test` for an integration test or its full module path for a lib test.
+  Only letters, digits, `_` and `::` are accepted, because the names reach a nextest filterset. The
+  job tests only the crates that own the test files and the mutant files (`-p`), not the workspace.
+- The result is uploaded as the artifact `red-first-result-<head sha>`: `result.json` (`ok`, the
+  reason, each test's status on the first run and on the head, the mode, the issue and
+  `spec_sha256`), `plan.json` and both logs. `scripts/story-check.sh` (#1266) reads it. The hash
+  is the SHA-256 of the text between the fences with CRLF turned into LF, the last newline
+  included; story-check compares it with the PO's `check-spec sha256:` comment, the job does not.
+- Trust: `pull_request` only, no secret anywhere, no `write` permission. The job that runs the PR's
+  code holds `contents: read` only (the `pull-requests` and `issues` read access that `gh` needs is
+  on the resolve job alone), and its checkout keeps no credentials. The job runs the
+  helper scripts from the PR's own checkout, so a PR that edits `.github/` or `scripts/red-first*`
+  could rig its own result; story-check's `paths` check and the owner's review of `.github/` are
+  what stop that, and a script-checked story never lists those paths. The same holds for the PR's
+  own test code: it runs before the verdict and could tell the first run from the second. A
+  mechanical red-first check cannot stop a test that games the two runs, so the spot audit of
+  the PR's tests is the control against that.
+- It cannot be started by hand: GitHub lists a `workflow_dispatch` workflow only once its file is on
+  the default branch, so the job is `pull_request` only. Its base list includes `ci/**` so a proof
+  PR can be stacked on a branch holding the file.
+
+`scripts/red-first.py` holds the logic (Python 3.11 or newer, standard library only) and
+`scripts/red-first-run.sh` runs nextest once and keeps the output. `scripts/test-red-first.sh` tests
+both with throwaway git repos and a stub `gh` and `cargo`, and checks the workflow's trust rules
+(no secrets, no `pull_request_target`, no write permission, the run job holding `contents: read`
+only, every action pinned to a SHA).
+
 ## Tests
 
-`scripts/test-agent-build-gate.sh` and `scripts/test-agent-build-publish.sh` run in the Script tests
+`scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh` and `scripts/test-red-first.sh` run in the Script tests
 job (`scripts/ci-script-tests.sh` finds them by the glob). The publish test builds its bundle with
 `scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.
