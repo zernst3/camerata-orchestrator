@@ -104,6 +104,33 @@ fn store_finder_line(store: &RunStore, key: &str, model: &str, cost_usd: Option<
             text: String::new(),
             members: Vec::new(),
             batch_id: None,
+            problems: None,
+        })
+        .unwrap();
+}
+
+/// Keep a finder piece line that records how many problems the piece found.
+fn store_finder_piece_with_problems(
+    store: &RunStore,
+    key: &str,
+    model: &str,
+    cost_usd: f64,
+    problems: usize,
+) {
+    StageCheckpoint::new(&checkpoint_dir_of(store.dir()), "finder_acme/api")
+        .record_absorbed(&AbsorbedLine {
+            key: key.to_string(),
+            model: model.to_string(),
+            backend: "api".to_string(),
+            cost_usd: Some(cost_usd),
+            input_tokens: Some(5_000),
+            output_tokens: Some(500),
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            text: serde_json::json!({ "runs": [], "problems": problems }).to_string(),
+            members: Vec::new(),
+            batch_id: None,
+            problems: Some(problems),
         })
         .unwrap();
 }
@@ -525,7 +552,8 @@ fn an_unpriceable_stored_reply_is_left_out_of_the_average_not_counted_as_nothing
 }
 
 /// The plan an agent finder run keeps when its pre-flight priced the stages after the finder
-/// (#891): five pieces at $0.40, the joints at $0.10, the group review at $0.30 and the fix stage
+/// (#891 and the PR 1043 review follow-up): five pieces at $0.40, the joints at $0.10, the group
+/// review at $0.30, the rule fit judge at $0.20, the duplicate check at $0.10 and the fix stage
 /// of `acme/api` at $0.50.
 fn plan_with_later_stages() -> CheckpointPlan {
     use crate::cost_checkpoint::LaterStageFigure;
@@ -533,7 +561,7 @@ fn plan_with_later_stages() -> CheckpointPlan {
         pieces: 5,
         per_piece_usd: 0.4,
         joints_usd: 0.1,
-        later_stages_usd: 0.8,
+        later_stages_usd: 1.1,
         assumed_problems: Some(12),
         later_stages: vec![
             LaterStageFigure {
@@ -541,6 +569,18 @@ fn plan_with_later_stages() -> CheckpointPlan {
                 repo: String::new(),
                 model: "claude-sonnet-5-5".to_string(),
                 usd: Some(0.3),
+            },
+            LaterStageFigure {
+                kind: PartKind::RuleFit,
+                repo: String::new(),
+                model: "claude-sonnet-5-5".to_string(),
+                usd: Some(0.2),
+            },
+            LaterStageFigure {
+                kind: PartKind::DuplicateCheck,
+                repo: String::new(),
+                model: "claude-sonnet-5-5".to_string(),
+                usd: Some(0.1),
             },
             LaterStageFigure {
                 kind: PartKind::Fix,
@@ -576,23 +616,23 @@ fn an_agent_finder_run_that_stored_nothing_is_priced_in_full_from_its_plan() {
     let estimate = estimate_of(&store);
     assert!(estimate.not_priced.is_empty(), "{estimate:?}");
     assert!(
-        (estimate.usd - (5.0 * 0.4 + 0.1 + 0.3 + 0.5)).abs() < 1e-9,
+        (estimate.usd - (5.0 * 0.4 + 0.1 + 0.3 + 0.2 + 0.1 + 0.5)).abs() < 1e-9,
         "{estimate:?}"
     );
     let text = estimate.render();
     let line = estimate_line(&text);
-    assert!(line.contains("up to $2.90"), "{text}");
+    assert!(line.contains("up to $3.20"), "{text}");
     assert!(!line.contains("at least"), "{text}");
     assert!(
-        line.contains("acme/api: fix text and group review at $0.80, projected at API prices by the pre-flight"),
+        line.contains(
+            "acme/api: fix text, group review, rule fit judge and duplicate check at $1.10, \
+             projected at API prices by the pre-flight"
+        ),
         "{text}"
     );
     assert!(
-        text.contains(
-            "not in this figure: the rule fit judge and the duplicate check (their calls are known \
-             only once the finder has named its findings)"
-        ),
-        "{text}"
+        !text.contains("not in this figure"),
+        "every stage after the finder is priced from the assumed problems: {text}"
     );
     // What remains still lists every part.
     assert!(
@@ -653,10 +693,10 @@ fn a_later_stage_with_no_figure_is_named_not_priced() {
         ["group review (its model vendor/unpriced has no list price)"]
     );
     assert!(
-        (estimate.usd - (5.0 * 0.4 + 0.1 + 0.5)).abs() < 1e-9,
+        (estimate.usd - (5.0 * 0.4 + 0.1 + 0.2 + 0.1 + 0.5)).abs() < 1e-9,
         "{estimate:?}"
     );
-    assert!(estimate_line(&estimate.render()).contains("at least $2.60"));
+    assert!(estimate_line(&estimate.render()).contains("at least $2.90"));
 
     let (_s2, _g2) = state_dir();
     let older = CheckpointPlan {
@@ -707,5 +747,94 @@ fn a_later_stage_that_already_cost_its_figure_is_named_not_priced_never_free() {
     assert!(
         line.contains("not known") || line.contains("at least"),
         "{text}"
+    );
+}
+
+/// The PR 1043 review follow-up: a resume scales the stages after the finder by the problems
+/// the finder really found, against the problems the pre-flight assumed, as the live cost
+/// checkpoint already does. The finder is done and found half the assumed problems, so the group
+/// review left open is priced at half its pre-flight figure.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_scales_the_later_stages_by_the_problems_the_finder_found() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    for (repo, kind) in [
+        ("", PartKind::GroupReview),
+        ("", PartKind::RuleFit),
+        ("", PartKind::DuplicateCheck),
+        ("acme/api", PartKind::Fix),
+    ] {
+        store.set_part(repo, kind, PartStatus::Failed, None);
+    }
+    // The plan assumes 12 problems; the finder's finished pieces found 6 (3 each).
+    store_finder_piece_with_problems(&store, "piece-1", "claude-a", 0.4, 3);
+    store_finder_piece_with_problems(&store, "piece-2", "claude-a", 0.4, 3);
+    let estimate = estimate_of(&store);
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    // Every later stage at half its pre-flight figure: $1.10 x 6 / 12 = $0.55.
+    assert!(
+        (estimate.usd - 0.55).abs() < 1e-9,
+        "scaled by the problems found: {estimate:?}"
+    );
+    assert!(
+        estimate.basis.contains("6") && estimate.basis.contains("12"),
+        "the basis names the problems found and assumed: {}",
+        estimate.basis
+    );
+}
+
+/// While the finder is only part done, the problems found so far are scaled to the planned
+/// pieces before they are set against the pre-flight assumption, as the cost checkpoint does.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_scales_found_problems_to_the_planned_pieces_while_the_finder_is_open() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Pending);
+    store.set_part("", PartKind::Scan, PartStatus::Failed, None);
+    // One of five pieces finished and found 2 problems: 10 expected over the five pieces, against
+    // the 12 assumed, so $0.30 x 10 / 12 = $0.25 for the group review.
+    store_finder_piece_with_problems(&store, "piece-1", "claude-a", 0.4, 2);
+    let estimate = estimate_of(&store);
+    let later = (0.3 + 0.2 + 0.1 + 0.5) * 10.0 / 12.0;
+    let finder_left = 4.0 * 0.4 + 0.1;
+    assert!(
+        (estimate.usd - (finder_left + later)).abs() < 1e-9,
+        "expected {}: {estimate:?}",
+        finder_left + later
+    );
+}
+
+/// Fail closed: a stored piece written before the finder recorded its problem count does not
+/// scale the later stages to nothing; the pre-flight assumption stands.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_stored_piece_without_a_problem_count_keeps_the_preflight_figure() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    store_finder_line(&store, "piece-1", "claude-a", Some(0.4));
+    let estimate = estimate_of(&store);
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    assert!(
+        (estimate.usd - 0.3).abs() < 1e-9,
+        "the pre-flight group review figure stands: {estimate:?}"
+    );
+}
+
+/// Fail closed: a finder that finished and found no problems leaves the pre-flight figure
+/// standing rather than pricing the later stages at $0.00.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_finder_that_found_no_problems_keeps_the_preflight_figure_not_zero() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    store_finder_piece_with_problems(&store, "piece-1", "claude-a", 0.4, 0);
+    let estimate = estimate_of(&store);
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    assert!(
+        (estimate.usd - 0.3).abs() < 1e-9,
+        "never priced at nothing: {estimate:?}"
     );
 }

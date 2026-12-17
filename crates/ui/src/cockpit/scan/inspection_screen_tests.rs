@@ -457,8 +457,8 @@ async fn an_agent_project_shows_no_model_rows_a_locked_full_inspection_no_run_mo
         "{text}"
     );
     assert!(!text.contains("INCREMENTAL"), "{text}");
-    // The estimate is the Agent finder's: the finder stage with its pieces and joints calls, the
-    // stages after it (#891), and the line that names what is extra. Never the Engine's figure,
+    // The estimate is the Agent finder's: the finder stage with its pieces and joints calls and
+    // every stage after it (#891), priced from the assumed problems. Never the Engine's figure,
     // tokens, passes or rule count.
     let estimate = visible_text(&block(&html, "inspection-estimate"));
     assert!(
@@ -479,7 +479,11 @@ async fn an_agent_project_shows_no_model_rows_a_locked_full_inspection_no_run_mo
     assert!(!estimate.contains("most likely"), "{estimate}");
     assert!(estimate.contains("3 pieces, 1 joints call"), "{estimate}");
     assert!(
-        estimate.contains(camerata_ui_core::scan::inspection_run::AGENT_ESTIMATE_EXTRA),
+        estimate.contains("rule fit judge about $") && estimate.contains("duplicate check about $"),
+        "{estimate}"
+    );
+    assert!(
+        !estimate.contains("are extra and are not in the figure"),
         "{estimate}"
     );
     // GitHub #336: the label shows its basis.

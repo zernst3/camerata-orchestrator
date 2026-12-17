@@ -110,7 +110,12 @@ impl Shared<'_> {
 /// The recorded conversation of a finished piece: what a resume replays.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct StoredPiece {
+    #[serde(default)]
     pub runs: Vec<AgentRun>,
+    /// How many problems the finished piece found. `None` for a line written before this was
+    /// recorded, so a resume knows the count is not known rather than zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problems: Option<usize>,
 }
 
 /// What one piece produced.

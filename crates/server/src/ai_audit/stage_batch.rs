@@ -882,6 +882,7 @@ fn line_for(key: &str, resp: &LlmResponse) -> AbsorbedLine {
         text: resp.text.clone(),
         members: Vec::new(),
         batch_id: None,
+        problems: None,
     }
 }
 

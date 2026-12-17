@@ -3416,6 +3416,7 @@ mod resume_by_member {
                     round: "r1".to_string(),
                 }],
                 batch_id: None,
+                problems: None,
             })
             .unwrap();
 
@@ -3606,6 +3607,7 @@ mod resume_by_member {
             text: "I could not write these.".to_string(),
             members,
             batch_id: None,
+            problems: None,
         })
         .unwrap();
 

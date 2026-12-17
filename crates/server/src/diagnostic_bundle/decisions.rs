@@ -31,6 +31,8 @@ pub mod enums {
         "detail",
         "fix",
         "group_review",
+        "rule_fit",
+        "duplicate_check",
         "other",
         "merge",
         "export",

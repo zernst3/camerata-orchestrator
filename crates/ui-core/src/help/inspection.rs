@@ -139,10 +139,8 @@ pub fn estimate_topic(finder: ProjectFinder, backend: ProjectBackend) -> HelpTop
             ESTIMATE_TOPIC_ID,
             "The cost estimate",
             &[
-                "The figure is the finder stage, the group review and the fix stage. The rule \
-                 fit judge and the duplicate check are extra and are not in it: their work is \
-                 known only once the finder has named its findings. It is an estimate, not a \
-                 quote.",
+                "The figure is the finder stage, the group review, the rule fit judge, the \
+                 duplicate check and the fix stage. It is an estimate, not a quote.",
                 "It is built from the size of each repository: its pieces and the counted lines in \
                  them (the lines the inspection reads, blank lines left out). Earlier runs show how much model work a piece of that size \
                  takes. The figure prices that work at the API prices of the Finder model you \
@@ -150,9 +148,10 @@ pub fn estimate_topic(finder: ProjectFinder, backend: ProjectBackend) -> HelpTop
                  figure rests on the runs of every model and the screen says why it is less certain: few earlier inspections used that model. \
                  A repository cut into two or more pieces also \
                  gets one joints call, which looks across the pieces.",
-                "The group review and the fix stage are priced from the same plan, the way the \
-                 Engine finder's figure prices them. A stage whose model has no list price, or a \
-                 repository whose rules are not chosen yet, is named as not in the figure, never \
+                "The group review, the rule fit judge, the duplicate check and the fix stage are \
+                 priced from the same plan, the way the Engine finder's figure prices them, over \
+                 the problems the run estimate expects. A stage whose model has no list price, or \
+                 a repository whose rules are not chosen yet, is named as not in the figure, never \
                  counted as free.",
                 EFFORT_LINE,
                 "When the sizes cannot be read, the screen says the estimate is not available \
@@ -271,13 +270,12 @@ mod tests {
         let est = estimate_topic(ProjectFinder::Agent, ProjectBackend::Cli).body;
         // The figure is every stage the plan can price (#891); what it cannot is named.
         assert!(
-            est.contains("the finder stage, the group review and the fix stage"),
+            est.contains(
+                "the finder stage, the group review, the rule fit judge, the duplicate check and the fix stage"
+            ),
             "{est}"
         );
-        assert!(
-            est.contains("duplicate check are extra and are not in it"),
-            "{est}"
-        );
+        assert!(!est.contains("are extra and are not in it"), "{est}");
         assert!(!est.contains("finder stage only"), "{est}");
         assert!(!est.contains("tokens") && !est.contains("passes"), "{est}");
         // The estimate prices the picked model, and says when it is less certain (#693, #715).

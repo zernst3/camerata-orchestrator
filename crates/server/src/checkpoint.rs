@@ -207,6 +207,10 @@ pub struct AbsorbedLine {
     /// read under this key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_id: Option<String>,
+    /// The agent finder's problems a finished piece found, when the line is a finder piece.
+    /// `None` for every other stage and for a line written before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problems: Option<usize>,
 }
 
 /// One finding a call asked about: which finding, and how the reply names it. A resume reads a
@@ -584,6 +588,7 @@ mod tests {
             text: text.to_string(),
             members: Vec::new(),
             batch_id: None,
+            problems: None,
         }
     }
 

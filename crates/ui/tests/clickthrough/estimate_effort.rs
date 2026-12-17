@@ -84,12 +84,16 @@ fn a_raised_stage_effort_raises_that_stage_in_the_inspection_estimate() {
         base.contains("Finder stage about $") && base.contains("fix stage about $"),
         "the figure is every stage the plan prices: {base}"
     );
+    let estimate = stack.text("#inspection-estimate");
     assert!(
-        stack.text("#inspection-estimate").contains(
+        estimate.contains("rule fit judge about $") && estimate.contains("duplicate check about $"),
+        "{estimate}"
+    );
+    assert!(
+        !estimate.contains(
             "The rule fit judge and the duplicate check are extra and are not in the figure."
         ),
-        "{}",
-        stack.page_text()
+        "{estimate}"
     );
 
     // Settings, This project, Limits: the group review at high (its default is medium).

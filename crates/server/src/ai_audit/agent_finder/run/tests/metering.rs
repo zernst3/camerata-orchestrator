@@ -170,6 +170,7 @@ fn a_stored_finder_record_reads_back_as_one_row_without_counting_its_cache_twice
         text: String::new(),
         members: Vec::new(),
         batch_id: None,
+        problems: None,
     };
     let usage = super::super::line_usage(&line);
     let meter = UsageMeter::default();

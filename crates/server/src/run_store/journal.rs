@@ -337,6 +337,14 @@ fn stage_prefixes() -> &'static Vec<(PartKind, String)> {
                 PartKind::GroupReview,
                 head(crate::ai_audit::group_review::rule_summary_system_prompt()),
             ),
+            (
+                PartKind::RuleFit,
+                head(crate::rule_fit::judge::system_prompt()),
+            ),
+            (
+                PartKind::DuplicateCheck,
+                head(crate::possible_duplicate::check::system_prompt()),
+            ),
         ]
     })
 }

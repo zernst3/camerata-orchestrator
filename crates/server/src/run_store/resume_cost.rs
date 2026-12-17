@@ -15,12 +15,11 @@
 //!   and the agent finder's pre-flight plan (pieces, the cost of one piece, the joints calls),
 //!   saved when the run started ([`crate::cost_checkpoint::CheckpointPlan::save_preflight`]).
 //!   The agent finder's plan also gives the stages after the finder their own figures (#891,
-//!   `CheckpointPlan::later_stages`): a group review or fix part still open is priced at its
-//!   figure less what its stored calls cost, so a run with nothing stored, or one partly finished,
-//!   reads "up to" the whole remaining cost. Its calibration, alternatives and detail parts call
-//!   no model (the finder rates and writes each finding itself) and are not model work. What no
-//!   figure made before the run can count, the rule fit judge and the duplicate check while the
-//!   finder is still to run, is named in [`ResumeEstimate::not_in_figure`].
+//!   `CheckpointPlan::later_stages`): a group review, rule fit judge, duplicate check or fix part
+//!   still open is priced at its figure less what its stored calls cost, scaled by the problems
+//!   the finder found against the problems the pre-flight assumed, as the live cost checkpoint
+//!   scales them. Its calibration, alternatives and detail parts call no model (the finder rates
+//!   and writes each finding itself) and are not model work.
 //!   Calls to send again are priced at the average of the stored ones. Work nothing prices is
 //!   named in [`ResumeEstimate::not_priced`] and the figure says it leaves it out: a stage that
 //!   has not run is never shown as costing $0.00. An estimate that is not known does not refuse
@@ -158,6 +157,10 @@ pub(crate) struct StoredFinder {
     pub joints_usd: f64,
     /// The model of each line that cannot be priced.
     pub unpriced: Vec<String>,
+    /// How many problems the finished pieces found, when every finished piece recorded its count.
+    /// `None` when no piece finished or a line predates the count, so the pre-flight assumption
+    /// stands instead of scaling to zero or to an unknown number.
+    pub problems_found: Option<usize>,
 }
 
 /// What one line of the finder's checkpoint is, read from its key.
@@ -201,6 +204,21 @@ pub(crate) fn pieces_text(pieces: f64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+/// The problems a stored finder piece line's text records, when it has the count.
+fn line_problems(line: &crate::checkpoint::AbsorbedLine) -> Option<usize> {
+    if let Some(n) = line.problems {
+        return Some(n);
+    }
+    #[derive(serde::Deserialize)]
+    struct StoredPieceProblems {
+        #[serde(default)]
+        problems: Option<usize>,
+    }
+    serde_json::from_str::<StoredPieceProblems>(&line.text)
+        .ok()
+        .and_then(|p| p.problems)
+}
+
 /// What the agent finder's stored pieces in `dir` cost: the finder keeps each finished piece (and
 /// its joints call) in its stage checkpoint (`checkpoints/finder_<repo>.jsonl`), never under
 /// `calls/`, and a resume replays every one of them onto the meter as resumed usage. So the
@@ -215,6 +233,8 @@ pub(crate) fn pieces_text(pieces: f64) -> String {
 /// little high, never low.
 pub(crate) fn stored_finder(dir: &Path) -> StoredFinder {
     let mut out = StoredFinder::default();
+    let mut problems_sum = 0usize;
+    let mut problems_known = true;
     let checkpoints = crate::checkpoint::checkpoint_dir_of(dir);
     let Ok(entries) = std::fs::read_dir(&checkpoints) else {
         return out;
@@ -244,6 +264,10 @@ pub(crate) fn stored_finder(dir: &Path) -> StoredFinder {
             let kind = finder_line(&line.key);
             if let FinderLine::Piece(share) = kind {
                 out.pieces += share;
+                match line_problems(&line) {
+                    Some(n) => problems_sum += n,
+                    None => problems_known = false,
+                }
             }
             match (cost, kind) {
                 (Some(c), FinderLine::Joints) => out.joints_usd += c,
@@ -252,6 +276,9 @@ pub(crate) fn stored_finder(dir: &Path) -> StoredFinder {
                 (None, _) => out.unpriced.push(line.model.clone()),
             }
         }
+    }
+    if out.pieces > 0.0 && problems_known {
+        out.problems_found = Some(problems_sum);
     }
     out
 }
@@ -319,10 +346,9 @@ pub struct ResumeEstimate {
     pub stored_unpriced: Option<String>,
     /// How the figure was reached, in one sentence.
     pub basis: String,
-    /// Work that remains and that no figure prices, named apart from `not_priced` because nothing
-    /// before the run can count its calls (an agent finder run's rule fit judge and duplicate
-    /// check, which depend on the findings). The figure is still the whole of what can be priced,
-    /// and the text names these under it.
+    /// Work that remains and that no figure prices because nothing before the run can count its
+    /// calls. Always empty now: the rule fit judge and the duplicate check are priced from the
+    /// assumed problems. Kept so an older reader of the estimate still finds the field.
     pub not_in_figure: Vec<String>,
     /// The spend limit the resume runs under, when it has one ([`Self::under_limit`]). With part
     /// of the estimate not known, the text then says the limit is what holds the spend.
@@ -513,6 +539,33 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         plan.as_ref()
             .map(|p| (p.pieces as f64 - finder.pieces).max(0.0))
     };
+    // The stages after the finder scale by the problems the finder found against the problems the
+    // pre-flight assumed, as the live cost checkpoint scales them. While the finder is part done,
+    // the problems found so far are scaled to the planned pieces first. With none found (or no
+    // count recorded) the pre-flight assumption stands, so the figure is never free and never
+    // under-counts.
+    let assumed_problems = plan
+        .as_ref()
+        .filter(|_| agent_finder)
+        .and_then(|p| p.assumed_problems)
+        .filter(|a| *a > 0);
+    let scaled_problems = match (assumed_problems, finder.problems_found) {
+        (Some(_), Some(found)) if found > 0 => {
+            let planned = plan.as_ref().map_or(0, |p| p.pieces) as f64;
+            Some(
+                if scan_open && finder.pieces > 0.0 && planned > finder.pieces {
+                    found as f64 * planned / finder.pieces
+                } else {
+                    found as f64
+                },
+            )
+        }
+        _ => None,
+    };
+    let later_scale = match (scaled_problems, assumed_problems) {
+        (Some(found), Some(assumed)) => Some(found / assumed as f64),
+        _ => None,
+    };
 
     let estimate = |usd: f64, not_priced: Vec<String>, basis: String| ResumeEstimate {
         remaining: record
@@ -537,15 +590,9 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         stored_usd: spend.usd,
         stored_unpriced: spend.unpriced_sentence(),
         basis,
-        not_in_figure: if agent_finder && scan_open {
-            vec![
-                "the rule fit judge and the duplicate check (their calls are known only once the \
-                 finder has named its findings)"
-                    .to_string(),
-            ]
-        } else {
-            Vec::new()
-        },
+        // The rule fit judge and the duplicate check are priced from the assumed problems, so
+        // nothing priced from the plan is left out of the figure.
+        not_in_figure: Vec::new(),
         spend_limit_usd: None,
     };
 
@@ -617,6 +664,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         };
         match figure.usd {
             Some(full) => {
+                let full = full * later_scale.unwrap_or(1.0);
                 let paid: f64 = paid_by_part
                     .iter()
                     .filter(|(kind, repo, _)| {
@@ -647,8 +695,16 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     }
     if !later_priced.is_empty() {
         usd += later_usd;
+        let scaled = match (scaled_problems, assumed_problems) {
+            (Some(found), Some(assumed)) => format!(
+                ", scaled to the {} problem(s) found against {} assumed",
+                pieces_text(found),
+                assumed
+            ),
+            _ => String::new(),
+        };
         basis.push(format!(
-            "{} at ${later_usd:.2}, projected at API prices by the pre-flight",
+            "{} at ${later_usd:.2}, projected at API prices by the pre-flight{scaled}",
             join_and(&later_priced)
         ));
     }

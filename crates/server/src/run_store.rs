@@ -146,6 +146,11 @@ pub enum PartKind {
     Fix,
     /// The group reviewer (stage 2): one call per rule, run once for the whole report.
     GroupReview,
+    /// The rule fit judge (#616): one call per ten invented ids, run once for the whole report.
+    RuleFit,
+    /// The possible-duplicate check: one call per twenty candidate pairs, run once for the whole
+    /// report.
+    DuplicateCheck,
     /// Any other model call (the clone judge, the deep tier).
     Other,
     /// Merging, ranking and the report, recomputed from the stored results.
@@ -160,6 +165,10 @@ impl PartKind {
         let p = pass.to_ascii_lowercase();
         if p.contains("group review") {
             Self::GroupReview
+        } else if p.contains("rule fit") || p.contains("rule-fit") {
+            Self::RuleFit
+        } else if p.contains("duplicate") {
+            Self::DuplicateCheck
         } else if p.contains("alternative") {
             Self::Alternatives
         } else if p.contains("hour estimation") || p.contains("calibrat") {
@@ -191,6 +200,8 @@ impl PartKind {
             Self::Detail => "finding detail",
             Self::Fix => "fix text",
             Self::GroupReview => "group review",
+            Self::RuleFit => "rule fit judge",
+            Self::DuplicateCheck => "duplicate check",
             Self::Other => "other model calls",
             Self::Merge => "merge and report",
             Self::Export => "export",
@@ -1409,8 +1420,11 @@ fn plan_for(repos: &[(String, PathBuf)], include_alternatives: bool) -> Vec<Part
         part(name, PartKind::Detail);
         part(name, PartKind::Fix);
     }
-    // The group reviewer reads the final report once, after every repo's rows are in.
+    // The group reviewer, the rule fit judge and the duplicate check read the final report once,
+    // after every repo's rows are in.
     part("", PartKind::GroupReview);
+    part("", PartKind::RuleFit);
+    part("", PartKind::DuplicateCheck);
     part("", PartKind::Merge);
     part("", PartKind::Export);
     plan

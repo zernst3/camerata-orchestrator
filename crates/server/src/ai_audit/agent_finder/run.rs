@@ -353,6 +353,7 @@ fn checkpoint_line(
     key: String,
     usage: &[super::TurnUsage],
     text: String,
+    problems: Option<usize>,
 ) -> AbsorbedLine {
     let cost: Option<f64> = usage
         .iter()
@@ -370,6 +371,7 @@ fn checkpoint_line(
         text,
         members: Vec::new(),
         batch_id: None,
+        problems,
     }
 }
 
@@ -553,10 +555,17 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 }
                 if let Ok(text) = serde_json::to_string(&StoredPiece {
                     runs: report.runs.clone(),
+                    problems: Some(report.problems.len()),
                 }) {
                     store(
                         shared,
-                        &checkpoint_line(shared.options, piece.key.clone(), &report.usage, text),
+                        &checkpoint_line(
+                            shared.options,
+                            piece.key.clone(),
+                            &report.usage,
+                            text,
+                            Some(report.problems.len()),
+                        ),
                     );
                 }
             } else {
@@ -574,6 +583,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                             split_key(&piece.key),
                             &report.usage,
                             String::from("split"),
+                            None,
                         ),
                     );
                 }
@@ -585,6 +595,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                             refused_key(&piece.key),
                             &report.usage,
                             String::from("refused"),
+                            None,
                         ),
                     );
                 }
@@ -948,8 +959,18 @@ pub async fn find_repo(
                     if clean {
                         if let Ok(text) = serde_json::to_string(&StoredPiece {
                             runs: jr.runs.clone(),
+                            problems: Some(joints_problems.len()),
                         }) {
-                            store(&shared, &checkpoint_line(options, key, &jr.usage, text));
+                            store(
+                                &shared,
+                                &checkpoint_line(
+                                    options,
+                                    key,
+                                    &jr.usage,
+                                    text,
+                                    Some(joints_problems.len()),
+                                ),
+                            );
                         }
                     } else if let Some(m) = meter {
                         for usage in &jr.usage {

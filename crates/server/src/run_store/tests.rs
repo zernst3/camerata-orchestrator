@@ -4236,6 +4236,7 @@ fn the_stored_spend_counts_the_agent_finders_stored_pieces_once() {
         text: "{}".to_string(),
         members: Vec::new(),
         batch_id: None,
+        problems: None,
     };
     let finder = crate::checkpoint::StageCheckpoint::new(&checkpoints, "finder_acme/three");
     finder.record_absorbed(&line("alpha", Some(1.0))).unwrap();
