@@ -43,6 +43,28 @@ printf '%s\n' "$job" | grep -q 'agent-build-failure-report.sh" fail' || fail "re
 # A success run clears the label, in the publish job (no new permissions).
 grep -q 'agent-build-failure-report.sh" clear' "$W" || fail "no success path that clears the label"
 
+# The publish job dispatches CI on the agent branch after the draft PR exists (a PR opened with
+# GITHUB_TOKEN starts no run, but workflow_dispatch is the documented exception). It holds
+# actions: write, and no other job gained it. A failed dispatch never fails the publish.
+pub="$(awk '/^  publish:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$W")"
+[ -n "$pub" ] || fail "no publish job"
+printf '%s\n' "$pub" | grep -q '^      actions: write$' || fail "publish job lacks actions: write"
+[ "$(grep -c 'actions: write' "$W")" -eq 1 ] || fail "actions: write appears outside the publish job (or twice)"
+PUB="$here/agent-build-publish.sh"
+grep -q 'for wf in ci.yml ui-checks.yml script-tests.yml' "$PUB" || fail "publish script does not dispatch the three workflows"
+grep -q 'gh workflow run "\$wf" --repo "\$REPO" --ref "\$branch"' "$PUB" || fail "publish script does not dispatch on the agent branch"
+dispatch="$(grep -n 'gh workflow run' "$PUB" | head -1 | cut -d: -f1)"
+created="$(grep -n 'gh pr create' "$PUB" | head -1 | cut -d: -f1)"
+[ "$dispatch" -gt "$created" ] || fail "the dispatch is not after the PR creation"
+grep -A8 'gh workflow run' "$PUB" | grep -q '::warning::' || fail "a failed dispatch does not log a warning"
+grep -A6 'gh workflow run' "$PUB" | grep -q 'status=1' && fail "a failed dispatch fails the publish"
+grep -q 'ci.yml' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not mention the CI dispatch"
+CI="$here/../.github/workflows/ci.yml"
+awk '/^on:/{f=1;next} f&&/^[a-z]/{exit} f' "$CI" | grep -Eq '^  workflow_dispatch:' || fail "ci.yml has no workflow_dispatch trigger"
+grep -q 'workflow_dispatch' "$here/../docs/NEXTEST_GATE.md" || fail "NEXTEST_GATE.md does not mention the dispatch trigger"
+# No ci.yml job may skip on the event name: a dispatch run must run the full set.
+grep -Eq "github\.event_name" "$CI" && fail "ci.yml branches on the event name, so a dispatch run could skip jobs"
+
 # Every run: block parses as bash.
 tmpd="$(mktemp -d)"
 awk -v d="$tmpd" '
