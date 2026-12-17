@@ -59,6 +59,34 @@ fn one_completions_on_the_aws_foundry_and_google_cloud_clients_are_call_sites() 
     }
 }
 
+/// A module-level constant that aliases an imported cloud client class still names that class.
+#[test]
+fn one_a_class_alias_keeps_completions_on_the_three_extended_cloud_clients() {
+    let found = sites(&[(
+        "src/legacy_alias.ts",
+        fixture!("hosted_completions_alias.ts"),
+    )]);
+    assert_eq!(found.len(), 3, "{found:#?}");
+    for (model, library, class) in [
+        ("acme-legacy-aws", "@anthropic-ai/aws-sdk", "AnthropicAws"),
+        (
+            "acme-legacy-foundry",
+            "@anthropic-ai/foundry-sdk",
+            "AnthropicFoundry",
+        ),
+        (
+            "acme-legacy-gcp",
+            "@anthropic-ai/google-cloud-sdk",
+            "AnthropicGoogleCloud",
+        ),
+    ] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, library);
+        assert_eq!(operation(site), Some(Operation::Generation));
+        assert!(provider_reason(site).contains(class), "{site:#?}");
+    }
+}
+
 #[test]
 fn one_twin_completions_on_the_bedrock_and_vertex_clients_have_no_kind() {
     // Neither class has `completions`, so neither call is a generation. Each names a model on

@@ -277,15 +277,29 @@ struct File<'s, 't> {
 const MAX_RETURN_HOPS: usize = 4;
 
 impl<'s, 't> File<'s, 't> {
-    /// What a name resolves to through the file's imports.
+    /// What a name resolves to through the file's imports, following module-level `const`
+    /// aliases of an imported name or namespace (`const Aws = AnthropicAws`).
     fn qualify(&self, base: &Base<'_>, segments: &[String]) -> Option<Qualified> {
         let Base::Name(name) = base else {
             return None;
         };
-        let (module, path) = self.imports.get(name)?;
-        let mut full = path.clone();
+        let (module, path) = self.import_of(name)?;
+        let mut full = path;
         full.extend(segments.iter().cloned());
-        Some((module.clone(), full))
+        Some((module, full))
+    }
+
+    /// The import a name stands for, following module-level `const` aliases of an imported
+    /// name or namespace.
+    fn import_of(&self, name: &str) -> Option<(String, Vec<String>)> {
+        let mut current = name.to_string();
+        for _ in 0..=resolve::MAX_CONSTANT_HOPS {
+            if let Some((module, path)) = self.imports.get(&current) {
+                return Some((module.clone(), path.clone()));
+            }
+            current = self.names.alias_of(&current, self.source)?;
+        }
+        None
     }
 
     /// The SDK client a `new` expression constructs, if it constructs one.

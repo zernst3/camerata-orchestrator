@@ -83,6 +83,13 @@ impl<'t> Names<'t> {
         names
     }
 
+    /// The name a module-level constant aliases, when its value is a plain identifier
+    /// (`const Aws = AnthropicAws`).
+    pub(super) fn alias_of(&self, name: &str, source: &str) -> Option<String> {
+        let value = unwrap(*self.consts.get(name)?);
+        (value.kind() == "identifier").then(|| text(value, source).to_string())
+    }
+
     /// Whether the file writes into `base` (as it is visible at the write) at `keys`, a prefix of
     /// them or a key inside them.
     fn written_into(&self, base: &str, keys: &[&str], source: &str) -> bool {
