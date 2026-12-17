@@ -266,9 +266,38 @@ impl std::fmt::Display for FetchStatusError {
 
 impl std::error::Error for FetchStatusError {}
 
+/// Why a feed request may not leave this process, or `None` when it may (#986). Under the
+/// offline switch (`CAMERATA_OFFLINE`) a run makes no network attempt for vulnerability data, and
+/// a cargo test process never reaches a feed host whatever its environment: a test hands in a
+/// fixture fetcher. The refusal is a failed fetch, so the feed falls back to its cache or is
+/// stamped not checked.
+pub(crate) fn feed_fetch_refusal(offline: bool, test_process: bool) -> Option<String> {
+    if test_process {
+        Some(
+            "a test process fetches no vulnerability feed; a test hands in a fixture fetcher"
+                .to_string(),
+        )
+    } else if offline {
+        Some(format!(
+            "Camerata is offline ({}=1), so no vulnerability feed was fetched",
+            crate::pinned_tools::OFFLINE_ENV
+        ))
+    } else {
+        None
+    }
+}
+
 #[async_trait::async_trait]
 impl FeedFetcher for HttpFetcher {
+    /// Every feed request of the product goes through here (KEV, EPSS, endoflife.date, NVD), so
+    /// the refusal of [`feed_fetch_refusal`] is checked here, before any connection.
     async fn get(&self, url: &str) -> anyhow::Result<String> {
+        if let Some(why) = feed_fetch_refusal(
+            crate::pinned_tools::offline_requested(),
+            crate::pinned_tools::fetch::in_a_test_process(),
+        ) {
+            anyhow::bail!("{why}");
+        }
         let resp = self.client.get(url).send().await?;
         let status = resp.status();
         if !status.is_success() {

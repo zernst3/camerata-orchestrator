@@ -47,6 +47,13 @@ fn bin() -> Command {
         std::env::temp_dir()
             .join("camerata-check-tests")
             .join("state"),
+    )
+    // A temp app data folder too (#985).
+    .env(
+        "CAMERATA_DATA_DIR",
+        std::env::temp_dir()
+            .join("camerata-check-tests")
+            .join("data"),
     );
     cmd
 }

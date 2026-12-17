@@ -1212,3 +1212,49 @@ async fn a_dependency_ceiling_would_overrule_the_raise_so_the_text_depends_on_th
         "the enrichment text is written before the bounds can move the severity"
     );
 }
+
+// ─── #986: no feed request leaves a test process or an offline run ──────────────
+
+/// A local listener that counts the connections made to it, so a test can prove the fetcher
+/// never connected. Nothing is ever answered.
+fn counting_listener() -> (String, std::net::TcpListener) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/feed.json", listener.local_addr().unwrap());
+    (url, listener)
+}
+
+fn connections(listener: &std::net::TcpListener) -> usize {
+    std::iter::from_fn(|| listener.accept().ok()).count()
+}
+
+/// #986: `inspect_provisions_tools` ran the inspection in its own test process over a fake
+/// osv-scanner, and the CISA KEV fetch reached www.cisa.gov. The production fetcher now refuses
+/// in a cargo test process before it opens any connection: here a URL on a local listener gets
+/// no connection at all, and the refusal says why.
+#[tokio::test]
+async fn the_production_fetcher_never_connects_from_a_test_process() {
+    let (url, listener) = counting_listener();
+    let fetcher = HttpFetcher::new().unwrap();
+    let err = fetcher
+        .get(&url)
+        .await
+        .expect_err("a test process fetches no feed");
+    assert_eq!(connections(&listener), 0, "the fetcher connected: {err:#}");
+    assert!(
+        err.to_string().contains("a test process"),
+        "the refusal names the cause: {err:#}"
+    );
+}
+
+/// The rule behind the refusal: a cargo test process and the offline switch each refuse; a
+/// normal online run fetches.
+#[test]
+fn a_feed_fetch_is_refused_offline_and_in_a_test_process() {
+    assert!(feed_fetch_refusal(false, false).is_none());
+    let offline = feed_fetch_refusal(true, false).unwrap();
+    assert!(offline.contains("CAMERATA_OFFLINE"), "{offline}");
+    let test = feed_fetch_refusal(false, true).unwrap();
+    assert!(test.contains("a test process"), "{test}");
+    assert!(feed_fetch_refusal(true, true).is_some());
+}

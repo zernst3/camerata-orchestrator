@@ -16,6 +16,7 @@ fn seed_pack(work: &Path) -> String {
         .current_dir(work)
         // A temp state folder: the real ones are never resolved or moved by a test (issue 342).
         .env("CAMERATA_STATE_DIR", work.join("state"))
+        .env("CAMERATA_DATA_DIR", work.join("data"))
         .arg("seed-review")
         .arg(fixture())
         .arg("--data-dir")
