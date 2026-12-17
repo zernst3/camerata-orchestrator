@@ -1,6 +1,6 @@
-//! Real-click tests for issue assign on a client engagement (#1097, the same pattern as #814):
+//! Real-click tests for issue assign on a client engagement (#1282, the same pattern as #814):
 //! the real Governed Development header is mounted over a stub server that answers the assign
-//! route the way the server does on a client engagement, the Assign to me button is clicked, and
+//! route the way the server does on a client engagement, the Assign to me button is clicked and
 //! the assertions read the notice under it, the link button and the requests that went out.
 
 use dioxus::prelude::*;
