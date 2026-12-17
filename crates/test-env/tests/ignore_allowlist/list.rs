@@ -8,9 +8,10 @@
 //!
 //! A row names one ignored test (`path::fn_name`) and its reason: one of [`PERMITTED`], or
 //! `wall time (gate step <name>)` for a correctness test that is ignored only because it is
-//! slow and that the full gate runs as the named step. A `gate step` line is one command of
-//! that step; a step may have several. The text after the reason says what the harness needs
-//! and never names a vendor or a client (see [`named_words`]).
+//! slow and that the full gate runs as the named step. A permitted reason may also name a
+//! gate step (`live network (gate step <name>)`) when the full gate runs that test. A `gate
+//! step` line is one command of that step; a step may have several. The text after the reason
+//! says what the harness needs and never names a vendor or a client (see [`named_words`]).
 
 /// The permitted reasons other than wall time.
 pub const PERMITTED: [&str; 7] = [
@@ -56,8 +57,8 @@ const ACRONYMS: [&str; 20] = [
 ];
 
 pub enum Reason {
-    /// One of [`PERMITTED`].
-    Plain,
+    /// One of [`PERMITTED`], optionally run by the named gate step.
+    Plain { step: Option<String> },
     /// Wall time, run by the named gate step.
     WallTime { step: String },
 }
@@ -175,21 +176,34 @@ pub fn parse(text: &str, label: &str) -> Allowlist {
         let (given, text) = note.split_once(':').unwrap_or((note, ""));
         let given = given.trim();
         let text = text.trim();
-        let reason = if PERMITTED.contains(&given) {
-            Reason::Plain
-        } else if given == "wall time" {
-            list.refusals.push(format!(
-                "{at} gives wall time but names no gate step; write `wall time (gate step <name>)` \
-                 and define the step with a `gate step <name>:` line that runs the test."
-            ));
-            continue;
-        } else if let Some(step) = given
-            .strip_prefix("wall time (gate step ")
-            .and_then(|s| s.strip_suffix(')'))
-            .filter(|s| is_step_name(s))
-        {
+        let (base, step) = match given.split_once(" (gate step ") {
+            Some((base, rest)) => match rest.strip_suffix(')') {
+                Some(step) if is_step_name(step) => (base.trim(), Some(step)),
+                _ => {
+                    list.refusals.push(format!(
+                        "{at} names a malformed gate step in \"{given}\"; write `(gate step \
+                         <name>)` with a name of lower-case letters, digits and dashes."
+                    ));
+                    continue;
+                }
+            },
+            None => (given, None),
+        };
+        let reason = if base == "wall time" {
+            let Some(step) = step else {
+                list.refusals.push(format!(
+                    "{at} gives wall time but names no gate step; write `wall time (gate step \
+                     <name>)` and define the step with a `gate step <name>:` line that runs the \
+                     test."
+                ));
+                continue;
+            };
             Reason::WallTime {
                 step: step.to_string(),
+            }
+        } else if PERMITTED.contains(&base) {
+            Reason::Plain {
+                step: step.map(str::to_string),
             }
         } else {
             list.refusals.push(format!(

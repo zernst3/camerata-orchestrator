@@ -61,8 +61,10 @@ in the local gate.
 
 Every wall time ignore is run by a named step of the local gate, and the step's commands are the
 `gate step` lines of [`.config/test-ignore-allowlist.txt`](../.config/test-ignore-allowlist.txt):
-`full-size-rehearsal` (the two rehearsals) and `30000-row-export` (the 30,000-row workbook and
-PDF export, which stays local for its several GB of memory). The compiled-PDF key check (a key
+`full-size-rehearsal` (the two rehearsals), `30000-row-export` (the 30,000-row workbook and PDF
+export, which stays local for its several GB of memory) and `generated-skeleton-compiles` (the
+live network `generated_skeleton_compiles` test, run with `--ignored --exact` by its full path).
+The compiled-PDF key check (a key
 printed only in a compiled report PDF is refused, `release_gate::evasion_tests`) is not ignored
 and has no step: it takes about two seconds, every CI test job installs the pinned typst
 (`scripts/ci-install-typst.sh`) and it runs in the partitions with the rest of the suite (#832).
@@ -71,7 +73,7 @@ gate runs each command as a plain word list with no shell and with
 `RUSTFLAGS="-D warnings"` as it runs its other cargo steps; it requires `1 passed` in its
 result line (a test compiled out by a `cfg` would make cargo report 0 tests and pass). The
 allowlist check (`cargo test -p camerata-test-env --test ignore_allowlist`, also the CI job
-`ignores`) refuses a wall time row whose step is missing or does not run the test with
+`ignores`) refuses a row whose step is missing or does not run the test with
 `--ignored`, and a step command with a variable, wildcard, quote or escape in it; see
 [CONTRIBUTING.md](../CONTRIBUTING.md#ignored-tests).
 

@@ -70,6 +70,10 @@ command as a plain word list with no shell and requires `1 passed`, so the comma
 letters, digits, spaces and `- _ : . / =`: no shell operator, variable, wildcard, quote or
 escape.
 
+A permitted reason may also name the gate step that runs its test, as in
+`live network (gate step generated-skeleton-compiles)`. The same checks hold the step and its
+command.
+
 ```
 crates/x/tests/big.rs::a_slow_test  # wall time (gate step big-run): why it is slow
 gate step big-run: cargo test -p x --locked --test big -- --ignored --exact a_slow_test
@@ -82,9 +86,9 @@ environment variable name such as `CAMERATA_FIXTURES_DIR`.
 `cargo test -p camerata-test-env --test ignore_allowlist` checks the list against every `.rs`
 file of the workspace, and CI runs it as the Test-ignore allowlist gate. It refuses, with a
 sentence naming the test and its file, an ignored test with no row, a row whose test is gone or
-no longer ignored, a reason that is not permitted, a wall time row whose gate step is missing or
-does not run it, a vendor or client name in a reason and an ignore whose own reason reads as a
-known failure. Comments and string literals that mention `#[ignore]` are not read as ignores. It
+no longer ignored, a reason that is not permitted, a row whose gate step is missing or does not
+run it, a vendor or client name in a reason and an ignore whose own reason reads as a known
+failure. Comments and string literals that mention `#[ignore]` are not read as ignores. It
 reads every `.rs` file in the checkout, tracked or not (cargo's build output, `node_modules` and
 hidden folders aside), so remove a scratch file with an ignore before you run it. Build output
 is the root `target` folder and any `target` folder holding cargo's `CACHEDIR.TAG`; a source
