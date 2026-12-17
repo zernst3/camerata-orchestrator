@@ -211,23 +211,25 @@ fn node_text(node: &crate::review_tree::TreeNode, field: EditField) -> String {
     .unwrap_or_default()
 }
 
-/// The edit of a tree node's text (spec U4): the old value and the fingerprint are the text the
-/// reviewed tree shows now, the tree the screens show (which holds the nodes a split made). A
-/// rerun that writes a different model text shows the edit as stale. `None` when that tree has no
-/// such node.
+/// The edit of a tree node's text (spec U4): the old value is the text the reviewed tree shows
+/// now, and the fingerprint is the hash of the node field's base text in that tree before any
+/// node text edit: the model's text for a sealed node, the split's own text for a node a split
+/// made. A rerun that writes a different model text shows the edit as stale. `None` when that
+/// tree has no such node.
 fn node_draft_for(reviewed: &ReviewedReport, req: &NewEditReq) -> Option<EditDraft> {
     let key = req.key.trim();
     let shown = reviewed.report().tree.as_ref()?.node(key)?;
     let old = node_text(shown, req.field);
+    let base = reviewed.node_base_text(key, req.field)?;
     Some(EditDraft {
         key: key.to_string(),
         field: req.field,
-        old: old.clone(),
+        old,
         new: req.new.trim().to_string(),
         reason: req.reason.clone(),
         by: req.by.clone(),
         run_id: req.run_id.clone(),
-        fingerprint: crate::report_export::summary_fingerprint(&old),
+        fingerprint: crate::report_export::summary_fingerprint(base),
     })
 }
 
