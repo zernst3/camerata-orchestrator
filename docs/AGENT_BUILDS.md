@@ -384,11 +384,15 @@ different: it can be written only by the run that made it. So:
 1. The warm run digests the tree (every name, type, mode, symlink target and file's bytes, sorted; a
    special file or a name or link target with a newline fails it) and uploads the tree and then the
    manifest, both as its own artifacts.
-2. In the agent job, "Download the compile cache" finds the latest successful run of
-   `agent-cache-warm.yml` on `main` (`gh run list --branch main --status success`) and downloads both
-   artifacts. This is the only step that gets the token.
+2. In the agent job, "Download the compile cache" reads the successful runs of `agent-cache-warm.yml`
+   on `main` (`gh api` on the workflow's runs) and takes the newest one that is a `schedule` or
+   `workflow_dispatch` run, whose head repository is this repository and whose path is
+   `.github/workflows/agent-cache-warm.yml`. It downloads both artifacts from that run. This is the only
+   step that gets the token.
 3. "Verify and unpack the compile cache" (the trusted copy of the script, before "Run the agent")
-   parses the manifest strictly, refuses an archive that names a path outside its folder, unpacks into
+   parses the manifest strictly (three lines: the feat SHA, the tree digest and the archive's own
+   sha256), checks the archive's sha256 against the manifest before it reads or unpacks anything,
+   refuses an archive that names a path outside its folder, unpacks into
    `work/target/test-image.staging`, recomputes the digest and moves the folder into place only on a
    match. A mismatch, a missing or expired artifact, a bad manifest or an unreadable archive deletes
    everything downloaded, says why in the run summary and builds cold. Only a tree it cannot delete
@@ -418,9 +422,14 @@ GitHub, read 2026-12-17:
   described as belonging to the run ("When a workflow run is deleted all artifacts associated with the
   run are also deleted"). The design relies on it; the owner should confirm.
 
-The residual risk, stated plainly. A run on `main` cannot add a successful `agent-cache-warm.yml`
-run (that needs `actions: write`), so the tree comes from a run of the trusted workflow, and the digest
-catches a tree that differs from the manifest. What it does not cover: a feat head that is itself
+The residual risk, stated plainly. Branch name and file name alone prove nothing: a stranger can fork
+the repository, name the fork's branch `main` and change `agent-cache-warm.yml` in a pull request, and
+that run is listed under the same workflow with head branch `main`. It could upload a tree and a
+matching manifest of its own, and a digest written by the same run proves nothing. So the download
+accepts only a `schedule` or `workflow_dispatch` run of this repository's own workflow file, and the
+digest and the archive's sha256 then catch a tree that differs from that run's manifest. (Whether a
+repository setting lets other events start the workflow is a GitHub fact the owner should confirm; the
+event filter holds either way.) What it does not cover: a feat head that is itself
 hostile (the warm run builds reviewed code on feat), and the two facts above that the docs do not state
 (a run cannot write another run's artifacts; a 6 GB artifact is accepted). The first warm run and one
 agent run after landing should show `hit, digest verified` in the summary.

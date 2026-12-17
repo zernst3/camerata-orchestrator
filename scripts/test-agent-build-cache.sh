@@ -41,9 +41,6 @@ dl="$(printf '%s\n' "$agent" | awk '/- name: Download the compile cache/{f=1;pri
 [ -n "$dl" ] || fail "agent job has no Download the compile cache step"
 printf '%s\n' "$dl" | grep -q 'GH_TOKEN: ${{ github.token }}' || fail "the download step has no token"
 [ "$(printf '%s\n' "$agent" | grep -c 'github.token')" -eq 1 ] || fail "the token is given to more than the download step"
-grep -Eq -- 'gh run list .*--workflow agent-cache-warm.yml' "$S" || fail "fetch does not read the warm workflow's runs"
-grep -Eq -- 'gh run list .*--branch main' "$S" || fail "fetch does not limit itself to warm runs on main"
-grep -Eq -- 'gh run list .*--status success' "$S" || fail "fetch does not limit itself to successful warm runs"
 grep -Eq -- '--name compile-cache' "$S" && grep -Eq -- '--name cache-manifest' "$S" || fail "fetch does not download both artifacts"
 printf '%s\n' "$dl" | grep -q 'continue-on-error: true' || fail "the download step can fail the build"
 printf '%s\n' "$dl" | grep -q 'trusted/scripts/agent-build-cache-key.sh" fetch' || fail "the download does not run the trusted script"
@@ -88,6 +85,10 @@ wpack="$(grep -n 'agent-build-cache-key.sh" pack' "$Wm" | head -1 | cut -d: -f1)
 wup1="$(grep -n 'name: compile-cache' "$Wm" | head -1 | cut -d: -f1)"
 wman="$(grep -n 'agent-build-cache-key.sh" manifest-write' "$Wm" | head -1 | cut -d: -f1)"
 wup2="$(grep -n 'name: cache-manifest' "$Wm" | head -1 | cut -d: -f1)"
+washa="$(grep -n 'agent-build-cache-key.sh" file-sha' "$Wm" | head -1 | cut -d: -f1)"
+[ -n "$washa" ] || fail "the warm workflow does not take the archive's sha256"
+[ "$wpack" -lt "$washa" ] && [ "$washa" -lt "$wup1" ] || fail "the archive sha256 is not taken after pack and before the upload"
+grep -q 'ARCHIVE_SHA256' "$Wm" || fail "the manifest does not get the archive sha256"
 [ -n "$wfit" ] && [ -n "$wdig" ] && [ -n "$wpack" ] && [ -n "$wman" ] || fail "warm workflow lacks fit, digest, pack or manifest-write"
 [ "$wfit" -lt "$wdig" ] && [ "$wdig" -lt "$wpack" ] && [ "$wpack" -lt "$wup1" ] && [ "$wup1" -lt "$wman" ] && [ "$wman" -lt "$wup2" ] || fail "the warm order is not fit, digest, pack, upload the tree, write the manifest, upload the manifest"
 wuptext="$(awk '/uses: actions\/upload-artifact@/{f=1} f' "$Wm")"
@@ -122,6 +123,45 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 sha="0123456789abcdef0123456789abcdef01234567"
 
+# fetch: only a trusted warm run counts. A pull request run from a fork can name its branch main and
+# change the workflow file, so a run is accepted only when its event is schedule or workflow_dispatch,
+# its head repository is this repository, its path is the warm workflow's and its head branch is main.
+# A stub gh (first on PATH) lists a fork's pull_request run FIRST and this repository's schedule run
+# second. It logs every `run download`.
+mkdir -p "$tmp/stubbin"
+cat > "$tmp/stubbin/gh" <<'STUB'
+#!/bin/sh
+case "$1" in
+  api) cat "$STUB_RUNS_JSON" ;;
+  run)
+    shift
+    # `gh run list` (the old, unfiltered way) would return the newest successful run: the fork's.
+    if [ "$1" = list ]; then echo 111; else echo "$*" >> "$STUB_LOG"; fi
+    ;;
+esac
+STUB
+chmod +x "$tmp/stubbin/gh"
+cat > "$tmp/runs-both.json" <<'JSON'
+{"workflow_runs": [
+ {"id": 111, "event": "pull_request", "head_branch": "main", "path": ".github/workflows/agent-cache-warm.yml", "head_repository": {"full_name": "stranger/fork"}},
+ {"id": 222, "event": "schedule", "head_branch": "main", "path": ".github/workflows/agent-cache-warm.yml", "head_repository": {"full_name": "zernst3/camerata-orchestrator"}}
+]}
+JSON
+cat > "$tmp/runs-fork-only.json" <<'JSON'
+{"workflow_runs": [
+ {"id": 111, "event": "pull_request", "head_branch": "main", "path": ".github/workflows/agent-cache-warm.yml", "head_repository": {"full_name": "stranger/fork"}}
+]}
+JSON
+: > "$tmp/gh.log"
+fo="$(PATH="$tmp/stubbin:$PATH" STUB_RUNS_JSON="$tmp/runs-both.json" STUB_LOG="$tmp/gh.log" "$S" fetch zernst3/camerata-orchestrator "$tmp/fetch-dest")" || fail "fetch failed with a trusted run in the list"
+printf '%s\n' "$fo" | grep -q 'warm run: 222' || fail "fetch did not pick the trusted run 222 (got: $fo)"
+[ "$(grep -c '^download ' "$tmp/gh.log")" -eq 2 ] || fail "fetch did not download both artifacts"
+grep -q '222' "$tmp/gh.log" || fail "a download does not name 222"
+grep -q '111' "$tmp/gh.log" && fail "a download names the fork's run 111"
+: > "$tmp/gh.log"
+PATH="$tmp/stubbin:$PATH" STUB_RUNS_JSON="$tmp/runs-fork-only.json" STUB_LOG="$tmp/gh.log" "$S" fetch zernst3/camerata-orchestrator "$tmp/fetch-dest2" > /dev/null 2>&1 && fail "fetch accepted a run from a fork"
+[ ! -s "$tmp/gh.log" ] || fail "fetch downloaded something after refusing the fork's run"
+
 # digest: covers file bytes, file modes, entry types, symlink targets and names.
 mkd() { # <dir>
   d="$1"; mkdir -p "$d/a/b"
@@ -152,18 +192,31 @@ mkdir -p "$tmp/e1" "$tmp/e2"; ln -s x "$tmp/e1/n"; mkdir "$tmp/e2/n"
 [ "$("$S" digest "$tmp/e1")" != "$("$S" digest "$tmp/e2")" ] || fail "a symlink and a folder digest the same"
 
 # manifest-write and manifest-read: strict.
-"$S" manifest-write "$tmp/m1" "$sha" "$g1"
+asha() { # <file> : the file's sha256
+  if command -v sha256sum > /dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+as1="$(printf 'archive one' | { if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)"
+"$S" manifest-write "$tmp/m1" "$sha" "$g1" "$as1"
 mo="$("$S" manifest-read "$tmp/m1")"
 printf '%s\n' "$mo" | grep -qx "feat-sha=${sha}" || fail "manifest-read lost the feat sha"
 printf '%s\n' "$mo" | grep -qx "digest=${g1}" || fail "manifest-read lost the digest"
-printf 'feat-sha=%s\ndigest=xyz\n' "$sha" > "$tmp/m3"
+printf '%s\n' "$mo" | grep -qx "archive-sha256=${as1}" || fail "manifest-read lost the archive sha256"
+printf 'feat-sha=%s\ndigest=xyz\narchive-sha256=%s\n' "$sha" "$as1" > "$tmp/m3"
 "$S" manifest-read "$tmp/m3" > /dev/null 2>&1 && fail "manifest-read accepted a short digest"
-printf 'feat-sha=nope\ndigest=%s\n' "$g1" > "$tmp/m2"
+printf 'feat-sha=nope\ndigest=%s\narchive-sha256=%s\n' "$g1" "$as1" > "$tmp/m2"
 "$S" manifest-read "$tmp/m2" > /dev/null 2>&1 && fail "manifest-read accepted a bad feat sha"
-printf 'feat-sha=%s\ndigest=%s\nextra=1\n' "$sha" "$g1" > "$tmp/m4"
+printf 'feat-sha=%s\ndigest=%s\narchive-sha256=%s\nextra=1\n' "$sha" "$g1" "$as1" > "$tmp/m4"
 "$S" manifest-read "$tmp/m4" > /dev/null 2>&1 && fail "manifest-read accepted an extra line"
+printf 'feat-sha=%s\ndigest=%s\n' "$sha" "$g1" > "$tmp/m6"
+"$S" manifest-read "$tmp/m6" > /dev/null 2>&1 && fail "a two-line manifest is accepted"
+printf 'feat-sha=%s\ndigest=%s\narchive-sha256=zzz\n' "$sha" "$g1" > "$tmp/m7"
+"$S" manifest-read "$tmp/m7" > /dev/null 2>&1 && fail "a bad archive-sha256 is accepted"
+printf 'feat-sha=%s\narchive-sha256=%s\ndigest=%s\n' "$sha" "$as1" "$g1" > "$tmp/m8"
+"$S" manifest-read "$tmp/m8" > /dev/null 2>&1 && fail "manifest-read accepted the lines in the wrong order"
 "$S" manifest-read "$tmp/nonexistent" > /dev/null 2>&1 && fail "manifest-read accepted a missing file"
-"$S" manifest-write "$tmp/m5" "$sha" "short" > /dev/null 2>&1 && fail "manifest-write accepted a short digest"
+"$S" manifest-write "$tmp/m5" "$sha" "short" "$as1" > /dev/null 2>&1 && fail "manifest-write accepted a short digest"
+"$S" manifest-write "$tmp/m5" "$sha" "$g1" "short" > /dev/null 2>&1 && fail "manifest-write accepted a short archive sha256"
+"$S" manifest-write "$tmp/m5" "$sha" "$g1" > /dev/null 2>&1 && fail "manifest-write accepted no archive sha256"
 
 # pack and install: the round trip keeps modes and the digest; every failure deletes and says why,
 # and exits 0.
@@ -175,7 +228,7 @@ ln -s ../cargo-home/dep.crate "$tmp/src/debug/link"
 gs="$("$S" digest "$tmp/src")"
 "$S" pack "$tmp/src" "$tmp/tree.tar.gz"
 [ -s "$tmp/tree.tar.gz" ] || fail "pack made no archive"
-"$S" manifest-write "$tmp/man" "$sha" "$gs"
+"$S" manifest-write "$tmp/man" "$sha" "$gs" "$(asha "$tmp/tree.tar.gz")"
 inst_run() { # <archive> <manifest> <target> : install deletes its inputs, so give it copies
   ia="$1"; im="$2"
   if [ -f "$1" ]; then cp "$1" "$tmp/in.archive"; ia="$tmp/in.archive"; fi
@@ -192,14 +245,26 @@ printf '%s\n' "$out" | grep -qi 'download' || fail "install does not show the do
 printf '%s\n' "$out" | grep -qi 'verify' || fail "install does not show the verify time"
 printf '%s\n' "$out" | grep -qi 'MiB' || fail "install does not show the size"
 [ ! -e "$tmp/work/target/test-image.staging" ] || fail "install left its staging folder"
-# A tampered tree: one more file than the warm run digested.
+# A tampered tree: one more file than the warm run digested. Its manifest carries the archive's own
+# sha256, so the archive check passes and the tree digest is what refuses it.
 cp -R "$tmp/src" "$tmp/bad"; printf 'poison' > "$tmp/bad/debug/evil"
 "$S" pack "$tmp/bad" "$tmp/bad.tar.gz"
-out="$(inst_run "$tmp/bad.tar.gz" "$tmp/man" "$tmp/w2/target/test-image")" || fail "install failed the run on a mismatch"
+"$S" manifest-write "$tmp/manbad" "$sha" "$gs" "$(asha "$tmp/bad.tar.gz")"
+out="$(inst_run "$tmp/bad.tar.gz" "$tmp/manbad" "$tmp/w2/target/test-image")" || fail "install failed the run on a mismatch"
 [ ! -e "$tmp/w2/target/test-image" ] || fail "install kept a tree whose digest does not match"
 [ ! -e "$tmp/w2/target/test-image.staging" ] || fail "install left staging after a mismatch"
-printf '%s\n' "$out" | grep -qi 'mismatch' || fail "install does not say mismatch"
+printf '%s\n' "$out" | grep -qi 'digest mismatch' || fail "install does not say digest mismatch"
 printf '%s\n' "$out" | grep -qi 'cold' || fail "install does not say cold build"
+# An archive changed after the manifest was written: another tree packed, the old manifest reused.
+out="$(inst_run "$tmp/bad.tar.gz" "$tmp/man" "$tmp/w2b/target/test-image")" || fail "install failed the run on an archive sha256 mismatch"
+[ ! -e "$tmp/w2b/target/test-image" ] || fail "install kept a tree from an archive that is not the one uploaded"
+[ ! -e "$tmp/w2b/target/test-image.staging" ] || fail "install unpacked an archive that is not the one uploaded"
+printf '%s\n' "$out" | grep -qi 'archive sha256 mismatch' || fail "install does not report the archive sha256 mismatch"
+# A byte appended to a copy of the good archive.
+cp "$tmp/tree.tar.gz" "$tmp/appended.tar.gz"; printf 'x' >> "$tmp/appended.tar.gz"
+out="$(inst_run "$tmp/appended.tar.gz" "$tmp/man" "$tmp/w2c/target/test-image")" || fail "install failed the run on an appended archive"
+[ ! -e "$tmp/w2c/target/test-image" ] || fail "install kept a tree from an appended archive"
+printf '%s\n' "$out" | grep -qi 'archive sha256 mismatch' || fail "an appended byte did not give an archive sha256 mismatch"
 # A missing archive, a missing manifest and a bad manifest.
 mkdir -p "$tmp/w3/target/test-image"; printf 'x' > "$tmp/w3/target/test-image/f"
 out="$(inst_run "$tmp/none.tar.gz" "$tmp/man" "$tmp/w3/target/test-image")" || fail "install failed on a missing archive"
@@ -215,14 +280,31 @@ inst_run "$tmp/tree.tar.gz" "$tmp/badman" "$tmp/w5/target/test-image" > /dev/nul
 printf 'not a tar' > "$tmp/corrupt.tar.gz"
 inst_run "$tmp/corrupt.tar.gz" "$tmp/man" "$tmp/w6/target/test-image" > /dev/null || fail "install failed on a corrupt archive"
 [ ! -e "$tmp/w6/target/test-image" ] || fail "install kept a tree from a corrupt archive"
+# Traversal: the member is really named ../escape.txt (tar -P keeps it on GNU tar and bsdtar), the
+# manifest carries the archive's real sha256 so the unsafe-path guard is what refuses it.
 mkdir -p "$tmp/trav/in"; printf 'x' > "$tmp/trav/escape.txt"
-( cd "$tmp/trav/in" && tar -czf "$tmp/trav.tar.gz" ../escape.txt 2> /dev/null ) || true
-if [ -s "$tmp/trav.tar.gz" ]; then
-  out="$(inst_run "$tmp/trav.tar.gz" "$tmp/man" "$tmp/w7/target/test-image")" || fail "install failed on a traversal archive"
-  [ ! -e "$tmp/w7/target/test-image" ] || fail "install kept a tree from a traversal archive"
-  [ ! -e "$tmp/w7/target/escape.txt" ] && [ ! -e "$tmp/w7/escape.txt" ] || fail "a traversal archive wrote outside the staging folder"
-  printf '%s\n' "$out" | grep -qi 'unsafe' || fail "install does not say the archive is unsafe"
-fi
+( cd "$tmp/trav/in" && tar -czPf "$tmp/trav.tar.gz" ../escape.txt ) || fail "the traversal fixture could not be built"
+tar -tzf "$tmp/trav.tar.gz" | head -1 | grep -q '^\.\./' || fail "the traversal fixture does not hold a ../ member"
+"$S" manifest-write "$tmp/mantrav" "$sha" "$gs" "$(asha "$tmp/trav.tar.gz")"
+out="$(inst_run "$tmp/trav.tar.gz" "$tmp/mantrav" "$tmp/w7/target/test-image")" || fail "install failed on a traversal archive"
+[ ! -e "$tmp/w7/target/test-image" ] || fail "install kept a tree from a traversal archive"
+[ ! -e "$tmp/w7/target/escape.txt" ] && [ ! -e "$tmp/w7/escape.txt" ] || fail "a traversal archive wrote outside the staging folder"
+printf '%s\n' "$out" | grep -qi 'unsafe' || fail "install does not say the archive is unsafe"
+# The same with a listing over 64 KiB and the unsafe entry first: a guard that pipes the listing into
+# grep -q dies of SIGPIPE under pipefail and reads that as no match.
+mkdir -p "$tmp/big/in/many"; printf 'x' > "$tmp/big/escape.txt"
+i=0
+while [ "$i" -lt 1500 ]; do
+  printf 'y' > "$tmp/big/in/many/a-fairly-long-file-name-to-fill-the-listing-quickly-number-$i.txt"
+  i=$((i + 1))
+done
+( cd "$tmp/big/in" && tar -czPf "$tmp/big.tar.gz" ../escape.txt many ) || fail "the large traversal fixture could not be built"
+tar -tzf "$tmp/big.tar.gz" | head -1 | grep -q '^\.\./' || fail "the large fixture does not list the ../ member first"
+[ "$(tar -tzf "$tmp/big.tar.gz" | wc -c | tr -d ' ')" -gt 65536 ] || fail "the large fixture listing is not over 64 KiB"
+"$S" manifest-write "$tmp/manbig" "$sha" "$gs" "$(asha "$tmp/big.tar.gz")"
+out="$(inst_run "$tmp/big.tar.gz" "$tmp/manbig" "$tmp/w8/target/test-image")" || fail "install failed on a large traversal archive"
+[ ! -e "$tmp/w8/target/test-image" ] || fail "install kept a tree from a large traversal archive"
+printf '%s\n' "$out" | grep -qi 'unsafe' || fail "install let a large traversal archive past the unsafe-path guard"
 
 # fit: the size tiers.
 mk() { # <dir> : a fake target/test-image

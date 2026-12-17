@@ -17,8 +17,10 @@
 #   agent-build-cache-key.sh fit <target-dir> <cap-mb> <names-file>
 #                                                 shrink a target dir under the cap; line 1 is the tier
 #   agent-build-cache-key.sh digest <dir>         content digest: names, types, modes, link targets, bytes
-#   agent-build-cache-key.sh manifest-write <file> <feat-sha> <digest>
-#   agent-build-cache-key.sh manifest-read <file> strict parse; prints feat-sha= and digest= lines
+#   agent-build-cache-key.sh file-sha <file>      the file's sha256
+#   agent-build-cache-key.sh manifest-write <file> <feat-sha> <digest> <archive-sha256>
+#   agent-build-cache-key.sh manifest-read <file> strict parse of exactly three lines; prints
+#                                                 feat-sha=, digest= and archive-sha256=
 #   agent-build-cache-key.sh pack <dir> <archive> the tree as a gzip tar (a zip artifact would drop
 #                                                 the execute bits that build scripts need)
 #   agent-build-cache-key.sh fetch <repo> <dest>  download the latest successful warm run's two
@@ -151,26 +153,37 @@ case "$mode" in
     fi
     echo "$out"
     ;;
+  file-sha)
+    f="${2:?usage: $0 file-sha <file>}"
+    [ -f "$f" ] || { echo "agent-build-cache-key: ${f} is not a file" >&2; exit 1; }
+    sha_of < "$f"
+    ;;
   manifest-write)
-    f="${2:?usage: $0 manifest-write <file> <feat-sha> <digest>}"
+    f="${2:?usage: $0 manifest-write <file> <feat-sha> <digest> <archive-sha256>}"
     fs="${3:?feat sha}"
     dig="${4:?digest}"
+    asum="${5:?archive sha256}"
     valid_sha "$fs" || { echo "agent-build-cache-key: malformed feat sha" >&2; exit 1; }
     valid_digest "$dig" || { echo "agent-build-cache-key: malformed digest" >&2; exit 1; }
-    printf 'feat-sha=%s\ndigest=%s\n' "$fs" "$dig" > "$f"
+    valid_digest "$asum" || { echo "agent-build-cache-key: malformed archive sha256" >&2; exit 1; }
+    printf 'feat-sha=%s\ndigest=%s\narchive-sha256=%s\n' "$fs" "$dig" "$asum" > "$f"
     ;;
   manifest-read)
     f="${2:?usage: $0 manifest-read <file>}"
     [ -f "$f" ] || { echo "agent-build-cache-key: no manifest at ${f}" >&2; exit 1; }
-    [ "$(wc -l < "$f" | tr -d ' ')" -eq 2 ] || { echo "agent-build-cache-key: the manifest is not exactly two lines" >&2; exit 1; }
+    [ "$(wc -l < "$f" | tr -d ' ')" -eq 3 ] || { echo "agent-build-cache-key: the manifest is not exactly three lines" >&2; exit 1; }
     l1="$(sed -n 1p "$f")"
     l2="$(sed -n 2p "$f")"
+    l3="$(sed -n 3p "$f")"
     case "$l1" in feat-sha=*) ;; *) echo "agent-build-cache-key: manifest line 1 is not feat-sha=" >&2; exit 1 ;; esac
     case "$l2" in digest=*) ;; *) echo "agent-build-cache-key: manifest line 2 is not digest=" >&2; exit 1 ;; esac
+    case "$l3" in archive-sha256=*) ;; *) echo "agent-build-cache-key: manifest line 3 is not archive-sha256=" >&2; exit 1 ;; esac
     valid_sha "${l1#feat-sha=}" || { echo "agent-build-cache-key: malformed feat sha in the manifest" >&2; exit 1; }
     valid_digest "${l2#digest=}" || { echo "agent-build-cache-key: malformed digest in the manifest" >&2; exit 1; }
+    valid_digest "${l3#archive-sha256=}" || { echo "agent-build-cache-key: malformed archive sha256 in the manifest" >&2; exit 1; }
     echo "$l1"
     echo "$l2"
+    echo "$l3"
     ;;
   pack)
     d="${2:?usage: $0 pack <dir> <archive>}"
@@ -182,9 +195,17 @@ case "$mode" in
   fetch)
     repo="${2:?usage: $0 fetch <repo> <dest>}"
     dest="${3:?dest}"
-    # The latest successful run of the warm workflow on main. Only that workflow's own runs on main
-    # count; an agent run cannot add one (its token has no actions: write).
-    run_id="$(gh run list --repo "$repo" --workflow agent-cache-warm.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+    # The latest successful run of the warm workflow that this repository's own trusted code made.
+    # Runs from a pull_request are refused (a fork can name its branch main and change the workflow
+    # file in its PR, so branch and file name alone prove nothing), and so is any other event or any
+    # other head repository. Only a schedule or workflow_dispatch run of this repository, of the
+    # warm workflow's own path, on main, is accepted.
+    run_id="$(gh api "repos/${repo}/actions/workflows/agent-cache-warm.yml/runs?branch=main&status=success&per_page=30" \
+      | jq -r --arg repo "$repo" '[.workflow_runs[]
+          | select((.event == "schedule" or .event == "workflow_dispatch")
+              and .head_repository.full_name == $repo
+              and .path == ".github/workflows/agent-cache-warm.yml"
+              and .head_branch == "main")] | .[0].id // empty')"
     case "$run_id" in
       '' | null | *[!0-9]*) echo "agent-build-cache-key: no successful warm run on main" >&2; exit 1 ;;
     esac
@@ -212,9 +233,14 @@ case "$mode" in
     else
       feat="$(printf '%s\n' "$mo" | sed -n 's/^feat-sha=//p')"
       want="$(printf '%s\n' "$mo" | sed -n 's/^digest=//p')"
-      if ! listing="$(tar -tzf "$archive" 2> /dev/null)"; then
+      want_asum="$(printf '%s\n' "$mo" | sed -n 's/^archive-sha256=//p')"
+      # The archive's own sha256 first: nothing reads or unpacks an archive that is not the one the
+      # warm run uploaded and recorded.
+      if [ "$(sha_of < "$archive")" != "$want_asum" ]; then
+        why="the archive is not the one the warm run uploaded (archive sha256 mismatch)"
+      elif ! listing="$(tar -tzf "$archive" 2> /dev/null)"; then
         why="the archive could not be read"
-      elif printf '%s\n' "$listing" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+      elif grep -Eq '(^/|(^|/)\.\.(/|$))' <<< "$listing"; then
         why="the archive names a path outside its folder (unsafe)"
       else
         mkdir -p "$staging"
