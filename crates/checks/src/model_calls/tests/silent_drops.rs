@@ -217,6 +217,23 @@ fn three_nonlocal_binds_the_nearest_function_that_has_the_name() {
     assert!(provider_reason(&site).contains("more than one SDK"));
 }
 
+/// An import inside a function binds a local name, so a `nonlocal` in a nested function refers
+/// to that function and not to a module-level variable of the same name.
+#[test]
+fn three_nonlocal_binds_an_imported_name_of_the_enclosing_function() {
+    let found = sites(&[(
+        "app/reply.py",
+        fixture!("nonlocal_import_binding.py"),
+    )]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for model in ["acme-sonnet-1", "acme-sonnet-2"] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, "anthropic");
+        assert_eq!(provider(&site), Some("anthropic"), "{site:#?}");
+        assert_eq!(operation(&site), Some(Operation::Generation));
+    }
+}
+
 #[test]
 fn three_twin_a_local_of_the_same_name_without_nonlocal_stays_in_its_function() {
     let site = one("app/reply.py", fixture!("nonlocal_twin.py"));
