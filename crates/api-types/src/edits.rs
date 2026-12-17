@@ -55,8 +55,10 @@ pub enum EditField {
     /// site, all with the same new sub-group name and the same reason.
     Subgroup,
     /// The summary of a tree NODE (review UI spec U4). The only edit whose `key` is a node id and
-    /// not a site key; its `fingerprint_at_edit` is the hash of the model summary it replaced, so
-    /// a rerun that changes the model summary shows the edit as stale like any other.
+    /// not a site key; its `fingerprint_at_edit` is the hash of the node field's base text in the
+    /// reviewed tree before any node text edit (the model's summary for a sealed node, the
+    /// split's own text for a node a split made), so a rerun that changes the model summary shows
+    /// the edit as stale like any other.
     Summary,
     /// Why the Fix matters to the client's business (a tree NODE's text, like the summary): the
     /// Fix plan cell and the PDF read it.
