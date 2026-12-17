@@ -48,7 +48,8 @@ export STUB_GH_LOG="$base/gh.log" STUB_DIR="$base/stub"
 
 CLOSED=2026-12-16T10:00:00Z
 # run <id> <branch> <repo> <created>
-run_json() { printf '{"id":%s,"head_branch":"%s","head_repository":{"full_name":"%s"},"created_at":"%s"}' "$1" "$2" "$3" "$4"; }
+# <event> is optional and defaults to pull_request
+run_json() { printf '{"id":%s,"head_branch":"%s","head_repository":{"full_name":"%s"},"created_at":"%s","event":"%s"}' "$1" "$2" "$3" "$4" "${5:-pull_request}"; }
 reset() {
   rm -f "$STUB_DIR"/*.json "$STUB_DIR/cancels.log" "$base/gh.log"
   echo '{"state":"closed"}' > "$STUB_DIR/pull.json"
@@ -56,7 +57,7 @@ reset() {
   for s in queued in_progress waiting pending requested; do echo '{"workflow_runs":[]}' > "$STUB_DIR/runs-$s.json"; done
 }
 run_script() { # branch; leaves the exit status, output in $base/out
-  ( cd "$base" && env REPO=o/r HEAD_REF="$1" THIS_RUN="${THIS_RUN:-99}" CLOSED_AT="$CLOSED" PR_NUMBER=5 "$SCRIPT" ) > "$base/out" 2>&1
+  ( cd "$base" && env REPO=o/r HEAD_REF="$1" THIS_RUN="${THIS_RUN:-99}" CLOSED_AT="$CLOSED" PR_NUMBER=5 MERGED="${MERGED:-true}" "$SCRIPT" ) > "$base/out" 2>&1
 }
 cancelled() { [ -f "$STUB_DIR/cancels.log" ] && sed 's/.*runs\/\([0-9]*\)\/cancel/\1/' "$STUB_DIR/cancels.log" | sort -n | tr '\n' ' ' || true; }
 
@@ -120,5 +121,42 @@ printf '{"workflow_runs":[%s]}' "$(run_json 1 agent/x o/r 2026-12-16T09:00:00Z)"
 if run_script agent/x; then fail "an unreadable pull request did not fail the script"; fi
 [ -z "$(cancelled)" ] || fail "runs were cancelled although the pull request could not be read"
 pass "an unreadable pull request cancels nothing"
+
+# closed WITHOUT merge: a push run is left alone (a PR into the integration branch gets its full
+# suite from the branch push, and a reopen would not restart it); pull_request runs are cancelled
+reset
+printf '{"workflow_runs":[%s,%s]}' \
+  "$(run_json 1 agent/x o/r 2026-12-16T09:00:00Z pull_request)" \
+  "$(run_json 2 agent/x o/r 2026-12-16T09:00:00Z push)" > "$STUB_DIR/runs-in_progress.json"
+MERGED=false run_script agent/x || fail "the unmerged close case failed: $(cat "$base/out")"
+[ "$(cancelled)" = "1 " ] || fail "unmerged close: '$(cancelled)' cancelled (want only the pull_request run 1)"
+pass "a close without merge leaves push runs alone"
+
+# merged: a merged PR cannot be reopened, so every run of the branch is cancelled, push included
+reset
+printf '{"workflow_runs":[%s,%s]}' \
+  "$(run_json 1 agent/x o/r 2026-12-16T09:00:00Z pull_request)" \
+  "$(run_json 2 agent/x o/r 2026-12-16T09:00:00Z push)" > "$STUB_DIR/runs-in_progress.json"
+MERGED=true run_script agent/x || fail "the merged case failed: $(cat "$base/out")"
+[ "$(cancelled)" = "1 2 " ] || fail "merged: '$(cancelled)' cancelled (want 1 and 2)"
+pass "a merged pull request has every run of its branch cancelled"
+
+# MERGED must be given as true or false
+reset
+if MERGED=maybe run_script agent/x; then fail "a bad MERGED value did not fail the script"; fi
+pass "a bad MERGED value fails"
+
+# workflow wiring: the trigger and the fields the script needs
+WF="$here/../.github/workflows/cancel-on-close.yml"
+grep -q '^  pull_request:$' "$WF" || fail "workflow is not on pull_request"
+grep -q 'types: \[closed\]' "$WF" || fail "workflow is not on closed only"
+if grep -v '^ *#' "$WF" | grep -q 'pull_request_target'; then fail "pull_request_target is not allowed in this repo"; fi
+grep -q 'MERGED: ${{ github.event.pull_request.merged }}' "$WF" || fail "workflow does not pass MERGED"
+pass "the workflow is wired to pull_request closed and passes MERGED"
+
+# the doc and the workflow header both state that a conflicting closed PR gets no run
+grep -q 'merge conflict' "$WF" || fail "workflow header does not state the merge conflict limit"
+grep -q 'merge conflict' "$here/../docs/NEXTEST_GATE.md" || fail "NEXTEST_GATE.md does not state the merge conflict limit"
+pass "the merge conflict limit is stated in the header and the doc"
 
 echo "all ci-cancel-on-close tests passed ($base)"

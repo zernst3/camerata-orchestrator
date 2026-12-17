@@ -15,9 +15,18 @@ name: Cancel runs of a closed pull request
 # - Nothing is cancelled when the pull request is open again or another open pull request has the
 #   same head branch. Close then reopen is how CI starts on an agent PR, so this matters.
 # - The integration line, main and every gate branch are never touched, even if one is a head.
-# - It only cancels. It runs no code from the pull request: the checkout is the BASE branch (trusted
-#   code), and the shell lives in scripts/ci-cancel-on-close.sh (tested by
-#   scripts/test-ci-cancel-on-close.sh). If the base branch has no such script yet, it does nothing.
+# - A pull request merged cancels every event's runs. One closed WITHOUT merge can be reopened, and
+#   a reopen restarts only pull_request workflows, so its push-event runs are left alone.
+# - It only cancels. It runs no code from the pull request: the shell is
+#   scripts/ci-cancel-on-close.sh from a checkout of the BASE branch (trusted code, tested by
+#   scripts/test-ci-cancel-on-close.sh); the workflow file itself comes from the pull request's merge
+#   ref, because the trigger is pull_request. If the base branch has no such script, it does nothing.
+#
+# Known limit: GitHub runs no pull_request workflow while the pull request has a
+# merge conflict. Its docs say: "Workflows will not run on pull_request activity if the pull
+# request has a merge conflict." (docs.github.com, events that trigger workflows). A branch closed
+# while it has a merge conflict with its base gets no cancel run and keeps its runs until they
+# finish. pull_request_target would run anyway, but this repository forbids it (see agent-build.yml).
 
 on:
   pull_request:
@@ -46,6 +55,7 @@ jobs:
           THIS_RUN: ${{ github.run_id }}
           CLOSED_AT: ${{ github.event.pull_request.closed_at }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGED: ${{ github.event.pull_request.merged }}
         run: |
           if [ ! -x scripts/ci-cancel-on-close.sh ]; then
             echo "the base branch has no scripts/ci-cancel-on-close.sh yet, nothing cancelled"
