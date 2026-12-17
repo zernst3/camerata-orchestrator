@@ -57,3 +57,38 @@ pub(super) fn DocsView() -> Element {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::DOCS_USER_GUIDE;
+
+    /// #1121: the guide names the current inspection controls and none of the retired checkboxes.
+    #[test]
+    fn the_guide_names_current_inspection_controls_and_no_retired_checkbox() {
+        for retired in [
+            "What to scan",
+            "AI architectural review",
+            "Deterministic scans",
+            "Full scan",
+            "Re-scan every file",
+        ] {
+            assert!(
+                !DOCS_USER_GUIDE.contains(retired),
+                "USER_GUIDE.md still names the retired control {retired:?}"
+            );
+        }
+        for current in [
+            "**Checks to run**",
+            "**All checks**",
+            "**AI review only**",
+            "**Deterministic checks only**",
+            "**Full inspection**",
+            "**Inspect every file**",
+        ] {
+            assert!(
+                DOCS_USER_GUIDE.contains(current),
+                "USER_GUIDE.md must name the current control {current:?}"
+            );
+        }
+    }
+}
