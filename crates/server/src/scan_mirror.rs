@@ -19,8 +19,8 @@
 //! # Lifecycle
 //!
 //! Built once per repository before its tools run. Removed by [`Mirror::finish`] when the
-//! repository's tools are done; [`Drop`] removes it on any other exit (a failure, a panic, or a
-//! stopped run, whose future is dropped). A process killed outright (a crash, a force quit, a
+//! repository's tools are done; [`Drop`] removes it on any other exit (a failure, a panic or a
+//! stopped run, whose future is dropped). A process killed outright (a crash, a force quit or a
 //! power loss) leaves its folder behind, so two sweeps remove it: [`sweep_leftover_at_start`] when
 //! the server starts, and [`sweep_stale`] when a later scan builds a mirror. Removal only ever
 //! touches a folder under the run's own folder ([`remove_mirror_dir`] refuses anything else).
