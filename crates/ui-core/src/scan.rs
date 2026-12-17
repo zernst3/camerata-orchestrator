@@ -1043,6 +1043,29 @@ const CLONE_JUDGE_CALLS: f64 = 2.0;
 const CLONE_JUDGE_INPUT_TOKENS: f64 = 2_000.0;
 const CLONE_JUDGE_OUTPUT_TOKENS: f64 = 500.0;
 
+/// The rule fit judge (#616) asks about at most this many invented ids in one call
+/// (`camerata_server::rule_fit::judge::IDS_PER_CALL`). Every assumed problem is priced as one
+/// invented id, an upper bound: a call is only made for an id the finder named itself, and one id
+/// may cover several findings.
+pub const RULE_FIT_IDS_PER_CALL: usize = 10;
+/// Input tokens one rule fit judge call sends: ten ids keep a call near eleven thousand input
+/// tokens (the judge's module docs). The estimate prices every assumed problem as one id, so it
+/// never counts fewer calls than the finder can make.
+pub const RULE_FIT_INPUT_TOKENS_PER_CALL: f64 = 11_000.0;
+/// Output tokens one rule fit judge call writes: its reply stays under a thousand tokens at ten
+/// ids (the judge's module docs). Priced per call, never less for a partly filled call.
+pub const RULE_FIT_OUTPUT_TOKENS_PER_CALL: f64 = 1_000.0;
+/// The possible-duplicate check asks about at most this many candidate pairs in one call
+/// (`camerata_server::possible_duplicate::check::MAX_PAIRS_PER_CALL`). Every assumed problem is
+/// priced as one candidate pair, an upper bound for a report where few rows sit near another.
+pub const DUPLICATE_CHECK_PAIRS_PER_CALL: usize = 20;
+/// Input tokens one duplicate check call sends: twenty pairs, each item a third the size of a
+/// rule fit id (the judge's module docs), rounded up from 20 x 1,100 / 3.
+pub const DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL: f64 = 8_000.0;
+/// Output tokens one duplicate check call writes: 80 tokens a pair for twenty pairs (the check's
+/// `OUTPUT_TOKENS_PER_PAIR`), rounded up with room for the model's thinking.
+pub const DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL: f64 = 2_000.0;
+
 /// How much output a model writes against the text the estimate's constants describe, THINKING
 /// INCLUDED, measured from the stage telemetry of the two recorded runs of the fixture (actual
 /// output tokens over the older estimate's output tokens, the repeats and cut-off replies those
@@ -1073,8 +1096,10 @@ pub struct PricedModel<'a> {
     pub price_out: f64,
 }
 
-/// Every model the run calls. `group_review` is `None` when the caller does not price stage 2; `fix` is `None` when the fix stage does not run; `clone_judge` is
-/// `None` when no clone rule is selected.
+/// Every model the run calls. `group_review` is `None` when the caller does not price stage 2;
+/// `rule_fit` and `duplicate_check` are `None` when the caller does not price those stages; `fix`
+/// is `None` when the fix stage does not run; `clone_judge` is `None` when no clone rule is
+/// selected.
 #[derive(Clone, Copy, Debug)]
 pub struct RunModels<'a> {
     pub scan: PricedModel<'a>,
@@ -1082,6 +1107,10 @@ pub struct RunModels<'a> {
     /// The group reviewer (stage 2). `None` leaves it out of the figure, for a caller that does
     /// not know the model.
     pub group_review: Option<PricedModel<'a>>,
+    /// The rule fit judge (#616). `None` leaves it out of the figure.
+    pub rule_fit: Option<PricedModel<'a>>,
+    /// The possible-duplicate check. `None` leaves it out of the figure.
+    pub duplicate_check: Option<PricedModel<'a>>,
     pub fix: Option<PricedModel<'a>>,
     pub clone_judge: Option<PricedModel<'a>>,
 }
@@ -1261,6 +1290,8 @@ pub fn cockpit_run_estimate(
             scan,
             calibration,
             group_review,
+            rule_fit: None,
+            duplicate_check: None,
             fix,
             clone_judge: None,
         },
@@ -1326,6 +1357,10 @@ pub struct RunStageDollars {
     pub detail: f64,
     pub calibration: f64,
     pub group_review: f64,
+    /// The rule fit judge (#616), priced from the assumed problems.
+    pub rule_fit: f64,
+    /// The possible-duplicate check, priced from the assumed problems.
+    pub duplicate_check: f64,
     pub fix: f64,
     pub deep: f64,
     pub clone_judge: f64,
@@ -1339,6 +1374,8 @@ impl RunStageDollars {
             + self.detail
             + self.calibration
             + self.group_review
+            + self.rule_fit
+            + self.duplicate_check
             + self.fix
             + self.deep
             + self.clone_judge
@@ -1582,6 +1619,60 @@ fn estimate_run_stages_with_regeneration<'a>(
         _ => (0.0, 0.0, 0.0, 0),
     };
 
+    // ── Rule fit judge and the possible-duplicate check: priced from the assumed problems. ──
+    // Every assumed problem is priced as one invented id for the rule fit judge (at most
+    // RULE_FIT_IDS_PER_CALL a call) and one candidate pair for the duplicate check (at most
+    // DUPLICATE_CHECK_PAIRS_PER_CALL a call). Both are upper bounds: most rows belong to a known
+    // rule and only rows near another make a pair, so the figure never counts fewer calls than
+    // the stages can make.
+    let assumed_problems = if selected > 0 {
+        findings.ceil().max(0.0) as usize
+    } else {
+        0
+    };
+    let (rf_in, rf_out, rf_dollars, rf_calls) = match models.rule_fit.map(billed_as) {
+        Some(m) if assumed_problems > 0 => {
+            let calls = assumed_problems.div_ceil(RULE_FIT_IDS_PER_CALL);
+            let tin = match flags.backend {
+                ProjectBackend::Cli => {
+                    calls as f64
+                        * (RULE_FIT_INPUT_TOKENS_PER_CALL + CLI_CALL_OVERHEAD_TOKENS)
+                        * CLI_CACHE_WRITE_MULT
+                }
+                ProjectBackend::Api => calls as f64 * RULE_FIT_INPUT_TOKENS_PER_CALL,
+            };
+            let tout = calls as f64 * (RULE_FIT_OUTPUT_TOKENS_PER_CALL + extra(Effort::RuleFit));
+            (
+                tin,
+                tout,
+                (tin * m.price_in + tout * m.price_out) / 1_000_000.0,
+                calls,
+            )
+        }
+        _ => (0.0, 0.0, 0.0, 0),
+    };
+    let (dup_in, dup_out, dup_dollars, dup_calls) = match models.duplicate_check.map(billed_as) {
+        Some(m) if assumed_problems > 0 => {
+            let calls = assumed_problems.div_ceil(DUPLICATE_CHECK_PAIRS_PER_CALL);
+            let tin = match flags.backend {
+                ProjectBackend::Cli => {
+                    calls as f64
+                        * (DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL + CLI_CALL_OVERHEAD_TOKENS)
+                        * CLI_CACHE_WRITE_MULT
+                }
+                ProjectBackend::Api => calls as f64 * DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL,
+            };
+            let tout = calls as f64 * DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL;
+            (
+                tin,
+                tout,
+                (tin * m.price_in + tout * m.price_out) / 1_000_000.0,
+                calls,
+            )
+        }
+        _ => (0.0, 0.0, 0.0, 0),
+    };
+
     // ── Clone judge: two small calls. ──
     let (judge_tokens, judge_dollars, judge_calls) = match models.clone_judge.map(billed_as) {
         Some(m) => {
@@ -1624,6 +1715,8 @@ fn estimate_run_stages_with_regeneration<'a>(
         detail: (regen_in * scan_in_price + regen_out * scan_out_price) / 1_000_000.0,
         calibration: (cal_in * cal_in_price + cal_out * cal_out_price) / 1_000_000.0,
         group_review: gr_dollars,
+        rule_fit: rf_dollars,
+        duplicate_check: dup_dollars,
         fix: fix_dollars,
         deep: (deep_in * scan_in_price + deep_out * scan_out_price) / 1_000_000.0,
         clone_judge: judge_dollars,
@@ -1642,6 +1735,10 @@ fn estimate_run_stages_with_regeneration<'a>(
         + regen_out
         + gr_in
         + gr_out
+        + rf_in
+        + rf_out
+        + dup_in
+        + dup_out
         + fix_in
         + fix_out
         + judge_tokens) as u64;
@@ -1650,6 +1747,8 @@ fn estimate_run_stages_with_regeneration<'a>(
         + usize::from(alt_calls > 0) * alt_calls
         + regen.calls
         + gr_calls
+        + rf_calls
+        + dup_calls
         + fix_calls
         + judge_calls
         + calibration.calls;
@@ -3876,6 +3975,8 @@ mod tests {
             scan: free,
             calibration: free,
             group_review,
+            rule_fit: None,
+            duplicate_check: None,
             fix: None,
             clone_judge: None,
         };
@@ -3954,6 +4055,8 @@ mod tests {
             scan: free,
             calibration,
             group_review: None,
+            rule_fit: None,
+            duplicate_check: None,
             fix: None,
             clone_judge: None,
         };
@@ -4005,6 +4108,8 @@ mod tests {
                 scan: SONNET,
                 calibration: SONNET,
                 group_review: None,
+                rule_fit: None,
+                duplicate_check: None,
                 fix: Some(HAIKU),
                 clone_judge: Some(JUDGE),
             },
@@ -4017,6 +4122,8 @@ mod tests {
                 scan: HAIKU,
                 calibration: HAIKU,
                 group_review: None,
+                rule_fit: None,
+                duplicate_check: None,
                 fix: Some(HAIKU),
                 clone_judge: Some(JUDGE),
             },
@@ -4061,6 +4168,8 @@ mod tests {
             scan: SONNET,
             calibration: SONNET,
             group_review: None,
+            rule_fit: None,
+            duplicate_check: None,
             fix,
             clone_judge: judge,
         };
@@ -4138,6 +4247,8 @@ mod tests {
                     scan: m,
                     calibration: m,
                     group_review: None,
+                    rule_fit: None,
+                    duplicate_check: None,
                     fix: None,
                     clone_judge: None,
                 },
@@ -4159,6 +4270,8 @@ mod tests {
             scan: SONNET,
             calibration: SONNET,
             group_review: None,
+            rule_fit: None,
+            duplicate_check: None,
             fix: None,
             clone_judge: None,
         };
@@ -4204,6 +4317,8 @@ mod tests {
                 scan: SONNET,
                 calibration: SONNET,
                 group_review: None,
+                rule_fit: None,
+                duplicate_check: None,
                 fix: Some(HAIKU),
                 clone_judge: None,
             },
@@ -4237,6 +4352,8 @@ mod tests {
             scan: SONNET,
             calibration: SONNET,
             group_review: None,
+            rule_fit: None,
+            duplicate_check: None,
             fix: Some(HAIKU),
             clone_judge: None,
         };
@@ -4307,6 +4424,8 @@ mod tests {
             scan: SONNET,
             calibration: OPUS,
             group_review: Some(FABLE),
+            rule_fit: None,
+            duplicate_check: None,
             fix: Some(HAIKU),
             clone_judge: None,
         };

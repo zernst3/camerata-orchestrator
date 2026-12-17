@@ -19,6 +19,8 @@ fn models() -> RunModels<'static> {
         scan: priced("claude-sonnet-5-5", 3.0, 15.0),
         calibration: priced("claude-sonnet-5-5", 3.0, 15.0),
         group_review: Some(priced("claude-sonnet-5-5", 3.0, 15.0)),
+        rule_fit: Some(priced("claude-sonnet-5-5", 3.0, 15.0)),
+        duplicate_check: Some(priced("claude-sonnet-5-5", 3.0, 15.0)),
         fix: Some(priced("claude-haiku-5-5", 1.0, 5.0)),
         clone_judge: None,
     }
@@ -55,7 +57,7 @@ fn dollars_of(d: &RunStageDollars, stage: InspectionStage) -> f64 {
         InspectionStage::Calibration => d.calibration,
         InspectionStage::GroupReview => d.group_review,
         InspectionStage::FixGeneration => d.fix,
-        InspectionStage::RuleFit => unreachable!("not priced"),
+        InspectionStage::RuleFit => d.rule_fit,
     }
 }
 
@@ -69,7 +71,7 @@ fn with(stage: InspectionStage, effort: &'static str) -> RunEfforts {
         InspectionStage::Calibration => e.calibration = effort,
         InspectionStage::GroupReview => e.group_review = effort,
         InspectionStage::FixGeneration => e.fix = effort,
-        InspectionStage::RuleFit => unreachable!("not priced"),
+        InspectionStage::RuleFit => e.rule_fit = effort,
     }
     e
 }
@@ -124,6 +126,7 @@ fn a_higher_effort_raises_the_estimate_for_that_stage_only() {
         }
         assert_eq!(up.deep, base.deep);
         assert_eq!(up.clone_judge, base.clone_judge);
+        assert_eq!(up.duplicate_check, base.duplicate_check);
         assert!(up.total() > base.total());
     }
 }
@@ -232,4 +235,38 @@ fn the_agent_finders_later_stages_are_the_run_estimates_own_at_their_effort() {
         agent_later_stages(&repo(), "parallel", &unpriced, flags(RunEfforts::default()));
     assert_eq!(none, None, "never free");
     assert_eq!(fix_still, fix);
+}
+
+/// The rule fit judge and the duplicate check are priced from the assumed problems, at their
+/// own models, and leave the figure when their model is unpriced.
+#[test]
+fn the_rule_fit_judge_and_the_duplicate_check_are_priced_from_the_assumed_problems() {
+    let base =
+        estimate_run_stage_dollars(&repo(), "parallel", &models(), flags(RunEfforts::default()));
+    assert!(base.rule_fit > 0.0 && base.duplicate_check > 0.0);
+    let bigger = RunRepoInput {
+        files: 240,
+        ..repo()
+    };
+    let more =
+        estimate_run_stage_dollars(&bigger, "parallel", &models(), flags(RunEfforts::default()));
+    assert!(
+        more.rule_fit > base.rule_fit,
+        "{} vs {}",
+        more.rule_fit,
+        base.rule_fit
+    );
+    assert!(
+        more.duplicate_check > base.duplicate_check,
+        "{} vs {}",
+        more.duplicate_check,
+        base.duplicate_check
+    );
+    let mut unpriced = models();
+    unpriced.rule_fit = None;
+    unpriced.duplicate_check = None;
+    let none =
+        estimate_run_stage_dollars(&repo(), "parallel", &unpriced, flags(RunEfforts::default()));
+    assert_eq!((none.rule_fit, none.duplicate_check), (0.0, 0.0));
+    assert!(none.total() < base.total());
 }

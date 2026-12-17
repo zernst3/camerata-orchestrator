@@ -51,8 +51,9 @@ use crate::llm::{LlmPort, LlmRequest, LlmResponse};
 use crate::onboard::{ScanReport, SelectedRule};
 use crate::stage_telemetry::Stage;
 
-/// The most invented ids one call asks about. See the module docs for why ten.
-pub const IDS_PER_CALL: usize = 10;
+/// The most invented ids one call asks about. See the module docs for why ten. Shared with the
+/// run estimate so the two cannot drift apart.
+pub const IDS_PER_CALL: usize = camerata_ui_core::scan::RULE_FIT_IDS_PER_CALL;
 
 /// The stage checkpoint's name.
 pub const CHECKPOINT_NAME: &str = "rule-fit";

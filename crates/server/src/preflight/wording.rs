@@ -25,6 +25,10 @@ pub struct PreflightInputs<'a> {
     pub calibration_model: String,
     /// Stage 2, the group reviewer. Priced in the figure.
     pub group_review_model: String,
+    /// The rule fit judge's model (#616). Priced in the figure.
+    pub rule_fit_model: String,
+    /// The possible-duplicate check's model. Priced in the figure.
+    pub duplicate_check_model: String,
     /// The model the fix stage will call (`None` when it does not run). Priced in the figure.
     pub fix_model: Option<String>,
     /// The clone judge's model, when a clone rule is selected (`None` otherwise). Priced too.
@@ -159,10 +163,15 @@ pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
         .clone_judge_model
         .as_deref()
         .and_then(|id| price_of(id).map(|(price_in, price_out)| (id, price_in, price_out)));
-    // The group reviewer (stage 2) is a model call the run makes on its own model; a model with no
-    // list price leaves it out of the figure, which the figure then says.
+    // The group reviewer (stage 2), the rule fit judge and the duplicate check are model calls
+    // the run makes on their own models; a model with no list price leaves its stage out of the
+    // figure, which the figure then says.
     let group_review_price = price_of(&inputs.group_review_model)
         .map(|(price_in, price_out)| (inputs.group_review_model.as_str(), price_in, price_out));
+    let rule_fit_price = price_of(&inputs.rule_fit_model)
+        .map(|(price_in, price_out)| (inputs.rule_fit_model.as_str(), price_in, price_out));
+    let duplicate_check_price = price_of(&inputs.duplicate_check_model)
+        .map(|(price_in, price_out)| (inputs.duplicate_check_model.as_str(), price_in, price_out));
     let estimate = prices.map(|((a_in, a_out), (c_in, c_out))| {
         let piece = |id, price_in, price_out| PricedModel {
             id,
@@ -173,6 +182,8 @@ pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
             scan: piece(inputs.model.as_str(), a_in, a_out),
             calibration: piece(inputs.calibration_model.as_str(), c_in, c_out),
             group_review: group_review_price.map(|(id, i, o)| piece(id, i, o)),
+            rule_fit: rule_fit_price.map(|(id, i, o)| piece(id, i, o)),
+            duplicate_check: duplicate_check_price.map(|(id, i, o)| piece(id, i, o)),
             fix: fix_price.map(|(id, i, o)| piece(id, i, o)),
             clone_judge: judge_price.map(|(id, i, o)| piece(id, i, o)),
         };
@@ -257,6 +268,24 @@ pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
             "  the group review model {} has no known list price, so the group review is NOT in \
              this figure",
             inputs.group_review_model
+        )
+        .ok();
+    }
+    if !inputs.rule_fit_model.trim().is_empty() && rule_fit_price.is_none() {
+        writeln!(
+            out,
+            "  the rule fit judge model {} has no known list price, so the rule fit judge is NOT \
+             in this figure",
+            inputs.rule_fit_model
+        )
+        .ok();
+    }
+    if !inputs.duplicate_check_model.trim().is_empty() && duplicate_check_price.is_none() {
+        writeln!(
+            out,
+            "  the duplicate check model {} has no known list price, so the duplicate check is \
+             NOT in this figure",
+            inputs.duplicate_check_model
         )
         .ok();
     }
@@ -397,16 +426,21 @@ pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
 }
 
 /// What the agent finder's run spends after its pieces, as its pre-flight prices it (#891): the
-/// group review (one figure for the run: it reads the whole report once) and the fix stage of each
-/// repository, over the problems the run estimate assumes the finder reports, and the clone judge
-/// when a clone rule is selected (it runs before the finder). Each is priced by the same arithmetic
-/// as the engine finder's figure (`estimate_run_stage_dollars`), at each stage's effort.
+/// group review, the rule fit judge and the duplicate check (one
+/// figure each for the run: they read the whole report once) and the fix stage of each repository,
+/// over the problems the run estimate assumes the finder reports, and the clone judge when a clone
+/// rule is selected (it runs before the finder). Each is priced by the same arithmetic as the
+/// engine finder's figure (`estimate_run_stage_dollars`), at each stage's effort.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AgentLaterStages {
     /// The problems the figures assume: the sites the run estimate expects for the files read.
     pub problems: usize,
     /// The group review, then the fix stage of each readable repository.
     pub stages: Vec<crate::cost_checkpoint::LaterStageFigure>,
+    /// The rule fit judge's model and figure (`None` figure: the model has no list price).
+    pub rule_fit: (String, Option<f64>),
+    /// The duplicate check's model and figure (`None` figure: the model has no list price).
+    pub duplicate_check: (String, Option<f64>),
     /// The clone judge's model and figure, when a clone rule is selected (`None` figure: the model
     /// has no list price).
     pub clone_judge: Option<(String, Option<f64>)>,
@@ -415,7 +449,9 @@ pub(crate) struct AgentLaterStages {
 impl AgentLaterStages {
     /// What the priced stages after the finder add up to.
     pub fn after_finder_usd(&self) -> f64 {
-        self.stages.iter().filter_map(|s| s.usd).sum()
+        self.stages.iter().filter_map(|s| s.usd).sum::<f64>()
+            + self.rule_fit.1.unwrap_or(0.0)
+            + self.duplicate_check.1.unwrap_or(0.0)
     }
 
     /// Everything priced beside the finder's pieces: the stages after it and the clone judge.
@@ -446,6 +482,20 @@ impl AgentLaterStages {
                 )),
             }
         }
+        if self.rule_fit.1.is_none() && !self.rule_fit.0.trim().is_empty() {
+            out.push(format!(
+                "the rule fit judge model {} has no known list price, so the rule fit judge is \
+                 NOT in this figure",
+                self.rule_fit.0
+            ));
+        }
+        if self.duplicate_check.1.is_none() && !self.duplicate_check.0.trim().is_empty() {
+            out.push(format!(
+                "the duplicate check model {} has no known list price, so the duplicate check \
+                 is NOT in this figure",
+                self.duplicate_check.0
+            ));
+        }
         for m in fix_models {
             out.push(format!(
                 "the fix model {m} has no known list price, so the fix stage is NOT in this figure"
@@ -466,6 +516,16 @@ impl AgentLaterStages {
             .iter()
             .find(|s| s.kind == crate::run_store::PartKind::GroupReview)
             .and_then(|s| s.usd)
+    }
+
+    /// The rule fit judge's figure.
+    fn rule_fit_usd(&self) -> Option<f64> {
+        self.rule_fit.1
+    }
+
+    /// The duplicate check's figure.
+    fn duplicate_check_usd(&self) -> Option<f64> {
+        self.duplicate_check.1
     }
 
     /// The fix stage's figure over every repository, when each was priced; `None` too when the
@@ -516,6 +576,8 @@ pub(crate) fn agent_later_stages(inputs: &PreflightInputs<'_>) -> AgentLaterStag
     };
     let fix_price = fix_model.filter(|id| fix_priceable(id)).and_then(priced);
     let group_review_price = priced(&inputs.group_review_model);
+    let rule_fit_price = priced(&inputs.rule_fit_model);
+    let duplicate_check_price = priced(&inputs.duplicate_check_model);
     let judge_price = inputs.clone_judge_model.as_deref().and_then(priced);
     let zero = PricedModel {
         id: "",
@@ -531,6 +593,8 @@ pub(crate) fn agent_later_stages(inputs: &PreflightInputs<'_>) -> AgentLaterStag
     }
     let mut problems = 0usize;
     let mut group_review = 0.0f64;
+    let mut rule_fit = 0.0f64;
+    let mut duplicate_check = 0.0f64;
     let mut judge = 0.0f64;
     let mut fix_rows: Vec<crate::cost_checkpoint::LaterStageFigure> = Vec::new();
     for r in run_repo_inputs(inputs.repos) {
@@ -539,6 +603,8 @@ pub(crate) fn agent_later_stages(inputs: &PreflightInputs<'_>) -> AgentLaterStag
             scan: with_id(priced(&inputs.model), &inputs.model).unwrap_or(zero),
             calibration: with_id(calibration, &inputs.calibration_model).unwrap_or(zero),
             group_review: with_id(group_review_price, &inputs.group_review_model),
+            rule_fit: with_id(rule_fit_price, &inputs.rule_fit_model),
+            duplicate_check: with_id(duplicate_check_price, &inputs.duplicate_check_model),
             fix: fix_model.and_then(|id| with_id(fix_price, id)),
             clone_judge: inputs
                 .clone_judge_model
@@ -557,6 +623,8 @@ pub(crate) fn agent_later_stages(inputs: &PreflightInputs<'_>) -> AgentLaterStag
             problems += estimated_sites(&r, mode, inputs.backend);
         }
         group_review += d.group_review;
+        rule_fit += d.rule_fit;
+        duplicate_check += d.duplicate_check;
         judge += d.clone_judge;
         if let Some(id) = fix_model {
             fix_rows.push(crate::cost_checkpoint::LaterStageFigure {
@@ -577,6 +645,14 @@ pub(crate) fn agent_later_stages(inputs: &PreflightInputs<'_>) -> AgentLaterStag
     AgentLaterStages {
         problems,
         stages,
+        rule_fit: (
+            inputs.rule_fit_model.clone(),
+            rule_fit_price.map(|_| rule_fit),
+        ),
+        duplicate_check: (
+            inputs.duplicate_check_model.clone(),
+            duplicate_check_price.map(|_| duplicate_check),
+        ),
         clone_judge: inputs
             .clone_judge_model
             .as_ref()
@@ -586,9 +662,10 @@ pub(crate) fn agent_later_stages(inputs: &PreflightInputs<'_>) -> AgentLaterStag
 
 /// The pre-flight text when the finder is the agent finder (`--finder agent`). The finder stage is
 /// priced by the formula of the agent finder's design (section 7), not by scan passes; the stages
-/// after it, the group review and the fix stage, are priced from the same plan by the engine
-/// finder's arithmetic ([`agent_later_stages`], #891), and the clone judge when a clone rule is
-/// selected. The figure is all of them. `build` is unchanged for the engine finder.
+/// after it, the group review, the rule fit judge, the duplicate check and the fix stage, are
+/// priced from the same plan by the engine finder's arithmetic ([`agent_later_stages`], #891), and
+/// the clone judge when a clone rule is selected. The figure is all of them. `build` is unchanged
+/// for the engine finder.
 /// `force_pieces` is the internal `--finder-force-pieces` value. `inspect_cmd.rs` prints this text
 /// whenever the run's finder is the agent finder (the default), and `build` otherwise.
 ///
@@ -633,11 +710,14 @@ pub fn build_agent_finder(
     writeln!(
         out,
         "  finder: agent. Estimated cost: about ${expected:.2}. The finder stage is about ${:.2}, \
-         most likely between ${:.2} and ${:.2}; the group review {}, the fix stage {}{}",
+         most likely between ${:.2} and ${:.2}; the group review {}, the rule fit judge {}, the \
+         duplicate check {}, the fix stage {}{}",
         total.expected_usd,
         total.low_usd,
         total.high_usd,
         money(later.group_review_usd()),
+        money(later.rule_fit_usd()),
+        money(later.duplicate_check_usd()),
         if later.fix_runs() {
             money(later.fix_usd())
         } else {
@@ -651,8 +731,8 @@ pub fn build_agent_finder(
     .ok();
     writeln!(
         out,
-        "  the group review and the fix stage are priced over about {} problem(s), the sites the \
-         run estimate expects for the files read",
+        "  the group review, the rule fit judge, the duplicate check and the fix stage are priced \
+         over about {} problem(s), the sites the run estimate expects for the files read",
         later.problems
     )
     .ok();
@@ -695,11 +775,6 @@ pub fn build_agent_finder(
     writeln!(
         out,
         "  the finder stage is not batched: each piece is a live conversation, so --batch does not apply to it"
-    )
-    .ok();
-    writeln!(
-        out,
-        "  the rule fit judge and the duplicate check are not in this figure: their calls are known only once the finder has named its findings"
     )
     .ok();
     if inputs.repos.len() > 1 {
@@ -841,6 +916,8 @@ mod tests {
             model: "claude-sonnet-5".into(),
             calibration_model: "claude-sonnet-5".into(),
             group_review_model: "claude-sonnet-5".into(),
+            rule_fit_model: "claude-sonnet-5".into(),
+            duplicate_check_model: "claude-sonnet-5".into(),
             fix_model: None,
             clone_judge_model: None,
             repos,
@@ -1148,6 +1225,53 @@ mod tests {
         full.clone_judge_model = None;
         let unpriced = build(&full).estimate_usd.unwrap();
         assert!((unpriced - without).abs() < 1e-9, "{unpriced} vs {without}");
+    }
+
+    /// The Engine finder's figure prices the rule fit judge and the duplicate check at their own
+    /// models, and names an unpriced stage instead of counting it as free.
+    #[test]
+    fn the_engine_estimate_prices_the_rule_fit_judge_and_the_duplicate_check() {
+        let repos = [repo(26_544, 20)];
+        let base = build(&inputs(&repos, None));
+        let mut dear_rule_fit = inputs(&repos, None);
+        dear_rule_fit.rule_fit_model = "claude-opus-5-5".into();
+        let with_dear_rule_fit = build(&dear_rule_fit);
+        assert!(
+            with_dear_rule_fit.estimate_usd.unwrap() > base.estimate_usd.unwrap(),
+            "the rule fit judge's model prices its share"
+        );
+        let mut dear_dup = inputs(&repos, None);
+        dear_dup.duplicate_check_model = "claude-opus-5-5".into();
+        let with_dear_dup = build(&dear_dup);
+        assert!(
+            with_dear_dup.estimate_usd.unwrap() > base.estimate_usd.unwrap(),
+            "the duplicate check's model prices its share"
+        );
+
+        let mut unpriced = inputs(&repos, None);
+        unpriced.rule_fit_model = "acme-unpriced-rule-fit".into();
+        unpriced.duplicate_check_model = "acme-unpriced-dup".into();
+        let un = build(&unpriced);
+        assert!(
+            un.text.contains(
+                "the rule fit judge model acme-unpriced-rule-fit has no known list price, so the \
+                 rule fit judge is NOT in this figure"
+            ),
+            "{}",
+            un.text
+        );
+        assert!(
+            un.text.contains(
+                "the duplicate check model acme-unpriced-dup has no known list price, so the \
+                 duplicate check is NOT in this figure"
+            ),
+            "{}",
+            un.text
+        );
+        assert!(
+            un.estimate_usd.unwrap() < base.estimate_usd.unwrap(),
+            "an unpriced stage is left out, never counted as free"
+        );
     }
 
     /// A repository of `files` files and `chars` characters, as the pre-flight reads it.
@@ -1497,6 +1621,8 @@ mod tests {
                 id: &inputs.group_review_model,
                 ..price(&inputs.group_review_model)
             }),
+            rule_fit: None,
+            duplicate_check: None,
             fix: inputs
                 .fix_model
                 .as_deref()
@@ -1521,9 +1647,11 @@ mod tests {
         )
     }
 
-    /// #891: the agent finder's pre-flight figure is the finder stage, the group review and the
-    /// fix stage, the two later stages priced by the engine finder's arithmetic over the problems
-    /// the run estimate expects; the text names each, and no longer says "finder stage only".
+    /// #891: the agent finder's pre-flight figure is the finder stage, the group review, the rule
+    /// fit judge, the duplicate check and the fix stage, the later stages priced by the engine
+    /// finder's arithmetic over the problems the run estimate expects; the text names each, and
+    /// no longer says "finder stage only" or that the rule fit judge and duplicate check are not
+    /// in the figure.
     #[test]
     fn the_agent_figure_prices_the_group_review_and_the_fix_stage() {
         let repos = [ruled_repo("acme/api", 20)];
@@ -1531,18 +1659,28 @@ mod tests {
         let p = build_agent_finder(&pf_inputs, None, FINDER);
         let finder = crate::preflight::agent_finder_estimate(&repos[0], None, Some(FINDER));
         let (gr, fix, problems) = later_of(&pf_inputs, &repos[0]);
+        let later = agent_later_stages(&pf_inputs);
+        let rule_fit = later.rule_fit_usd().expect("priced rule fit judge");
+        let duplicate_check = later.duplicate_check_usd().expect("priced duplicate check");
         assert!(
-            gr > 0.0 && fix > 0.0 && problems > 0,
-            "{gr} {fix} {problems}"
+            gr > 0.0 && fix > 0.0 && problems > 0 && rule_fit > 0.0 && duplicate_check > 0.0,
+            "{gr} {fix} {problems} {rule_fit} {duplicate_check}"
         );
         assert!(
-            (p.estimate_usd.unwrap() - (finder.expected_usd + gr + fix)).abs() < 1e-9,
+            (p.estimate_usd.unwrap()
+                - (finder.expected_usd + gr + fix + rule_fit + duplicate_check))
+                .abs()
+                < 1e-9,
             "{}",
             p.text
         );
         assert!(
             p.text.contains(&format!("the group review about ${gr:.2}"))
-                && p.text.contains(&format!("the fix stage about ${fix:.2}")),
+                && p.text.contains(&format!("the fix stage about ${fix:.2}"))
+                && p.text
+                    .contains(&format!("the rule fit judge about ${rule_fit:.2}"))
+                && p.text
+                    .contains(&format!("the duplicate check about ${duplicate_check:.2}")),
             "{}",
             p.text
         );
@@ -1553,15 +1691,292 @@ mod tests {
             p.text
         );
         assert!(
-            p.text
+            !p.text
                 .contains("the rule fit judge and the duplicate check are not in this figure"),
             "{}",
             p.text
         );
-        for gone in ["finder stage only", "are extra and are not in this figure"] {
+        for gone in [
+            "finder stage only",
+            "are extra and are not in this figure",
+            "not in this figure",
+        ] {
             assert!(!p.text.contains(gone), "{gone}: {}", p.text);
         }
         assert!(!p.text.contains('\u{2014}'), "{}", p.text);
+    }
+
+    /// The expected dollars of a stage that sends `calls` calls at the API prices of `model`.
+    fn stage_cost(calls: usize, input_per_call: f64, output_per_call: f64, model: &str) -> f64 {
+        let (price_in, price_out) = price_of(model).expect("priced");
+        (calls as f64 * input_per_call * price_in + calls as f64 * output_per_call * price_out)
+            / 1_000_000.0
+    }
+
+    /// The pre-flight estimate prices the rule fit judge from the assumed problems, at the model
+    /// the stage calls and the tokens its calls use, and names its share in the text.
+    #[test]
+    fn the_estimate_prices_the_rule_fit_judge_from_assumed_problems() {
+        use camerata_ui_core::scan::{
+            DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL, DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL,
+            DUPLICATE_CHECK_PAIRS_PER_CALL, RULE_FIT_IDS_PER_CALL, RULE_FIT_INPUT_TOKENS_PER_CALL,
+            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
+        };
+        let repos = [repo(26_544, 20)];
+        let pf_inputs = agent_inputs(&repos, None);
+        let p = build_agent_finder(&pf_inputs, None, FINDER);
+        let (gr, fix, problems) = later_of(&pf_inputs, &repos[0]);
+        assert!(problems > 0, "the assumed problems: {problems}");
+        let calls = problems.div_ceil(RULE_FIT_IDS_PER_CALL);
+        let want = stage_cost(
+            calls,
+            RULE_FIT_INPUT_TOKENS_PER_CALL,
+            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
+            &pf_inputs.rule_fit_model,
+        );
+        let dup = stage_cost(
+            problems.div_ceil(DUPLICATE_CHECK_PAIRS_PER_CALL),
+            DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL,
+            DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL,
+            &pf_inputs.duplicate_check_model,
+        );
+        let finder =
+            crate::preflight::agent_finder_estimate(&repos[0], None, Some(FINDER)).expected_usd;
+        let total = finder + gr + fix + want + dup;
+        assert!(
+            p.text
+                .contains(&format!("the rule fit judge about ${want:.2}")),
+            "expected the rule fit judge at ${want:.2} in:\n{}",
+            p.text
+        );
+        assert!(
+            (p.estimate_usd.unwrap() - total).abs() < 1e-9,
+            "estimate {} vs {total} (finder {finder}, group review {gr}, fix {fix}, rule fit {want}, duplicate check {dup})",
+            p.estimate_usd.unwrap()
+        );
+        // A dearer model raises the rule fit judge's share, and more assumed problems mean more
+        // calls at the same model.
+        let mut dear = agent_inputs(&repos, None);
+        dear.rule_fit_model = "claude-opus-5-5".into();
+        let dear_p = build_agent_finder(&dear, None, FINDER);
+        let dear_want = stage_cost(
+            calls,
+            RULE_FIT_INPUT_TOKENS_PER_CALL,
+            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
+            "claude-opus-5-5",
+        );
+        assert!(dear_want > want);
+        assert!(
+            dear_p
+                .text
+                .contains(&format!("the rule fit judge about ${dear_want:.2}")),
+            "{}",
+            dear_p.text
+        );
+        assert!(dear_p.estimate_usd.unwrap() > p.estimate_usd.unwrap());
+
+        let bigger = [repo(53_088, 20)];
+        let bigger_inputs = agent_inputs(&bigger, None);
+        let (_, _, more_problems) = later_of(&bigger_inputs, &bigger[0]);
+        assert!(more_problems > problems);
+        let more_calls = more_problems.div_ceil(RULE_FIT_IDS_PER_CALL);
+        let more_want = stage_cost(
+            more_calls,
+            RULE_FIT_INPUT_TOKENS_PER_CALL,
+            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
+            &bigger_inputs.rule_fit_model,
+        );
+        assert!(more_want > want);
+        let bigger_p = build_agent_finder(&bigger_inputs, None, FINDER);
+        assert!(
+            bigger_p
+                .text
+                .contains(&format!("the rule fit judge about ${more_want:.2}")),
+            "{}",
+            bigger_p.text
+        );
+        assert!(
+            !p.text
+                .contains("the rule fit judge and the duplicate check are not in this figure"),
+            "{}",
+            p.text
+        );
+    }
+
+    /// The pre-flight estimate prices the duplicate check from the assumed problems, at the model
+    /// the stage calls and the tokens its calls use, and names its share in the text.
+    #[test]
+    fn the_estimate_prices_the_duplicate_check_from_assumed_problems() {
+        use camerata_ui_core::scan::{
+            DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL, DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL,
+            DUPLICATE_CHECK_PAIRS_PER_CALL, RULE_FIT_IDS_PER_CALL, RULE_FIT_INPUT_TOKENS_PER_CALL,
+            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
+        };
+        let repos = [repo(26_544, 20)];
+        let pf_inputs = agent_inputs(&repos, None);
+        let p = build_agent_finder(&pf_inputs, None, FINDER);
+        let (gr, fix, problems) = later_of(&pf_inputs, &repos[0]);
+        let calls = problems.div_ceil(DUPLICATE_CHECK_PAIRS_PER_CALL);
+        let want = stage_cost(
+            calls,
+            DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL,
+            DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL,
+            &pf_inputs.duplicate_check_model,
+        );
+        let rule_fit = stage_cost(
+            problems.div_ceil(RULE_FIT_IDS_PER_CALL),
+            RULE_FIT_INPUT_TOKENS_PER_CALL,
+            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
+            &pf_inputs.rule_fit_model,
+        );
+        let finder =
+            crate::preflight::agent_finder_estimate(&repos[0], None, Some(FINDER)).expected_usd;
+        let total = finder + gr + fix + rule_fit + want;
+        assert!(
+            p.text
+                .contains(&format!("the duplicate check about ${want:.2}")),
+            "expected the duplicate check at ${want:.2} in:\n{}",
+            p.text
+        );
+        assert!(
+            (p.estimate_usd.unwrap() - total).abs() < 1e-9,
+            "estimate {} vs {total} (finder {finder}, group review {gr}, fix {fix}, rule fit {rule_fit}, duplicate check {want})",
+            p.estimate_usd.unwrap()
+        );
+        let mut dear = agent_inputs(&repos, None);
+        dear.duplicate_check_model = "claude-opus-5-5".into();
+        let dear_p = build_agent_finder(&dear, None, FINDER);
+        let dear_want = stage_cost(
+            calls,
+            DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL,
+            DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL,
+            "claude-opus-5-5",
+        );
+        assert!(dear_want > want);
+        assert!(
+            dear_p
+                .text
+                .contains(&format!("the duplicate check about ${dear_want:.2}")),
+            "{}",
+            dear_p.text
+        );
+        assert!(dear_p.estimate_usd.unwrap() > p.estimate_usd.unwrap());
+
+        let bigger = [repo(53_088, 20)];
+        let bigger_inputs = agent_inputs(&bigger, None);
+        let (_, _, more_problems) = later_of(&bigger_inputs, &bigger[0]);
+        let more_calls = more_problems.div_ceil(DUPLICATE_CHECK_PAIRS_PER_CALL);
+        let more_want = stage_cost(
+            more_calls,
+            DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL,
+            DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL,
+            &bigger_inputs.duplicate_check_model,
+        );
+        assert!(more_want > want);
+        let bigger_p = build_agent_finder(&bigger_inputs, None, FINDER);
+        assert!(
+            bigger_p
+                .text
+                .contains(&format!("the duplicate check about ${more_want:.2}")),
+            "{}",
+            bigger_p.text
+        );
+    }
+
+    /// Fail closed: a stage whose model has no list price reads "not priced" and is named as not
+    /// in the figure, never shown as $0.00; a priced stage beside it keeps its figure and the old
+    /// combined line is gone.
+    #[test]
+    fn a_stage_with_no_price_reads_not_priced_never_zero() {
+        let repos = [repo(26_544, 20)];
+        let mut pf_inputs = agent_inputs(&repos, None);
+        pf_inputs.rule_fit_model = "acme-unpriced-rule-fit".into();
+        pf_inputs.duplicate_check_model = "acme-unpriced-dup".into();
+        let p = build_agent_finder(&pf_inputs, None, FINDER);
+        assert!(
+            p.text.contains("the rule fit judge not priced"),
+            "{}",
+            p.text
+        );
+        assert!(
+            p.text.contains("the duplicate check not priced"),
+            "{}",
+            p.text
+        );
+        assert!(!p.text.contains("the rule fit judge about $"), "{}", p.text);
+        assert!(
+            !p.text.contains("the duplicate check about $"),
+            "{}",
+            p.text
+        );
+        assert!(!p.text.contains("$0.00"), "{}", p.text);
+        assert!(
+            p.text.contains(
+                "the rule fit judge model acme-unpriced-rule-fit has no known list price, so the \
+                 rule fit judge is NOT in this figure"
+            ),
+            "{}",
+            p.text
+        );
+        assert!(
+            p.text.contains(
+                "the duplicate check model acme-unpriced-dup has no known list price, so the \
+                 duplicate check is NOT in this figure"
+            ),
+            "{}",
+            p.text
+        );
+        assert!(
+            !p.text
+                .contains("the rule fit judge and the duplicate check are not in this figure"),
+            "{}",
+            p.text
+        );
+        let finder =
+            crate::preflight::agent_finder_estimate(&repos[0], None, Some(FINDER)).expected_usd;
+        let (gr, fix, _) = later_of(&agent_inputs(&repos, None), &repos[0]);
+        assert!(
+            (p.estimate_usd.unwrap() - (finder + gr + fix)).abs() < 1e-9,
+            "the unpriced stages add nothing and are not counted: {}",
+            p.text
+        );
+
+        // One priced, one unpriced: the priced stage keeps its figure; only the unpriced stage is
+        // named as not in the figure.
+        let mut mixed = agent_inputs(&repos, None);
+        mixed.duplicate_check_model = "acme-unpriced-dup".into();
+        let mixed_p = build_agent_finder(&mixed, None, FINDER);
+        assert!(
+            mixed_p.text.contains("the rule fit judge about $"),
+            "{}",
+            mixed_p.text
+        );
+        assert!(
+            mixed_p.text.contains("the duplicate check not priced"),
+            "{}",
+            mixed_p.text
+        );
+        assert!(
+            !mixed_p
+                .text
+                .contains("the rule fit judge is NOT in this figure"),
+            "{}",
+            mixed_p.text
+        );
+        assert!(
+            mixed_p
+                .text
+                .contains("the duplicate check is NOT in this figure"),
+            "{}",
+            mixed_p.text
+        );
+        assert!(
+            !mixed_p
+                .text
+                .contains("the rule fit judge and the duplicate check are not in this figure"),
+            "{}",
+            mixed_p.text
+        );
     }
 
     /// #891: the cost checkpoint's plan carries the same later stages, stage by stage, with the
@@ -1573,9 +1988,15 @@ mod tests {
         let plan = agent_finder_checkpoint_plan(&pf_inputs, None, FINDER).expect("pieces");
         let (gr_a, fix_a, problems_a) = later_of(&pf_inputs, &repos[0]);
         let (gr_b, fix_b, problems_b) = later_of(&pf_inputs, &repos[1]);
+        let later = agent_later_stages(&pf_inputs);
+        let rule_fit = later.rule_fit_usd().expect("priced rule fit judge");
+        let duplicate_check = later.duplicate_check_usd().expect("priced duplicate check");
+        assert!(rule_fit > 0.0 && duplicate_check > 0.0);
         assert_eq!(plan.assumed_problems, Some(problems_a + problems_b));
         assert!(
-            (plan.later_stages_usd - (gr_a + gr_b + fix_a + fix_b)).abs() < 1e-9,
+            (plan.later_stages_usd - (gr_a + gr_b + fix_a + fix_b + rule_fit + duplicate_check))
+                .abs()
+                < 1e-9,
             "{plan:?}"
         );
         use crate::run_store::PartKind;
@@ -1620,12 +2041,20 @@ mod tests {
         );
         assert!(p.text.contains("the group review not priced"), "{}", p.text);
         let finder = crate::preflight::agent_finder_estimate(&repos[0], None, Some(FINDER));
-        let (_, fix, _) = later_of(&agent_inputs(&repos, None), &repos[0]);
-        assert!((p.estimate_usd.unwrap() - finder.expected_usd - fix).abs() < 1e-9);
+        let priced_inputs = agent_inputs(&repos, None);
+        let later = agent_later_stages(&priced_inputs);
+        let fix = later.fix_usd().expect("priced fix stage");
+        let rule_fit = later.rule_fit_usd().expect("priced rule fit judge");
+        let duplicate_check = later.duplicate_check_usd().expect("priced duplicate check");
+        assert!(
+            (p.estimate_usd.unwrap() - finder.expected_usd - fix - rule_fit - duplicate_check)
+                .abs()
+                < 1e-9
+        );
         let plan = agent_finder_checkpoint_plan(&pf_inputs, None, FINDER).expect("pieces");
         assert_eq!(plan.later_stages[0].usd, None);
         assert_eq!(plan.later_stages[0].model, "acme-unpriced-model");
-        assert!((plan.later_stages_usd - fix).abs() < 1e-9);
+        assert!((plan.later_stages_usd - (fix + rule_fit + duplicate_check)).abs() < 1e-9);
     }
 
     /// #866: the pre-flight prices each stage at the effort the run will ask for. A raised stage
