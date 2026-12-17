@@ -3,8 +3,9 @@
 //! in the old one; a browser context a test left open (its disposal failed) is cleared before the
 //! next stack makes its own, because its page could reach a later test's server on a reused port.
 
-use crate::support::watchdog::kill_9;
-use crate::support::{keeping_this_chrome, replacing_chrome, serial, shared_chrome, Seed, Stack};
+use crate::support::{
+    keeping_this_chrome, kill_9, replacing_chrome, serial, shared_chrome, Seed, Stack,
+};
 
 #[test]
 #[serial_test::serial(process_env)]

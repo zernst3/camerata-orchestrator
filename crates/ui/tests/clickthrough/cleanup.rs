@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use crate::support::kill_9;
 use crate::support::scratch_prefix;
 use crate::support::wait::wait_on;
-use crate::support::watchdog::{kill_9, spawn_watchdog, watchdog_for, Killed};
+use crate::support::watchdog::{spawn_watchdog, watchdog_for, Killed};
 
 /// The scratch folders the process `pid` made in the temp folder.
 fn scratch_of(pid: u32) -> Vec<PathBuf> {

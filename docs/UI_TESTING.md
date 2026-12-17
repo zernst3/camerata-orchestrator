@@ -154,13 +154,14 @@ file under `crates/ui/src` that calls `platform::install`.
 
 `crates/ui/tests/clickthrough.rs` and `crates/ui/tests/clickthrough/`, run by
 `scripts/clickthrough.sh` (feature `liveview-review`; the Mac gate runs it and so does the UI checks
-job, in the test container, see "Test container" below). Each
-test seeds a fresh data folder with `camerata seed-review`, starts a server on it, starts the
-liveview build of the app in front of it (`camerata-ui liveview`: the real components, served to a
-browser on 127.0.0.1) and a headless Google Chrome on the page, then clicks and types like a person
-and reads what the screen and the server's own files say. A request-logging proxy sits between the
-liveview build and the server, so a test can assert the requests a click sent. A missing Chrome
-fails the test; it never skips. A test that could reach a model ends with `assert_no_model_calls`.
+job, in the test container, see "Test container" below). Each test gets a seed copy of a fresh
+data folder (one `camerata seed-review` per variant per test binary run, copied per test), starts
+a server on it, starts the liveview build of the app in front of it (`camerata-ui liveview`: the
+real components, served to a browser on 127.0.0.1) and opens a browser context of its own in the
+run's one headless Google Chrome (below), then clicks and types like a person and reads what the
+screen and the server's own files say. A request-logging proxy sits between the liveview build and
+the server, so a test can assert the requests a click sent. A missing Chrome fails the test; it
+never skips. A test that could reach a model ends with `assert_no_model_calls`.
 
 Each test binary run starts **one Chrome** (#1105): the first test that needs it launches it and it
 serves the whole run, and each test opens a **browser context of its own** in it
@@ -265,7 +266,9 @@ that fails on a refusal while it waits for a save reads only error toasts from t
 toast from an earlier step can still be up, and the success toast shows as soon as the save is
 done. Never widen `PATIENCE` to get a test through: a wait that runs out is a bug to find.
 
-**Waits (#1105).** The harness has no fixed sleep that hopes a screen is done. Every wait is a
+**Waits (#1105).** The harness has no fixed sleep that hopes a screen is done (the one deliberate
+2 second quiet look in `cleanup::left_after` comes after its waits, to see whether a process that
+outlived the watchdog can make its scratch folder again). Every wait is a
 condition with a deadline (`crates/ui/tests/common/wait.rs`): it polls, returns the moment the
 condition holds, and when the deadline passes it fails with `timed out after <deadline> waiting for
 <what>`, followed by what the page said and the liveview log. A wait with no page expression to
@@ -411,9 +414,10 @@ its own process group that kills Chrome and removes the folder once the test pro
 however it ended (a normal exit, a stopped gate, a runner's timeout, Ctrl-C, `kill -9`), so no
 headless Chrome and no folder of the run's own outlives it, even a run that only seeds (#775).
 The folder is named `camerata-clickthrough-<pid>-<random>` and the watchdog matches a profile
-only up to the end of its argument or a `/`, so one run's watchdog never touches another run's
-Chrome. The tests and the watchdog do not depend on `procps` (the test image has it, but a machine
-without it works the same): the tests read `/proc` and the watchdog falls back to it
+only up to the end of its argument, a `/` or a space (the script and `cleanup::uses_folder` both
+do), so one run's watchdog never touches another run's Chrome. The tests and the watchdog do not
+depend on `procps` (the test image has it, but a machine without it works the same): the tests read
+`/proc` and the watchdog falls back to it
 (`cleanup::a_watchdog_on_a_machine_without_pkill_still_stops_what_uses_its_folder`).
 `cleanup::` runs the test binary as a child and checks nothing is left after a normal exit
 and after `kill -9` (its tests are `serial(process_env)`, the workspace's one serial key, since
