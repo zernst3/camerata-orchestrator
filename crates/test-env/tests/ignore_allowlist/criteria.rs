@@ -345,8 +345,80 @@ fn a_gate_step_that_runs_no_listed_test_is_refused() {
     );
     assert_refuses(
         &fx.check(&list),
-        &["allow.txt line 3", "orphan", "no wall time row"],
+        &["allow.txt line 3", "orphan", "no row that names it"],
     );
+}
+
+// ---- A permitted reason may also name the gate step that runs its test. ----
+
+const NET: &str = "#[test]\n#[ignore = \"live network\"]\nfn calls_network() {}\n";
+const NET_ROW: &str =
+    "crates/a/tests/net.rs::calls_network  # live network (gate step net-run): fetches a graph\n";
+const NET_STEP: &str = "gate step net-run: cargo test -p pkg-a --locked --test net -- \
+                        --ignored --exact calls_network\n";
+
+#[test]
+fn a_live_network_row_naming_a_gate_step_that_runs_it_passes() {
+    let fx = Fixture::new("netstep");
+    fx.file("crates/a/tests/net.rs", NET);
+    assert_passes(&fx.check(&format!("{NET_ROW}{NET_STEP}")));
+}
+
+#[test]
+fn a_live_network_row_naming_an_undefined_gate_step_is_refused() {
+    let fx = Fixture::new("netundefined");
+    fx.file("crates/a/tests/net.rs", NET);
+    assert_refuses(
+        &fx.check(NET_ROW),
+        &[
+            "allow.txt line 1",
+            "calls_network",
+            "net-run",
+            "not defined",
+        ],
+    );
+}
+
+#[test]
+fn a_gate_step_that_does_not_run_a_live_network_test_is_refused() {
+    let fx = Fixture::new("netwrongstep");
+    fx.file("crates/a/tests/net.rs", NET);
+    for step in [
+        "gate step net-run: cargo test -p pkg-b --test net -- --ignored --exact calls_network\n",
+        "gate step net-run: cargo test -p pkg-a --test net -- --exact calls_network\n",
+        "gate step net-run: cargo test -p pkg-a --test net -- --ignored --exact calls_net\n",
+    ] {
+        assert_refuses(
+            &fx.check(&format!("{NET_ROW}{step}")),
+            &[
+                "allow.txt line 1",
+                "calls_network",
+                "net-run",
+                "does not run it",
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_row_with_a_malformed_gate_step_suffix_is_refused() {
+    let fx = Fixture::new("netbadstep");
+    fx.file("crates/a/tests/net.rs", NET);
+    for row in [
+        "crates/a/tests/net.rs::calls_network  # live network (gate step Net_Run): fetches a graph\n",
+        "crates/a/tests/net.rs::calls_network  # live network (gate step ): fetches a graph\n",
+        "crates/a/tests/net.rs::calls_network  # live network (gate step net-run: fetches a graph\n",
+    ] {
+        assert_refuses(
+            &fx.check(row),
+            &[
+                "allow.txt line 1",
+                "calls_network",
+                "gate step",
+                "lower-case letters, digits and dashes",
+            ],
+        );
+    }
 }
 
 // ---- Criterion 5: no vendor or client name in a reason. ----
