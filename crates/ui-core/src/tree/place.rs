@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use camerata_api_types::decisions::DecisionState;
 use camerata_api_types::review_view::{CarriedRuleView, SiteRow};
 
-use super::batch::{BatchPlan, LeftOutWhy, PlanRule};
+use super::batch::{has_own_record, BatchPlan, LeftOutWhy, PlanRule};
 use super::{base_name, thousands, Chip};
 
 /// The kind tag a rule is named with in a prompt.
@@ -156,6 +156,7 @@ pub fn place_plan(
         carried_elsewhere: 0,
         ruling_scope: None,
         decided_alone: Vec::new(),
+        excluded_decided_alone: Vec::new(),
         by_name: None,
         head_by_name: None,
         seen: if carrier.place_members.is_empty() {
@@ -175,6 +176,8 @@ pub fn place_plan(
         needs_own: bool,
         /// The reviewer decided the row on the row itself: a place decision never changes it.
         decided_alone: bool,
+        /// Whether that decision is the row's own record, which an apply-to-kept can replace.
+        own_record: bool,
         decision: Option<&'a DecisionState>,
         carried: bool,
     }
@@ -188,6 +191,7 @@ pub fn place_plan(
         held: carrier.held,
         needs_own: carrier.needs_own_decision,
         decided_alone: carrier.decided_alone,
+        own_record: has_own_record(carrier.decision.as_ref()),
         decision: carrier.decision.as_ref().map(|d| &d.state),
         carried: false,
     }];
@@ -201,6 +205,7 @@ pub fn place_plan(
         held: c.held,
         needs_own: c.needs_own_decision,
         decided_alone: c.decided_alone,
+        own_record: has_own_record(c.decision.as_ref()),
         decision: c.decision.as_ref().map(|d| &d.state),
         carried: true,
     }));
@@ -211,7 +216,11 @@ pub fn place_plan(
             plan.left_out
                 .push((m.rule, LeftOutWhy::Held(hold.phrase().to_string())));
         } else if m.decided_alone && !m.needs_own {
-            plan.decided_alone.push(key);
+            if m.own_record {
+                plan.decided_alone.push(key);
+            } else {
+                plan.excluded_decided_alone.push(key);
+            }
             plan.left_out.push((m.rule, LeftOutWhy::KeptOwn));
         } else if m.needs_own {
             // Left out of a place decision whatever its state (the gate counts none for it), but a
@@ -325,12 +334,15 @@ pub fn place_plan_ruling(
 /// and nothing else. A merged row stays as it is: a merge is never overwritten.
 fn rule_on_a_left_out_head_by_name(plan: &mut BatchPlan, head: &SiteRow) {
     let key = &head.site_key;
-    let left_out = plan.excluded_held.contains(key) || plan.decided_alone.contains(key);
+    let left_out = plan.excluded_held.contains(key)
+        || plan.decided_alone.contains(key)
+        || plan.excluded_decided_alone.contains(key);
     if !left_out || !plan.keys.is_empty() {
         return;
     }
     plan.excluded_held.retain(|k| k != key);
     plan.decided_alone.retain(|k| k != key);
+    plan.excluded_decided_alone.retain(|k| k != key);
     // The head is the first member the plan looked at, so its entry is the first one left out.
     if let Some(at) = plan
         .left_out
@@ -620,10 +632,31 @@ mod tests {
     fn a_place_plan_keeps_a_non_critical_rule_decided_alone() {
         let mut c = carrier();
         c.carries[2].decided_alone = true;
+        c.carries[2].decision = Some(decided(DecisionState::Ignored));
         assert!(!c.carries[2].needs_own_decision);
         let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
         assert_eq!(plan.decided_alone, vec!["key3".to_string()], "{plan:?}");
         assert!(!plan.keys.contains(&"key3".to_string()));
+        assert!(plan_sentence(&plan).contains("Kept its own decision and is left as it is: SEC-3"));
+    }
+
+    /// A rule decided only by a severity edit is left out of a place decision too, but with no
+    /// record of its own it is not counted as kept own.
+    #[test]
+    fn a_place_plan_leaves_a_severity_edit_rule_out_without_counting_it_as_kept_own() {
+        let mut c = carrier();
+        c.carries[2].decided_alone = true;
+        assert!(c.carries[2].decision.is_none(), "no record, only the edit");
+        assert!(!c.carries[2].needs_own_decision);
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert!(plan.decided_alone.is_empty(), "{plan:?}");
+        assert_eq!(
+            plan.excluded_decided_alone,
+            vec!["key3".to_string()],
+            "{plan:?}"
+        );
+        assert!(!plan.keys.contains(&"key3".to_string()));
+        assert!(plan.except().contains(&"key3".to_string()));
         assert!(plan_sentence(&plan).contains("Kept its own decision and is left as it is: SEC-3"));
     }
 
