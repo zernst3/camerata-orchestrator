@@ -426,6 +426,25 @@ impl World {
     fn fix(&self) -> String {
         self.entry.report.tree.as_ref().unwrap().fixes[0].node_id()
     }
+
+    fn group(&self) -> String {
+        self.entry
+            .report
+            .tree
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|n| n.level == camerata_server::review_tree::NodeLevel::Subgroup)
+            .unwrap()
+            .id
+            .clone()
+    }
+}
+
+/// The path segment for a site key in the Engine Check route.
+fn path_key(key: &str) -> String {
+    key.bytes().map(|b| format!("%{b:02X}")).collect()
 }
 
 /// The reviewer merges a kept row after the group decision: the merge stands, apply leaves it.
@@ -676,4 +695,218 @@ async fn the_tree_counts_only_the_rows_apply_would_change() {
     assert_eq!(status, StatusCode::OK);
     let (_, tree) = call(&w.app, "GET", &tree_uri, None).await;
     assert_eq!(kept(&tree), Some(0));
+}
+
+/// A kept row that later gets an Engine Check No is held: the tree stops counting it as kept
+/// own, and the explicit apply leaves it as it is.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn apply_leaves_a_row_held_by_an_engine_check_no_and_the_tree_does_not_count_it() {
+    let w = World::two_rows();
+    w.decide_alone(DecisionState::Ignored).await;
+    let group = w.group();
+    let recorded = w.decide_node(group.clone()).await;
+    assert_eq!(recorded.decision.kept_own, vec![w.alone.clone()]);
+    let tree_uri = format!("/api/projects/{}/review/tree", w.project);
+    let kept = |tree: &serde_json::Value| {
+        tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == group.as_str())
+            .and_then(|n| n["decision"]["kept_own"].as_u64())
+    };
+    let (_, tree) = call(&w.app, "GET", &tree_uri, None).await;
+    assert_eq!(kept(&tree), Some(1));
+
+    // The Engine Check says No to the kept row after the group decision.
+    let (status, body) = call(
+        &w.app,
+        "POST",
+        &format!(
+            "/api/projects/{}/review/engine-check/{}",
+            w.project,
+            path_key(&w.alone)
+        ),
+        Some(serde_json::json!({ "right": false, "wrong": "not_a_real_issue" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (_, tree) = call(&w.app, "GET", &tree_uri, None).await;
+    assert_eq!(
+        kept(&tree),
+        Some(0),
+        "a kept row held since the group decision is not counted: {tree}"
+    );
+    let (status, body) = w.apply(&recorded.decision.id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let applied: DecisionRecorded = serde_json::from_value(body).unwrap();
+    assert_eq!(applied.inherited_count, 0);
+    assert_eq!(
+        w.effective_state(&w.alone),
+        Some(DecisionState::Ignored),
+        "the held row keeps its own decision"
+    );
+}
+
+/// A short corpus stops apply-to-kept before anything is written, as it stops the decision route.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn apply_to_kept_answers_503_corpus_unavailable_on_a_short_corpus() {
+    const RULE: &str = "MADE-UP-RAISED-1";
+    const BROKEN_FILE: &str = "made-up/made-up-raised-1.toml";
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("principles");
+    std::fs::create_dir_all(dir.join("made-up")).unwrap();
+    std::fs::write(
+        dir.join("made-up/made-up-plain-1.toml"),
+        "id = \"MADE-UP-PLAIN-1\"\ntitle = \"T\"\nenforcement = \"prose\"\n\
+         directive = \"Do it.\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join(BROKEN_FILE),
+        format!(
+            "id = \"{RULE}\"\ntitle = \"T\nenforcement = \"prose\"\n\
+             directive = \"Do it.\"\nmin_severity = \"critical\"\n"
+        ),
+    )
+    .unwrap();
+    let (rules, failures) = camerata_server::load_corpus_for_scan(&dir).await;
+    let state = AppState::seeded();
+    let project = state
+        .projects()
+        .create("P", vec!["acme/app".to_string()])
+        .unwrap();
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    report.gated = false;
+    let mut alone_row = row("src/alone.rs", 1);
+    alone_row.rule_id = RULE.to_string();
+    let mut other_row = row("src/other.rs", 2);
+    other_row.rule_id = RULE.to_string();
+    report.findings = vec![alone_row, other_row];
+    report.provenance.started_at = "2026-11-02T10:00:00Z".to_string();
+    report.provenance.finished_at = "2026-11-02T10:00:00Z".to_string();
+    camerata_server::record_corpus_load_failures(&mut report, &failures);
+    let entry = state
+        .inspections()
+        .append(InspectionEntry::from_report(
+            &project.id,
+            report,
+            InspectionKind::Full,
+        ))
+        .unwrap();
+    assert!(state
+        .inspections()
+        .attach_rule_snapshot(&project.id, rules.as_ref().expect("short rules kept"))
+        .unwrap());
+    let key_of = |path: &str| {
+        entry
+            .report
+            .findings
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap()
+            .site_key
+            .clone()
+    };
+    let alone = key_of("src/alone.rs");
+    let other = key_of("src/other.rs");
+    let group = entry
+        .report
+        .tree
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| n.level == camerata_server::review_tree::NodeLevel::Subgroup)
+        .unwrap()
+        .id
+        .clone();
+    // The decision route refuses on this corpus, so the records are written directly.
+    let ctx = camerata_server::decisions::DecisionCtx {
+        run_id: &entry.id,
+        engine_version: "0.0.0-test",
+        now: "2026-12-01T10:00:00Z",
+    };
+    let site_req = camerata_server::decisions::NewDecisionReq {
+        seen_members: None,
+        replaces: None,
+        ruling_scope: None,
+        scope: Scope::Site,
+        key: alone.clone(),
+        state: DecisionState::Ignored,
+        reason: "accepted risk".to_string(),
+        decided_by: "zach".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        except: Vec::new(),
+        run_id: String::new(),
+        decided_at: String::new(),
+    };
+    state
+        .decisions()
+        .record_site(&project.id, &site_req, ctx)
+        .unwrap();
+    let node_req = camerata_server::decisions::NewDecisionReq {
+        seen_members: None,
+        replaces: None,
+        ruling_scope: None,
+        scope: Scope::Node(group.clone()),
+        key: String::new(),
+        state: DecisionState::Confirmed,
+        reason: "the group is real".to_string(),
+        decided_by: "zach".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        except: vec![alone.clone()],
+        run_id: String::new(),
+        decided_at: String::new(),
+    };
+    let (node, _) = state
+        .decisions()
+        .record_node_keeping(
+            &project.id,
+            &group,
+            &[alone.clone(), other],
+            std::slice::from_ref(&alone),
+            &node_req,
+            ctx,
+        )
+        .unwrap();
+    assert_eq!(node.kept_own, vec![alone.clone()]);
+    let before = state.decisions().list(&project.id).len();
+    let app = router(state.clone());
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!(
+            "/api/projects/{}/decisions/{}/apply-to-kept",
+            project.id, node.id
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "corpus_unavailable", "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(&dir.join(BROKEN_FILE).display().to_string()),
+        "{message}"
+    );
+    assert!(message.ends_with(" Nothing was recorded."), "{message}");
+    assert_eq!(
+        state.decisions().list(&project.id).len(),
+        before,
+        "a refused apply writes nothing"
+    );
+    let records = state.decisions().list(&project.id);
+    assert_eq!(
+        effective_by_key(&records)
+            .get(alone.as_str())
+            .unwrap()
+            .state,
+        DecisionState::Ignored
+    );
 }
