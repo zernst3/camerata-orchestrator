@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publishes a review run: one comment per PR, one label per PR, and the usage comment.
+# Publishes a review run: one comment per PR, one label per PR and the usage comment.
 # Runs in the publish job, which has the write token and no model key and never runs agent code.
 #
 # Environment: REPO PRS (the gate's validated list) MODEL (opus or fable) MODEL_ID RUN_ID

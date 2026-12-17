@@ -16,8 +16,10 @@
 # review-alone (those are reviewed one per run, alone).
 #
 # For each PR it saves plain files under OUT_DIR/pr-<n>/ (no secrets): title.txt, body.md, meta.txt,
-# brief-<issue>.md (every linked issue's body: the brief), comments.md (the PR's comments),
-# issue-<issue>-comments.md (the round history) and ci.txt (the check runs at the head sha). PR and
+# brief-<issue>.md (every linked issue's body: the brief; a note instead when the issue was not
+# opened by the owner), comments.md (the PR's comments from the owner and the Actions bot; any other
+# comment is one `comment by <login> left out` line), issue-<issue>-comments.md (the round history,
+# filtered the same way) and ci.txt (the check runs at the head sha). PR and
 # issue text is attacker-controllable on a public repository, so it is only ever data for the
 # reviewer; the reviewer has no write tool, no network tool and no token.
 # OUT_DIR/prs.txt and OUT_DIR/model-id.txt are written too, and the same values go to GITHUB_OUTPUT.
@@ -42,6 +44,18 @@ model_id() {
     fable) echo "claude-fable-5-2" ;;
     *) return 1 ;;
   esac
+}
+
+# Comments are attacker-controllable on a public repository. Only the owner's and the Actions bot's
+# words are kept; every other comment becomes one "comment by <login> left out" line.
+keep_trusted_comments() {
+  jq -r --arg owner "$owner" '.[]
+    | (.user.login // "unknown") as $raw
+    | ($raw | gsub("[^-A-Za-z0-9_.]"; "?") | .[0:39]) as $login
+    | if $raw == $owner or $raw == "github-actions[bot]"
+      then "### " + $login + " at " + (.created_at // "") + "\n\n" + (.body // "") + "\n"
+      else "### comment by " + $login + " left out\n"
+      end'
 }
 
 one_line() { # name value
@@ -118,18 +132,25 @@ for n in $prs; do
 
   for i in $issues; do
     issue_json="$(gh api "repos/${REPO}/issues/${i}")" || refuse "could not read issue #${i} linked from #${n}"
-    printf '%s' "$issue_json" | jq -r '.body // ""' > "${dir}/brief-${i}.md"
-    printf '%s' "$issue_json" | jq -r '"state: " + (.state // "unknown")' >> "${dir}/brief-${i}.state.txt"
     if printf '%s' "$issue_json" | jq -e '[.labels[].name] | index("review-alone") != null' > /dev/null; then
       alone_seen="${alone_seen} issue #${i} (of #${n})"
     fi
+    # Only the owner's briefs are saved: anyone can open an issue on a public repository.
+    issue_author="$(printf '%s' "$issue_json" | jq -r '(.user.login // "unknown") | gsub("[^-A-Za-z0-9_.]"; "?") | .[0:39]')"
+    if [ "$issue_author" != "$owner" ]; then
+      printf 'Issue #%s was left out: it was opened by %s, not %s, so its body and comments are not given to the reviewer.\n' \
+        "$i" "$issue_author" "$owner" > "${dir}/brief-${i}.md"
+      continue
+    fi
+    printf '%s' "$issue_json" | jq -r '.body // ""' > "${dir}/brief-${i}.md"
+    printf '%s' "$issue_json" | jq -r '"state: " + (.state // "unknown")' >> "${dir}/brief-${i}.state.txt"
     gh api --paginate "repos/${REPO}/issues/${i}/comments" \
-      | jq -r '.[] | "### " + (.user.login // "unknown") + " at " + (.created_at // "") + "\n\n" + (.body // "") + "\n"' \
+      | keep_trusted_comments \
       > "${dir}/issue-${i}-comments.md" || refuse "could not read the comments of issue #${i}"
   done
 
   gh api --paginate "repos/${REPO}/issues/${n}/comments" \
-    | jq -r '.[] | "### " + (.user.login // "unknown") + " at " + (.created_at // "") + "\n\n" + (.body // "") + "\n"' \
+    | keep_trusted_comments \
     > "${dir}/comments.md" || refuse "could not read the comments of #${n}"
   gh api --paginate "repos/${REPO}/commits/${head_sha}/check-runs" \
     | jq -r '.check_runs[] | .name + ": " + (.conclusion // .status // "unknown")' \

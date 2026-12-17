@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prints the token and cost comment for a review run: sums every result-*.json in a folder (one per
-# agent session) and hands the sum to agent-build-report.sh.
+# agent session) and the result.json the key scan leaves when it withholds a run, and hands the sum
+# to agent-build-report.sh.
 #
 #   scripts/agent-review-usage.sh <results-dir> <model-id>
 #
@@ -16,7 +17,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 merged="$(mktemp)"
 trap 'rm -f "$merged"' EXIT
 
-files="$(find "$dir" -maxdepth 1 -type f -name 'result-*.json' 2> /dev/null | sort)"
+files="$(find "$dir" -maxdepth 1 -type f \( -name 'result-*.json' -o -name 'result.json' \) 2> /dev/null | sort)"
 if [ -n "$files" ]; then
   # shellcheck disable=SC2086
   echo "$files" | tr '\n' '\0' | xargs -0 cat | jq -s '

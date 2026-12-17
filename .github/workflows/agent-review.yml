@@ -12,12 +12,15 @@ run-name: "review #${{ inputs.prs }} | ${{ inputs.model }}"
 # Three jobs, credentials split so no job holds both a model key and a write token:
 #
 #   gate      no environment, no key. contents/issues/pull-requests: read. Checks the inputs and the
-#             dispatching actor, refuses a closed PR, a fork, a repeat, more than 4, and a group
+#             dispatching actor, refuses a closed PR, a fork, a repeat, more than 4 PRs or a group
 #             that mixes in a `review-alone` PR or issue (scripts/agent-review-gate.sh), and saves
-#             each PR's title, body, brief, comments and CI conclusions as plain files.
-#   agent     environment agent-pilot (the key), contents: read. The agent process gets
-#             ANTHROPIC_API_KEY and no GitHub token in its environment, and tools that cannot write.
-#             It writes review.md, one `## PR <n>` section per PR.
+#             each PR's title, body, brief, comments and CI conclusions as plain files. Comments
+#             and briefs from anyone but the owner and the Actions bot are left out.
+#   agent     environment agent-pilot (the key), contents: read. A step without the key first writes
+#             each PR's diff, log, merge result and changed files into the input folder
+#             (scripts/agent-review-materialize.sh). The agent process then gets ANTHROPIC_API_KEY,
+#             no GitHub token and no shell: Read, Grep and Glob only. Each session's reply is cut to
+#             its own PRs' sections and appended to review.md, one `## PR <n>` section per PR.
 #   publish   no environment, no key. pull-requests/issues: write. Splits review.md, comments each
 #             section on its PR, sets the label and comments the tokens and cost on the first PR.
 #
@@ -161,17 +164,28 @@ jobs:
             fi
           done
           git rev-parse HEAD > "${RUNNER_TEMP}/start-sha"
+      # No key in this step. The reviewer has no shell, so everything it needs from git is written
+      # here, by the trusted copy of the script: each PR's diff, log, merge result and changed files.
+      - name: Write the diffs, logs and merge results for the reviewer
+        working-directory: work
+        env:
+          PRS: ${{ needs.gate.outputs.prs }}
+          INPUT_DIR: ${{ runner.temp }}/review-input
+        run: "${GITHUB_WORKSPACE}/trusted/scripts/agent-review-materialize.sh"
       # The one step that holds the key. `env -i` hands the agent process an empty environment plus
       # a short allow list, so no GITHUB_TOKEN or GH_TOKEN reaches its environment. That is NOT a
       # sandbox: see the trust model in docs/AGENT_BUILDS.md.
       #
-      # Tools: Read, Glob, Grep and Bash only, Bash limited to `git diff`, `git show`, `git log`,
-      # `git merge-tree`, `ls`, `wc` and `cat`. Edit, Write, WebFetch and WebSearch are removed
-      # (`--tools`) and named again in `--disallowedTools`. `dontAsk` denies anything not allowed.
+      # Tools: Read, Glob and Grep only. There is NO Bash: a git command run on an untrusted
+      # repository can run a program (an external diff, or a write with --output into .git/config),
+      # so the diffs are written by the step above instead. Edit, Write, Bash, WebFetch and
+      # WebSearch are removed (`--tools`) and named again in `--disallowedTools`. `dontAsk` denies
+      # anything not allowed.
       # `--bare` turns off CLAUDE.md, hooks, skills and MCP servers, as in agent-build.
       #
       # group=true: one session reviews every PR. group=false: one session per PR, each with its
-      # own budget and turn cap. `timeout` ends one session at 50 minutes (SIGINT, then SIGKILL after
+      # own budget and turn cap, and only the sections of its own PR are kept from its reply (so session
+# A cannot write the review of PR B). `timeout` ends one session at 50 minutes (SIGINT, then SIGKILL after
       # 60 s) so the steps after this one always run. This step never fails by itself: the last step
       # of the job fails the run from the exit code.
       - name: Run the reviewer
@@ -186,6 +200,7 @@ jobs:
           INPUT_DIR: ${{ runner.temp }}/review-input
           OUT: ${{ runner.temp }}/review-out
           PROMPT_FILE: ${{ github.workspace }}/trusted/ci/agent-review/prompt.md
+          OWN_SECTIONS: ${{ github.workspace }}/trusted/scripts/agent-review-own-sections.sh
         run: |
           set +e
           mkdir -p "$OUT"
@@ -200,7 +215,7 @@ jobs:
           i=0
           for unit in "${units[@]}"; do
             i=$((i + 1))
-            HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in the repository root first. Review pull request(s) #${unit// /, #}. The gathered data is under ${INPUT_DIR}/pr-<n>/ for each. Follow your appended rules and reply in the exact shape they give."
+            HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in the repository root first. Review pull request(s) #${unit// /, #}. The gathered data, the diff, the log and the merge result are under ${INPUT_DIR}/pr-<n>/ for each. Follow your appended rules and reply in the exact shape they give."
             timeout --signal=INT --kill-after=60 50m \
             env -i \
               PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb CI=true \
@@ -211,9 +226,9 @@ jobs:
                 --max-turns "$MAX_TURNS" \
                 --max-budget-usd "$MAX_BUDGET_USD" \
                 --output-format json \
-                --tools "Bash,Read,Glob,Grep" \
-                --allowedTools "Read" "Grep" "Glob" "Bash(git diff:*)" "Bash(git show:*)" "Bash(git log:*)" "Bash(git merge-tree:*)" "Bash(ls:*)" "Bash(wc:*)" "Bash(cat:*)" \
-                --disallowedTools "Edit" "Write" "WebFetch" "WebSearch" \
+                --tools "Read,Glob,Grep" \
+                --allowedTools "Read" "Grep" "Glob" \
+                --disallowedTools "Bash" "Edit" "Write" "WebFetch" "WebSearch" \
                 --add-dir "$INPUT_DIR" \
                 --permission-mode dontAsk \
                 --permission-prompts none \
@@ -223,9 +238,11 @@ jobs:
             rc=$?
             echo "session ${i} (#${unit// /, #}): claude exited with ${rc}"
             if [ "$first_exit" -eq 0 ]; then first_exit=$rc; fi
-            # The reply text is the review. A missing or odd result adds nothing, and publish then
-            # fails closed for the PRs with no section.
-            jq -r '.result // empty' "$OUT/result-${i}.json" >> "$OUT/review.md" 2> /dev/null
+            # The reply text is the review, cut to the sections of this session's own PRs. A missing
+            # or odd result adds nothing, and publish then fails closed for the PRs with no section.
+            jq -r '.result // empty' "$OUT/result-${i}.json" > "$OUT/reply-${i}.md" 2> /dev/null
+            # shellcheck disable=SC2086
+            "$OWN_SECTIONS" "$OUT/reply-${i}.md" $unit >> "$OUT/review.md"
             echo >> "$OUT/review.md"
           done
           echo "$first_exit" > "${RUNNER_TEMP}/agent-exit-code"

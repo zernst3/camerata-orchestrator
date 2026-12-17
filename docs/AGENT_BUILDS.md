@@ -171,10 +171,13 @@ reviewer's whole attention (a security or gate change, a large diff).
 base and head refs, the head sha and the age; every linked issue's body (the brief: a closing
 reference or `Refs`, `Closes`, `Fixes` or `Resolves #N` in the PR body, at most 5); the PR's
 comments and the issues' comments (round history and earlier reviews); and the check conclusions at
-the head sha. The reviewer follows `ci/agent-review/prompt.md`, the EM's checklist: the PR does
+the head sha. Only the owner's and the Actions bot's comments are kept (each other one becomes a
+`comment by <login> left out` line), and a linked issue not opened by the owner is skipped, with a
+note in its place. The agent job then adds, per PR, `diff.patch`, `log.txt`, `merge-tree.txt`,
+`changed-files.txt` and each changed file in full under `files/`. The reviewer follows `ci/agent-review/prompt.md`, the EM's checklist: the PR does
 exactly the brief; tests are red first and assert; the docs match; the body claims only what was
 checked; no em dashes and no serial commas; a round-N PR closes every earlier must-fix; the PR
-merges cleanly (`git merge-tree` against the PR's base branch, naming conflicting files). A PR older
+merges cleanly (the `merge-tree.txt` result against the PR's base branch, naming conflicting files). A PR older
 than 10 days also gets `STILL RELEVANT: yes|no|unsure` with why.
 
 **What the comment holds.** Each PR gets one comment that starts with `Automated review (<model>,
@@ -194,19 +197,22 @@ missing section all still get it.
 **Trust model.** The gate job has read permissions only; the agent job has the key and no GitHub
 token in its environment; the publish job has write permissions and no key and runs no agent code.
 Unlike a build, the reviewer reads text that anyone can write (PR and issue comments), so the prompt
-treats all of it as data and the reviewer's tools cannot write: Read, Glob, Grep and Bash limited to
-`git diff`, `git show`, `git log`, `git merge-tree`, `ls`, `wc` and `cat`; Edit, Write, WebFetch and
-WebSearch are removed. Two residual risks, stated plainly. Claude Code's Bash prefix rules are not a
-sandbox (a flag such as `git diff --output=file` could write a file inside the throwaway runner),
-and `cat` or Read could read the agent's own process environment, where the key sits. The comments
-go to a public repository, so before the upload and before anything is posted the same key scan as
+treats all of it as data, and the reviewer has no shell: its tools are Read, Glob and Grep only, and
+Bash, Edit, Write, WebFetch and WebSearch are removed. A Bash allow-list is not enough here: a git
+command run on an untrusted repository can run a program (`git log --output=.git/config` writes a
+config file that a later `git diff` then runs), so the diff, the log, the merge result and the
+changed files of each PR are written into the input folder by a step before the reviewer starts
+(`scripts/agent-review-materialize.sh`, no key). Comments and linked issues from anyone but the
+owner and the Actions bot are left out of the input (`comment by <login> left out`), because a
+stranger's comment on a public PR is the way to inject. With `group=false` only the sections of a
+session's own PR are kept from its reply. One residual risk, stated plainly: Read could read the
+agent's own process environment, where the key sits. The comments go to a public repository, so before the upload and before anything is posted the same key scan as
 agent-build (`scripts/agent-build-scan.sh`) searches every output file for the literal key and
 withholds the whole output on a match; rotate the key then. The scan catches an accident, not a
 deliberate leak. The model key is prepaid credit, as for builds.
 
-**Not yet verified.** The workflow has not been run. Whether `--allowedTools` accepts the
-`Bash(git diff:*)` prefix form at the pinned Claude Code version, and the two model ids, are the
-first things the first run shows. Make that run a single small PR with `max_turns` 20.
+**Not yet verified.** The workflow has not been run. Whether `--tools "Read,Glob,Grep"` is accepted
+at the pinned Claude Code version, and the two model ids, are the first things the first run shows. Make that run a single small PR with `max_turns` 20.
 
 ## Self-check
 
