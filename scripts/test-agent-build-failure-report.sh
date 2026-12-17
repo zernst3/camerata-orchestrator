@@ -24,6 +24,7 @@ while [ "$#" -gt 0 ]; do
   if [ "$1" = --body-file ]; then cp "$2" "$STUB_BODIES/$(wc -l < "$STUB_GH_LOG" | tr -d ' ').md"; fi
   shift
 done
+if [ -n "${STUB_GH_FAIL:-}" ] && [ "$cmd" = "$STUB_GH_FAIL" ]; then echo "stub gh: forced failure" >&2; exit 1; fi
 case "$cmd" in
   "api repos/o/r/actions/runs/55/jobs?per_page=100") cat "$STUB_JOBS_JSON" ;;
   "issue view") if [ -n "${STUB_HAS_LABEL:-}" ]; then echo true; else echo false; fi ;;
@@ -69,7 +70,7 @@ printf '%s' "$all" | grep -qF 'https://github.com/o/r/actions/runs/55' || fail "
 printf '%s' "$all" | grep -qF 'Agent (builds in the test container)' || fail "failing job missing"
 printf '%s' "$all" | grep -qF 'Build or load the test image' || fail "failing step missing"
 printf '%s' "$all" | grep -qF 'Gate (author' && fail "a passing job was named as failing"
-printf '%s' "$all" | printf '%s' "$all" | grep -qF 'stderr line 6' && fail "more than 20 tail lines shown"
+printf '%s' "$all" | grep -qF 'stderr line 6' && fail "more than 20 tail lines shown"
 printf '%s' "$all" | grep -qF 'stderr line 7' || fail "tail line 7 (the 20th from the end) missing"
 printf '%s' "$all" | grep -q '`rm' && fail "a backtick survived in the tail"
 printf '%s' "$all" | grep -q '@someone' && fail "an unbroken at sign survived"
@@ -101,12 +102,24 @@ case "$line" in
   *) fail "pinned line has the wrong shape: $line" ;;
 esac
 
-# 4. The pinned issue is appended to when present (the lowest number; a similar title is ignored).
+# 4. The pinned issue is appended to when present: only issues by zernst3 or github-actions[bot]
+# count, a stranger's same-title issue is ignored even when its number is lowest, a similar title is
+# ignored, and when both allowed authors have one the owner's wins (the lowest number within it).
 reset
-echo '[{"number":777,"title":"Agent build failures"},{"number":300,"title":"Agent build failures"},{"number":5,"title":"Agent build failures follow-up"}]' > "$STUB_PINNED_JSON"
+echo '[{"number":5,"title":"Agent build failures","author":{"login":"stranger"}},{"number":777,"title":"Agent build failures","author":{"login":"github-actions[bot]"}},{"number":300,"title":"Agent build failures","author":{"login":"github-actions[bot]"}},{"number":6,"title":"Agent build failures follow-up","author":{"login":"zernst3"}}]' > "$STUB_PINNED_JSON"
 OUT="$base/out1" "$S" fail > /dev/null || fail "append-pinned: nonzero"
 grep -q 'issue create' "$STUB_GH_LOG" && fail "a second pinned issue was created"
-grep -q 'issue comment 300 ' "$STUB_GH_LOG" || fail "line not added to the existing pinned issue"
+grep -q 'issue comment 5 ' "$STUB_GH_LOG" && fail "a stranger's same-title issue received a failure line"
+grep -q 'issue comment 300 ' "$STUB_GH_LOG" || fail "line not added to the existing bot-made pinned issue"
+reset
+echo '[{"number":400,"title":"Agent build failures","author":{"login":"zernst3"}},{"number":300,"title":"Agent build failures","author":{"login":"github-actions[bot]"}}]' > "$STUB_PINNED_JSON"
+OUT="$base/out1" "$S" fail > /dev/null || fail "both-authors: nonzero"
+grep -q 'issue comment 400 ' "$STUB_GH_LOG" || fail "the owner's pinned issue did not win over the bot's"
+reset
+echo '[{"number":5,"title":"Agent build failures","author":{"login":"stranger"}}]' > "$STUB_PINNED_JSON"
+OUT="$base/out1" "$S" fail > /dev/null || fail "stranger-only: nonzero"
+grep -q 'issue create' "$STUB_GH_LOG" || fail "with only a stranger's issue, a new pinned issue was not created"
+grep -q 'issue comment 5 ' "$STUB_GH_LOG" && fail "stranger-only: the stranger's issue got the line"
 echo '[]' > "$STUB_PINNED_JSON"
 
 # 5. A jobs list the API cannot give still reports, saying so.
@@ -122,6 +135,23 @@ grep -q 'issue edit 12 .*--remove-label agent-build-failed' "$STUB_GH_LOG" || fa
 reset
 "$S" clear > /dev/null || fail "clear (no label): nonzero"
 grep -q 'remove-label' "$STUB_GH_LOG" && fail "removed a label that is not there"
+
+# 6b. clear never fails the run: an API error logs a warning and exits 0.
+for failing in "issue view" "issue edit"; do
+  reset
+  STUB_HAS_LABEL=1 STUB_GH_FAIL="$failing" "$S" clear > "$base/clear.out" 2>&1 || fail "clear exited nonzero when gh '$failing' failed"
+  grep -qi 'warning' "$base/clear.out" || fail "clear did not log a warning when gh '$failing' failed"
+done
+
+# 6c. A symlinked stderr.txt is never read: the comment says there is no tail.
+reset
+rm -rf "$base/out3"; mkdir "$base/out3"
+echo "SYMLINK-TARGET-SECRET" > "$base/secret.txt"
+ln -s "$base/secret.txt" "$base/out3/stderr.txt"
+OUT="$base/out3" "$S" fail > /dev/null || fail "symlink: nonzero"
+all="$(bodies)"
+printf '%s' "$all" | grep -qF 'SYMLINK-TARGET-SECRET' && fail "a symlinked stderr.txt was read"
+printf '%s' "$all" | grep -qF 'no tail (not a regular file)' || fail "symlink: the comment does not say the file is not a regular file"
 
 # 7. Bad input refuses.
 reset

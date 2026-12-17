@@ -10,19 +10,26 @@ W="$here/../.github/workflows/agent-build.yml"
 P="$here/../ci/agent-build/prompt.md"
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
-# The image step: conditional on the script existing, and never the trusted copy.
+# The image step: unconditional, and never the trusted copy. An old base fails loudly (the report job
+# says so); there is no skip.
 img="$(awk '/- name: Build or load the test image/{f=1;next} f&&/- name:/{exit} f' "$W")"
 [ -n "$img" ] || fail "no image step"
-printf '%s\n' "$img" | grep -q 'scripts/in-test-image.sh' || fail "image step does not name the script"
-printf '%s\n' "$img" | grep -Eq '(\[ -f|\[ -x|test -[fx]) .*scripts/in-test-image.sh' || fail "image step is not conditional on the script existing"
+printf '%s\n' "$img" | grep -q 'scripts/in-test-image.sh image' || fail "image step does not run the script"
+printf '%s\n' "$img" | grep -Eq '\[ -[fx] |test -[fx] |else' && fail "image step still skips an old base"
 printf '%s\n' "$img" | grep -q 'trusted/' && fail "image step runs the trusted copy against the work tree"
-grep -q 'the image is built on first use' "$W" || fail "the skip is not logged"
-grep -q 'merge .*origin/feat/audit-report-export.* first' "$P" || fail "the prompt does not tell the agent to merge feat first on an old base"
+grep -q 'the image is built on first use' "$W" && fail "the old-base skip is still logged"
+grep -q 'merge .*origin/feat/audit-report-export.* first' "$P" && fail "the prompt still tells the agent to merge feat first"
+# The one merge exception: a MERGE ROUND heading names the only branch the agent may merge.
+grep -q 'MERGE ROUND' "$P" || fail "the prompt has no MERGE ROUND exception"
+grep -q 'git merge origin/<' "$P" || fail "the prompt does not name the git merge origin/<branch> form"
+grep -q 'fetch-depth: 0' "$W" || fail "the work checkout does not fetch every branch"
+grep -q 'merge round whose PR branch itself changes protected paths is refused' "$here/../docs/AGENT_BUILDS.md" || fail "docs lack the protected-path merge round sentence"
 
 # The report job.
 job="$(awk '/^  report:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$W")"
 [ -n "$job" ] || fail "no report job"
 printf '%s\n' "$job" | grep -q 'needs: \[gate, agent, publish\]' || fail "report does not need gate, agent and publish"
+printf '%s\n' "$job" | grep -q '!inputs.smoke' || fail "report job does not skip smoke runs"
 printf '%s\n' "$job" | grep -q 'failure()' || fail "report job has no failure() condition"
 perms="$(printf '%s\n' "$job" | awk '/^    permissions:/{f=1;next} f&&/^    [a-z]/{exit} f' | sed 's/^ *//' | sort | tr '\n' ' ')"
 [ "$perms" = "actions: read issues: write " ] || fail "report permissions are not exactly actions: read and issues: write (got: $perms)"

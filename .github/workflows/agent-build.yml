@@ -160,15 +160,9 @@ jobs:
       - name: Build or load the test image
         if: ${{ !inputs.smoke }}
         working-directory: work
-        # A base older than the script has none: the merge round merges feat first (its brief says
-        # how), and `in-test-image.sh run` then builds the image on first use. The base's own copy
-        # runs here, never the trusted one.
-        run: |
-          if [ -f scripts/in-test-image.sh ]; then
-            ./scripts/in-test-image.sh image
-          else
-            echo "the base has no scripts/in-test-image.sh; the agent merges feat first and the image is built on first use"
-          fi
+        # Every build starts from feat, which has the script. An old base has none and fails here,
+        # loudly: the report job says so. The base's own copy runs, never the trusted one.
+        run: ./scripts/in-test-image.sh image
       - name: Prepare the branch
         working-directory: work
         env:
@@ -421,7 +415,7 @@ jobs:
   report:
     name: Report (failed run)
     needs: [gate, agent, publish]
-    if: ${{ failure() && needs.gate.result == 'success' }}
+    if: ${{ failure() && !inputs.smoke && needs.gate.result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:

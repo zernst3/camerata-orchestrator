@@ -4,7 +4,7 @@
 #   scripts/agent-build-failure-report.sh fail    (the report job: some job of the run failed)
 #   scripts/agent-build-failure-report.sh clear   (the publish job: this run succeeded)
 #
-# Environment: GH_TOKEN, REPO, ISSUE, RUN_ID, and for fail also OUT (the folder the agent-out
+# Environment: GH_TOKEN, REPO, ISSUE and RUN_ID, and for fail also OUT (the folder the agent-out
 # artifact was downloaded to; it may be missing). GITHUB_SERVER_URL is optional.
 #
 # fail: adds the label agent-build-failed, comments the run link, the failing job and step names
@@ -38,9 +38,12 @@ defuse() { LC_ALL=C tr -cd '\11\12\40-\176' | tr -d '`' | cut -c 1-300 | sed "s/
 one_line() { printf '%s' "$1" | LC_ALL=C tr -cd '\40-\176' | tr -d '`' | cut -c 1-120 | sed "s/@/@${zwsp}/g"; }
 
 if [ "$mode" = clear ]; then
-  has="$(gh issue view "$ISSUE" --repo "$REPO" --json labels --jq "[.labels[].name] | index(\"${label}\") != null")" || exit 1
+  # Never fatal: a good run is not reported as failed because the label could not be cleared.
+  has="$(gh issue view "$ISSUE" --repo "$REPO" --json labels --jq "[.labels[].name] | index(\"${label}\") != null")" \
+    || { echo "warning: could not read the labels of #${ISSUE}; leaving ${label} as it is" >&2; exit 0; }
   if [ "$has" = true ]; then
-    gh issue edit "$ISSUE" --repo "$REPO" --remove-label "$label" || exit 1
+    gh issue edit "$ISSUE" --repo "$REPO" --remove-label "$label" \
+      || { echo "warning: could not remove ${label} from #${ISSUE}" >&2; exit 0; }
     echo "removed ${label} from #${ISSUE}"
   else
     echo "no ${label} label on #${ISSUE}; nothing to clear"
@@ -68,7 +71,9 @@ if [ -z "$OUT" ] || [ ! -d "$OUT" ] || [ -z "$(ls -A "$OUT" 2> /dev/null)" ]; th
   tail_note="No scanned agent output was uploaded for this run, so there is no error tail here. See the run log."
 elif [ -e "$OUT/withheld.txt" ]; then
   tail_note="The key scan withheld the agent output, so no error tail is shown. See the scan step in the run log."
-elif [ -s "$OUT/stderr.txt" ]; then
+elif [ -L "$OUT/stderr.txt" ] || { [ -e "$OUT/stderr.txt" ] && [ ! -f "$OUT/stderr.txt" ]; }; then
+  tail_note="The scanned output has an stderr entry that is not a regular file, so there is no tail (not a regular file)."
+elif [ -f "$OUT/stderr.txt" ] && [ ! -L "$OUT/stderr.txt" ] && [ -s "$OUT/stderr.txt" ]; then
   tail_text="$(tail -n 20 "$OUT/stderr.txt" | defuse)"
   [ -n "$tail_text" ] || tail_note="The agent's stderr held no printable text."
 else
@@ -101,9 +106,13 @@ gh label create "$label" --repo "$REPO" --color B60205 --description "The last a
 gh issue edit "$ISSUE" --repo "$REPO" --add-label "$label" || status=1
 gh issue comment "$ISSUE" --repo "$REPO" --body-file "$body" || status=1
 
-# One line on the pinned issue. The lowest number wins if two were ever created at once.
-pinned="$(gh issue list --repo "$REPO" --state open --search "\"${pinned_title}\" in:title" --json number,title --limit 100 \
-  --jq "[.[] | select(.title == \"${pinned_title}\") | .number] | sort | .[0] // empty" 2> /dev/null)" || pinned=""
+# One line on the pinned issue. The repo is public, so only an issue by the owner or by the Actions
+# bot (which authors the one this script creates) counts; a stranger's same-title issue is ignored.
+# If both exist the owner's wins, being the one pinned by hand; within an author the lowest number
+# wins. gh may name the bot github-actions, github-actions[bot] or app/github-actions.
+pinned="$(gh issue list --repo "$REPO" --state open --search "\"${pinned_title}\" in:title" --json number,title,author --limit 100 \
+  --jq "[.[] | select(.title == \"${pinned_title}\") | select(.author.login == \"zernst3\" or .author.login == \"github-actions[bot]\" or .author.login == \"github-actions\" or .author.login == \"app/github-actions\")
+        | {number, rank: (if .author.login == \"zernst3\" then 0 else 1 end)}] | sort_by([.rank, .number]) | .[0].number // empty" 2> /dev/null)" || pinned=""
 if [ -z "$pinned" ]; then
   intro="$tmp/intro.md"
   echo "One line per failed agent build run (issue, step, run link, date). Pin this issue so it stays at the top." > "$intro"

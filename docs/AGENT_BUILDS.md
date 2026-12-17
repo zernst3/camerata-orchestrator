@@ -244,9 +244,13 @@ user cancel are not reported. To recover, rerun if the cause looks temporary, or
 dispatch again. A later run for the same issue that ends well removes the label (the publish job's last
 step). The report script is `scripts/agent-build-failure-report.sh`.
 
-An old base still runs. A base older than `scripts/in-test-image.sh` has no such script, so the
-"Build or load the test image" step logs one line and carries on; the agent merges feat first (the
-prompt says so) and `in-test-image.sh run` builds the image on first use.
+Every build starts from feat (base `feat/audit-report-export`), which has `scripts/in-test-image.sh`.
+An old base has no such script, so the "Build or load the test image" step fails and the report job
+says so. A merge round starts from feat too: its brief's first line is a `MERGE ROUND` heading naming
+the old PR branch, the agent runs `git merge origin/<that branch>` (the one exception to the no-merge
+rule; the work checkout uses `fetch-depth: 0`, so every branch is there) and the publish job opens a
+new PR into feat. A merge round whose PR branch itself changes protected paths is refused by design,
+and those rounds are merged locally.
 
 ## Tests
 
