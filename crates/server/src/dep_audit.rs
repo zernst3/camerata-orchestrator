@@ -521,6 +521,7 @@ pub fn parse_osv_json(repo: &str, repo_root: &Path, output: &str) -> anyhow::Res
                     also_matches: Vec::new(),
                     preview: false,
                     preview_tool: None,
+                    tool_fixable: None,
                     in_test: false,
                     needs_review: !severity_known,
                     confidence: (!severity_known).then(|| "needs-review".to_string()),

@@ -291,6 +291,15 @@ pub struct Finding {
     /// about which tool/version generated it (the gate may pin a different version).
     #[serde(default)]
     pub preview_tool: Option<String>,
+    /// What the outside tool that found this row said about its own automatic fix: `Some(true)`
+    /// when the tool offered a fix its own auto-fix applies (an ESLint message's `fix` object or a
+    /// Ruff fix marked safe or a Clippy suggestion marked machine applicable), `Some(false)` when
+    /// the tool offered none it applies by itself, and `None` when no outside tool found the row
+    /// or the row was saved before the scan recorded the tool's word. The Task rule reads it in
+    /// place of its fixed table of rules ([`crate::xlsx_export::tasks`]); a row with `None`
+    /// keeps the table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_fixable: Option<bool>,
     /// True when this finding is in a test/fixture scope (inline `#[cfg(test)]` block
     /// or a test-path file). A test-scoped finding is down-ranked to `low` and
     /// `needs_review = true` is set. False for production findings.
@@ -657,6 +666,7 @@ impl Default for Finding {
             also_matches: Vec::new(),
             preview: false,
             preview_tool: None,
+            tool_fixable: None,
             in_test: false,
             needs_review: false,
             confidence: None,
@@ -6758,6 +6768,7 @@ mod tests {
             also_matches: Vec::new(),
             preview: false,
             preview_tool: None,
+            tool_fixable: None,
             in_test: false,
             needs_review: false,
             confidence: None,
@@ -6806,6 +6817,7 @@ mod tests {
                 also_matches: Vec::new(),
                 preview: false,
                 preview_tool: None,
+                tool_fixable: None,
                 in_test: false,
                 needs_review: false,
                 confidence: None,
@@ -6838,6 +6850,7 @@ mod tests {
                 also_matches: Vec::new(),
                 preview: false,
                 preview_tool: None,
+                tool_fixable: None,
                 in_test: false,
                 needs_review: false,
                 confidence: None,
@@ -6891,6 +6904,7 @@ mod tests {
             also_matches: Vec::new(),
             preview: false,
             preview_tool: None,
+            tool_fixable: None,
             in_test: false,
             needs_review: false,
             confidence: None,
@@ -7047,6 +7061,7 @@ mod tests {
             also_matches: Vec::new(),
             preview: false,
             preview_tool: None,
+            tool_fixable: None,
             in_test: false,
             needs_review: false,
             confidence: None,
