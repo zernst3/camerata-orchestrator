@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for agent-build-progress.sh: the short progress lines printed while an agent build
 # runs. The sample stream is MADE-UP data written by hand in the stream-json event shapes Claude
 # Code prints (one JSON object per line). Needs jq. Bash 3.2. Leaves the temp folder.
 # Checks: 1 only the listed line kinds appear; 2 a 5,000 character Bash command prints at most 100
 # characters; 3 a Read event prints nothing; 4 an error result prints an ERROR line; 5 an address
 # is masked; 6 the result file byte-matches the old non-stream result object and the usage report
-# still reads it.
+# still reads it; 7 a newline, a carriage return or `::error::` inside a command or an error text
+# never makes a second line (workflow-command injection).
 set -eu
 export LC_ALL=C
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -104,5 +106,19 @@ printf '%s\n' '{"type":"result","subtype":"success","num_turns":2,"total_cost_us
 grep -q -E "${ts}done: success, 2 turns, [0-9]+:[0-9]{2}, cost \\\$1 \(client estimate\)\$" "$base/o4.txt" || fail "a result with no duration: $(cat "$base/o4.txt")"
 # a stream the script cannot read is still drained, so claude is never killed by a closed pipe
 yes '{"type":"x"}' | head -n 200000 | "$PROGRESS" > /dev/null || fail "the script did not drain its input"
+
+# 7 one event is one line: a newline, a carriage return or a tab inside a Bash command or an error
+# text must not start a second line, so an injected `::error::` or `::add-mask::` never begins a line
+# (GitHub reads a workflow command only at the start of a line). Every printed line starts [mm:ss].
+{
+  echo '{"type":"assistant","message":{"id":"i1","role":"assistant","content":[{"type":"tool_use","id":"ti1","name":"Bash","input":{"command":"echo hi\n::error::INJECT_CMD\r::add-mask::secret\tend"}}]}}'
+  echo '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"ti1","content":"bad\n::error::INJECT_ERR\r::stop-commands::x\nmore","is_error":true}]}}'
+} | "$PROGRESS" "$base/r5.json" > "$base/o5.txt"
+[ "$(wc -l < "$base/o5.txt" | tr -d ' ')" -eq 2 ] || fail "an injected newline made extra lines: $(cat "$base/o5.txt")"
+[ "$(grep -c -E "${ts}" "$base/o5.txt")" -eq 2 ] || fail "a printed line does not start with the [mm:ss] prefix: $(cat "$base/o5.txt")"
+! grep -q -E '^::' "$base/o5.txt" || fail "a workflow command starts a line"
+! grep -q "$(printf '\r')" "$base/o5.txt" || fail "a carriage return was printed"
+grep -q -E "${ts}tool Bash: echo hi ::error::INJECT_CMD" "$base/o5.txt" || fail "the command line is not one line: $(cat "$base/o5.txt")"
+grep -q -E "${ts}ERROR Bash: bad ::error::INJECT_ERR" "$base/o5.txt" || fail "the error line is not one line: $(cat "$base/o5.txt")"
 
 echo "ok: agent-build-progress tests passed"
