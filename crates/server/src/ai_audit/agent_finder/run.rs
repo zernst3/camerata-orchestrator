@@ -553,6 +553,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 }
                 if let Ok(text) = serde_json::to_string(&StoredPiece {
                     runs: report.runs.clone(),
+                    problems: Some(report.problems.len()),
                 }) {
                     store(
                         shared,
@@ -948,6 +949,7 @@ pub async fn find_repo(
                     if clean {
                         if let Ok(text) = serde_json::to_string(&StoredPiece {
                             runs: jr.runs.clone(),
+                            problems: Some(joints_problems.len()),
                         }) {
                             store(&shared, &checkpoint_line(options, key, &jr.usage, text));
                         }
