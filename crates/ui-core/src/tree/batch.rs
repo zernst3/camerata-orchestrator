@@ -66,8 +66,8 @@ pub struct BatchPlan {
     /// Rows the reviewer decided on the row itself with a record of their own: a group decision
     /// leaves them as they are and offers to apply the decision to them, as the server does.
     pub decided_alone: Vec<String>,
-    /// Rows decided alone only by a severity edit, with no record of their own to replace: left
-    /// out as the server leaves them, and not offered the apply.
+    /// Rows decided alone only by a severity edit: left out of the batch and not offered the
+    /// apply.
     pub excluded_decided_alone: Vec<String>,
     /// A place ruling about one rule only (#333): the site key of the row that heads the place
     /// when that row is one a place decision leaves out (held, needing a decision of its own, or
@@ -100,8 +100,8 @@ pub fn offers_apply(row: &SiteRow, covers: bool) -> bool {
 }
 
 /// Whether `decision` is the reviewer's own decision record on the row (not a group's record, not
-/// a merge and not a restore): the record an apply-to-kept replaces. A row decided only by a
-/// severity edit has no decision here, so the server's offer leaves it out too.
+/// a merge and not a restore): the record an apply-to-kept replaces. A severity edit has no
+/// record to replace, so the server's offer leaves it out.
 pub(super) fn has_own_record(decision: Option<&DecisionView>) -> bool {
     decision.is_some_and(|d| {
         d.inherited_from.is_none()
@@ -173,6 +173,9 @@ pub enum LeftOutWhy {
     Already,
     /// The reviewer decided it on the row itself; a group decision never changes it.
     KeptOwn,
+    /// The reviewer decided it on the row itself by a severity edit only; a group decision never
+    /// changes it.
+    SeverityEdit,
 }
 
 impl BatchPlan {
@@ -247,8 +250,7 @@ pub fn batch_plan(
         } else if row.decided_alone && offers_apply(row, covers) {
             // The reviewer decided this row on the row itself: a group decision never changes it,
             // whatever its severity. A row with a record of its own is named as kept own and
-            // offered the explicit apply; a severity edit alone has no record to replace, so it is
-            // left out and not offered, as the server's offer leaves it out too.
+            // offered the explicit apply; one decided only by a severity edit is left out.
             if has_own_record(row.decision.as_ref()) {
                 plan.decided_alone.push(row.site_key.clone());
             } else {
@@ -1128,6 +1130,10 @@ mod tests {
         assert!(plan.except().contains(&edited.site_key), "{plan:?}");
         let sentence = plan_sentence(&plan);
         assert!(!sentence.contains("kept its own decision"), "{sentence}");
+        assert!(
+            sentence.contains("1 row is decided by a severity edit and is left as it is."),
+            "{sentence}"
+        );
     }
 
     /// The server leaves a critical or unsure outlier out of a Fix or rule group decision whatever

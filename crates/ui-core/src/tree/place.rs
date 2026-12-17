@@ -216,19 +216,25 @@ pub fn place_plan(
             plan.left_out
                 .push((m.rule, LeftOutWhy::Held(hold.phrase().to_string())));
         } else if m.decided_alone && !m.needs_own {
-            if m.own_record {
+            let why = if m.own_record {
                 plan.decided_alone.push(key);
+                LeftOutWhy::KeptOwn
             } else {
                 plan.excluded_decided_alone.push(key);
-            }
-            plan.left_out.push((m.rule, LeftOutWhy::KeptOwn));
+                LeftOutWhy::SeverityEdit
+            };
+            plan.left_out.push((m.rule, why));
         } else if m.needs_own {
             // Left out of a place decision whatever its state (the gate counts none for it), but a
             // row the reviewer already ruled on by name is said to have its own decision, not to
             // still need one.
             plan.excluded_held.push(key);
             let why = if m.decided_alone {
-                LeftOutWhy::KeptOwn
+                if m.own_record {
+                    LeftOutWhy::KeptOwn
+                } else {
+                    LeftOutWhy::SeverityEdit
+                }
             } else {
                 LeftOutWhy::Held("critical or unsure, needs a decision of its own".to_string())
             };
@@ -509,6 +515,7 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
         ("merged", 2),
         ("already", 3),
         ("kept", 4),
+        ("severity_edit", 5),
     ] {
         let rules: Vec<&PlanRule> = plan
             .left_out
@@ -521,6 +528,7 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
                         | (2, LeftOutWhy::Merged)
                         | (3, LeftOutWhy::Already)
                         | (4, LeftOutWhy::KeptOwn)
+                        | (5, LeftOutWhy::SeverityEdit)
                 )
             })
             .map(|(r, _)| r)
@@ -562,6 +570,10 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
             )),
             "kept" => s.push_str(&format!(
                 " Kept its own decision and is left as it is: {}.",
+                list(&rules)
+            )),
+            "severity_edit" => s.push_str(&format!(
+                " Decided by a severity edit and is left as it is: {}.",
                 list(&rules)
             )),
             _ => s.push_str(&format!(
@@ -657,7 +669,12 @@ mod tests {
         );
         assert!(!plan.keys.contains(&"key3".to_string()));
         assert!(plan.except().contains(&"key3".to_string()));
-        assert!(plan_sentence(&plan).contains("Kept its own decision and is left as it is: SEC-3"));
+        let sentence = plan_sentence(&plan);
+        assert!(
+            sentence.contains("Decided by a severity edit and is left as it is: SEC-3"),
+            "{sentence}"
+        );
+        assert!(!sentence.contains("Kept its own decision"), "{sentence}");
     }
 
     /// #1215: the plan sends the members the server counted at the place (its own list, which
