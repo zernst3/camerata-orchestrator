@@ -43,7 +43,7 @@ pub(in crate::cockpit) fn UowDevControls(
     let me_login = me_login_res.read().clone().flatten();
     // In-flight flag for the "Assign to me" call.
     let mut assigning = use_signal(|| false);
-    // The delivery notice under the assign button (#1097), cleared on the next click.
+    // The delivery notice under the assign button (#1282), cleared on the next click.
     let mut assign_notice = use_signal(|| Option::<String>::None);
 
     // On open: quietly pull the latest work item so its assignees + updated_at populate
@@ -292,7 +292,8 @@ pub(in crate::cockpit) fn UowDevControls(
                 // success the displayed assignees update, AND the change-poll last-seen
                 // baseline is re-bumped to the assign response's `updated_at` -- so this
                 // assign does not itself flag the item CHANGED on the next poll (a later
-                // real update still will). On failure we toast.
+                // real update still will). A delivery refusal shows the notice under the button;
+                // any other failure toasts.
                 if let Some(login) = me_login {
                     {
                         let already = it.assignees.iter().any(|a| a == &login);
@@ -330,7 +331,7 @@ pub(in crate::cockpit) fn UowDevControls(
                                                     uows_refresh += 1;
                                                 }
                                                 // Refused on a client engagement: the notice under
-                                                // the button, not a token hint (#1097).
+                                                // the button, not a token hint (#1282).
                                                 crate::delivery_notice::Delivery::Refused(notice) => {
                                                     assign_notice.set(Some(notice));
                                                 }

@@ -726,7 +726,7 @@ pub(in crate::cockpit) async fn fetch_me_login() -> Option<String> {
 
 /// Assign `assignee` (a login) to a work item's source issue (`POST /api/workitems/assign`).
 /// Returns the full [`AssignResult`] (updated assignee logins + `updated_at`) on success, a
-/// delivery refusal with the notice to show under the control on a client engagement (#1097),
+/// delivery refusal with the notice to show under the control on a client engagement (#1282)
 /// or a failure for any other reason (the caller toasts). The UI passes the current user's
 /// login for "assign to me", and uses `updated_at` to re-baseline the change-poll last-seen
 /// value so the assign itself does not flag the item CHANGED on the next poll.
