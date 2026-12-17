@@ -700,6 +700,42 @@ async fn reference_with(repos: usize, clones: bool) -> (Vec<String>, usize) {
     (findings_of(&export), llm.calls_of(Stage::GroupReview))
 }
 
+/// An uninterrupted batch-mode run over `repos` fixture repos: its findings and the custom ids
+/// of each accepted batch, in submission order.
+async fn batch_reference_with(repos: usize, clones: bool) -> (Vec<String>, Vec<Vec<String>>) {
+    let clock = ClockGuard::install();
+    let ws = Workspace::with(repos, clones);
+    let provider = Arc::new(Provider::new(&clock, None));
+    let seam = camerata_server::ai_audit::BatchSeam::new(provider.clone());
+    let control = Arc::new(camerata_server::operator_stop::RunControl::new());
+    provider.watch(&control);
+    let export = ws.export("batch-reference.zip");
+    let mut args = ws.args(&export);
+    args.batch = true;
+    args.realtime = false;
+    let outcome = ws
+        .run_on(&seam, args, control)
+        .await
+        .expect("the reference run completes");
+    assert!(
+        outcome.incomplete_reasons.is_empty(),
+        "{:?}",
+        outcome.incomplete_reasons
+    );
+    assert_eq!(clock.now(), 0, "an uninterrupted run never waits");
+    let batches: Vec<Vec<String>> = provider
+        .batches
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, items)| items.iter().map(|i| i.custom_id.clone()).collect())
+        .collect();
+    assert!(!batches.is_empty(), "the reference run used the batch path");
+    let findings = findings_of(&export);
+    assert!(!findings.is_empty(), "the reference run found something");
+    (findings, batches)
+}
+
 // ── A short drop costs minutes ───────────────────────────────────────────────────────────────
 
 async fn a_short_drop_waits_and_finishes_like_an_uninterrupted_run(from: Stage, test: &str) {
@@ -1319,4 +1355,80 @@ async fn a_long_drop_in_batch_mode_stops_the_run_and_submits_no_batch_after_the_
         "a batch was submitted (or a request sent) after the outage stop"
     );
     assert_eq!(provider.calls_of(Stage::GroupReview), 0);
+}
+
+/// A short drop in batch mode clears inside the network wait: the run finishes like an
+/// uninterrupted batch run, and a submit is never sent again once it may have been accepted.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_short_drop_in_batch_mode_finishes_like_an_uninterrupted_run_with_one_batch_per_submit() {
+    if !typst("a_short_drop_in_batch_mode") {
+        return;
+    }
+    let _poll = camerata_test_env::EnvGuard::set("CAMERATA_BATCH_POLL_SECS", "1");
+    let (want, want_batches) = batch_reference_with(1, false).await;
+    let clock = ClockGuard::install();
+    let ws = Workspace::new(1);
+    let wait = camerata_server::network_wait::NETWORK_WAIT_TOTAL.as_secs();
+    let drop_secs = wait / 4;
+    assert!(
+        drop_secs < wait,
+        "the drop is shorter than the network wait"
+    );
+    let provider = Arc::new(Provider::new(
+        &clock,
+        Some(Fault::Drop {
+            from: Stage::Fix,
+            secs: drop_secs,
+        }),
+    ));
+    let seam = camerata_server::ai_audit::BatchSeam::new(provider.clone());
+    let control = Arc::new(camerata_server::operator_stop::RunControl::new());
+    provider.watch(&control);
+    let export = ws.export("batch-short.zip");
+    let mut args = ws.args(&export);
+    args.batch = true;
+    args.realtime = false;
+    let outcome = ws
+        .run_on(&seam, args, control)
+        .await
+        .expect("the run waits and completes");
+    assert!(provider.refused() > 0, "the drop happened");
+    assert!(
+        provider.calls_of(Stage::Fix) > 0,
+        "the drop reached the fix stage"
+    );
+    assert!(
+        clock.now() >= drop_secs,
+        "the run waited out the drop: {} s",
+        clock.now()
+    );
+    assert!(
+        clock.now() < wait,
+        "the drop cleared inside the network wait: {} s",
+        clock.now()
+    );
+    assert!(
+        outcome.incomplete_reasons.is_empty(),
+        "a short drop left the run incomplete: {:?}",
+        outcome.incomplete_reasons
+    );
+    assert!(!outcome.outage_stopped());
+    assert_eq!(outcome.exit_code(), 0);
+    assert_eq!(
+        findings_of(&export),
+        want,
+        "the same output as an uninterrupted run"
+    );
+    let batches: Vec<Vec<String>> = provider
+        .batches
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, items)| items.iter().map(|i| i.custom_id.clone()).collect())
+        .collect();
+    assert_eq!(
+        batches, want_batches,
+        "exactly one batch per submit: no batch was accepted twice"
+    );
 }
