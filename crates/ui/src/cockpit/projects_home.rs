@@ -4,7 +4,7 @@ use super::*;
 use camerata_api_types::limits::ImportedLimits;
 
 /// The `data-control` mark of the Create App name box, which the click test types into.
-const MARK_CREATE_APP_NAME: &str = "create-app-name";
+pub(super) const MARK_CREATE_APP_NAME: &str = "create-app-name";
 
 /// Which surface the projects-home navbar is showing. The home screen exposes only the
 /// project-INDEPENDENT surfaces (Docs + global Settings) alongside the project list, so docs and
@@ -147,7 +147,8 @@ async fn reset_project_onboarding(id: &str) -> bool {
 
 /// Ask the server to create a new app (`POST /api/apps`). A delivery refusal on a client
 /// engagement is `Delivery::Refused` with the owner's notice; a created app or a from-scratch
-/// answer is `Done`; any other answer or a network failure is `Failed`.
+/// answer is `Done` (the caller reads `strategy` and `reason` from the value); any other answer
+/// or a network failure is `Failed`.
 async fn create_app_api(name: &str) -> crate::delivery_notice::Delivery<serde_json::Value> {
     use crate::delivery_notice::Delivery;
     let answer: Option<serde_json::Value> = async {
@@ -682,9 +683,27 @@ pub(super) fn ProjectsHome() -> Element {
                                     app_notice.set(None);
                                     spawn(async move {
                                         match create_app_api(&name).await {
-                                            crate::delivery_notice::Delivery::Done(_) => {
-                                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Created {name}."));
-                                                refresh += 1;
+                                            crate::delivery_notice::Delivery::Done(answer) => {
+                                                // A from-scratch answer created nothing: show the
+                                                // server's reason instead of claiming a creation.
+                                                if answer.get("strategy").and_then(|s| s.as_str()) == Some("from_scratch") {
+                                                    let reason = answer
+                                                        .get("reason")
+                                                        .and_then(|r| r.as_str())
+                                                        .map(str::trim)
+                                                        .filter(|r| !r.is_empty());
+                                                    match reason {
+                                                        Some(reason) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, reason.to_string()),
+                                                        None => crate::toast::push_toast(
+                                                            toasts,
+                                                            crate::toast::ToastKind::Error,
+                                                            "Could not create the app.",
+                                                        ),
+                                                    }
+                                                } else {
+                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Created {name}."));
+                                                    refresh += 1;
+                                                }
                                             }
                                             crate::delivery_notice::Delivery::Refused(notice) => app_notice.set(Some(notice)),
                                             crate::delivery_notice::Delivery::Failed => crate::toast::push_toast(

@@ -12217,7 +12217,7 @@ write-back in `routes/runs.rs` uses the first; a refusal there is logged with th
 question stays in the local record. `camerata worktracker-live` loads the project store and stops
 with the notice before it builds a provider when the repository is refused.
 
-`create_app` makes a brand new repository the operator owns. It refuses early (before any request, scaffold or project) on a client engagement and when the project store cannot be read. It then creates the app's own project (`create_own_project`), internal, listing the new repository, before the repository is created or pushed, so the push passes the repository check. It never adds the repository to the project that was active, and the new project becomes the active one. If creating or pushing fails the project is removed again and the operator is put back in the project that was active, so none lists a repository that may not be there and no project change goes unnoticed. The repository was created by that same call, so it cannot be a client's.
+`create_app` makes a brand new repository the operator owns. The route refuses before `choose_strategy` with the `409` refusal body on a client engagement and when the project store cannot be read, before any request, scaffold or project. A refusal raised later by the pusher in `scaffold_and_register` comes back as the same `409` refusal body. It then creates the app's own project (`create_own_project`), internal, listing the new repository, before the repository is created or pushed, so the push passes the repository check. It never adds the repository to the project that was active, and the new project becomes the active one. If creating or pushing fails the project is removed again and the operator is put back in the project that was active, so none lists a repository that may not be there and no project change goes unnoticed. The repository was created by that same call, so it cannot be a client's.
 
 An issue id that goes into a tracker URL is digits only: the GitHub provider's URL builders (`GithubProvider::issue_url`, `labels_url`, `comments_url`) and `ProviderHandle` refuse any other id (a `/`, a `..`, a `?`) before a request is built, and `camerata worktracker-live` reads `CAMERATA_GITHUB_ISSUE` as a number before its guard.
 
@@ -12244,13 +12244,16 @@ section (`DeliveryNotice` in `crates/ui/src/delivery_notice.rs`) and send nothin
 Ship in Repository Workspace, Push & open PR, Push branch, Open PR, Ship all and Comment link in
 Governed Development (#785). From #814 the same holds for Add rules to repo(s), Emit rules locally,
 Open governance PR, triage Process, Post PR comment and the two work item comments in Intake and
-Investigation. From #1097 the same holds for Create App on the Projects home. The other controls a
+Investigation. From #1097 the same holds for Create App on the Projects home. A `from_scratch`
+answer there created nothing, so the control toasts the server's reason instead of claiming a
+creation. The other controls a
 client engagement refuses (the CI story buttons, issue assign, set parent and the publish of a unit
 or a design) still send nothing but show the sentence another way, not under the control; #1097
 tracks moving them. Each control wraps its
 button and the notice in one `.delivery-control`, holds the notice in a signal set from
 `delivery_notice::Delivery::Refused` (which tells a refusal from a failure, so a refusal never reads
-as a missing token permission) and clears it on the next click; a toast is left only for other failures. Like Open PR, Comment link
+as a missing token permission) and clears it on the next click; a toast is left for other failures
+and for a Create App `from_scratch` reason. Like Open PR, Comment link
 stays enabled on a client engagement, where no pull request can open, so its click explains
 itself.
 

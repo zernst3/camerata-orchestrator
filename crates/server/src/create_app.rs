@@ -215,6 +215,20 @@ pub async fn run_create_app(
     transport: &dyn HttpTransport,
     pusher: &dyn RepoPusher,
 ) -> Result<serde_json::Value, String> {
+    run_create_app_error(state, reqs, transport, pusher)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The same flow as [`run_create_app`], keeping the error as an `anyhow::Error` so a delivery
+/// refusal raised later by the pusher stays findable with [`crate::client_delivery::refusal_in`]
+/// and the route can answer its `409` refusal body.
+pub(crate) async fn run_create_app_error(
+    state: &crate::AppState,
+    reqs: camerata_scaffold::AppRequirements,
+    transport: &dyn HttpTransport,
+    pusher: &dyn RepoPusher,
+) -> anyhow::Result<serde_json::Value> {
     match camerata_scaffold::choose_strategy(&reqs) {
         camerata_scaffold::ScaffoldStrategy::FromScratch { reason } => Ok(serde_json::json!({
             "ok": true,
@@ -222,9 +236,7 @@ pub async fn run_create_app(
             "reason": reason,
         })),
         camerata_scaffold::ScaffoldStrategy::Skeleton => {
-            scaffold_and_register(state, reqs, transport, pusher)
-                .await
-                .map_err(|e| e.to_string())
+            scaffold_and_register(state, reqs, transport, pusher).await
         }
     }
 }

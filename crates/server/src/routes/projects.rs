@@ -36,17 +36,20 @@ pub(crate) async fn create_project(
     }
 }
 
-/// `POST /api/apps` — Part 2 of the Rust-fullstack scaffolder
+/// `POST /api/apps`: Part 2 of the Rust-fullstack scaffolder
 /// (`crate::create_app::run_create_app`). Body is an `AppRequirements`-shaped JSON
 /// document. `FromScratch` returns `{ ok:true, strategy:"from_scratch", reason }`
 /// without touching disk or GitHub; `Skeleton` scaffolds the app, creates + pushes a
 /// private GitHub repo, and registers an already-onboarded Camerata project (with the
 /// two invented rules seeded as CUSTOM rules), returning `{ ok:true,
-/// strategy:"skeleton", path, repo_url, project_id }`. Fail-soft on any error (missing
-/// workspace root, missing GitHub token, a GitHub API failure): `{ ok:false, message
-/// }`, never a 500 — mirrors this crate's other best-effort endpoints.
+/// strategy:"skeleton", path, repo_url, project_id }`. The route refuses a client
+/// engagement or an unreadable project store first, before `choose_strategy`, with the
+/// `409` refusal body; a refusal raised later by the pusher comes back as the same `409`
+/// refusal body. Fail-soft on any other error (missing workspace root, missing GitHub
+/// token, a GitHub API failure): `{ ok:false, message }`, never a 500, mirroring this
+/// crate's other best-effort endpoints.
 ///
-/// Builds a REAL `ReqwestTransport` (using whatever GitHub token is configured — an
+/// Builds a REAL `ReqwestTransport` (using whatever GitHub token is configured; an
 /// empty placeholder is harmless when the request turns out to be `FromScratch`,
 /// since that path never calls it) and the real [`crate::create_app::LiveRepoPusher`];
 /// this is a deliberate, explicitly user-invoked side effect (creating a repo), never
@@ -71,11 +74,30 @@ pub(crate) async fn create_app(
         }
     };
     let pusher = crate::create_app::LiveRepoPusher(state.projects.clone());
-    match crate::create_app::run_create_app(&state, reqs, &transport, &pusher).await {
+    create_app_with(&state, reqs, &transport, &pusher).await
+}
+
+/// The route's answer after the early guard, with the GitHub transport and the git pusher
+/// injected so a test can reach a refusal raised by the pusher without the network.
+pub(crate) async fn create_app_with(
+    state: &AppState,
+    reqs: camerata_scaffold::AppRequirements,
+    transport: &dyn camerata_worktracker::HttpTransport,
+    pusher: &dyn crate::create_app::RepoPusher,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match crate::create_app::run_create_app_error(state, reqs, transport, pusher).await {
         Ok(body) => Json(body).into_response(),
-        Err(message) => {
-            Json(serde_json::json!({ "ok": false, "message": message })).into_response()
-        }
+        // A refusal raised later by the pusher answers the same `409` refusal body the early
+        // guard sends, so the screen shows the notice under the control.
+        Err(e) => match crate::client_delivery::refusal_in(&e) {
+            Some(refusal) => refusal.into_response(),
+            None => Json(serde_json::json!({
+                "ok": false,
+                "message": format!("{e}"),
+            }))
+            .into_response(),
+        },
     }
 }
 
