@@ -38,6 +38,27 @@ fn section_rows(stages: &ModelStagesJson) -> Vec<Value> {
     rows
 }
 
+/// Drop the two Dependencies columns added after Severity and re-letter the rest, so the
+/// worksheet can be compared with the export before they existed (#692 follow-up).
+fn without_dependency_scope_columns(sheets: &mut [Value]) {
+    let dep = sheets
+        .iter_mut()
+        .find(|s| s["name"] == "Dependencies")
+        .expect("a Dependencies sheet");
+    for row in dep["rows"].as_array_mut().expect("rows") {
+        let cells = row.as_array_mut().expect("cells");
+        cells.retain(|c| {
+            !matches!(
+                c.get(1).and_then(Value::as_str),
+                Some("Scope") | Some("Why the severity changed")
+            )
+        });
+        for (i, cell) in cells.iter_mut().enumerate() {
+            cell[0] = Value::String(((b'A' + i as u8) as char).to_string());
+        }
+    }
+}
+
 #[test]
 fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
     let saved: Value = serde_json::from_str(SAVED_RUNS).expect("saved runs");
@@ -59,7 +80,7 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             after["pdf"]["executive_summary"].get("open").is_none(),
             "{name}: the tally is retired"
         );
-        let was = &before[name];
+        let mut was = before[name].clone();
 
         // The PDF data's cover gains the list; nothing else in the PDF data changes.
         let added = after["pdf"]["cover"]
@@ -176,6 +197,20 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         let before_len = rows.len();
         rows.retain(|r| r[0] != serde_json::json!(["A", MODEL_STAGES]));
         assert_eq!(before_len - rows.len(), 2, "{name}: two Glossary rows");
+        // #692 follow-up: the Scope and Why the severity changed entries now describe the
+        // Dependencies columns too; the same two rows are removed from the before export.
+        for term in ["Scope", "Why the severity changed"] {
+            rows.retain(|r| r[0] != serde_json::json!(["A", term]));
+            let was_sheets = was["workbook"].as_array_mut().expect("sheets");
+            let was_glossary = was_sheets
+                .iter_mut()
+                .find(|s| s["name"] == GLOSSARY)
+                .expect("a Glossary sheet");
+            was_glossary["rows"]
+                .as_array_mut()
+                .expect("rows")
+                .retain(|r| r[0] != serde_json::json!(["A", term]));
+        }
         let start = sheets
             .iter_mut()
             .find(|s| s["name"] == START_HERE)
@@ -266,6 +301,7 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         for row in renamed {
             row[0] = serde_json::json!(["A", "Generated"]);
         }
+        without_dependency_scope_columns(after["workbook"].as_array_mut().expect("sheets"));
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

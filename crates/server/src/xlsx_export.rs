@@ -346,6 +346,11 @@ struct DepRow {
     edit_ids: Vec<String>,
     advisory: String,
     severity: String,
+    /// The package's scope from the row detail: `production`, `development` or `unknown`.
+    scope: String,
+    /// The lowered-severity sentence from the row detail, or empty when the severity did not
+    /// change.
+    severity_adjustments: String,
     repo: String,
     /// W33: the patched version OSV reports, if any. `None` ⇒ no fix is available yet.
     fixed_version: Option<String>,
@@ -553,6 +558,11 @@ fn partition_rows_for(
                 edit_ids: crate::report_export::edit_ids_of(f),
                 advisory: f.detail.clone(),
                 severity: normalize_severity(&f.severity),
+                scope: crate::dep_scope::scope_from_detail(&f.detail)
+                    .word()
+                    .to_string(),
+                severity_adjustments: crate::dep_scope::lowered_sentence_from_detail(&f.detail)
+                    .unwrap_or_default(),
                 repo: f.repo.clone(),
                 fixed_version: f.captures.get("osv_fixed_version").cloned(),
                 ownership: ownership.tag().to_string(),
@@ -3310,6 +3320,7 @@ mod tests {
     use crate::report_export::DispositionWire;
     use std::io::Read;
 
+    mod dependency_columns;
     mod dependency_override_fix;
     mod dependency_place;
     mod dependency_via_fix;

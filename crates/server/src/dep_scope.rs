@@ -78,7 +78,8 @@ pub enum Scope {
 }
 
 impl Scope {
-    fn word(self) -> &'static str {
+    /// The lower-case word the row detail and the datasets use.
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Scope::Production => "production",
             Scope::Development => "development",
@@ -755,14 +756,36 @@ const PERIOD_ADDED_CAPTURE: &str = "dep_detail_period_added";
 pub const NOT_LOWERED_SENTENCE: &str =
     "Not lowered: this repo's lockfile doesn't record install scripts.";
 
+/// The scope a dependency row's detail states, or `Unknown` when it states none.
+pub(crate) fn scope_from_detail(detail: &str) -> Scope {
+    if detail.contains(SCOPE_SENTENCES[0]) {
+        Scope::Production
+    } else if detail.contains(SCOPE_SENTENCES[1]) {
+        Scope::Development
+    } else {
+        Scope::Unknown
+    }
+}
+
+/// The byte range of the "Severity lowered from ..." sentence in `detail`, when it has one.
+fn lowered_range(detail: &str) -> Option<(usize, usize)> {
+    let at = detail.find(LOWERED_SENTENCE_START)?;
+    let tail = format!("{LOWERED_BECAUSE}.");
+    let rel = detail[at..].find(&tail)?;
+    Some((at, at + rel + tail.len()))
+}
+
+/// The lowered-severity sentence in a dependency row's detail, when it has one.
+pub(crate) fn lowered_sentence_from_detail(detail: &str) -> Option<String> {
+    let (start, end) = lowered_range(detail)?;
+    Some(detail[start..end].to_string())
+}
+
 /// Drop the "Severity lowered from ..." sentence from a row's detail (a reviewer set the severity
 /// by hand, so the sentence would no longer be true).
 pub(crate) fn drop_lowered_sentence(f: &mut Finding) {
-    if let Some(at) = f.detail.find(LOWERED_SENTENCE_START) {
-        let tail = format!("{LOWERED_BECAUSE}.");
-        if let Some(rel) = f.detail[at..].find(&tail) {
-            cut(&mut f.detail, at, at + rel + tail.len());
-        }
+    if let Some((start, end)) = lowered_range(&f.detail) {
+        cut(&mut f.detail, start, end);
     }
 }
 

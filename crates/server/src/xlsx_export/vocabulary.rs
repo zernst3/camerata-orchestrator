@@ -1658,8 +1658,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Why the severity changed",
-        "Why the severity is not the one the problem was first rated at.",
-        "All problems",
+        "Why the severity is not the one the problem or advisory was first rated at.",
+        "All problems; Dependencies",
     ),
     e(
         "What we checked",
@@ -1807,8 +1807,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Scope",
-        "Whether a decision was made on one place or on a group of places.",
-        "Reviewer decisions",
+        "On Reviewer decisions, whether a decision was made on one place or on a group of places. On Dependencies, whether a package ships to production, is used only to build, test or lint, or is unknown.",
+        "Reviewer decisions; Dependencies",
     ),
     e(
         "State",

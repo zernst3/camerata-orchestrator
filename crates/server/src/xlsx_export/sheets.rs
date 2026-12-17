@@ -1326,6 +1326,8 @@ pub(super) fn dependencies_table(sorted: &[DepRow], audited_note: Option<String>
             Col::plain(v::H_PACKAGE, 30.0),
             Col::plain(v::H_ADVISORY, 60.0),
             Col::plain(v::H_SEVERITY, 12.0),
+            Col::plain(v::H_SCOPE, 14.0),
+            Col::plain(v::H_SEVERITY_NOTE, 44.0),
             Col::plain(v::H_REPO, 18.0),
             Col::plain(v::H_FIXED_IN, 14.0),
             Col::plain(v::H_WHAT_TO_DO, 48.0),
@@ -1343,6 +1345,8 @@ pub(super) fn dependencies_table(sorted: &[DepRow], audited_note: Option<String>
         c.put(v::H_PACKAGE, Cell::text(&row.package))
             .put(v::H_ADVISORY, Cell::wrap(&row.advisory))
             .put(v::H_SEVERITY, Cell::Severity(row.severity.clone()))
+            .put(v::H_SCOPE, Cell::text(title_case(&row.scope)))
+            .put(v::H_SEVERITY_NOTE, Cell::wrap(&row.severity_adjustments))
             .put(v::H_REPO, Cell::text(&row.repo))
             .put(
                 v::H_FIXED_IN,
