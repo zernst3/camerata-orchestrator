@@ -56,6 +56,15 @@ grep -q 'gh workflow run "\$wf" --repo "\$REPO" --ref "\$branch"' "$PUB" || fail
 dispatch="$(grep -n 'gh workflow run' "$PUB" | head -1 | cut -d: -f1)"
 created="$(grep -n 'gh pr create' "$PUB" | head -1 | cut -d: -f1)"
 [ "$dispatch" -gt "$created" ] || fail "the dispatch is not after the PR creation"
+# Red first (#1395): dispatched on the PR's base, with the PR number and the head sha, as a separate
+# non-fatal dispatch. scripts/red-first* is a protected path, in the check and in the builder's prompt.
+grep -q 'gh workflow run red-first.yml --repo "\$REPO" --ref "\$BASE" -f "pr=' "$PUB" || fail "publish script does not dispatch red-first.yml on the base ref with pr"
+grep -q -- '-f "head=' "$PUB" || fail "publish script does not pass head to red-first.yml"
+grep -A6 'gh workflow run red-first.yml' "$PUB" | grep -q '::warning::' || fail "a failed red-first dispatch does not log a warning"
+grep -A6 'gh workflow run red-first.yml' "$PUB" | grep -q 'status=1' && fail "a failed red-first dispatch fails the publish"
+grep -q 'scripts/red-first\*' "$here/agent-build-check.sh" || fail "agent-build-check.sh does not protect scripts/red-first*"
+grep -q 'scripts/red-first\*' "$here/../ci/agent-build/prompt.md" || fail "the builder prompt does not list scripts/red-first* as off limits"
+grep -q 'red-first.yml' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not mention the red-first dispatch"
 grep -A8 'gh workflow run' "$PUB" | grep -q '::warning::' || fail "a failed dispatch does not log a warning"
 grep -A6 'gh workflow run' "$PUB" | grep -q 'status=1' && fail "a failed dispatch fails the publish"
 grep -q 'ci.yml' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not mention the CI dispatch"

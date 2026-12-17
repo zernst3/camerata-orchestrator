@@ -120,7 +120,12 @@ grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "no issue comment"
 for wf in ci.yml ui-checks.yml script-tests.yml; do
   grep -qF "[workflow] [run] [$wf] [--repo] [o/r] [--ref] [agent/7-555]" "$base/gh.log" || fail "$wf was not dispatched on the agent branch"
 done
-[ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 3 ] || fail "expected exactly three dispatches"
+# Red first (#1395) is dispatched on the PR's BASE branch, never the agent branch, with the PR number
+# and the head sha the publish job pushed, so the check that judges the PR is the base's copy.
+PUSHED="$(git -C "$base/origin.git" rev-parse refs/heads/agent/7-555)"
+grep -qF "[workflow] [run] [red-first.yml] [--repo] [o/r] [--ref] [$BASE] [-f] [pr=99] [-f] [head=$PUSHED]" "$base/gh.log" || fail "red-first.yml was not dispatched on the base branch with pr and head"
+if grep -F '[red-first.yml]' "$base/gh.log" | grep -qF '[agent/7-555]'; then fail "red-first.yml was dispatched on the agent branch"; fi
+[ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 4 ] || fail "expected exactly four dispatches"
 [ "$(grep -n 'workflow\] \[run' "$base/gh.log" | head -1 | cut -d: -f1)" -gt "$(grep -n 'pr\] \[create' "$base/gh.log" | head -1 | cut -d: -f1)" ] || fail "CI dispatched before the PR"
 START="$NEW_TIP"   # later bundles are cut from the new tip
 
@@ -224,6 +229,9 @@ protected_idx "review test" 'scripts/Test-Agent-Review.sh'
 protected_idx ".claude settings" '.claude/settings.json'
 protected_idx "upper-case .CLAUDE" '.CLAUDE/x'
 protected_idx "the guard's own tests" 'scripts/test-agent-build-x.sh'
+protected_idx "the red-first script (#1395)" 'scripts/red-first.py'
+protected_idx "the red-first runner (#1395)" 'scripts/red-first-run.sh'
+protected_idx "upper-case red-first script (#1395)" 'Scripts/Red-First.py'
 protected_idx "mixed-case Codeowners" 'Codeowners'
 protected_idx "docs/CODEOWNERS" 'docs/CODEOWNERS'
 protected_idx "lower-case .github (no regression)" '.github/x'
@@ -261,13 +269,13 @@ STUB_FAIL_PR=1 publish && fail "failed PR creation ended green"
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no comment after PR creation failed"
 tail -n 20 "$base/comments.log" | grep -q 'could not be opened' || fail "PR failure not named in the comment"
 # a failed dispatch of any one workflow warns, is named in the comment, does not fail the run and
-# does not stop the other two
-for bad in ci.yml ui-checks.yml script-tests.yml; do
+# does not stop the other three
+for bad in ci.yml ui-checks.yml script-tests.yml red-first.yml; do
   reset_origin; : > "$base/gh.log"
   STUB_FAIL_DISPATCH="$bad" publish || fail "a failed $bad dispatch failed the publish: $(cat "$base/out")"
   grep -qF "::warning::$bad could not be started" "$base/out" || fail "no warning for a failed $bad dispatch"
   tail -n 20 "$base/comments.log" | grep -qF "$bad could not be started" || fail "failed $bad dispatch not named in the comment"
-  [ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 3 ] || fail "a failed $bad dispatch stopped the others"
+  [ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 4 ] || fail "a failed $bad dispatch stopped the others"
 done
 # no dispatch when the PR was not opened
 reset_origin; : > "$base/gh.log"

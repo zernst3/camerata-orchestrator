@@ -80,6 +80,18 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
             [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "${wf} could not be started on \`${branch}\`." >> "$GITHUB_STEP_SUMMARY"
           fi
         done
+        # Red first (#1395) runs from the PR's BASE branch, never the agent branch: the workflow
+        # file and scripts/red-first.py are then the base's copy, which a builder cannot change.
+        # It takes the PR number and the head sha just pushed. Same rule as above: the base
+        # branch's copy must carry workflow_dispatch, and a failed dispatch warns and never fails.
+        pr_number="${pr_url##*/}"
+        if gh workflow run red-first.yml --repo "$REPO" --ref "$BASE" -f "pr=${pr_number}" -f "head=${tip}"; then
+          add_note "red-first.yml was dispatched on ${BASE} for PR ${pr_number}."
+        else
+          echo "::warning::red-first.yml could not be started on ${BASE}; start it by hand from the Actions tab."
+          add_note "red-first.yml could not be started on ${BASE}. Start it by hand from the Actions tab."
+          [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "red-first.yml could not be started on \`${BASE}\`." >> "$GITHUB_STEP_SUMMARY"
+        fi
       else
         status=1
         add_note "The branch ${branch} was pushed but the pull request could not be opened. Open it by hand from that branch."
