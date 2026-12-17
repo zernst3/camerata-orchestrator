@@ -1134,8 +1134,7 @@ fn apply_splits(tree: &mut ReviewTree, rows: &mut [Finding], moves: &[SplitMove]
         let Some(parent) = from.parent.clone() else {
             continue;
         };
-        let rule_part = parent.strip_prefix("rule:").unwrap_or(&parent).to_string();
-        let id = format!("sub:{rule_part}/split:{}", slug(&m.label));
+        let id = split_subgroup_id(&parent, &m.label);
         if id == from.id {
             continue;
         }
@@ -1194,6 +1193,12 @@ fn apply_splits(tree: &mut ReviewTree, rows: &mut [Finding], moves: &[SplitMove]
         tree.nodes
             .retain(|n| !(n.id == from.id && n.members.is_empty()));
     }
+}
+
+/// The sub-group id a split to `label` makes under the rule node `rule_node_id`.
+pub(crate) fn split_subgroup_id(rule_node_id: &str, label: &str) -> String {
+    let rule_part = rule_node_id.strip_prefix("rule:").unwrap_or(rule_node_id);
+    format!("sub:{rule_part}/split:{}", slug(label.trim()))
 }
 
 /// A node-id-safe form of a sub-group name.

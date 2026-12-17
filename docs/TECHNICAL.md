@@ -8867,11 +8867,13 @@ the route and released by the gate, with `carrier` naming B on the second record
   them, so the route writes them, even when every member is closed. A row ruled out by name or
   edited alone is a kept-own row in every case.
 - **Split side effects of the reviewed read (#1215)**: a node made by a split is a decidable node
-  and a sealed sub-group that a split emptied is no longer one (`unknown_node`). Undo works by
-  record id and never reads a tree, so it clears a decision on a node whose split was later
-  discarded, the node record and every row it wrote. Apply-to-kept reads the reviewed tree for
-  "was this Fix split", as the decision route does, so a Fix that the screens show split by
-  repository (a row added in a second repository) is refused `fix_was_split` unless one
+  and a sealed sub-group that a split emptied is no longer one (`unknown_node`). Discarding a
+  split edit whose sub-group carries a live node decision is refused (`409 split_has_decision`,
+  "Undo the decision on this group first."), so no node decision is left under a node the tree no
+  longer has; nothing is revoked automatically. Undo still works by record id and never reads a
+  tree, so after the decision is undone the discard goes through. Apply-to-kept reads the reviewed
+  tree for "was this Fix split", as the decision route does, so a Fix that the screens show split
+  by repository (a row added in a second repository) is refused `fix_was_split` unless one
   repository's Fix is named. Tests: `decisions::added_finding_guard_tests`.
 - **A node made by a split can have its text edited (#1220)**: the edit route used to read a node's
   text from the sealed report's tree for the fingerprint, so a sub-group made by a split (which
