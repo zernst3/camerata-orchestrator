@@ -24,3 +24,8 @@ camerata-api-types = { path = "../api-types" }
 # Reading whether a decision or an edit is later than an Engine Check verdict (RFC 3339 times), the
 # same strictly-later rule the release gate applies. A data concern, not a rendering one.
 chrono = { version = "0.4", default-features = false }
+
+[dev-dependencies]
+# The work meter the 30,000 row held tree test measures its speed with, in place of a wall time
+# (#1021). Test support only: a leaf crate with no dependencies.
+camerata-test-env = { path = "../test-env" }

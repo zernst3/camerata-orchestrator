@@ -329,34 +329,58 @@ fn the_streamed_request_asks_for_summarized_thinking_so_a_thinking_phase_is_not_
 /// The idle window bounds the wait for the response headers too: a server that accepts the
 /// connection and never answers is a stall (retried once, then a Transport failure), not a hang
 /// for ever. The streaming client has no total timeout by design, so this is the only guard.
+///
+/// Proved by order and a count, not a wall time (#1021): the server here accepts each connection
+/// and holds it, answering nothing, until the test ends. A call that ends at all ended on its idle
+/// window, and the server saw both attempts (the call and its one retry). The 60 s watchdogs only
+/// stop a hang.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_server_that_never_answers_within_the_idle_window_is_a_stall() {
     let _idle = camerata_test_env::EnvGuard::set("CAMERATA_LLM_IDLE_SECS", "1");
-    let slow = || {
-        ResponseTemplate::new(200)
-            .set_delay(std::time::Duration::from_secs(4))
-            .set_body_raw(Vec::new(), "text/event-stream")
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/messages", listener.local_addr().unwrap());
+    let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let silent = {
+        let accepted = accepted.clone();
+        tokio::spawn(async move {
+            // Every connection is kept open and never written to.
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                accepted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                held.push(stream);
+            }
+        })
     };
-    let server = server_with(vec![slow(), slow()]).await;
     let waits = Arc::new(Waits::default());
-    let (llm, ledger) = llm_at(&server, &waits);
+    let ledger = Arc::new(crate::usage_ledger::UsageLedger::new());
+    let llm = Llm::for_backend(Backend::Api, Some("sk-test".to_string()))
+        .with_messages_url(url)
+        .with_sleeper(waits.clone())
+        .with_ledger(ledger.clone());
 
-    let started = std::time::Instant::now();
-    let err = llm
-        .complete_streaming(request(4_096), &mut |_| {})
-        .await
-        .expect_err("nothing ever arrived");
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(3),
-        "the idle window governs the wait for headers: {:?}",
-        started.elapsed()
-    );
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        llm.complete_streaming(request(4_096), &mut |_| {}),
+    )
+    .await
+    .expect("a server that never answers is a stall, not a hang: the idle window ends the wait")
+    .expect_err("nothing ever arrived");
+    // Both attempts connected before the call ended; the server's task takes the second
+    // connection off its queue in its own turn.
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        while accepted.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the call and its one retry each reached the silent server");
     let failure = crate::failure::call_failure_of(&err).expect("typed");
     assert_eq!(failure.class, crate::failure::FailureClass::Transport);
     assert!(err.to_string().contains("silent"), "{err}");
     assert_eq!(*waits.0.lock().unwrap(), vec![2], "a stall is retried once");
     assert_eq!(ledger.snapshot().calls, 0, "nothing was billed as a reply");
+    silent.abort();
 }
 
 /// Every backend call comes back stamped with how long it took (run figures): the streamed API

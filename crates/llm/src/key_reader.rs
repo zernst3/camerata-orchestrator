@@ -152,15 +152,25 @@ pub fn run_reader(cfg: &KeyReaderConfig, log: &dyn Fn(&str)) -> ReaderOutcome {
     if let Some(why) = *memo() {
         return ReaderOutcome::Failed(why);
     }
-    let outcome = run_reader_once(cfg, log);
+    let outcome = run_reader_until(cfg, log, &|spawned: Instant| {
+        spawned.elapsed() >= cfg.timeout
+    });
     if let ReaderOutcome::Failed(why) = &outcome {
         *memo() = Some(why);
     }
     outcome
 }
 
+/// Run the helper once, giving up on it (kill, fail closed) as soon as `give_up`, asked with the
+/// moment the helper was started, says so while it is still running. Production gives up
+/// [`KeyReaderConfig::timeout`] after the start; a test can give up on an event instead, so its
+/// outcome never depends on how fast a stand-in starts (#1021).
 #[cfg(target_os = "macos")]
-fn run_reader_once(cfg: &KeyReaderConfig, log: &dyn Fn(&str)) -> ReaderOutcome {
+fn run_reader_until(
+    cfg: &KeyReaderConfig,
+    log: &dyn Fn(&str),
+    give_up: &dyn Fn(Instant) -> bool,
+) -> ReaderOutcome {
     let mut found = None;
     for p in cfg.candidates.iter().filter(|p| p.exists()) {
         if safe_to_run(p) {
@@ -198,11 +208,11 @@ fn run_reader_once(cfg: &KeyReaderConfig, log: &dyn Fn(&str)) -> ReaderOutcome {
         let _ = tx.send(buf);
     });
 
-    let deadline = Instant::now() + cfg.timeout;
+    let spawned = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
-            Ok(None) if Instant::now() >= deadline => {
+            Ok(None) if give_up(spawned) => {
                 // Hung (a locked keychain can wait on a dialog): kill it, fail closed.
                 let _ = child.kill();
                 let _ = child.wait();
@@ -390,30 +400,61 @@ mod tests {
         }
     }
 
+    /// Run `run` on a thread of its own and wait for it at most `watchdog`: a hang stop only, far
+    /// above the time the run takes, so a busy machine never decides the outcome.
+    fn within_watchdog<T: Send + 'static>(
+        watchdog: Duration,
+        run: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(run());
+        });
+        rx.recv_timeout(watchdog).ok()
+    }
+
+    /// A hung helper is given up on, killed and reaped, and the read fails closed. Proved by order
+    /// (#1021): the helper sleeps ten minutes, and the read gives up on it once the helper has
+    /// written its pid, an event, not a timer. A read that waited the helper out would hit the
+    /// 60 s watchdog; one that gave up without the kill would wait for the helper all the same.
     #[test]
-    fn a_hung_helper_is_killed_at_the_timeout() {
+    fn a_hung_helper_is_given_up_on_and_killed() {
         let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let (cfg, d) = fake(
-            "echo $$ > \"$(dirname \"$0\")/pid.txt\"\nexec sleep 30",
-            2000,
+            "echo $$ > \"$(dirname \"$0\")/pid.txt\"\nexec sleep 600",
+            600_000,
         );
-        let start = Instant::now();
-        let out = run_reader(&cfg, &|_| {});
-        assert!(
-            matches!(out, ReaderOutcome::Failed(_)),
-            "a hang must fail closed, got {out:?}"
-        );
-        assert!(
-            start.elapsed() < Duration::from_secs(6),
-            "must return within the timeout, took {:?}",
-            start.elapsed()
+        let pid_file = d.join("pid.txt");
+        let out = within_watchdog(Duration::from_secs(60), move || {
+            run_reader_until(&cfg, &|_| {}, &|_| pid_file.exists())
+        })
+        .expect("the read gave up on the hung helper instead of waiting it out");
+        assert_eq!(
+            out,
+            ReaderOutcome::Failed("the key reader timed out"),
+            "a hang must fail closed"
         );
         let pid = std::fs::read_to_string(d.join("pid.txt")).unwrap();
         let pid = pid.trim();
-        std::thread::sleep(Duration::from_millis(100));
         assert!(
             !pid_alive(pid),
             "the hung helper (pid {pid}) must be killed"
+        );
+    }
+
+    /// The production timer gives up on a helper that never answers. Its outcome does not depend
+    /// on how fast the stand-in starts: the helper lives ten minutes, so only the timer can end the
+    /// read before the watchdog, and the read says it timed out.
+    #[test]
+    fn the_timer_gives_up_on_a_hung_helper() {
+        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let (cfg, _d) = fake("exec sleep 600", 2000);
+        let out = within_watchdog(Duration::from_secs(60), move || run_reader(&cfg, &|_| {}))
+            .expect("the timer gave up on the hung helper");
+        assert_eq!(
+            out,
+            ReaderOutcome::Failed("the key reader timed out"),
+            "a hang must fail closed"
         );
     }
 
