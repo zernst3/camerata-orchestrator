@@ -1557,7 +1557,9 @@ of whatever the cursor is on (a node or a place).
   `Confirmed on 11-04: 280 sites covered, 3 left out. "reason"`.
 - **A summary edit** needs a reason ("Why the model's summary was wrong (required)"). Saving gives
   "Summary saved. It replaces the model's summary in the review and the exports." When the model's summary changed after the operator's edit, the node shows "Your edit (stale, the
-  model's summary changed): <the operator's text>" and the edit does not apply silently.
+  model's summary changed): <the operator's text>" and the edit does not apply silently. A
+  sub-group made by a split has its own summary, edited the same way, and editing a summary again
+  replaces your earlier text.
 
 **Markers (the chips on a row).** Each one has a hover text. In the order the screen draws them:
 

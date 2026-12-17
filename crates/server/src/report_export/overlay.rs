@@ -794,18 +794,18 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
     out
 }
 
-/// The fingerprint a node summary edit is made against: the hash of the model summary it replaced
-/// (review UI spec U4). A rerun that writes a different summary for the node changes it, so the
-/// edit loads as stale like any other.
-pub fn summary_fingerprint(model_summary: &str) -> String {
-    camerata_api_types::fingerprint::fingerprint("node-summary", model_summary)
+/// The fingerprint a node text edit is made against: the hash of the text the node shows that the
+/// reviewer replaced (review UI spec U4). A rerun that writes a different summary for the node
+/// changes it, so the edit loads as stale like any other.
+pub fn summary_fingerprint(text: &str) -> String {
+    camerata_api_types::fingerprint::fingerprint("node-summary", text)
 }
 
-/// Apply the reviewer's node summary edits to the tree (spec U4). An edit applies only while the
-/// model summary it replaced still hashes to its `fingerprint_at_edit`; a rerun that wrote a
-/// different summary leaves it stale, shown beside the model's text and not applied. Edits are
-/// applied in the order written and the later one wins; each is judged against the MODEL's
-/// summary, so an earlier edit never makes a later one stale.
+/// Apply the reviewer's node text edits to the tree (spec U4). An edit applies only while the text
+/// it replaced still hashes to its `fingerprint_at_edit`; a rerun that wrote a different summary
+/// leaves it stale, shown beside the current text and not applied. Edits are applied in the order
+/// written and the later one wins; each is judged against the text the node holds when its turn
+/// comes, so a later edit replaces the text an earlier one wrote.
 fn apply_summary_edits(
     tree: Option<&mut ReviewTree>,
     edits: &[&Edit],
@@ -824,31 +824,24 @@ fn apply_summary_edits(
         }
         return (applied, stale);
     };
-    // The MODEL's text of each node and field, which an edit's fingerprint is judged against.
-    let model: HashMap<(String, EditField), String> = tree
-        .nodes
-        .iter()
-        .flat_map(|n| {
-            [
-                (EditField::Summary, n.summary.clone()),
-                (EditField::WhyBusiness, n.why_business.clone()),
-                (EditField::WhyTechnical, n.why_technical.clone()),
-            ]
-            .into_iter()
-            .map(|(field, text)| ((n.id.clone(), field), text.unwrap_or_default()))
-            .collect::<Vec<_>>()
-        })
-        .collect();
     for e in edits {
-        let current = model.get(&(e.key.clone(), e.field));
-        let matches =
-            current.is_some_and(|text| summary_fingerprint(text) == e.fingerprint_at_edit);
+        let current = tree.nodes.iter().find(|n| n.id == e.key).map(|n| {
+            match e.field {
+                EditField::WhyBusiness => n.why_business.clone(),
+                EditField::WhyTechnical => n.why_technical.clone(),
+                _ => n.summary.clone(),
+            }
+            .unwrap_or_default()
+        });
+        let matches = current
+            .as_deref()
+            .is_some_and(|text| summary_fingerprint(text) == e.fingerprint_at_edit);
         if !matches {
             let mut edit = (*e).clone();
             edit.stale = true;
             stale.push(StaleEditNote {
                 edit,
-                current_value: current.cloned().unwrap_or_default(),
+                current_value: current.unwrap_or_default(),
             });
             continue;
         }

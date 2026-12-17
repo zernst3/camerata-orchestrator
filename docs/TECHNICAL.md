@@ -8859,6 +8859,15 @@ the route and released by the gate, with `carrier` naming B on the second record
   "was this Fix split", as the decision route does, so a Fix that the screens show split by
   repository (a row added in a second repository) is refused `fix_was_split` unless one
   repository's Fix is named. Tests: `decisions::added_finding_guard_tests`.
+- **A node made by a split can have its text edited (#1220)**: the edit route used to read a node's
+  text from the sealed report's tree for the fingerprint, so a sub-group made by a split (which
+  exists only in the reviewed tree) was refused `unknown_node` while a decision on it was
+  accepted. The edit now reads `reviewed.report().tree`, the tree the screens show, and takes the
+  fingerprint of the text that tree shows. `apply_summary_edits` judges each edit against the text
+  the node holds when its turn comes, so a later edit on the same node replaces the text an
+  earlier one wrote. Tests: `edits::tests::a_node_made_by_a_split_can_have_its_summary_edited`,
+  `edits::tests::a_sealed_tree_node_can_have_its_summary_edited` and
+  `edits::tests::a_second_summary_edit_on_a_node_replaces_the_first`.
 
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every

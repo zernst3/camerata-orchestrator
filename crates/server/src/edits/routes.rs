@@ -201,9 +201,6 @@ fn draft_for(
     }
 }
 
-/// The edit of a tree node's summary (spec U4): the old value is the summary the node shows now,
-/// and the fingerprint is the hash of the MODEL's summary in the sealed report, so a rerun that
-/// writes a different one shows the edit as stale. `None` when the tree has no such node.
 /// The text of a tree node that `field` edits: its summary, or one of its two client reasons.
 fn node_text(node: &crate::review_tree::TreeNode, field: EditField) -> String {
     match field {
@@ -214,23 +211,23 @@ fn node_text(node: &crate::review_tree::TreeNode, field: EditField) -> String {
     .unwrap_or_default()
 }
 
-fn node_draft_for(
-    sealed: &SealedReport,
-    reviewed: &ReviewedReport,
-    req: &NewEditReq,
-) -> Option<EditDraft> {
+/// The edit of a tree node's text (spec U4): the old value and the fingerprint are the text the
+/// reviewed tree shows now, the tree the screens show (which holds the nodes a split made). A
+/// rerun that writes a different model text shows the edit as stale. `None` when that tree has no
+/// such node.
+fn node_draft_for(reviewed: &ReviewedReport, req: &NewEditReq) -> Option<EditDraft> {
     let key = req.key.trim();
-    let model = sealed.tree.as_ref()?.node(key)?;
     let shown = reviewed.report().tree.as_ref()?.node(key)?;
+    let old = node_text(shown, req.field);
     Some(EditDraft {
         key: key.to_string(),
         field: req.field,
-        old: node_text(shown, req.field),
+        old: old.clone(),
         new: req.new.trim().to_string(),
         reason: req.reason.clone(),
         by: req.by.clone(),
         run_id: req.run_id.clone(),
-        fingerprint: crate::report_export::summary_fingerprint(&node_text(model, req.field)),
+        fingerprint: crate::report_export::summary_fingerprint(&old),
     })
 }
 
@@ -318,7 +315,7 @@ pub(crate) async fn post_edit(
     let (sealed, reviewed) = review_of(&state, &id, &latest);
     let draft = if req.field.is_node_scope() {
         // A summary is edited at its node: the key is a node id (spec U4).
-        let Some(draft) = node_draft_for(&sealed, &reviewed, &req) else {
+        let Some(draft) = node_draft_for(&reviewed, &req) else {
             return refusal(
                 StatusCode::NOT_FOUND,
                 "unknown_node",
