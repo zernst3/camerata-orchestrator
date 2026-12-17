@@ -120,10 +120,11 @@ grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "no issue comment"
 for wf in ci.yml ui-checks.yml script-tests.yml; do
   grep -qF "[workflow] [run] [$wf] [--repo] [o/r] [--ref] [agent/7-555]" "$base/gh.log" || fail "$wf was not dispatched on the agent branch"
 done
-# Red first (#1395) is dispatched on the PR's BASE branch, never the agent branch, with the PR number
-# and the head sha the publish job pushed, so the check that judges the PR is the base's copy.
+# Red first (#1395) is dispatched on a trusted grader ref picked by a fixed rule (main for a main base,
+# feat/audit-report-export otherwise), never the agent branch and never the build's base input, with
+# the PR number and the head sha the publish job pushed. This base is feat, so the ref is feat.
 PUSHED="$(git -C "$base/origin.git" rev-parse refs/heads/agent/7-555)"
-grep -qF "[workflow] [run] [red-first.yml] [--repo] [o/r] [--ref] [$BASE] [-f] [pr=99] [-f] [head=$PUSHED]" "$base/gh.log" || fail "red-first.yml was not dispatched on the base branch with pr and head"
+grep -qF "[workflow] [run] [red-first.yml] [--repo] [o/r] [--ref] [feat/audit-report-export] [-f] [pr=99] [-f] [head=$PUSHED]" "$base/gh.log" || fail "red-first.yml was not dispatched on the trusted grader ref (feat/audit-report-export) with pr and head"
 if grep -F '[red-first.yml]' "$base/gh.log" | grep -qF '[agent/7-555]'; then fail "red-first.yml was dispatched on the agent branch"; fi
 [ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 4 ] || fail "expected exactly four dispatches"
 [ "$(grep -n 'workflow\] \[run' "$base/gh.log" | head -1 | cut -d: -f1)" -gt "$(grep -n 'pr\] \[create' "$base/gh.log" | head -1 | cut -d: -f1)" ] || fail "CI dispatched before the PR"
