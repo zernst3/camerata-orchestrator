@@ -8,10 +8,16 @@ name: Cancel runs of a closed pull request
 # fires for a branch that is merged and left alone, which is the case handled here.
 #
 # Safety:
-# - Only runs whose head branch is this pull request's head branch, from this repository, are
-#   touched. A pull request from a fork is skipped (its token could not cancel anyway).
+# - Only runs whose head branch is this pull request's head branch AND whose head repository is this
+#   repository are touched (a fork can reuse the branch name), and only runs created at or before
+#   the pull request's close time (a later run belongs to a reopen or a new push). A pull request
+#   from a fork is skipped (its token could not cancel anyway).
+# - Nothing is cancelled when the pull request is open again or another open pull request has the
+#   same head branch. Close then reopen is how CI starts on an agent PR, so this matters.
 # - The integration line, main and every gate branch are never touched, even if one is a head.
-# - It only cancels. It runs no code from the pull request: no checkout at all.
+# - It only cancels. It runs no code from the pull request: the checkout is the BASE branch (trusted
+#   code), and the shell lives in scripts/ci-cancel-on-close.sh (tested by
+#   scripts/test-ci-cancel-on-close.sh). If the base branch has no such script yet, it does nothing.
 
 on:
   pull_request:
@@ -26,31 +32,23 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write
+      contents: read
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          persist-credentials: false
       - name: Cancel the branch's queued and running runs
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           THIS_RUN: ${{ github.run_id }}
+          CLOSED_AT: ${{ github.event.pull_request.closed_at }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          set -euo pipefail
-          case "$HEAD_REF" in
-            main | feat/audit-report-export | feat/gate-*)
-              echo "protected branch, nothing cancelled"
-              exit 0 ;;
-          esac
-          cancelled=0
-          for status in queued in_progress waiting pending requested; do
-            ids="$(gh api -X GET "repos/${REPO}/actions/runs" -f branch="$HEAD_REF" -f status="$status" -f per_page=100 \
-              --jq '.workflow_runs[] | select(.head_branch == env.HEAD_REF) | .id')"
-            for id in $ids; do
-              [ "$id" = "$THIS_RUN" ] && continue
-              if gh api -X POST "repos/${REPO}/actions/runs/${id}/cancel" >/dev/null 2>&1; then
-                cancelled=$((cancelled + 1))
-              else
-                echo "could not cancel run ${id} (it may have just finished)"
-              fi
-            done
-          done
-          echo "cancelled ${cancelled} run(s) on the closed branch"
+          if [ ! -x scripts/ci-cancel-on-close.sh ]; then
+            echo "the base branch has no scripts/ci-cancel-on-close.sh yet, nothing cancelled"
+            exit 0
+          fi
+          ./scripts/ci-cancel-on-close.sh
