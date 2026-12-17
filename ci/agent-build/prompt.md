@@ -93,12 +93,22 @@ Use these headings in the summary: `How it was tested`, `Self-check` and `Not do
 
 ## Precheck (required)
 
-Before your final commit, run `scripts/agent-build-precheck.sh <start-commit> HEAD .agent-out/pr-summary.md`,
-where `<start-commit>` is the commit you started from (note `git rev-parse HEAD` before your first
-commit). It finds dashes, serial commas, unknown rule IDs, missing summary sections, test commands
-with no pasted result, removed tests that the summary does not name and a merge conflict. Fix every
-hit. If a hit is a real false hit, quote it under `Not done` with why. The same script runs on your
-published head and a hit there is a failed `agent-precheck` status.
+The precheck script is copied to `.agent-out/agent-build-precheck.sh` before you start, because the
+base you build on may not have it. After your last commit, with the summary written to
+`.agent-out/pr-summary.md`, run
+`bash .agent-out/agent-build-precheck.sh <start-commit> HEAD .agent-out/pr-summary.md`, where
+`<start-commit>` is the commit you started from (note `git rev-parse HEAD` before your first
+commit). It reads commits, so a run before your last commit misses that commit. It finds dashes,
+serial commas, unknown rule IDs, missing summary headings, test commands with no pasted result and
+removed tests that the summary does not name. Fix every hit and run it again until it exits 0. Fix a
+hit in a file or in the summary with a new commit. Fix a hit in a commit message by amending your
+own last commit with `git commit --amend`; for a hit in an older commit of yours, quote it under
+`Not done`. Never rewrite the start commit or anything before it. If a hit is a real false hit,
+quote it under `Not done` with why. Order of work: the mutant proofs first, then the summary, then
+the precheck, all before your stop line. A pasted run that did not compile has no `test result:`
+line, so put it under `Self-check`, not under `How it was tested`. The same script runs on your
+published head, where it also checks that the head merges cleanly into the base, and a hit there is
+a failed `agent-precheck` status.
 
 ## Self-check (required)
 

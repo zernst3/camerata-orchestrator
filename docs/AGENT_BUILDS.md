@@ -272,16 +272,23 @@ at the pinned Claude Code version, and the two model ids, are the first things t
 `scripts/agent-build-precheck.sh <base-ref> <head-ref> <body-file>` finds mechanical slips before
 any review is paid for. It checks: (1) no em dash or en dash and (2) no serial comma in the added
 lines of `*.md` files, the PR body and the commit messages new on the PR (a heuristic that prints
-each phrase; text in backticks and fenced blocks is skipped); (3) every rule ID cited is defined in
-`AGENTS.md` or `CONVENTIONS.md` on the base; (4) the body has a `Smoke test:` line and `Self-check`
+each phrase; a code span counts as one word, fenced blocks are skipped and consecutive added lines
+are read as one paragraph, so a list wrapped over two lines is caught); (3) every rule ID cited is
+defined in `AGENTS.md` or `CONVENTIONS.md` on the base (`RUSTSEC-`, `CVE-` and `GHSA-` advisory ids
+are not rules and are skipped); (4) the body has a `Smoke test:` line and `Self-check`
 and `Not done` headings; (5) each cargo or script test command under the `How it was tested` heading
 is followed in the same block by a pasted result line; (6) every `#[test]` function the diff removes
 is named in the body; (7) `git merge-tree` against the base is clean. It exits 0 when clean, 1 with
-one `check N:` line per hit and 2 when it could not run. The builder runs it before its final
-commit (the prompt says so). The publish step runs it again on the pushed head and records the
-result as the `agent-precheck` commit status: success only for a clean run, failure for hits and
-for any error, with the hits in the usage comment. A failed status never blocks the push; the review
-gate refuses a head whose status is not success. It runs on every agent PR, so fix rounds and merge
+one `check N:` line per hit and 2 when it could not run. The builder runs it after its last commit
+with the summary written, and again until it exits 0 (the prompt says so; it reads commits, so an
+earlier run misses the last one). The agent job copies the script from its trusted checkout to
+`.agent-out/agent-build-precheck.sh`, because the base the agent builds on may not have it yet.
+The publish step runs it again on the pushed head and records the result as the `agent-precheck`
+commit status (the publish job holds `statuses: write` for this): success only for a clean run,
+failure for hits and for any error, with the hits in the usage comment. If GitHub refuses the
+status call the run is not failed and the usage comment says the status was not recorded. A failed
+status never blocks the push; the review gate (#1417, once it lands) refuses a head whose status is
+not success. It runs on every agent PR, so fix rounds and merge
 rounds are checked too. Tested by `scripts/test-agent-build-precheck.sh`.
 
 ## Self-check

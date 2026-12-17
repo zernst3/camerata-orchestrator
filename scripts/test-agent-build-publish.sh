@@ -35,6 +35,8 @@ case "$1 $2" in
       shift
     done
     echo "https://github.com/o/r/pull/99" ;;
+  "api repos/"*)
+    [ -z "${STUB_FAIL_API:-}" ] || { echo "stub: api call refused" >&2; exit 1; } ;;
   "workflow run")
     case "$3" in "${STUB_FAIL_DISPATCH:-@none@}") echo "stub: dispatch failed" >&2; exit 1 ;; esac ;;
 esac
@@ -292,6 +294,12 @@ reset_origin; : > "$base/gh.log"
 SUMMARY_FILE="$base/summary-clean.md" PRECHECK="$base/bin/precheck-error" publish || fail "an erroring precheck failed the publish"
 grep -qF '[state=failure]' "$base/gh.log" || fail "an erroring precheck did not record a failure"
 grep -qF '[state=success]' "$base/gh.log" && fail "an erroring precheck recorded success" || true
+# a status call that GitHub refuses (for example no statuses permission): the run is not failed by
+# it, the PR is still opened and the usage comment says the status was not recorded
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+STUB_FAIL_API=1 SUMMARY_FILE="$base/summary-clean.md" publish || fail "a refused status call failed the publish: $(cat "$base/out")"
+grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "a refused status call blocked the PR"
+grep -qF 'agent-precheck status could not be recorded' "$base/comments.log" || fail "the usage comment does not say the status was not recorded"
 
 # failure paths still comment, and the run ends red
 make_bundle agent/7-555 ok

@@ -33,7 +33,12 @@ PN="$(tr '\n' ' ' < "$P" | tr -s ' ')"
 while IFS= read -r phrase; do
   printf '%s' "$PN" | grep -qF -- "$phrase" || fail "the prompt lost: $phrase"
 done <<'PHRASES'
-scripts/agent-build-precheck.sh <start-commit> HEAD .agent-out/pr-summary.md
+bash .agent-out/agent-build-precheck.sh <start-commit> HEAD .agent-out/pr-summary.md
+After your last commit, with the summary written
+run it again until it exits 0
+by amending your own last commit with `git commit --amend`
+Never rewrite the start commit or anything before it
+Order of work: the mutant proofs first, then the summary, then the precheck
 Fix every hit
 If a hit is a real false hit, quote it under `Not done` with why
 is "met" only when a pasted output line shows it
@@ -50,6 +55,12 @@ Fix round: change only what the round lists
 gets the same branch line and mutant
 an answer with neither counts as "not checked"
 PHRASES
+# The publish job records the commit status, so it needs statuses: write. The agent job copies the
+# trusted precheck into .agent-out, because the base it builds on may not have the script.
+pub="$(awk '/^  publish:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$W")"
+[ -n "$pub" ] || fail "no publish job"
+printf '%s\n' "$pub" | grep -q '^      statuses: write' || fail "the publish job lacks statuses: write"
+grep -q 'cp "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-precheck.sh" .agent-out/agent-build-precheck.sh' "$W" || fail "the agent job does not copy the trusted precheck into .agent-out"
 grep -q 'agent-precheck' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not describe the agent-precheck status"
 grep -q 'branch table' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not describe the branch table"
 
