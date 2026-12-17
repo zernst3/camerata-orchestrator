@@ -132,8 +132,7 @@ pub struct ReviewComposer<'a> {
     held: HashMap<String, HoldReason>,
     /// The site keys of the rows the gate needs a decision on, decided or not.
     needs_own: std::collections::HashSet<String>,
-    /// The rows the current holds leave open to apply-to-kept, worked out once on first use:
-    /// a Fix or rule group (`fix:` and `sub:` nodes), and every other node.
+    /// Cache of [`Self::kept_own_after_holds`], filled on first use.
     kept_own_after_holds: std::cell::OnceCell<(HashSet<String>, HashSet<String>)>,
     verdicts: HashMap<&'a str, &'a EngineCheckVerdict>,
     /// The engine's reasons to doubt each kept row, worked out once for the report.
