@@ -186,10 +186,9 @@ pub(super) async fn build_send_context(
     } else {
         None
     };
-    let uow = if fetched.is_some() {
-        fetch_uow_snapshot().await
-    } else {
-        None
+    let uow = match fetched.as_ref() {
+        Some(c) => fetch_uow_snapshot(&c.project.id).await,
+        None => None,
     };
     let pulled_issues = pulled_for(&fetched);
     ChatContext::assemble(

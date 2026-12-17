@@ -467,3 +467,29 @@ fn the_show_next_variant_slides_the_page_so_the_show_next_row_is_in_view() {
     assert!(script > head && script < page.find("</body>").unwrap());
     assert!(page.contains(&format!("height: {CAPTURE_HEIGHT}px")));
 }
+
+// ---------------------------------------------------------------------------------------------
+// The baseline folder (#1105): the committed macOS set by default, another set on request
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn the_committed_baselines_are_used_unless_another_folder_is_named() {
+    let committed = PathBuf::from("crates/ui/tests/visual/baselines");
+    assert_eq!(
+        baselines_dir_from(&committed, None).unwrap(),
+        committed,
+        "no override must keep the committed set"
+    );
+    assert_eq!(
+        baselines_dir_from(&committed, Some("target/visual-linux-baselines".into())).unwrap(),
+        PathBuf::from("target/visual-linux-baselines")
+    );
+}
+
+#[test]
+fn an_empty_baseline_folder_name_is_refused_rather_than_read_as_the_default() {
+    let committed = PathBuf::from("crates/ui/tests/visual/baselines");
+    let err = baselines_dir_from(&committed, Some(String::new().into())).unwrap_err();
+    assert!(err.contains("CAMERATA_VISUAL_BASELINES"), "{err}");
+    assert!(err.contains("empty"), "{err}");
+}

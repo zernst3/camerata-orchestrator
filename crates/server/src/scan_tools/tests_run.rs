@@ -1066,6 +1066,7 @@ async fn live_eslint_on_the_mirror_does_not_lint_gitignored_files() {
     .unwrap();
     std::fs::write(r.join(".gitignore"), "src/acme-x.js\n").unwrap();
     assert!(std::process::Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .args(["init", "-q"])
         .current_dir(r)
         .status()

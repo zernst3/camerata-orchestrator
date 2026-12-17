@@ -50,6 +50,7 @@ fn stage_repo(dest: &Path) {
     std::fs::write(dest.join("src/a.ts"), "export const a = 1;\n").unwrap();
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dest)
             .args(args)
             .output()

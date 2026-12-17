@@ -52,6 +52,7 @@ fn locations(json: &serde_json::Value) -> Vec<(String, u64)> {
 /// The reference answer: plain `git grep -n -w -I` on the commit, minus the scan's noise paths.
 fn reference(fx: &Fx, sha: &str, symbol: &str) -> Vec<(String, u64)> {
     let out = std::process::Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .current_dir(&fx.checkout)
         .args(["grep", "-n", "-w", "-I", "-F", "-e", symbol, sha, "--"])
         .output()
