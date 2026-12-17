@@ -8873,6 +8873,20 @@ the route and released by the gate, with `carrier` naming B on the second record
   "was this Fix split", as the decision route does, so a Fix that the screens show split by
   repository (a row added in a second repository) is refused `fix_was_split` unless one
   repository's Fix is named. Tests: `decisions::added_finding_guard_tests`.
+- **A node made by a split can have its text edited (#1220)**: the edit route used to read a node's
+  text from the sealed report's tree for the fingerprint, so a sub-group made by a split (which
+  exists only in the reviewed tree) was refused `unknown_node` while a decision on it was
+  accepted. The edit now reads `reviewed.report().tree`, the tree the screens show, and takes the
+  fingerprint of the node field's base text in the reviewed (post-split) tree before any node text
+  edit: the model's text for a sealed node, the split's own text for a node a split made. That is
+  the meaning saved `fingerprint_at_edit` values already had. `apply_summary_edits` judges each
+  edit against that base text, so an earlier edit never makes a later one stale and a later edit
+  replaces the text an earlier one wrote. Tests:
+  `edits::tests::a_node_made_by_a_split_can_have_its_summary_edited`,
+  `edits::tests::a_sealed_tree_node_can_have_its_summary_edited`,
+  `edits::tests::a_second_summary_edit_on_a_node_replaces_the_first`,
+  `edits::tests::an_old_edit_pair_fingerprinted_from_the_model_text_still_applies_its_second_edit`
+  and `edits::tests::discarding_an_earlier_summary_edit_leaves_the_later_one_applied`.
 
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every
