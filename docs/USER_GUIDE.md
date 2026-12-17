@@ -4241,6 +4241,8 @@ development-only advisory by one level, never below low. A package is developmen
 the lockfile and manifest prove it; anything else is unknown and keeps its full severity. The
 severity it had is kept on the row and stated beside the new one ("Severity lowered from high to
 medium: development-only package") in the report, the workbook and the JSON, so nothing is hidden.
+The workbook's Dependencies sheet also has a Scope column (Production, Development or Unknown) and
+a Why the severity changed column.
 A row is lowered only when the lockfile confirms the package runs no install script (install
 scripts run in CI where secrets live). Only an npm lockfile of version 2 or 3 records them
 (`hasInstallScript`); for an npm version 1 lockfile, Yarn, Cargo (a crate's `build.rs` is the
