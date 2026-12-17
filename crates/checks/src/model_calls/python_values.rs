@@ -678,3 +678,56 @@ fn segment(function: Node<'_>, source: &str) -> String {
         _ => ANONYMOUS.to_string(),
     }
 }
+
+/// The model id a request body names under `"model"` (#723's plain HTTP calls): a dict literal
+/// or a module-level name written once to one, read by the same rules as an SDK call's values.
+/// `None` when the body names no `"model"` key; not determined when the body is built some other
+/// way.
+pub(super) fn model_in_body(body: Node<'_>, names: &Names<'_>, source: &str) -> Option<ModelId> {
+    let ctx = Ctx { names, source };
+    let body = unwrap(body);
+    let (dict, path) = match body.kind() {
+        "dictionary" => (body, None),
+        "identifier" => {
+            let name = text(body, source);
+            let shadowed = parameter_owner(body, name, source).is_some()
+                || assigned_locally(body, name, source);
+            match names.assigned.get(name).map(Vec::as_slice) {
+                Some([only]) if !shadowed && unwrap(*only).kind() == "dictionary" => {
+                    if names.written_into(name, &["model"], source) {
+                        return Some(resolve::reassigned(&format!("{name}[\"model\"]")));
+                    }
+                    (unwrap(*only), Some(format!("{name}[\"model\"]")))
+                }
+                _ => return Some(resolve::request_built_elsewhere()),
+            }
+        }
+        _ => return Some(resolve::request_built_elsewhere()),
+    };
+    let model = match dict_value(dict, "model", source) {
+        DictEntry::Found(value) => ctx.value(value, 0),
+        DictEntry::Replaced => resolve::overridden_by_spread("the request body", "model"),
+        DictEntry::ComputedKey => resolve::computed_key(),
+        DictEntry::Missing
+            if named_children(dict)
+                .iter()
+                .any(|m| m.kind() == "dictionary_splat") =>
+        {
+            resolve::request_built_elsewhere()
+        }
+        DictEntry::Missing => return None,
+    };
+    Some(match path {
+        Some(path) => resolve::through_constant(&path, model),
+        None => model,
+    })
+}
+
+impl Names<'_> {
+    /// How many times the file writes the module-level name `name` (anywhere at module scope and
+    /// through `global` in a function). The plain HTTP reader (#723) leaves the provider of a URL
+    /// held in a name written more than once not determined.
+    pub(super) fn writes_of(&self, name: &str) -> usize {
+        self.assigned.get(name).map_or(0, Vec::len)
+    }
+}
