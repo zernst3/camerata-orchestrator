@@ -17,7 +17,7 @@
 #     _work and _temp contents, the checkouts, the home folder's dotfiles and this settings file are
 #     all named). Nothing on the path to <input-dir> is denied, or the allow could never apply.
 #   - defaultMode dontAsk: whatever is not allowed is refused, never asked.
-# A path rule that starts with // is an absolute path (docs: "Use //Users/alice/file for absolute
+# A path rule that starts with // is an absolute path (docs: "Use //Users/auditor/file for absolute
 # paths"). Names with glob or other odd characters are skipped (the block above still covers them).
 # Written to a file by the workflow outside the PR tree, never from the PR. Kept to bash 3.2.
 
