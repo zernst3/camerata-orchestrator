@@ -21,8 +21,10 @@ grep -q 'the image is built on first use' "$W" && fail "the old-base skip is sti
 grep -q 'merge .*origin/feat/audit-report-export.* first' "$P" && fail "the prompt still tells the agent to merge feat first"
 # The one merge exception: a MERGE ROUND heading names the only branch the agent may merge.
 grep -q 'MERGE ROUND' "$P" || fail "the prompt has no MERGE ROUND exception"
-grep -q 'git merge origin/<' "$P" || fail "the prompt does not name the git merge origin/<branch> form"
+grep -q 'git merge --squash origin/<' "$P" || fail "the prompt does not name the git merge --squash origin/<branch> form"
+grep -Eq 'Never a plain merge commit|never a plain merge commit' "$P" || fail "the prompt does not forbid a plain merge commit"
 grep -q 'fetch-depth: 0' "$W" || fail "the work checkout does not fetch every branch"
+grep -q 'Merge rounds squash-merge the old branch' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not say merge rounds squash-merge"
 grep -q 'merge round whose PR branch itself changes protected paths is refused' "$here/../docs/AGENT_BUILDS.md" || fail "docs lack the protected-path merge round sentence"
 
 # The report job.

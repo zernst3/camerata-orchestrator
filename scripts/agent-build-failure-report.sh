@@ -109,9 +109,10 @@ gh issue comment "$ISSUE" --repo "$REPO" --body-file "$body" || status=1
 # One line on the pinned issue. The repo is public, so only an issue by the owner or by the Actions
 # bot (which authors the one this script creates) counts; a stranger's same-title issue is ignored.
 # If both exist the owner's wins, being the one pinned by hand; within an author the lowest number
-# wins. gh may name the bot github-actions, github-actions[bot] or app/github-actions.
+# wins. gh may name the bot github-actions[bot] or app/github-actions; the bare login github-actions is a
+# name anyone can register, so it does not count.
 pinned="$(gh issue list --repo "$REPO" --state open --search "\"${pinned_title}\" in:title" --json number,title,author --limit 100 \
-  --jq "[.[] | select(.title == \"${pinned_title}\") | select(.author.login == \"zernst3\" or .author.login == \"github-actions[bot]\" or .author.login == \"github-actions\" or .author.login == \"app/github-actions\")
+  --jq "[.[] | select(.title == \"${pinned_title}\") | select(.author.login == \"zernst3\" or .author.login == \"github-actions[bot]\" or .author.login == \"app/github-actions\")
         | {number, rank: (if .author.login == \"zernst3\" then 0 else 1 end)}] | sort_by([.rank, .number]) | .[0].number // empty" 2> /dev/null)" || pinned=""
 if [ -z "$pinned" ]; then
   intro="$tmp/intro.md"

@@ -102,6 +102,17 @@ case "$line" in
   *) fail "pinned line has the wrong shape: $line" ;;
 esac
 
+# 3b. The bare login "github-actions" is not trusted (a user could register it); only the bot forms are.
+reset
+echo '[{"number":5,"title":"Agent build failures","author":{"login":"github-actions"}}]' > "$STUB_PINNED_JSON"
+OUT="$base/out1" "$S" fail > /dev/null || fail "bare-login: nonzero"
+grep -q 'issue comment 5 ' "$STUB_GH_LOG" && fail "an issue by the bare login github-actions received a failure line"
+reset
+echo '[{"number":8,"title":"Agent build failures","author":{"login":"app/github-actions"}}]' > "$STUB_PINNED_JSON"
+OUT="$base/out1" "$S" fail > /dev/null || fail "app-login: nonzero"
+grep -q 'issue comment 8 ' "$STUB_GH_LOG" || fail "an issue by app/github-actions did not receive the line"
+echo '[]' > "$STUB_PINNED_JSON"
+
 # 4. The pinned issue is appended to when present: only issues by zernst3 or github-actions[bot]
 # count, a stranger's same-title issue is ignored even when its number is lowest, a similar title is
 # ignored, and when both allowed authors have one the owner's wins (the lowest number within it).

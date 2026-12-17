@@ -247,9 +247,11 @@ step). The report script is `scripts/agent-build-failure-report.sh`.
 Every build starts from feat (base `feat/audit-report-export`), which has `scripts/in-test-image.sh`.
 An old base has no such script, so the "Build or load the test image" step fails and the report job
 says so. A merge round starts from feat too: its brief's first line is a `MERGE ROUND` heading naming
-the old PR branch, the agent runs `git merge origin/<that branch>` (the one exception to the no-merge
-rule; the work checkout uses `fetch-depth: 0`, so every branch is there) and the publish job opens a
-new PR into feat. A merge round whose PR branch itself changes protected paths is refused by design,
+the old PR branch, the agent runs `git merge --squash origin/<that branch>` (the one exception to the no-merge
+rule; the work checkout uses `fetch-depth: 0`, so every branch is there), resolves conflicts and makes
+one ordinary commit, and the publish job opens a new PR into feat. Merge rounds squash-merge the old
+branch because the check reads a plain merge commit against each parent and would list every protected
+path feat changed since the fork. A merge round whose PR branch itself changes protected paths is refused by design,
 and those rounds are merged locally.
 
 ## Tests
