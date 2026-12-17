@@ -673,10 +673,55 @@ async fn a_sealed_node_that_a_split_removed_is_refused() {
     );
 }
 
-/// A split is discarded after a decision was made on the node it made: the node record stays live
-/// under an id the tree no longer has, and Undo still revokes it and the row it wrote.
+/// A split is discarded while the sub-group it made carries a live node decision: the discard is
+/// refused with a plain reason, the edit stays active and the decision stays live.
 #[tokio::test]
-async fn undo_clears_a_decision_on_a_node_whose_split_was_discarded() {
+async fn discarding_a_split_with_a_live_node_decision_is_refused_with_the_reason() {
+    let (state, app, pid, entry, keys) = three_row_project();
+    let edits = split(&app, &pid, &[keys[0].clone()], "special").await;
+    let node = reviewed_sub_of(&state, &pid, &entry, &keys[0]);
+    let (status, value) = post_decision(
+        &state,
+        &app,
+        &pid,
+        node_req(&node, DecisionState::Confirmed, "the special one is real"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+
+    let (status, value) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{pid}/edits/{}/discard", edits[0]),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{value}");
+    assert_eq!(
+        value["message"], "Undo the decision on this group first.",
+        "{value}"
+    );
+    assert_eq!(
+        reviewed_sub_of(&state, &pid, &entry, &keys[0]),
+        node,
+        "the split still applies"
+    );
+    assert!(
+        state
+            .edits
+            .list(&pid)
+            .into_iter()
+            .find(|e| e.id == edits[0])
+            .is_some_and(|e| e.discarded_at.is_none()),
+        "the edit is not discarded"
+    );
+    assert_eq!(state.decisions.active(&pid).len(), 2, "still live");
+}
+
+/// The node decision is undone by its record id first: the split discard then goes through and
+/// the sub-group leaves the tree.
+#[tokio::test]
+async fn discarding_a_split_after_its_node_decision_is_undone_goes_through() {
     let (state, app, pid, entry, keys) = three_row_project();
     let edits = split(&app, &pid, &[keys[0].clone()], "special").await;
     let node = reviewed_sub_of(&state, &pid, &entry, &keys[0]);
@@ -690,19 +735,6 @@ async fn undo_clears_a_decision_on_a_node_whose_split_was_discarded() {
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
 
-    for edit in &edits {
-        let (status, value) = call(
-            &app,
-            "POST",
-            &format!("/api/projects/{pid}/edits/{edit}/discard"),
-            None,
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{value}");
-    }
-    assert_ne!(reviewed_sub_of(&state, &pid, &entry, &keys[0]), node);
-    assert_eq!(state.decisions.active(&pid).len(), 2, "still live");
-
     let (status, value) = call(
         &app,
         "POST",
@@ -711,6 +743,22 @@ async fn undo_clears_a_decision_on_a_node_whose_split_was_discarded() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
+    assert!(state.decisions.active(&pid).is_empty(), "undone: {value}");
+
+    let (status, value) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{pid}/edits/{}/discard", edits[0]),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert!(value["edit"]["discarded_at"].is_string(), "{value}");
+    assert_ne!(
+        reviewed_sub_of(&state, &pid, &entry, &keys[0]),
+        node,
+        "the sub-group is gone"
+    );
     assert!(state.decisions.active(&pid).is_empty(), "{value}");
 }
 
