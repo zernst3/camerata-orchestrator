@@ -3,6 +3,8 @@
 
 use super::*;
 
+use crate::delivery_notice::Delivery;
+
 /// The Issue Management panel: a GitHub-specific connection summary + a "Pull work items"
 /// button, then a provider-agnostic table of pulled `WorkItem`s and a row-detail view.
 ///
@@ -338,6 +340,9 @@ pub(in crate::cockpit) fn WorkItemDetail(
     // "Set parent" affordance state: the typed parent number + an in-flight flag.
     let mut parent_input = use_signal(String::new);
     let mut setting_parent = use_signal(|| false);
+    // The delivery notice under "Set parent" (#1097): set when the server refuses the write on
+    // a client engagement, cleared when the button is clicked again.
+    let mut set_parent_notice = use_signal(|| Option::<String>::None);
     // Fetch this work item's comments once per item id (re-fetches if the id changes).
     let comments_res = {
         let wid = item.id.clone();
@@ -391,14 +396,17 @@ pub(in crate::cockpit) fn WorkItemDetail(
                         div { class: "wi-set-parent-row",
                             input {
                                 class: "govdev-parent-id-input",
+                                "data-control": crate::delivery_notice::CTRL_SET_PARENT_INPUT,
                                 r#type: "text",
                                 placeholder: "e.g. 42 or #42",
                                 disabled: setting_parent(),
                                 value: "{parent_input}",
                                 oninput: move |e| parent_input.set(e.value()),
                             }
+                            div { class: "delivery-control",
                             button {
                                 class: "btn-edit-sm",
+                                "data-control": crate::delivery_notice::CTRL_SET_PARENT,
                                 disabled: setting_parent() || parent_input().trim().is_empty(),
                                 onclick: {
                                     let wid = item.id.clone();
@@ -408,9 +416,10 @@ pub(in crate::cockpit) fn WorkItemDetail(
                                         let toasts = toasts;
                                         let on_set_parent = on_set_parent;
                                         setting_parent.set(true);
+                                        set_parent_notice.set(None);
                                         spawn(async move {
                                             match set_work_item_parent(&wid, &number).await {
-                                                Ok(()) => {
+                                                Delivery::Done(Ok(())) => {
                                                     crate::toast::push_toast(
                                                         toasts,
                                                         crate::toast::ToastKind::Info,
@@ -421,11 +430,25 @@ pub(in crate::cockpit) fn WorkItemDetail(
                                                     // Re-pull so the grouping reflects the new linkage.
                                                     on_set_parent.call(());
                                                 }
-                                                Err(msg) => {
+                                                Delivery::Done(Err(msg)) => {
                                                     crate::toast::push_toast(
                                                         toasts,
                                                         crate::toast::ToastKind::Warning,
                                                         msg,
+                                                    );
+                                                    setting_parent.set(false);
+                                                }
+                                                // Refused on a client engagement: the notice under the
+                                                // control, and the typed number stays (#1097).
+                                                Delivery::Refused(notice) => {
+                                                    set_parent_notice.set(Some(notice));
+                                                    setting_parent.set(false);
+                                                }
+                                                Delivery::Failed => {
+                                                    crate::toast::push_toast(
+                                                        toasts,
+                                                        crate::toast::ToastKind::Warning,
+                                                        "Could not set parent.".to_string(),
                                                     );
                                                     setting_parent.set(false);
                                                 }
@@ -434,6 +457,10 @@ pub(in crate::cockpit) fn WorkItemDetail(
                                     }
                                 },
                                 if setting_parent() { "Setting…" } else { "Set parent" }
+                            }
+                            if let Some(notice) = set_parent_notice() {
+                                crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_SET_PARENT.to_string() }
+                            }
                             }
                         }
                     }

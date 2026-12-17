@@ -612,7 +612,7 @@ async fn comment_on_work_item_none_when_not_ok() {
     assert!(out.is_none());
 }
 
-// ── set_work_item_parent: ok → Ok(()), else Err(message) ────────────────────
+// ── set_work_item_parent: ok → Ok(()), refusal → the notice, else Err(message) ──
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn set_work_item_parent_ok() {
@@ -633,7 +633,7 @@ async fn set_work_item_parent_ok() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::set_work_item_parent("wi-1", "42").await;
 
-    assert!(out.is_ok());
+    assert_eq!(out.done(), Some(Ok(())));
 }
 
 #[tokio::test]
@@ -655,7 +655,32 @@ async fn set_work_item_parent_err_uses_message() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::set_work_item_parent("wi-1", "42").await;
 
-    assert_eq!(out.unwrap_err(), "no such parent");
+    assert_eq!(out.done(), Some(Err("no such parent".to_string())));
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn set_work_item_parent_refusal_is_the_notice() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/workitems/set-parent"))
+        .respond_with(
+            ResponseTemplate::new(409)
+                .set_body_json(crate::delivery_notice::click_support::refusal_body()),
+        )
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::set_work_item_parent("wi-1", "42").await;
+
+    assert_eq!(
+        out,
+        crate::delivery_notice::Delivery::Refused(crate::delivery_notice::NOTICE.to_string())
+    );
 }
 
 // ── fetch_work_item_comments / _assignees: degrade to empty ─────────────────
