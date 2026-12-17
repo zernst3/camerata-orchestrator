@@ -11,10 +11,11 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::*;
 use crate::delivery_notice::click_support::{
     assert_notice_under, assert_refused_and_nothing_else_sent, delivery_posts, is_delivery_path,
-    posts, refusal_body, Mounted,
+    posts, refusal_body, Mounted, ToastList,
 };
 use crate::delivery_notice::{
-    CTRL_COMMENT_LINK, CTRL_OPEN_PR, CTRL_OPEN_PR_STEP, CTRL_PUSH_BRANCH, CTRL_SHIP_ALL,
+    CTRL_COMMENT_LINK, CTRL_OPEN_PR, CTRL_OPEN_PR_STEP, CTRL_PUSH_BRANCH, CTRL_SET_PARENT,
+    CTRL_SET_PARENT_INPUT, CTRL_SHIP_ALL,
 };
 
 const OPEN_ROUTE: &str = "/api/uow/S-1/pr/open";
@@ -323,5 +324,139 @@ async fn ship_all_shows_a_refused_comment_as_the_notice_under_ship_all() {
         sent,
         vec![OPEN_ROUTE.to_string(), COMMENT_ROUTE.to_string()],
         "the pull request, then the one refused comment"
+    );
+}
+
+// ── #1097: Set parent in the work item detail ───────────────────────────────
+
+const SET_PARENT_ROUTE: &str = "/api/workitems/set-parent";
+const COMMENTS_ROUTE: &str = "/api/workitems/comments";
+
+/// The real work item detail with the "Set parent" affordance, showing the toasts and the
+/// re-pull count beside it.
+#[component]
+fn SetParentPage() -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    let uows = Vec::<UowListEntry>::new();
+    let uows_refresh = use_signal(|| 0u32);
+    let sel = use_signal(|| GovDevSel::IssueManagement);
+    let mut repulled = use_signal(|| 0u32);
+    let item = WorkItem {
+        id: "github:acme/app#1".into(),
+        provider: "github".into(),
+        repo: "acme/app".into(),
+        number: 1,
+        title: "A story".into(),
+        state: "open".into(),
+        ..Default::default()
+    };
+    rsx! {
+        WorkItemDetail {
+            item,
+            uows,
+            on_close: EventHandler::new(|_| {}),
+            uows_refresh,
+            sel,
+            show_uow_action: false,
+            on_set_parent: Some(EventHandler::new(move |_| repulled += 1)),
+        }
+        span { class: "test-repulled", "{repulled()}" }
+        ToastList {}
+    }
+}
+
+/// A stub whose set-parent route answers `answer` and whose comments read answers empty.
+async fn set_parent_stub(answer: ResponseTemplate) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(COMMENTS_ROUTE))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "comments": [] })),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SET_PARENT_ROUTE))
+        .respond_with(answer)
+        .mount(&server)
+        .await;
+    server
+}
+
+/// The POST paths other than the work item's comments read, in order.
+async fn non_read_posts(server: &MockServer) -> Vec<String> {
+    post_paths(server)
+        .await
+        .into_iter()
+        .filter(|p| p != COMMENTS_ROUTE)
+        .collect()
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn set_parent_on_a_client_engagement_shows_the_notice_under_itself_and_sends_nothing() {
+    let server = set_parent_stub(refused()).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(SetParentPage);
+    page.until("the set parent control", |h| h.contains("Parent issue"))
+        .await;
+    page.pump(300).await;
+    page.input(CTRL_SET_PARENT_INPUT, "42");
+    page.pump(50).await;
+    assert!(
+        page.html().contains("value=\"42\""),
+        "the typed number shows before the click: {}",
+        page.html()
+    );
+    page.click(CTRL_SET_PARENT);
+    assert_notice_under(&mut page, &server, CTRL_SET_PARENT).await;
+    assert_eq!(
+        non_read_posts(&server).await,
+        vec![SET_PARENT_ROUTE.to_string()],
+        "the one refused set-parent request and nothing else"
+    );
+    let html = page.html();
+    assert!(html.contains("Set parent"), "the control stays: {html}");
+    assert!(
+        html.contains("value=\"42\""),
+        "the typed number stays: {html}"
+    );
+    assert!(
+        !html.contains("Could not set parent"),
+        "a refusal is not a failure: {html}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn set_parent_on_an_internal_project_works_as_before() {
+    let server = set_parent_stub(
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
+    )
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(SetParentPage);
+    page.until("the set parent control", |h| h.contains("Parent issue"))
+        .await;
+    page.pump(300).await;
+    page.input(CTRL_SET_PARENT_INPUT, "42");
+    page.pump(50).await;
+    page.click(CTRL_SET_PARENT);
+    let html = page
+        .until("the success toast", |h| h.contains("Set parent to #42."))
+        .await;
+    assert!(!html.contains("delivery-notice"), "{html}");
+    assert!(
+        html.contains("test-repulled\">1<"),
+        "the caller re-pulled the grouping: {html}"
+    );
+    assert_eq!(
+        non_read_posts(&server).await,
+        vec![SET_PARENT_ROUTE.to_string()],
+        "the one set-parent request"
+    );
+    assert!(
+        !html.contains("value=\"42\""),
+        "the typed number is cleared after success: {html}"
     );
 }

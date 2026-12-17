@@ -809,14 +809,17 @@ pub(in crate::cockpit) async fn comment_on_work_item(
     })
 }
 
-/// Set (link) a parent issue for a work item (`POST /api/workitems/set-parent`). Returns
-/// `Ok(())` on success or `Err(message)` with the server's reason on failure. The number
-/// is sent as a string; the server normalizes `"42"` / `"#42"`.
+/// Set (link) a parent issue for a work item (`POST /api/workitems/set-parent`). The number
+/// is sent as a string; the server normalizes `"42"` / `"#42"`. A delivery refusal on a client
+/// engagement is `Delivery::Refused` with the notice to show under the control (#1097); any
+/// other answer is `Done(Ok(()))` on success or `Done(Err(message))` with the server's reason;
+/// a transport or parse failure is `Failed`.
 pub(in crate::cockpit) async fn set_work_item_parent(
     work_item_id: &str,
     parent_number: &str,
-) -> Result<(), String> {
-    let res = reqwest::Client::new()
+) -> crate::delivery_notice::Delivery<Result<(), String>> {
+    use crate::delivery_notice::Delivery;
+    let Ok(res) = reqwest::Client::new()
         .post(format!("{}/api/workitems/set-parent", crate::bff_base()))
         .json(&serde_json::json!({
             "work_item_id": work_item_id,
@@ -824,17 +827,23 @@ pub(in crate::cockpit) async fn set_work_item_parent(
         }))
         .send()
         .await
-        .map_err(|e| format!("request failed: {e}"))?;
-    let v: serde_json::Value = res.json().await.map_err(|e| format!("bad response: {e}"))?;
-    if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
-        Ok(())
-    } else {
-        Err(v
-            .get("message")
-            .and_then(|m| m.as_str())
-            .unwrap_or("could not set parent")
-            .to_string())
-    }
+    else {
+        return Delivery::Failed;
+    };
+    let Ok(v) = res.json::<serde_json::Value>().await else {
+        return Delivery::Failed;
+    };
+    Delivery::from_answer(&v, |v| {
+        if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+            Some(Ok(()))
+        } else {
+            Some(Err(v
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("could not set parent")
+                .to_string()))
+        }
+    })
 }
 
 /// Read the COMMENTS on a work item (`POST /api/workitems/comments`). Degrades to an

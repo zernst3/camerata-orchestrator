@@ -12244,9 +12244,10 @@ section (`DeliveryNotice` in `crates/ui/src/delivery_notice.rs`) and send nothin
 Ship in Repository Workspace, Push & open PR, Push branch, Open PR, Ship all and Comment link in
 Governed Development (#785). From #814 the same holds for Add rules to repo(s), Emit rules locally,
 Open governance PR, triage Process, Post PR comment and the two work item comments in Intake and
-Investigation. The other controls a client engagement refuses (the CI story buttons, issue assign,
-set parent, Create App and the publish of a unit or a design) still send nothing but show the
-sentence another way, not under the control; #1097 tracks moving them. Each control wraps its
+Investigation; from #1097 the same holds for Set parent in the work item detail. The other
+controls a client engagement refuses (the CI story buttons, issue assign, Create App and the
+publish of a unit or a design) still send nothing but show the sentence another way, not under
+the control; #1097 tracks moving them. Each control wraps its
 button and the notice in one `.delivery-control`, holds the notice in a signal set from
 `delivery_notice::Delivery::Refused` (which tells a refusal from a failure, so a refusal never reads
 as a missing token permission) and clears it on the next click; a toast is left only for other failures. Like Open PR, Comment link
