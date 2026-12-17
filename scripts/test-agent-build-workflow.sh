@@ -27,6 +27,32 @@ grep -q 'fetch-depth: 0' "$W" || fail "the work checkout does not fetch every br
 grep -q 'Merge rounds squash-merge' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not say merge rounds squash-merge"
 grep -q 'merge round whose PR branch itself changes protected paths is refused' "$here/../docs/AGENT_BUILDS.md" || fail "docs lack the protected-path merge round sentence"
 
+# The precheck line (#1416) and the branch self-check (#1418): each paragraph is pinned by a phrase,
+# so a later edit cannot drop one silently. The prompt is wrapped, so its lines are joined first.
+PN="$(tr '\n' ' ' < "$P" | tr -s ' ')"
+while IFS= read -r phrase; do
+  printf '%s' "$PN" | grep -qF -- "$phrase" || fail "the prompt lost: $phrase"
+done <<'PHRASES'
+scripts/agent-build-precheck.sh <start-commit> HEAD .agent-out/pr-summary.md
+Fix every hit
+If a hit is a real false hit, quote it under `Not done` with why
+is "met" only when a pasted output line shows it
+write "not met"
+Branches: list every new `match` arm, `if` or `else` branch, early return and fallback
+run the test by filter, paste the failing line and then restore the code
+run `git diff` on that file and confirm it matches what it was before the mutant
+A mutant left in place is the worst outcome, worse than a missing proof
+A branch with no test that fails this way is not done
+Prove at most 8 branches by mutant per build
+error, refusal and fallback branches first
+marked "test named, mutant not run"
+Fix round: change only what the round lists
+gets the same branch line and mutant
+an answer with neither counts as "not checked"
+PHRASES
+grep -q 'agent-precheck' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not describe the agent-precheck status"
+grep -q 'branch table' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not describe the branch table"
+
 # The report job.
 job="$(awk '/^  report:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$W")"
 [ -n "$job" ] || fail "no report job"

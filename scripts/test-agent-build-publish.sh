@@ -84,7 +84,7 @@ check() { "$CHECK" "$base/a.bundle" "origin/$BASE" 7 555 "${1:-$START}" > "$base
 publish() {
   REPO=o/r ISSUE=7 RUN_ID=555 BASE="$BASE" MODEL=claude-sonnet-5-5 BUNDLE="$base/a.bundle" \
     START_SHA="${START_SHA:-$START}" AGENT_EXIT="${AGENT_EXIT:-0}" SMOKE="${SMOKE:-false}" WITHHELD="${WITHHELD:-false}" WITHHELD_CAUSE="${WITHHELD_CAUSE:-found}" OUTPUT_MISSING="${OUTPUT_MISSING:-false}" \
-    SUMMARY="$base/summary.md" RESULT_JSON="${RESULT_JSON:-$base/result.json}" "$PUBLISH" > "$base/out" 2>&1
+    SUMMARY="${SUMMARY_FILE:-$base/summary.md}" RESULT_JSON="${RESULT_JSON:-$base/result.json}" "$PUBLISH" > "$base/out" 2>&1
 }
 reset_origin() { # drop agent branches on origin
   git -C "$base/origin.git" for-each-ref --format='%(refname)' 'refs/heads/agent' | while read -r r; do git -C "$base/origin.git" update-ref -d "$r"; done
@@ -253,6 +253,45 @@ in_index 'docs/github-notes.md'; git commit -qm c
 rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$START..agent/7-555" 2>/dev/null
 git checkout -q -f "$BASE"; git branch -q -D agent/7-555
 check || fail "docs/github-notes.md refused: $(cat "$base/out")"
+
+# the agent-precheck commit status (#1416): failure plus the hits for a body without the sections,
+# success for a clean body, failure when the precheck itself errors; never a blocked push
+cat > "$base/summary-clean.md" <<'MD'
+Did the thing.
+
+## How it was tested
+```
+scripts/test-x.sh
+PASS: all 3 cases
+```
+
+Smoke test: ran it by hand.
+
+## Self-check
+Done.
+
+## Not done
+Nothing.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+MD
+printf '#!/usr/bin/env bash\necho boom >&2\nexit 2\n' > "$base/bin/precheck-error"; chmod +x "$base/bin/precheck-error"
+make_bundle agent/7-555 ok
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+publish || fail "a failed precheck failed the publish: $(cat "$base/out")"
+grep -qF '[api] [repos/o/r/statuses/' "$base/gh.log" || fail "no commit status was recorded"
+grep -qF '[context=agent-precheck]' "$base/gh.log" || fail "the status is not named agent-precheck"
+grep -qF '[state=failure]' "$base/gh.log" || fail "a body without the sections did not record a failure"
+grep -qF 'check 4:' "$base/comments.log" || fail "the hits are not in the usage comment"
+grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "a failed precheck blocked the PR"
+reset_origin; : > "$base/gh.log"
+SUMMARY_FILE="$base/summary-clean.md" publish || fail "a clean publish failed: $(cat "$base/out")"
+grep -qF '[state=success]' "$base/gh.log" || fail "a clean body did not record success: $(cat "$base/comments.log" | tail -n 8)"
+grep -qF '[state=failure]' "$base/gh.log" && fail "a clean body also recorded a failure" || true
+reset_origin; : > "$base/gh.log"
+SUMMARY_FILE="$base/summary-clean.md" PRECHECK="$base/bin/precheck-error" publish || fail "an erroring precheck failed the publish"
+grep -qF '[state=failure]' "$base/gh.log" || fail "an erroring precheck did not record a failure"
+grep -qF '[state=success]' "$base/gh.log" && fail "an erroring precheck recorded success" || true
 
 # failure paths still comment, and the run ends red
 make_bundle agent/7-555 ok

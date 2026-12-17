@@ -267,14 +267,39 @@ that damage. The model key is prepaid credit, as for builds.
 **Not yet verified.** The workflow has not been run. Whether `--tools "Read,Glob,Grep"` is accepted
 at the pinned Claude Code version, and the two model ids, are the first things the first run shows. Make that run a single small PR with `max_turns` 20. Also check in that run that `--settings` is honoured with `--bare` and that a Read outside the input folder is refused (the Claude Code docs say so; it has not been run).
 
+## Precheck
+
+`scripts/agent-build-precheck.sh <base-ref> <head-ref> <body-file>` finds mechanical slips before
+any review is paid for. It checks: (1) no em dash or en dash and (2) no serial comma in the added
+lines of `*.md` files, the PR body and the commit messages new on the PR (a heuristic that prints
+each phrase; text in backticks and fenced blocks is skipped); (3) every rule ID cited is defined in
+`AGENTS.md` or `CONVENTIONS.md` on the base; (4) the body has a `Smoke test:` line and `Self-check`
+and `Not done` headings; (5) each cargo or script test command under the `How it was tested` heading
+is followed in the same block by a pasted result line; (6) every `#[test]` function the diff removes
+is named in the body; (7) `git merge-tree` against the base is clean. It exits 0 when clean, 1 with
+one `check N:` line per hit and 2 when it could not run. The builder runs it before its final
+commit (the prompt says so). The publish step runs it again on the pushed head and records the
+result as the `agent-precheck` commit status: success only for a clean run, failure for hits and
+for any error, with the hits in the usage comment. A failed status never blocks the push; the review
+gate refuses a head whose status is not success. It runs on every agent PR, so fix rounds and merge
+rounds are checked too. Tested by `scripts/test-agent-build-precheck.sh`.
+
 ## Self-check
 
 The builder rules (`ci/agent-build/prompt.md`) end with a required self-check, answered in the PR
-body under `Self-check`: each done-when item of the issue (met with the test name, or not met and
-why); the red-first output (the failing test run before the fix); which doc changed or why none;
+body under `Self-check`: each done-when item of the issue (met only with a pasted output line and
+the test name, otherwise not met; "met" next to a gap named under `Not done` is written "not met");
+the branch table: every new `match` arm, `if` or `else` branch, early return and fallback with the
+test that reaches it, and for each one a mutant (break the line, run the filtered test, paste the
+failing line, restore and check the restore with `git diff`). At most 8 branches are proven by
+mutant per build (the default), with error, refusal and fallback branches first; the rest name their
+test, are marked "test named, mutant not run" and are listed under `Not done`. In a fix round only
+what the round lists changes, and any branch a fix adds gets the same line and mutant. The self-check
+also holds the red-first output (the failing test run before the fix); which doc changed or why none;
 a fail-open hunt of five one-line answers (text normalization and look-alikes; latest event,
 corrections and rerun retries; identity under a second name or path; every missing or empty input
-refuses, with a test; no fallback turns a failure into success); and claims, meaning the body
+refuses, with a test; no fallback turns a failure into success), each answer naming a test or a
+`file:line` (an answer with neither counts as "not checked"); and claims, meaning the body
 states only results whose output it shows and anything not run is listed under `Not done`. The
 builder also reads every file in the checkout that the brief names before writing code (the
 sandbox has no GitHub token and no web tools, so anything from a pull request or comment must
