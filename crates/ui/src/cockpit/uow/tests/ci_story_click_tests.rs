@@ -1,15 +1,18 @@
-//! Real-click test for the Create story control on a client engagement (#785, round 4). The real
-//! panel is mounted over a stub server that answers the CI-rules route the way the server does on
-//! a client engagement; the operator clicks, and the screen must show the owner's notice and the
-//! stub must have seen exactly one request.
+//! Real-click tests for the Create story controls on a client engagement (#785, round 4, #1097).
+//! The real panel is mounted over a stub server that answers the CI-rules route the way the
+//! server does on a client engagement; the operator clicks, and the screen must show the owner's
+//! notice directly under the clicked button with the link button, and the stub must have seen
+//! exactly one request. On an internal project the story still files as before, with no notice.
 
 use dioxus::prelude::*;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::delivery_notice::click_support::{escaped, posts, refusal_body, Mounted};
-use crate::delivery_notice::{CTRL_CI_STORY_MECHANICAL, NOTICE};
+use crate::delivery_notice::click_support::{
+    assert_notice_under, delivery_posts, refusal_body, Mounted,
+};
+use crate::delivery_notice::CTRL_CI_STORY_MECHANICAL;
 
 const ROUTE: &str = "/api/onboard/ci-rules";
 
@@ -26,7 +29,7 @@ fn CiStoryPage() -> Element {
 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn the_create_story_control_on_a_client_engagement_shows_the_notice_and_sends_one_request() {
+async fn ci_story_on_a_client_engagement_shows_the_notice_under_itself_and_sends_nothing() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path(ROUTE))
@@ -37,12 +40,100 @@ async fn the_create_story_control_on_a_client_engagement_shows_the_notice_and_se
     let mut page = Mounted::mount(CiStoryPage);
     page.pump(100).await;
     page.click(CTRL_CI_STORY_MECHANICAL);
-    page.until("the notice", |h| h.contains(&escaped(NOTICE)))
+    assert_notice_under(&mut page, &server, CTRL_CI_STORY_MECHANICAL).await;
+    assert_eq!(
+        delivery_posts(&server).await,
+        vec![ROUTE.to_string()],
+        "the one refused request and nothing else"
+    );
+    let html = page.html();
+    assert!(!html.contains("Could not file"), "{html}");
+    assert!(html.contains("Create mechanical-rules CI story"), "{html}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn ci_story_on_an_internal_project_works_as_before() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(ROUTE))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true, "url": "https://github.com/acme/app/issues/12",
+        })))
+        .mount(&server)
         .await;
-    let sent = posts(&server)
-        .await
-        .into_iter()
-        .filter(|(p, _)| p == ROUTE)
-        .count();
-    assert_eq!(sent, 1);
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(CiStoryPage);
+    page.pump(100).await;
+    page.click(CTRL_CI_STORY_MECHANICAL);
+    let html = page
+        .until("the filed story line", |h| {
+            h.contains("Filed mechanical CI-rules story for acme/app")
+        })
+        .await;
+    assert!(
+        html.contains("https://github.com/acme/app/issues/12"),
+        "{html}"
+    );
+    assert!(!html.contains("delivery-notice"), "{html}");
+    assert_eq!(
+        delivery_posts(&server).await,
+        vec![ROUTE.to_string()],
+        "the one request to file the story"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn ci_story_other_server_failure_keeps_the_message_line() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(ROUTE))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "ok": false, "message": "repo not onboarded" })),
+        )
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(CiStoryPage);
+    page.pump(100).await;
+    page.click(CTRL_CI_STORY_MECHANICAL);
+    let html = page
+        .until("the failure line", |h| {
+            h.contains("Could not file mechanical story for acme/app: repo not onboarded")
+        })
+        .await;
+    assert!(!html.contains("delivery-notice"), "{html}");
+    assert_eq!(
+        delivery_posts(&server).await,
+        vec![ROUTE.to_string()],
+        "the one request to file the story"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn ci_story_unreadable_answer_keeps_the_message_line() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(ROUTE))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(CiStoryPage);
+    page.pump(100).await;
+    page.click(CTRL_CI_STORY_MECHANICAL);
+    let html = page
+        .until("the failure line", |h| {
+            h.contains("Could not file mechanical story for acme/app")
+        })
+        .await;
+    assert!(!html.contains("delivery-notice"), "{html}");
+    assert_eq!(
+        delivery_posts(&server).await,
+        vec![ROUTE.to_string()],
+        "the one request to file the story"
+    );
 }
