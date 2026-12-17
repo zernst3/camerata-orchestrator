@@ -270,3 +270,34 @@ fn the_rule_fit_judge_and_the_duplicate_check_are_priced_from_the_assumed_proble
     assert_eq!((none.rule_fit, none.duplicate_check), (0.0, 0.0));
     assert!(none.total() < base.total());
 }
+
+/// The duplicate check sends at least one call for every file holding a candidate pair, so the
+/// estimate prices one call per assumed problem, each at the size its clip limits allow (13,000
+/// input and 2,000 output tokens), never one call per twenty problems. The problems here are
+/// spread over the 120 files of the repo.
+#[test]
+fn the_duplicate_check_prices_one_call_per_assumed_problem_sized_from_the_clip_limits() {
+    let m = models();
+    let dup = m.duplicate_check.unwrap();
+    let problems = estimated_sites(&repo(), "parallel", ProjectBackend::Api);
+    assert!(problems > DUPLICATE_CHECK_PAIRS_PER_CALL, "{problems}");
+    let d = estimate_run_stage_dollars(&repo(), "parallel", &m, flags(RunEfforts::default()));
+    let want = problems as f64
+        * (DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL * dup.price_in
+            + DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL * dup.price_out)
+        / 1_000_000.0;
+    assert!(
+        (d.duplicate_check - want).abs() < 1e-9,
+        "{} vs {want} for {problems} assumed problems",
+        d.duplicate_check
+    );
+    assert_eq!(
+        DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL, 13_000.0,
+        "one full call's input from the clip limits"
+    );
+    let old = problems.div_ceil(DUPLICATE_CHECK_PAIRS_PER_CALL) as f64
+        * (DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL * dup.price_in
+            + DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL * dup.price_out)
+        / 1_000_000.0;
+    assert!(d.duplicate_check > old, "never the old under-count");
+}

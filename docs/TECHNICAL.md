@@ -8024,17 +8024,24 @@ modeled, so a scan that skips rules costs less". The engine finder's figure pric
 calibration, group review, rule fit judge, duplicate check, fix and (when a clone rule is selected)
 clone judge models. The rule fit judge and the duplicate check are priced from the assumed
 problems: every problem the run estimate expects (`estimated_sites` for the agent finder) is priced
-as one invented id for the rule fit judge and one candidate pair for the duplicate check, an upper
-bound because most rows belong to a known rule and only rows near another make a pair. The rule
-fit judge sends at most `RULE_FIT_IDS_PER_CALL` (10) ids a call, priced at
-`RULE_FIT_INPUT_TOKENS_PER_CALL` (11,000) input and `RULE_FIT_OUTPUT_TOKENS_PER_CALL` (1,000)
-output tokens a call, plus the thinking allowance when its effort is raised above medium; the
-duplicate check sends at most `DUPLICATE_CHECK_PAIRS_PER_CALL` (20) pairs a call, priced at
-`DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL` (8,000) input and `DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL`
-(2,000) output tokens a call. Each is priced at its own model (`rule_fit_model`,
-`duplicate_check_model`), with the CLI backend's call overhead and cache write price when that
-backend runs. A model with no list price leaves its stage out of the figure, and the figure says
-so: the stage's model is named on its own line when that happens.
+as one invented id for the rule fit judge and one call for the duplicate check. The rule fit judge
+sends at most `RULE_FIT_IDS_PER_CALL` (10) ids a call, priced at `RULE_FIT_INPUT_TOKENS_PER_CALL`
+(11,000) input and `RULE_FIT_OUTPUT_TOKENS_PER_CALL` (1,000) output tokens a call, plus the
+thinking allowance when its effort is raised above medium. The duplicate check's `plan_calls`
+sends one call for every file that holds a candidate pair, at most `DUPLICATE_CHECK_PAIRS_PER_CALL`
+(20) pairs a call, so the estimate prices one call per assumed problem and never fewer calls than
+the check can make. Each call is sized from the check's clip limits: two rows a pair, each row at
+most its clipped headline (`DUPLICATE_CHECK_HEADLINE_CHARS`, 200 characters), explanation
+(`DUPLICATE_CHECK_DETAIL_CHARS`, 700) and code quote (`DUPLICATE_CHECK_SNIPPET_CHARS`, 400), at 4
+characters a token, which gives `DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL` (13,000) input and
+`DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL` (2,000) output tokens a call. The duplicate check has no
+cap on candidate pairs per run. One known gap remains: a single file holding more than 41 rows can
+make more candidate pairs than the one call per assumed problem the estimate prices, because a
+file's pairs grow with the square of its rows, so the estimate can under-count that report. Each
+stage is priced at its own model (`rule_fit_model`, `duplicate_check_model`), with the CLI
+backend's call overhead and cache write price when that backend runs. A model with no list price
+leaves its stage out of the figure, and the figure says so: the stage's model is named on its own
+line when that happens.
 
 **The agent finder's estimate** (#891) is the finder stage and the stages after it. The finder stage
 is the token fit of section 6e (tokens per 1,000 counted lines and per piece, priced for the finder
@@ -8043,8 +8050,8 @@ finder stage alone). The group review, the rule fit judge, the duplicate check a
 (and the clone judge when a clone rule is selected) are priced by the engine finder's arithmetic
 over the same plan (`preflight::wording::agent_later_stages`, `estimate_run_stage_dollars`): the
 problems the run estimate expects for the files read (`estimated_sites`), at each stage's model and
-effort, at API prices. The rule fit judge and the duplicate check take one invented id and one
-candidate pair per assumed problem, priced at the token sizes of each call as described above, at
+effort, at API prices. The rule fit judge and the duplicate check take one invented id and one call
+per assumed problem, priced at the token sizes of each call as described above, at
 `rule_fit_model` and `duplicate_check_model`. The agent finder writes each finding whole, so there
 is no calibration, alternatives or detail stage to price. The figure is their sum ("finder: agent.
 Estimated cost: about $T. The finder stage is about $F, most likely between $L and $H; the group

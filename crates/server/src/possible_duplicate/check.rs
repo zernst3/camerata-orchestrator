@@ -53,9 +53,11 @@ pub const FILE_NAME: &str = "duplicate_checks.json";
 /// Output tokens budgeted per pair: the number, the verdict and one short reason.
 const OUTPUT_TOKENS_PER_PAIR: u32 = 80;
 
-/// The longest what/why text and code quote one row shows in a pair, in characters.
-const MAX_DETAIL_CHARS: usize = 700;
-const MAX_SNIPPET_CHARS: usize = 400;
+/// The longest headline, what/why text and code quote one row shows in a pair, in characters.
+/// Shared with the run estimate so the tokens a call can send are sized from the same limits.
+const MAX_HEADLINE_CHARS: usize = camerata_ui_core::scan::DUPLICATE_CHECK_HEADLINE_CHARS;
+const MAX_DETAIL_CHARS: usize = camerata_ui_core::scan::DUPLICATE_CHECK_DETAIL_CHARS;
+const MAX_SNIPPET_CHARS: usize = camerata_ui_core::scan::DUPLICATE_CHECK_SNIPPET_CHARS;
 
 /// The longest reason kept, in characters.
 const MAX_REASON_CHARS: usize = 240;
@@ -169,7 +171,7 @@ fn row_text(label: &str, f: &Finding) -> String {
     format!(
         "{label}: rule {} | title: {} | place: {}:{} | severity: {}\n  what and why: {}\n  code: {}\n",
         f.rule_id,
-        clip(&crate::ai_audit::finding_headline(f), 200),
+        clip(&crate::ai_audit::finding_headline(f), MAX_HEADLINE_CHARS),
         f.path,
         f.line,
         f.severity,
