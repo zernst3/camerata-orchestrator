@@ -1,6 +1,7 @@
 //! The rule's own text: the docs that mention ignoring a test agree with #361, and the check's
 //! sources keep the house style for lists.
 
+use crate::list::{self, Reason};
 use std::path::Path;
 
 fn read(root: &Path, rel: &str) -> String {
@@ -197,6 +198,50 @@ fn the_compiled_pdf_key_check_is_not_ignored_and_has_no_allowlist_row() {
     assert!(
         stale.is_empty(),
         "{} still lists the compiled-PDF key check, which is no longer ignored (#832): {stale:?}",
+        crate::LIST
+    );
+}
+
+/// The real allowlist row for the live network skeleton compile test names its gate step, and
+/// that step is defined as a `gate step` line. Deleting the suffix and the step together turns
+/// this red even though the check then has no step to judge.
+#[test]
+fn the_generated_skeleton_compiles_row_names_its_gate_step() {
+    let root = crate::workspace_root();
+    let list = list::parse(&read(&root, crate::LIST), crate::LIST);
+    assert!(
+        list.refusals.is_empty(),
+        "{} has refusals:\n{}",
+        crate::LIST,
+        list.refusals.join("\n")
+    );
+    let row = list
+        .rows
+        .iter()
+        .find(|row| {
+            row.file == "crates/scaffold/src/skeleton.rs"
+                && row.name == "generated_skeleton_compiles"
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "{} has no row for crates/scaffold/src/skeleton.rs::generated_skeleton_compiles",
+                crate::LIST
+            )
+        });
+    let step = match &row.reason {
+        Reason::Plain { step: Some(step) } => step,
+        Reason::Plain { step: None } => panic!(
+            "the generated_skeleton_compiles row names no gate step; write `live network (gate \
+             step <name>)` and define the step so the check holds it"
+        ),
+        Reason::WallTime { .. } => {
+            panic!("the generated_skeleton_compiles row is live network, not wall time")
+        }
+    };
+    assert!(
+        list.steps.iter().any(|defined| &defined.name == step),
+        "the generated_skeleton_compiles row names the gate step {step}, which has no `gate step \
+         {step}: <command>` line on {}",
         crate::LIST
     );
 }

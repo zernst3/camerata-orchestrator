@@ -69,13 +69,19 @@ the test archive, so the command is the allowlist's own. The command line's once
 had and the runner did not. Since #587 and #719 they come from the rig's own fixture tools, so
 every machine gets the same figures (see TECHNICAL.md, "Where the full size runs").
 
-Every wall time ignore is run by a named step of the gate, and the step's commands are the
-`gate step` lines of [`.config/test-ignore-allowlist.txt`](../.config/test-ignore-allowlist.txt):
-`full-size-rehearsal` (the two rehearsals, the `rehearsal` job) and `30000-row-export` (the
+Every wall time ignore is run by a named step of the gate, and a row with another permitted
+reason may name one too: the live network `generated_skeleton_compiles` row names
+`generated-skeleton-compiles`. The step's commands are the `gate step` lines of
+[`.config/test-ignore-allowlist.txt`](../.config/test-ignore-allowlist.txt):
+`full-size-rehearsal` (the two rehearsals, the `rehearsal` job), `30000-row-export` (the
 30,000-row workbook and PDF export, the `export-scale` job on its own runner for its several GB
-of memory; before #1258 nothing ran it). `scripts/test-ci-workflow-steps.sh`, one of the script
-tests in `script-tests.yml`, fails when a `gate step` command is in no workflow, so a new row with
-no runner breaks the build. The clippy job also lints the click-through build
+of memory; before #1258 nothing ran it) and `generated-skeleton-compiles` (the `camerata-scaffold`
+library test `skeleton::tests::generated_skeleton_compiles`, run with `--ignored --exact` by its
+full path). The local gate script runs only the steps written into it by hand, so wiring
+`generated-skeleton-compiles` into the local gate is still to do; it has no CI job.
+`scripts/test-ci-workflow-steps.sh`, one of the script tests in `script-tests.yml`, fails when a
+wall time `gate step` command is in no workflow, so a new wall time row with no runner breaks
+the build. The clippy job also lints the click-through build
 (`--features liveview-review`), which the workspace run leaves out. The compiled-PDF key check (a key
 printed only in a compiled report PDF is refused, `release_gate::evasion_tests`) is not ignored
 and has no step: it takes about two seconds, every CI test job installs the pinned typst
@@ -85,9 +91,9 @@ gate runs each command as a plain word list with no shell and with
 `RUSTFLAGS="-D warnings"` as it runs its other cargo steps; it requires `1 passed` in its
 result line (a test compiled out by a `cfg` would make cargo report 0 tests and pass). The
 allowlist check (`cargo test -p camerata-test-env --test ignore_allowlist`, also the CI job
-`ignores`) refuses a wall time row whose step is missing or does not run the test with
-`--ignored`, and a step command with a variable, wildcard, quote or escape in it; see
-[CONTRIBUTING.md](../CONTRIBUTING.md#ignored-tests).
+`ignores`) refuses a wall time row whose step is missing or any row whose named step does not
+run the test with `--ignored`, and a step command with a variable, wildcard, quote or escape in
+it; see [CONTRIBUTING.md](../CONTRIBUTING.md#ignored-tests).
 
 For the crates you touched, locally:
 `CARGO_BUILD_JOBS=3 CAMERATA_NO_KEYCHAIN=1 cargo nextest run -p <crate> --locked --no-fail-fast -j 4`,
