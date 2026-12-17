@@ -15,8 +15,17 @@ or filtered out. Only the runner and the scheduling change.
   `claude/**`, and on pull requests into `main`. A branch outside these prefixes gets no run,
   so `batch_ready.sh` reports it NOT_READY and it cannot join a batch. A pull request into the
   integration branch gets its run from the branch push on the same commit, not a second one. A
-  new push cancels the same branch's older run. Gate branches (`feat/gate-*`), the integration
-  branch and `main` keep every run, because the push gate waits on that exact run. A push to a
+  new push cancels the same branch's older run. When a pull request is merged or closed,
+  `.github/workflows/cancel-on-close.yml` cancels its branch's queued and running runs of every
+  workflow, since nobody will merge that commit and the runs only hold runners (the arm64 pool is
+  small, about five jobs at once by observation, shared by agent builds and UI checks). The shell
+  is `scripts/ci-cancel-on-close.sh`, tested by `scripts/test-ci-cancel-on-close.sh`. Exceptions:
+  a pull request from a fork, a reopened pull request, a head branch shared with another open
+  pull request, and runs created after the close are left alone; a close without merge also
+  leaves push-event runs alone, because a reopen restarts only pull-request workflows. GitHub does
+  not run pull-request workflows while the pull request has a merge conflict, so a branch closed
+  while it conflicts with its base is not covered and its runs finish on their own. Gate branches
+  (`feat/gate-*`), the integration branch and `main` keep every run, because the push gate waits on that exact run. A push to a
   cloud builder branch (`claude/**`, `cloud/**`) runs the light set, not the full suite; see
   [The light set on cloud builder branches](#the-light-set-on-cloud-builder-branches) (#1047).
 - **CI.** `.github/workflows/ci.yml` runs each gate as its own job, in parallel. One `build` job
