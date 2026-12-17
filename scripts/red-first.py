@@ -170,16 +170,20 @@ def git(args, cwd):
 
 
 def is_test_file(path):
-    """A Rust test file: under a `tests` folder, or named tests.rs, *_tests.rs or *_test.rs.
+    """A test file: anything under a `tests` folder (fixtures and snapshots too), or a .rs file named tests.rs, *_tests.rs or *_test.rs.
 
     Tests written inline in a source file (a `#[cfg(test)]` module) cannot be separated from the
     code they test, so a "base" spec must use a test file; "mutant" has no such limit.
     """
     parts = path.split("/")
     base = parts[-1]
+    # Any file under a `tests` folder counts, not only .rs: a new fixture or snapshot the test reads
+    # must be on the base tree too, or the base run fails on the missing file and not on the behavior.
+    if "tests" in parts[:-1]:
+        return True
     if not base.endswith(".rs"):
         return False
-    return "tests" in parts[:-1] or base == "tests.rs" or base.endswith("_tests.rs") or base.endswith("_test.rs")
+    return base == "tests.rs" or base.endswith("_tests.rs") or base.endswith("_test.rs")
 
 
 def package_of(path, repo):

@@ -161,8 +161,9 @@ never the PR. It runs on a pull request whose linked issue (a closing keyword, o
 the PR body) has the label, and stops in seconds on every other pull request. A PR that links two
 `check:script` issues, or an issue with no spec or two specs, makes the job red.
 
-- `red_first = "base"`: the job checks out the merge base, adds only the PR's test files (a `.rs`
-  file under a `tests/` folder, or named `tests.rs`, `*_tests.rs` or `*_test.rs`) and runs
+- `red_first = "base"`: the job checks out the merge base, adds only the PR's test files (every
+  changed file under a `tests/` folder, a fixture or snapshot included, and a `.rs` file named
+  `tests.rs`, `*_tests.rs` or `*_test.rs`) and runs
   `new_tests`. Each must fail. A build error there counts as a failure, since a test of a new API
   cannot compile on the base. Then it runs them on the head, where each must pass. Tests written
   inline in a source file cannot be split from the fix, so such a story uses `mutant`.
@@ -181,10 +182,14 @@ the PR body) has the label, and stops in seconds on every other pull request. A 
   is the SHA-256 of the text between the fences with CRLF turned into LF, the last newline
   included; story-check compares it with the PO's `check-spec sha256:` comment, the job does not.
 - Trust: `pull_request` only, no secret anywhere, no `write` permission. The job that runs the PR's
-  code has no token in its environment and its checkout keeps no credentials. The job runs the
+  code holds `contents: read` only (the `pull-requests` and `issues` read access that `gh` needs is
+  on the resolve job alone), and its checkout keeps no credentials. The job runs the
   helper scripts from the PR's own checkout, so a PR that edits `.github/` or `scripts/red-first*`
   could rig its own result; story-check's `paths` check and the owner's review of `.github/` are
-  what stop that, and a script-checked story never lists those paths.
+  what stop that, and a script-checked story never lists those paths. The same holds for the PR's
+  own test code: it runs before the verdict and could tell the first run from the second. A
+  mechanical red-first check cannot stop a test that games the two runs, so the spot audit of
+  the PR's tests is the control against that.
 - It cannot be started by hand: GitHub lists a `workflow_dispatch` workflow only once its file is on
   the default branch, so the job is `pull_request` only. Its base list includes `ci/**` so a proof
   PR can be stacked on a branch holding the file.
@@ -192,7 +197,8 @@ the PR body) has the label, and stops in seconds on every other pull request. A 
 `scripts/red-first.py` holds the logic (Python 3.11 or newer, standard library only) and
 `scripts/red-first-run.sh` runs nextest once and keeps the output. `scripts/test-red-first.sh` tests
 both with throwaway git repos and a stub `gh` and `cargo`, and checks the workflow's trust rules
-(no secrets, no `pull_request_target`, no write permission, every action pinned to a SHA).
+(no secrets, no `pull_request_target`, no write permission, the run job holding `contents: read`
+only, every action pinned to a SHA).
 
 ## Tests
 

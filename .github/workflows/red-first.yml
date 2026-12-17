@@ -31,10 +31,10 @@ concurrency:
   group: red-first-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+# Read the files only. `gh` needs pull-requests and issues read in the resolve job alone; the job
+# that runs the PR's code never gets them.
 permissions:
   contents: read
-  pull-requests: read
-  issues: read
 
 jobs:
   # Finds the PR's issue and keeps it only when it has the check:script label. Holds the read-only
@@ -42,6 +42,10 @@ jobs:
   resolve:
     name: Find the check:script spec
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
     outputs:
       applies: ${{ steps.resolve.outputs.applies }}
       head: ${{ steps.resolve.outputs.head }}
@@ -71,6 +75,8 @@ jobs:
     if: ${{ needs.resolve.outputs.applies == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      contents: read
     env:
       CARGO_TERM_COLOR: always
       # One target folder for the base tree and the head, so the second build reuses the first.

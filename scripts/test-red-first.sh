@@ -201,6 +201,28 @@ ok
 [ -f "$T/basetree/crates/foo/tests/t.rs" ] || fail "the test file was not copied"
 grep -q '{ 1 }' "$T/basetree/crates/foo/src/lib.rs" || fail "the source file was overwritten"
 
+# a new fixture under tests/ (not a .rs file) is overlaid with the test, or the base run would fail
+# on the missing fixture and not on the behavior
+(cd "$R" && git checkout -q main && git checkout -q -b fixture \
+  && mkdir -p crates/foo/tests/fixtures \
+  && printf '#[test]\nfn reads_fixture() {}\n' > crates/foo/tests/f.rs \
+  && printf '{"x": 1}\n' > crates/foo/tests/fixtures/x.json \
+  && printf 'pub fn one() -> u32 { 5 }\n' > crates/foo/src/lib.rs \
+  && git add -A && git commit -q -m fixture)
+FX_SHA="$(git -C "$R" rev-parse HEAD)"
+printf '{"issue": 5, "spec_sha256": "abc", "head": "%s", "base_ref": "main", "spec": {"red_first": "base", "new_tests": ["f::reads_fixture"], "mutant": []}}' "$FX_SHA" > "$T/spec.json"
+run prepare-new-fixture python3 -I "$PY" prepare --spec "$T/spec.json" --head "$FX_SHA" --base-ref main --repo-dir "$R" --out "$T/planfx"
+ok
+grep -q '"crates/foo/tests/fixtures/x.json"' "$T/planfx/plan.json" || fail "the new fixture is not listed with the test files"
+grep -q 'crates/foo/src/lib.rs' "$T/planfx/plan.json" && fail "a source file was listed as a test file (fixture case)"
+rm -rf "$T/fxtree" && mkdir -p "$T/fxtree/crates/foo/src"
+printf 'pub fn one() -> u32 { 1 }\n' > "$T/fxtree/crates/foo/src/lib.rs"
+run overlay-new-fixture python3 -I "$PY" overlay --plan "$T/planfx/plan.json" --src "$R" --dst "$T/fxtree"
+ok
+[ -f "$T/fxtree/crates/foo/tests/f.rs" ] || fail "the test file was not copied (fixture case)"
+[ -f "$T/fxtree/crates/foo/tests/fixtures/x.json" ] || fail "the new fixture was not copied to the base tree"
+grep -q '{ 1 }' "$T/fxtree/crates/foo/src/lib.rs" || fail "the source file was overwritten (fixture case)"
+
 # a PR with a source change and no test file cannot be a "base" story
 (cd "$R" && git checkout -q main && git checkout -q -b nontest && printf 'pub fn one() -> u32 { 3 }\n' > crates/foo/src/lib.rs && git commit -q -am src)
 NT_SHA="$(git -C "$R" rev-parse HEAD)"
@@ -346,6 +368,19 @@ else
   grep -q '^permissions:' "$T/wf" || fail "no workflow-level permissions block"
   grep -E '^[[:space:]]+(contents|issues|pull-requests|actions|packages|checks|statuses|id-token):[[:space:]]*write' "$T/wf" && fail "a job has a write permission"
   grep -q 'persist-credentials: false' "$T/wf" || fail "the checkout keeps its credentials"
+  # The job that runs the PR's code holds contents: read and nothing else; the read access to pull
+  # requests and issues that `gh` needs is on the resolve job only.
+  job_block() { awk -v job="  $1:" '$0 == job { on = 1; print; next } on && /^  [A-Za-z_-]+:/ { on = 0 } on { print }' "$T/wf"; }
+  top_block="$(awk '/^permissions:/ { on = 1; print; next } on && /^[^ ]/ { on = 0 } on { print }' "$T/wf")"
+  rf_block="$(job_block red-first)"
+  rs_block="$(job_block resolve)"
+  [ -n "$rf_block" ] || fail "the red-first job block was not found"
+  printf '%s\n' "$rf_block" | grep -q '^    permissions:' || fail "the red-first job has no permissions block of its own"
+  printf '%s\n' "$rf_block" | grep -q -E '^      contents:[[:space:]]*read[[:space:]]*$' || fail "the red-first job does not hold contents: read"
+  printf '%s\n' "$rf_block" | grep -q -E 'pull-requests:|issues:' && fail "the red-first job holds pull-requests or issues access"
+  printf '%s\n' "$top_block" | grep -q -E 'pull-requests:|issues:' && fail "the workflow-level permissions grant pull-requests or issues"
+  printf '%s\n' "$rs_block" | grep -q -E 'pull-requests:[[:space:]]*read' || fail "the resolve job lost pull-requests: read"
+  printf '%s\n' "$rs_block" | grep -q -E 'issues:[[:space:]]*read' || fail "the resolve job lost issues: read"
   bad_uses="$(grep -E '^[[:space:]]*-?[[:space:]]*uses:' "$T/wf" | grep -v -E '@[0-9a-f]{40}( |$)')"
   [ -z "$bad_uses" ] || { echo "$bad_uses" > "$T/out"; fail "an action is not pinned to a full commit sha"; }
 fi
