@@ -109,7 +109,9 @@ pub(super) fn unwrap(mut node: Node<'_>) -> Node<'_> {
 pub(super) fn assigned_key(call: Node<'_>, source: &str) -> Option<String> {
     let mut value = call;
     let mut parent = value.parent()?;
-    while matches!(parent.kind(), "await" | "parenthesized_expression") {
+    while matches!(parent.kind(), "await" | "parenthesized_expression")
+        || result_branch(parent, value)
+    {
         value = parent;
         parent = value.parent()?;
     }
@@ -128,6 +130,28 @@ pub(super) fn assigned_key(call: Node<'_>, source: &str) -> Option<String> {
             .child_by_field_name("alias")
             .map(|a| text(a, source).split_whitespace().collect()),
         _ => None,
+    }
+}
+
+/// Whether `value` is one of the result branches of a conditional expression or a boolean
+/// operator (`and`, `or`), which an assignment can take as its value.
+fn result_branch(parent: Node<'_>, value: Node<'_>) -> bool {
+    let is_field = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|f| f.id() == value.id())
+    };
+    match parent.kind() {
+        "conditional_expression" => {
+            let children: Vec<Node<'_>> = named_children(parent)
+                .into_iter()
+                .filter(|c| c.kind() != "comment")
+                .collect();
+            children.first().is_some_and(|c| c.id() == value.id())
+                || children.last().is_some_and(|c| c.id() == value.id())
+        }
+        "boolean_operator" => is_field("left") || is_field("right"),
+        _ => false,
     }
 }
 

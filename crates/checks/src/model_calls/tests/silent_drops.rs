@@ -128,6 +128,47 @@ fn two_python_a_listed_and_an_unlisted_client_in_one_variable_keep_the_call() {
     assert!(provider_reason(chat).contains("more than one SDK"));
 }
 
+/// A conditional expression that chooses between a listed client and an unlisted class stores
+/// both branches under the variable.
+#[test]
+fn two_a_conditional_expression_of_a_listed_client_and_an_unlisted_class_keeps_the_call() {
+    for (path, source, messages_library, future_library) in [
+        (
+            "src/reply.ts",
+            fixture!("conditional_unlisted.ts"),
+            "@anthropic-ai/sdk",
+            "@anthropic-ai/sdk or openai",
+        ),
+        (
+            "app/reply.py",
+            fixture!("conditional_unlisted.py"),
+            "anthropic",
+            "anthropic or openai",
+        ),
+    ] {
+        let found = sites(&[(path, source)]);
+        assert_eq!(found.len(), 2, "{path}: {found:#?}");
+        let messages = with_model(&found, "acme-sonnet-1");
+        assert_eq!(messages.library, messages_library, "{path}");
+        assert_eq!(operation(messages), Some(Operation::Generation), "{path}");
+        assert!(
+            provider_reason(messages).contains("more than one SDK"),
+            "{path}: {messages:#?}"
+        );
+        let future = with_model(&found, "acme-sonnet-2");
+        assert_eq!(future.library, future_library, "{path}");
+        assert!(operation(future).is_none(), "{path}: {future:#?}");
+        let reason = future
+            .operation
+            .reason()
+            .unwrap_or_else(|| panic!("{path}: expected no kind: {future:#?}"));
+        assert!(
+            reason.as_str().contains("not in the table"),
+            "{path}: {reason}"
+        );
+    }
+}
+
 #[test]
 fn two_an_inline_unlisted_class_is_a_call_site_with_the_model_not_determined() {
     for (path, source) in [

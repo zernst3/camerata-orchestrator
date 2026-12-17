@@ -728,7 +728,8 @@ fn assigned_key(node: Node<'_>, source: &str) -> Option<String> {
             | "as_expression"
             | "satisfies_expression"
             | "non_null_expression"
-    ) {
+    ) || branch_of_conditional(parent, value, source)
+    {
         value = parent;
         parent = value.parent()?;
     }
@@ -750,6 +751,27 @@ fn assigned_key(node: Node<'_>, source: &str) -> Option<String> {
             .or_else(|| parent.child_by_field_name("property"))
             .map(|n| format!("this.{}", text(n, source))),
         _ => None,
+    }
+}
+
+/// Whether `value` is one of the result branches of a ternary expression or a logical fallback
+/// (`??`, `||`, `&&`), which a variable declaration or assignment can take as its value.
+fn branch_of_conditional(parent: Node<'_>, value: Node<'_>, source: &str) -> bool {
+    let is_field = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|f| f.id() == value.id())
+    };
+    match parent.kind() {
+        "ternary_expression" => is_field("consequence") || is_field("alternative"),
+        "binary_expression" => {
+            let operator = parent
+                .child_by_field_name("operator")
+                .map(|o| text(o, source))
+                .unwrap_or_default();
+            matches!(operator, "??" | "||" | "&&") && (is_field("left") || is_field("right"))
+        }
+        _ => false,
     }
 }
 
