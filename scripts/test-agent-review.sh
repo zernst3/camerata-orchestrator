@@ -117,6 +117,16 @@ run_gate 8 || fail "old PR refused"
 grep -q 'older than 10 days: yes' "$base/outdir/pr-8/meta.txt" || fail "an old PR is not marked old"
 pass "gate: old PR is marked"
 
+# a PR that links no issue (no closing reference, no "Refs #n" in its body) is still reviewed:
+# under pipefail an empty match must not stop the gate silently (the first live run, PR 1342)
+pr 9
+sed -i.bak 's/ Refs #109//' "$STUB_DIR/repos_o_r_pulls_9.json" && rm -f "$STUB_DIR/repos_o_r_pulls_9.json.bak"
+grep -q 'Refs #' "$STUB_DIR/repos_o_r_pulls_9.json" && fail "test setup: the PR body still links an issue"
+run_gate 9 || fail "a PR with no linked issue is refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/prs.txt")" = 9 ] || fail "prs.txt wrong for a PR with no linked issue"
+ls "$base/outdir/pr-9"/brief-*.md > /dev/null 2>&1 && fail "a brief was saved for a PR that links no issue"
+pass "gate: a PR that links no issue is reviewed, with no brief"
+
 # ---- the gate refusals
 for n in 1 2 3 4 5; do pr "$n"; done
 run_gate "1 2 3 4" || fail "4 PRs refused: $(cat "$base/out")"
