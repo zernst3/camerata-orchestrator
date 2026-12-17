@@ -67,6 +67,7 @@ pub struct TestRemote {
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .args(args)
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -385,6 +386,7 @@ fn serve(inner: &Inner, mut stream: TcpStream) -> std::io::Result<()> {
             .unwrap_or_default()
     };
     let mut child = Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .arg("http-backend")
         .env("GIT_PROJECT_ROOT", &inner.root)
         .env("GIT_HTTP_EXPORT_ALL", "1")

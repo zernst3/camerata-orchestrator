@@ -467,9 +467,10 @@ pub async fn checkout_status_resolved(
 /// tokenless `https://github.com/<owner>/<repo>.git`, and the token is the answer to GitHub's
 /// request for credentials, in the `Authorization` header of that request. It is not in a URL, a
 /// command line, an environment variable, `.git/config` or a log line, and every message
-/// returned from here is a plain sentence with no token in it. See
+/// returned from here is scrubbed of the token. See
 /// [`crate::add_by_url::clone`] for the clone and [`crate::add_by_url::update`] for the fetch;
-/// the only `git` started here is the local fast-forward, which is given no token.
+/// the local `git` programs started here (`merge --ff-only` and `merge-base --is-ancestor`) are
+/// given no token.
 pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout {
     // Belt-and-suspenders: a `repo` containing a NUL byte is never a real `owner/repo` — it
     // is the UI-internal single-repo sentinel (`"\u{0}__single_repo__"`) that leaked into an

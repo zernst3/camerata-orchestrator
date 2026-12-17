@@ -625,3 +625,93 @@ async fn uncommitted_changes_to_a_file_named_divergence_are_reported_as_uncommit
     assert_token_nowhere("dirty tree", &secret, root.path(), &second);
     assert_token_only_in_authorization("dirty tree", &secret, &remote, &logs.text());
 }
+
+// ── Every sentence a refused fast-forward can produce ────────────────────────────────────────
+
+#[test]
+fn fast_forward_failure_reason_returns_each_sentence_it_can_give() {
+    // Diverged, by the ancestry check and by git's own wording.
+    assert_eq!(
+        super::fast_forward_failure_reason("main", "", true),
+        "local branch main and origin/main have diverged"
+    );
+    assert_eq!(
+        super::fast_forward_failure_reason(
+            "main",
+            "fatal: Not possible to fast-forward, aborting.",
+            false
+        ),
+        "local branch main and origin/main have diverged"
+    );
+
+    // A dirty working tree, by each wording git uses.
+    for stderr in [
+        "error: Your local changes to the following files would be overwritten by merge:",
+        "error: The following untracked working tree files would be overwritten by merge:",
+        "error: The following files would be overwritten by merge:",
+    ] {
+        assert_eq!(
+            super::fast_forward_failure_reason("main", stderr, false),
+            "the working tree has uncommitted changes",
+            "{stderr}"
+        );
+    }
+
+    // Any other refusal: git's first non-empty line, trimmed.
+    assert_eq!(
+        super::fast_forward_failure_reason(
+            "main",
+            "\n  error: Unable to create '.git/index.lock': File exists.\nAnother git process",
+            false
+        ),
+        "error: Unable to create '.git/index.lock': File exists."
+    );
+
+    // No line at all: name the branch instead of returning an empty sentence.
+    assert_eq!(
+        super::fast_forward_failure_reason("main", " \n\t\n", false),
+        "git could not fast-forward main"
+    );
+
+    // A secret in git's first line is scrubbed before it is returned.
+    let secret = made_up_token();
+    let token = Token::new(&secret).unwrap();
+    let sentence = super::fast_forward_failure_reason("main", &format!("fatal: {secret}"), false);
+    assert!(
+        !contains_token(sentence.as_bytes(), &token),
+        "the token was returned: {sentence}"
+    );
+}
+
+#[tokio::test]
+async fn a_fast_forward_refused_for_another_reason_shows_gits_first_line() {
+    let secret = made_up_token();
+    let remote = remote_with_portal(Access::Token(secret.clone()));
+    let _github = github_is(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let (logs, _guard) = capture_logs();
+
+    let first = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(first.cloned, "{}", first.detail);
+    let clone = root.path().join(REPO);
+    // A stale index lock makes git refuse the merge with a message that is neither divergence
+    // nor a dirty tree, so the fallback in fast_forward_failure_reason is used.
+    std::fs::write(clone.join(".git/index.lock"), "another git process\n").unwrap();
+    remote.add_commit("acme", "portal", "NEXT.md", "next\n");
+
+    let second = clone_or_pull(root.path(), REPO, &secret).await;
+    assert!(second.cloned, "{}", second.detail);
+    assert!(second.detail.contains("not updated:"), "{}", second.detail);
+    assert!(!second.detail.contains("clean"), "{}", second.detail);
+    assert!(
+        second.detail.contains("index.lock"),
+        "git's first line was not shown: {}",
+        second.detail
+    );
+    assert!(
+        !clone.join("NEXT.md").exists(),
+        "the branch moved forward despite the refused merge"
+    );
+    assert_token_nowhere("index lock", &secret, root.path(), &second);
+    assert_token_only_in_authorization("index lock", &secret, &remote, &logs.text());
+}
