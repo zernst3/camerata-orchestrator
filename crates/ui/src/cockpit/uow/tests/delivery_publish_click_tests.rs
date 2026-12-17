@@ -1,6 +1,6 @@
 //! Real-click tests for publishing a unit on a client engagement (#1097): the real
 //! StoryAuthoringPanel is mounted over a stub server that answers the publish route the way the
-//! server does on a client engagement, the Push to board & link control is clicked, and the
+//! server does on a client engagement, the Push to board & link control is clicked and the
 //! assertions read the notice under it, the link button and the requests that went out.
 
 use dioxus::prelude::*;
