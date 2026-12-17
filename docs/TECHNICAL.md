@@ -8825,11 +8825,11 @@ the route and released by the gate, with `carrier` naming B on the second record
   the pressed button (`batch::decision_button_label`).
 - **A whole-place ruling on a held head (#1207)**: `place_plan_ruling` applies the same by-name
   step to the `whole_place` scope of a closing ruling (False positive, Ignored) when the head row's
-  own `held` is set and the plan leaves it out. Alone (every carried rule is High or Critical, or
+  own `held` is set and the plan leaves it out. Alone (every carried rule is High or Critical or
   unticked), the plan is the head's site decision (`by_name`, `ruling_scope` `this_rule`). Beside
   written carried rules, `head_by_name` holds the head's key and rule, the head stays in the place
-  record's `except`, and `head_by_name_request` writes its site decision with the same reason. The
-  `this_rule` scope is unchanged, and a High or Critical head never offers the whole-place answer.
+  record's `except` and `head_by_name_request` writes its site decision with the same reason. The
+  `this_rule` scope is unchanged. A High or Critical head never offers the whole-place answer.
 - **A node decision reads the reviewed tree (#1215)**: the decisions route used to take a
   node's members from the sealed report's tree, which has neither the rows a reviewer added nor
   the splits made, so a place decision where a reviewer-added finding sat had no member to write
