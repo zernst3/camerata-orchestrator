@@ -6,16 +6,6 @@
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
-/// Send `kill -9` to the process `pid` with the shell's own `kill`, so no `kill` program from
-/// `procps` is needed. A process that is not there is not an error.
-pub(crate) fn kill_9(pid: u32) {
-    // not a Camerata binary: the shell.
-    let _ = Command::new("/bin/sh")
-        .args(["-c", "kill -9 \"$1\" 2>/dev/null", "kill-9"])
-        .arg(pid.to_string())
-        .status();
-}
-
 /// A process killed (and reaped) on drop.
 pub(crate) struct Killed(pub(crate) Child);
 
@@ -36,7 +26,7 @@ impl Drop for Killed {
 /// shell, which has done nothing. `name` is the shell's name in a process listing.
 ///
 /// The processes are matched on `--user-data-dir=<profile>` or `--data-dir <profile>` followed by
-/// the end of the argument or a `/` (Chrome is started with a folder inside `profile`, or
+/// the end of the argument, a `/` or a space (Chrome is started with a folder inside `profile`, or
 /// `profile` itself), so a folder whose name only begins with `profile`'s (run 123 and run 1234)
 /// is never touched.
 pub(crate) fn watchdog(name: &str, pids: &[u32], profile: &Path) -> Killed {

@@ -73,11 +73,11 @@ fn a_seed_runs_once_and_each_test_gets_a_folder_of_its_own() {
     std::fs::create_dir_all(&first).expect("a folder");
     std::fs::create_dir_all(&second).expect("a folder");
     let (first, second) = (first.join("seed"), second.join("seed"));
-    let said_first = seeded_copy("base", &first, scratch.path());
+    let said_first = seeded_copy("base", &first);
     let first_files = files_of(&first);
     // A write by the first test: it must not be in the second's folder.
     std::fs::write(first.join("left-behind.txt"), "first").expect("written");
-    let said_second = seeded_copy("base", &second, scratch.path());
+    let said_second = seeded_copy("base", &second);
     assert_eq!(
         seed_runs("base"),
         1,
@@ -121,7 +121,7 @@ fn a_copied_seed_is_what_a_fresh_seed_writes() {
     let fresh = scratch.path().join("fresh").join("seed");
     std::fs::create_dir_all(copied.parent().unwrap()).expect("a folder");
     std::fs::create_dir_all(fresh.parent().unwrap()).expect("a folder");
-    let said_copy = seeded_copy("clean", &copied, scratch.path());
+    let said_copy = seeded_copy("clean", &copied);
     let said_fresh = seed_afresh("clean", &fresh, &scratch.path().join("state"));
     let (copied_files, fresh_files) = (files_of(&copied), files_of(&fresh));
     assert_eq!(

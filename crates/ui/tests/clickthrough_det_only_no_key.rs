@@ -206,35 +206,32 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
         stack.page_text()
     );
     let calls_before = stack.platform_calls().len();
-    // The records hold every toast since the page loaded: only those after the click count.
-    let errors_before = stack.error_toasts().len();
     let path = stack.data.path().join("package-1159.zip");
     stack.script_platform(&json!({ "saves": [path] }));
     stack.click(".export-clear .btn-run", "Export product");
     // A refusal shows as an error toast and no save dialog is asked: wait for the save dialog or
-    // an error toast, and say what it read, not a timeout. Only error toasts count (#1230): every
-    // refusal on the export path is one, while the boot warning (no GitHub integration) or an info
-    // toast from an earlier step ("Client name saved.") can still be up, and the success toast
-    // ("Product export saved.") shows once the save is done. The toasts are read from the page's
-    // record, never from the screen, where a toast that came and went would be missed (#775).
+    // an error toast, and say what it read, not a timeout. Any error toast in the run fails the
+    // test, however early it was raised (#1230); the boot warning (no GitHub integration) and info
+    // toasts ("Client name saved.") are not error toasts, and the success toast ("Product export
+    // saved.") shows once the save is done. The error toasts are read from the page's record from
+    // its start, never from the screen, where a toast that came and went would be missed (#775).
     stack.wait_on_state(
         "the export to ask for the save dialog or to refuse with an error toast",
-        || {
-            stack.platform_calls().len() > calls_before
-                || stack.error_toasts().len() > errors_before
-        },
+        || stack.platform_calls().len() > calls_before || !stack.error_toasts().is_empty(),
         || {
             format!(
-                "the calls: {:?}, the toasts: {:?}",
+                "the calls: {:?}, the error toasts: {:?}, the toasts: {:?}",
                 stack.platform_calls(),
+                stack.error_toasts(),
                 stack.toasts()
             )
         },
     );
+    let errors = stack.error_toasts();
+    assert!(errors.is_empty(), "the export said: {}", errors.join(" | "));
     assert!(
         stack.platform_calls().len() > calls_before,
-        "the export asked for no save dialog and said: {}",
-        stack.error_toasts()[errors_before..].join(" | ")
+        "the export asked for no save dialog and raised no error toast"
     );
     let save = stack.wait_for_platform_call(
         "the save dialog to have been asked",

@@ -38,7 +38,7 @@ use crate::app_server::AppServer;
 
 #[path = "../common/watchdog.rs"]
 pub(crate) mod watchdog;
-use watchdog::{kill_9, watchdog, Killed};
+use watchdog::{watchdog, Killed};
 #[path = "../common/wait.rs"]
 pub(crate) mod wait;
 use wait::wait_on;
@@ -212,7 +212,7 @@ pub(crate) fn seed_afresh(variant: &str, data_dir: &Path, state_dir: &Path) -> S
 /// seeded the first time the variant is asked for and kept for the run. Returns what the seed
 /// command said, as if it had just run into `data_dir`. A test's copy is a folder of its own:
 /// the template is never handed out, so nothing a test writes reaches another.
-pub(crate) fn seeded_copy(variant: &'static str, data_dir: &Path, cwd: &Path) -> String {
+pub(crate) fn seeded_copy(variant: &'static str, data_dir: &Path) -> String {
     let (camerata, _) = binaries();
     let template = template_for(camerata, variant);
     let status = Command::new("cp")
@@ -226,7 +226,6 @@ pub(crate) fn seeded_copy(variant: &'static str, data_dir: &Path, cwd: &Path) ->
         "copying the {variant} seed to {} failed",
         data_dir.display()
     );
-    let _ = cwd;
     let old = template.data_dir.to_string_lossy().into_owned();
     let new = data_dir.to_string_lossy().into_owned();
     rewrite_folder_name(data_dir, &old, &new);
@@ -383,6 +382,16 @@ macro_rules! say {
     ($($arg:tt)*) => {{
         let _ = writeln!(std::io::stderr().lock(), $($arg)*);
     }};
+}
+
+/// Send `kill -9` to the process `pid` with the shell's own `kill`, so no `kill` program from
+/// `procps` is needed. A process that is not there is not an error.
+pub(crate) fn kill_9(pid: u32) {
+    // not a Camerata binary: the shell.
+    let _ = Command::new("/bin/sh")
+        .args(["-c", "kill -9 \"$1\" 2>/dev/null", "kill-9"])
+        .arg(pid.to_string())
+        .status();
 }
 
 /// The Chrome of this test binary run (#1105). It starts when the first test needs it and stays
@@ -1256,7 +1265,7 @@ impl Stack {
         let data_dir = data.path().join("seed");
         let state_dir = data.path().join("state");
 
-        let stdout = seeded_copy(seed.variant, &data_dir, work.path());
+        let stdout = seeded_copy(seed.variant, &data_dir);
         let project = stdout
             .split("Seeded project ")
             .nth(1)
@@ -1625,10 +1634,11 @@ impl Stack {
         }
     }
 
-    /// Wait until the page has drawn `frames` more animation frames, with nothing in flight at
-    /// the proxy: a quiet stretch measured in the page's own frames, not in wall time. A loaded
-    /// machine draws fewer frames a second, so the stretch grows with the load (#775) and a late
-    /// request still has the same number of frames to show itself in.
+    /// Wait until the page has drawn `frames` more animation frames: a quiet stretch measured in
+    /// the page's own frames, not in wall time. It counts the page's frames only and does not look
+    /// at the proxy or the network; a caller that needs nothing in flight checks that itself. A
+    /// loaded machine draws fewer frames a second, so the stretch grows with the load (#775) and a
+    /// late request still has the same number of frames to show itself in.
     pub fn wait_frames(&self, frames: u32) {
         let from = self.js("T.frames()").as_u64().unwrap_or(0);
         self.wait_for(
@@ -1637,13 +1647,19 @@ impl Stack {
         );
     }
 
+    /// The list of strings the page expression `expr` returns. An array comes back from the page
+    /// as a handle, not a value: ask for its JSON.
+    fn js_string_list(&self, expr: &str) -> Vec<String> {
+        serde_json::from_str(&self.js_string(&format!("JSON.stringify({expr})")))
+            .unwrap_or_else(|e| panic!("the page's {expr} is not a JSON list of strings: {e}"))
+    }
+
     /// Every toast the page has shown since it loaded, oldest first, whether or not it is still
-    /// on screen (one entry for each toast, so two with the same words are two entries). Read what a toast said from here, never from the screen (#775).
+    /// on screen (one entry for each toast, so two with the same words are two entries). Read what
+    /// a toast said from here, never from the screen (#775).
     #[allow(dead_code)]
     pub fn toasts(&self) -> Vec<String> {
-        // An array comes back from the page as a handle, not a value: ask for its JSON.
-        serde_json::from_str(&self.js_string("JSON.stringify(T.toasts())"))
-            .expect("the page's toast record is a JSON list of strings")
+        self.js_string_list("T.toasts()")
     }
 
     /// The error toasts the page has shown since it loaded, oldest first, whether or not they are
@@ -1651,9 +1667,7 @@ impl Stack {
     /// these (#1230); the boot warning and info toasts are not.
     #[allow(dead_code)]
     pub fn error_toasts(&self) -> Vec<String> {
-        // An array comes back from the page as a handle, not a value: ask for its JSON.
-        serde_json::from_str(&self.js_string("JSON.stringify(T.errorToasts())"))
-            .expect("the page's error toast record is a JSON list of strings")
+        self.js_string_list("T.errorToasts()")
     }
 
     /// Wait until a toast reading `text` has been shown since the page loaded, even if it has
