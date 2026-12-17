@@ -115,8 +115,8 @@ Before you finish, do this check and put the answers in the summary under the he
   mutant. A mutant left in place is the worst outcome, worse than a missing proof. A branch with no
   test that fails this way is not done: add the test, or list the branch under `Not done`. Prove at
   most 8 branches by mutant per build, with error, refusal and fallback branches first. Any branch
-  past 8 still gets its test named in the table, marked "test named, mutant not run", and is listed
-  under `Not done`. Each mutant runs only the filtered test that should catch it.
+  past 8 still gets its test named in the table. It is marked "test named, mutant not run" and
+  listed under `Not done`. Each mutant runs only the filtered test that should catch it.
 - Fix round: change only what the round lists. Any new branch a fix adds gets the same branch line
   and mutant.
 - Red-first: paste the output of the failing test run from before the fix, kept short.
