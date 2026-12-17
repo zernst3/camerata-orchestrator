@@ -212,6 +212,11 @@ cargo test --locked -p core
 running 3 tests
 ${FENCE}" mkbody "$T/b-t11.md"
 run clean "$T/b-t11.md"; want_hit "a cargo test followed by a line that is not a result" 5
+B_TESTED="### Red run
+${FENCE}
+cargo test --locked -p core
+${FENCE}" mkbody "$T/b-t12.md"
+run clean "$T/b-t12.md"; want_hit "a command under a sub-heading of the tested section" 5
 printf '## What changed\nx\n\nSmoke test: ran it.\n\n## Self-check\nx\n\n## Not done\nx\n' > "$T/b-t7.md"
 run clean "$T/b-t7.md"; want_hit "no How it was tested section" 5
 B_TESTED="Ran cargo test --locked and it passed." mkbody "$T/b-t8.md"
