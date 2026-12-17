@@ -4449,6 +4449,8 @@ mod lock_order;
 #[path = "tests/real_state_guard.rs"]
 mod real_state_guard;
 
+#[path = "tests/prune_half_removed.rs"]
+mod prune_half_removed;
 /// #889: the cleanup removes a run's Claude Code session files before the run's folder.
 #[path = "tests/prune_sessions.rs"]
 mod prune_sessions;
