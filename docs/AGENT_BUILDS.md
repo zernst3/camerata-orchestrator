@@ -187,12 +187,22 @@ the PR body) has the label, and stops in seconds on every other pull request. A 
   on the resolve job alone), and its checkout keeps no credentials. On a `pull_request` run the
   helper scripts come from a separate checkout of the PR's base (`grader/`), and on a dispatched
   run (agent PRs, below) from the trusted branch the run was started on. No `red-first.py`,
-  `red-first-run.sh` or `ci-*.sh` script is ever run from the PR's own checkout, so a PR that edits
-  `scripts/red-first*` cannot rig its own result; the PR's tree is the code under test, and nothing
-  from it runs but the tests the story names and the build they need. The same holds for the PR's
-  own test code: it runs before the verdict and could tell the first run from the second. A
-  mechanical red-first check cannot stop a test that games the two runs, so the spot audit of
-  the PR's tests is the control against that.
+  `red-first-run.sh` or `ci-*.sh` script is run from the PR's own copy, so a PR that edits
+  `scripts/red-first*` changes only the code under test, never the grading code. Two steps keep the
+  grader's folder out of the PR's reach: a step before the grader checkout fails the run when
+  `git ls-files grader` lists anything (a PR may not track a file under `grader/`), and in mutant
+  mode the restore is `git checkout -- . ':(exclude)grader'`, so it cannot put a tracked `grader/`
+  file back. Nothing from the PR's tree runs but the tests the story names and the build they need.
+- Limits that remain, with their controls:
+  - The build the tests need runs the PR's code before the verdict. A `build.rs` in a crate under test
+    runs during that build and could write to any file the job can write, `grader/` included, and so
+    change what the Verdict step runs. Controls: the job holds no secret and only `contents: read`,
+    so the damage is a rigged `result.json`; story-check's `paths` check, which bounds the files a
+    script-checked story may change, and the owner's review of the diff are what stop a PR from
+    carrying such a change; the spot audit of a script-checked story covers the rest.
+  - The PR's own test code runs before the verdict and could tell the first run from the second. A
+    mechanical red-first check cannot stop a test that games the two runs, so the spot audit of
+    the PR's tests is the control against that.
 - The `pull_request` base list includes `ci/**` so a proof PR can be stacked on a branch holding
   the file.
 
@@ -219,11 +229,14 @@ run of the same workflow exists.
   head differs from `head`, if the PR is not open or if its base is neither the branch the run is
   from nor an `agent/` or `claude/` branch. What is graded is the PR's diff against its own base,
   as before; that base tree is code under test only, never grading code.
-- `result.json` records `grader_ref` (the ref the run came from) and `grader_sha` (its commit).
-  `scripts/story-check.sh` is to refuse a result whose `grader_ref` is not `main` or
-  `feat/audit-report-export` (that check comes in a later change). On a `pull_request` run
-  `grader_ref` is the truthful merge ref, so story-check will refuse those results on purpose:
-  agent PRs use the dispatched run.
+- `result.json` records `grader_ref` (the branch the grading code came from: the dispatch branch, or
+  the PR's base branch on a `pull_request` run), `grader_sha` (its commit) and `grader_trusted`.
+  `scripts/red-first.py verdict` refuses a result whose `grader_ref` is not `main` or
+  `feat/audit-report-export`: `ok` is false, `grader_trusted` is false, the reason says the grading
+  code is not from a trusted ref and the job goes red. So a hand dispatch on another branch, and a
+  PR based on any branch but those two (a proof PR stacked on a `ci/` branch included), gets a red
+  result even when its tests pass; its per-test lines are still in the log. Whether
+  `scripts/story-check.sh` also reads `grader_trusted` is not part of this change.
 - The grading code is a separate checkout (`grader/`) of the dispatch ref, or of the PR's base on
   `pull_request`. Resolve, prepare, overlay, mutate, verdict, `red-first-run.sh` and the `ci-*.sh`
   installers all run from it, and the PR head is checked out beside it as the code under test.
@@ -242,7 +255,9 @@ run of the same workflow exists.
 both with throwaway git repos and a stub `gh` and `cargo`, and checks the workflow's trust rules
 (no secrets, no `pull_request_target`, no write permission, the run job holding `contents: read`
 only, every action pinned to a SHA), the dispatch inputs and the concurrency key. The resolve
-step's refusals (a head mismatch, a closed PR, another base) each have a scenario there.
+step's refusals (a head mismatch, a closed PR, another base) each have a scenario there, as do the
+`grader/` guard (a repo that tracks `grader/scripts/red-first.py`), the mutant restore and the
+verdict's refusal of an untrusted grader ref.
 `scripts/test-workflow-dispatch-triggers.sh` pins the `workflow_dispatch` trigger and the two
 required inputs.
 

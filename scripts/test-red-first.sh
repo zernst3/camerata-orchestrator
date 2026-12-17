@@ -338,7 +338,7 @@ run verdict-green verdict
 ok
 grep -q '"ok": true' "$T/result.json" || fail "result.json is not ok"
 grep -q "\"head_sha\": \"$HEAD_SHA\"" "$T/result.json" || fail "result.json lacks the head sha"
-# the ref and sha the grading code came from (#1395): story-check refuses a result from an untrusted ref
+# the ref and sha the grading code came from (#1395): the verdict refuses an untrusted ref (tested below)
 grep -q '"grader_ref": "feat/audit-report-export"' "$T/result.json" || fail "result.json lacks grader_ref"
 grep -q "\"grader_sha\": \"$GRADER_SHA\"" "$T/result.json" || fail "result.json lacks grader_sha"
 
@@ -385,7 +385,7 @@ run no_plan_is_red verdict
 bad
 has "before it had a plan"
 grep -q '"ok": false' "$T/not-yet/deeper/result.json" || fail "no plan did not write a red result in a new folder"
-verdict() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --out "$T/result.json"; }
+verdict() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --grader-ref feat/audit-report-export --grader-sha "$GRADER_SHA" --out "$T/result.json"; }
 
 # a mutant that does not compile proves nothing: red in "mutant" mode, accepted in "base" mode
 printf '{"mode": "mutant", "issue": 5, "spec_sha256": "abc", "new_tests": ["t::a_new_test"]}' > "$PLAN"
@@ -503,7 +503,75 @@ PYEOF
   printf '%s\n' "$rs_block" | grep -q -E 'issues:[[:space:]]*read' || fail "the resolve job lost issues: read"
   bad_uses="$(grep -E '^[[:space:]]*-?[[:space:]]*uses:' "$T/wf" | grep -v -E '@[0-9a-f]{40}( |$)')"
   [ -z "$bad_uses" ] || { echo "$bad_uses" > "$T/out"; fail "an action is not pinned to a full commit sha"; }
+
+  # #1395: the verdict records where the grading code came from. A dispatch records the branch it ran
+  # on; a pull_request run records the PR's base branch (the grader checkout is the base's), not the
+  # merge ref.
+  grep -q -F "GRADER_REF: \${{ github.event_name == 'workflow_dispatch' && github.ref_name || github.base_ref }}" "$T/wf" \
+    || fail "GRADER_REF is not the dispatch branch, or the PR's base branch on pull_request"
+
+  # A PR may not track anything under grader/ (#1395). The grader checkout is written over the PR's tree,
+  # so a tracked grader/scripts/red-first.py would be restored from the PR's index by `git checkout -- .`
+  # in mutant mode and then run. Two defences: a step before the grader checkout that fails on any tracked
+  # grader/ file, and a restore that cannot reach grader/.
+  scenario="grader-dir-guard"
+  [ "$(grep -c -F 'git ls-files grader' "$T/wf")" -eq 1 ] || fail "the workflow must hold exactly one step that checks git ls-files grader"
+  guard_line="$(grep -F 'git ls-files grader' "$T/wf" | sed -E 's/^[[:space:]]*(-[[:space:]]*)?run:[[:space:]]*//')"
+  guard_no="$(grep -n -F 'git ls-files grader' "$T/wf" | head -1 | cut -d: -f1)"
+  second_grader_no="$(grep -n -E '^[[:space:]]+path:[[:space:]]*grader[[:space:]]*$' "$T/wf" | sed -n 2p | cut -d: -f1)"
+  { [ -n "$guard_no" ] && [ -n "$second_grader_no" ] && [ "$guard_no" -lt "$second_grader_no" ]; } \
+    || fail "the grader/ guard must come before the second grader checkout (the one in the red-first job)"
+  GUARD_REPO="$T/guard-repo"
+  mkdir -p "$GUARD_REPO/scripts"
+  ( cd "$GUARD_REPO" && git init -q -b main . && git config user.email t@t && git config user.name t
+    printf 'x\n' > scripts/other.sh && git add -A && git commit -q -m clean )
+  run a_pr_that_tracks_nothing_under_grader_passes_the_guard bash -c "cd '$GUARD_REPO' && $guard_line"
+  ok
+  mkdir -p "$GUARD_REPO/grader/scripts"
+  printf 'print("the PR own script")\n' > "$GUARD_REPO/grader/scripts/red-first.py"
+  git -C "$GUARD_REPO" add grader/scripts/red-first.py
+  git -C "$GUARD_REPO" commit -q -m "a PR that tracks the grader script"
+  run a_pr_that_tracks_grader_red_first_py_fails_the_guard bash -c "cd '$GUARD_REPO' && $guard_line"
+  bad
+  has "grader"
+
+  # The restore after the mutant run: with a tracked grader/ file (the guard failed to stop it), the
+  # grader's copy must survive and the PR's own file under src/ must be restored.
+  restore_line="$(grep -F 'git checkout -- .' "$T/wf" | sed -E 's/^[[:space:]]*//')"
+  [ -n "$restore_line" ] || fail "the mutant mode has no git checkout -- . restore"
+  printf 'the grader copy of the script\n' > "$GUARD_REPO/grader/scripts/red-first.py"
+  printf 'mutated\n' > "$GUARD_REPO/scripts/other.sh"
+  run the_mutant_restore_keeps_the_grader_copy bash -c "cd '$GUARD_REPO' && $restore_line"
+  ok
+  [ "$(cat "$GUARD_REPO/scripts/other.sh")" = "x" ] || fail "the restore did not undo the mutant"
+  [ "$(cat "$GUARD_REPO/grader/scripts/red-first.py")" = "the grader copy of the script" ] \
+    || fail "the restore replaced the grader's script with the PR's tracked copy"
 fi
+
+# ---- a result from an untrusted grader ref is refused (#1395) ---------------------------
+scenario="grader-ref-refusal"
+printf '{"mode": "base", "issue": 5, "spec_sha256": "abc", "new_tests": ["t::a_new_test"]}' > "$PLAN"
+reset_runs; junit "$T/first.xml" "foo::t" a_new_test fail; echo 100 > "$T/first.exit"
+junit "$T/headrun.xml" "foo::t" a_new_test pass; echo 0 > "$T/headrun.exit"
+verdict_ref() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --grader-ref "$1" --grader-sha "$GRADER_SHA" --out "$T/result.json"; }
+run verdict-on-main-is-accepted verdict_ref main
+ok
+grep -q '"grader_trusted": true' "$T/result.json" || fail "a result from main does not say the grader is trusted"
+run verdict-on-feat-is-accepted verdict_ref feat/audit-report-export
+ok
+for untrusted in "ci/1395-red-first-feat" "agent/1-2" "1400/merge" "main-evil" ""; do
+  run "verdict-refuses-grader-ref-[$untrusted]" verdict_ref "$untrusted"
+  bad
+  has "is not a trusted grader ref"
+  grep -q '"ok": false' "$T/result.json" || fail "a result from [$untrusted] is not red"
+  grep -q '"grader_trusted": false' "$T/result.json" || fail "a result from [$untrusted] does not say the grader is untrusted"
+  grep -q "is not a trusted grader ref" "$T/result.json" || fail "the reason in result.json does not name the refusal for [$untrusted]"
+done
+# the refusal also applies when the job stopped before it had a plan
+rm -f "$PLAN"
+run verdict-without-a-plan-and-an-untrusted-ref verdict_ref "ci/x"
+bad
+has "is not a trusted grader ref"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2

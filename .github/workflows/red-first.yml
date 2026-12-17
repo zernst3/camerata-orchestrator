@@ -116,6 +116,11 @@ jobs:
           ref: ${{ needs.resolve.outputs.head }}
           fetch-depth: 0
           persist-credentials: false
+      # A PR may not track anything under grader/ (#1395). The grader checkout below is written into
+      # that folder over the PR's tree; a tracked grader/ file would be the PR's own copy of a grading
+      # script, and the restore in mutant mode would bring it back. Fail before the checkout.
+      - name: Refuse a PR that tracks files under grader/
+        run: test -z "$(git ls-files grader)" || { echo "::error::this PR tracks files under grader/, which is the grading code's folder; remove them"; exit 1; }
       # The grading code, checked out apart from the PR's tree. Every script this job runs is from
       # here (red-first.py, red-first-run.sh and the ci-*.sh installers); nothing from the PR head
       # runs except the tests the story names and the build they need.
@@ -174,7 +179,7 @@ jobs:
         run: |
           python3 grader/scripts/red-first.py mutate --plan "$RUNNER_TEMP/rf/plan.json"
           ./grader/scripts/red-first-run.sh . "$RUNNER_TEMP/rf" first
-          git checkout -- .
+          git checkout -- . ':(exclude)grader'
           test -z "$(git status --porcelain --untracked-files=no)"
 
       # Both modes: the clean head. The new tests must pass here.
@@ -189,8 +194,10 @@ jobs:
         env:
           HEAD: ${{ needs.resolve.outputs.head }}
           # The ref and commit this run's workflow file and helper scripts come from. On a
-          # dispatch that is the trusted integration branch it was started on.
-          GRADER_REF: ${{ github.ref_name }}
+          # dispatch that is the branch it was started on; on `pull_request` the grader checkout is
+          # the PR's base, so it is the base branch. The verdict refuses a ref other than main or
+          # feat/audit-report-export.
+          GRADER_REF: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || github.base_ref }}
           GRADER_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.pull_request.base.sha }}
         run: python3 grader/scripts/red-first.py verdict --plan "$RUNNER_TEMP/rf/plan.json" --first "$RUNNER_TEMP/rf/first" --head-run "$RUNNER_TEMP/rf/head" --head "$HEAD" --grader-ref "$GRADER_REF" --grader-sha "$GRADER_SHA" --out "$RUNNER_TEMP/rf/result.json"
 

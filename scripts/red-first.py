@@ -42,6 +42,8 @@ PACKAGE_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 ROUND_BASE_PREFIXES = ("agent/", "claude/")
+# The only refs whose copy of this script and of the workflow may grade a PR (#1395).
+TRUSTED_GRADER_REFS = ("main", "feat/audit-report-export")
 KEYS = {"paths", "new_tests", "must_still_pass", "red_first", "mutant", "docs_required"}
 
 
@@ -369,9 +371,10 @@ def status_of(spec_name, run_data):
 
 def cmd_verdict(args):
     # grader_ref and grader_sha: where the grading code (this script and the workflow) came from.
-    # story-check.sh refuses a result whose grader_ref is not a trusted integration branch.
+    # This verdict refuses to be green when grader_ref is not a trusted integration branch, and says
+    # so in `reason` and in `grader_trusted`. The EM's reading of the result is outside this script.
     result = {"schema": 1, "head_sha": args.head, "grader_ref": args.grader_ref, "grader_sha": args.grader_sha,
-              "ok": False, "reason": "", "tests": []}
+              "grader_trusted": args.grader_ref in TRUSTED_GRADER_REFS, "ok": False, "reason": "", "tests": []}
     if not os.path.isfile(args.plan):
         result["reason"] = "the job stopped before it had a plan: read the job log"
     else:
@@ -397,6 +400,11 @@ def cmd_verdict(args):
             problems.append("a run did not finish (a step before it failed): read the job log")
         result["reason"] = "; ".join(problems)
         result["ok"] = not problems
+    if not result["grader_trusted"]:
+        refusal = "the grading code came from %r, which is not a trusted grader ref (%s): the result is refused" % (
+            args.grader_ref, " or ".join(TRUSTED_GRADER_REFS))
+        result["ok"] = False
+        result["reason"] = "; ".join(part for part in (result["reason"], refusal) if part)
     out_dir = os.path.dirname(args.out)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
