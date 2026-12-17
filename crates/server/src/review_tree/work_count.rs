@@ -74,7 +74,7 @@ pub(crate) const TOTAL: usize = Site::ALL.len();
 pub(crate) const COUNT: usize = TOTAL + 1;
 
 thread_local! {
-    static COUNTS: [Cell<u64>; COUNT] = [const { Cell::new(0) }; COUNT];
+    static COUNTS: [Cell<u64>; COUNT] = const { [const { Cell::new(0) }; COUNT] };
 }
 
 /// Count one comparison or row visit made at `site`, and one in the whole-pipeline total.
