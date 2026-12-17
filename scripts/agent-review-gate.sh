@@ -124,7 +124,9 @@ for n in $prs; do
     || refuse "could not read the closing issues of #${n}"
   from_body="$(printf '%s' "$pr_json" | jq -r '.body // ""' \
     | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)[: ]+#[0-9]{1,9}' | grep -oE '[0-9]+$' || true)"
-  issues="$(printf '%s\n%s\n' "$closing" "$from_body" | grep -E '^[0-9]{1,9}$' | awk '!seen[$0]++' | head -n 5 | tr '\n' ' ')"
+  # `|| true`: a PR that links no issue matches nothing, and under pipefail grep's exit 1 would end
+  # the gate with no message
+  issues="$(printf '%s\n%s\n' "$closing" "$from_body" | grep -E '^[0-9]{1,9}$' | awk '!seen[$0]++' | head -n 5 | tr '\n' ' ' || true)"
 
   pr_alone=false
   if printf '%s' "$pr_json" | jq -e '[.labels[].name] | index("review-alone") != null' > /dev/null; then pr_alone=true; fi
