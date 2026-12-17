@@ -14105,7 +14105,13 @@ reached in this order:
    cost of one piece (plus its joints calls). An agent finder run's later stages still open (the
    group review, the fix text of each repository) are priced from the plan's `later_stages` (#891):
    each part's figure less what its stored calls already cost, "projected at API prices by the
-   pre-flight". A part still open whose stored calls already cost its whole figure or more (the
+   pre-flight". Those figures scale by the problems the finder really found against the problems
+   the pre-flight assumed, through the same `cost_checkpoint::scaled_later_stages_usd` function
+   the live cost checkpoint uses (#1104): while the finder is open, the problems found so far are
+   first scaled to the planned pieces. More problems than assumed scales the figure up, never
+   under-counting. Each finished finder piece records its problem count in its stored piece; a
+   piece written before the count was recorded keeps the pre-flight figure standing rather than
+   scaling to zero. A part still open whose stored calls already cost its whole figure or more (the
    pre-flight under-guessed) has work left of a cost no figure knows: it is named after "not
    priced:" ("group review (its stored calls already cost its whole pre-flight figure, so what is
    left is not known)"), never priced at $0.00. Their calls owed again are in that figure, so they are not priced

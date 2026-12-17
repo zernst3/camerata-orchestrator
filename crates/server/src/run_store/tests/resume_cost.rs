@@ -108,6 +108,31 @@ fn store_finder_line(store: &RunStore, key: &str, model: &str, cost_usd: Option<
         .unwrap();
 }
 
+/// Keep a finder piece line that records how many problems the piece found.
+fn store_finder_piece_with_problems(
+    store: &RunStore,
+    key: &str,
+    model: &str,
+    cost_usd: f64,
+    problems: usize,
+) {
+    StageCheckpoint::new(&checkpoint_dir_of(store.dir()), "finder_acme/api")
+        .record_absorbed(&AbsorbedLine {
+            key: key.to_string(),
+            model: model.to_string(),
+            backend: "api".to_string(),
+            cost_usd: Some(cost_usd),
+            input_tokens: Some(5_000),
+            output_tokens: Some(500),
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            text: serde_json::json!({ "runs": [], "problems": problems }).to_string(),
+            members: Vec::new(),
+            batch_id: None,
+        })
+        .unwrap();
+}
+
 /// Set every part of the plan with `status`, the export to `export`.
 fn set_all(store: &RunStore, status: PartStatus, export: PartStatus) {
     {
@@ -707,5 +732,127 @@ fn a_later_stage_that_already_cost_its_figure_is_named_not_priced_never_free() {
     assert!(
         line.contains("not known") || line.contains("at least"),
         "{text}"
+    );
+}
+
+/// #1104: a resume scales the stages after the finder by the problems the finder really found,
+/// against the problems the pre-flight assumed, as the live cost checkpoint does. The finder
+/// finished all five pieces and found 6 of the 12 assumed problems, so the open group review and
+/// fix stage are priced at half their pre-flight figures: $0.80 x 6 / 12 = $0.40.
+#[test]
+#[serial_test::serial(process_env)]
+fn resume_scales_later_stages_by_problems_found() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    store.set_part("acme/api", PartKind::Fix, PartStatus::Failed, None);
+    for (i, problems) in [2usize, 1, 1, 1, 1].into_iter().enumerate() {
+        store_finder_piece_with_problems(
+            &store,
+            &format!("piece-{}", i + 1),
+            "claude-a",
+            0.4,
+            problems,
+        );
+    }
+    let estimate = estimate_of(&store);
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    assert!(
+        (estimate.usd - 0.4).abs() < 1e-9,
+        "scaled by the 6 problems found against 12 assumed: {estimate:?}"
+    );
+    assert!(
+        estimate.basis.contains("6") && estimate.basis.contains("12"),
+        "the basis names the problems found and assumed: {}",
+        estimate.basis
+    );
+    assert!(estimate_line(&estimate.render()).contains("up to $0.40"));
+}
+
+/// #1104: when the finder finds more problems than the pre-flight assumed, the resume scales the
+/// later stages up. It never caps them at the pre-flight figure, which would under-count.
+#[test]
+#[serial_test::serial(process_env)]
+fn resume_with_more_problems_than_assumed_never_under_counts() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    store.set_part("acme/api", PartKind::Fix, PartStatus::Failed, None);
+    // 24 problems found against 12 assumed: the $0.80 later stages become $1.60.
+    for (i, problems) in [5usize, 5, 5, 5, 4].into_iter().enumerate() {
+        store_finder_piece_with_problems(
+            &store,
+            &format!("piece-{}", i + 1),
+            "claude-a",
+            0.4,
+            problems,
+        );
+    }
+    let estimate = estimate_of(&store);
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    assert!(
+        (estimate.usd - 1.6).abs() < 1e-9,
+        "more problems than assumed scales the later stages up: {estimate:?}"
+    );
+    assert!(estimate.usd > 0.8, "{estimate:?}");
+    assert!(estimate_line(&estimate.render()).contains("up to $1.60"));
+}
+
+/// #1104, fail closed: a stored finder piece written before the problem count was recorded does
+/// not scale the later stages to nothing. The pre-flight figure stands.
+#[test]
+#[serial_test::serial(process_env)]
+fn resume_without_a_stored_problem_count_keeps_the_preflight_figure() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    store_finder_line(&store, "piece-1", "claude-a", Some(0.4));
+    let estimate = estimate_of(&store);
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    assert!(
+        (estimate.usd - 0.3).abs() < 1e-9,
+        "the pre-flight group review figure stands: {estimate:?}"
+    );
+    assert!(
+        !estimate.basis.contains("scaled"),
+        "no problem count was recorded: {}",
+        estimate.basis
+    );
+}
+
+/// #1104: the resume estimate and the live cost checkpoint give the same later stage figure for
+/// the same problems found, planned pieces and done pieces. Here the finder is open with 3 of 5
+/// pieces finished and 9 problems found, scaled to 15 over the 5 planned pieces against 12
+/// assumed: $0.80 x 15 / 12 = $1.00.
+#[test]
+#[serial_test::serial(process_env)]
+fn resume_and_live_checkpoint_give_the_same_later_stage_figure() {
+    let (_s, _g) = state_dir();
+    let mut plan = plan_with_later_stages();
+    plan.per_piece_usd = 0.25;
+    plan.joints_usd = 0.0;
+    let (_repo, store) = agent_run_under(plan, PartStatus::Pending);
+    for i in 0..3 {
+        store_finder_piece_with_problems(&store, &format!("piece-{}", i + 1), "claude-a", 0.25, 3);
+    }
+    let estimate = estimate_of(&store);
+    let live_later =
+        crate::cost_checkpoint::projected_total(&crate::cost_checkpoint::ProjectionInput {
+            later_stages_usd: 0.8,
+            assumed_problems: Some(12),
+            problems_found: 9,
+            pieces_done: 3,
+            pieces_planned: 5,
+            ..Default::default()
+        });
+    let finder_left = 2.0 * 0.25;
+    assert!(
+        (live_later - 1.0).abs() < 1e-9,
+        "the live checkpoint scales to $1.00: {live_later}"
+    );
+    assert!(
+        (estimate.usd - finder_left - live_later).abs() < 1e-9,
+        "resume later figure {} matches live {live_later}: {estimate:?}",
+        estimate.usd - finder_left
     );
 }

@@ -214,17 +214,44 @@ pub fn projected_total(i: &ProjectionInput) -> f64 {
     } else {
         i.preflight_per_piece_usd
     };
-    let problems = if i.pieces_done > 0 && i.pieces_planned > i.pieces_done {
-        i.problems_found as f64 * i.pieces_planned as f64 / i.pieces_done as f64
-    } else {
-        i.problems_found as f64
-    };
-    let later = match i.assumed_problems {
-        Some(assumed) if assumed > 0 => i.later_stages_usd * problems / assumed as f64,
-        _ => i.later_stages_usd,
-    };
+    let later = scaled_later_stages_usd(
+        i.later_stages_usd,
+        i.assumed_problems,
+        Some(i.problems_found),
+        i.pieces_done,
+        i.pieces_planned,
+    );
     let later = (later - i.later_spent_usd).max(0.0);
     i.spent_usd + i.pieces_left * per_piece + i.joints_usd + later
+}
+
+/// The figure for the stages after the finder, scaled by the problems the finder found against
+/// the problems the estimate assumed. While the finder is open (some pieces done of more
+/// planned), the problems found so far are scaled to the planned pieces first, as the live cost
+/// checkpoint always did. A missing count (`None`) leaves the pre-flight figure unscaled, so an
+/// old stored piece that recorded no count never turns the later stages into nothing. Shared by
+/// the live cost checkpoint ([`projected_total`]) and the resume estimate so both give one
+/// figure.
+#[must_use]
+pub(crate) fn scaled_later_stages_usd(
+    later_stages_usd: f64,
+    assumed_problems: Option<usize>,
+    problems_found: Option<usize>,
+    pieces_done: usize,
+    pieces_planned: usize,
+) -> f64 {
+    let Some(found) = problems_found else {
+        return later_stages_usd;
+    };
+    let problems = if pieces_done > 0 && pieces_planned > pieces_done {
+        found as f64 * pieces_planned as f64 / pieces_done as f64
+    } else {
+        found as f64
+    };
+    match assumed_problems {
+        Some(assumed) if assumed > 0 => later_stages_usd * problems / assumed as f64,
+        _ => later_stages_usd,
+    }
 }
 
 pub use camerata_api_types::cost_checkpoint::CostCheckpoint;

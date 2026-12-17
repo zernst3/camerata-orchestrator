@@ -111,6 +111,10 @@ impl Shared<'_> {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct StoredPiece {
     pub runs: Vec<AgentRun>,
+    /// How many problems the finished piece found. `None` on a line written before the count was
+    /// recorded, so a resume knows the count is not known rather than zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problems: Option<usize>,
 }
 
 /// What one piece produced.
