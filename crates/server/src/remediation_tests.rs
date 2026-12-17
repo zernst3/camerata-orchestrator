@@ -904,25 +904,34 @@ async fn the_work_set_refuses_a_bad_corpus_in_its_own_words() {
         ))
         .expect("inspection appended");
     let app = router(state.clone());
-    let (status, body) = send(
-        &app,
-        &format!("/api/projects/{}/remediation/plan", project.id),
-        serde_json::json!({ "dispositions": confirmed(&findings) }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-    let message = body["error"].as_str().unwrap_or_default();
+    for route in ["plan", "create"] {
+        let (status, body) = send(
+            &app,
+            &format!("/api/projects/{}/remediation/{route}", project.id),
+            serde_json::json!({ "dispositions": confirmed(&findings) }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{route}: {body}");
+        let message = body["error"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("No remediation work was planned."),
+            "{route}: {message}"
+        );
+        assert!(
+            message.contains("Restore the rules the inspection ran with"),
+            "{route}: {message}"
+        );
+        assert!(
+            !message.contains("Nothing was recorded"),
+            "{route}: {message}"
+        );
+        assert!(
+            !message.contains("decide the rows one at a time"),
+            "{route}: {message}"
+        );
+    }
     assert!(
-        message.contains("No remediation work was planned."),
-        "{message}"
-    );
-    assert!(
-        message.contains("Restore the rules the inspection ran with"),
-        "{message}"
-    );
-    assert!(!message.contains("Nothing was recorded"), "{message}");
-    assert!(
-        !message.contains("decide the rows one at a time"),
-        "{message}"
+        state.uow.list().is_empty(),
+        "a refused work set creates nothing"
     );
 }

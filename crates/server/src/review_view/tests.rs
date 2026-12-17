@@ -2086,3 +2086,80 @@ fn the_cache_key_changes_with_the_tool_that_found_a_row() {
         super::fix_counts_key(&b, None, "1")
     );
 }
+
+/// A kept row that is held since the group decision is not counted by the tree on a rule node or
+/// on an area node: `kept_own_after_holds` passes the bare `"fix:"` and `"rule:"` prefixes to the
+/// same hold check the apply route makes.
+#[test]
+fn a_held_kept_row_is_not_counted_on_a_rule_node_or_an_area_node() {
+    use camerata_api_types::review_view::{EngineCheckError, EngineCheckVerdict};
+
+    let report = sealed(
+        vec![
+            row("PLAIN-1", "src/alone.rs", 1, "medium"),
+            row("PLAIN-1", "src/other.rs", 2, "medium"),
+        ],
+        |_| {},
+    );
+    let alone = key_of(&report, "src/alone.rs");
+    let other = key_of(&report, "src/other.rs");
+    let tree = report.tree.as_ref().unwrap();
+    let rule = tree
+        .nodes
+        .iter()
+        .find(|n| n.level == NodeLevel::Rule)
+        .unwrap()
+        .id
+        .clone();
+    let area = tree
+        .nodes
+        .iter()
+        .find(|n| n.level == NodeLevel::Category)
+        .unwrap()
+        .id
+        .clone();
+    for node in [rule, area] {
+        let own = decision("dec-000001", &alone, DecisionState::Ignored, RUN);
+        let mut group = decision("dec-000002", &node, DecisionState::Confirmed, RUN);
+        group.scope = Scope::Node(node.clone());
+        group.applies_to = vec![other.clone()];
+        group.except = vec![alone.clone()];
+        group.kept_own = vec![alone.clone()];
+        let reviewed = apply_overlay(&report, &[own, group], &[], &[]);
+        let kept = |stores: &Stores| {
+            compose(&reviewed, stores, |c| {
+                c.tree()
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == node)
+                    .unwrap()
+                    .decision
+                    .as_ref()
+                    .unwrap()
+                    .kept_own
+            })
+        };
+        let mut stores = Stores::default();
+        stores.settings.sample_size_per_run = 0;
+        assert_eq!(
+            kept(&stores),
+            1,
+            "{node}: the kept row is counted while open"
+        );
+        stores.verdicts = vec![EngineCheckVerdict {
+            key: alone.clone(),
+            run_id: RUN.to_string(),
+            right: false,
+            wrong: Some(EngineCheckError::NotARealIssue),
+            correction: None,
+            by: "zach".to_string(),
+            at: "2026-11-04T09:00:00Z".to_string(),
+            carried_from: None,
+        }];
+        assert_eq!(
+            kept(&stores),
+            0,
+            "{node}: a kept row held by an Engine Check No is not counted"
+        );
+    }
+}
