@@ -128,7 +128,7 @@ before any real brief.
    `scripts/agent-build-check.sh` checks that the bundle holds only `agent/<issue>-<run_id>`, that
    the recorded start commit is in the history of `base` and under the bundle's tip (so the base may
    have moved on during the run), that there is at least one commit and that no commit touches a
-   protected path (`.github/`, `.claude/`, `CODEOWNERS`, `docs/CODEOWNERS`, `scripts/agent-build*`, `scripts/test-agent-build*`, `scripts/in-test-image.sh`,
+   protected path (`.github/`, `.claude/`, `CODEOWNERS`, `docs/CODEOWNERS`, `scripts/agent-build*`, `scripts/test-agent-build*`, `scripts/red-first*`, `scripts/in-test-image.sh`,
    `scripts/ci-free-disk.sh`, `ci/agent-build/`, `ci/test-image/`, `.agent-out/`, matched in any letter case, and any path with a character outside plain ASCII refuses the bundle, so agent commits may only use plain ASCII file names; paths are read NUL
    separated with renames off, so a rename or any file name is covered). `scripts/agent-build-publish.sh` pushes only that branch, opens a
    **draft** PR against `base` with the summary as the body (by `--body-file`, cut to a safe size)
@@ -149,6 +149,20 @@ warning. The file does not need to be on the default branch: `ui-checks.yml` and
 dispatched on feature branches before they reached `main`. GitHub also creates `pull_request` runs for
 the draft PR in an approval-required state; those held runs are expected noise, are never approved and
 expire after 30 days. Read the diff before you trust the result: CI runs the agent's code.
+
+**Red first (#1395).** The publish job also dispatches `red-first.yml`, but on the PR's BASE branch
+(`--ref <base>`, not the agent branch) with `-f pr=<PR number> -f head=<the head sha it just pushed>`.
+The red-first check is a guard: run from the base, the workflow file and `scripts/red-first.py` are
+the base's copy, so a builder's branch cannot change the check that judges it (and `scripts/red-first*`
+is a protected path, so a builder cannot edit it on its branch either). The run reads the PR's code
+only as the code under test. Its resolve job refuses, with a plain reason, a head that differs from
+`head`, a PR that is closed and a PR based on another branch than the run's. A PR that is not a
+`check:script` story ends green in seconds ("not a check:script story"). The `pull_request` copy of
+the job stays for PRs a person opens; on an agent PR it sits at `action_required`, which is expected
+and ignored by the EM's readiness check when a green dispatched run exists. This dispatch is separate
+and non-fatal like the three above. It needs the base branch's `red-first.yml` to carry
+`workflow_dispatch:` with the `pr` and `head` inputs, so the red-first feat PR must land first; until
+it does, GitHub refuses the dispatch and the publish run logs the warning and names it in the comment.
 
 ## What the log shows
 
