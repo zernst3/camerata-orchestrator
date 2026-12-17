@@ -16,11 +16,13 @@
 //!    Every upgrade Fix of the repository is beneath it, and so every package and advisory.
 //! 2. **Tool-fixable lint: one Task for each repository and tool**, "Apply the eslint
 //!    configuration with auto-fix in <repo>". A Fix is tool-fixable when every place of it still
-//!    to fix was found by one linter (eslint, ruff or clippy) and by nothing else, and every rule
-//!    it breaks is on the list of rules that linter's own automatic fix rewrites (the `LINTERS`
-//!    table below). The list is a fixed table in this file, because the stored rows do not say
-//!    whether the tool offered a fix for them. A security check of a linter is on no list. A
-//!    tool-fixable rule found in two repositories is two Tasks, one for each repository.
+//!    to fix was found by one linter (eslint, ruff or clippy) and by nothing else, and the tool
+//!    itself said it offered an automatic fix for every rule the Fix breaks: the tool's own word
+//!    recorded on the row at scan time ([`crate::onboard::Finding::tool_fixable`]: the `fix`
+//!    object of an ESLint message or Ruff's fix applicability or Clippy's machine applicable
+//!    suggestion). A row saved before the scan recorded the tool's word (`None`) keeps the fixed
+//!    table of rules `LINTERS` below. A tool-fixable rule found in two repositories is two
+//!    Tasks, one for each repository.
 //! 3. **The same rule in several Fixes: one Task.** Two or more of the Fixes the rules above left
 //!    whose main rule is the same rule are one Task named for the rule, whether they are in one
 //!    repository or in several, with no limit on how many. Each repository's Fix is beneath it,
@@ -36,7 +38,7 @@
 
 use std::collections::BTreeMap;
 
-use super::subgroups::FixFacts;
+use super::subgroups::{FixFacts, SiteFact};
 use super::vocabulary as v;
 use crate::review_tree::FixClass;
 
@@ -46,7 +48,8 @@ struct Linter {
     tool: &'static str,
     /// The command that applies the automatic fix.
     command: &'static str,
-    /// The rules the command rewrites by itself, as the tool names them.
+    /// The rules the command rewrites by itself, as the tool names them. Read only for rows
+    /// saved before the scan recorded the tool's own word ([`crate::onboard::Finding::tool_fixable`]).
     rules: &'static [&'static str],
 }
 
@@ -310,12 +313,27 @@ fn tool_fixable(g: &FixFacts) -> Option<&'static Linter> {
         return None;
     };
     let linter = LINTERS.iter().find(|l| l.tool.eq_ignore_ascii_case(tool))?;
-    // Every rule the Fix breaks is one the linter rewrites by itself.
-    let all_listed = !g.rules.is_empty()
-        && g.rules
+    if g.rules.is_empty() {
+        return None;
+    }
+    // Every rule the Fix breaks is one the tool said it offered a fix for, or one the fixed
+    // table lists when the row was saved before the scan recorded the tool's word.
+    let all_fixable = g.rules.iter().all(|rule| {
+        let on_table = linter.rules.contains(&rule.rule_id.as_str());
+        let sites: Vec<&SiteFact> = g
+            .to_do
             .iter()
-            .all(|r| linter.rules.contains(&r.rule_id.as_str()));
-    all_listed.then_some(linter)
+            .filter(|s| s.counted_rule_id == rule.rule_id)
+            .collect();
+        if sites.is_empty() {
+            // A rule only collapsed into another row has no row of its own to carry the tool's
+            // word, so it keeps the table.
+            on_table
+        } else {
+            sites.iter().all(|s| s.tool_fixable.unwrap_or(on_table))
+        }
+    });
+    all_fixable.then_some(linter)
 }
 
 fn severity_rank(severity: &str) -> u8 {
@@ -637,6 +655,7 @@ mod tests {
             // action.
             class: FixClass::InformationOnly,
             tool: tool.to_string(),
+            tool_fixable: None,
         };
         FixFacts {
             id: id.to_string(),
@@ -830,6 +849,66 @@ mod tests {
         for task in &tasks {
             assert_ne!(task.title, "All");
         }
+    }
+
+    /// A row that carries the tool's own word says whether the tool offered an automatic fix,
+    /// in place of the fixed table: a fixable rule the table lacks is tool-fixable.
+    #[test]
+    fn a_row_that_says_the_tool_offered_a_fix_is_tool_fixable_though_the_table_lacks_the_rule() {
+        let mut g = fix("aaa", "acme/web", "SYN-FIXABLE-1", "eslint", "Low");
+        g.to_do[0].tool_fixable = Some(true);
+        let tasks = drawn(&[g]);
+        assert_eq!(
+            tasks[0].kind,
+            TaskKind::Lint {
+                repo: "acme/web".to_string(),
+                tool: "eslint".to_string()
+            }
+        );
+    }
+
+    /// A row that says the tool offered no automatic fix is not tool-fixable, even when the
+    /// table lists the rule.
+    #[test]
+    fn a_row_that_says_the_tool_offered_no_fix_is_not_tool_fixable_though_the_table_lists_the_rule()
+    {
+        let mut g = fix("aaa", "acme/web", "semi", "eslint", "Low");
+        g.to_do[0].tool_fixable = Some(false);
+        let tasks = drawn(&[g]);
+        assert!(matches!(tasks[0].kind, TaskKind::OneFix { .. }));
+    }
+
+    /// A row saved before the scan recorded the tool's word keeps the fixed table.
+    #[test]
+    fn a_row_saved_before_the_tool_word_keeps_the_table() {
+        let listed = fix("aaa", "acme/web", "semi", "eslint", "Low");
+        let unlisted = fix("bbb", "acme/web", "no-eval", "eslint", "Low");
+        let tasks = drawn(&[listed, unlisted]);
+        assert_eq!(
+            tasks[0].kind,
+            TaskKind::Lint {
+                repo: "acme/web".to_string(),
+                tool: "eslint".to_string()
+            }
+        );
+        assert!(matches!(tasks[1].kind, TaskKind::OneFix { .. }));
+    }
+
+    /// Every place still to fix must say the tool offered a fix; one that says it did not
+    /// keeps the Fix out of the tool-fixable Task.
+    #[test]
+    fn every_place_of_a_fix_must_say_the_tool_offered_a_fix() {
+        let mut g = fix("aaa", "acme/web", "semi", "eslint", "Low");
+        g.to_do[0].tool_fixable = Some(true);
+        let mut other = g.to_do[0].clone();
+        other.site_id = "site-aaa-2".to_string();
+        other.path = "src/b.js".to_string();
+        other.line = 4;
+        other.tool_fixable = Some(false);
+        g.to_do.push(other);
+        g.to_do_places = 2;
+        let tasks = drawn(&[g]);
+        assert!(matches!(tasks[0].kind, TaskKind::OneFix { .. }));
     }
 
     #[test]
