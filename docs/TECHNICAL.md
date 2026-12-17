@@ -2434,16 +2434,17 @@ and the apply step) uses this module since #1197: a repository that is not on di
 `clone_repo`, one that is goes through `update::fetch_all_branches_reporting` and then
 `fast_forward_current_branch` (`git merge --ff-only refs/remotes/origin/<branch>`, local, given no
 token). So the token is on no command line, in no environment variable and in no URL on this path. A
-failed update is said in the checkout's status line (`... not updated`), never reported as current,
-and its line never keeps `clean`. The fast-forward follows the checked-out branch's namesake on
-`origin`; the old command followed the remote's default branch. A branch `origin` did not advertise
-in this fetch is left as it is and the status says `not updated: origin has no branch <name>`, even
-when an old `refs/remotes/origin/<name>` ref is still on disk. A detached HEAD says `not updated:
-HEAD is detached`, and a branch git cannot name says `not updated: the checked-out branch could not
-be read`. A refused fast-forward (a diverged branch or a dirty working tree) leaves the folder as it
+failed update is said in the checkout's status line (`... not updated`) and its line never keeps
+`clean`. The fast-forward follows the checked-out branch's namesake on `origin`; the old command
+followed the remote's default branch. A branch `origin` did not advertise in this fetch is left as
+it is and the status says `not updated: origin has no branch <name>`, even when an old
+`refs/remotes/origin/<name>` ref is still on disk. A detached HEAD says `not updated: HEAD is
+detached`, and a branch git cannot name says `not updated: the checked-out branch could not be
+read`. A refused fast-forward (a diverged branch or a dirty working tree) leaves the folder as it
 is and the status says `not updated: <reason>`: divergence is decided by `git merge-base
 --is-ancestor`, never by searching git's message, which lists the paths it would overwrite (a file
-named `docs/divergence.md` is reported as uncommitted changes). The other network steps of
+named `docs/divergence.md` is reported as uncommitted changes). Any other refusal shows git's first
+line after it is scrubbed of the token. The other network steps of
 `workspace.rs` (`pull_branch`, `fetch_branch`, push) still put the token in the address of the one
 `git` command. In a test build `github_remote_url` maps the plain
 address through `workspace::test_seams::rewrite_remote` to a `TestRemote`;
@@ -2461,7 +2462,8 @@ apply unchanged.
 and environment, in the requests, in the clone's files, in the log and in each failure's text, for the
 clone, the pull, a bad address, refused credentials, an unreachable host, an existing folder, a
 branch with no namesake on origin, a detached HEAD, a branch that cannot be read, a diverged branch,
-uncommitted changes to a file named `docs/divergence.md`, an old clone whose `.git/config` holds the
+uncommitted changes to a file named `docs/divergence.md`, a refused merge that falls back to git's
+first line, each return of `fast_forward_failure_reason`, an old clone whose `.git/config` holds the
 token and a repository the remote answers 404 for),
 `add_by_url/*_tests.rs` (engine, store, routes), the component tests in
 `repo_address_tests.rs`, and the click-through `crates/ui/tests/clickthrough/add_by_url.rs` (a clone from
