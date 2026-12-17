@@ -404,63 +404,63 @@ pub(in crate::cockpit) fn WorkItemDetail(
                                 oninput: move |e| parent_input.set(e.value()),
                             }
                             div { class: "delivery-control",
-                            button {
-                                class: "btn-edit-sm",
-                                "data-control": crate::delivery_notice::CTRL_SET_PARENT,
-                                disabled: setting_parent() || parent_input().trim().is_empty(),
-                                onclick: {
-                                    let wid = item.id.clone();
-                                    move |_| {
-                                        let wid = wid.clone();
-                                        let number = parent_input().trim().to_string();
-                                        let toasts = toasts;
-                                        let on_set_parent = on_set_parent;
-                                        setting_parent.set(true);
-                                        set_parent_notice.set(None);
-                                        spawn(async move {
-                                            match set_work_item_parent(&wid, &number).await {
-                                                Delivery::Done(Ok(())) => {
-                                                    crate::toast::push_toast(
-                                                        toasts,
-                                                        crate::toast::ToastKind::Info,
-                                                        format!("Set parent to #{}.", number.trim_start_matches('#')),
-                                                    );
-                                                    parent_input.set(String::new());
-                                                    setting_parent.set(false);
-                                                    // Re-pull so the grouping reflects the new linkage.
-                                                    on_set_parent.call(());
+                                button {
+                                    class: "btn-edit-sm",
+                                    "data-control": crate::delivery_notice::CTRL_SET_PARENT,
+                                    disabled: setting_parent() || parent_input().trim().is_empty(),
+                                    onclick: {
+                                        let wid = item.id.clone();
+                                        move |_| {
+                                            let wid = wid.clone();
+                                            let number = parent_input().trim().to_string();
+                                            let toasts = toasts;
+                                            let on_set_parent = on_set_parent;
+                                            setting_parent.set(true);
+                                            set_parent_notice.set(None);
+                                            spawn(async move {
+                                                match set_work_item_parent(&wid, &number).await {
+                                                    Delivery::Done(Ok(())) => {
+                                                        crate::toast::push_toast(
+                                                            toasts,
+                                                            crate::toast::ToastKind::Info,
+                                                            format!("Set parent to #{}.", number.trim_start_matches('#')),
+                                                        );
+                                                        parent_input.set(String::new());
+                                                        setting_parent.set(false);
+                                                        // Re-pull so the grouping reflects the new linkage.
+                                                        on_set_parent.call(());
+                                                    }
+                                                    Delivery::Done(Err(msg)) => {
+                                                        crate::toast::push_toast(
+                                                            toasts,
+                                                            crate::toast::ToastKind::Warning,
+                                                            msg,
+                                                        );
+                                                        setting_parent.set(false);
+                                                    }
+                                                    // Refused on a client engagement: the notice under the
+                                                    // control, and the typed number stays (#1097).
+                                                    Delivery::Refused(notice) => {
+                                                        set_parent_notice.set(Some(notice));
+                                                        setting_parent.set(false);
+                                                    }
+                                                    Delivery::Failed => {
+                                                        crate::toast::push_toast(
+                                                            toasts,
+                                                            crate::toast::ToastKind::Warning,
+                                                            "Could not set parent.".to_string(),
+                                                        );
+                                                        setting_parent.set(false);
+                                                    }
                                                 }
-                                                Delivery::Done(Err(msg)) => {
-                                                    crate::toast::push_toast(
-                                                        toasts,
-                                                        crate::toast::ToastKind::Warning,
-                                                        msg,
-                                                    );
-                                                    setting_parent.set(false);
-                                                }
-                                                // Refused on a client engagement: the notice under the
-                                                // control, and the typed number stays (#1097).
-                                                Delivery::Refused(notice) => {
-                                                    set_parent_notice.set(Some(notice));
-                                                    setting_parent.set(false);
-                                                }
-                                                Delivery::Failed => {
-                                                    crate::toast::push_toast(
-                                                        toasts,
-                                                        crate::toast::ToastKind::Warning,
-                                                        "Could not set parent.".to_string(),
-                                                    );
-                                                    setting_parent.set(false);
-                                                }
-                                            }
-                                        });
-                                    }
-                                },
-                                if setting_parent() { "Setting…" } else { "Set parent" }
-                            }
-                            if let Some(notice) = set_parent_notice() {
-                                crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_SET_PARENT.to_string() }
-                            }
+                                            });
+                                        }
+                                    },
+                                    if setting_parent() { "Setting…" } else { "Set parent" }
+                                }
+                                if let Some(notice) = set_parent_notice() {
+                                    crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_SET_PARENT.to_string() }
+                                }
                             }
                         }
                     }
