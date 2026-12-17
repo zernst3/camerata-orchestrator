@@ -340,15 +340,15 @@ pub(super) fn has_option(construction: Node<'_>, keys: &[&str], source: &str) ->
         .is_some_and(|arg| arg.kind() == "object" && keys.iter().any(|k| has_key(arg, k, source)))
 }
 
-/// The index of the first of a call's first three arguments that is an options object with a
-/// `model` key, `None` when none is (#998).
-pub(super) fn model_key_position(call: Node<'_>, source: &str) -> Option<usize> {
+/// The index of the first of a call's first three arguments that is an options object with one
+/// of `keys`, `None` when none is (#998, #1065).
+pub(super) fn model_key_position(call: Node<'_>, keys: &[&str], source: &str) -> Option<usize> {
     let args = call.child_by_field_name("arguments")?;
     named_children(args)
         .into_iter()
         .take(3)
         .map(unwrap)
-        .position(|arg| arg.kind() == "object" && has_key(arg, "model", source))
+        .position(|arg| arg.kind() == "object" && keys.iter().any(|k| has_key(arg, k, source)))
 }
 
 /// The Vercel AI SDK's model value: a provider function call (`openai("id")`,
