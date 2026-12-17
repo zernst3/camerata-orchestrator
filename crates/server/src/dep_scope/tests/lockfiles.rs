@@ -1,7 +1,10 @@
 //! The scope read from `Pipfile.lock`, `composer.lock` and `poetry.lock` (#692 follow-up).
 //! Small hand-written fixtures under synthetic names (acme-*), read offline.
 //!
-//! `pnpm-lock.yaml` and `bun.lock` stay unknown here: see the module docs of `dep_scope`.
+//! Only what a tool-written lockfile showed is read: `Pipfile.lock` `default` entries and
+//! Poetry's `groups = ["main"]`. Pipfile `develop` entries, any other Pipfile top-level section,
+//! any other Poetry group value and every `composer.lock` stay unknown until a tool-written file
+//! shows them. `pnpm-lock.yaml` and `bun.lock` stay unknown too.
 
 use super::*;
 
@@ -18,17 +21,18 @@ const PIPFILE_LOCK: &str = r#"{
 }"#;
 
 #[test]
-fn a_pipfile_develop_package_is_development() {
+fn a_pipfile_develop_package_is_unknown() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "Pipfile.lock", PIPFILE_LOCK);
     let f = settled(
         dir.path(),
         advisory("Pipfile.lock", "acme-lint@3.1.0", "high", "GHSA-pf-1"),
     );
-    assert_eq!(scope_of(&f), "development");
-    // The lockfile cannot show an install step (a source build runs code), so nothing is lowered.
+    // No `develop` entry was seen in a Pipfile-written lockfile, so it stays unknown.
+    assert_eq!(scope_of(&f), "unknown");
     assert_eq!(f.severity, "high");
-    assert!(f.detail.contains(NOT_LOWERED_SENTENCE), "{}", f.detail);
+    assert!(!f.detail.contains("Dependency scope"), "{}", f.detail);
+    assert!(!f.detail.contains(NOT_LOWERED_SENTENCE), "{}", f.detail);
 }
 
 #[test]
@@ -45,6 +49,7 @@ fn a_pipfile_default_package_is_production() {
 
 #[test]
 fn a_pipfile_package_in_both_sections_is_production_under_any_spelling_of_its_name() {
+    // The `default` entry proves it ships; the unknown `develop` entry does not undo that.
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "Pipfile.lock", PIPFILE_LOCK);
     for coord in [
@@ -57,6 +62,36 @@ fn a_pipfile_package_in_both_sections_is_production_under_any_spelling_of_its_na
             advisory("Pipfile.lock", coord, "high", "GHSA-pf-3"),
         );
         assert_eq!(scope_of(&f), "production", "{coord}");
+    }
+}
+
+#[test]
+fn a_pipfile_name_in_another_top_level_section_is_unknown() {
+    // A section other than `_meta`, `default` and `develop` was not seen, so a name in one is
+    // unknown even when `default` also lists it under another spelling (`Acme_Web` here).
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "Pipfile.lock",
+        r#"{
+            "_meta": { "pipfile-spec": 6 },
+            "default": {
+                "acme-web": { "version": "==2.6.1" }
+            },
+            "develop": {},
+            "custom": {
+                "Acme_Web": { "version": "==2.6.1" },
+                "acme-other": { "version": "==1.0.0" }
+            }
+        }"#,
+    );
+    for coord in ["acme-web@2.6.1", "acme-other@1.0.0"] {
+        let f = settled(
+            dir.path(),
+            advisory("Pipfile.lock", coord, "high", "GHSA-pf-7"),
+        );
+        assert_eq!(scope_of(&f), "unknown", "{coord}");
+        assert_eq!(f.severity, "high", "{coord}");
     }
 }
 
@@ -113,20 +148,22 @@ const COMPOSER_LOCK: &str = r#"{
 }"#;
 
 #[test]
-fn a_composer_packages_dev_entry_is_development() {
+fn a_composer_packages_dev_entry_is_unknown() {
+    // No Composer-written lockfile was seen, so `packages-dev` gives no scope.
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "composer.lock", COMPOSER_LOCK);
     let f = settled(
         dir.path(),
         advisory("composer.lock", "acme/lint@3.1.0", "high", "GHSA-cp-1"),
     );
-    assert_eq!(scope_of(&f), "development");
+    assert_eq!(scope_of(&f), "unknown");
     assert_eq!(f.severity, "high");
-    assert!(f.detail.contains(NOT_LOWERED_SENTENCE), "{}", f.detail);
+    assert!(!f.detail.contains("Dependency scope"), "{}", f.detail);
+    assert!(!f.detail.contains(NOT_LOWERED_SENTENCE), "{}", f.detail);
 }
 
 #[test]
-fn a_composer_packages_entry_is_production_with_or_without_the_v_prefix() {
+fn a_composer_packages_entry_is_unknown_with_or_without_the_v_prefix() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "composer.lock", COMPOSER_LOCK);
     for coord in ["acme/web@v2.6.1", "acme/web@2.6.1"] {
@@ -134,19 +171,19 @@ fn a_composer_packages_entry_is_production_with_or_without_the_v_prefix() {
             dir.path(),
             advisory("composer.lock", coord, "high", "GHSA-cp-2"),
         );
-        assert_eq!(scope_of(&f), "production", "{coord}");
+        assert_eq!(scope_of(&f), "unknown", "{coord}");
     }
 }
 
 #[test]
-fn a_composer_package_in_both_lists_is_production() {
+fn a_composer_package_in_both_lists_is_unknown() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "composer.lock", COMPOSER_LOCK);
     let f = settled(
         dir.path(),
         advisory("composer.lock", "acme/shared@1.0.0", "high", "GHSA-cp-3"),
     );
-    assert_eq!(scope_of(&f), "production");
+    assert_eq!(scope_of(&f), "unknown");
 }
 
 #[test]
@@ -197,34 +234,47 @@ lock-version = "2.1"
 "#;
 
 #[test]
-fn a_poetry_dev_group_package_is_development() {
+fn a_poetry_dev_group_package_is_unknown() {
+    // No Poetry-written lockfile with a development group was seen, so it stays unknown.
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "poetry.lock", POETRY_LOCK);
     let f = settled(
         dir.path(),
         advisory("poetry.lock", "acme-lint@3.1.0", "high", "GHSA-po-1"),
     );
-    assert_eq!(scope_of(&f), "development");
+    assert_eq!(scope_of(&f), "unknown");
     assert_eq!(f.severity, "high");
-    assert!(f.detail.contains(NOT_LOWERED_SENTENCE), "{}", f.detail);
+    assert!(!f.detail.contains("Dependency scope"), "{}", f.detail);
+    assert!(!f.detail.contains(NOT_LOWERED_SENTENCE), "{}", f.detail);
 }
 
 #[test]
 fn a_poetry_main_group_package_is_production() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "poetry.lock", POETRY_LOCK);
-    for coord in ["acme-web@2.6.1", "acme-shared@1.0.0"] {
-        let f = settled(
-            dir.path(),
-            advisory("poetry.lock", coord, "high", "GHSA-po-2"),
-        );
-        assert_eq!(scope_of(&f), "production", "{coord}");
-    }
+    let f = settled(
+        dir.path(),
+        advisory("poetry.lock", "acme-web@2.6.1", "high", "GHSA-po-2"),
+    );
+    assert_eq!(scope_of(&f), "production");
+}
+
+#[test]
+fn a_poetry_package_in_main_and_another_group_is_unknown() {
+    // Only `groups = ["main"]` was seen, never `main` beside another group.
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "poetry.lock", POETRY_LOCK);
+    let f = settled(
+        dir.path(),
+        advisory("poetry.lock", "acme-shared@1.0.0", "high", "GHSA-po-2b"),
+    );
+    assert_eq!(scope_of(&f), "unknown");
+    assert_eq!(f.severity, "high");
 }
 
 #[test]
 fn a_poetry_group_that_is_not_main_or_dev_stays_unknown() {
-    // A custom group may be installed in a deployment: only `dev` is read as development.
+    // Only `groups = ["main"]` was seen in a Poetry-written lockfile.
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "poetry.lock", POETRY_LOCK);
     let f = settled(
@@ -277,9 +327,9 @@ fn a_poetry_package_name_is_matched_the_way_python_does() {
     write(dir.path(), "poetry.lock", POETRY_LOCK);
     let f = settled(
         dir.path(),
-        advisory("poetry.lock", "Acme_Lint@3.1.0", "high", "GHSA-po-5"),
+        advisory("poetry.lock", "Acme_Web@2.6.1", "high", "GHSA-po-5"),
     );
-    assert_eq!(scope_of(&f), "development");
+    assert_eq!(scope_of(&f), "production");
 }
 
 #[test]
@@ -288,7 +338,7 @@ fn a_poetry_lock_nested_too_deep_is_unknown_and_named_not_read() {
     let limit = camerata_ai_detect::toml_guard::MAX_TOML_NESTING;
     let dir = tempfile::tempdir().unwrap();
     let deep = format!(
-        "deep = {}1{}\n\n[[package]]\nname = \"acme-lint\"\nversion = \"3.1.0\"\ngroups = [\"dev\"]\n",
+        "deep = {}1{}\n\n[[package]]\nname = \"acme-lint\"\nversion = \"3.1.0\"\ngroups = [\"main\"]\n",
         "[".repeat(limit + 1),
         "]".repeat(limit + 1)
     );

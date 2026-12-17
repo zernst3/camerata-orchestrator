@@ -1,28 +1,36 @@
-//! Scope from the lockfiles that record a group for each package: `Pipfile.lock`,
-//! `composer.lock` and `poetry.lock` (a follow-up to #692).
+//! Scope from `Pipfile.lock`, `composer.lock` and `poetry.lock` (a follow-up to #692).
 //!
-//! None of the three has a tree to walk: the file says which group a package was locked for, and
-//! a package listed in a production group and a development group is production (the merge rule
-//! of [`Scope`]). Every shape the file does not show plainly is unknown, never development:
-//! development is read only from what the file proves.
+//! None of the three has a tree to walk: the file says which group a package was locked for. A
+//! package listed as both production and unknown is production, except two cases that read
+//! unknown: a Pipfile name in any top-level section other than `_meta`, `default` and `develop`,
+//! or a Poetry package with `groups = ["main", "dev"]` (any group value other than exactly
+//! `["main"]`). Every shape the file does not show plainly is unknown, never development:
+//! development is read only from what a tool-written file proves.
 //!
-//! Sources. This run had no network, so the formats were checked against files written by the
-//! tools themselves and not against their web docs:
+//! What was seen. This run had no network and no doc page was read, so each format is read only
+//! from what lockfiles written by the tools themselves showed (ORCH-TRAINING-CUTOFF-1):
 //!
-//! * `Pipfile.lock` (Pipenv): JSON with a `default` and a `develop` object, each `name -> entry`
-//!   with `"version": "==x.y.z"` for a pinned package, as written in a lockfile shipped in the
-//!   `cisco.meraki` Ansible collection (`develop` is `{}` when there is no dev package).
-//! * `composer.lock` (Composer): JSON with a `packages` and a `packages-dev` array of
-//!   `{ "name", "version" }`, as written by `composer update` (version 2.x) for a path package
-//!   required once under `require` and once under `require-dev`. The file's own `_readme` points
-//!   to <https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies>.
-//! * `poetry.lock` (Poetry): TOML `[[package]]` tables. Poetry 2.x writes `groups = ["main"]` in
-//!   each, as seen in a lockfile written by Poetry 2.2.1 (`lock-version = "2.1"`). A lockfile
-//!   without a `groups` key (an older Poetry) gives no scope.
+//! * `Pipfile.lock` (Pipenv): two files shipped in installed Ansible collections, each with
+//!   `_meta`, `default` and `develop` (`default` entries carry `"version": "==x.y.z"`, and
+//!   `develop` was empty in both). So a `default` entry is production. Every `develop` entry is
+//!   unknown because no `develop` entry was seen. A name that appears in any top-level section
+//!   other than `_meta`, `default` and `develop` is unknown. Both `default` and `develop` must
+//!   be objects, or nothing is claimed.
+//! * `composer.lock` (Composer): no Composer-written lockfile was seen, so every entry is
+//!   unknown. `packages` and `packages-dev` stay unread until a Composer-written file is seen.
+//! * `poetry.lock` (Poetry): one file written by Poetry 2.2.1 (`lock-version = "2.1"`) shipped
+//!   in an installed Ansible collection; every package had `groups = ["main"]`. So a package
+//!   whose `groups` is exactly `["main"]` is production. Any other group value (a development
+//!   group, a custom group, `main` beside another group, an empty or non-array `groups`) and a
+//!   package with no `groups` key are unknown.
+//!
+//! `pnpm-lock.yaml` and `bun.lock` are not read and stay unknown.
 //!
 //! None of these lockfiles records whether a package runs code when it installs (a source build,
 //! a plugin script), so none of them counts as install-checked and a development-only row is
 //! scoped but not lowered.
+
+use std::collections::BTreeSet;
 
 use super::{Facts, Fold, Index, Scope};
 
@@ -43,132 +51,64 @@ fn facts(scope: Scope) -> Facts {
     }
 }
 
-/// `(name, version)` of one entry; the version is `None` when the entry does not pin one.
-type Entry<'a> = (&'a str, Option<String>);
-
-/// A group of locked packages, and the scope the file gives all of them.
-struct Group<'a> {
-    scope: Scope,
-    entries: Vec<Entry<'a>>,
-}
-
-/// Index the groups: production first, so a development entry sharing a name with a production
-/// entry whose version is not pinned (a git or path source) is unknown, not development.
-fn from_groups(fold: Fold, groups: &[Group<'_>]) -> Index {
-    let mut index = index(fold);
-    let unpinned_production: Vec<String> = groups
-        .iter()
-        .filter(|g| g.scope == Scope::Production)
-        .flat_map(|g| g.entries.iter())
-        .filter(|(_, v)| v.is_none())
-        .map(|(n, _)| fold.name(n))
-        .collect();
-    for group in groups {
-        for (name, version) in &group.entries {
-            let Some(version) = version else { continue };
-            let scope = if group.scope == Scope::Development
-                && unpinned_production.contains(&fold.name(name))
-            {
-                Scope::Unknown
-            } else {
-                group.scope
-            };
-            index.add(name, version, facts(scope));
-        }
-    }
-    index
-}
-
-/// `Pipfile.lock`. Both `default` and `develop` must be objects, or nothing is claimed.
+/// `Pipfile.lock`. Both `default` and `develop` must be objects, or nothing is claimed. A
+/// `default` entry is production. Every `develop` entry is unknown because no `develop` entry
+/// was seen in a tool-written file. A name in any top-level section other than `_meta`,
+/// `default` and `develop` is unknown, even when `default` also lists it.
 pub(super) fn pipfile_index(lock: &str) -> Index {
     let Ok(doc) = serde_json::from_str::<serde_json::Value>(lock) else {
         return index(Fold::Python);
     };
-    let (Some(default), Some(develop)) = (
+    let (Some(default), Some(_develop)) = (
         doc.get("default").and_then(|d| d.as_object()),
         doc.get("develop").and_then(|d| d.as_object()),
     ) else {
         return index(Fold::Python);
     };
-    fn entries(section: &serde_json::Map<String, serde_json::Value>) -> Vec<Entry<'_>> {
-        section
-            .iter()
-            .map(|(name, entry)| {
-                let version = entry
-                    .get("version")
-                    .and_then(|v| v.as_str())
-                    .and_then(|v| v.strip_prefix("=="))
-                    .filter(|v| !v.is_empty())
-                    .map(str::to_string);
-                (name.as_str(), version)
-            })
-            .collect()
+    let fold = Fold::Python;
+    let extra: BTreeSet<String> = doc
+        .as_object()
+        .into_iter()
+        .flat_map(|top| top.iter())
+        .filter(|(key, _)| !matches!(key.as_str(), "_meta" | "default" | "develop"))
+        .filter_map(|(_, section)| section.as_object())
+        .flat_map(|section| section.keys())
+        .map(|name| fold.name(name))
+        .collect();
+    let mut index = index(fold);
+    for (name, entry) in default {
+        if extra.contains(&fold.name(name)) {
+            continue;
+        }
+        let version = entry
+            .get("version")
+            .and_then(|v| v.as_str())
+            .and_then(|v| v.strip_prefix("=="))
+            .filter(|v| !v.is_empty())
+            .map(str::to_string);
+        if let Some(version) = version {
+            index.add(name, &version, facts(Scope::Production));
+        }
     }
-    from_groups(
-        Fold::Python,
-        &[
-            Group {
-                scope: Scope::Production,
-                entries: entries(default),
-            },
-            Group {
-                scope: Scope::Development,
-                entries: entries(develop),
-            },
-        ],
-    )
+    index
 }
 
-/// `composer.lock`. Both `packages` and `packages-dev` must be arrays, or nothing is claimed.
-pub(super) fn composer_index(lock: &str) -> Index {
-    let Ok(doc) = serde_json::from_str::<serde_json::Value>(lock) else {
-        return index(Fold::Composer);
-    };
-    let (Some(packages), Some(dev)) = (
-        doc.get("packages").and_then(|d| d.as_array()),
-        doc.get("packages-dev").and_then(|d| d.as_array()),
-    ) else {
-        return index(Fold::Composer);
-    };
-    fn entries(list: &[serde_json::Value]) -> Vec<Entry<'_>> {
-        list.iter()
-            .filter_map(|p| {
-                let name = p.get("name").and_then(|n| n.as_str())?;
-                let version = p
-                    .get("version")
-                    .and_then(|v| v.as_str())
-                    .filter(|v| !v.is_empty())
-                    .map(str::to_string);
-                Some((name, version))
-            })
-            .collect()
-    }
-    from_groups(
-        Fold::Composer,
-        &[
-            Group {
-                scope: Scope::Production,
-                entries: entries(packages),
-            },
-            Group {
-                scope: Scope::Development,
-                entries: entries(dev),
-            },
-        ],
-    )
+/// `composer.lock`. No Composer-written lockfile was seen, so the file gives no scope: every
+/// entry is unknown (ORCH-TRAINING-CUTOFF-1, fail closed).
+pub(super) fn composer_index(_lock: &str) -> Index {
+    Index::default()
 }
 
-/// The scope a Poetry package's `groups` give: production when `main` is among them, development
-/// when `dev` is the only group, otherwise unknown (a custom group may be installed when the
-/// project is deployed, and a package with no `groups` was locked by a Poetry that did not say).
+/// The scope a Poetry package's `groups` give: production when `groups` is exactly `["main"]`,
+/// the only value seen in a Poetry-written lockfile; any other value or no `groups` key is
+/// unknown.
 fn poetry_scope(package: &toml::Table) -> Scope {
     let Some(groups) = package.get("groups").and_then(|g| g.as_array()) else {
         return Scope::Unknown;
     };
     let names: Option<Vec<&str>> = groups.iter().map(|g| g.as_str()).collect();
-    match names {
-        Some(names) if names.contains(&"main") => Scope::Production,
-        Some(names) if !names.is_empty() && names.iter().all(|g| *g == "dev") => Scope::Development,
+    match names.as_deref() {
+        Some(["main"]) => Scope::Production,
         _ => Scope::Unknown,
     }
 }

@@ -4234,11 +4234,14 @@ advisory with no published rating. Scope is read from the inspected folder: `pac
 dev), classic `yarn.lock` (unknown when a workspace member could not be read), `Cargo.lock` with
 the `Cargo.toml` of every local package (unknown for the whole lockfile when one was not read or a
 dependency cannot be resolved) and `pubspec.lock` (`direct dev` is unknown: the lockfile has no
-tree), `Pipfile.lock` (`default` and `develop`), `composer.lock` (`packages` and `packages-dev`) and
-`poetry.lock` (only when each package names its `groups`: `main` is production, `dev` alone is
-development, a Poetry lockfile without groups or with another group is unknown). A package in both
-a production and a development group is production. `pnpm-lock.yaml`, `bun.lock` and other lockfiles
-are unknown. `--recheck-saved` applies it to a saved inspection with no
+tree). `Pipfile.lock` gives production for a `default` entry and unknown for a `develop` entry or
+for a name in any other top-level section. `poetry.lock` gives production only for
+`groups = ["main"]` and unknown for any other group value or no `groups` key. `composer.lock` is
+unknown (no Composer-written lockfile was seen). A package listed as both production and unknown is
+production, except two cases that read unknown: a Pipfile name in any top-level section other than
+`_meta`, `default` and `develop`, or a Poetry package with `groups = ["main", "dev"]` (any group
+value other than exactly `["main"]`). `pnpm-lock.yaml`, `bun.lock` and other lockfiles are unknown.
+`--recheck-saved` applies it to a saved inspection with no
 model call; what the lockfile now reads wins over what an earlier read stored, and a clone with no
 lockfile gives a transitive package unknown scope. The severity feeds the High and Critical triage
 rules, the Task counts and the release gate's counts check, which all read the lowered severity.
