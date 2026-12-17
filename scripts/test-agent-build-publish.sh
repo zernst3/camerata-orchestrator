@@ -36,7 +36,7 @@ case "$1 $2" in
     done
     echo "https://github.com/o/r/pull/99" ;;
   "workflow run")
-    [ -z "${STUB_FAIL_DISPATCH:-}" ] || { echo "stub: dispatch failed" >&2; exit 1; } ;;
+    case "$3" in "${STUB_FAIL_DISPATCH:-@none@}") echo "stub: dispatch failed" >&2; exit 1 ;; esac ;;
 esac
 STUB
 chmod +x "$base/bin/gh"
@@ -117,8 +117,11 @@ grep -q '\[--head\] \[agent/7-555\]' "$base/gh.log" || fail "PR head wrong"
 grep -q '\[--body-file\]' "$base/gh.log" || fail "PR body not passed by file"
 grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "no issue comment"
 # the draft PR gets a CI run: ci.yml is dispatched on the agent branch, after the PR exists
-grep -q '\[workflow\] \[run\] \[ci.yml\] \[--repo\] \[o/r\] \[--ref\] \[agent/7-555\]' "$base/gh.log" || fail "CI was not dispatched on the agent branch"
-[ "$(grep -n 'workflow\] \[run' "$base/gh.log" | cut -d: -f1)" -gt "$(grep -n 'pr\] \[create' "$base/gh.log" | cut -d: -f1)" ] || fail "CI dispatched before the PR"
+for wf in ci.yml ui-checks.yml script-tests.yml; do
+  grep -qF "[workflow] [run] [$wf] [--repo] [o/r] [--ref] [agent/7-555]" "$base/gh.log" || fail "$wf was not dispatched on the agent branch"
+done
+[ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 3 ] || fail "expected exactly three dispatches"
+[ "$(grep -n 'workflow\] \[run' "$base/gh.log" | head -1 | cut -d: -f1)" -gt "$(grep -n 'pr\] \[create' "$base/gh.log" | head -1 | cut -d: -f1)" ] || fail "CI dispatched before the PR"
 START="$NEW_TIP"   # later bundles are cut from the new tip
 
 # @mentions in the summary ping nobody: a zero-width space follows every @ in the PR body
@@ -257,11 +260,15 @@ reset_origin; : > "$base/gh.log"
 STUB_FAIL_PR=1 publish && fail "failed PR creation ended green"
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no comment after PR creation failed"
 tail -n 20 "$base/comments.log" | grep -q 'could not be opened' || fail "PR failure not named in the comment"
-# a failed dispatch warns, is named in the comment and does not fail the run
-reset_origin; : > "$base/gh.log"
-STUB_FAIL_DISPATCH=1 publish || fail "a failed CI dispatch failed the publish: $(cat "$base/out")"
-grep -q '::warning::' "$base/out" || fail "no warning for a failed dispatch"
-tail -n 20 "$base/comments.log" | grep -q 'CI could not be started' || fail "failed dispatch not named in the comment"
+# a failed dispatch of any one workflow warns, is named in the comment, does not fail the run and
+# does not stop the other two
+for bad in ci.yml ui-checks.yml script-tests.yml; do
+  reset_origin; : > "$base/gh.log"
+  STUB_FAIL_DISPATCH="$bad" publish || fail "a failed $bad dispatch failed the publish: $(cat "$base/out")"
+  grep -qF "::warning::$bad could not be started" "$base/out" || fail "no warning for a failed $bad dispatch"
+  tail -n 20 "$base/comments.log" | grep -qF "$bad could not be started" || fail "failed $bad dispatch not named in the comment"
+  [ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 3 ] || fail "a failed $bad dispatch stopped the others"
+done
 # no dispatch when the PR was not opened
 reset_origin; : > "$base/gh.log"
 STUB_FAIL_PR=1 publish || true

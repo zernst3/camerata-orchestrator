@@ -133,14 +133,20 @@ before any real brief.
    and comments the usage on the issue. A refused bundle, a rejected push, a failed PR creation or
    a failed agent never skip the comment; they turn the run red after it.
 
-A PR opened with the workflow's own token does not start the repository's other workflows (a GitHub
-rule), but a `workflow_dispatch` made with that token does. So after the draft PR is opened the
-publish job runs `gh workflow run ci.yml --ref agent/<issue>-<run_id>` (it holds `actions: write` for
-this and nothing else). The full CI set then runs on the branch head and reports its check runs on that
-commit, where the agent review reads them. A failed dispatch warns, is named in the usage comment and
-does not fail the publish; start CI by hand from the Actions tab in that case. Two preconditions: `ci.yml` must exist on the
-default branch, and the base branch's `ci.yml` (agent branches start from it) must carry `workflow_dispatch`.
-Until it does, GitHub refuses the dispatch and the publish run logs the warning. Read the diff before you trust the result: CI runs the agent's code.
+A PR opened with the workflow's own token does not start a normal run, but a `workflow_dispatch` made
+with that token does ("`workflow_dispatch` and `repository_dispatch` events always create workflow
+runs"). So after the draft PR is opened the publish job runs `gh workflow run <file> --ref
+agent/<issue>-<run_id>` for `ci.yml`, `ui-checks.yml` and `script-tests.yml` (it holds `actions: write`
+for this and nothing else). Each run reports its check runs on the branch head commit, where the agent
+review reads them. Each dispatch is separate and non-fatal: a failed one warns, is named in the usage
+comment and the run summary, and does not fail the publish or stop the others; start that workflow by
+hand from the Actions tab. The one precondition is that the base branch's copy of each of those
+workflows carries `workflow_dispatch:` (the dispatch uses the workflow file at the agent branch, which
+starts from the base). Until it does, GitHub refuses that dispatch and the publish run logs the
+warning. The file does not need to be on the default branch: `ui-checks.yml` and `ci.yml` have been
+dispatched on feature branches before they reached `main`. GitHub also creates `pull_request` runs for
+the draft PR in an approval-required state; those held runs are expected noise, are never approved and
+expire after 30 days. Read the diff before you trust the result: CI runs the agent's code.
 
 ## Agent reviews
 
