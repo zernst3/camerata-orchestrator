@@ -109,7 +109,7 @@ impl Shared<'_> {
 
 /// The recorded conversation of a finished piece: what a resume replays.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(super) struct StoredPiece {
+pub(crate) struct StoredPiece {
     pub runs: Vec<AgentRun>,
     /// How many problems the finished piece found. `None` on a line written before the count was
     /// recorded, so a resume knows the count is not known rather than zero.

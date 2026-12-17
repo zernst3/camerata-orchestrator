@@ -182,10 +182,11 @@ pub struct ProjectionInput {
     pub later_spent_usd: f64,
     pub assumed_problems: Option<usize>,
     pub problems_found: usize,
-    /// Pieces done (held ones included) and planned: the problems found so far are scaled to the
-    /// planned pieces (found x planned / done) before they are set against the assumption.
-    pub pieces_done: usize,
-    pub pieces_planned: usize,
+    /// Pieces done (held ones included) and planned, as fractions of a piece: the problems found
+    /// so far are scaled to the planned pieces (found x planned / done) before they are set
+    /// against the assumption.
+    pub pieces_done: f64,
+    pub pieces_planned: f64,
 }
 
 /// Finished pieces from which the measured average prices the pieces left on its own.
@@ -226,25 +227,31 @@ pub fn projected_total(i: &ProjectionInput) -> f64 {
 }
 
 /// The figure for the stages after the finder, scaled by the problems the finder found against
-/// the problems the estimate assumed. While the finder is open (some pieces done of more
-/// planned), the problems found so far are scaled to the planned pieces first, as the live cost
-/// checkpoint always did. A missing count (`None`) leaves the pre-flight figure unscaled, so an
-/// old stored piece that recorded no count never turns the later stages into nothing. Shared by
-/// the live cost checkpoint ([`projected_total`]) and the resume estimate so both give one
-/// figure.
+/// the problems the estimate assumed. While the finder is open (fewer pieces done than planned),
+/// the problems found so far are scaled to the planned pieces first, as the live cost checkpoint
+/// always did; a piece cut in two counts as the fraction it is (4.5 of 5), never rounded up.
+/// While the finder is open and has found no problem yet, there is no data to scale from, so the
+/// pre-flight figure stands: scaling to zero would under-count. A missing count (`None`) leaves
+/// the pre-flight figure unscaled too, so an old stored piece that recorded no count never turns
+/// the later stages into nothing. Shared by the live cost checkpoint ([`projected_total`]) and
+/// the resume estimate so both give one figure.
 #[must_use]
 pub(crate) fn scaled_later_stages_usd(
     later_stages_usd: f64,
     assumed_problems: Option<usize>,
     problems_found: Option<usize>,
-    pieces_done: usize,
-    pieces_planned: usize,
+    pieces_done: f64,
+    pieces_planned: f64,
 ) -> f64 {
     let Some(found) = problems_found else {
         return later_stages_usd;
     };
-    let problems = if pieces_done > 0 && pieces_planned > pieces_done {
-        found as f64 * pieces_planned as f64 / pieces_done as f64
+    let finder_finished = pieces_planned > 0.0 && pieces_done >= pieces_planned;
+    if found == 0 && !finder_finished {
+        return later_stages_usd;
+    }
+    let problems = if pieces_done > 0.0 && pieces_planned > pieces_done {
+        found as f64 * pieces_planned / pieces_done
     } else {
         found as f64
     };
@@ -295,8 +302,8 @@ mod tests {
             later_spent_usd: 0.0,
             assumed_problems: None,
             problems_found: 0,
-            pieces_done: 0,
-            pieces_planned: 0,
+            pieces_done: 0.0,
+            pieces_planned: 0.0,
         }
     }
 
@@ -386,7 +393,9 @@ mod tests {
             problems_found: 0,
             ..i
         };
-        assert!((projected_total(&none_yet) - 22.0).abs() < 1e-9);
+        // No problem found yet and no planned pieces to scale from: the pre-flight figure stands,
+        // never scaled to zero.
+        assert!((projected_total(&none_yet) - 30.0).abs() < 1e-9);
     }
 
     #[test]
@@ -404,8 +413,8 @@ mod tests {
             later_stages_usd: 8.0,
             assumed_problems: Some(10),
             problems_found: 5,
-            pieces_done: 2,
-            pieces_planned: 4,
+            pieces_done: 2.0,
+            pieces_planned: 4.0,
             pieces_left: 0.0,
             spent_usd: 0.0,
             ..base()
