@@ -365,6 +365,9 @@ def cmd_verdict(args):
             problems.append("a run did not finish (a step before it failed): read the job log")
         result["reason"] = "; ".join(problems)
         result["ok"] = not problems
+    out_dir = os.path.dirname(args.out)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
     with open(args.out, "w") as handle:
         json.dump(result, handle, indent=1)
     for entry in result["tests"]:

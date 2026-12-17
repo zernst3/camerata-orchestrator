@@ -314,11 +314,14 @@ run a_head_run_that_never_ran_is_red verdict
 bad
 has "did not finish"
 
-rm -f "$PLAN"
+# prepare may fail before it makes the rf folder: the verdict must still write a red result there
+rm -f "$PLAN"; rm -rf "$T/not-yet" "$T/result.json"
+verdict() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --out "$T/not-yet/deeper/result.json"; }
 run no_plan_is_red verdict
 bad
 has "before it had a plan"
-grep -q '"ok": false' "$T/result.json" || fail "no plan did not write a red result"
+grep -q '"ok": false' "$T/not-yet/deeper/result.json" || fail "no plan did not write a red result in a new folder"
+verdict() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --out "$T/result.json"; }
 
 # a mutant that does not compile proves nothing: red in "mutant" mode, accepted in "base" mode
 printf '{"mode": "mutant", "issue": 5, "spec_sha256": "abc", "new_tests": ["t::a_new_test"]}' > "$PLAN"
