@@ -95,7 +95,20 @@ if run_check openrouter "$DS"; then fail "an Anthropic address on an openrouter 
 grep -q 'noreply@anthropic.com' "$base/out" || fail "the refusal does not name the Anthropic address: $(cat "$base/out")"
 bundle_with "$(printf 'change\n\nCo-Authored-By: DeepSeek via OpenRouter (deepseek/x) <noreply@anthropic.com>')"
 if run_check openrouter "$DS"; then fail "the old DeepSeek trailer with the Anthropic address was accepted"; fi
-# A commit with no trailer, a wrong trailer, and a trailer that is not the last line are refused.
+# A message far larger than a pipe buffer, with the Anthropic address near the top and the expected
+# line last, is still refused (a `printf | grep -q` under pipefail read it as no match).
+git checkout -q -B "agent/${ISSUE}-${RUN}" "$START"
+echo "$RANDOM" >> f
+git add -A
+{ echo change; echo; echo "$AN"; head -c 200000 /dev/zero | tr '\0' 'x'; echo; echo; echo "$DS"; } > "$base/long-msg.txt"
+git commit -q -F "$base/long-msg.txt"
+rm -f "$base/a.bundle"
+git bundle create "$base/a.bundle" "${START}..agent/${ISSUE}-${RUN}" 2> /dev/null
+git checkout -q main
+git branch -q -D "agent/${ISSUE}-${RUN}"
+if run_check openrouter "$DS"; then fail "a 200 KB message with an Anthropic address was accepted on an openrouter run"; fi
+grep -q 'noreply@anthropic.com' "$base/out" || fail "the long message was refused for another reason: $(cat "$base/out")"
+# A commit with no trailer or a wrong trailer, or a trailer that is not the last line, is refused.
 bundle_with "change with no trailer"
 if run_check openrouter "$DS"; then fail "a commit without the trailer was accepted"; fi
 grep -qi 'trailer' "$base/out" || fail "the missing trailer is not named: $(cat "$base/out")"

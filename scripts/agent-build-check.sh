@@ -104,10 +104,10 @@ if [ -n "${EXPECTED_PROVIDER:-}" ] || [ -n "${EXPECTED_TRAILER:-}" ]; then
   [ -n "${EXPECTED_TRAILER:-}" ] || refuse "EXPECTED_TRAILER is missing, so the commit trailer cannot be checked"
   for c in $(git rev-list "${start}..${tip}"); do
     msg="$(git log -1 --format=%B "$c")"
-    if [ "$EXPECTED_PROVIDER" != anthropic ] && printf '%s' "$msg" | grep -qiF 'noreply@anthropic.com'; then
-      refuse "commit ${c} carries noreply@anthropic.com on a run that is not Anthropic"
-    fi
     if [ "$EXPECTED_PROVIDER" != anthropic ]; then
+      # No pipe here: under pipefail a `printf | grep -q` of a large message reads as no match.
+      lmsg="$(printf '%s' "$msg" | tr '[:upper:]' '[:lower:]')"
+      case "$lmsg" in *noreply@anthropic.com*) refuse "commit ${c} carries noreply@anthropic.com on a run that is not Anthropic" ;; esac
       ae="$(git log -1 --format=%ae "$c")"
       ce="$(git log -1 --format=%ce "$c")"
       case "$(printf '%s' "$ae" | tr '[:upper:]' '[:lower:]')" in *anthropic.com*) refuse "commit ${c} has an Anthropic author email on a run that is not Anthropic" ;; esac

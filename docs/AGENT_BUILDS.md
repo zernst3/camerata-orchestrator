@@ -87,8 +87,7 @@ ANTHROPIC_API_KEY or apiKeyHelper via --settings (OAuth and keychain are never r
 own settings and hooks are not loaded. The smoke run is what proves it. If the smoke run fails
 auth, try dropping `ANTHROPIC_AUTH_TOKEN` and keeping only the helper, or the reverse, or setting
 `ANTHROPIC_API_KEY` to the OpenRouter key (the endpoint takes it as a bearer token); do not drop
-`--bare`. The co-author trailer names the model, for example
-`DeepSeek via OpenRouter (<slug>)`.
+`--bare`. How the commits and the PR name the model is in "Commit attribution" below.
 
 **Cost.** `--max-budget-usd` is still passed, but Claude Code prices by its own table for Anthropic
 models and may not price a DeepSeek model correctly. For an openrouter run the money cap is the

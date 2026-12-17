@@ -82,7 +82,13 @@ printf '%s\n' "$runstep" | grep -q 'the deadline could not be computed' || fail 
 dl_line="$(printf '%s\n' "$runstep" | grep -n 'the deadline could not be computed' | head -1 | cut -d: -f1)"
 claude_line="$(printf '%s\n' "$runstep" | grep -n 'claude --bare' | head -1 | cut -d: -f1)"
 [ "$dl_line" -lt "$claude_line" ] || fail "the deadline refusal is not before the agent starts"
-printf '%s\n' "$runstep" | grep -q 'echo 1 > "\$STATUS_FILE"' || fail "no fail-closed status for a missing deadline or trailer"
+# Each refusal message is followed (within three lines) by the failed status and an exit, so the
+# agent never starts after it.
+for msg in 'the deadline could not be computed' 'the commit trailer could not be built'; do
+  after="$(printf '%s\n' "$runstep" | grep -A3 "$msg")"
+  printf '%s\n' "$after" | grep -q 'echo 1 > "\$STATUS_FILE"' || fail "the refusal '$msg' does not write a failed status"
+  printf '%s\n' "$after" | grep -Eq 'exit 0' || fail "the refusal '$msg' does not stop the step"
+done
 # The prompt: order of work, the stop line, the scope.
 grep -q 'AGENT_DEADLINE_EPOCH' "$P" || fail "the prompt does not name AGENT_DEADLINE_EPOCH"
 grep -q 'fewer than 40 minutes remain' "$P" || fail "the prompt has no 40 minute stop line"
@@ -102,7 +108,9 @@ grep -q 'run the red-first tests of the story and the filtered tests for the fil
 grep -q 'run the tests and commit the' "$P" && fail "the merge round still says only 'run the tests'"
 # The review prompt and the docs.
 grep -q 'Full suite not run' "$R" || fail "the review prompt does not mention the full suite"
-grep -q 'must-fix' "$R" || fail "the review prompt does not say what is not a must-fix"
+grep -q 'a missing red-first run or a missing filter for a changed module still is' "$R" || fail "the review prompt does not keep the red-first and filter findings"
+# The OpenRouter section no longer describes a co-author trailer (#1399): it points to the attribution section.
+grep -q 'co-author trailer names the model' "$D" && fail "docs still say the co-author trailer names the model"
 grep -q '^## Test scope and time limit' "$D" || fail "docs lack the Test scope and time limit section"
 for want in AGENT_DEADLINE_EPOCH 'AGENT_LIMIT_MINUTES' '150 minutes' '40 minutes' 'Full suite left to CI' 'camerata-server' 'No filter named means no click-through'; do
   grep -qF "$want" "$D" || fail "docs lack '$want'"

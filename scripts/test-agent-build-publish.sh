@@ -266,7 +266,7 @@ reset_origin; : > "$base/prbody.log"
 publish || fail "publish with an agent-written model line failed"
 grep -q 'made up' "$base/prbody.log" && fail "an agent-written Model line reached the PR body" || true
 [ "$(grep -c '^Model: ' "$base/prbody.log")" -eq 1 ] || fail "the PR body has not exactly one Model line"
-# a non-Anthropic run: the Model trailer passes, the footer names the slug, and no Anthropic address is shown
+# a non-Anthropic run: the Model trailer passes, the footer names the slug and no Anthropic address is shown
 DSM=deepseek/deepseek-v4.1-flash-1214
 TRAILER="Model: $DSM via OpenRouter" make_bundle agent/7-555 ok2
 reset_origin; : > "$base/gh.log"; : > "$base/prbody.log"
