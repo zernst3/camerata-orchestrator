@@ -141,6 +141,17 @@ between the two (the repository-wide source checks in `cli`, `server`, `llm`, `r
 rehearsal, the count proof, `cargo deny` and the strict frontier. All of them run on the gate
 branch before code lands.
 
+## The `deny` job installs a pinned binary, with no Docker
+
+The `deny` job runs `scripts/ci-install-cargo-deny.sh`, which downloads the cargo-deny release
+binary from GitHub and checks it against a pinned version and SHA-256 before unpacking it, the
+way nextest is installed. It replaced EmbarkStudios/cargo-deny-action, which built a Docker image
+from Docker Hub, where the pull limit turned gates red with no code at fault (#1257). The job
+then runs `cargo deny --all-features --log-level warn check advisories licenses sources`, the
+command the action ran. To bump cargo-deny, change the version and the checksum in the script
+together, taking the checksum from the release page. `scripts/test-ci-install-cargo-deny.sh`
+proves a wrong checksum and an archive with no binary both install nothing.
+
 ## Why the partitions extract into the checkout
 
 Some tests (in `crates/cli/tests` and `crates/gateway/tests`) find a binary through the
