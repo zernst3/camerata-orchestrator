@@ -202,6 +202,10 @@ pub(crate) const CHAT_DOCS_EXCLUDED: &[(&str, &str)] = &[
         "THIRD_PARTY_NOTICES.md",
         "licence notices, not documentation",
     ),
+    (
+        "NAVIGATION_MAP.md",
+        "contributor design spec: maps screens, some of them still planned",
+    ),
     ("architecture-agent-gate.svg", "an image"),
     ("enforcement-model.svg", "an image"),
     ("QA/", "internal QA records"),

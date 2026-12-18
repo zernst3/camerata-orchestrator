@@ -572,6 +572,8 @@ enum Server {
     Process(Killed),
     /// The router in this process, with the recorded judgments in scope (the whole app).
     InProcess(Box<AppServer>),
+    /// The whole app's server, quit and not yet started again ([`Stack::quit_and_reopen_app`]).
+    Stopped,
 }
 
 /// Tests share one machine and one Chrome install: run them one at a time.
@@ -1004,8 +1006,30 @@ impl Stack {
     pub fn app_server(&self) -> &AppServer {
         match &self._server {
             Server::InProcess(server) => server,
-            Server::Process(_) => panic!("only a whole-app stack (Stack::open_app) has one"),
+            Server::Process(_) | Server::Stopped => {
+                panic!("only a whole-app stack (Stack::open_app) has one")
+            }
         }
+    }
+
+    /// Quit the app and open it again (#1189): the server is dropped, with everything it held in
+    /// memory, and started again over the same data and state folders on the same port, so the
+    /// page's proxy still reaches it; the page is then loaded afresh and settles on the Projects
+    /// home. What the app shows afterwards comes from what it saved.
+    pub fn quit_and_reopen_app(&mut self) {
+        let Server::InProcess(old) = std::mem::replace(&mut self._server, Server::Stopped) else {
+            panic!("only a whole-app stack (Stack::open_app) can quit and reopen");
+        };
+        let port = old.port;
+        // The old server's tasks and its environment go first: the new one sets its own.
+        drop(old);
+        let data_dir = self.data.path().join("seed");
+        let state_dir = self.data.path().join("state");
+        let server = AppServer::start_on(&data_dir, &state_dir, port);
+        assert_eq!(server.port, port, "the app came back on the same port");
+        server.opened();
+        self._server = Server::InProcess(Box::new(server));
+        self.load_page();
     }
 
     /// Load the page again, as a reviewer who reloads the app would: everything on screen is
@@ -1385,7 +1409,7 @@ impl Stack {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .len()
             }
-            Server::Process(_) => 0,
+            Server::Process(_) | Server::Stopped => 0,
         };
         let usage = get_json(&format!("{}/api/usage", self.server));
         assert_eq!(

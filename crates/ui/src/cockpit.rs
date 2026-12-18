@@ -51,6 +51,7 @@ pub(crate) mod engine_check;
 pub(crate) mod export_gate;
 mod freshness;
 pub(crate) mod help;
+mod inspection_history;
 pub(crate) mod inspection_settings;
 pub mod live_run;
 #[cfg(feature = "liveview-review")]

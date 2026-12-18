@@ -463,6 +463,14 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                         state_folder: state_folder.clone(),
                         project_id: saved_project.clone(),
                     }
+                    // Every earlier inspection of the project, complete ones included, and the
+                    // way back into any of them (#1189).
+                    if let Some(project) = saved_project.clone() {
+                        crate::cockpit::inspection_history::SavedInspectionsScreen {
+                            key: "{project}",
+                            project_id: project,
+                        }
+                    }
                 }
                 div { class: "onboard-repo-block",
                     label { class: "onboard-repo-label", "Repositories — browse to each repo's local folder (a feature often spans several)" }

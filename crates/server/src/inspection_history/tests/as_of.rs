@@ -1,0 +1,141 @@
+//! An earlier inspection read again has the decisions it had: what the reviewer ruled before the
+//! next inspection replaced it, not what they ruled since.
+//!
+//! Observed through the operator's triage log (`GET .../triage-log.csv?inspection=<id>`), which
+//! needs no PDF: it prints each row's decision and reason from the same reviewed report an export
+//! is built from.
+
+use super::*;
+use crate::decisions::DecisionCtx;
+use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope};
+
+fn req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
+    NewDecisionReq {
+        replaces: None,
+        ruling_scope: None,
+        scope: Scope::Site,
+        key: key.to_string(),
+        state,
+        reason: reason.to_string(),
+        decided_by: "reviewer".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        seen_members: None,
+        except: Vec::new(),
+        run_id: String::new(),
+        decided_at: String::new(),
+    }
+}
+
+/// An inspection of `REPO` with a run of its own whose rules are the bundled library, recorded
+/// the way a finished scan is (so it is the latest).
+fn inspect_run(fx: &Fx, run: &str, started: &str, severities: &[&str]) {
+    let mut report = report_at(REPO, "1111111111111111111111111111111111111111");
+    report.provenance.started_at = started.to_string();
+    report.provenance.finished_at = started.to_string();
+    report.run_id = Some(run.to_string());
+    report.findings = severities
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            // An AI pass row: the triage log counts those.
+            let mut f = finding(i + 1, s);
+            f.rule_id = "AI-TEST-DEFECT".to_string();
+            f
+        })
+        .collect();
+    fx.state.set_last_scan(fx.project_id.clone(), report);
+    crate::export_rules::test_support::attach_bundled_rules(&fx.state, &fx.project_id);
+}
+
+fn decide(fx: &Fx, key: &str, state: DecisionState, reason: &str, at: &str) -> String {
+    let ctx = DecisionCtx {
+        run_id: "ignored",
+        engine_version: "test",
+        now: at,
+    };
+    let mut r = req(key, state, reason);
+    r.decided_at = at.to_string();
+    fx.state
+        .decisions
+        .record_site(&fx.project_id, &r, ctx)
+        .expect("a decision")
+        .id
+}
+
+async fn triage_log(fx: &Fx, inspection: &str) -> String {
+    let uri = format!(
+        "/api/projects/{}/{}?inspection={inspection}",
+        fx.project_id,
+        camerata_api_types::pkg_triage_log_file!()
+    );
+    let resp = crate::router(fx.state.clone())
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    assert_eq!(status, StatusCode::OK, "{text}");
+    text
+}
+
+/// The first inspection is decided, the second is recorded, and the reviewer then changes their
+/// mind on the same row: the first inspection still reads the ruling it had.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_earlier_inspection_keeps_the_decisions_it_had_when_the_next_one_replaced_it() {
+    let fx = fixture();
+    fx.state.projects.set_active(&fx.project_id);
+    inspect_run(&fx, "run-1", "2026-12-01T10:00:00Z", &["high", "critical"]);
+    let first = fx.state.inspections.latest(&fx.project_id).unwrap();
+    let key = first.report.findings[0].site_key.clone();
+    assert!(!key.is_empty());
+
+    // Decided while the first inspection is the latest.
+    let early = decide(
+        &fx,
+        &key,
+        DecisionState::FalsePositive,
+        "a test double, not shipped",
+        "2026-12-01T12:00:00Z",
+    );
+    // The second inspection of the same code.
+    inspect_run(&fx, "run-2", "2026-12-02T10:00:00Z", &["high", "critical"]);
+    let second = fx.state.inspections.latest(&fx.project_id).unwrap();
+    assert_ne!(first.id, second.id);
+    // The reviewer changes their mind afterwards, on the latest.
+    fx.state
+        .decisions
+        .revoke(&fx.project_id, &early, "2026-12-03T09:00:00Z")
+        .expect("revoked");
+    decide(
+        &fx,
+        &key,
+        DecisionState::FalsePositive,
+        "accepted risk, signed off in December",
+        "2026-12-03T09:01:00Z",
+    );
+
+    let then = triage_log(&fx, &first.id).await;
+    assert!(
+        then.contains("a test double, not shipped"),
+        "the earlier inspection keeps its ruling:\n{then}"
+    );
+    assert!(
+        !then.contains("accepted risk, signed off in December"),
+        "a ruling made after the next inspection replaced it is not the earlier one's:\n{then}"
+    );
+    let now = triage_log(&fx, &second.id).await;
+    assert!(
+        now.contains("accepted risk, signed off in December"),
+        "the latest has today's ruling:\n{now}"
+    );
+    assert!(!now.contains("a test double, not shipped"), "{now}");
+}
