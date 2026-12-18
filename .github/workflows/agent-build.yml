@@ -197,37 +197,24 @@ jobs:
         if: ${{ !inputs.smoke }}
         working-directory: work
         run: |
-          want_tag="$(./scripts/in-test-image.sh tag)"
+          set -o pipefail
           archive_dir="${RUNNER_TEMP}/image-archive"
-          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" image-check "${RUNNER_TEMP}/cache-dl" "$want_tag" "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" host-arch)" "$archive_dir" | tee -a "$GITHUB_STEP_SUMMARY"
-          if ls "$archive_dir"/*.tar > /dev/null 2>&1; then
-            echo "archive_dir=${archive_dir}" >> "$GITHUB_OUTPUT"
-            echo "run_id=$(cat "${RUNNER_TEMP}/cache-dl/run-id")" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Build or load the test image
-        if: ${{ !inputs.smoke }}
-        working-directory: work
-        env:
-          CAMERATA_TEST_IMAGE_ARCHIVE_DIR: ${{ steps.image.outputs.archive_dir }}
-          WARM_RUN_ID: ${{ steps.image.outputs.run_id }}
-        # Every build starts from feat, which has the script. An old base has none and fails here,
-        # loudly: the report job says so. The base's own copy runs, never the trusted one. With a
-        # checked image it loads from the folder; if that load fails the folder is deleted and the
-        # image is built.
-        run: |
-          if ! ./scripts/in-test-image.sh image; then
-            if [ -z "${CAMERATA_TEST_IMAGE_ARCHIVE_DIR:-}" ]; then
-              exit 1
-            fi
-            echo "the prebuilt test image did not load; falling back to a build"
-            rm -rf "$CAMERATA_TEST_IMAGE_ARCHIVE_DIR"
-            echo "- the prebuilt test image did not load (falling back to a build from the mirror)" >> "$GITHUB_STEP_SUMMARY"
-            env -u CAMERATA_TEST_IMAGE_ARCHIVE_DIR ./scripts/in-test-image.sh image
+          # An old base has no script: answer "build"; the next step then fails by name.
+          if [ ! -f ./scripts/in-test-image.sh ]; then
+            echo "- prebuilt test image: build, this base has no scripts/in-test-image.sh" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [ -n "${CAMERATA_TEST_IMAGE_ARCHIVE_DIR:-}" ]; then
-            echo "- test image: loaded from warm run ${WARM_RUN_ID}" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          want_tag="$(./scripts/in-test-image.sh tag)"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" image-check "${RUNNER_TEMP}/cache-dl" "$want_tag" "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" host-arch)" "$archive_dir" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build or load the test image
+        if: ${{ !inputs.smoke }}
+        # Every build starts from feat, which has the script. An old base has none and fails here,
+        # loudly: the report job says so. The trusted script runs the base's own in-test-image.sh in
+        # the work tree. With a checked image it loads from the folder; if that load fails the loaded
+        # tag is removed, the folder is deleted and the image is built. A failed build fails the step.
+        run: |
+          set -o pipefail
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" image-load "${GITHUB_WORKSPACE}/work" "${RUNNER_TEMP}/image-archive" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify and unpack the compile cache
         if: ${{ !inputs.smoke }}
         env:

@@ -63,11 +63,11 @@ printf '%s\n' "$chk" | grep -q 'trusted/scripts/agent-build-cache-key.sh" image-
 printf '%s\n' "$chk" | grep -Eq 'GH_TOKEN|github.token' && fail "the image check holds the token"
 printf '%s\n' "$chk" | grep -Eq 'if: *\$\{\{ *!inputs.smoke' || fail "the image check is not skipped on a smoke run"
 imgstep="$(printf '%s\n' "$agent" | awk '/- name: Build or load the test image/{f=1;print;next} f&&/^      - /{exit} f')"
-printf '%s\n' "$imgstep" | grep -q 'CAMERATA_TEST_IMAGE_ARCHIVE_DIR' || fail "the image step does not point at the checked folder"
-printf '%s\n' "$imgstep" | grep -q 'loaded from warm run' || fail "the image step summary does not say 'loaded from warm run'"
-printf '%s\n' "$imgstep" | grep -q 'rm -rf "$CAMERATA_TEST_IMAGE_ARCHIVE_DIR"' || fail "a failed load does not delete the checked image folder"
-printf '%s\n' "$imgstep" | grep -q 'env -u CAMERATA_TEST_IMAGE_ARCHIVE_DIR ./scripts/in-test-image.sh image' || fail "a failed load does not build without the folder"
-printf '%s\n' "$imgstep" | grep -q 'falling back' || fail "the image step has no fallback to a build when the load fails"
+# the load, the delete and the rebuild are the trusted script's image-load mode, tested below with stubs
+printf '%s\n' "$imgstep" | grep -q 'trusted/scripts/agent-build-cache-key.sh" image-load' || fail "the image step does not run the trusted image-load"
+# an old base has no in-test-image.sh: the check step answers build and the image step fails by name
+printf '%s\n' "$chk" | grep -q 'set -o pipefail' || fail "the image check can hide a failing image-check behind tee"
+printf '%s\n' "$chk" | grep -q 'in-test-image.sh' || fail "the image check does not look for the base's in-test-image.sh"
 # The summary shows the download time and the verify time separately.
 printf '%s\n' "$inst" | grep -q 'steps.download.outputs.seconds' || fail "the unpack step does not get the download time"
 
@@ -158,7 +158,11 @@ case "$1" in
   run)
     shift
     # `gh run list` (the old, unfiltered way) would return the newest successful run: the fork's.
-    if [ "$1" = list ]; then echo 111; else echo "$*" >> "$STUB_LOG"; fi
+    if [ "$1" = list ]; then echo 111; else
+      echo "$*" >> "$STUB_LOG"
+      # STUB_FAIL_IMAGE: the two test image artifacts cannot be downloaded (#1449)
+      case "$*" in *"--name test-image"*) [ -z "${STUB_FAIL_IMAGE:-}" ] || exit 1 ;; esac
+    fi
     ;;
 esac
 STUB
@@ -182,6 +186,13 @@ grep -q -- '--name test-image ' "$tmp/gh.log" || fail "fetch did not download th
 [ "$(cat "$tmp/fetch-dest/run-id")" = 222 ] || fail "fetch did not record the run id"
 grep -q '222' "$tmp/gh.log" || fail "a download does not name 222"
 grep -q '111' "$tmp/gh.log" && fail "a download names the fork's run 111"
+# the latest warm run has no usable test image artifacts (an old run, an expired artifact): the tree is
+# still downloaded and the image check says the image is built
+: > "$tmp/gh.log"
+PATH="$tmp/stubbin:$PATH" STUB_FAIL_IMAGE=1 STUB_RUNS_JSON="$tmp/runs-both.json" STUB_LOG="$tmp/gh.log" "$S" fetch zernst3/camerata-orchestrator "$tmp/fetch-noimg" > /dev/null || fail "fetch failed because the image artifacts could not be downloaded (the tree must still come)"
+grep -q -- '--name cache-manifest' "$tmp/gh.log" && grep -q -- '--name compile-cache' "$tmp/gh.log" || fail "the tree was not downloaded after the image artifacts failed"
+nimg="$("$S" image-check "$tmp/fetch-noimg" "camerata-test-image:0123456789abcdef" arm64 "$tmp/arch-noimg")" || fail "image-check failed on a folder with no image"
+printf '%s\n' "$nimg" | grep -qi 'missing' || fail "image-check on a folder with no image does not say missing: $nimg"
 : > "$tmp/gh.log"
 PATH="$tmp/stubbin:$PATH" STUB_RUNS_JSON="$tmp/runs-fork-only.json" STUB_LOG="$tmp/gh.log" "$S" fetch zernst3/camerata-orchestrator "$tmp/fetch-dest2" > /dev/null 2>&1 && fail "fetch accepted a run from a fork"
 [ ! -s "$tmp/gh.log" ] || fail "fetch downloaded something after refusing the fork's run"
@@ -271,6 +282,61 @@ grep -q '^save -o ' "$tmp/docker.log" && fail "image-package saved again althoug
 # an image that is not there, or an architecture that is not a plain word, fails the warm run
 rm -rf "$tmp/pk"; : > "$tmp/docker.log"
 PATH="$tmp/dstub:$PATH" STUB_DOCKER_LOG="$tmp/docker.log" STUB_ARCH='arm64 evil' "$S" image-package "$tmp/wk" "$tmp/pk" "$tmp/pkarch" > /dev/null 2>&1 && fail "image-package took an odd architecture"
+
+# image-load: load the checked image, or delete it and build; never go on without a test image
+mkdir -p "$tmp/lw/scripts" "$tmp/lstub"
+cat > "$tmp/lw/scripts/in-test-image.sh" <<'STUB'
+#!/bin/sh
+# tag: the base's tag. image: with the archive folder set it is a load, without it a build.
+[ "$1" = tag ] && { echo "$STUB_TAG"; exit 0; }
+if [ -n "${CAMERATA_TEST_IMAGE_ARCHIVE_DIR:-}" ]; then
+  echo "image load" >> "$STUB_LOG"
+  [ -z "${STUB_LOAD_FAIL:-}" ] || exit 1
+else
+  echo "image build" >> "$STUB_LOG"
+  [ -z "${STUB_BUILD_FAIL:-}" ] || exit 1
+fi
+STUB
+chmod +x "$tmp/lw/scripts/in-test-image.sh"
+cat > "$tmp/lstub/docker" <<'STUB'
+#!/bin/sh
+echo "docker $*" >> "$STUB_LOG"
+STUB
+chmod +x "$tmp/lstub/docker"
+run_load() { # archive-dir-present(yes|no): the summary goes to $tmp/load.out, the stub log to $tmp/load.log
+  : > "$tmp/load.log"; rm -rf "$tmp/larch"
+  if [ "$1" = yes ]; then mkdir -p "$tmp/larch"; printf 'tar' > "$tmp/larch/camerata-test-image-${VER}.tar"; printf '777\n' > "$tmp/larch/warm-run-id"; fi
+  PATH="$tmp/lstub:$PATH" STUB_TAG="$TAG" STUB_LOG="$tmp/load.log" "$S" image-load "$tmp/lw" "$tmp/larch" > "$tmp/load.out" 2>&1
+}
+run_load yes || fail "a good load failed: $(cat "$tmp/load.out")"
+grep -q 'loaded from warm run 777' "$tmp/load.out" || fail "a good load does not say loaded from warm run 777: $(cat "$tmp/load.out")"
+[ "$(cat "$tmp/load.log")" = "image load" ] || fail "a good load ran something else: $(cat "$tmp/load.log")"
+[ ! -e "$tmp/larch" ] || fail "the checked tar is left on the runner after a good load"
+STUB_LOAD_FAIL=1 run_load yes || fail "a failed load did not fall back to a build: $(cat "$tmp/load.out")"
+[ "$(cat "$tmp/load.log")" = "image load
+docker image rm -f $TAG
+image build" ] || fail "a failed load did not run load, remove the loaded tag, build in that order: $(cat "$tmp/load.log")"
+grep -q 'falling back' "$tmp/load.out" || fail "a failed load does not say it falls back: $(cat "$tmp/load.out")"
+[ ! -e "$tmp/larch" ] || fail "the checked folder is left after a failed load"
+STUB_LOAD_FAIL=1 STUB_BUILD_FAIL=1 run_load yes && fail "a failed load and a failed build went on without a test image"
+STUB_BUILD_FAIL=1 run_load no && fail "a failed build went on without a test image"
+[ "$(cat "$tmp/load.log")" = "image build" ] || fail "no checked image: the step did not simply build: $(cat "$tmp/load.log")"
+run_load no || fail "a plain build failed: $(cat "$tmp/load.out")"
+grep -q 'docker image rm' "$tmp/load.log" && fail "a plain build removed an image"
+# the base has no in-test-image.sh: image-load fails by name
+PATH="$tmp/lstub:$PATH" STUB_TAG="$TAG" STUB_LOG="$tmp/load.log" "$S" image-load "$tmp/nowork" "$tmp/larch" > /dev/null 2>&1 && fail "image-load went on with no in-test-image.sh"
+
+# smaller pins: a manifest with a bad sha or architecture shape is malformed; a bad tag is refused
+mk_dl "$tmp/dl"; printf 'tag=%s\ntar-sha256=zzz\narch=arm64\n' "$TAG" > "$tmp/dl/image-manifest/image-manifest.txt"; check_fell_back "a manifest with a short sha256" "malformed"
+mk_dl "$tmp/dl"; printf 'tag=%s\ntar-sha256=%s\narch=ARM 64\n' "$TAG" "$(printf '%064d' 1)" > "$tmp/dl/image-manifest/image-manifest.txt"; check_fell_back "a manifest with an odd architecture" "malformed"
+mk_dl "$tmp/dl"; "$S" image-check "$tmp/dl" "not-a-tag" arm64 "$tmp/arch" > /dev/null 2>&1 && fail "image-check took a malformed expected tag"
+printf '#!/bin/sh\necho not-a-tag\n' > "$tmp/lw/scripts/in-test-image-bad.sh"
+mkdir -p "$tmp/lbad/scripts"; printf '#!/bin/sh\necho not-a-tag\n' > "$tmp/lbad/scripts/in-test-image.sh"; chmod +x "$tmp/lbad/scripts/in-test-image.sh"
+PATH="$tmp/dstub:$PATH" STUB_DOCKER_LOG="$tmp/docker.log" "$S" image-package "$tmp/lbad" "$tmp/pkbad" "$tmp/pkarch" > /dev/null 2>&1 && fail "image-package took a malformed tag"
+# the manifest file is deleted on a fall back too
+mk_dl "$tmp/dl" "camerata-test-image:fedcba9876543210"
+"$S" image-check "$tmp/dl" "$TAG" arm64 "$tmp/arch" > /dev/null || fail "a fall back failed"
+[ ! -e "$tmp/dl/image-manifest/image-manifest.txt" ] || fail "the downloaded manifest is left after a fall back"
 
 # digest: covers file bytes, file modes, entry types, symlink targets and names.
 mkd() { # <dir>

@@ -367,14 +367,42 @@ case "$mode" in
     if [ -z "$why" ]; then
       mkdir -p "$adir"
       mv "$itar" "$placed"
+      printf '%s\n' "${run_id:-unknown}" > "${adir}/warm-run-id"
       echo "- result: ready from warm run ${run_id:-unknown} (tag ${want_tag}, sha256 ${m_sum}, ${host}); the image step loads it with no mirror call"
     else
-      rm -f "$itar" "$placed"
+      rm -f "$itar" "$iman" "$placed"
       echo "- result: build, ${why}. The test image is built from the mirror as before."
     fi
     ;;
+  image-load)
+    # The agent job's image step, in the base's own work tree (#1449). With a checked tar in <archive-dir>
+    # the base's in-test-image.sh loads it. If that fails (the load, the marker or the tool check) the
+    # loaded tag is removed, the folder is deleted and the image is built, so the build really builds.
+    # A build that fails fails the step: a run never goes on without the test image.
+    work="${2:?usage: $0 image-load <work-dir> <archive-dir>}"
+    adir="${3:?archive dir}"
+    script="${work}/scripts/in-test-image.sh"
+    [ -f "$script" ] || { echo "agent-build-cache-key: ${script} is missing: this base has no test image script" >&2; exit 1; }
+    if ls "$adir"/camerata-test-image-*.tar > /dev/null 2>&1; then
+      warm_id="$(head -c 20 "${adir}/warm-run-id" 2> /dev/null | tr -cd '0-9' || true)"
+      if (cd "$work" && CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$adir" ./scripts/in-test-image.sh image); then
+        rm -rf "$adir"
+        echo "- test image: loaded from warm run ${warm_id:-unknown}"
+        exit 0
+      fi
+      echo "the prebuilt test image did not load; falling back to a build"
+      want_tag="$(cd "$work" && ./scripts/in-test-image.sh tag)"
+      docker image rm -f "$want_tag" > /dev/null 2>&1 || true
+      rm -rf "$adir"
+      (cd "$work" && env -u CAMERATA_TEST_IMAGE_ARCHIVE_DIR ./scripts/in-test-image.sh image)
+      echo "- test image: the prebuilt image did not load (falling back to a build from the mirror), built"
+      exit 0
+    fi
+    (cd "$work" && env -u CAMERATA_TEST_IMAGE_ARCHIVE_DIR ./scripts/in-test-image.sh image)
+    echo "- test image: built from the mirror"
+    ;;
   *)
-    echo "usage: $0 env | commands | fit <target-dir> <cap-mb> <names-file> | digest <dir> | manifest-write <file> <feat-sha> <digest> | manifest-read <file> | pack <dir> <archive> | fetch <repo> <dest> | install <archive> <manifest> <target-dir> <download-seconds> | host-arch | image-package <work-dir> <out-dir> <archive-dir> | image-check <download-dir> <expected-tag> <runner-arch> <archive-dir>" >&2
+    echo "usage: $0 env | commands | fit <target-dir> <cap-mb> <names-file> | digest <dir> | manifest-write <file> <feat-sha> <digest> | manifest-read <file> | pack <dir> <archive> | fetch <repo> <dest> | install <archive> <manifest> <target-dir> <download-seconds> | host-arch | image-package <work-dir> <out-dir> <archive-dir> | image-check <download-dir> <expected-tag> <runner-arch> <archive-dir> | image-load <work-dir> <archive-dir>" >&2
     exit 2
     ;;
 esac
