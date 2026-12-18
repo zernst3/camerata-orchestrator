@@ -165,12 +165,6 @@ jobs:
             "${CLAUDE_CODE_VERSION}"*) ;;
             *) echo "expected ${CLAUDE_CODE_VERSION}" >&2; exit 1 ;;
           esac
-      - name: Build or load the test image
-        if: ${{ !inputs.smoke }}
-        working-directory: work
-        # Every build starts from feat, which has the script. An old base has none and fails here,
-        # loudly: the report job says so. The base's own copy runs, never the trusted one.
-        run: ./scripts/in-test-image.sh image
       # The compile cache (docs/AGENT_BUILDS.md, "Compile cache"). This job never saves anything and
       # uses no cache action. The warm workflow (agent-cache-warm.yml, run on main, building feat's
       # head, no agent) uploads the compiled tree and a digest manifest as artifacts of its OWN run,
@@ -193,6 +187,47 @@ jobs:
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" fetch "$REPO" "${RUNNER_TEMP}/cache-dl" || rc=$?
           echo "seconds=$(( $(date +%s) - started ))" >> "$GITHUB_OUTPUT"
           exit "$rc"
+      # The prebuilt test image (#1449). The warm run uploads the image it built the tree in, with a
+      # manifest of its tag, sha256 and architecture. The image is kept only when the tag equals the
+      # one THIS base computes (`in-test-image.sh tag`), the architecture is this runner's and the tar's
+      # sha256 matches; it is then put where the base's own in-test-image.sh loads from. Any other case
+      # deletes it and the next step builds the image as before. No token here.
+      - name: Check the prebuilt test image
+        id: image
+        if: ${{ !inputs.smoke }}
+        working-directory: work
+        run: |
+          want_tag="$(./scripts/in-test-image.sh tag)"
+          archive_dir="${RUNNER_TEMP}/image-archive"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" image-check "${RUNNER_TEMP}/cache-dl" "$want_tag" "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" host-arch)" "$archive_dir" | tee -a "$GITHUB_STEP_SUMMARY"
+          if ls "$archive_dir"/*.tar > /dev/null 2>&1; then
+            echo "archive_dir=${archive_dir}" >> "$GITHUB_OUTPUT"
+            echo "run_id=$(cat "${RUNNER_TEMP}/cache-dl/run-id")" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build or load the test image
+        if: ${{ !inputs.smoke }}
+        working-directory: work
+        env:
+          CAMERATA_TEST_IMAGE_ARCHIVE_DIR: ${{ steps.image.outputs.archive_dir }}
+          WARM_RUN_ID: ${{ steps.image.outputs.run_id }}
+        # Every build starts from feat, which has the script. An old base has none and fails here,
+        # loudly: the report job says so. The base's own copy runs, never the trusted one. With a
+        # checked image it loads from the folder; if that load fails the folder is deleted and the
+        # image is built.
+        run: |
+          if ! ./scripts/in-test-image.sh image; then
+            if [ -z "${CAMERATA_TEST_IMAGE_ARCHIVE_DIR:-}" ]; then
+              exit 1
+            fi
+            echo "the prebuilt test image did not load; falling back to a build"
+            rm -rf "$CAMERATA_TEST_IMAGE_ARCHIVE_DIR"
+            echo "- the prebuilt test image did not load (falling back to a build from the mirror)" >> "$GITHUB_STEP_SUMMARY"
+            env -u CAMERATA_TEST_IMAGE_ARCHIVE_DIR ./scripts/in-test-image.sh image
+            exit 0
+          fi
+          if [ -n "${CAMERATA_TEST_IMAGE_ARCHIVE_DIR:-}" ]; then
+            echo "- test image: loaded from warm run ${WARM_RUN_ID}" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Verify and unpack the compile cache
         if: ${{ !inputs.smoke }}
         env:

@@ -23,8 +23,17 @@
 #                                                 feat-sha=, digest= and archive-sha256=
 #   agent-build-cache-key.sh pack <dir> <archive> the tree as a gzip tar (a zip artifact would drop
 #                                                 the execute bits that build scripts need)
-#   agent-build-cache-key.sh fetch <repo> <dest>  download the latest successful warm run's two
-#                                                 artifacts (needs GH_TOKEN with actions: read)
+#   agent-build-cache-key.sh fetch <repo> <dest>  download the latest successful warm run's artifacts
+#                                                 and its run id (needs GH_TOKEN with actions: read)
+#   agent-build-cache-key.sh host-arch            this machine's architecture as arm64 or amd64
+#   agent-build-cache-key.sh image-package <work-dir> <out-dir> <archive-dir>
+#                                                 the warm run: the test image as a tar plus a three
+#                                                 line manifest (tag, tar sha256, architecture) (#1449)
+#   agent-build-cache-key.sh image-check <download-dir> <expected-tag> <runner-arch> <archive-dir>
+#                                                 the agent job: keep the downloaded image tar (moved
+#                                                 into <archive-dir>) only when the tag, the architecture
+#                                                 and the sha256 all match; otherwise delete it and say
+#                                                 the image is built. Prints markdown, exits 0.
 #   agent-build-cache-key.sh install <archive> <manifest> <target-dir> <download-seconds>
 #                                                 unpack into <target-dir>.staging, compare the
 #                                                 digest, move into place on a match; otherwise
@@ -47,6 +56,19 @@ sha_of() {
 
 valid_sha() { printf '%s\n' "$1" | grep -Eq '^[0-9a-f]{40}$'; }
 valid_digest() { printf '%s\n' "$1" | grep -Eq '^[0-9a-f]{64}$'; }
+valid_image_tag() { printf '%s\n' "$1" | grep -Eq '^camerata-test-image:[0-9a-f]{16}$'; }
+valid_arch() { printf '%s\n' "$1" | grep -Eq '^[a-z0-9_]{3,12}$'; }
+# The test image manifest (#1449): exactly tag=, tar-sha256= and arch=, each well formed.
+image_manifest_read() { # file -> the three lines, or return 1
+  local f="$1" l1 l2 l3
+  [ -f "$f" ] && [ "$(wc -l < "$f" | tr -d ' ')" -eq 3 ] || return 1
+  l1="$(sed -n 1p "$f")"; l2="$(sed -n 2p "$f")"; l3="$(sed -n 3p "$f")"
+  case "$l1" in tag=*) ;; *) return 1 ;; esac
+  case "$l2" in tar-sha256=*) ;; *) return 1 ;; esac
+  case "$l3" in arch=*) ;; *) return 1 ;; esac
+  valid_image_tag "${l1#tag=}" && valid_digest "${l2#tar-sha256=}" && valid_arch "${l3#arch=}" || return 1
+  printf '%s\n%s\n%s\n' "$l1" "$l2" "$l3"
+}
 
 # A digest over every entry: its name, its type, its mode, a symlink's target and a file's bytes, in
 # sorted order. A name or a link target with a newline and any special file (fifo, socket, device)
@@ -211,6 +233,11 @@ case "$mode" in
     esac
     echo "warm run: ${run_id}"
     mkdir -p "$dest"
+    printf '%s\n' "$run_id" > "${dest}/run-id"
+    # The prebuilt test image (#1449) comes first and may fail without costing the tree: image-check
+    # sees a missing file and the build step builds the image as before.
+    gh run download "$run_id" --repo "$repo" --name test-image-manifest --dir "${dest}/image-manifest" || true
+    gh run download "$run_id" --repo "$repo" --name test-image --dir "${dest}/image" || true
     gh run download "$run_id" --repo "$repo" --name cache-manifest --dir "${dest}/manifest"
     gh run download "$run_id" --repo "$repo" --name compile-cache --dir "${dest}/tree"
     ;;
@@ -272,8 +299,82 @@ case "$mode" in
     echo "- download time: ${dl_seconds} s"
     echo "- verify time (unpack and digest): $(( $(date +%s) - started )) s"
     ;;
+  host-arch)
+    case "$(uname -m)" in
+      aarch64 | arm64) echo arm64 ;;
+      x86_64 | amd64) echo amd64 ;;
+      *) uname -m ;;
+    esac
+    ;;
+  image-package)
+    # The warm run: the image it just built or loaded, as a tar and a three line manifest (#1449).
+    work="${2:?usage: $0 image-package <work-dir> <out-dir> <archive-dir>}"
+    out="${3:?out dir}"
+    adir="${4:?archive dir}"
+    tag="$("${work}/scripts/in-test-image.sh" tag)"
+    valid_image_tag "$tag" || { echo "agent-build-cache-key: the image tag '${tag}' is malformed" >&2; exit 1; }
+    kept="${adir}/camerata-test-image-${tag#*:}.tar"
+    mkdir -p "$out"
+    if [ -f "$kept" ]; then
+      cp "$kept" "${out}/test-image.tar"
+    else
+      docker save -o "${out}/test-image.tar" "$tag"
+    fi
+    arch="$(docker image inspect --format '{{.Architecture}}' "$tag")"
+    valid_arch "$arch" || { echo "agent-build-cache-key: the image architecture '${arch}' is malformed" >&2; exit 1; }
+    tsum="$(sha_of < "${out}/test-image.tar")"
+    printf 'tag=%s\ntar-sha256=%s\narch=%s\n' "$tag" "$tsum" "$arch" > "${out}/image-manifest.txt"
+    echo "### Test image saved for the agent builds"
+    echo "- tag: ${tag}"
+    echo "- size: $(( $(du -sk "${out}/test-image.tar" | cut -f1) / 1024 )) MiB"
+    echo "- sha256: ${tsum}"
+    echo "- architecture: ${arch}"
+    ;;
+  image-check)
+    # The agent job: keep the downloaded image only when its tag is this base's own, its architecture
+    # is this runner's and the tar is the one the manifest names. Anything else deletes it, so the
+    # image step builds as before. Prints markdown for the run summary and exits 0.
+    dl="${2:?usage: $0 image-check <download-dir> <expected-tag> <runner-arch> <archive-dir>}"
+    want_tag="${3:?expected tag}"
+    host="${4:?runner arch}"
+    adir="${5:?archive dir}"
+    valid_image_tag "$want_tag" || { echo "agent-build-cache-key: this base's image tag '${want_tag}' is malformed" >&2; exit 1; }
+    itar="${dl}/image/test-image.tar"
+    iman="${dl}/image-manifest/image-manifest.txt"
+    run_id=""
+    [ ! -f "${dl}/run-id" ] || run_id="$(head -c 20 "${dl}/run-id" | tr -cd '0-9')"
+    placed="${adir}/camerata-test-image-${want_tag#*:}.tar"
+    why=""
+    if [ ! -f "$iman" ]; then
+      why="the warm run's test image manifest is missing (no warm run, or its artifact expired)"
+    elif [ ! -f "$itar" ]; then
+      why="the warm run's test image tar is missing (its artifact expired or did not upload)"
+    elif ! im="$(image_manifest_read "$iman")"; then
+      why="the test image manifest is malformed"
+    else
+      m_tag="$(printf '%s\n' "$im" | sed -n 's/^tag=//p')"
+      m_sum="$(printf '%s\n' "$im" | sed -n 's/^tar-sha256=//p')"
+      m_arch="$(printf '%s\n' "$im" | sed -n 's/^arch=//p')"
+      if [ "$m_tag" != "$want_tag" ]; then
+        why="tag mismatch: the warm run's image is ${m_tag} and this base needs ${want_tag}"
+      elif [ "$m_arch" != "$host" ]; then
+        why="architecture mismatch: the warm run's image is ${m_arch} and this runner is ${host}"
+      elif [ "$(sha_of < "$itar")" != "$m_sum" ]; then
+        why="tar sha256 mismatch: the tar is not the one the warm run recorded"
+      fi
+    fi
+    echo "### Prebuilt test image"
+    if [ -z "$why" ]; then
+      mkdir -p "$adir"
+      mv "$itar" "$placed"
+      echo "- result: ready from warm run ${run_id:-unknown} (tag ${want_tag}, sha256 ${m_sum}, ${host}); the image step loads it with no mirror call"
+    else
+      rm -f "$itar" "$placed"
+      echo "- result: build, ${why}. The test image is built from the mirror as before."
+    fi
+    ;;
   *)
-    echo "usage: $0 env | commands | fit <target-dir> <cap-mb> <names-file> | digest <dir> | manifest-write <file> <feat-sha> <digest> | manifest-read <file> | pack <dir> <archive> | fetch <repo> <dest> | install <archive> <manifest> <target-dir> <download-seconds>" >&2
+    echo "usage: $0 env | commands | fit <target-dir> <cap-mb> <names-file> | digest <dir> | manifest-write <file> <feat-sha> <digest> | manifest-read <file> | pack <dir> <archive> | fetch <repo> <dest> | install <archive> <manifest> <target-dir> <download-seconds> | host-arch | image-package <work-dir> <out-dir> <archive-dir> | image-check <download-dir> <expected-tag> <runner-arch> <archive-dir>" >&2
     exit 2
     ;;
 esac
