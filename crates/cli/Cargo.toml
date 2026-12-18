@@ -22,6 +22,8 @@ path = "src/main.rs"
 pdf-text = ["dep:pdf-extract"]
 
 [dependencies]
+# The stop listener's forced exit kills every child's process group (#867).
+camerata-process-tree = { path = "../process-tree" }
 camerata-core = { path = "../core" }
 camerata-intake = { path = "../intake" }
 camerata-gateway = { path = "../gateway" }

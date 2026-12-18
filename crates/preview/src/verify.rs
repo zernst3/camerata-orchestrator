@@ -127,17 +127,19 @@ async fn run_cargo_check(app_dir: &Path) -> CargoCheckResult {
 
 /// The `cargo check` process for `app_dir`. `program` is `cargo`; a test passes a stand-in.
 ///
-/// Killed when the future waiting on it is dropped (ARCH-RESOURCE-LIFECYCLE-1, #82): a caller
+/// [`run_check`] starts it through the process tree, so it is killed with its rustc children
+/// when the future waiting on it is dropped (ARCH-RESOURCE-LIFECYCLE-1, #82, #867): a caller
 /// that gives up on the verification (its own timeout, a closed preview) must not leave a
 /// `cargo check` compiling on.
 fn cargo_check_command(program: &OsStr, app_dir: &Path) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
-    cmd.arg("check").current_dir(app_dir).kill_on_drop(true);
+    cmd.arg("check").current_dir(app_dir);
     cmd
 }
 
 async fn run_check(mut cmd: tokio::process::Command, app_dir: &Path) -> CargoCheckResult {
-    match cmd.output().await {
+    use camerata_process_tree::TreeCommand;
+    match cmd.output_tree().await {
         Ok(output) => CargoCheckResult {
             success: output.status.success(),
             output: format!(

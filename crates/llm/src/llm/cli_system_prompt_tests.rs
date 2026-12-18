@@ -35,10 +35,17 @@ struct Stub {
 /// of that pipe open, so the prompt writer is stuck on a full pipe after the child has exited.
 /// The `sleep` has its output redirected away, so the call still sees the end of the stream.
 /// It holds the pipe through its own descriptor 3, because under dash (Linux) an async command's
-/// `<&0` is /dev/null and would hold nothing.
+/// `<&0` is /dev/null and would hold nothing. It moves into a process group of its own first
+/// (perl's `setpgrp`, on macOS and Linux alike): the call stops the child's whole group once the
+/// child exits (#867), so only a process that left the group can still hold the pipe, and that is
+/// the case the short wait is for. The stub exits only once the holder has left (it writes a
+/// marker file after the move), so the group stop cannot catch it on the way out.
 const LINGERING_STUB: &str = r#"#!/bin/sh
 exec 3<&0
-sleep 8 <&3 >/dev/null 2>&1 &
+moved="$(mktemp -u)"
+perl -e 'setpgrp(0, 0); open(my $f, ">", shift) or die; close($f); exec @ARGV' "$moved" sleep 8 <&3 >/dev/null 2>&1 &
+while [ ! -e "$moved" ]; do sleep 0.01; done
+rm -f "$moved"
 printf '%s\n' '{"type":"result","is_error":false,"result":"OK","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
 exit 0
 "#;

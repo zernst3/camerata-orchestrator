@@ -3027,8 +3027,7 @@ async fn run_typst_within(
         .arg("--root")
         .arg(tmp.path())
         .arg("--font-path")
-        .arg(tmp.path().join("fonts"))
-        .kill_on_drop(true);
+        .arg(tmp.path().join("fonts"));
     if fonts == FontSources::BundledOnly {
         cmd.arg("--ignore-system-fonts");
     }
@@ -3057,7 +3056,9 @@ async fn run_typst_within(
     let epoch = creation_epoch(data_json).unwrap_or_else(|| chrono::Utc::now().timestamp());
     cmd.env("SOURCE_DATE_EPOCH", epoch.to_string());
 
-    let output = match tokio::time::timeout(allowed, cmd.output()).await {
+    // Through the process tree (#867): on the timeout the dropped wait kills typst's whole group.
+    let compile = camerata_process_tree::TreeCommand::output_tree(&mut cmd);
+    let output = match tokio::time::timeout(allowed, compile).await {
         Ok(Ok(out)) => out,
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             anyhow::bail!(
