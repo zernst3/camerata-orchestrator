@@ -653,18 +653,25 @@ pub(in crate::cockpit) async fn post_author_message(
         .ok()
 }
 
-/// The outcome of publishing a drafted story to the board (`POST /api/uow/:id/publish`).
+/// The outcome of publishing a drafted story to the board when the server answered
+/// (`POST /api/uow/:id/publish`). A delivery refusal and a transport failure are told apart by
+/// `delivery_notice::Delivery` (#1097).
 pub(in crate::cockpit) enum PublishOutcome {
     /// Published + linked; the UoW is now a normal linked UoW.
     Ok,
     /// The server rejected the publish (4xx) with a human-readable reason.
     Rejected(String),
-    /// A transport failure.
-    Failed,
 }
 
 /// Publish a drafted story to the board and link the UoW (`POST /api/uow/:id/publish`).
-pub(in crate::cockpit) async fn post_publish(story_id: &str, repo: &str) -> PublishOutcome {
+///
+/// A delivery refusal on a client engagement (#785) is `Delivery::Refused` with the notice to
+/// show under the button (#1097); a transport failure is `Delivery::Failed`.
+pub(in crate::cockpit) async fn post_publish(
+    story_id: &str,
+    repo: &str,
+) -> crate::delivery_notice::Delivery<PublishOutcome> {
+    use crate::delivery_notice::Delivery;
     let url = format!(
         "{}/api/uow/{}/publish",
         crate::bff_base(),
@@ -677,24 +684,22 @@ pub(in crate::cockpit) async fn post_publish(story_id: &str, repo: &str) -> Publ
         .await
     {
         Ok(r) => r,
-        Err(_) => return PublishOutcome::Failed,
+        Err(_) => return Delivery::Failed,
     };
     if resp.status().is_success() {
-        PublishOutcome::Ok
-    } else {
-        // The server returns { "error": "<why>" } for an AppError 4xx/5xx.
-        let reason = resp
-            .json::<serde_json::Value>()
-            .await
-            .ok()
-            .and_then(|v| {
-                v.get("error")
-                    .or_else(|| v.get("message"))
-                    .and_then(|r| r.as_str().map(String::from))
-            })
-            .unwrap_or_else(|| "Could not publish the story.".to_string());
-        PublishOutcome::Rejected(reason)
+        return Delivery::Done(PublishOutcome::Ok);
     }
+    // The server returns { "error": "<why>" } for an AppError 4xx/5xx, or the refusal body on a
+    // client engagement.
+    let v = resp.json::<serde_json::Value>().await.unwrap_or_default();
+    Delivery::from_answer(&v, |v| {
+        let reason = v
+            .get("error")
+            .or_else(|| v.get("message"))
+            .and_then(|r| r.as_str().map(String::from))
+            .unwrap_or_else(|| "Could not publish the story.".to_string());
+        Some(PublishOutcome::Rejected(reason))
+    })
 }
 
 /// Re-pull a single work item (`POST /api/workitems/refresh`).
