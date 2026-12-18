@@ -65,6 +65,82 @@ grep -q 'workflow_dispatch' "$here/../docs/NEXTEST_GATE.md" || fail "NEXTEST_GAT
 # No ci.yml job may skip on the event name: a dispatch run must run the full set.
 grep -Eq "github\.event_name" "$CI" && fail "ci.yml branches on the event name, so a dispatch run could skip jobs"
 
+# Test scope and a real deadline (#1407). The limit is one named value in the run step; the timeout
+# and the deadline the agent sees both come from it, and the deadline goes through env -i.
+D="$here/../docs/AGENT_BUILDS.md"
+R="$here/../ci/agent-review/prompt.md"
+runstep="$(awk '/- name: Run the agent/{f=1;next} f&&/^      - name:/{exit} f' "$W")"
+[ -n "$runstep" ] || fail "no run step"
+printf '%s\n' "$runstep" | grep -q 'AGENT_LIMIT_MINUTES: *"*150"*$' || fail "the run step has no AGENT_LIMIT_MINUTES value of 150"
+printf '%s\n' "$runstep" | grep -q 'timeout --signal=INT --kill-after=60 "\${AGENT_LIMIT_MINUTES}m"' || fail "timeout does not read AGENT_LIMIT_MINUTES"
+[ "$(printf '%s\n' "$runstep" | grep -v '^ *#' | grep -c '150')" -eq 1 ] || fail "150 appears more than once in the run step (one source only)"
+[ "$(grep -v '^ *#' "$W" | grep -c '150m')" -eq 0 ] || fail "a literal 150m is left in the workflow"
+printf '%s\n' "$runstep" | grep -q 'AGENT_DEADLINE_EPOCH=' || fail "the deadline is not passed through env -i"
+envi="$(printf '%s\n' "$runstep" | awk '/env -i/{f=1} f&&/claude --bare/{exit} f')"
+printf '%s\n' "$envi" | grep -q 'AGENT_DEADLINE_EPOCH="\$AGENT_DEADLINE_EPOCH"' || fail "AGENT_DEADLINE_EPOCH is not in the env -i list"
+printf '%s\n' "$runstep" | grep -q 'the deadline could not be computed' || fail "no refusal when the deadline is missing"
+dl_line="$(printf '%s\n' "$runstep" | grep -n 'the deadline could not be computed' | head -1 | cut -d: -f1)"
+claude_line="$(printf '%s\n' "$runstep" | grep -n 'claude --bare' | head -1 | cut -d: -f1)"
+[ "$dl_line" -lt "$claude_line" ] || fail "the deadline refusal is not before the agent starts"
+# Each refusal message is followed (within three lines) by the failed status and an exit, so the
+# agent never starts after it.
+for msg in 'the deadline could not be computed' 'the commit trailer could not be built'; do
+  after="$(printf '%s\n' "$runstep" | grep -A3 "$msg")"
+  printf '%s\n' "$after" | grep -q 'echo 1 > "\$STATUS_FILE"' || fail "the refusal '$msg' does not write a failed status"
+  printf '%s\n' "$after" | grep -Eq 'exit 0' || fail "the refusal '$msg' does not stop the step"
+done
+# The prompt: order of work, the stop line, the scope.
+grep -q 'AGENT_DEADLINE_EPOCH' "$P" || fail "the prompt does not name AGENT_DEADLINE_EPOCH"
+grep -q 'fewer than 40 minutes remain' "$P" || fail "the prompt has no 40 minute stop line"
+grep -q 'start no new test run' "$P" || fail "the prompt does not say to start no new test run"
+grep -q 'Order of work' "$P" || fail "the prompt has no order of work"
+for crate in camerata-server camerata camerata-ui; do
+  grep -qE "Never a whole-crate run of .*\`$crate\`" "$P" || fail "the prompt does not forbid a whole-crate run of $crate"
+done
+grep -q 'cargo test --locked -p <crate> <module path or test name>' "$P" || fail "the prompt lacks the filter form"
+grep -q 'No filter named means no click-through' "$P" || fail "the prompt lacks the click-through filter rule"
+grep -q 'clippy with `-D warnings`' "$P" || fail "the prompt lacks the clippy rule"
+grep -q 'Full suite left to CI\.' "$P" || fail "the prompt lacks the line 'Full suite left to CI.'"
+grep -q 'never says "all tests pass"' "$P" || fail "the prompt allows an all-tests-pass claim"
+grep -q 'A CI red is fixed in the next round' "$P" || fail "the prompt does not say a CI red is fixed in the next round"
+# The merge round: the red-first tests and the filtered tests for the files the conflicts touched.
+grep -q 'run the red-first tests of the story and the filtered tests for the files the conflicts touched' "$P" || fail "the merge round scope is missing"
+grep -q 'run the tests and commit the' "$P" && fail "the merge round still says only 'run the tests'"
+# The review prompt and the docs.
+grep -q 'Full suite not run' "$R" || fail "the review prompt does not mention the full suite"
+grep -q 'a missing red-first run or a missing filter for a changed module still is' "$R" || fail "the review prompt does not keep the red-first and filter findings"
+# The OpenRouter section no longer describes a co-author trailer (#1399): it points to the attribution section.
+grep -q 'co-author trailer names the model' "$D" && fail "docs still say the co-author trailer names the model"
+grep -q '^## Test scope and time limit' "$D" || fail "docs lack the Test scope and time limit section"
+for want in AGENT_DEADLINE_EPOCH 'AGENT_LIMIT_MINUTES' '150 minutes' '40 minutes' 'Full suite left to CI' 'camerata-server' 'No filter named means no click-through'; do
+  grep -qF "$want" "$D" || fail "docs lack '$want'"
+done
+
+# Attribution (#1399): the workflow builds the trailer, the builder copies it, the publish check refuses
+# anything else.
+printf '%s\n' "$runstep" | grep -q 'agent-build-trailer.sh" commit' || fail "the run step does not build the trailer with agent-build-trailer.sh"
+printf '%s\n' "$runstep" | grep -q 'the commit trailer could not be built' || fail "no refusal when the trailer cannot be built"
+printf '%s\n' "$envi" | grep -q 'AGENT_COMMIT_TRAILER="\$AGENT_COMMIT_TRAILER"' || fail "AGENT_COMMIT_TRAILER is not in the env -i list"
+printf '%s\n' "$runstep" | grep -q 'end every commit with exactly this line' || fail "the head line does not hand over the exact trailer"
+printf '%s\n' "$runstep" | grep -q 'use it in the Co-Authored-By trailer' && fail "the head line still tells the builder to write its own Co-Authored-By"
+grep -q 'AGENT_COMMIT_TRAILER' "$P" || fail "the prompt does not name AGENT_COMMIT_TRAILER"
+grep -q 'never write an address of your own' "$P" || fail "the prompt allows an address of the builder's own"
+grep -q 'noreply@anthropic.com' "$P" && fail "the prompt still shows an Anthropic address as an example"
+grep -q 'EXPECTED_TRAILER' "$PUB" || fail "publish does not pass the expected trailer to the check"
+grep -q 'EXPECTED_PROVIDER' "$PUB" || fail "publish does not pass the provider to the check"
+grep -q 'agent-build-trailer.sh' "$PUB" || fail "publish does not build the lines with agent-build-trailer.sh"
+[ "$(grep -c 'git config user.email "' "$W")" -eq 2 ] || fail "expected exactly two git config user.email lines in the workflow"
+grep 'git config user.email "' "$W" | grep -qv 'agent-build-trailer.sh" author-email' && fail "a git config user.email line does not use the script"
+[ "$(grep -c 'git config user.name "' "$W")" -eq 2 ] || fail "expected exactly two git config user.name lines in the workflow"
+grep 'git config user.name "' "$W" | grep -qv 'agent-build-trailer.sh" author-name' && fail "a git config user.name line does not use the script"
+grep -q 'user.email "noreply@anthropic.com"' "$W" && fail "the workflow still hard-codes the Anthropic author address"
+grep -q 'agent-build@camerata.invalid' "$D" || fail "docs lack the non-Anthropic author address"
+grep -q 'camerata-agent@users.noreply.github.com' "$D" && fail "docs still name the old users.noreply author address"
+grep -q 'RFC 2606' "$D" || fail "docs do not say why the author address ends in .invalid"
+grep -q '^## Commit attribution' "$D" || fail "docs lack the Commit attribution section"
+grep -qF 'Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter' "$D" || fail "docs lack the openrouter example"
+grep -qF 'Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>' "$D" || fail "docs lack the Anthropic example"
+
 # Every run: block parses as bash.
 tmpd="$(mktemp -d)"
 awk -v d="$tmpd" '
