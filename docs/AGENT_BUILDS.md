@@ -256,12 +256,22 @@ as red. A PR that is not an agent PR is not held to it, and `ci.txt` says so.
 
 Red first is required only of a story with a check script, which the gate reads from the `check:script`
 label on the PR's linked issue, never from finding a result. It is matched by the artifact
-`red-first-result-<head sha>` of a completed, successful run of `red-first.yml`. A check-script story
+`red-first-result-<head sha>`, and trust comes from the run behind it, never from the artifact's name
+or the result file's own fields. The gate reads the run and requires all of: it is this repository's
+`red-first.yml`; it is the run the artifact names; it ran in this repository (not a fork) and its
+head repository id and head sha equal the artifact's; its event is `workflow_dispatch` (a
+`pull_request` run uses the PR's own copy of the workflow, so it never counts); its branch is in
+`RED_FIRST_TRUSTED_REFS` (default `main,feat/audit-report-export`, set in the trusted checkout); and
+it completed with success. Any read failure refuses. A check-script story
 with no such result is refused, and a story without the label needs none (`ci.txt` says
 `not a check:script story`). Red first does not run on `agent/**` bases, so a fix round of a
 check-script story uses the result of that story's first-round head: the lowest numbered earlier PR
 that names the issue, is in this repository (not a fork), is on an `agent/` branch and was opened by
-the Actions bot or the owner. With none, the gate refuses.
+the Actions bot or the owner. With none, the gate refuses. The first-round PR's current head is
+used, so a branch pushed after its Red first run reads as missing and is refused (fail closed), and
+result artifacts expire after 14 days. #1434 still adds: the one shared check that every future
+consumer calls, the tag-named-like-a-branch rule (`ref_type == branch`), and refusing empty
+`EXPECT_HEAD` and `EXPECT_BASE` in `scripts/red-first.py`.
 
 A refusal prints one line per workflow that is missing, running or red, with the names of the
 failing jobs (job names, not test names), so the operator can paste them into the next round for the

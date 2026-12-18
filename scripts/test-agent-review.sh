@@ -326,11 +326,18 @@ art_file="$STUB_DIR/repos_o_r_actions_artifacts?name=red-first-result-$(sha_of 7
 printf '{"artifacts":[]}\n' > "$art_file"
 if run_gate 74; then fail "a check:script story with no Red first result was accepted"; fi
 grep -q 'Red first: missing' "$base/out" || fail "missing Red first not named: $(cat "$base/out")"
-art() { # run-id expired name-sha
-  printf '{"artifacts":[{"name":"red-first-result-%s","expired":%s,"workflow_run":{"id":%s}}]}\n' "$3" "$2" "$1" > "$art_file"
+RF_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+# art <run-id> <expired> <name-sha>: the artifact list (its workflow_run says run id, head sha and head repository id;
+# RF_ART_SHA and RF_ART_HR override the last two)
+art() {
+  printf '{"artifacts":[{"name":"red-first-result-%s","expired":%s,"workflow_run":{"id":%s,"head_sha":"%s","head_repository_id":%s}}]}\n' \
+    "$3" "$2" "$1" "${RF_ART_SHA:-$RF_SHA}" "${RF_ART_HR:-555}" > "$art_file"
 }
-rf_run() { # id path status conclusion
-  printf '{"id":%s,"path":"%s","status":"%s","conclusion":"%s"}\n' "$1" "$2" "$3" "$4" > "$STUB_DIR/repos_o_r_actions_runs_$1.json"
+# rf_run <id> <path> <status> <conclusion>: the run, by default a dispatch on main of this repository
+# (RF_EVENT, RF_BRANCH, RF_REPO, RF_HEAD_REPO, RF_HEAD_REPO_ID, RF_SHA, RF_RUN_ID override a field)
+rf_run() {
+  printf '{"id":%s,"path":"%s","status":"%s","conclusion":"%s","event":"%s","head_branch":"%s","head_sha":"%s","repository":{"full_name":"%s"},"head_repository":{"id":%s,"full_name":"%s"}}\n' \
+    "${RF_RUN_ID:-$1}" "$2" "$3" "$4" "${RF_EVENT:-workflow_dispatch}" "${RF_BRANCH-main}" "$RF_SHA" "${RF_REPO:-o/r}" "${RF_HEAD_REPO_ID:-555}" "${RF_HEAD_REPO:-o/r}" > "$STUB_DIR/repos_o_r_actions_runs_$1.json"
 }
 rf_run 8801 .github/workflows/red-first.yml completed success
 art 8801 false "$(sha_of 74)"
@@ -346,6 +353,38 @@ art 8801 true "$(sha_of 74)"
 if run_gate 74; then fail "an expired Red first artifact was accepted"; fi
 art 8801 false "$(sha_of 73)"
 if run_gate 74; then fail "a Red first artifact named for another sha was accepted"; fi
+art 8801 false "$(sha_of 74)"
+# trust comes from the run's own metadata: each condition below is refused, and the control passes
+rf_refused() { # description expected-text
+  if run_gate 74; then fail "Red first accepted: $1"; fi
+  grep -q "$2" "$base/out" || fail "Red first, $1: the refusal does not say why ($2): $(cat "$base/out")"
+}
+RF_REPO=other/r rf_run 8801 .github/workflows/red-first.yml completed success
+rf_refused "a run of another repository" 'run of another repository'
+RF_HEAD_REPO=someone/fork rf_run 8801 .github/workflows/red-first.yml completed success
+rf_refused "a run from a fork" 'run from a fork'
+RF_HEAD_REPO_ID=999 rf_run 8801 .github/workflows/red-first.yml completed success
+rf_refused "a head repository that is not the artifact's" 'head repository differs'
+RF_EVENT=pull_request rf_run 8801 .github/workflows/red-first.yml completed success
+rf_refused "a pull_request run" 'not workflow_dispatch'
+RF_EVENT=push rf_run 8801 .github/workflows/red-first.yml completed success
+rf_refused "a push run" 'not workflow_dispatch'
+RF_BRANCH=evil/branch rf_run 8801 .github/workflows/red-first.yml completed success
+rf_refused "an untrusted branch" 'branch evil/branch is not trusted'
+RF_BRANCH= rf_run 8801 .github/workflows/red-first.yml completed success
+rf_refused "an empty branch name" 'is not trusted'
+RF_RUN_ID=8899 rf_run 8801 .github/workflows/red-first.yml completed success
+rf_refused "a run whose id is not the one the artifact names" 'not the one the artifact names'
+rf_run 8801 .github/workflows/red-first.yml completed success
+RF_ART_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb art 8801 false "$(sha_of 74)"
+rf_refused "a head sha that differs from the artifact's" 'head sha differs'
+RF_ART_HR=999 art 8801 false "$(sha_of 74)"
+rf_refused "an artifact whose head repository is not the run's" 'head repository differs'
+art 8801 false "$(sha_of 74)"
+RED_FIRST_TRUSTED_REFS=feat/audit-report-export run_gate 74 && fail "a trusted-refs setting without main still accepted main"
+RED_FIRST_TRUSTED_REFS=main,feat/audit-report-export run_gate 74 || fail "the control (a dispatch on main, same repository) was refused: $(cat "$base/out")"
+printf '{"artifacts":[{"name":"red-first-result-%s","expired":false,"workflow_run":{"id":8801}}]}\n' "$(sha_of 74)" > "$art_file"
+rf_refused "an artifact whose workflow_run lacks head repository and sha" 'head repository differs'
 art 8801 false "$(sha_of 74)"
 mv "$art_file" "$base/art.gone"
 if run_gate 74; then fail "an unreadable artifact list was accepted"; fi
@@ -383,7 +422,7 @@ four_runs "$(sha_of 76)" ci.yml green
 set_runs "$(sha_of 76)" "$(run_json 7601 ci.yml completed success 2026-12-17T10:00:00Z)" "$(run_json 7602 ui-checks.yml completed success 2026-12-17T10:00:00Z)" "$(run_json 7603 script-tests.yml completed success 2026-12-17T10:00:00Z)"
 on_base ci.yml
 rf_run 8802 .github/workflows/red-first.yml completed success
-first_art() { printf '{"artifacts":[{"name":"red-first-result-%s","expired":false,"workflow_run":{"id":8802}}]}\n' "$1" > "$STUB_DIR/repos_o_r_actions_artifacts?name=red-first-result-${1}&per_page=100.json"; }
+first_art() { printf '{"artifacts":[{"name":"red-first-result-%s","expired":false,"workflow_run":{"id":8802,"head_sha":"%s","head_repository_id":555}}]}\n' "$1" "$RF_SHA" >"$STUB_DIR/repos_o_r_actions_artifacts?name=red-first-result-${1}&per_page=100.json"; }
 # only a fork PR (73) and a stranger's PR (75) mention the issue before the fix round: no first round found
 xref 176 73 75 76
 first_art "$(sha_of 73)"; first_art "$(sha_of 75)"
@@ -398,11 +437,19 @@ run_gate 76 || fail "a fix round was refused although its first round head has a
 grep -q "first round PR #74" "$base/outdir/pr-76/ci.txt" || fail "ci.txt does not name the first round PR used: $(cat "$base/outdir/pr-76/ci.txt")"
 printf '{"artifacts":[]}\n' > "$STUB_DIR/repos_o_r_actions_artifacts?name=red-first-result-$(sha_of 74)&per_page=100.json"
 first_art "$(sha_of 76)"
+printf '{"artifacts":[]}\n' > "$STUB_DIR/repos_o_r_actions_artifacts?name=red-first-result-$(sha_of 74)&per_page=100.json"
 if run_gate 76; then fail "a fix round was passed on a Red first result of its own head, not the first round head's"; fi
 grep -q 'Red first: missing' "$base/out" || fail "the missing first round result is not named"
 mv "$STUB_DIR/repos_o_r_issues_176_timeline.json" "$base/t176.gone"
 if run_gate 76; then fail "an unreadable timeline was accepted for a check:script fix round"; fi
 mv "$base/t176.gone" "$STUB_DIR/repos_o_r_issues_176_timeline.json"
+# a hand-made owner PR (not on an agent/ branch) that names the issue is not the first round
+first_art "$(sha_of 74)"
+pr 72
+jq '.head.ref = "ci/hand-made" | .user.login = "zernst3"' "$STUB_DIR/repos_o_r_pulls_72.json" > "$base/p72.json"; cp "$base/p72.json" "$STUB_DIR/repos_o_r_pulls_72.json"
+xref 176 72 73 74 75 76
+run_gate 76 || fail "a hand-made owner PR in the timeline was taken as the first round: $(cat "$base/out")"
+grep -q "first round PR #74" "$base/outdir/pr-76/ci.txt" || fail "the first round is not PR 74 with a hand-made PR 72 in the timeline: $(cat "$base/outdir/pr-76/ci.txt")"
 on_base ci.yml ui-checks.yml script-tests.yml red-first.yml
 pass "gate: a fix round of a check:script story uses the first round head's Red first result, and refuses with none"
 
