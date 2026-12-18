@@ -1,9 +1,10 @@
 //! #1065, from the PR 1034 review: a class the table does not list, imported from a listed
 //! SDK module and constructed with a model, is never silently dropped. It is an entry with the
 //! operation not determined and the provider not determined, as an unlisted class used as a
-//! client is (#872). JavaScript `new` and a call without `new` behave the same. LangChain rows
-//! read `modelName` and `model_name` as their listed constructors do. A construction with no
-//! model key gives no entry. Every model id is made up (`acme-*`).
+//! client is (#872). JavaScript `new` and a call without `new` behave the same. An unlisted
+//! class reads `model` plus every key its row's listed constructors read, so LangChain rows read
+//! `modelName` and `model_name` too. A construction with no model key gives no entry. Every
+//! model id is made up (`acme-*`).
 
 use super::*;
 
@@ -237,4 +238,113 @@ export const llm = new ChatAcmeNext({ model: \"acme-not-listed\" });\n";
     let other_py = "from acme_chat import ChatAcmeNext\n\
 llm = ChatAcmeNext(model=\"acme-not-listed\")\n";
     none("app/other.py", other_py);
+}
+
+/// Review round 2: every unlisted class reads `model` as well as the keys its row's listed
+/// constructors read. On the `google.generativeai` row the listed constructor reads
+/// `model_name`, so an unlisted class constructed with `model` is still an entry.
+#[test]
+fn review_round2_unlisted_class_reads_model_on_the_google_generativeai_row() {
+    let with_model = "from google.generativeai import AcmeModel\n\
+model = AcmeModel(model=\"acme-gemini-model\")\n";
+    unlisted_constructor(
+        "app/gemini.py",
+        with_model,
+        "AcmeModel",
+        "google.generativeai",
+        "acme-gemini-model",
+    );
+
+    let with_model_name = "from google.generativeai import AcmeModel\n\
+model = AcmeModel(model_name=\"acme-gemini-name\")\n";
+    unlisted_constructor(
+        "app/gemini_name.py",
+        with_model_name,
+        "AcmeModel",
+        "google.generativeai",
+        "acme-gemini-name",
+    );
+
+    let twin = "from google.generativeai import AcmeModel\n\
+model = AcmeModel(temperature=0)\n";
+    none("app/gemini_twin.py", twin);
+}
+
+/// Review round 2: an unlisted class called through a plain dotted Python import
+/// (`import google.genai`) is an entry, as the same form of an unlisted function is.
+#[test]
+fn review_round2_unlisted_class_through_a_plain_dotted_import_is_an_entry() {
+    let src = "import google.genai\n\
+model = google.genai.AcmeFuture(model=\"acme-dotted\")\n";
+    unlisted_constructor(
+        "app/dotted.py",
+        src,
+        "AcmeFuture",
+        "google.genai",
+        "acme-dotted",
+    );
+
+    let twin = "import google.genai\n\
+model = google.genai.AcmeFuture(temperature=0)\n";
+    none("app/dotted_twin.py", twin);
+}
+
+/// Review round 2: an unlisted class constructed through a JavaScript namespace import is an
+/// entry.
+#[test]
+fn review_round2_unlisted_class_through_a_javascript_namespace_is_an_entry() {
+    let src = "import * as genai from \"@google/genai\";\n\
+export const model = new genai.AcmeFuture({ model: \"acme-namespace\" });\n";
+    unlisted_constructor(
+        "src/namespace.ts",
+        src,
+        "AcmeFuture",
+        "@google/genai",
+        "acme-namespace",
+    );
+
+    let twin = "import * as genai from \"@google/genai\";\n\
+export const model = new genai.AcmeFuture({ temperature: 0 });\n";
+    none("src/namespace_twin.ts", twin);
+}
+
+/// Review round 2: an unlisted class constructed through a JavaScript `require` is an entry.
+#[test]
+fn review_round2_unlisted_class_through_a_javascript_require_is_an_entry() {
+    let src = "const { ChatAcmeNext } = require(\"@langchain/openai\");\n\
+module.exports = () => new ChatAcmeNext({ model: \"acme-required\" });\n";
+    unlisted_constructor(
+        "src/require.js",
+        src,
+        "ChatAcmeNext",
+        "@langchain/openai",
+        "acme-required",
+    );
+
+    let twin = "const { ChatAcmeNext } = require(\"@langchain/openai\");\n\
+module.exports = () => new ChatAcmeNext({ temperature: 0 });\n";
+    none("src/require_twin.js", twin);
+}
+
+/// Review round 2: the keys an unlisted class reads are `model` plus the union of every listed
+/// constructor key, each once.
+#[test]
+fn review_round2_unlisted_class_keys_are_model_plus_the_union_of_constructor_keys() {
+    use crate::model_calls::table::{self, SdkLang};
+
+    let google = table::sdks_for(SdkLang::Python)
+        .find(|sdk| sdk.modules.contains(&"google.generativeai"))
+        .expect("google.generativeai row");
+    assert_eq!(
+        table::unlisted_class_model_keys(google),
+        vec!["model", "model_name"]
+    );
+
+    let langchain = table::sdks_for(SdkLang::Ecma)
+        .find(|sdk| sdk.modules.contains(&"@langchain/openai"))
+        .expect("@langchain/openai row");
+    assert_eq!(
+        table::unlisted_class_model_keys(langchain),
+        vec!["model", "modelName"]
+    );
 }
