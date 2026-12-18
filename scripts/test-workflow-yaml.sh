@@ -12,6 +12,9 @@
 # WORKFLOW_DIR (default: this repository's .github/workflows) lets a test point it at a folder.
 # Kept to bash 3.2.
 set -euo pipefail
+# python3 must not write byte-code into the tree (a dirty tree refuses client inspections); every
+# script that runs python3 says so (scripts/test-python-bytecode.sh checks it).
+export PYTHONDONTWRITEBYTECODE=1
 here="$(cd "$(dirname "$0")/.." && pwd)"
 dir="${WORKFLOW_DIR:-$here/.github/workflows}"
 fail() { echo "FAIL: $1" >&2; exit 1; }
