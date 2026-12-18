@@ -23,6 +23,7 @@ pub mod git;
 pub mod govdev;
 pub mod held_tree;
 pub mod help;
+pub mod inspection_history;
 pub mod inspection_settings;
 pub mod lenient;
 pub mod models;
