@@ -3217,9 +3217,10 @@ The `Finding` shape has `#[serde(default)]` back-compatible fields `preview: boo
 `preview_tool: Option<String>` and `tool_fixable: Option<bool>`. The last records what the
 tool itself said about its automatic fix at scan time: `Some(true)` for an ESLint message's
 `fix` object or a Ruff fix whose `applicability` is `safe` or a Clippy suggestion marked
-`MachineApplicable`; `Some(false)` when the tool offered no fix its auto-fix applies; `None`
-when no outside tool found the row or the row was saved before the scan recorded the word.
-The Task rule reads it in place of its fixed table (section 6q).
+`MachineApplicable`; `Some(false)` when the tool offered no fix its auto-fix applies or the
+rule is one of the linter's security checks (never tool-fixable, even when the tool offered a
+safe fix); `None` when no outside tool found the row or the row was saved before the scan
+recorded the word. The Task rule reads it in place of its fixed table (section 6q).
 
 A preview finding is **deterministic but
 advisory** — a stable tool rule-id (kept out of the LLM review, saving tokens),
@@ -9344,7 +9345,7 @@ only concerns ids that were never asked about. There is no screen for the list i
 - every row of it still to fix was found by one linter, eslint, ruff or clippy, and by nothing else (`FixFacts::found_by`, read from each row's source before the rows at one place are folded, so a place a model also flagged does not qualify);
 - for every rule the Fix breaks, the row says the tool itself offered an automatic fix: `Finding::tool_fixable` is `Some(true)` on each place of that rule (an ESLint message's `fix` object or a Ruff fix whose `applicability` is `safe` or a Clippy suggestion marked `MachineApplicable`), and no place says `Some(false)`.
 
-The scan records the tool's own word on each row. A row saved before the scan recorded it (`tool_fixable` is `None`, and an older saved report has no field) keeps the fixed table `LINTERS` in `tasks.rs` (ESLint rules whose `meta.fixable` is set or Ruff rules whose fix is marked safe or Clippy lints whose suggestion is machine applicable), so an old row whose rule is not listed, and every security check of a linter in that table, is not tool-fixable. A rule only collapsed into another row has no row of its own to carry the tool's word, so it keeps the table too. A Fix that is not tool-fixable falls to rule 3 or rule 4. The order is the owner's ruling of 2026-11-30 (tool-fixable lint before the same rule). Each rule is one small function in `tasks.rs` (`rule_1_dependency_upgrades`, `rule_2_tool_fixable_lint`, `rule_3_same_rule`) and the `RULES` array lists them in the order they are tried. Rule 3 counts a rule's Fixes only among the Fixes rules 1 and 2 left, so it never makes a Task of one Fix.
+A linter's security check is never tool-fixable, even when the tool offered a safe fix, for new rows and old rows alike. The scan records `Some(false)` for a security check and the Task rule also refuses any security rule read from an older row. The scan records the tool's own word on each row. A row saved before the scan recorded it (`tool_fixable` is `None`, and an older saved report has no field) keeps the fixed table `LINTERS` in `tasks.rs` (ESLint rules whose `meta.fixable` is set or Ruff rules whose fix is marked safe or Clippy lints whose suggestion is machine applicable), so an old row whose rule is not listed is not tool-fixable. A rule only collapsed into another row (`also_rules`) has no row of its own to carry the tool's word: once any place of the Fix carries a word, that rule is not tool-fixable, and only a Fix whose places all carry `None` keeps the table for it. A Fix that is not tool-fixable falls to rule 3 or rule 4. The order is the owner's ruling of 2026-11-30 (tool-fixable lint before the same rule). Each rule is one small function in `tasks.rs` (`rule_1_dependency_upgrades`, `rule_2_tool_fixable_lint`, `rule_3_same_rule`) and the `RULES` array lists them in the order they are tried. Rule 3 counts a rule's Fixes only among the Fixes rules 1 and 2 left, so it never makes a Task of one Fix.
 
 **Ids.** A Task of rule 4 has the Fix id of its Fix. Any other Task has twelve hex digits of the SHA-256 of its rule and its key (the repository; the rule id; the repository and the tool), so the id is the same on every export of the same run and does not move when a Fix under it is decided.
 
