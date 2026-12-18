@@ -216,7 +216,7 @@ always wins. `sonnet` maps to `claude-sonnet-5-5` in `model_id`, the one place i
 | Fix round (the issue has a `## ROUND N FIXES` section, N of 2 or more) or merge round (a line of the PR body that is exactly `Replaces PR <n>`, a trailing period allowed) of at most 400 changed code lines | `sonnet` (turn off with `SONNET_FIX_ROUNDS=false`) |
 | The same, over 400 changed code lines (tests excluded; `ROUND_MAX_LINES`) | the first-round model |
 | A fix round with no earlier PR found to diff against | the first-round model |
-| A round whose line count cannot be trusted (the previous head is not an ancestor, 300 files or more, or the compare could not be read) | the first-round model, with the reason in `round-kind.txt` |
+| A round whose line count cannot be trusted (the previous head is not an ancestor; the compare holds 300 files or more; the compare could not be read) | the first-round model, with the reason in `round-kind.txt` |
 | A group of PRs | the first-round model unless every PR qualifies for `sonnet` |
 | Final round of a story with the label `fable-final`, or a PR touching `.github/`, `ci/`, `scripts/agent-*`, a gate or guard script, `scripts/red-first*` or `scripts/story-check.sh` | `fable` is required (below) |
 
@@ -238,8 +238,8 @@ merge until a Fable review approves it, which sets `review:approve` and clears t
 writes `fable-required.txt` with the reason.
 `sonnet` still hunts a fail-open or security bug anywhere in the PR (see the fix-round rule).
 
-**No review until CI is green at the head.** A review spends money, so the gate checks first, and
-refuses without spending anything unless every required workflow has completed with success at the
+**No review until CI is green at the head.** A review spends money, so the gate checks first.
+It refuses without spending anything unless every required workflow has completed with success at the
 exact head sha the review will read. It reads the workflow runs at that sha for every event
 (dispatched runs count) and takes the latest run of each workflow, so an earlier failed attempt does
 not count against a later green one. The required workflows are one setting, `REQUIRED_WORKFLOWS` in
@@ -268,8 +268,8 @@ check-script story uses the result of that story's first-round head: the lowest 
 that names the issue, is in this repository (not a fork), is on an `agent/` branch and was opened by
 the Actions bot or the owner. With none, the gate refuses. The first-round PR's current head is
 used, so a branch pushed after its Red first run reads as missing and is refused (fail closed), and
-result artifacts expire after 14 days. #1434 still adds: the one shared check that every future
-consumer calls, the tag-named-like-a-branch rule (`ref_type == branch`), and refusing empty
+result artifacts expire after 14 days. #1434 still adds three things: the one shared check that every future
+consumer calls; the tag-named-like-a-branch rule (`ref_type == branch`); the refusal of empty
 `EXPECT_HEAD` and `EXPECT_BASE` in `scripts/red-first.py`.
 
 A refusal prints one line per workflow that is missing, running or red, with the names of the
@@ -305,7 +305,7 @@ only outside that block, so model text can never forge a round. Only issues the
 Two things stop the loop. A pre-review that writes an `OWNER QUESTION:` line labels the issue
 `needs-po`; the gate refuses a pre-review on such an issue until the label is lifted by hand. And the
 safety cap: the gate counts the bot's pre-review comments on all PRs that mention the issue, and at
-the cap refuses, and the `label-stuck` job labels the issue `prereview-stuck` for the EM to decide.
+the cap it refuses. The `label-stuck` job then labels the issue `prereview-stuck` for the EM to decide.
 Only PRs of this repository opened by the Actions bot or the owner count: a plain issue, another
 repository's PR or a stranger's PR that names the issue changes nothing. A timeline that cannot be
 read refuses the pre-review ("could not count"), never counts as zero. The `Head:` line of a
