@@ -20,7 +20,6 @@
 set -uo pipefail
 
 : "${REPO:?}" "${PRS:?}" "${MODEL:?}" "${MODEL_ID:?}" "${RUN_ID:?}"
-here="$(cd "$(dirname "$0")" && pwd)"
 footer='🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 case "$MODEL" in opus | fable | prereview) ;; *) echo "agent-review-publish: bad model" >&2; exit 2 ;; esac
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -95,7 +94,7 @@ handle_prereview() { # pr section-file
     old="$(printf '%s' "$issue_json" | jq -r '.body // ""')"
     stripped="$(printf '%s\n' "$old" | awk -v s="$start_marker" -v e="$end_marker" 'index($0, s) { skip = 1 } !skip { print } index($0, e) { skip = 0 }' | sed '/./,$!d')"
     if [ "$verdict" = APPROVE ]; then
-      if ! printf '%s\n' "$old" | grep -qF "$start_marker"; then continue; fi
+      if ! grep -qF "$start_marker" <<< "$old"; then continue; fi
       newbody="$stripped"
     else
       fixes="$(awk '/^Must-fix:/ { p = 1; next } /^(Non-blocking notes:|VERDICT:)/ { p = 0 } p' "$sec" | sed "s/@/@${zwsp}/g")"

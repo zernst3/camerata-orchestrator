@@ -331,10 +331,19 @@ pass "gate: Red first is required of a check:script story only, by the head sha'
 
 # a fix round (base branch agent/...) of a check:script story: Red first does not run on agent bases, so
 # the result of the story's first-round head is used, found among same-repository PRs of the bot or owner
-xref() { # issue pr... -> the issue's timeline mentions these PRs
+# xref <issue> <pr>...  -> the issue's timeline mentions these PRs, opened by the Actions bot, in this repo
+# xref_raw <issue> <number> <is-pr yes|no> <repo> <login>  -> one mention of any kind (appended)
+xref() {
   local issue="$1" body="" p; shift
-  for p in "$@"; do body="${body:+$body,}{\"event\":\"cross-referenced\",\"source\":{\"issue\":{\"number\":$p,\"pull_request\":{},\"repository_url\":\"https://api.github.com/repos/o/r\"}}}"; done
+  for p in "$@"; do body="${body:+$body,}{\"event\":\"cross-referenced\",\"source\":{\"issue\":{\"number\":$p,\"pull_request\":{},\"user\":{\"login\":\"github-actions[bot]\"},\"repository_url\":\"https://api.github.com/repos/o/r\"}}}"; done
   printf '[%s]\n' "$body" > "$STUB_DIR/repos_o_r_issues_${issue}_timeline.json"
+}
+xref_raw() {
+  local pr_part=',"pull_request":{}'
+  [ "$3" = yes ] || pr_part=""
+  jq --argjson e "{\"event\":\"cross-referenced\",\"source\":{\"issue\":{\"number\":$2${pr_part},\"user\":{\"login\":\"$5\"},\"repository_url\":\"https://api.github.com/repos/$4\"}}}" '. + [$e]' \
+    "$STUB_DIR/repos_o_r_issues_${1}_timeline.json" > "$base/xr.json"
+  cp "$base/xr.json" "$STUB_DIR/repos_o_r_issues_${1}_timeline.json"
 }
 printf '{"commit":{"sha":"%s"}}\n' "$(sha_of 9100)" > "$STUB_DIR/repos_o_r_branches_agent_175-1.json"
 printf '[{"name":"ci.yml"}]\n' > "$STUB_DIR/repos_o_r_contents_.github_workflows?ref=agent_175-1.json"
@@ -494,6 +503,10 @@ done
 set_comments 80 "[$(pre_json 1 'github-actions[bot]' 2026-12-17T12:00:00Z "$H80" 'VERDICT: APPROVE
 VERDICT: APPROVE')]"
 if run_gate 80; then fail "two verdict lines counted as approval"; fi
+# an indented verdict line counts as a verdict line, as in agent-review-verdict.sh
+set_comments 80 "[$(pre_json 1 'github-actions[bot]' 2026-12-17T12:00:00Z "$H80" '  VERDICT: CHANGES 3
+VERDICT: APPROVE')]"
+if run_gate 80; then fail "an indented CHANGES line plus a plain APPROVE counted as approval"; fi
 set_comments 80 "[$(pre_json 1 'github-actions[bot]' 2026-12-17T10:00:00Z "$H80" 'VERDICT: CHANGES 1'),$(pre_json 2 'github-actions[bot]' 2026-12-17T11:00:00Z "$H80" 'VERDICT: APPROVE')]"
 run_gate 80 || fail "a later approval did not replace an earlier CHANGES: $(cat "$base/out")"
 set_comments 80 "[$(pre_json 1 'github-actions[bot]' 2026-12-17T10:00:00Z "$H80" 'VERDICT: APPROVE'),$(pre_json 2 'github-actions[bot]' 2026-12-17T11:00:00Z "$H80" 'VERDICT: CHANGES 2')]"
@@ -524,11 +537,6 @@ on_base ci.yml agent-review.yml
 pass "gate: no pre-review over a red CI"
 
 # the cap: counted from the bot's pre-review comments on the issue's PRs, a setting with a default of 6
-xref() { # issue pr... -> the issue's timeline mentions these PRs
-  local issue="$1" body="" p; shift
-  for p in "$@"; do body="${body:+$body,}{\"event\":\"cross-referenced\",\"source\":{\"issue\":{\"number\":$p,\"pull_request\":{},\"repository_url\":\"https://api.github.com/repos/o/r\"}}}"; done
-  printf '[%s]\n' "$body" > "$STUB_DIR/repos_o_r_issues_${issue}_timeline.json"
-}
 many_pre() { # pr count login
   local body="" k
   for k in $(seq 1 "$2"); do body="${body:+$body,}$(pre_json "$k" "$3" "2026-12-17T10:0$k:00Z" "$(sha_of 83)" 'VERDICT: CHANGES 1')"; done
@@ -553,6 +561,24 @@ if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83; then fail 
 many_pre 83 6 mallory
 MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83 || fail "a stranger's Pre-review comments counted toward the cap: $(cat "$base/out")"
 if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 PREREVIEW_CAP=0 run_gate 83; then fail "a cap of 0 accepted"; fi
+# the count needs the timeline: with it unreadable the pre-review is refused, not counted as zero
+mv "$STUB_DIR/repos_o_r_issues_183_timeline.json" "$base/t183.gone"
+if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83; then fail "an unreadable timeline was counted as zero pre-reviews"; fi
+grep -q 'could not count' "$base/out" || fail "an unreadable timeline: the refusal does not say could not count: $(cat "$base/out")"
+mv "$base/t183.gone" "$STUB_DIR/repos_o_r_issues_183_timeline.json"
+# only same-repo PRs of the bot or the owner count: a plain issue, another repo's PR and a stranger's PR do not
+pr 86
+many_pre 86 6 'github-actions[bot]'
+xref 183 84
+xref_raw 183 86 no o/r 'github-actions[bot]'
+MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83 || fail "a mention by a plain issue counted: $(cat "$base/out")"
+xref_raw 183 86 yes other/r 'github-actions[bot]'
+MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83 || fail "a PR of another repository counted: $(cat "$base/out")"
+xref_raw 183 86 yes o/r mallory
+MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83 || fail "a stranger's PR counted: $(cat "$base/out")"
+xref_raw 183 86 yes o/r 'github-actions[bot]'
+if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83; then fail "test setup: a bot PR of this repo did not count"; fi
+xref 183 84
 unset GITHUB_OUTPUT
 pass "gate: the pre-review cap is counted from bot comments on the issue's PRs, defaults to 6 and asks for prereview-stuck"
 
@@ -835,6 +861,19 @@ grep -q 'issues/131/labels' "$base/gh.log" && fail "needs-po was set on an issue
 printf '## PR 32\n\nno verdict line\n' > "$base/review6.md"
 if run_publish MODEL=prereview MODEL_ID=deepseek/test-model-1 PRS=32 INPUT_DIR="$base/pubin" REVIEW="$base/review6.md"; then fail "a pre-review with no verdict did not turn the run red"; fi
 pass "publish: an owner question labels needs-po, an unparseable pre-review is red"
+
+# the Head: line records the sha the review READ (head-sha.txt), not the PR's head now
+cp "$base/pubin/pr-32/head-sha.txt" "$base/head32.keep"
+sha_of 99 > "$base/pubin/pr-32/head-sha.txt"
+if run_publish MODEL=prereview MODEL_ID=deepseek/test-model-1 PRS=32 INPUT_DIR="$base/pubin" REVIEW="$base/review4.md"; then fail "a pre-review of a moved head did not turn the run red"; fi
+head -n1 "$STUB_DIR/posted-32.md" | grep -q 'HEAD MOVED' || fail "a moved head: the first line does not say so"
+grep -qx "Head: $(sha_of 99)" "$STUB_DIR/posted-32.md" || fail "a moved head: Head: is not the sha the review read: $(cat "$STUB_DIR/posted-32.md")"
+grep -qx "Head: $(sha_of 32)" "$STUB_DIR/posted-32.md" && fail "a moved head: Head: is the live head, not the sha the review read"
+rm -f "$base/pubin/pr-32/head-sha.txt"
+if run_publish MODEL=prereview MODEL_ID=deepseek/test-model-1 PRS=32 INPUT_DIR="$base/pubin" REVIEW="$base/review4.md"; then fail "a pre-review with an unreadable head file did not turn the run red"; fi
+grep -q '^Head: ' "$STUB_DIR/posted-32.md" && fail "an unreadable head file still produced a Head: line: $(grep '^Head: ' "$STUB_DIR/posted-32.md")"
+cp "$base/head32.keep" "$base/pubin/pr-32/head-sha.txt"
+pass "publish: the Head: line is the sha the review read, and absent when that is unknown"
 
 # the stuck label job
 LBL="$here/agent-review-label-stuck.sh"

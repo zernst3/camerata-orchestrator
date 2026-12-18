@@ -264,6 +264,11 @@ Two things stop the loop. A pre-review that writes an `OWNER QUESTION:` line lab
 `needs-po`; the gate refuses a pre-review on such an issue until the label is lifted by hand. And the
 safety cap: the gate counts the bot's pre-review comments on all PRs that mention the issue, and at
 the cap refuses, and the `label-stuck` job labels the issue `prereview-stuck` for the EM to decide.
+Only PRs of this repository opened by the Actions bot or the owner count: a plain issue, another
+repository's PR or a stranger's PR that names the issue changes nothing. A timeline that cannot be
+read refuses the pre-review ("could not count"), never counts as zero. The `Head:` line of a
+pre-review comment is the sha the review read, and is left out when that is unknown. A verdict line
+may be indented, as in the paid review's own check; two verdict lines are unparseable.
 The cap is the repository variable `PREREVIEW_CAP` (default 6). A pre-review run that fails or ends
 with no verdict line leaves no approval, so it blocks the paid review.
 
