@@ -14,9 +14,10 @@ fail() { echo "FAIL: $1" >&2; exit 1; }
 # says so); there is no skip.
 img="$(awk '/- name: Build or load the test image/{f=1;next} f&&/- name:/{exit} f' "$W")"
 [ -n "$img" ] || fail "no image step"
-printf '%s\n' "$img" | grep -q 'scripts/in-test-image.sh image' || fail "image step does not run the script"
+printf '%s\n' "$img" | grep -q 'agent-build-cache-key.sh" image-load' || fail "image step does not run the image-load mode (#1449), which runs the base's in-test-image.sh"
 printf '%s\n' "$img" | grep -Eq '\[ -[fx] |test -[fx] |else' && fail "image step still skips an old base"
-printf '%s\n' "$img" | grep -q 'trusted/' && fail "image step runs the trusted copy against the work tree"
+printf '%s\n' "$img" | grep -q 'trusted/scripts/in-test-image' && fail "image step runs the trusted copy of in-test-image.sh against the work tree"
+grep -q '"\${work}/scripts/in-test-image.sh"\|\./scripts/in-test-image.sh image' "$here/agent-build-cache-key.sh" || fail "image-load does not run the base's own in-test-image.sh"
 grep -q 'the image is built on first use' "$W" && fail "the old-base skip is still logged"
 grep -q 'merge .*origin/feat/audit-report-export.* first' "$P" && fail "the prompt still tells the agent to merge feat first"
 # The one merge exception: a MERGE ROUND heading names the only branch the agent may merge.

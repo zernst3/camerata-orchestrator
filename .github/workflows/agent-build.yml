@@ -165,12 +165,6 @@ jobs:
             "${CLAUDE_CODE_VERSION}"*) ;;
             *) echo "expected ${CLAUDE_CODE_VERSION}" >&2; exit 1 ;;
           esac
-      - name: Build or load the test image
-        if: ${{ !inputs.smoke }}
-        working-directory: work
-        # Every build starts from feat, which has the script. An old base has none and fails here,
-        # loudly: the report job says so. The base's own copy runs, never the trusted one.
-        run: ./scripts/in-test-image.sh image
       # The compile cache (docs/AGENT_BUILDS.md, "Compile cache"). This job never saves anything and
       # uses no cache action. The warm workflow (agent-cache-warm.yml, run on main, building feat's
       # head, no agent) uploads the compiled tree and a digest manifest as artifacts of its OWN run,
@@ -193,6 +187,36 @@ jobs:
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" fetch "$REPO" "${RUNNER_TEMP}/cache-dl" || rc=$?
           echo "seconds=$(( $(date +%s) - started ))" >> "$GITHUB_OUTPUT"
           exit "$rc"
+      # The prebuilt test image (#1449). The warm run uploads the image it built the tree in, with a
+      # manifest of its tag, sha256 and architecture. The image is kept only when the tag equals the
+      # one THIS base computes (`in-test-image.sh tag`), the architecture is this runner's and the tar's
+      # sha256 matches; it is then put where the base's own in-test-image.sh loads from. Any other case
+      # deletes it and the next step builds the image as before. No token here.
+      - name: Check the prebuilt test image
+        id: image
+        if: ${{ !inputs.smoke }}
+        working-directory: work
+        shell: bash
+        run: |
+          set -o pipefail
+          archive_dir="${RUNNER_TEMP}/image-archive"
+          # An old base has no script: answer "build"; the next step then fails by name.
+          if [ ! -f ./scripts/in-test-image.sh ]; then
+            echo "- prebuilt test image: build, this base has no scripts/in-test-image.sh" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          want_tag="$(./scripts/in-test-image.sh tag)"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" image-check "${RUNNER_TEMP}/cache-dl" "$want_tag" "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" host-arch)" "$archive_dir" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build or load the test image
+        if: ${{ !inputs.smoke }}
+        # Every build starts from feat, which has the script. An old base has none and fails here,
+        # loudly: the report job says so. The trusted script runs the base's own in-test-image.sh in
+        # the work tree. With a checked image it loads from the folder; if that load fails the loaded
+        # tag is removed, the folder is deleted and the image is built. A failed build fails the step.
+        shell: bash
+        run: |
+          set -o pipefail
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" image-load "${GITHUB_WORKSPACE}/work" "${RUNNER_TEMP}/image-archive" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify and unpack the compile cache
         if: ${{ !inputs.smoke }}
         env:

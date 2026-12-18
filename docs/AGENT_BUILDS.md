@@ -725,6 +725,34 @@ be on `main`.
 Workspace crates still recompile after a restore, because their sources have newer file times than
 the cached build. The saving is the dependencies and the cargo home.
 
+### The prebuilt test image (#1449)
+
+Building the test image from the Debian mirror on every run failed often (nine times on one day), so
+the warm run now saves the image it built the tree in and the agent job loads that instead.
+
+- **Where it comes from.** The warm run keeps the image as a tar (`CAMERATA_TEST_IMAGE_ARCHIVE_DIR`, which
+  the base's `in-test-image.sh` already writes to) and `scripts/agent-build-cache-key.sh image-package`
+  uploads it as the artifact `test-image`, with `test-image-manifest`: three lines naming the image tag
+  (the hash of every file the image is built from), the tar's sha256 and the architecture. Both keep 3
+  days like the tree. Both go up before the cache manifest, which still marks a complete run. The
+  warm run's summary shows the tag with the size and the sha256.
+- **How it is checked.** The agent job downloads them in the same step as the tree (the only step with
+  a token) from the latest successful warm run on main. `image-check` keeps the tar only when the
+  manifest's tag equals the tag the agent's own base computes (`in-test-image.sh tag`), the manifest's
+  architecture equals the runner's and the tar's sha256 equals the manifest's. The image's own marker is
+  checked again by `in-test-image.sh` after the load. The image never comes from the agent branch, the
+  cache service or a registry.
+- **How it is used.** A checked tar is put in a folder and `CAMERATA_TEST_IMAGE_ARCHIVE_DIR` points at
+  it, so the base's own `in-test-image.sh` loads it before it would build. Its summary says
+  `loaded from warm run <id>`.
+- **When it is not there.** No warm run, an expired artifact, a malformed manifest, a different tag
+  (feat's image files changed since the night), a wrong sha256, a different architecture or a load that
+  fails: everything downloaded is deleted and the step builds the image from the mirror as before (with
+  the apt retries). A failed load also removes the image tag the load left in Docker, so the build
+  really builds. A build that fails fails the step. The steps run from the trusted script's
+  `image-check` and `image-load` modes. A base with no `scripts/in-test-image.sh` is told to build and
+  then fails at "Build or load the test image", as before. The summary says which case it was. A run never goes on without the test image.
+
 ## Tests
 
 `scripts/test-agent-build-cache.sh` covers the compile cache (above).
