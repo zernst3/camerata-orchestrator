@@ -582,6 +582,31 @@ Mac. If a test is ever excluded there, it must be named here with its reason.
 
 ---
 
+## The cloud gate scripts
+
+Story 5 of the cloud gate epic adds two scripts that the cloud gate workflow will call. Both are
+kept to bash 3.2 and use `gh` as their only network tool. Their tests stub `gh` and run in the
+Script tests job (`scripts/ci-script-tests.sh`).
+
+- **`scripts/gate-assemble.sh <base> <pr...>`** squashes each PR onto the base in order, one
+  commit per PR, with the message `<PR title> (PR N)`. It keeps every prefix as a local ref:
+  `refs/gate/prefix/0` is the base and `refs/gate/prefix/k` is the base plus the first `k` PRs, so
+  the gate can drop the last PR and test the prefix before it. A conflict refuses that PR by
+  number. A PR that changes `.github/workflows/` is refused with the reason "workflow file
+  change: use the local gate". It never runs code from a PR: the patch is applied to a temporary
+  index with `git apply --cached` and committed with `git commit-tree`, so the working tree is
+  untouched and no git hook runs. Tests: `scripts/test-gate-assemble.sh`.
+- **`scripts/gate-wait.sh <sha>`** finds the latest runs of `ci`, `ui-checks`, `script-tests` and
+  `mac-checks` for the full 40-hex SHA. It waits with a cap, `GATE_WAIT_CAP_SECS` (default
+  7200), and polls every `GATE_WAIT_POLL_SECS` (default 30). It passes only when every run is
+  completed with conclusion `success` and the UI run proves its checks ran: the `Click-throughs`
+  step completed green and the `Visual check` step ran rather than being skipped. A red run fails
+  at once, a missing or pending run is waited for, and the cap ends the wait red. It ports the
+  behavior of `ui_find_run`, `ui_wait_both` and `ui_run_proves` from `scripts/ui_mode_lib.sh`,
+  which the Mac gate still uses until story 10. Tests: `scripts/test-gate-wait.sh`.
+
+---
+
 ## What to test, in ROI order
 
 1. Extract + unit-test pure logic (the default; most bugs live here).
