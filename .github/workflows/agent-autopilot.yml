@@ -1,0 +1,61 @@
+name: Agent autopilot
+# Drives the agent PR loop unattended (docs/AGENT_BUILDS.md, "Autopilot (GitHub)"): every 15 minutes
+# one pass of scripts/agent-autopilot.sh moves each open agent PR one step (rerun a red check, record
+# the precheck status, dispatch a pre-review, a paid review or a fix round) and starts the night
+# queue's first rounds. It makes no model call itself.
+#
+# Kill switch: the job runs only while the repository variable AUTOPILOT is exactly `on`; any other
+# value (or none) skips it. Turn it off with: gh variable set AUTOPILOT --body off
+#
+# Trust: the job holds `contents: read` only. Every write (a dispatch, a status, an issue body, a
+# label) goes through the AUTOPILOT_TOKEN secret, a fine-grained token of the owner for this
+# repository: the build and review gates require the owner as the actor, so the workflow token cannot
+# dispatch them. An empty secret fails the run closed. The checkout keeps no credentials; the
+# precheck fetches the public branches anonymously and runs with no token in its environment.
+# The script and this file come from main, never from an agent branch.
+#
+# Every action is pinned to a full commit SHA, the version in the trailing comment.
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: "true: print what the pass would do and change nothing"
+        type: boolean
+        default: false
+
+# Nothing is granted by default; the job names what it needs.
+permissions: {}
+
+# One pass at a time; a pass that starts while one runs waits, it does not cancel it.
+concurrency:
+  group: agent-autopilot
+  cancel-in-progress: false
+
+jobs:
+  pass:
+    name: One autopilot pass
+    if: vars.AUTOPILOT == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          # The precheck diffs and merges each PR against its base, so it needs the history.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: One pass
+        env:
+          GH_TOKEN: ${{ secrets.AUTOPILOT_TOKEN }}
+          REPO: ${{ github.repository }}
+          AUTOPILOT: ${{ vars.AUTOPILOT }}
+          AGENT_OPENROUTER_MODEL: ${{ vars.AGENT_OPENROUTER_MODEL }}
+          MAX_BUILDS: ${{ vars.AUTOPILOT_MAX_BUILDS }}
+          NIGHT_PAID_CAP: ${{ vars.AUTOPILOT_PAID_CAP }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry && 'true' || 'false' }}
+        run: bash scripts/agent-autopilot.sh
