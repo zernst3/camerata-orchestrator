@@ -2466,7 +2466,7 @@ uncommitted changes to a file named `docs/divergence.md`, a refused merge that f
 first line, each return of `fast_forward_failure_reason`, an old clone whose `.git/config` holds the
 token and a repository the remote answers 404 for),
 `add_by_url/*_tests.rs` (engine, store, routes), the component tests in
-`repo_address_tests.rs`, and the click-through `crates/ui/tests/clickthrough/add_by_url.rs` (a clone from
+`repo_address_tests.rs` and the click-through `crates/ui/tests/clickthrough/add_by_url.rs` (a clone from
 a local test remote, then each error, each checked for a left-behind folder and for the made-up token in
 files, page text and request addresses).
 
