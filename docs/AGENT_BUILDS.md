@@ -525,7 +525,10 @@ parse skips that PR for the pass; the lists the whole pass needs fail the run.
 **Settings.** The repository variable `AUTOPILOT` is the kill switch: the job runs only while it is
 exactly `on` (`gh variable set AUTOPILOT --body off` stops it). `AUTOPILOT_MAX_BUILDS` (default 4)
 holds new builds while that many agent builds are queued or running. `AUTOPILOT_PAID_CAP` (default 25)
-holds paid reviews once that many were started in the last 24 hours.
+holds paid reviews once that many were started in the last 24 hours. `MAX_ROUNDS` (default 6) caps the fix rounds of one
+story: a seventh brief labels the issue `autopilot-hold` instead. A head whose commit date is in the
+future is held (every per-head count is time since that date). A first round takes `queue:night` off
+the issue before it is dispatched, so a story whose PR merged never gets a second first round.
 
 **The token.** The job holds `contents: read` only. Both gates require the owner as the actor, so the
 pass dispatches and writes with the secret `AUTOPILOT_TOKEN`: a fine-grained token of the owner for

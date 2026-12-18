@@ -45,6 +45,7 @@ OWNER="${OWNER:-zernst3}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 MAX_BUILDS="${MAX_BUILDS:-4}"
 NIGHT_PAID_CAP="${NIGHT_PAID_CAP:-25}"
+MAX_ROUNDS="${MAX_ROUNDS:-6}"
 FIRST_BASE="${FIRST_BASE:-feat/audit-report-export}"
 PRECHECK="${PRECHECK:-$here/agent-build-precheck.sh}"
 BOT='github-actions[bot]'
@@ -183,7 +184,10 @@ leak_found() { # file
   grep -i -E "docs/pl""ans/|camerata-int""ernal|/Use""rs/zach" "$1" > /dev/null && return 0
   grep -E 'Apple M[0-9]|MacBook|\bM[1-4]( Pro| Max| Ultra)?\b' "$1" > /dev/null && return 0
   grep -i -E 'Metal Renderer|ANGLE \(Apple' "$1" > /dev/null && return 0
-  if [ -n "${AUTOPILOT_LEAK_EXTRA:-}" ]; then grep -i -E -- "$AUTOPILOT_LEAK_EXTRA" "$1" > /dev/null && return 0; fi
+  if [ -n "${AUTOPILOT_LEAK_EXTRA:-}" ]; then
+    # Exit 1 is "no match"; 0 a match and 2 a bad pattern, both read as a leak (fail closed).
+    grep -i -E -- "$AUTOPILOT_LEAK_EXTRA" "$1" > /dev/null 2>&1; [ $? -eq 1 ] || return 0
+  fi
   return 1
 }
 # The error lines of a failed run (the extraction brief_writer.sh used on the Mac).
@@ -209,7 +213,7 @@ run_precheck() { # base branch head bodyfile
   pc_rc=99
   git fetch --no-tags -q origin "+refs/heads/$1:refs/remotes/origin/$1" "+refs/heads/$2:refs/remotes/origin/$2" > /dev/null 2>&1 || return 1
   git cat-file -e "$3^{commit}" 2> /dev/null || return 1
-  env -u GH_TOKEN -u GITHUB_TOKEN bash "$PRECHECK" "origin/$1" "$3" "$4" > "$pw/pc.out" 2> "$pw/pc.err"
+  env -u GH_TOKEN -u GITHUB_TOKEN -u AUTOPILOT_LEAK_EXTRA bash "$PRECHECK" "origin/$1" "$3" "$4" > "$pw/pc.out" 2> "$pw/pc.err"
   pc_rc=$?
 }
 # Only the blocking hits: a warning line (exit 3 of the precheck, or a warning printed beside hits)
@@ -274,6 +278,8 @@ write_brief() { # issue pr head branch
     | grep -oE '^## ROUND [0-9]{1,4} FIXES' | grep -oE '[0-9]+' | sort -n | tail -1)"
   n=$((${n:-1} + 1))
   [ "$n" -ge 2 ] || n=2
+  # A cap per story: every new head resets the per-head counts, so the rounds themselves are capped.
+  if [ "$n" -gt "$MAX_ROUNDS" ]; then hold "$1" "ROUND $n for PR $2 would pass MAX_ROUNDS $MAX_ROUNDS"; return 1; fi
   heading="## ROUND $n FIXES for PR $2 (autopilot, head ${3:0:9})"
   {
     echo "$heading"
@@ -300,12 +306,19 @@ process_pr() { # issue pr branch head base
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { say "PR $pr: head sha unreadable; skipped"; return; }
   [[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$ ]] || { say "PR $pr: base unreadable; skipped"; return; }
   api_get "repos/$REPO/issues/$i" "$pw/issue.json" || { say "PR $pr: issue #$i unreadable; skipped"; return; }
-  labels=",$(jq -r '[.labels[].name] | join(",")' "$pw/issue.json"),"
+  labels="$(jq -r '[.labels[].name] | join(",")' "$pw/issue.json")" || { say "PR $pr: labels of #$i unreadable; skipped"; return; }
+  labels=",$labels,"
   case "$labels" in *,needs-po,* | *,prereview-stuck,* | *,$HOLD,*) say "PR $pr (#$i): held by a label; skipped"; return ;; esac
   if issue_building "$i"; then say "PR $pr (#$i): a build is queued or running; waits"; return; fi
   api_get "repos/$REPO/commits/$head" "$pw/commit.json" || { say "PR $pr: head commit unreadable; skipped"; return; }
   head_date="$(jq -r '.commit.committer.date // ""' "$pw/commit.json")"
   [[ "$head_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || { say "PR $pr: head date unreadable; skipped"; return; }
+  # Every per-head count is "since the head commit's date", which the builder writes. A date in the
+  # future would keep those counts at zero and lift every repeat limit, so such a head is held.
+  if ! jq -e -n --arg d "$head_date" '($d | fromdateiso8601) <= (now + 600)' > /dev/null 2>&1; then
+    hold "$i" "the head ${head:0:9} of PR $pr has a commit date in the future ($head_date)"
+    return
+  fi
 
   # The bot's comments as {id, at, first, body}; the usage comment ("Automated review run:") is not a
   # review. Read first, because UI checks run only once the pre-review of this head approved it
@@ -347,7 +360,8 @@ process_pr() { # issue pr branch head base
     local entry name jobs runs_red infra_only=1
     for entry in $red2; do
       wf="${entry%%:*}"; rid="${entry##*:}"; runs_red="${entry#*:}"; runs_red="${runs_red%%:*}"
-      [[ "$rid" =~ ^[0-9]{1,20}$ ]] || { say "PR $pr: no failed run with logs for $wf; skipped"; return; }
+      # Red twice with no failure run to read (cancelled or stale only): nothing to brief from, held.
+      [[ "$rid" =~ ^[0-9]{1,20}$ ]] || { hold "$i" "$wf is red twice at ${head:0:9} with no failed run to read (cancelled or stale)"; return; }
       error_lines "$rid" "$pw/err-$wf" || { say "PR $pr: the log of run $rid is unreadable; skipped"; return; }
       api_get "repos/$REPO/actions/runs/$rid/jobs?per_page=100" "$pw/jobs.json" || { say "PR $pr: the jobs of run $rid are unreadable; skipped"; return; }
       jobs="$(jq -r '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")' "$pw/jobs.json")"
@@ -467,6 +481,12 @@ if api_list "repos/$REPO/issues?state=open&labels=queue%3Anight,refined,agent-bu
     if [ -z "$build_model" ]; then say "#$i: no first round: AGENT_OPENROUTER_MODEL is not a deepseek/ slug"; continue; fi
     if [ "$busy" -ge "$MAX_BUILDS" ]; then say "#$i: first round waits ($busy builds running, MAX_BUILDS $MAX_BUILDS)"; continue; fi
     if [ "$(builds_on_base "$i" "$FIRST_BASE" "$since24")" -ge 2 ]; then hold "$i" "two first rounds in 24 hours opened no PR"; continue; fi
+    # The label comes off before the dispatch (fail closed): a story whose PR later merges or closes
+    # keeps its issue open, and with the label still on it would get a second first round.
+    if [ "$dry" != 1 ]; then
+      write_api "remove queue:night from #$i (its first round is dispatched now)" -X DELETE "repos/$REPO/issues/$i/labels/queue:night" \
+        || { say "#$i: queue:night could not be removed; no first round"; continue; }
+    fi
     dispatch "first round for #$i on $FIRST_BASE" agent-build.yml --ref main -f issue="$i" -f provider=openrouter \
       -f openrouter_model="$build_model" -f max_turns=150 -f max_budget_usd=50 -f base="$FIRST_BASE" && busy=$((busy + 1))
   done < "$work/night.txt"

@@ -43,6 +43,7 @@ if [ "$1" = workflow ]; then
 fi
 case " $args " in
   *" -X "*)
+    case " $args " in *" -X DELETE "*) [ -z "${STUB_FAIL_DELETE:-}" ] || exit 1 ;; esac
     printf '%s\n' "$args" >> "$STUB_DIR/writes.log"
     for a in "$@"; do case "$a" in body=@*) cp "${a#body=@}" "$STUB_DIR/patched.md" ;; esac; done
     exit 0 ;;
@@ -387,6 +388,40 @@ ap MAX_BUILDS=2
 first="$(grep -n 'issue=903' "$S/writes.log" | cut -d: -f1)"; second="$(grep -n 'issue=901' "$S/writes.log" | cut -d: -f1)"
 [ -n "$first" ] && [ -n "$second" ] && [ "$first" -lt "$second" ] && ! wrote "issue=902" && ! wrote "issue=905" && ! wrote "issue=906" \
   && wrote "-f base=$FEAT" && pass "night queue: rank:1 then rank:2 under MAX_BUILDS 2; held and stranger issues skipped" || fail "the night queue order or limits are wrong"
+# queue:night comes off before the dispatch (a merged story keeps its issue open), and a label that
+# cannot be removed means no first round
+del="$(grep -n 'DELETE repos/o/r/issues/903/labels/queue:night' "$S/writes.log" | cut -d: -f1)"
+[ -n "$del" ] && [ -n "$first" ] && [ "$del" -lt "$first" ] && pass "night queue: queue:night removed before the first round" || fail "queue:night was not removed before the first round"
+scenario nightdel
+jq -n '[{number: 903, user: {login: "zernst3"}, labels: [{name: "queue:night"}, {name: "rank:1"}]}]' > "$S/night.json"
+ap STUB_FAIL_DELETE=1
+! wrote "issue=903" && pass "night queue: label not removed, no first round" || fail "a first round went out with queue:night still on"
+
+# ---- a head commit dated in the future is held (the per-head counts read time since that date)
+scenario future
+jq -n '{commit: {committer: {date: "2099-01-01T00:00:00Z"}}}' > "$S/commit.json"
+ap
+wrote "labels[]=autopilot-hold" && ! wrote "agent-review.yml" && ! wrote "agent-build.yml" && pass "a future head date: held, nothing dispatched" || fail "a future-dated head was acted on"
+
+# ---- a story past MAX_ROUNDS rounds is held instead of briefed
+scenario maxrounds
+red_twice
+jq -n '{number: 700, user: {login: "zernst3"}, labels: [], body: "## ROUND 6 FIXES for PR 1500 (autopilot, head ccccccccc)\n\nx"}' > "$S/issue.json"
+ap
+[ ! -f "$S/patched.md" ] && ! wrote agent-build.yml && wrote "labels[]=autopilot-hold" && pass "ROUND 7 past MAX_ROUNDS 6: held, no brief, no round" || fail "a round past MAX_ROUNDS went out"
+
+# ---- a bad AUTOPILOT_LEAK_EXTRA pattern reads as a leak (fail closed)
+scenario leakbad
+red_twice
+ap AUTOPILOT_LEAK_EXTRA='(unclosed'
+[ ! -f "$S/patched.md" ] && wrote "labels[]=autopilot-hold" && pass "a bad AUTOPILOT_LEAK_EXTRA pattern: held, no brief" || fail "a bad leak pattern let a brief through"
+
+# ---- red twice with only cancelled runs: nothing to brief from, held
+scenario cancelled2
+{ run_obj 9001 ci.yml completed cancelled "$RECENT"; run_obj 9002 ci.yml completed cancelled "$RECENT"
+  run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
+ap
+wrote "labels[]=autopilot-hold" && ! wrote agent-build.yml && pass "red twice with only cancelled runs: held" || fail "cancelled-only reds were not held"
 
 # ---- the summary goes to the step summary
 scenario summary
