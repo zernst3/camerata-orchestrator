@@ -72,11 +72,49 @@ pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
 struct Judgments {
     model: Arc<dyn LlmPort>,
     finder: AgentFactoryOverride,
+    scan_faults: ScanFaults,
+}
+
+/// Failures forced on Propose rules (#1187). Propose rules reads the repositories and makes no
+/// model call, so there is no model driver to fail: the fault is the server's own answer, which
+/// the desktop must turn into a reason and a Retry. Each queued answer replaces the real one for
+/// one `POST /api/onboard/scan`, in order; once the queue is empty the real server answers again.
+#[derive(Clone, Default)]
+pub struct ScanFaults {
+    queue: Arc<Mutex<std::collections::VecDeque<(u16, String)>>>,
+}
+
+// Used by the Propose rules lane only; the `clickthrough` binary builds this file too.
+#[allow(dead_code)]
+impl ScanFaults {
+    /// The next Propose rules request is answered with `status` and `body` instead.
+    pub fn fail_next(&self, status: u16, body: &str) {
+        lock(&self.queue).push_back((status, body.to_string()));
+    }
+
+    /// How many forced answers have not been used yet.
+    pub fn pending(&self) -> usize {
+        lock(&self.queue).len()
+    }
+
+    fn take(&self) -> Option<(u16, String)> {
+        lock(&self.queue).pop_front()
+    }
 }
 
 /// Run every request with the recorded judgments in scope, so an inspection it starts carries
 /// them into its own task.
 async fn in_scope(State(judgments): State<Judgments>, req: Request, next: Next) -> Response {
+    if req.method() == axum07::http::Method::POST && req.uri().path() == "/api/onboard/scan" {
+        if let Some((status, body)) = judgments.scan_faults.take() {
+            let status = axum07::http::StatusCode::from_u16(status).expect("a real HTTP status");
+            return axum07::response::IntoResponse::into_response((
+                status,
+                [(axum07::http::header::CONTENT_TYPE, "application/json")],
+                body,
+            ));
+        }
+    }
     with_agent_factory_override(
         judgments.finder,
         with_app_run_model(judgments.model, next.run(req)),
@@ -148,12 +186,30 @@ impl Refusals {
 /// working. Open unless a test closes it; a closed gate only delays a piece's first send, so the
 /// run itself is unchanged. The live view polls every second and a half, and the recorded run
 /// can end inside one poll, so without a hold no poll may ever see it running.
-#[derive(Default)]
+///
+/// It can also let a number of pieces start and hold the rest ([`Self::hold_after`], #1188): a
+/// run cut short with some of its pieces done and stored.
 pub struct FinderGate {
     closed: AtomicBool,
+    /// How many more pieces may send their first request: `usize::MAX` for no limit.
+    first_sends_left: AtomicUsize,
+    /// The number of the latest hold. A hold that is no longer the latest (a second one was taken
+    /// before it was dropped) does not touch the gate when it is dropped.
+    latest_hold: AtomicUsize,
 }
 
-// Used by the live scan view lane only; the `clickthrough` binary builds this file too.
+impl Default for FinderGate {
+    fn default() -> Self {
+        Self {
+            closed: AtomicBool::new(false),
+            first_sends_left: AtomicUsize::new(usize::MAX),
+            latest_hold: AtomicUsize::new(0),
+        }
+    }
+}
+
+// Used by the live scan view lane and the crash lane only; the `clickthrough` binary builds this
+// file too.
 #[allow(dead_code)]
 impl FinderGate {
     /// Hold every piece before its first send until the returned hold is dropped. Dropping it
@@ -161,10 +217,43 @@ impl FinderGate {
     /// leaves the run stuck behind it.
     #[must_use = "the gate opens again when the hold is dropped"]
     pub fn hold(self: &Arc<Self>) -> GateHold {
+        let number = self.latest_hold.fetch_add(1, Ordering::SeqCst) + 1;
         self.closed.store(true, Ordering::SeqCst);
-        GateHold(self.clone())
+        GateHold(self.clone(), number)
     }
 
+    /// Let `n` more pieces send their first request and hold every piece after them, until the
+    /// returned hold is dropped. A piece that has started runs to its end (its follow-up turns
+    /// are not held), so `n` pieces finish and are stored while the rest wait for their turn.
+    #[must_use = "the gate opens again when the hold is dropped"]
+    pub fn hold_after(self: &Arc<Self>, n: usize) -> GateHold {
+        let number = self.latest_hold.fetch_add(1, Ordering::SeqCst) + 1;
+        self.first_sends_left.store(n, Ordering::SeqCst);
+        GateHold(self.clone(), number)
+    }
+
+    /// A piece's first send: waits while the gate is closed or its allowance is spent.
+    async fn pass_first(&self) {
+        loop {
+            if !self.closed.load(Ordering::SeqCst) {
+                let left = self.first_sends_left.load(Ordering::SeqCst);
+                if left == usize::MAX {
+                    return;
+                }
+                if left > 0
+                    && self
+                        .first_sends_left
+                        .compare_exchange(left, left - 1, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok()
+                {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// A follow-up turn of a piece that has started: waits only while the gate is closed.
     async fn pass(&self) {
         while self.closed.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -172,13 +261,20 @@ impl FinderGate {
     }
 }
 
-/// A closed [`FinderGate`]: open again when dropped. (Built by the live scan view lane only.)
+/// A closed [`FinderGate`]: open again when dropped. (Built by the live scan view lane and the
+/// crash lane only.)
 #[allow(dead_code)]
-pub struct GateHold(Arc<FinderGate>);
+pub struct GateHold(Arc<FinderGate>, usize);
 
 impl Drop for GateHold {
     fn drop(&mut self) {
+        // A hold that a newer one has taken over lets the newer one stand: dropping it after the
+        // newer allowance was stored must not open the gate.
+        if self.0.latest_hold.load(Ordering::SeqCst) != self.1 {
+            return;
+        }
         self.0.closed.store(false, Ordering::SeqCst);
+        self.0.first_sends_left.store(usize::MAX, Ordering::SeqCst);
     }
 }
 
@@ -197,7 +293,7 @@ impl PieceAgent for Gated {
         brief: &str,
         limits: &PieceLimits,
     ) -> anyhow::Result<AgentRun> {
-        self.gate.pass().await;
+        self.gate.pass_first().await;
         self.inner.run(room, brief, limits).await
     }
 
@@ -331,6 +427,9 @@ pub struct AppServer {
     pub scheduler: SchedulerRig,
     /// What the finder's scripted wire saw (its turns, the problems it wrote).
     pub finder: Arc<Shared>,
+    /// Failures forced on Propose rules (#1187).
+    #[allow(dead_code)]
+    pub scan_faults: ScanFaults,
     /// Holds the finder's pieces while a test looks at a run that is still working (the live scan
     /// view lane; the `clickthrough` binary builds this file and never reads it).
     #[allow(dead_code)]
@@ -396,7 +495,9 @@ impl AppServer {
         let batches = Arc::new(Batches::new(spend, &NO_FAULTS));
         batches.credit_armed.store(false, Ordering::SeqCst);
         let finder_gate = Arc::new(FinderGate::default());
+        let scan_faults = ScanFaults::default();
         let judgments = Judgments {
+            scan_faults: scan_faults.clone(),
             model: Arc::new(BatchSeam::new(batches.clone())),
             finder: {
                 let shared = finder.clone();
@@ -459,6 +560,7 @@ impl AppServer {
             port,
             scheduler,
             finder,
+            scan_faults,
             finder_gate,
             batches,
             refused_at_start,
@@ -513,6 +615,22 @@ impl AppServer {
                 .map(dead_line),
         );
         (after, during)
+    }
+}
+
+// Used by the crash lane's server process (`app_process.rs`); the other lanes never read these.
+#[allow(dead_code)]
+impl AppServer {
+    /// Run `task` on the server's own runtime, so it lives and dies with the server.
+    pub fn spawn(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
+        if let Some(runtime) = &self.runtime {
+            runtime.spawn(task);
+        }
+    }
+
+    /// How many finder pieces (not the joints pass) have been sent to the finder's wire so far.
+    pub fn piece_runs(&self) -> usize {
+        self.finder.piece_runs.load(Ordering::SeqCst)
     }
 }
 
@@ -687,4 +805,36 @@ fn a_made_up_openrouter_key_saved_after_the_stack_opened_is_reported_at_once_as_
         "nothing went to the refusing proxy for the OpenRouter host"
     );
     drop(server);
+}
+
+/// A second `hold_after` taken before the first hold is dropped: the first hold's drop must not
+/// open the gate (it used to reset the new allowance to no limit).
+#[test]
+fn a_second_hold_taken_before_the_first_is_dropped_keeps_the_gate_held() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    let gate = Arc::new(FinderGate::default());
+    let first = gate.hold_after(0);
+    // The new hold is stored first and the old one dropped after, as the control server does.
+    let second = gate.hold_after(1);
+    drop(first);
+    let waited = |gate: &Arc<FinderGate>| {
+        runtime.block_on(async {
+            tokio::time::timeout(Duration::from_millis(300), gate.pass_first())
+                .await
+                .is_ok()
+        })
+    };
+    assert!(waited(&gate), "the one piece the second hold allows passes");
+    assert!(
+        !waited(&gate),
+        "the next piece is held: dropping the first hold did not open the gate"
+    );
+    drop(second);
+    assert!(
+        waited(&gate),
+        "the gate opens when the latest hold is dropped"
+    );
 }

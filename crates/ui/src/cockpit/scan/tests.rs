@@ -1170,7 +1170,7 @@ async fn ignore_findings_returns_none_when_not_ok() {
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn scan_repos_posts_repos_and_parses_report() {
+async fn propose_rules_posts_repos_and_parses_report() {
     use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1192,7 +1192,8 @@ async fn scan_repos_posts_repos_and_parses_report() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let report = super::scan_repos(&["owner/a".to_string(), "owner/b".to_string()]).await;
+    let report =
+        super::propose::propose_rules(&["owner/a".to_string(), "owner/b".to_string()]).await;
 
     let report = report.expect("scan report parses");
     assert_eq!(report.files_scanned, 12);

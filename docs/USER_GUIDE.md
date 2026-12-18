@@ -529,6 +529,15 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    Actions, GitLab CI, CircleCI, Azure Pipelines, Travis, Bitbucket, Drone, Jenkins). It proposes a
    starter ruleset **per repo**.
 
+   **A failed Propose rules says why and offers Retry.** When Propose rules cannot finish, a red
+   notice appears under the button with one plain sentence for the cause and a **Retry** button. The
+   causes are: no model key ("Add an Anthropic key in Settings, then press Retry"), the model
+   refused the request, the service could not be reached, the attempt took too long, and no
+   repository could be read (the sentence names it and says to check that its folder is still
+   there). A failure Camerata cannot place still shows a sentence with what it saw, and Retry. The
+   rules you had chosen before the failure stay chosen: a failed attempt changes nothing on the
+   screen or in the saved draft, and **Retry** proposes again without clearing your choices.
+
    **AI app.** A repo that builds on a model API (an AI library in a dependency file, a Deno
    import of a model SDK such as `npm:openai` or a string in the code naming a model provider's
    API host) shows the chip **AI app** in the detected stack list, and a line under it says why:
@@ -1353,9 +1362,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    not record reads "not recorded". It holds counts and timings only, never code, paths or findings,
    and it is never part of the client package.
 
-   **Stop button and stall warning during the scan.** A **Stop** button is always visible while the
-   scan is running; the operator does not have to wait for a stall to stop it. Clicking Stop ends the scan in a
-   **Cancelled** state. Separately, if the scan makes no progress for approximately 2 minutes, an
+   **Stop button and stall warning during the inspection.** A **■ Stop inspection** button is always
+   visible while the inspection is running; the operator does not have to wait for a stall to stop
+   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. Separately, if the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
    is informational; the scan continues until the operator clicks Stop or it finishes normally.
    Progress is any model call that starts or comes back, a tool that starts or ends, and a stage
@@ -2395,14 +2404,27 @@ limit of at least $318.20." Two buttons:
   up to the cent.
 - **Stop here.** "The run stays paused. It can be resumed later." with a **Back** button.
 
-**6. During the run.** "Camerata is auditing your code..." with a **■ Stop scan** button (it ends the
-scan as Cancelled). A job shows a progress bar and `done/total passes · N finding(s) so far` (with
+**6. During the run.** "Camerata is auditing your code..." with a **■ Stop inspection** button (it ends
+the inspection as Cancelled). A job shows a progress bar and `done/total passes · N finding(s) so far` (with
 `· M NOT RUN (spend limit)` when the limit stopped some). A multi-repo run lists the repos in scope,
 scanned one at a time. The **Deterministic scan** box shows per-tool progress. After about two
-minutes with no progress an amber warning reads "No progress for 2m ... scan may be stalled" with its
-own **■ Stop scan**; it is informational and the scan continues until stopped or finished. An **Agent
+minutes with no progress an amber warning reads "No progress for 2m ...: the inspection may be stalled" with
+its own **■ Stop inspection**; it is informational and the inspection continues until stopped or finished. An **Agent
 activity** drawer shows the AI's live prompt and output. The background animation (the Bombe) runs
 while the scan runs (the Bombe toggle is in Settings, §17).
+
+**6a. After a crash or a Stop: open the app again and Run what remains (#1188).** Every inspection is
+saved as it runs. If the app is killed, the machine loses power or the operator presses **■ Stop
+inspection**, the next time the app opens nothing is lost: open the project, press **Continue where
+you left off** on "Onboarding in progress" (the rules proposed before the stop come back as they were)
+and the Inspection screen offers "This inspection was interrupted" with **Run what remains** above
+them, even though the restored rules are open. Press it, read the plan and its estimate, press
+**Start: run only these parts**, and the inspection finishes on the parts that did not run. No finding
+is lost and none is counted twice: the findings are the ones an uninterrupted inspection of the same
+code gives. The offer is shown once: when the screen already holds an inspection's own results, the
+**Run what remains** in their **Incomplete** banner is the one to use. If proposing the rules again on
+the way back in fails (the service cannot be reached, a repository folder is gone), the screen says why
+in a red notice with a **Retry** and the inspection keeps running; **Retry** brings the results.
 
 **7. If a part fails: run to completion.** A client deliverable never carries a failed portion.
 Every inspection is saved part by part; failed or unrun parts are retried, not skipped. The rules:
@@ -5667,7 +5689,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 | Choose the agent finder | Review > Settings > **Finder** (§3b). |
 | Run Opus 5.5 as finder and group reviewer | §3b, "How to run a project with Opus 5.5". |
 | Change a stage's model | Review > Settings > **Stage models** (§3b), or Settings > **Helper-agent models** (§17). |
-| Stop a scan | **■ Stop scan** (§3c). |
+| Stop an inspection | **■ Stop inspection** (§3c). |
 | Limit what a scan can spend | **Spend limit (USD)** on the scan screen, or `--max-cost-usd` (§3c). |
 | Keep going after a cost pause | **Approve and continue**, then **Confirm and resume** (§3c). |
 | Finish a scan that failed or was interrupted | **Run what remains** (§3c, §11a). |
@@ -5730,18 +5752,20 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Source for <repo> was deleted. Re-fetch source from the Workspace tab to rescan." | The client's source was deleted from this machine (§5a). | Re-fetch it, then rescan. |
 | "Paused" (a dash on screen) "link this project's repo before you can run it." or "...N repos still need a local clone before this project can run." | A repo has no local folder. | Use **Link repo** or clone it (§5). |
 | "Can't reach the engine" | The local server is not answering on its port. | Restart the app. |
+| "Proposing rules could not start: no model key is set..." / "The model refused the request..." / "...the service could not be reached..." / "...took too long and was stopped..." / "No repository could be read..." (a red notice under **Propose rules**) | Propose rules failed for the cause the sentence names (§3). Nothing you chose was changed. | Do what the sentence says (add a key in Settings, check the connection, check the repository folder), then press **Retry**. A failure marked "does not recognise" shows what Camerata saw; send that to support if Retry fails again. |
 | An amber pulsing "rate-limiting" badge on the usage meter | The provider is throttling; the request retries. | Wait; it clears when a request succeeds. |
 
 ### During and after a run
 
 | Message or symptom | What it means | What to do |
 |---|---|---|
-| "No progress for 2m ... scan may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop scan**. |
+| "No progress for 2m ...: the inspection may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop inspection**. |
 | "Paused before going over the approved amount..." | The cost projection passed the spend limit (§3c). | **Approve and continue** then **Confirm and resume**; or **Stop here**. |
 | "Incomplete: N pass(es) or stage(s) did not run" | A part failed or the spend limit stopped it. | Read the list, then **Run what remains**. Do not give a client the result. |
 | "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it), or the spend limit cannot count what it already spent (a stored reply recorded no cost and its model has no list price). **Start: run only these parts** stays on screen but is switched off; hovering over it or focusing it gives the same reason, and pressing it sends nothing. | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. When the spend limit cannot count the run, start the inspection again from the Inspection setup to run it under a limit. |
 | "This scan was not saved, so it cannot be resumed. Run it again." | The run was never saved. | Run it again. |
-| "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**. |
+| "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**; it is offered after a restart too, above the restored rules (§3c, 6a). |
+| "Proposing rules could not be completed ..." after **Run what remains** | The rules the results are drawn over could not be proposed again; the inspection keeps running. | Press **Retry** in the red notice. |
 | Exit code 4 / 6 / 130 / 143 / 129 / 3 (command line) | Spend limit / incomplete, resume it (a failed part or the AI service unreachable; the reason is in `run.json`) / stopped by the operator with Ctrl+C / stopped with SIGTERM / stopped by SIGHUP (the terminal was closed) / release gate refused (§11a). | See the table in §11a. |
 | "Pipeline bug: N rule(s) reached more than one kind surface in this scan" | A rule emitted two kinds, which it must never do. The counts are not trustworthy for it. | Report it; it is an upstream bug, not something to triage. |
 | "N unspecified" chip on the Queue tab | Rows reached the screen with no kind. | Report it (a gap in Camerata); the rows are in the Queue, never silently a defect. |
@@ -5869,7 +5893,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Scan screen | **Client name** | 3c, 11a |
 | Scan screen | **Audit model**, **Calibration model**, **What to scan**, **Scan mode**, **Full scan**, **Spend limit (USD)**, **Deep compliance and security (opt-in)** | 3c |
 | Scan screen | Estimated cost, **Actual cost** | 3c |
-| Scan screen | **■ Stop scan**, stall warning, progress bar | 3c |
+| Inspection screen | **■ Stop inspection**, stall warning, progress bar | 3c |
 | Scan screen | **Cost** panel, **Approve and continue**, **Confirm and resume**, **Stop here**, **Back** | 3c |
 | Scan screen | **Incomplete** banner, **Copy as JSON**, **Run what remains**, **Start: run only these parts** | 3c, 11a |
 | Scan screen | "This inspection was interrupted" | 3c, 11a |

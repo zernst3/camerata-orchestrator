@@ -108,6 +108,7 @@ mod findings_table;
 mod inspection_run;
 mod onboard;
 mod preflight_panel;
+mod propose;
 mod queue_table;
 mod repo_health;
 pub(crate) mod repo_picker;
@@ -159,6 +160,8 @@ mod client_name_setup_follows_the_project;
 #[cfg(test)]
 mod finding_detail_follows_the_finding;
 
+#[cfg(test)]
+mod propose_tests;
 #[cfg(test)]
 mod tests;
 
@@ -260,6 +263,10 @@ mod preflight_start_tests;
 /// Loading the saved draft never turns an unreadable part into "nothing saved".
 #[cfg(test)]
 mod draft_load_tests;
+
+/// The offer to Run what remains shows with the restored draft open (#1188).
+#[cfg(test)]
+mod restored_draft_offer_tests;
 
 /// The AI app chip and its "Found in" line (#370, #723), mounted over the real stack detection
 /// of a temp repo.

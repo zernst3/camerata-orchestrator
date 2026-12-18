@@ -2378,6 +2378,49 @@ override, else `<workspace_root>/<owner>/<repo>`); a repo with no local clone su
 resolved `(spec, dir)` sources and need **no GitHub token** — the token is only used later for
 arm-push and PR.
 
+### A failed Propose rules: the cause and Retry (#1187)
+
+`POST /api/onboard/scan` reads the repositories and proposes rules; it makes no model call. The
+desktop used to drop every failure of it (`scan_repos` returned `None` and the handler cleared the
+saved draft first), so the operator saw nothing and lost the chosen rules. Now
+`cockpit/scan/propose.rs::propose_rules` returns `Result<ScanReportView, ProposeFailure>`, and the
+mapping lives in `camerata_ui_core::propose_failure::ProposeFailure` (pure, no rendering framework):
+
+| What the desktop got | Cause (`data-cause`) |
+|---|---|
+| HTTP 401 or 403 | `no_key` |
+| HTTP 422 | `model_refused` |
+| HTTP 408 or 504, or a client timeout (`reqwest::Error::is_timeout`) | `timeout` |
+| HTTP 502 or 503, or a refused or dropped connection (`is_connect`, `is_request`, `is_body`) | `network` |
+| An HTTP 200 report that names no repository when some were asked for, and is neither `blocked` nor `gated` | `repo_unreadable`, carrying the server's own message (`scan_repos` puts "<repo>: scan failed (...)" there) |
+| Any other status, or a body that is not a report | `unknown`, carrying the status and the body, or "the answer was not a report" |
+
+The statuses of the first four rows follow the failure classes of a model call
+(`camerata_llm::failure::FailureClass`: `AuthOrBilling`, `Content`, `Transport`). The route itself
+returns none of them today, because it calls no model, so the first four rows are a contract the
+desktop honours for whatever answers in front of it (a proxy answers 502, 503 or 504) or a later
+model step, and the click-through forces each one. Only the transport, `repo_unreadable` and
+`unknown` rows come from what the route really does now. A
+refusal the server words itself (a `blocked` or `gated` report) is not a failure: it keeps its own
+banner. Every failure has a sentence (`ProposeFailure::message`, which says "inspection", never
+"scan") and the red `.propose-failure` notice (`ProposeFailureNotice`, `role="alert"`) with a
+**Retry** button, so an unplaced cause is shown, never silent.
+
+A failure changes nothing else: the `scan` signal and the saved onboarding draft are left as they
+were, so every rule chosen before it is still chosen. The one `start_propose` handler serves both
+**Propose rules** and **Retry**; a press that follows a failure skips `clear_onboarding_draft`, so
+the draft that holds the choices is what the retried proposal rehydrates from. A plain press with no
+failure before it clears the draft first, as before.
+
+Tests: `ui-core` `propose_failure::tests` (the mapping and the sentences), `cockpit/scan/propose_tests.rs`
+(the real request against a stand-in server, a closed port and a short client timeout, and the real
+notice component) and the click-through `crates/ui/tests/clickthrough/propose_retry.rs`. The
+click-through forces each failure with `ScanFaults` in `clickthrough/app_server.rs`: the app
+server answers the next `POST /api/onboard/scan` with a queued status and body, and answers for
+real once the queue is empty. The model seams (`core::AgentDriver`, the finder and batch fakes)
+are not in this path, because Propose rules reaches none of them; `assert_no_model_calls` still
+holds.
+
 ### Gitignore-aware file walking
 
 `read_local_repo_files` is a dispatcher. When the target directory is a git repo (`.git` is present),
@@ -13532,7 +13575,28 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   and checks that nothing started: no resume, restart or inspection start was sent, the run's folder
   is byte for byte as it was, no other run was saved, the run still lists as incomplete and no model
   was asked. It then follows the way out the refusal names up to the pre-flight of a new
-  inspection, whose Start is on, and does not press it. A watchdog
+  inspection, whose Start is on, and does not press it.
+  The crash and Stop resume (#1188) has its own test binary too,
+  `crates/ui/tests/clickthrough_crash_resume.rs` (target `clickthrough_crash_resume`). Its server is
+  a process of its own: the test binary started again with one environment variable
+  (`clickthrough/app_process.rs`; the recorded judgments are test support that never exists in the
+  server binary, so the server binary cannot stand in). Its tests seed a repository the finder cuts
+  into six pieces, start an inspection by clicks, let two pieces run and be stored, and hold the
+  rest. `Stack::crash` then sends the server process SIGKILL, so no destructor runs, and the test
+  reads from disk what a kill leaves: the run still says `running`, its `lock.json` names a holder
+  that is gone (`run_store::liveness_of` says stale), its open segment ends at its last save, and no
+  scan mirror is left. `Stack::close` is the other end, for the Stop test: the process exits on its
+  own after **Stop inspection**, and the run says it did not finish, the lock is let go and the
+  segment is closed. `Crashed::reopen` starts a new server process, liveview build and Chrome over
+  the same folders. The tests then open the project, continue where it left off, read that **Run
+  what remains** is on screen (not hidden), run it and compare what the screen shows (the findings,
+  the Queue rows, the banner of parts that did not run), the saved inspection's end state, the
+  exported CSV rows and the finder's piece count to an uninterrupted inspection of the same seed:
+  none lost, none doubled, and the reopened server sent only the pieces that were not stored. A
+  third test arms a one-shot 503 on Propose rules (`ScanFaults`, #1187) and reads the notice with
+  its Retry. The cut lands inside the finder, after the deterministic tools: those run on a
+  scan mirror, which only exists while they run, and the harness's fake tools finish at once, so a
+  kill during the tools (which does leave a mirror, swept later) is not exercised. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
 **The dead API address (#887).** Every Anthropic URL (Messages, count tokens, Message Batches,
@@ -13901,6 +13965,29 @@ lock refuses a second worker, in another process or in the same one, and two tak
 win because the lock is one system call. The file's content (process id, heartbeat every 5
 seconds) is for the operator, and the fallback when the lock cannot be probed: then a process
 that is gone (`kill -0`) or a heartbeat older than 45 seconds means Interrupted.
+
+**The offer after a crash or a Stop (#1188).** The Inspection screen (`scan/onboard.rs`) draws
+`SavedInspectionsPanel` (the newest unfinished inspection with **Run what remains**) while no rules
+are proposed, and also while the restored draft is open and the results hold no report. A restored
+draft holds the proposed rules (`OnboardingDraft.scan`) and, only when the run had ended, its report
+(`audit`); a run killed mid-way has no report, so before this change the `scan().is_none()` condition
+hid the offer behind the restored rules. `ResultOnScreen` (a context `OnboardView` provides and
+`ScanResults` sets from an effect, cleared when the results go) says whether the results hold a
+report: then their own **Incomplete** banner carries **Run what remains** for that run and the panel
+stays away, so one screen never has two. The panel is also kept away while a job runs
+(`active_audit_job`). The resume path (`start_saved_job`) proposes the rules the results are drawn over with
+`propose::propose_rules`, not `scan_repos(..).ok()`: a failure is kept with its repositories in
+`resume_failure` and drawn as `ProposeFailureNotice` (the failure mapping of #1187,
+`camerata_ui_core::propose_failure`) with a **Retry** that asks again; the job runs on meanwhile and
+ends in the saved inspection either way. With the failure still up when the job ends, nothing is
+mounted to follow the job, so the screen lets it go (`resume_job`, so it is not left "running" for
+good when Retry is never pressed) and **Retry** gives it back to the results it brings. A Stop marks the
+job stopped at once while the worker still holds the run's lock until its piece winds down, so the list
+read when the job clears lists the run as `live` and draws no offer. While a run lists as live and no job
+is in flight on the screen, the saved list is read again every `LIVE_REREAD_EVERY` (2 s), at most
+`LIVE_REREADS` (90) times per run that ended, so the offer appears in the same session once the run
+lists as interrupted. **Stop inspection** is the one word for the button (and the
+stall warning's), `scan_results.rs`.
 
 *Lock order (#644).* Every place that changes a saved run (`RunStore::open`, `open_for_resume`,
 `open_for_rerun`, the recheck, `record_release_from_app` and the cleanup) takes the lock first
