@@ -48,13 +48,20 @@ elif [ "${OUTPUT_MISSING:-false}" = true ]; then
 elif [ "${SMOKE:-false}" = true ]; then
   add_note "Smoke run: nothing was pushed and no pull request was opened."
 elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
-  if tip="$("$here/agent-build-check.sh" "$BUNDLE" "origin/${BASE}" "$ISSUE" "$RUN_ID" "${START_SHA:-none}")"; then
+  # The attribution lines come from the one script the workflow also uses (#1399). If they cannot be
+  # built (a bad model id), nothing is checked as good and nothing is pushed.
+  if ! expected_trailer="$("$here/agent-build-trailer.sh" commit "${PROVIDER:-anthropic}" "$MODEL")" \
+    || ! model_line="$("$here/agent-build-trailer.sh" footer "${PROVIDER:-anthropic}" "$MODEL")"; then
+    status=1
+    add_note "The commit trailer could not be built from the provider and model, so nothing was pushed. See the run log."
+  elif tip="$(EXPECTED_PROVIDER="${PROVIDER:-anthropic}" EXPECTED_TRAILER="$expected_trailer" "$here/agent-build-check.sh" "$BUNDLE" "origin/${BASE}" "$ISSUE" "$RUN_ID" "${START_SHA:-none}")"; then
     # The only push: one explicit refspec, to the one computed branch name.
     if git push origin "${tip}:refs/heads/${branch}"; then
       {
         if [ -s "${SUMMARY:-/nonexistent}" ]; then
           # Cut to a safe size; the summary's own footer is dropped and re-added once at the end.
-          head -c 50000 "$SUMMARY" | iconv -c -f UTF-8 -t UTF-8 | grep -vxF "$footer" | sed "s/@/@${zwsp}/g" || true
+          # A Model: line of the agent's own is dropped too: publish adds the real one below the footer.
+          head -c 50000 "$SUMMARY" | iconv -c -f UTF-8 -t UTF-8 | grep -vxF "$footer" | grep -v '^Model: ' | sed "s/@/@${zwsp}/g" || true
         else
           echo "The agent wrote no summary."
         fi
@@ -62,6 +69,7 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
         echo "Refs #${ISSUE}. Built by the agent-build workflow, run ${RUN_ID}. A draft: review it, nothing here is merged by itself."
         echo
         echo "$footer"
+        echo "$model_line"
       } > "$body"
       # The precheck (#1416) on the pushed head, recorded as the agent-precheck commit status. Only a
       # clean run is success: hits and any error are failure, and neither blocks the push.

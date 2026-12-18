@@ -204,9 +204,13 @@ jobs:
         env:
           ISSUE: ${{ inputs.issue }}
           RUN_ID: ${{ github.run_id }}
+          PROVIDER: ${{ inputs.provider }}
+          ATTRIBUTION_MODEL: ${{ inputs.provider == 'openrouter' && inputs.openrouter_model || inputs.model }}
         run: |
-          git config user.name "camerata-agent"
-          git config user.email "noreply@anthropic.com"
+          git config user.name "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-name "$PROVIDER" "$ATTRIBUTION_MODEL")"
+          [ -n "$(git config user.name)" ] || { echo "the commit author name could not be built" >&2; exit 1; }
+          git config user.email "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-email "$PROVIDER" "$ATTRIBUTION_MODEL")"
+          [ -n "$(git config user.email)" ] || { echo "the commit author address could not be built" >&2; exit 1; }
           git checkout -b "agent/${ISSUE}-${RUN_ID}"
           mkdir -p .agent-out
           echo ".agent-out/" >> .git/info/exclude
@@ -240,9 +244,13 @@ jobs:
       # `result` event to RESULT_JSON, the same object `--output-format json` printed, so publish and
       # the usage comment read it as before.
       #
-      # `timeout` ends claude at 150 minutes (SIGINT, then SIGKILL after 60 s), before the job's
-      # 180, so the steps after this one always run and the usage comment is always posted. This
-      # step never fails by itself: the last step of the job fails the run from the exit code.
+      # `timeout` ends claude after AGENT_LIMIT_MINUTES (SIGINT, then SIGKILL after 60 s), before
+      # the job's 180, so the steps after this one always run and the usage comment is always
+      # posted. This step never fails by itself: the last step of the job fails the run from the
+      # exit code. The same value gives the agent its deadline (AGENT_DEADLINE_EPOCH, Unix seconds,
+      # through `env -i`), so the prompt can tell it when to stop starting test runs (#1407). The
+      # commit trailer is built here too (AGENT_COMMIT_TRAILER) and the builder only copies it
+      # (#1399). If either cannot be built the agent does not start.
       - name: Run the agent
         working-directory: work
         env:
@@ -260,6 +268,8 @@ jobs:
           STREAM_FILE: ${{ runner.temp }}/agent-stream.jsonl
           STDERR_FILE: ${{ runner.temp }}/agent-stderr.txt
           STATUS_FILE: ${{ runner.temp }}/agent-exit-code
+          # The run's time limit in minutes: the one place the number lives.
+          AGENT_LIMIT_MINUTES: "150"
         run: |
           set +e
           if [ "$PROVIDER" = openrouter ]; then
@@ -267,6 +277,7 @@ jobs:
             MODEL_NAME="DeepSeek via OpenRouter (${OPENROUTER_MODEL})"
             MODEL_TEXT="$MODEL_NAME"
             CLAUDE_MODEL="$OPENROUTER_MODEL"
+            TRAILER_MODEL="$OPENROUTER_MODEL"
             # Under --bare, Anthropic auth is strictly ANTHROPIC_API_KEY or an apiKeyHelper given
             # through --settings (claude --help, 2.1.345). The helper prints the key from the env.
             AUTH_ARGS=(--settings '{"apiKeyHelper":"printf %s \"$OPENROUTER_API_KEY\""}')
@@ -287,12 +298,30 @@ jobs:
             esac
             MODEL_TEXT="${MODEL_NAME} (${MODEL})"
             CLAUDE_MODEL="$MODEL"
+            TRAILER_MODEL="$MODEL"
             AUTH_ARGS=()
             PROVIDER_ENV=(ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY")
           fi
-          # The first line of the prompt names the files to read first and the model for the trailer:
+          # The commit trailer is built here, from the provider and the model, by the one script the
+          # publish check also uses. The builder only copies it. Fail closed, like the cargo env below.
+          AGENT_COMMIT_TRAILER="$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" commit "$PROVIDER" "$TRAILER_MODEL")"
+          if [ -z "$AGENT_COMMIT_TRAILER" ]; then
+            echo "the commit trailer could not be built from the provider and the model; not starting the agent" >&2
+            echo 1 > "$STATUS_FILE"
+            exit 0
+          fi
+          # The deadline the agent sees: now plus the one limit, in Unix seconds.
+          case "$AGENT_LIMIT_MINUTES" in '' | *[!0-9]*) AGENT_DEADLINE_EPOCH="" ;; *)
+            AGENT_DEADLINE_EPOCH="$(( $(date +%s) + AGENT_LIMIT_MINUTES * 60 ))" ;;
+          esac
+          case "$AGENT_DEADLINE_EPOCH" in '' | *[!0-9]*)
+            echo "the deadline could not be computed; not starting the agent without it" >&2
+            echo 1 > "$STATUS_FILE"
+            exit 0 ;;
+          esac
+          # The first line of the prompt names the files to read first and the exact trailer line:
           # --bare skips the automatic loading of CLAUDE.md, so nothing is loaded for you.
-          HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in the repository root first. The model running is ${MODEL_TEXT}: use it in the Co-Authored-By trailer."
+          HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in the repository root first. The model running is ${MODEL_TEXT}. When you commit, end every commit with exactly this line and no other attribution: ${AGENT_COMMIT_TRAILER}"
           if [ "$SMOKE" = true ]; then
             PROMPT="Reply with the single word ok. Use no tool and change no file. (Smoke run: do not read any file.)"
             INPUT=/dev/null
@@ -309,9 +338,11 @@ jobs:
           fi
           CARGO_ENV=()
           while IFS= read -r line; do CARGO_ENV+=("$line"); done <<< "$CARGO_ENV_TEXT"
-          timeout --signal=INT --kill-after=60 150m \
+          timeout --signal=INT --kill-after=60 "${AGENT_LIMIT_MINUTES}m" \
           env -i \
             PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb \
+            AGENT_DEADLINE_EPOCH="$AGENT_DEADLINE_EPOCH" \
+            AGENT_COMMIT_TRAILER="$AGENT_COMMIT_TRAILER" \
             "${CARGO_ENV[@]}" \
             BASH_DEFAULT_TIMEOUT_MS=3600000 BASH_MAX_TIMEOUT_MS=3600000 \
             "${PROVIDER_ENV[@]}" \
@@ -443,8 +474,10 @@ jobs:
           SUMMARY: ${{ runner.temp }}/agent-out/pr-summary.md
           RESULT_JSON: ${{ runner.temp }}/agent-out/result.json
         run: |
-          git config user.name "camerata-agent"
-          git config user.email "noreply@anthropic.com"
+          git config user.name "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-name "$PROVIDER" "$MODEL")"
+          [ -n "$(git config user.name)" ] || { echo "the commit author name could not be built" >&2; exit 1; }
+          git config user.email "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-email "$PROVIDER" "$MODEL")"
+          [ -n "$(git config user.email)" ] || { echo "the commit author address could not be built" >&2; exit 1; }
           WITHHELD=false
           WITHHELD_CAUSE=found
           OUTPUT_MISSING=false

@@ -87,8 +87,7 @@ ANTHROPIC_API_KEY or apiKeyHelper via --settings (OAuth and keychain are never r
 own settings and hooks are not loaded. The smoke run is what proves it. If the smoke run fails
 auth, try dropping `ANTHROPIC_AUTH_TOKEN` and keeping only the helper, or the reverse, or setting
 `ANTHROPIC_API_KEY` to the OpenRouter key (the endpoint takes it as a bearer token); do not drop
-`--bare`. The co-author trailer names the model, for example
-`DeepSeek via OpenRouter (<slug>)`.
+`--bare`. How the commits and the PR name the model is in "Commit attribution" below.
 
 **Cost.** `--max-budget-usd` is still passed, but Claude Code prices by its own table for Anthropic
 models and may not price a DeepSeek model correctly. For an openrouter run the money cap is the
@@ -359,6 +358,71 @@ already be pasted into the issue body by the PO) and prefers the approach the br
 - The trusted scripts and the prompt come from the workflow's own ref, not from the base branch the
   agent builds on.
 
+## Test scope and time limit
+
+The agent has a real deadline and a test scope, so a build lands with its tests named instead of
+timing out with no commit (#1407). In the first build that showed it, whole-crate runs of the three
+largest crates took about two hours of a 150 minute limit.
+
+- **One limit.** `AGENT_LIMIT_MINUTES` in the run step (default 150 minutes) is the only place the
+  number lives. The `timeout` that stops claude reads it, and so does the deadline.
+- **A deadline the agent can read.** The run step passes `AGENT_DEADLINE_EPOCH` (now plus the limit,
+  in Unix seconds) through `env -i`. If it cannot be computed the agent does not start.
+- **Order of work.** Red-first test, fix, filtered tests, fmt, clippy, commit and the summary. Only
+  then extra filtered tests, if time is left.
+- **Stop line.** When fewer than 40 minutes remain before `AGENT_DEADLINE_EPOCH` (the default,
+  named in `ci/agent-build/prompt.md`), the agent starts no new test run. It commits what passes,
+  finishes the summary and lists what it did not run under `Not done`.
+- **Scope.** The red-first test and the tests for the modules the diff changes, by filter
+  (`cargo test --locked -p <crate> <module path or test name>`, or `--test <file>`), plus any test
+  file that calls a public function the diff changes. Never a whole-crate run of `camerata-server`,
+  `camerata` or `camerata-ui`; smaller crates may run whole. Click-throughs only by the filter the
+  story names. No filter named means no click-through, and `Not done` says so. fmt on the workspace
+  and clippy with `-D warnings` on the changed crates, all targets.
+- **Merge rounds.** Resolve, then run the red-first tests of the story and the filtered tests for the
+  files the conflicts touched, with the same stop line.
+- **CI runs the full suite.** CI, UI checks and Script tests run it on every agent PR in parallel
+  shards. A CI red is fixed in the next round, from the failure pasted into the issue.
+- **No overclaiming.** "How it was tested" lists each filter and its `test result:` line and never
+  says all tests pass. `Not done` always carries "Full suite left to CI." The agent review does not
+  count that line as a must-fix, and still flags a missing red-first run or a missing filter for a
+  changed module.
+
+## Commit attribution
+
+The workflow decides how a run is credited, and the builder only copies it (#1399).
+`scripts/agent-build-trailer.sh` builds the line from the provider and the model id. The run step
+passes it to the agent as `AGENT_COMMIT_TRAILER` and in the first line of the prompt.
+
+| Provider | Commit trailer (last line of every commit) |
+|---|---|
+| anthropic | `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` |
+| openrouter | `Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter` |
+
+A run on another provider gets no `Co-Authored-By` line and no email address at all, because an
+address would name a person or a company that did not write the commit. The pull request body keeps
+"Generated with Claude Code" (Claude Code is the harness) and gets one more line under it, the same
+shape on every provider: `Model: <model id> via <provider>`, for example
+`Model: claude-sonnet-5-5 via Anthropic`. Publish adds that line itself and drops any `Model:` line
+the agent wrote.
+
+It fails closed. A model id with a character outside letters, digits, `/`, `.`, `-`, `_` and `:`, an
+unknown provider or an unknown Anthropic model builds nothing, and the agent does not start. The
+publish check (`scripts/agent-build-check.sh`) then refuses a bundle in which any commit does not
+end with the expected line, or on a non-Anthropic run carries `noreply@anthropic.com`.
+
+The commit author and committer address follows the provider too, chosen by the same script
+(`agent-build-trailer.sh author-email`) in both places the workflow runs `git config user.email`.
+Anthropic runs keep `noreply@anthropic.com`. Any other provider uses `agent-build@camerata.invalid`.
+Why `.invalid`: it is a reserved top-level domain (RFC 2606) that no account can verify, so GitHub
+links the commit to no one. A `users.noreply.github.com` address would link it to whoever holds that
+login, and anyone can register one. The address is held in one place, a constant in
+`scripts/agent-build-trailer.sh`; the workflow and the publish check both read it from there. The
+author and committer name follows the provider the same way (`agent-build-trailer.sh author-name`):
+Anthropic runs keep `camerata-agent`, any other provider uses the model text, for example
+`deepseek/deepseek-v4.1-flash-1214 via OpenRouter`. On a non-Anthropic run the publish check refuses a commit whose author
+or committer email is anything else, and still refuses an Anthropic address.
+
 ## Cost cap
 
 - The credit on the API key is prepaid with auto-reload off: that is the hard ceiling.
@@ -530,6 +594,7 @@ the cached build. The saving is the dependencies and the cargo home.
 ## Tests
 
 `scripts/test-agent-build-cache.sh` covers the compile cache (above).
+`scripts/test-agent-build-trailer.sh` covers the commit trailer and the publish check's attribution rules.
 `scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh`,
 `scripts/test-agent-build-progress.sh` (a hand-written sample stream, made-up data),
 `scripts/test-agent-build-failure-report.sh`, `scripts/test-agent-build-workflow.sh` and
