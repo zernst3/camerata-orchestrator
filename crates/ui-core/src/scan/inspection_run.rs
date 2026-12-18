@@ -189,8 +189,9 @@ pub struct AgentEstimateText {
     /// "Priced for Claude Opus 5.5 at its API prices." ([`agent_model_line`]), with the sentence
     /// that the figure is less certain when few recorded inspections used that model.
     pub model_line: String,
-    /// The fix stage's model, the one the run will call ([`fix_model_line`]): "Fix stage on Claude
-    /// Haiku 5.5." A fix model with no list price says "not priced".
+    /// The fix stage's model as the server reported it for the run ([`fix_model_line`]): "Fix
+    /// stage on Claude Haiku 5.5." A fix model with no list price says "not priced", and a model
+    /// the server did not report says the model is unknown and prices no fix stage.
     pub fix_model_line: String,
     /// "3 pieces, 1 joints call".
     pub calls: String,
@@ -219,6 +220,11 @@ pub fn agent_stage_not_priced(stage: &str) -> String {
         "The {stage} is not in the figure: its model has no list price or the rules are not chosen yet."
     )
 }
+
+/// The sentence for the fix stage when the server did not report its model: no fix-stage price,
+/// and the line says why. Fail closed, never a guessed model or a dollar figure.
+pub const AGENT_FIX_MODEL_UNKNOWN: &str =
+    "The fix stage is not in the figure: its model is unknown.";
 
 /// What the Agent finder's figure is priced on (GitHub #336).
 pub const AGENT_ESTIMATE_BASIS: &str =
@@ -288,7 +294,11 @@ pub fn agent_estimate_view(
         extra.push(agent_stage_not_priced("group review"));
     }
     if fix.is_none() {
-        extra.push(agent_stage_not_priced("fix stage"));
+        if fix_model.trim().is_empty() {
+            extra.push(AGENT_FIX_MODEL_UNKNOWN.to_string());
+        } else {
+            extra.push(agent_stage_not_priced("fix stage"));
+        }
     }
     extra.push(AGENT_ESTIMATE_EXTRA.to_string());
     let mut repo_lines = Vec::new();
@@ -335,12 +345,13 @@ pub fn agent_estimate_view(
     })
 }
 
-/// The line naming the fix stage's model, from the same resolution the run uses. A fix model
-/// with no list price is named as not priced, never shown as $0.00.
+/// The line naming the fix stage's model, as the server reported it for the run. A fix model
+/// with no list price is named as not priced, never shown as $0.00. When the server did not
+/// report the model (blank), the line says the model is unknown and prices no fix stage.
 pub fn fix_model_line(fix_model: &str, priced: bool) -> String {
     let name = fix_model.trim();
     if name.is_empty() {
-        return "Fix stage not priced.".to_string();
+        return "Fix stage model unknown, so the fix stage is not priced.".to_string();
     }
     if priced {
         format!("Fix stage on {name}.")
@@ -482,14 +493,46 @@ mod tests {
         }
     }
 
-    /// Spend guard: a fix model with no list price is named as not priced, never $0.00.
+    /// Spend guard: a fix model with no list price is named as not priced, never $0.00; a
+    /// missing model says it is unknown and prices no fix stage.
     #[test]
     fn an_unpriced_fix_model_line_says_not_priced() {
         assert_eq!(
             fix_model_line("Claude Opus 5.5", false),
             "Fix stage on Claude Opus 5.5 is not priced."
         );
-        assert_eq!(fix_model_line("", true), "Fix stage not priced.");
+        assert_eq!(
+            fix_model_line("", true),
+            "Fix stage model unknown, so the fix stage is not priced."
+        );
+    }
+
+    /// Fail closed: a missing fix model on the Agent figure says the model is unknown and the
+    /// fix stage is not in the figure, never guessed.
+    #[test]
+    fn a_missing_fix_model_says_unknown_and_is_left_out_of_the_agent_figure() {
+        let mut unpriced = figure("acme/api", 3, 1, 4.2);
+        unpriced.fix_usd = None;
+        let AgentEstimateView::Figure(text) =
+            agent_estimate_view(&[unpriced], &[], "Claude Opus 5.5", "")
+        else {
+            panic!("a figure was given");
+        };
+        assert_eq!(
+            text.fix_model_line,
+            "Fix stage model unknown, so the fix stage is not priced."
+        );
+        assert!(
+            text.stages.contains("fix stage not priced"),
+            "{}",
+            text.stages
+        );
+        assert!(
+            text.extra.contains(AGENT_FIX_MODEL_UNKNOWN),
+            "{}",
+            text.extra
+        );
+        assert_eq!(text.value, "about $4.50");
     }
 
     /// #891: a stage after the finder that could not be priced is named as not priced and left
@@ -643,6 +686,8 @@ mod tests {
             AGENT_ESTIMATE_EXTRA.to_string(),
             fix_model_line("Claude Haiku 5.5", true),
             fix_model_line("Claude Haiku 5.5", false),
+            fix_model_line("", true),
+            AGENT_FIX_MODEL_UNKNOWN.to_string(),
             agent_stage_not_priced("group review"),
             AGENT_ESTIMATE_BASIS.to_string(),
             engine_basis_line("batch").to_string(),

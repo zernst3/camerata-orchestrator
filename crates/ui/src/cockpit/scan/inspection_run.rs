@@ -424,10 +424,11 @@ pub(in crate::cockpit) fn agent_estimate_block(
 
 /// The models a run uses as the screen knows them, with their list prices: the project's Scan,
 /// Calibration and group review models (else the built-in defaults the route stores for a new
-/// project) and the fix stage's model, resolved by the same rule the run uses. The scan and
+/// project) and the fix stage's model the server reported on the models response. The scan and
 /// calibration models fall back to a standard price so the Engine figure always shows; the group
 /// review and the fix stage are priced only when the model list prices them, and are named as not
-/// priced otherwise.
+/// priced otherwise. When the server did not report the fix model, the screen prices no fix stage
+/// and names the model as unknown (fail closed).
 struct ScreenModels {
     scan_id: String,
     scan: (f64, f64),
@@ -466,27 +467,16 @@ impl ScreenModels {
         );
         let scan = listed(&scan_id).unwrap_or((3.0, 15.0));
         let calibration = listed(&calibration_id).unwrap_or(scan);
-        // The fix stage follows the same resolver and the same `fix_on_haiku` setting the run
-        // reads: the project's Fix model when set, else Haiku while the switch is on, else the
-        // calibration model, else the scan model. The estimate therefore prices the model the
-        // run will call.
-        let fix_on_haiku =
-            camerata_api_types::efficiency::EfficiencyConfig::from_env_or_default().fix_on_haiku;
-        let scan_for_fix = project
-            .map(|p| p.step_models.audit.trim())
+        // The server resolves the fix stage's model with the same resolver and `fix_on_haiku`
+        // setting the run reads and reports it on the models response; the screen names and
+        // prices only that model and never reads the setting itself. A missing field leaves
+        // `fix_id` empty: no fix-stage price, and the line says the model is unknown.
+        let fix_id = models
+            .and_then(|m| m.fix_model.as_deref())
+            .map(str::trim)
             .filter(|m| !m.is_empty())
-            .unwrap_or(camerata_api_types::project::DEFAULT_MODEL);
-        let calibration_for_fix = project
-            .map(|p| p.step_models.calibration.trim())
-            .filter(|m| !m.is_empty());
-        let fix_id = camerata_ui_core::scan::stage_effort::fix_model_for_estimate(
-            project.map(|p| p.step_models.fix.as_str()),
-            fix_on_haiku,
-            Some(scan_for_fix),
-            calibration_for_fix,
-        )
-        .unwrap_or_default()
-        .to_string();
+            .unwrap_or_default()
+            .to_string();
         // The group reviewer runs on the project's group review model, else its built-in default.
         let group_review_id = stored(
             project.map(|p| p.review.group_review_model.as_str()),
@@ -496,7 +486,7 @@ impl ScreenModels {
             scan,
             calibration,
             group_review: listed(&group_review_id),
-            fix: listed(&fix_id),
+            fix: (!fix_id.is_empty()).then(|| listed(&fix_id)).flatten(),
             scan_id,
             calibration_id,
             group_review_id,

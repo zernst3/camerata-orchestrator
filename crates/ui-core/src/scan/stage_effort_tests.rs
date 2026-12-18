@@ -204,9 +204,9 @@ fn the_raised_stages_are_named_in_the_settings_words() {
     assert_eq!(e.raised(), ["Calibration at high", "Fix writing at medium"]);
 }
 
-/// The estimate's fix model follows the same `fix_on_haiku` setting and resolver the run uses:
-/// on, it is Haiku; off, the calibration model, else the scan model; an explicit fix model wins
-/// either way, and a blank explicit setting counts as unset.
+/// The fix model resolution the server reports for the estimate follows the same `fix_on_haiku`
+/// setting and resolver the run uses: on, it is Haiku; off, the calibration model, else the scan
+/// model; an explicit fix model wins either way, and a blank explicit setting counts as unset.
 #[test]
 fn fix_model_follows_the_fix_on_haiku_setting() {
     use camerata_api_types::efficiency::EfficiencyConfig;
