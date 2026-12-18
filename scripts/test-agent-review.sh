@@ -76,9 +76,29 @@ export STUB_DIR="$base/stub"
 
 sha_of() { printf '%040d' "$1"; }
 BASE_SHA="$(sha_of 9000)"
+# The jobs of a CI run, as the gate reads them (#1448). J <name> <conclusion> is one job.
+J() { printf '{"name":"%s","conclusion":"%s"}' "$1" "$2"; }
+# jobs_file <run-id> <job>...  -> the jobs of that run
+jobs_file() {
+  local id="$1" body="" j; shift
+  for j in "$@"; do body="${body:+$body,}$j"; done
+  printf '{"jobs":[%s]}\n' "$body" > "$STUB_DIR/repos_o_r_actions_runs_${id}_jobs?filter=latest&per_page=100.json"
+}
+# the full suite: every partition and long test job ran green, the light set's job was skipped
+jobs_full() {
+  jobs_file "$1" "$(J 'Format gate' success)" "$(J 'CI scope (light set or full suite)' skipped)" "$(J 'Changed crate tests (light set)' skipped)" \
+    "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' success)" "$(J 'Test gate (long test a)' success)" "$(J 'Test gate (long test b)' success)"
+}
+# the light set: the changed crates job ran green, every partition and long test job was skipped
+jobs_light() {
+  jobs_file "$1" "$(J 'Format gate' success)" "$(J 'CI scope (light set or full suite)' success)" "$(J 'Changed crate tests (light set)' success)" \
+    "$(J 'Test gate (partition ${{ matrix.partition }})' skipped)" "$(J 'Test gate (long test ${{ matrix.id }})' skipped)"
+}
 # run_json <id> <file> <status> <conclusion|-> <created> [attempt] [event]
 run_json() {
   local concl="\"$4\""; [ "$4" != - ] || concl=null
+  # a green ci.yml run is the full suite by default (#1448): its jobs say so; a test makes it light with jobs_light
+  if [ "$2" = ci.yml ] && [ "$3" = completed ] && [ "$4" = success ]; then jobs_full "$1"; fi
   printf '{"id":%s,"path":".github/workflows/%s","status":"%s","conclusion":%s,"created_at":"%s","run_attempt":%s,"event":"%s"}' \
     "$1" "$2" "$3" "$concl" "$5" "${6:-1}" "${7:-pull_request}"
 }
@@ -229,8 +249,9 @@ four_runs() {
     else
       runs+=("$(run_json "$id" "$f" completed success 2026-12-17T10:00:00Z)")
     fi
-    printf '{"jobs":[{"name":"Test gate (partition 2)","conclusion":"failure"},{"name":"Format gate","conclusion":"success"}]}\n' \
-      > "$STUB_DIR/repos_o_r_actions_runs_${id}_jobs?filter=latest&per_page=100.json"
+    if [ "$f" = "$skip" ] && [ "$mode" != green ]; then
+      jobs_file "$id" "$(J 'Test gate (partition 2)' failure)" "$(J 'Format gate' success)"
+    fi
   done
   set_runs "$sha" "${runs[@]}"
 }
@@ -280,6 +301,77 @@ if run_gate 64; then fail "a missing CI run was accepted because it is the only 
 grep -q 'CI: missing' "$base/out" || fail "missing CI not named"
 on_base ci.yml ui-checks.yml script-tests.yml red-first.yml
 pass "gate: a workflow not on the base is not required, CI always is"
+
+# ---- the gate: a green light run is accepted on agent/** heads only, told from the full suite by its jobs (#1448)
+ci_kind_of() { cat "$base/outdir/pr-$1/ci-kind.txt" 2> /dev/null || echo none; }
+# a light run on an agent head (the pr helper's head branch is agent/<n>-1)
+pr 200
+four_runs "$(sha_of 200)" ci.yml green
+jobs_light 7001
+run_gate 200 || fail "a green light run on an agent head was refused: $(cat "$base/out")"
+grep -qx 'CI: light set' "$base/outdir/pr-200/ci.txt" || fail "ci.txt does not say CI: light set: $(cat "$base/outdir/pr-200/ci.txt")"
+[ "$(ci_kind_of 200)" = "light set" ] || fail "ci-kind.txt is not 'light set': $(ci_kind_of 200)"
+# a full run says so
+pr 201
+four_runs "$(sha_of 201)" ci.yml green
+run_gate 201 || fail "a green full run was refused: $(cat "$base/out")"
+grep -qx 'CI: full suite' "$base/outdir/pr-201/ci.txt" || fail "ci.txt does not say CI: full suite: $(cat "$base/outdir/pr-201/ci.txt")"
+[ "$(ci_kind_of 201)" = "full suite" ] || fail "ci-kind.txt is not 'full suite': $(ci_kind_of 201)"
+# the same light run on a head that is not agent/** is refused, whatever else is green
+pr 202
+four_runs "$(sha_of 202)" ci.yml green
+jobs_light 7001
+for ref in ci/hand-made feat/x main claude/x agentx/1 xagent/1 fix/agent/1; do
+  jq --arg r "$ref" '.head.ref = $r' "$STUB_DIR/repos_o_r_pulls_202.json" > "$base/p202.json"; cp "$base/p202.json" "$STUB_DIR/repos_o_r_pulls_202.json"
+  if run_gate 202; then fail "a light run was accepted on the head branch $ref"; fi
+  grep -q 'light set' "$base/out" || fail "the refusal for a light run on $ref does not say why: $(cat "$base/out")"
+done
+# a non-agent head with a full run is fine
+jobs_full 7001
+jq '.head.ref = "ci/hand-made"' "$STUB_DIR/repos_o_r_pulls_202.json" > "$base/p202.json"; cp "$base/p202.json" "$STUB_DIR/repos_o_r_pulls_202.json"
+run_gate 202 || fail "a full run on a non-agent head was refused: $(cat "$base/out")"
+# every other mix is refused, even on an agent head
+pr 203
+four_runs "$(sha_of 203)" ci.yml green
+mixed_case() { # label, then the job list of the run
+  local label="$1"; shift
+  jobs_file 7001 "$@"
+  if run_gate 203; then fail "a mixed run was accepted: $label"; fi
+  grep -q 'neither' "$base/out" || fail "the refusal for a mixed run ($label) does not say why: $(cat "$base/out")"
+}
+mixed_case "light job green, one partition green" "$(J 'Changed crate tests (light set)' success)" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' skipped)" "$(J 'Test gate (long test a)' skipped)"
+mixed_case "light job green, a long test green" "$(J 'Changed crate tests (light set)' success)" "$(J 'Test gate (partition 1)' skipped)" "$(J 'Test gate (long test a)' success)"
+mixed_case "light job green and the full suite green" "$(J 'Changed crate tests (light set)' success)" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (long test a)' success)"
+mixed_case "light job skipped, partitions skipped" "$(J 'Changed crate tests (light set)' skipped)" "$(J 'Test gate (partition 1)' skipped)" "$(J 'Test gate (long test a)' skipped)"
+mixed_case "light job failed, partitions skipped" "$(J 'Changed crate tests (light set)' failure)" "$(J 'Test gate (partition 1)' skipped)" "$(J 'Test gate (long test a)' skipped)"
+mixed_case "light job green, no partition job listed" "$(J 'Changed crate tests (light set)' success)" "$(J 'Format gate' success)"
+mixed_case "full suite with a partition skipped" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' skipped)" "$(J 'Test gate (long test a)' success)"
+mixed_case "full suite with a partition cancelled" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' cancelled)" "$(J 'Test gate (long test a)' success)"
+mixed_case "full suite with no long test job" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' success)"
+mixed_case "no test jobs at all" "$(J 'Format gate' success)"
+mixed_case "a light job under another name" "$(J 'Light tests' success)" "$(J 'Test gate (partition 1)' skipped)"
+# the jobs cannot be read: no guess
+rm -f "$STUB_DIR/repos_o_r_actions_runs_7001_jobs?filter=latest&per_page=100.json"
+if run_gate 203; then fail "a CI run whose jobs cannot be read was accepted"; fi
+grep -q 'jobs' "$base/out" || fail "unreadable jobs: no reason printed: $(cat "$base/out")"
+# the kind comes from the jobs only: the run's title and its dispatch event say nothing
+pr 204
+set_runs "$(sha_of 204)" "$(jq -c '. + {"display_title":"CI scope full suite","name":"CI full","event":"push"}' <<< "$(run_json 7001 ci.yml completed success 2026-12-17T10:00:00Z)")" \
+  "$(run_json 7002 ui-checks.yml completed success 2026-12-17T10:00:00Z)" "$(run_json 7003 script-tests.yml completed success 2026-12-17T10:00:00Z)"
+jobs_light 7001
+run_gate 204 || fail "a light run with a full-looking title was refused: $(cat "$base/out")"
+[ "$(ci_kind_of 204)" = "light set" ] || fail "the title changed the kind: $(ci_kind_of 204)"
+pr 205
+set_runs "$(sha_of 205)" "$(jq -c '. + {"display_title":"CI: light set","name":"light","event":"workflow_dispatch"}' <<< "$(run_json 7001 ci.yml completed success 2026-12-17T10:00:00Z)")" \
+  "$(run_json 7002 ui-checks.yml completed success 2026-12-17T10:00:00Z)" "$(run_json 7003 script-tests.yml completed success 2026-12-17T10:00:00Z)"
+jobs_full 7001
+run_gate 205 || fail "a full run with a light-looking title was refused: $(cat "$base/out")"
+[ "$(ci_kind_of 205)" = "full suite" ] || fail "the title changed the kind: $(ci_kind_of 205)"
+# a red CI is refused as before, and says no kind
+pr 206
+four_runs "$(sha_of 206)" ci.yml red
+if run_gate 206; then fail "a red CI was accepted"; fi
+pass "gate: a light run is accepted on agent/** heads only; a mix is refused; the jobs alone decide"
 
 # the agent-precheck status: required for every agent PR (head branch agent/**) once the precheck
 # script is on main, whatever the base tip carries (a first round PR's base never has the status)
@@ -1177,6 +1269,19 @@ for n in 31 32 33; do
 done
 rm -f "$base/pubin/allow-red-reason.txt"
 pass "publish: a moved head is said in the first line and earns no label; an allowed red is named with its reason"
+
+# the CI set the gate saw is the first line's tail (#1448); only the two exact words are taken
+printf 'light set\n' > "$base/pubin/pr-31/ci-kind.txt"
+printf 'full suite\n' > "$base/pubin/pr-32/ci-kind.txt"
+printf 'light set @zernst3 [full ci]\n' > "$base/pubin/pr-33/ci-kind.txt"
+run_publish INPUT_DIR="$base/pubin" || fail "publish with the CI kind failed: $(cat "$base/pub.out")"
+head -n1 "$STUB_DIR/posted-31.md" | grep -qx 'Automated review (opus, API) | CI: light set' || fail "PR 31: the first line does not say CI: light set: $(head -n1 "$STUB_DIR/posted-31.md")"
+head -n1 "$STUB_DIR/posted-32.md" | grep -qx 'Automated review (opus, API) | CI: full suite' || fail "PR 32: the first line does not say CI: full suite: $(head -n1 "$STUB_DIR/posted-32.md")"
+head -n1 "$STUB_DIR/posted-33.md" | grep -qx 'Automated review (opus, API)' || fail "PR 33: an odd ci-kind.txt reached the first line: $(head -n1 "$STUB_DIR/posted-33.md")"
+rm -f "$base/pubin/pr-31/ci-kind.txt" "$base/pubin/pr-32/ci-kind.txt" "$base/pubin/pr-33/ci-kind.txt"
+run_publish INPUT_DIR="$base/pubin" || fail "publish without a CI kind failed: $(cat "$base/pub.out")"
+head -n1 "$STUB_DIR/posted-31.md" | grep -qx 'Automated review (opus, API)' || fail "no ci-kind.txt, yet the first line changed"
+pass "publish: the first line says CI: light set or CI: full suite, from the gate's file and nothing else"
 
 # ---- publish for a pre-review (#1420): its own prefix, no review label, the fix section on the issue
 for n in 31 32 33; do printf 'pull request: %s\nlinked issues: 1%s \n' "$n" "$n" > "$base/pubin/pr-$n/meta.txt"; done

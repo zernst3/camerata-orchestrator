@@ -94,10 +94,30 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
         # run. Each workflow is dispatched on the agent branch and must carry workflow_dispatch in
         # the base branch's copy. The PR exists already, so a failed dispatch warns and never fails
         # the run.
+        #
+        # ci.yml is dispatched with scope=light (#1448): an agent round gets the light set (the
+        # changed crates and what reaches them) and the review gate accepts a green light run on
+        # an agent head. A base whose ci.yml has no such input refuses that dispatch; the full
+        # suite is dispatched instead and the step summary says so.
         for wf in ci.yml ui-checks.yml script-tests.yml; do
-          if gh workflow run "$wf" --repo "$REPO" --ref "$branch"; then
+          started=no
+          if [ "$wf" = ci.yml ]; then
+            if gh workflow run "$wf" --repo "$REPO" --ref "$branch" -f scope=light; then
+              add_note "${wf} was dispatched on ${branch} as the light set (scope=light)."
+              started=yes
+            else
+              echo "ci.yml refused scope=light on ${branch}; dispatching the full suite."
+              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "ci.yml refused scope=light on \`${branch}\` (the base has no such input), so the full suite was dispatched." >> "$GITHUB_STEP_SUMMARY"
+              if gh workflow run "$wf" --repo "$REPO" --ref "$branch"; then
+                add_note "${wf} was dispatched on ${branch} as the full suite (the base's ci.yml refused scope=light)."
+                started=yes
+              fi
+            fi
+          elif gh workflow run "$wf" --repo "$REPO" --ref "$branch"; then
             add_note "${wf} was dispatched on ${branch}."
-          else
+            started=yes
+          fi
+          if [ "$started" = no ]; then
             echo "::warning::${wf} could not be started on ${branch}; start it by hand from the Actions tab."
             add_note "${wf} could not be started on ${branch}. Start it by hand from the Actions tab."
             [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "${wf} could not be started on \`${branch}\`." >> "$GITHUB_STEP_SUMMARY"

@@ -144,7 +144,11 @@ comment and the run summary, and does not fail the publish or stop the others; s
 hand from the Actions tab. The one precondition is that the base branch's copy of each of those
 workflows carries `workflow_dispatch:` (the dispatch uses the workflow file at the agent branch, which
 starts from the base). Until it does, GitHub refuses that dispatch and the publish run logs the
-warning. The file does not need to be on the default branch: `ui-checks.yml` and `ci.yml` have been
+warning. `ci.yml` is dispatched with the input `scope=light` (#1448), so an agent round gets the light
+set: the changed crates, their dependents and the crates whose tests use them. If the base's `ci.yml`
+has no `scope` input, GitHub refuses that dispatch; the publish step then dispatches the full suite
+and says so in the run summary and the usage comment. See "Which branch gets which CI set" under Agent reviews.
+The file does not need to be on the default branch: `ui-checks.yml` and `ci.yml` have been
 dispatched on feature branches before they reached `main`. GitHub also creates `pull_request` runs for
 the draft PR in an approval-required state; those held runs are expected noise, are never approved and
 expire after 30 days. Read the diff before you trust the result: CI runs the agent's code.
@@ -247,6 +251,22 @@ not count against a later green one. The required workflows are one setting, `RE
 `CI=ci.yml;UI checks (Linux)=ui-checks.yml;Script tests=script-tests.yml`.
 `ci.yml` is always required; any other entry is required once its file exists on the PR's base
 branch. To change the list, set the repository variable `REVIEW_REQUIRED_WORKFLOWS`.
+
+**Which branch gets which CI set (#1448).** Agent branches get the light set: `ci.yml` is dispatched
+with `scope=light`, and on an `agent/**` ref only, `scripts/ci-scope.sh` works out the changed crates
+(the same rules as a `claude/**` or `cloud/**` push; every fail-closed case still gives the full
+suite). `scope=light` on any other ref is ignored. `[full ci]` in a commit message is ignored on
+`agent/**`; there the full suite comes only from a hand-started run, whose default is `full`. The
+heavy informational jobs (the full-size rehearsals, the 30,000-row export and strict frontier) run
+only on `feat/gate-*`, main, pull requests into main and hand runs with `scope=full`. The gate
+tells a light run from a full one from the run's jobs alone, never from a title, an input or
+anything the branch writes. A run is the light set when the job `Changed crate tests (light set)`
+succeeded and every test partition and long test job was skipped. It is the full suite when every
+partition and long test job succeeded. The gate accepts a green light run only when the head branch is
+`agent/**`; any other mix is refused, and so is a CI run whose jobs cannot be read. `ci.txt` has a
+line `CI: light set` or `CI: full suite`, and the first line of the review comment ends with the same
+words after `| `. A light run on an agent head is never the last word: the gate branch runs the full
+suite before anything reaches the integration branch.
 
 The commit status `agent-precheck` (`REQUIRED_STATUSES`) is required of every agent PR (head branch
 `agent/**`) once `scripts/agent-build-precheck.sh` is on `main`; what the PR's base tip carries does

@@ -205,6 +205,29 @@ failing_jobs() { # run-id
     | jq -s -r '[.[].jobs[]? | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name | gsub("[\r\n]"; " ")] | join(", ")' 2> /dev/null || true
 }
 
+# Which set a green CI run was, told from the run's JOBS only (#1448): never from its title, its name,
+# its event or any input, which the branch or the dispatcher can write. Prints one word.
+#   light  the job "Changed crate tests (light set)" succeeded, and there is at least one test partition
+#          job and every partition and long test job was skipped
+#   full   at least one partition and one long test job, all succeeded, and the light job did not succeed
+#   mixed  anything else (a half run, a cancelled job, a renamed job, no test job at all)
+# Fails (returns 1) when the jobs cannot be read or are not a job list.
+ci_run_kind() { # run-id
+  local raw
+  raw="$(gh api --paginate "repos/${REPO}/actions/runs/${1}/jobs?filter=latest&per_page=100")" || return 1
+  printf '%s' "$raw" | jq -s -r -e 'if length > 0 and all(.[]; type == "object" and (.jobs | type) == "array") then
+      [.[].jobs[]] as $j
+      | [ $j[] | select((.name // "") | startswith("Test gate (partition ")) ] as $p
+      | [ $j[] | select((.name // "") | startswith("Test gate (long test ")) ] as $l
+      | [ $j[] | select(.name == "Changed crate tests (light set)") ] as $c
+      | if ($c | length) == 1 and $c[0].conclusion == "success" and ($p | length) > 0
+           and all(($p + $l)[]; .conclusion == "skipped") then "light"
+        elif ($p | length) > 0 and ($l | length) > 0 and all(($p + $l)[]; .conclusion == "success")
+           and all($c[]; .conclusion != "success") then "full"
+        else "mixed" end
+    else error("not a job list") end' 2> /dev/null
+}
+
 # The same filter for an earlier PR's comments, which also leaves out the bot's pre-review comments:
 # a pre-review is a cheap first pass and never an earlier verdict of a paid review (#1419).
 keep_trusted_review_comments() {
@@ -493,7 +516,8 @@ for n in $prs; do
   base_runs="$(runs_at "$base_sha")" || refuse "could not read the workflow runs at the tip of ${base_ref}"
   base_statuses="$(statuses_at "$base_sha")" || refuse "could not read the commit statuses at the tip of ${base_ref}"
 
-  head_lines=""; base_lines=""; problems=""
+  head_lines=""; base_lines=""; problems=""; ci_kind=""
+  rm -f "${dir}/ci-kind.txt"
   i=0
   while [ "$i" -lt "${#wf_files[@]}" ]; do
     label="${wf_labels[$i]}"; file="${wf_files[$i]}"; i=$((i + 1))
@@ -509,6 +533,17 @@ for n in $prs; do
     if [ "$hstate" != success ]; then
       jobs=""; [ -z "$hid" ] || jobs="$(failing_jobs "$hid")"
       problems="${problems}  - ${label}: ${hstate}${jobs:+; failing jobs: $jobs}"$'\n'
+    elif [ "$file" = "$ALWAYS_REQUIRED_FILE" ]; then
+      # A green CI run is the light set or the full suite (#1448). The light set is accepted only on an
+      # agent/** head; any other mix is refused (not a red to allow over: it is a run that proves less).
+      kind="$(ci_run_kind "$hid")" || refuse "could not read the jobs of the CI run ${hid} at the head of #${n}"
+      case "$kind" in
+        light)
+          [[ "$head_ref" =~ $agent_branch_re ]] || refuse "the CI run ${hid} at the head ${head_sha} of #${n} is the light set, which is accepted only on an agent/** branch (this head is ${head_ref}); run the full suite"
+          ci_kind="light set" ;;
+        full) ci_kind="full suite" ;;
+        *) refuse "the CI run ${hid} at the head ${head_sha} of #${n} is neither a light set (its changed crate job green, every test partition skipped) nor a full suite (every partition and long test job green); send it back or run the full suite by hand" ;;
+      esac
     fi
   done
   for ctx in ${st_contexts[@]+"${st_contexts[@]}"}; do
@@ -547,6 +582,7 @@ for n in $prs; do
   fi
   {
     echo "head sha: ${head_sha}"
+    [ -z "$ci_kind" ] || echo "CI: ${ci_kind}"
     printf '%s' "$head_lines"
     if [ "$allow_red" = true ]; then
       echo "allow_red used by ${owner}. Reason: ${allow_red_reason}"
@@ -556,6 +592,8 @@ for n in $prs; do
     printf '%s\n' "$check_runs"
   } > "${dir}/ci.txt"
   { echo "base branch tip: ${base_ref} ${base_sha}"; printf '%s' "$base_lines"; } > "${dir}/base-ci.txt"
+  # publish reads this for the first line of the review comment
+  [ -z "$ci_kind" ] || printf '%s\n' "$ci_kind" > "${dir}/ci-kind.txt"
 
   {
     echo "pull request: ${n}"
