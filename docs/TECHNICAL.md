@@ -13942,8 +13942,8 @@ does not answer in time is treated as one that failed, with the stage's note "co
 at the provider (the provider did not answer the cancel within 7 seconds)". The body's end does not
 end the stop: the job keeps the body's cancel watch (`stop_on_cancel`) and, after the body and
 before `release_end`, finishes it (`CancelWatch::finish`): a stop that has begun is let end (it
-holds the batch APIs it cancels through, and so the run's store and lock, until then), any other
-watch is aborted, and the job waits until the watch's task is gone. The control lets go of the store
+holds the batch APIs it cancels through and so the run's store and lock until then), any other
+watch is aborted and the job waits until the watch's task is gone. The control lets go of the store
 only then, so the stop's note on the run's record ("these batches could not be canceled and may
 still be billed: ...") is written first. The one wait a stop does not bound is the Engine finder's
 scan pass: its own batch is polled, not cancelled, until the provider has ended it (`batch_mode.rs`,
@@ -13980,7 +13980,7 @@ among them) and the click-through
 `stop_scan_reads_stopping_until_the_run_lets_go_then_run_what_remains_plans`
 (`crates/ui/tests/clickthrough/stopping.rs`), whose batch API (put in front of the rehearsal's by
 `BATCH_FRONT` in `app_server.rs`) holds the cancel open until the test lets it answer. The test sets
-the front in its stack's `prepare`, under the harness's serial lock, and the server that stack
+the front in its stack's `prepare` under the harness's serial lock and the server that stack
 starts takes it, so no other whole-app click-through in the same process gets the held cancel; that
 stack's requests also run with a long stage cancel bound, so the held cancel is not cut short while
 the browser reads the screen. The results screen picks up a job still in flight when it mounts; it
