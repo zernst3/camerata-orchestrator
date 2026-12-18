@@ -94,23 +94,15 @@ pub(super) fn routed_units(
         .iter()
         .enumerate()
         .map(|(index, group)| {
-            let (label, empty_note) = match &group.scope {
-                Scope::Language(lang) => (
-                    format!("pass[{lang}]"),
-                    format!("no {lang} files matched this scan's file set"),
+            let label = match &group.scope {
+                Scope::Language(lang) => format!("pass[{lang}]"),
+                Scope::Declared { language, .. } => format!(
+                    "pass[{}]",
+                    language.map_or_else(|| "scoped".to_string(), str::to_string)
                 ),
-                Scope::Declared { language, .. } => (
-                    format!(
-                        "pass[{}]",
-                        language.map_or_else(|| "scoped".to_string(), str::to_string)
-                    ),
-                    "no file in this scan's file set is one this rule applies to".to_string(),
-                ),
-                Scope::All | Scope::AllWith(_) => (
-                    "pass[all]".to_string(),
-                    "no files matched this scan's file set".to_string(),
-                ),
+                Scope::All | Scope::AllWith(_) => "pass[all]".to_string(),
             };
+            let empty_note = no_files_note(&group.scope);
             RoutedUnit {
                 index,
                 label,
@@ -164,6 +156,21 @@ pub(super) fn runnable_units(
         }
     }
     runnable
+}
+
+/// Why a rule of a group with `scope` is not assessed when no file of the inspection falls in
+/// that scope. It becomes the not-assessed row's snippet, detail and `reason_detail`
+/// ([`not_assessed_findings`]), which reach the client's workbook, CSV and JSON, and the rule's
+/// skip reason in the ledger, which [`crate::scan_ledger::is_out_of_scope_skip`] reads.
+pub(crate) fn no_files_note(scope: &crate::scan_routing::Scope) -> String {
+    use crate::scan_routing::Scope;
+    match scope {
+        Scope::Language(lang) => format!("no {lang} files matched this inspection's file set"),
+        Scope::Declared { .. } => {
+            "no file in this inspection's file set is one this rule applies to".to_string()
+        }
+        Scope::All | Scope::AllWith(_) => "no files matched this inspection's file set".to_string(),
+    }
 }
 
 /// The units a Message Batch scan submits, one Message Batch each.
@@ -890,7 +897,7 @@ pub(crate) fn conventions_observed_findings(
             snippet,
             detail: format!(
                 "The codebase consistently follows \"{}\" for {}. Zero violations were \
-                 observed this scan. Reported so the convention can be adopted as an explicit \
+                 observed in this inspection. Reported so the convention can be adopted as an explicit \
                  decision and enforced going forward. {}",
                 opt.label, rec.rule_id, rec.recommendation_reasoning
             ),

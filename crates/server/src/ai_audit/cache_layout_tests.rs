@@ -259,7 +259,7 @@ async fn clone_judge_requests() -> Vec<LlmRequest> {
             set,
             judge_model: "claude-haiku-5-5",
             corpus: None,
-            unavailable_reason: "deterministic-only scan",
+            unavailable_reason: crate::onboard::clone_advisory::DETERMINISTIC_ONLY_REASON,
         },
         &mut VerdictCache::default(),
         Some(&meter),
