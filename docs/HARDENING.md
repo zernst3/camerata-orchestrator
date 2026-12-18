@@ -130,7 +130,10 @@ with the operator's environment, which is what the host runners do (`sh -c` in t
   it has a source code extension, a file named for a key or token with no source code extension
   stays out (`api_key.sh`), every character that is not a letter or digit separates words as a
   dot does (`prod-secrets.js` and `prod secrets (1).js` are unsure), `.env` and the SSH key names
-  match with any suffix after a separator (`.env-production`, `id_rsa.bak`), the singular
+  match with any suffix after a separator (`.env-production`, `id_rsa.bak`) or a joined digit
+  (`.env2`, `id_rsa2`), a dotted `env` part with a common non-source suffix is an env file
+  (`app.env.test`, `app.env.txt`) and `env` first counts with an environment or copy word
+  (`env.local`), the singular
   `credential` counts as `credentials`, names are read with look-alike letters folded and
   invisible characters dropped (an unreadable character that could be a swapped letter of a
   watched word, an added mark or a separator is unsure), the `d` code role holds only for `.d.ts`, `.d.mts` and

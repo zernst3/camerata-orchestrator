@@ -144,7 +144,7 @@ fn an_env_file_with_any_suffix_after_a_separator_stays_out() {
         ],
         ExclusionRule::EnvFile,
     );
-    assert_copied(&[".envoy.yml", ".environment.ts", ".envrc2.md"]);
+    assert_copied(&[".envoy.yml", ".environment.ts"]);
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn an_ssh_key_name_with_any_suffix_after_a_separator_stays_out() {
         ],
         ExclusionRule::SshKey,
     );
-    assert_copied(&["id_rsa.pub", "id_ed25519_work.pub", "id_rsa2.md"]);
+    assert_copied(&["id_rsa.pub", "id_ed25519_work.pub"]);
     let src = tempfile::tempdir().unwrap();
     write(src.path(), "backup/id_rsa.bak", "made-up key");
     let copy = copy_worktree(src.path()).unwrap();
