@@ -101,10 +101,7 @@ fn a_raised_stage_effort_raises_that_stage_in_the_inspection_estimate() {
         js_str(GROUP_REVIEW_EFFORT)
     ));
     stack.click("[data-control='limits-save']", "Save limits");
-    stack.wait_text(
-        ".toast-msg",
-        "Limits saved. They apply from the next run start.",
-    );
+    stack.wait_toast("Limits saved. They apply from the next run start.");
 
     // Back on Inspection: the group review's share rose; the finder stage's did not move.
     stack.open_screen(&INSPECTION);

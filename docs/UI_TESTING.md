@@ -162,6 +162,34 @@ and reads what the screen and the server's own files say. A request-logging prox
 liveview build and the server, so a test can assert the requests a click sent. A missing Chrome
 fails the test; it never skips. A test that could reach a model ends with `assert_no_model_calls`.
 
+Each test binary run starts **one Chrome** (#1105): the first test that needs it launches it and it
+serves the whole run, and each test opens a **browser context of its own** in it
+(`Target.createBrowserContext`, over the second DevTools connection in
+`crates/ui/tests/common/browser_link.rs`). A context has its own cookies, local and session
+storage, history and cache, and is disposed of when the test's stack drops, so tests stay isolated
+as they were with a Chrome each
+(`waits::two_tests_in_one_chrome_cannot_see_each_others_storage`). What a test does not share is
+its data folder: each still gets a fresh one. `camerata seed-review` takes 7 to 10 seconds in a
+debug build (a third of a test), so each seed variant is run once per test binary run and the
+folder is copied for every test, with the one path the seed writes (the data folder's own, in
+`settings.json`) rewritten to the copy's. The copy carries the data folder only (each test's server
+gets an empty state folder), so a seed that writes anything to its state folder fails when it is
+first run, naming the file (`seed_copies::a_seed_that_wrote_to_its_state_folder_fails_naming_the_file`).
+A copy is a folder of its own, and
+`seed_copies::a_copied_seed_is_what_a_fresh_seed_writes` checks it holds what a fresh seed writes,
+apart from the moments the seed stamped from the wall clock. A page in a context is laid out in
+the 1440 by 913 viewport every page had in the one-window-per-test Chrome.
+
+The run's Chrome is **replaceable**. A stack asks for its page through `open_page`: if Chrome no
+longer answers on its browser link (it crashed, hung or lost the link) it is stopped and a new one
+started with a profile folder of its own, and the report names the test that last had a page in the
+old one, so a failure is not left to look like the next test's
+(`shared_chrome::a_chrome_killed_mid_run_is_replaced_and_the_next_stack_opens`). A context whose
+disposal failed is said aloud when it fails, and the next stack lists the contexts before it makes
+its own and disposes of any that is left (a page left in one could reach the next test's server on
+a reused port); if one will not go, Chrome is replaced
+(`shared_chrome::a_context_left_open_is_cleared_before_the_next_stack_gets_its_own`).
+
 Two mounts:
 
 - **The review lanes** (`Stack::open(seed)`): `camerata-ui liveview --project <id>` serves the review
@@ -226,11 +254,26 @@ a click handler that does not hold the target (the liveview marks each such node
 `data-dioxus-id`). Only a press on something inert (the target's own row or region, or a node
 nothing listens on) is pressed again. Wait on what stays, not on a toast: a toast leaves after a few
 seconds and a burst of others pushes it out sooner, so a loaded machine can look for it too late. A
-save or copy is waited on through the platform's call log (`Stack::wait_for_platform_call`). A loop
-that fails on a refusal while it waits for a save reads only error toasts (`.toast.error`),
-never every toast (#1230): the boot warning or an info toast from an earlier step can still be up,
-and the success toast shows as soon as the save is done. Never
-widen `PATIENCE` to get a test through: a wait that runs out is a bug to find.
+save or copy is waited on through the platform's call log (`Stack::wait_for_platform_call`). A
+toast that was shown is waited on with `Stack::wait_toast`: the page records every toast the moment
+it appears, so a loaded machine that looks late still finds it (#775). The record has one entry for
+each toast, so two toasts with the same words are two entries and a wait for the second one
+(`Stack::wait_toast_count(text, 2)`) does not pass on the first. What a toast said is read
+from that record (`Stack::toasts`), never from the screen, where it may already be gone. A loop
+that fails on a refusal while it waits for a save reads only error toasts from that record
+(`Stack::error_toasts`, `.toast.error`), never every toast (#1230): the boot warning or an info
+toast from an earlier step can still be up, and the success toast shows as soon as the save is
+done. Never widen `PATIENCE` to get a test through: a wait that runs out is a bug to find.
+
+**Waits (#1105).** The harness has no fixed sleep that hopes a screen is done. Every wait is a
+condition with a deadline (`crates/ui/tests/common/wait.rs`): it polls, returns the moment the
+condition holds, and when the deadline passes it fails with `timed out after <deadline> waiting for
+<what>`, followed by what the page said and the liveview log. A wait with no page expression to
+read uses `Stack::wait_on_state` (a store file, the platform's call log); a quiet stretch (a look
+that must send nothing, a boot read that must not come late) is counted in the page's own animation
+frames with `Stack::wait_frames`, so a loaded machine, which draws fewer frames a second, gets a
+longer stretch rather than a shorter one. A test that needs a different deadline uses
+`Stack::wait_for_within`. The short polling interval inside a wait is not a sleep for a result.
 
 **Build the click-throughs from a clean tree.** `crates/server/build.rs` records
 `CAMERATA_GIT_DIRTY=1` when `git status --porcelain` is not empty (untracked files count), and a
@@ -370,9 +413,21 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
   the script finds Chrome in `/Applications`.
 
 **Nothing is left running.** Every process a stack starts (the server when it is a process, the
-liveview build, Chrome) is killed by the stack's drop, which also runs on a panic. A watchdog shell in
-its own process group kills them if the test process itself is killed before its drop can run (a
-stopped gate, a runner's timeout, Ctrl-C), so no headless Chrome outlives its test (#775). The visual
+liveview build) is killed by the stack's drop, which also runs on a panic, and its browser context
+is disposed of. The run's scratch folder holds Chrome's profile, the kept seeds and every test's
+work, data and log folders (`tests/`). It has a watchdog from the moment it is made: a shell in
+its own process group that kills Chrome and removes the folder once the test process is gone,
+however it ended (a normal exit, a stopped gate, a runner's timeout, Ctrl-C, `kill -9`), so no
+headless Chrome and no folder of the run's own outlives it, even a run that only seeds (#775).
+The folder is named `camerata-clickthrough-<pid>-<random>` and the watchdog matches a profile
+only up to the end of its argument or a `/`, so one run's watchdog never touches another run's
+Chrome. The tests and the watchdog do not depend on `procps` (the test image has it, but a machine
+without it works the same): the tests read `/proc` and the watchdog falls back to it
+(`cleanup::a_watchdog_on_a_machine_without_pkill_still_stops_what_uses_its_folder`).
+`cleanup::` runs the test binary as a child and checks nothing is left after a normal exit
+and after `kill -9` (its tests are `serial(process_env)`, the workspace's one serial key, since
+they count processes). Another watchdog kills a test's own processes if the test process is killed before its drop can run.
+The visual
 gate's screenshot Chromes (`scripts/visual-check.sh`, one per worker for its whole share) are watched
 by the same watchdog (`crates/ui/tests/common/watchdog.rs`). Each of their screenshots runs in a
 browser context of its own, disposed of after it even when the shot fails, so no page sees the
