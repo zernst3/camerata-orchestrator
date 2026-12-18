@@ -76,6 +76,10 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
       pc_out="$("${PRECHECK:-$here/agent-build-precheck.sh}" "origin/${BASE}" "$tip" "$body" 2>&1)"; pc_rc=$?
       if [ "$pc_rc" -eq 0 ]; then
         pc_state=success; pc_desc="No mechanical slips found."
+      elif [ "$pc_rc" -eq 3 ]; then
+        # Prose and proof format only: warnings, not blocking (owner, 2026-12-18). Listed in the note.
+        pc_state=success; pc_desc="$(printf '%s\n' "$pc_out" | grep -c '^check ') warnings, not blocking (prose or proof format)"
+        add_note "agent-precheck warnings (not blocking; fix later as debt):"$'\n'"$(printf '%s\n' "$pc_out" | head -c 4000 | sed "s/@/@${zwsp}/g")"
       elif [ "$pc_rc" -eq 1 ]; then
         pc_state=failure; pc_desc="$(printf '%s\n' "$pc_out" | grep -c '^check ') hits, first: $(printf '%s\n' "$pc_out" | head -n 1)"
       else

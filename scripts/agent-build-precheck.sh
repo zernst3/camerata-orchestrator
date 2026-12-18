@@ -4,9 +4,11 @@
 #
 #   agent-build-precheck.sh <base-ref> <head-ref> <body-file>
 #
-# Exit 0: clean. Exit 1: at least one hit; one line per hit, "check N: <where>: <what>". Exit 2: the
-# precheck itself could not run (missing body file, unreadable ref, internal error); nothing is
-# ever reported clean by default, so a caller treats every exit other than 0 as a failure.
+# Exit 0: clean. Exit 1: at least one BLOCKING hit (check 3, 6 or 7). Exit 3: hits, but only
+# warnings (checks 1, 2, 4 and 5: prose and proof format, owner 2026-12-18; fixed later as debt,
+# never a reason for a round). One line per hit, "check N: <where>: <what>". Exit 2: the precheck
+# itself could not run (missing body file, unreadable ref, internal error); nothing is ever reported
+# clean by default, so a caller treats every exit other than 0 and 3 as a failure.
 #
 # Text checked (checks 1 to 3): added lines of *.md files in <base>...<head>, the body file and the
 # message of each commit new on <head> (commits already on the base are not checked).
@@ -206,6 +208,10 @@ fi
 
 if [ -s "$hits" ]; then
   cat "$hits"
-  exit 1
+  # Prose and proof format (checks 1, 2, 4 and 5) are warnings, never blocking (owner, 2026-12-18):
+  # they are reported and fixed later as debt, but a round is never spent on them. Only a rule ID that
+  # is not defined (3), a removed test not named (6) or a merge conflict (7) blocks.
+  if grep -q -E '^check [367]:' "$hits"; then exit 1; fi
+  exit 3
 fi
 exit 0

@@ -465,14 +465,18 @@ defined in `AGENTS.md` or `CONVENTIONS.md` on the base (`RUSTSEC-`, `CVE-` and `
 are not rules and are skipped); (4) the body has a `Smoke test:` line and `Self-check`
 and `Not done` headings; (5) each cargo or script test command under the `How it was tested` heading
 is followed in the same block by a pasted result line; (6) every `#[test]` function the diff removes
-is named in the body; (7) `git merge-tree` against the base is clean. It exits 0 when clean, 1 with
-one `check N:` line per hit and 2 when it could not run. The builder runs it after its last commit
-with the summary written, and again until it exits 0 (the prompt says so; it reads commits, so an
-earlier run misses the last one). The agent job copies the script from its trusted checkout to
+is named in the body; (7) `git merge-tree` against the base is clean. Checks 1, 2, 4 and 5 (prose
+and proof format) are warnings, never blocking (owner, 2026-12-18: on that day about 80 of 90 hits
+in the script-written fix briefs were prose, and each cost a full round of build, CI and UI checks).
+They are still listed and fixed later as debt. It exits 0 when clean, 1 when at least one blocking
+hit (3, 6 or 7) is found, 3 when the only hits are warnings, with one `check N:` line per hit, and 2
+when it could not run. The builder runs it after its last commit with the summary written, and again
+until it exits 0 or 3 (the prompt says so; it reads commits, so an earlier run misses the last one). The agent job copies the script from its trusted checkout to
 `.agent-out/agent-build-precheck.sh`, because the base the agent builds on may not have it yet.
 The publish step runs it again on the pushed head and records the result as the `agent-precheck`
-commit status (the publish job holds `statuses: write` for this): success only for a clean run,
-failure for hits and for any error, with the hits in the usage comment. If GitHub refuses the
+commit status (the publish job holds `statuses: write` for this): success for a clean run and for
+warnings only (the warnings go in the usage comment), failure for a blocking hit and for any error,
+with the hits in the usage comment. If GitHub refuses the
 status call the run is not failed and the usage comment says the status was not recorded. A failed
 status never blocks the push; the review gate (#1417, once it lands) refuses a head whose status is
 not success. It runs on every agent PR, so fix rounds and merge

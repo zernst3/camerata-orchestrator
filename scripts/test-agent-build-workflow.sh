@@ -36,13 +36,15 @@ while IFS= read -r phrase; do
 done <<'PHRASES'
 bash .agent-out/agent-build-precheck.sh <start-commit> HEAD .agent-out/pr-summary.md
 After your last commit, with the summary written
-run it again until it exits 0
+run again until it exits 0 or 3
+Exit 3 means warnings only
+they never block the PR and are fixed later as debt
 by amending your own last commit with `git commit --amend`
 Never rewrite the start commit or anything before it
 commit, write the summary, then the mutant proofs of the branch table, then the precheck last
 they run only if time is left and never past the stop line
 the stop line does not skip it: run it even after the stop line has passed
-Fix every hit
+Exit 1 means a blocking hit
 If a hit is a real false hit, quote it under `Not done` with why
 is "met" only when a pasted output line shows it
 write "not met"

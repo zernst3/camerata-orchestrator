@@ -318,13 +318,23 @@ Nothing.
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 MD
 printf '#!/usr/bin/env bash\necho boom >&2\nexit 2\n' > "$base/bin/precheck-error"; chmod +x "$base/bin/precheck-error"
+printf '#!/usr/bin/env bash\necho "check 7: head does not merge cleanly into base: CONFLICT (content)"\nexit 1\n' > "$base/bin/precheck-blocking"; chmod +x "$base/bin/precheck-blocking"
 make_bundle agent/7-555 ok
+# a body without the sections: prose and proof format only, so warnings (owner, 2026-12-18): the
+# status is success, and the warnings are listed in the usage comment
 reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
-publish || fail "a failed precheck failed the publish: $(cat "$base/out")"
+publish || fail "a precheck with warnings failed the publish: $(cat "$base/out")"
 grep -qF '[api] [repos/o/r/statuses/' "$base/gh.log" || fail "no commit status was recorded"
 grep -qF '[context=agent-precheck]' "$base/gh.log" || fail "the status is not named agent-precheck"
-grep -qF '[state=failure]' "$base/gh.log" || fail "a body without the sections did not record a failure"
-grep -qF 'check 4:' "$base/comments.log" || fail "the hits are not in the usage comment"
+grep -qF '[state=success]' "$base/gh.log" || fail "warnings only did not record success"
+grep -qF 'warnings, not blocking' "$base/gh.log" || fail "the status does not say the hits are warnings"
+grep -qF 'check 4:' "$base/comments.log" || fail "the warnings are not in the usage comment"
+grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "a precheck with warnings blocked the PR"
+# a blocking hit (check 3, 6 or 7): failure, the hits in the comment, the PR still opened
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+PRECHECK="$base/bin/precheck-blocking" publish || fail "a failed precheck failed the publish: $(cat "$base/out")"
+grep -qF '[state=failure]' "$base/gh.log" || fail "a blocking hit did not record a failure"
+grep -qF 'check 7:' "$base/comments.log" || fail "the blocking hits are not in the usage comment"
 grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "a failed precheck blocked the PR"
 reset_origin; : > "$base/gh.log"
 SUMMARY_FILE="$base/summary-clean.md" publish || fail "a clean publish failed: $(cat "$base/out")"

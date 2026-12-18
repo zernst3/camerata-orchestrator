@@ -82,7 +82,12 @@ run() { # head [body-file]; sets rc
 }
 want_hit() { # label check-number
   ok
-  [ "$rc" -eq 1 ] || { fail "$1: exit $rc, wanted 1 ($(head -n 3 "$out" | tr '\n' '|'))"; return; }
+  # Checks 3, 6 and 7 block (exit 1). Checks 1, 2, 4 and 5 are warnings (owner, 2026-12-18): exit 3
+  # when they are the only hits, exit 1 only when a blocking hit is in the same output.
+  local want=3
+  case "$2" in 3 | 6 | 7) want=1 ;; esac
+  if grep -q -E '^check [367]:' "$out"; then want=1; fi
+  [ "$rc" -eq "$want" ] || { fail "$1: exit $rc, wanted $want ($(head -n 3 "$out" | tr '\n' '|'))"; return; }
   grep -q "^check $2:" "$out" || fail "$1: no 'check $2:' line ($(head -n 3 "$out" | tr '\n' '|'))"
 }
 want_no_hit() { # label check-number
