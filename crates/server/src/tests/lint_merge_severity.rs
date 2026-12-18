@@ -196,6 +196,18 @@ fn a_ruff_style_error_folded_into_a_reviewed_low_row_stays_low_with_a_note() {
     assert!(notes.contains("ruff"), "{notes}");
 }
 
+/// A row with no tool name is never a Ruff security check by its id alone, while an
+/// eslint-plugin-security id still reads as security.
+#[test]
+fn a_row_with_no_tool_is_not_a_ruff_security_check_by_id_alone() {
+    let mut row = lint_row("eslint");
+    row.preview_tool = None;
+    row.rule_id = "S608".to_string();
+    assert!(!crate::lint_id_is_security(&row));
+    row.rule_id = "security/detect-eval-with-expression".to_string();
+    assert!(crate::lint_id_is_security(&row));
+}
+
 /// The exception: a security-family lint id still lifts, one test per family.
 #[test]
 fn an_eslint_plugin_security_error_still_lifts_a_reviewed_low_row() {
