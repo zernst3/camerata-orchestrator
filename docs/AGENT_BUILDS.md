@@ -87,8 +87,7 @@ ANTHROPIC_API_KEY or apiKeyHelper via --settings (OAuth and keychain are never r
 own settings and hooks are not loaded. The smoke run is what proves it. If the smoke run fails
 auth, try dropping `ANTHROPIC_AUTH_TOKEN` and keeping only the helper, or the reverse, or setting
 `ANTHROPIC_API_KEY` to the OpenRouter key (the endpoint takes it as a bearer token); do not drop
-`--bare`. The co-author trailer names the model, for example
-`DeepSeek via OpenRouter (<slug>)`.
+`--bare`. How the commits and the PR name the model is in "Commit attribution" below.
 
 **Cost.** `--max-budget-usd` is still passed, but Claude Code prices by its own table for Anthropic
 models and may not price a DeepSeek model correctly. For an openrouter run the money cap is the
@@ -397,14 +396,46 @@ that damage. The model key is prepaid credit, as for builds.
 **Not yet verified.** The workflow has not been run. Whether `--tools "Read,Glob,Grep"` is accepted
 at the pinned Claude Code version, and the two model ids, are the first things the first run shows. Make that run a single small PR with `max_turns` 20. Also check in that run that `--settings` is honoured with `--bare` and that a Read outside the input folder is refused (the Claude Code docs say so; it has not been run).
 
+## Precheck
+
+`scripts/agent-build-precheck.sh <base-ref> <head-ref> <body-file>` finds mechanical slips before
+any review is paid for. It checks: (1) no em dash or en dash and (2) no serial comma in the added
+lines of `*.md` files, the PR body and the commit messages new on the PR (a heuristic that prints
+each phrase; a code span counts as one word, fenced blocks are skipped and consecutive added lines
+are read as one paragraph, so a list wrapped over two lines is caught); (3) every rule ID cited is
+defined in `AGENTS.md` or `CONVENTIONS.md` on the base (`RUSTSEC-`, `CVE-` and `GHSA-` advisory ids
+are not rules and are skipped); (4) the body has a `Smoke test:` line and `Self-check`
+and `Not done` headings; (5) each cargo or script test command under the `How it was tested` heading
+is followed in the same block by a pasted result line; (6) every `#[test]` function the diff removes
+is named in the body; (7) `git merge-tree` against the base is clean. It exits 0 when clean, 1 with
+one `check N:` line per hit and 2 when it could not run. The builder runs it after its last commit
+with the summary written, and again until it exits 0 (the prompt says so; it reads commits, so an
+earlier run misses the last one). The agent job copies the script from its trusted checkout to
+`.agent-out/agent-build-precheck.sh`, because the base the agent builds on may not have it yet.
+The publish step runs it again on the pushed head and records the result as the `agent-precheck`
+commit status (the publish job holds `statuses: write` for this): success only for a clean run,
+failure for hits and for any error, with the hits in the usage comment. If GitHub refuses the
+status call the run is not failed and the usage comment says the status was not recorded. A failed
+status never blocks the push; the review gate (#1417, once it lands) refuses a head whose status is
+not success. It runs on every agent PR, so fix rounds and merge
+rounds are checked too. Tested by `scripts/test-agent-build-precheck.sh`.
+
 ## Self-check
 
 The builder rules (`ci/agent-build/prompt.md`) end with a required self-check, answered in the PR
-body under `Self-check`: each done-when item of the issue (met with the test name, or not met and
-why); the red-first output (the failing test run before the fix); which doc changed or why none;
+body under `Self-check`: each done-when item of the issue (met only with a pasted output line and
+the test name, otherwise not met; "met" next to a gap named under `Not done` is written "not met");
+the branch table: every new `match` arm, `if` or `else` branch, early return and fallback with the
+test that reaches it, and for each one a mutant (break the line, run the filtered test, paste the
+failing line, restore and check the restore with `git diff`). At most 8 branches are proven by
+mutant per build (the default), with error, refusal and fallback branches first; the rest name their
+test, are marked "test named, mutant not run" and are listed under `Not done`. In a fix round only
+what the round lists changes, and any branch a fix adds gets the same line and mutant. The self-check
+also holds the red-first output (the failing test run before the fix); which doc changed or why none;
 a fail-open hunt of five one-line answers (text normalization and look-alikes; latest event,
 corrections and rerun retries; identity under a second name or path; every missing or empty input
-refuses, with a test; no fallback turns a failure into success); and claims, meaning the body
+refuses, with a test; no fallback turns a failure into success), each answer naming a test or a
+`file:line` (an answer with neither counts as "not checked"); and claims, meaning the body
 states only results whose output it shows and anything not run is listed under `Not done`. The
 builder also reads every file in the checkout that the brief names before writing code (the
 sandbox has no GitHub token and no web tools, so anything from a pull request or comment must
@@ -456,6 +487,75 @@ already be pasted into the issue body by the PO) and prefers the approach the br
   a mention pings nobody.
 - The trusted scripts and the prompt come from the workflow's own ref, not from the base branch the
   agent builds on.
+
+## Test scope and time limit
+
+The agent has a real deadline and a test scope, so a build lands with its tests named instead of
+timing out with no commit (#1407). In the first build that showed it, whole-crate runs of the three
+largest crates took about two hours of a 150 minute limit.
+
+- **One limit.** `AGENT_LIMIT_MINUTES` in the run step (default 150 minutes) is the only place the
+  number lives. The `timeout` that stops claude reads it, and so does the deadline.
+- **A deadline the agent can read.** The run step passes `AGENT_DEADLINE_EPOCH` (now plus the limit,
+  in Unix seconds) through `env -i`. If it cannot be computed the agent does not start.
+- **Order of work.** Red-first test, fix, filtered tests, fmt, clippy, commit and the summary. Only
+  then extra filtered tests, if time is left.
+- **Stop line.** When fewer than 40 minutes remain before `AGENT_DEADLINE_EPOCH` (the default,
+  named in `ci/agent-build/prompt.md`), the agent starts no new test run. It commits what passes,
+  finishes the summary and lists what it did not run under `Not done`.
+- **Scope.** The red-first test and the tests for the modules the diff changes, by filter
+  (`cargo test --locked -p <crate> <module path or test name>`, or `--test <file>`), plus any test
+  file that calls a public function the diff changes. Never a whole-crate run of `camerata-server`,
+  `camerata` or `camerata-ui`; smaller crates may run whole. Click-throughs only by the filter the
+  story names. No filter named means no click-through, and `Not done` says so. fmt on the workspace
+  and clippy with `-D warnings` on the changed crates, all targets.
+- **Merge rounds.** Resolve, then run the red-first tests of the story and the filtered tests for the
+  files the conflicts touched, with the same stop line.
+- **CI runs the full suite.** CI, UI checks and Script tests run it on every agent PR in parallel
+  shards. A CI red is fixed in the next round, from the failure pasted into the issue.
+- **No overclaiming.** "How it was tested" lists each filter and its `test result:` line and never
+  says all tests pass. `Not done` always carries "Full suite left to CI." The agent review does not
+  count that line as a must-fix, and still flags a missing red-first run or a missing filter for a
+  changed module.
+
+## Commit attribution
+
+The workflow decides how a run is credited, and the builder only copies it (#1399).
+`scripts/agent-build-trailer.sh` builds the line from the provider and the model id. The run step
+passes it to the agent as `AGENT_COMMIT_TRAILER` and in the first line of the prompt.
+
+| Provider | Commit trailer (last line of every commit) |
+|---|---|
+| anthropic | `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` |
+| openrouter | `Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter` |
+
+A run on another provider gets no `Co-Authored-By` line and no email address at all, because an
+address would name a person or a company that did not write the commit. The pull request body keeps
+"Generated with Claude Code" (Claude Code is the harness) and gets one more line under it, the same
+shape on every provider: `Model: <model id> via <provider>`, for example
+`Model: claude-sonnet-5-5 via Anthropic`. Publish adds that line itself and drops any `Model:` line
+the agent wrote.
+
+It fails closed. A model id with a character outside letters, digits, `/`, `.`, `-`, `_` and `:`, an
+unknown provider or an unknown Anthropic model builds nothing, and the agent does not start. The
+publish check (`scripts/agent-build-check.sh`) then refuses a bundle in which any commit does not
+end with the expected line, or on a non-Anthropic run carries `noreply@anthropic.com`. A
+non-Anthropic run carries no `Co-Authored-By` at all: the publish check refuses any commit whose
+message holds that trailer, whatever the address and wherever it sits. The trailer script runs under
+`LC_ALL=C`, so a non-ASCII model id is refused under any caller locale. A provider the check cannot
+place is refused too.
+
+The commit author and committer address follows the provider too, chosen by the same script
+(`agent-build-trailer.sh author-email`) in both places the workflow runs `git config user.email`.
+Anthropic runs keep `noreply@anthropic.com`. Any other provider uses `agent-build@camerata.invalid`.
+Why `.invalid`: it is a reserved top-level domain (RFC 2606) that no account can verify, so GitHub
+links the commit to no one. A `users.noreply.github.com` address would link it to whoever holds that
+login, and anyone can register one. The address is held in one place, a constant in
+`scripts/agent-build-trailer.sh`; the workflow and the publish check both read it from there. The
+author and committer name follows the provider the same way (`agent-build-trailer.sh author-name`):
+Anthropic runs keep `camerata-agent`, any other provider uses the model text, for example
+`deepseek/deepseek-v4.1-flash-1214 via OpenRouter`. On a non-Anthropic run the publish check refuses a commit whose author
+or committer email is anything else, and still refuses an Anthropic address.
 
 ## Cost cap
 
@@ -628,6 +728,7 @@ the cached build. The saving is the dependencies and the cargo home.
 ## Tests
 
 `scripts/test-agent-build-cache.sh` covers the compile cache (above).
+`scripts/test-agent-build-trailer.sh` covers the commit trailer and the publish check's attribution rules.
 `scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh`,
 `scripts/test-agent-build-progress.sh` (a hand-written sample stream, made-up data),
 `scripts/test-agent-build-failure-report.sh`, `scripts/test-agent-build-workflow.sh` and
