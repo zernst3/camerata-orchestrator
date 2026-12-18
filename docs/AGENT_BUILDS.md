@@ -749,7 +749,7 @@ the warm run now saves the image it built the tree in and the agent job loads th
   (feat's image files changed since the night), a wrong sha256, a different architecture or a load that
   fails: everything downloaded is deleted and the step builds the image from the mirror as before (with
   the apt retries). A failed load also removes the image tag the load left in Docker, so the build
-  really builds, and a build that fails fails the step. The steps run from the trusted script's
+  really builds. A build that fails fails the step. The steps run from the trusted script's
   `image-check` and `image-load` modes. A base with no `scripts/in-test-image.sh` is told to build and
   then fails at "Build or load the test image", as before. The summary says which case it was. A run never goes on without the test image.
 
