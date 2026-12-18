@@ -203,7 +203,7 @@ only, every action pinned to a SHA).
 ## Which CI set a branch gets (#1448)
 
 An agent round used to get the full suite, about 20 jobs. `ci.yml` has a `workflow_dispatch` input
-`scope` (`full`, the default, or `light`), and the publish step dispatches `scope=light` on the
+`scope` (two values: `full`, which is the default, and `light`). The publish step dispatches `scope=light` on the
 agent branch.
 
 | Branch or run | Set |
