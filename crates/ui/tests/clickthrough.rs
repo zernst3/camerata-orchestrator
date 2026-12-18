@@ -108,6 +108,10 @@ mod anthropic_key;
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
 
+/// #1193: the Inspection ready click-throughs, steps A2 to A9 (epic #1190).
+#[path = "clickthrough/inspection_ready.rs"]
+mod inspection_ready;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;
