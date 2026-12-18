@@ -4433,6 +4433,30 @@ is sent again, so the cost is minutes and the findings are the ones an uninterru
 When several saved inspections are unfinished, the newest is offered and the others are listed
 below it. An inspection that is running right now is listed as running and is never offered.
 
+**Opening an earlier inspection.** Under the saved inspections panel, the Inspection page lists every
+inspection of the project, complete ones included, newest first, so any of them can be opened again
+after the app was closed and opened. The list says how many inspections there are ("3 inspections",
+or "1 of 3 inspections match" while a search or filter is on) and has a search box (it matches a
+repository, a state word or a date), a state filter, a repository filter and **Previous** and
+**Next** (20 to a page). Each row shows the date the inspection started, its state, its repositories
+and its count of major problems (a problem rated critical or high; a dash when it saved no
+findings). The states are **Complete**, **Stopped** (the spend limit or an outage ended it, or its
+process went away), **Failed** (a part failed or a repository could not be inspected) and **Running
+now**. An inspection that stopped before it saved any findings is listed too, with a line saying there
+is nothing to open, and its **Open** button is off.
+
+**Open** shows that inspection's findings in the review lanes. The newest one is the latest, the one
+the review shows by default. An earlier one is read only: "This is an earlier inspection. It is read
+only." No decision, edit or export setting changes on it, and **Open latest** goes to the newest.
+The export panel under it builds the package of that inspection again: its own findings, the rules
+it ran with (kept with it, never today's rules), and the decisions, edits and added findings it had
+when the next inspection replaced it. A ruling made after that is not in it. If the project has
+gained a repository since, the export of an earlier inspection says it covers fewer repositories
+than the project holds and writes nothing. **Back to saved inspections** returns to the list.
+
+Proposing rules again never removes an inspection from the list and never replaces the inspection
+the review and the exports use.
+
 A run is resumed in the place that started it. A run started from the app is resumed in the app;
 `camerata inspect --resume` refuses it and says so, and `--resume latest` skips it. A run started
 with `camerata inspect` is resumed with `camerata inspect --resume`; the app lists it with that

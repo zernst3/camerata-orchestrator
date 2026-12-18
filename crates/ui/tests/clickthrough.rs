@@ -60,6 +60,9 @@ mod limits_settings;
 /// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
 #[path = "clickthrough/earlier_inspection.rs"]
 mod earlier_inspection;
+// #1189: the saved inspections of a project, opened after the app was quit and opened again.
+#[path = "clickthrough/inspection_history.rs"]
+mod inspection_history;
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
 /// #800: the Queue's group headers, the Rule options view and the G / Esc keys.
