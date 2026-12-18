@@ -353,7 +353,7 @@ mixed_case "full suite with a partition cancelled" "$(J 'Test gate (partition 1)
 mixed_case "full suite with a long test skipped" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' success)" "$(J 'Test gate (long test a)' success)" "$(J 'Test gate (long test b)' skipped)"
 mixed_case "full suite with a long test cancelled" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' success)" "$(J 'Test gate (long test a)' success)" "$(J 'Test gate (long test b)' cancelled)"
 mixed_case "full suite with a long test failed" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (long test a)' failure)"
-mixed_case "full suite with no long test job""$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' success)"
+mixed_case "full suite with no long test job" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' success)"
 mixed_case "no test jobs at all" "$(J 'Format gate' success)"
 mixed_case "a light job under another name" "$(J 'Light tests' success)" "$(J 'Test gate (partition 1)' skipped)"
 # the jobs cannot be read: no guess
@@ -395,6 +395,22 @@ jobs_file 7001 "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partiti
 jobs_light 7005
 if run_gate 208; then fail "a light run was accepted after a red full run at the same sha"; fi
 grep -q 'earlier full' "$base/out" || fail "the refusal for a light run after a red full run does not say why: $(cat "$base/out")"
+# a full run that failed BEFORE the tests (the build failed, every Test gate job skipped) is red full too: only a run whose light job ran counts as light
+jobs_file 7001 "$(J 'Build test archive' failure)" "$(J 'Changed crate tests (light set)' skipped)" "$(J 'Test gate (partition 1)' skipped)" "$(J 'Test gate (partition 2)' skipped)" "$(J 'Test gate (long test a)' skipped)"
+if run_gate 208; then fail "a light run was accepted after a full run whose build failed before the tests"; fi
+grep -q 'earlier full' "$base/out" || fail "the refusal after a build-failed full run does not say why: $(cat "$base/out")"
+# only a long test failed in the earlier full run
+jobs_file 7001 "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' success)" "$(J 'Test gate (long test a)' failure)"
+if run_gate 208; then fail "a light run was accepted after a full run where only a long test failed"; fi
+# a timed out earlier full run is red too
+set_runs "$(sha_of 208)" "$(run_json 7001 ci.yml completed timed_out 2026-12-17T09:00:00Z)" "$(run_json 7005 ci.yml completed success 2026-12-17T11:00:00Z)" \
+  "$(run_json 7002 ui-checks.yml completed success 2026-12-17T10:00:00Z)" "$(run_json 7003 script-tests.yml completed success 2026-12-17T10:00:00Z)"
+jobs_light 7005
+jobs_file 7001 "$(J 'Build test archive' failure)" "$(J 'Changed crate tests (light set)' skipped)" "$(J 'Test gate (partition 1)' skipped)"
+if run_gate 208; then fail "a light run was accepted after a timed out full run"; fi
+set_runs "$(sha_of 208)" "$(run_json 7001 ci.yml completed failure 2026-12-17T09:00:00Z)" "$(run_json 7005 ci.yml completed success 2026-12-17T11:00:00Z)" \
+  "$(run_json 7002 ui-checks.yml completed success 2026-12-17T10:00:00Z)" "$(run_json 7003 script-tests.yml completed success 2026-12-17T10:00:00Z)"
+jobs_light 7005
 jobs_file 7001 "$(J 'Changed crate tests (light set)' failure)" "$(J 'Test gate (partition 1)' skipped)" "$(J 'Test gate (long test a)' skipped)"
 run_gate 208 || fail "a light run after a red LIGHT run was refused: $(cat "$base/out")"
 rm -f "$STUB_DIR/repos_o_r_actions_runs_7001_jobs?filter=latest&per_page=100.json"

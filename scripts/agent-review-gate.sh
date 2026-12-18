@@ -248,11 +248,13 @@ earlier_red_full_run() { # runs-json current-run-id
       and (.id | tostring) != $cur and .status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out")) | .id | tostring ] | .[]'); do
     [[ "$id" =~ ^[0-9]{1,20}$ ]] || return 1
     raw="$(gh api --paginate "repos/${REPO}/actions/runs/${id}/jobs?filter=latest&per_page=100")" || return 1
+    # a red run is light only when the light job actually ran; every other red run (the build failed,
+    # a partition failed, the run timed out) is a full run and blocks a later light run
     hit="$(printf '%s' "$raw" | jq -s -r -e 'if length > 0 and all(.[]; type == "object" and (.jobs | type) == "array") then
-        [.[].jobs[] | select(((.name // "") | startswith("Test gate (partition ")) or ((.name // "") | startswith("Test gate (long test ")))
+        [.[].jobs[] | select((.name // "") == "Changed crate tests (light set)")
           | select(.conclusion != "skipped" and .conclusion != null)] | length
       else error("not a job list") end' 2> /dev/null)" || return 1
-    if [ "$hit" -gt 0 ]; then echo "$id"; return 0; fi
+    if [ "$hit" -eq 0 ]; then echo "$id"; return 0; fi
   done
   return 0
 }
