@@ -138,7 +138,7 @@ fn the_convention_observed_row_reads_without_a_dash() {
     assert!(
         rows[0]
             .detail
-            .contains("Zero violations were observed this scan."),
+            .contains("Zero violations were observed in this inspection."),
         "{}",
         rows[0].detail
     );

@@ -523,7 +523,9 @@ fn rows_of_different_rules_at_one_site_take_one_slot() {
             n as u32 + 4,
         ));
     }
-    let ranked = rank_candidates(&tree.nodes, &rows, &settings(6));
+    // Unauthenticated reach out of the set: a high with it would go past the budget (#1133), and
+    // the budget's own arithmetic is what this test is about.
+    let ranked = rank_candidates(&tree.nodes, &rows, &held_settings(6));
     assert_eq!(ranked.candidates.len(), 15, "every row stays a candidate");
     let escalated_at = |path: &str| {
         ranked
@@ -751,7 +753,7 @@ fn a_high_stored_xss_row_and_a_high_authorization_bypass_row_land_above_the_line
 }
 
 #[test]
-fn a_high_secret_data_loss_or_cross_tenant_row_goes_over_budget_and_a_high_reach_row_does_not() {
+fn a_high_row_goes_over_budget_for_every_severe_reason_unauthenticated_reach_included() {
     let rows = vec![
         row_at(RULE_A, "a.sql", 1, "high"),
         row_at(RULE_A, "b.sql", 1, "high"),
@@ -780,11 +782,12 @@ fn a_high_secret_data_loss_or_cross_tenant_row_goes_over_budget_and_a_high_reach
     assert_eq!(
         escalated_reasons,
         vec![
+            EscalationReason::UnauthenticatedReach,
             EscalationReason::SecretExposure,
             EscalationReason::DataLoss,
             EscalationReason::CrossTenant
         ],
-        "unauthenticated reach still needs critical to pass the budget"
+        "#1133: a high goes past the budget the way a critical does, unauthenticated reach too"
     );
 }
 
@@ -1175,10 +1178,28 @@ fn an_upper_cased_stage_1_rating_is_read_as_its_lower_case() {
 
 // ---- a serious held row always rises; danger before doubt -----------------------------------
 
+/// The default reasons that may exceed the budget, less unauthenticated reach: the held fixture's
+/// tests mark the line with this set, so only the hold can lift a row with that reason past the
+/// budget. (In the set, an open high row with it goes past the budget as a critical does, #1133.)
+fn without_unauthenticated_reach() -> Vec<EscalationReason> {
+    EscalationReason::default_over_budget_set()
+        .into_iter()
+        .filter(|r| *r != EscalationReason::UnauthenticatedReach)
+        .collect()
+}
+
+/// [`settings`] with [`without_unauthenticated_reach`].
+fn held_settings(floor: usize) -> RankSettings {
+    RankSettings {
+        over_budget_reasons: without_unauthenticated_reach(),
+        ..settings(floor)
+    }
+}
+
 /// Two critical secret exposures fill a budget of two. Behind them sit a held high row with
 /// unauthenticated reach (a whole profile row selected and passed to a client component), the
 /// same reason on a high row that is not held, and a held high row with a reason that is not a
-/// security reason.
+/// security reason. Mark the line with [`held_settings`].
 fn held_fixture() -> (ReviewTree, Vec<Finding>) {
     let (mut tree, mut rows) = tree_of(3, |_, n| if n == 0 { "critical" } else { "high" });
     rows[1].needs_review = true;
@@ -1223,7 +1244,7 @@ fn a_held_high_row_with_a_security_reason_rises_past_a_full_budget() {
         &rows[7],
         Default::default()
     ));
-    let ranked = rank_candidates(&tree.nodes, &rows, &settings(2));
+    let ranked = rank_candidates(&tree.nodes, &rows, &held_settings(2));
     assert_eq!(ranked.budget.budget, 2);
     assert_eq!(
         ranked.candidates.len(),
@@ -1262,7 +1283,7 @@ fn a_held_high_row_with_a_security_reason_rises_past_a_full_budget() {
 #[test]
 fn a_held_high_row_with_a_reason_that_is_not_a_security_reason_does_not_rise() {
     let (tree, rows) = held_fixture();
-    let ranked = rank_candidates(&tree.nodes, &rows, &settings(2));
+    let ranked = rank_candidates(&tree.nodes, &rows, &held_settings(2));
     let held = ranked
         .candidates
         .iter()
@@ -1279,7 +1300,7 @@ fn a_saved_run_from_an_earlier_build_loads_and_its_held_rows_rise_when_the_line_
     // neither, and the line it saved left the held row below. Loading it marks the line again
     // (`re_mark_line`, the path every review screen and export reads through).
     let (mut tree, mut rows) = held_fixture();
-    let ranked = rank_candidates(&tree.nodes, &rows, &settings(2));
+    let ranked = rank_candidates(&tree.nodes, &rows, &held_settings(2));
     tree.budget = ranked.budget;
     tree.candidates = ranked.candidates;
     tree.budget.counted_lines = 0;
@@ -1319,6 +1340,7 @@ fn a_saved_run_from_an_earlier_build_loads_and_its_held_rows_rise_when_the_line_
         &old.seal(),
         &camerata_api_types::project::ReviewSettings {
             escalation_floor: 2,
+            over_budget_reasons: without_unauthenticated_reach(),
             ..Default::default()
         },
         None,
@@ -1401,7 +1423,8 @@ fn corpus_of(rule_ids: &[&str]) -> camerata_rules::RuleSet {
 
 /// [`held_fixture`]'s shape with a different hold on the row at index 1: two critical secret
 /// exposures fill a budget of two, and the row at index 1 and the row at index 4 both hold a high
-/// row with unauthenticated reach. Nothing in either row is held by itself.
+/// row with unauthenticated reach. Nothing in either row is held by itself. Mark the line with
+/// [`held_settings`], as for [`held_fixture`].
 fn plain_fixture() -> (ReviewTree, Vec<Finding>) {
     let (mut tree, mut rows) = tree_of(3, |_, n| if n == 0 { "critical" } else { "high" });
     let nominated = [
@@ -1442,7 +1465,7 @@ fn an_uncited_ai_finding_at_high_with_a_security_reason_rises_past_a_full_budget
     };
     assert!(crate::report_export::row_carries_a_hold(&rows[1], hold));
     assert!(!crate::report_export::row_carries_a_hold(&rows[4], hold));
-    let ranked = rank_candidates_with(&tree.nodes, &rows, &settings(2), hold);
+    let ranked = rank_candidates_with(&tree.nodes, &rows, &held_settings(2), hold);
     assert!(
         rises(&ranked, &rows[1]),
         "the uncited AI row at high with unauthenticated reach rises"
@@ -1476,7 +1499,7 @@ fn an_action_row_missing_a_fix_at_high_with_a_security_reason_rises_past_a_full_
     };
     assert!(crate::report_export::row_carries_a_hold(&rows[1], hold));
     assert!(!crate::report_export::row_carries_a_hold(&rows[4], hold));
-    let ranked = rank_candidates_with(&tree.nodes, &rows, &settings(2), hold);
+    let ranked = rank_candidates_with(&tree.nodes, &rows, &held_settings(2), hold);
     assert!(
         rises(&ranked, &rows[1]),
         "the action row missing a fix, at high with unauthenticated reach, rises"
@@ -1514,7 +1537,7 @@ fn a_low_uncited_ai_finding_is_not_a_hold_and_without_rules_only_a_hold_of_its_o
 fn the_line_marked_again_from_the_runs_rules_lifts_an_uncited_ai_row_and_without_them_does_not() {
     let (mut tree, mut rows) = plain_fixture();
     rows[1].confidence = Some("high".to_string());
-    let ranked = rank_candidates(&tree.nodes, &rows, &settings(2));
+    let ranked = rank_candidates(&tree.nodes, &rows, &held_settings(2));
     tree.budget = ranked.budget;
     tree.candidates = ranked.candidates;
     tree.budget.counted_lines = 0;
@@ -1526,6 +1549,7 @@ fn the_line_marked_again_from_the_runs_rules_lifts_an_uncited_ai_row_and_without
     let key = report.findings[1].site_key.clone();
     let settings = camerata_api_types::project::ReviewSettings {
         escalation_floor: 2,
+        over_budget_reasons: without_unauthenticated_reach(),
         ..Default::default()
     };
     let state_of = |rules: Option<&camerata_rules::RuleSet>| {

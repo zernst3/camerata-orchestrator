@@ -135,7 +135,7 @@ async fn fixture(
             p.client_name = "Acme Client Ltd".to_string()
         })
         .expect("project");
-    let mut report = crate::release_gate::tests::scan_report();
+    let mut report = high_report();
     report.run_id = Some(run_id.clone());
     state.set_last_scan(project.id.clone(), report);
     Fx {
@@ -149,9 +149,26 @@ async fn fixture(
     }
 }
 
+/// The one-row inspection, its row at high: the PDF names a high finding by its headline. A high
+/// is a major problem, held from export until it is decided (#1133), so [`request`] decides it.
+fn high_report() -> crate::onboard::ScanReport {
+    let mut report = crate::release_gate::tests::scan_report();
+    report.findings[0].severity = "high".to_string();
+    report
+}
+
 fn request() -> Json<AuditReportReq> {
+    let row = &high_report().findings[0];
+    let decided = crate::report_export::DispositionWire {
+        state: "Confirmed".to_string(),
+        reason: "read it in person".to_string(),
+        ..crate::report_export::DispositionWire::default()
+    };
     Json(AuditReportReq {
-        dispositions: std::collections::HashMap::new(),
+        dispositions: std::collections::HashMap::from([(
+            crate::report_export::finding_key(row),
+            decided,
+        )]),
         options: crate::report_export::ReportOptions::default(),
     })
 }
@@ -286,7 +303,7 @@ async fn the_triage_log_names_the_rule_by_the_snapshot_title() {
     let live = live_rules().await;
     let fx = fixture(&snapshot_rules(&live), |_| {}).await;
     // The triage log lists the rows the AI pass proposed: the same inspection, its row AI tier.
-    let mut report = crate::release_gate::tests::scan_report();
+    let mut report = high_report();
     report.run_id = Some(fx.run_id.clone());
     report.findings[0].confidence = Some("high".to_string());
     fx.state.set_last_scan(fx.project_id.clone(), report);
@@ -410,7 +427,7 @@ async fn an_inspection_with_no_saved_run_refuses() {
     let live = live_rules().await;
     let fx = fixture(&live, |_| {}).await;
     // A report with no run (one written before runs were saved).
-    let mut report = crate::release_gate::tests::scan_report();
+    let mut report = high_report();
     report.run_id = None;
     fx.state.set_last_scan(fx.project_id.clone(), report);
     assert_refused(product(&fx).await, "no_run", "no saved run").await;

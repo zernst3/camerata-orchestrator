@@ -407,7 +407,7 @@ mod tests {
     fn finding(path: &str, line: usize, kind: &serde_json::Value) -> FindingView {
         let mut v = serde_json::json!({
             "repo": "me/api", "path": path, "line": line, "rule_id": "R-1",
-            "severity": "high", "snippet": format!("line {line}"), "detail": "d",
+            "severity": "medium", "snippet": format!("line {line}"), "detail": "d",
             "status": "active"
         });
         for (k, val) in kind.as_object().expect("kind object") {
