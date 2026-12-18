@@ -988,7 +988,8 @@ async fn uncorrected_engine_check_no_is_refused_through_every_loader() {
         ),
         (
             "reviewed_for_export",
-            crate::reviewed_for_export(&state, id, &sealed, &Default::default()),
+            crate::reviewed_for_export(&state, id, &sealed, &Default::default())
+                .expect("the latest inspection has no cutoff"),
         ),
     ];
     for (name, reviewed) in &loaders {

@@ -6,7 +6,7 @@
 //! major problems (a problem rated critical or high). The list follows the long-lists rule: a
 //! count, a search, filters and pages.
 //!
-//! Pure: the wire shape, the query the screen sends, and the words. No clock, no network.
+//! Pure: the wire shape, the query the screen sends and the words. No clock, no network.
 
 use serde::Deserialize;
 

@@ -4449,7 +4449,7 @@ is nothing to open, and its **Open** button is off.
 the review shows by default. An earlier one is read only: "This is an earlier inspection. It is read
 only." No decision, edit or export setting changes on it, and **Open latest** goes to the newest.
 The export panel under it builds the package of that inspection again: its own findings, the rules
-it ran with (kept with it, never today's rules), and the decisions, edits and added findings it had
+it ran with (kept with it, never today's rules) and the decisions, edits and added findings it had
 when the next inspection replaced it. A ruling made after that is not in it. If the project has
 gained a repository since, the export of an earlier inspection says it covers fewer repositories
 than the project holds and writes nothing. **Back to saved inspections** returns to the list.

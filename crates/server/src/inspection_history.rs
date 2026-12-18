@@ -3,7 +3,7 @@
 //!
 //! `GET /api/projects/:id/inspection-history` answers one page of the project's inspections,
 //! complete ones included. A row is one inspection: its date, its state (complete, stopped,
-//! failed, or running now), its repositories and its count of major problems (a problem rated
+//! failed or running now), its repositories and its count of major problems (a problem rated
 //! critical or high). The list follows the long-lists rule: it says how many inspections there
 //! are, takes a search, a state filter and a repository filter, and answers one page at a time.
 //!
@@ -45,7 +45,7 @@ pub const MAX_PER_PAGE: usize = 100;
 pub enum HistoryState {
     /// Every part ran and nothing is left over.
     Complete,
-    /// It stopped before it finished: the spend limit, an outage, or its process went away.
+    /// It stopped before it finished: the spend limit, an outage or its process went away.
     Stopped,
     /// A part failed, or a repository could not be inspected.
     Failed,

@@ -1227,7 +1227,8 @@ fn a_rechecked_run_is_imported_beside_an_inspection_already_exported_from_the_ap
         &app.project_id,
         &sealed,
         &std::collections::HashMap::new(),
-    );
+    )
+    .expect("the latest inspection has no cutoff");
     let held: Vec<&str> =
         crate::release_gate::needs_decision::undecided(&sealed.findings, &reviewed)
             .map(|(f, _)| f.path.as_str())
