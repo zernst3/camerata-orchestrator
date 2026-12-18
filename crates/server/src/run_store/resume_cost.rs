@@ -21,9 +21,9 @@
 //!   ([`crate::cost_checkpoint::scaled_later_stages_usd`]), so a run with nothing stored, or one
 //!   partly finished, reads "up to" the whole remaining cost. Fractional pieces count as the
 //!   fraction they are; while the finder is open with no problem found yet the pre-flight
-//!   assumption stands; once it has finished with no problem, a later stage with no stored calls
-//!   is "not needed". The basis states the real problem count and the projection separately in
-//!   whole numbers. Its calibration, alternatives and
+//!   assumption stands; once its Scan part is done and it found no problem, a later stage with no
+//!   stored calls is "not needed". The basis states the real problem count and the projection
+//!   separately in whole numbers. Its calibration, alternatives and
 //!   detail parts call no model (the finder rates and writes each finding itself) and are not
 //!   model work. What no figure made before the run can count, the rule fit judge and the
 //!   duplicate check while the finder is still to run, is named in
@@ -480,10 +480,15 @@ fn problems_found_text(found: usize) -> String {
 /// How the basis words the scaling of the later stages, with whole problem counts: the real
 /// count and the projection separately while the finder is open, or the real count alone once it
 /// has finished.
-fn scaling_basis(assumed: usize, found: usize, pieces_done: f64, pieces_planned: f64) -> String {
+fn scaling_basis(
+    assumed: usize,
+    found: usize,
+    pieces_done: f64,
+    pieces_planned: f64,
+    finder_finished: bool,
+) -> String {
     let done = pieces_text(pieces_done);
     let planned = pieces_text(pieces_planned);
-    let finder_finished = pieces_planned > 0.0 && pieces_done >= pieces_planned;
     if found == 0 && !finder_finished {
         return format!(
             "0 problems found in {done} of {planned} pieces so far, so the pre-flight assumption \
@@ -589,7 +594,10 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         .and_then(|p| p.assumed_problems);
     let planned_pieces = plan.as_ref().map_or(0.0, |p| p.pieces as f64);
     let pieces_done = finder.pieces;
-    let finder_finished = planned_pieces > 0.0 && pieces_done >= planned_pieces;
+    // The finder is finished only when its Scan part is done as well as its stored pieces
+    // reaching the plan: stored pieces at or above the plan while the Scan part is still open do
+    // not mean the finder has finished.
+    let finder_finished = !scan_open && planned_pieces > 0.0 && pieces_done >= planned_pieces;
     let finder_found_no_problems = finder_finished && finder.problems_found == Some(0);
     let later_scale = |full: f64| {
         crate::cost_checkpoint::scaled_later_stages_usd(
@@ -598,6 +606,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
             finder.problems_found,
             pieces_done,
             planned_pieces,
+            finder_finished,
         )
     };
 
@@ -756,7 +765,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         let scaled = match (assumed_problems, finder.problems_found) {
             (Some(assumed), Some(found)) if assumed > 0 => format!(
                 ", {}",
-                scaling_basis(assumed, found, pieces_done, planned_pieces)
+                scaling_basis(assumed, found, pieces_done, planned_pieces, finder_finished)
             ),
             _ => String::new(),
         };
