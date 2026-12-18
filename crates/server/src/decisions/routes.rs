@@ -284,19 +284,20 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                      written. Look again and decide.",
                 );
             };
-            let seen: std::collections::HashSet<&str> = seen.iter().map(String::as_str).collect();
+            let seen: BTreeMap<&str, bool> =
+                seen.iter().map(|m| (m.key.as_str(), m.held)).collect();
+            let what = if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
+                "place"
+            } else if node_id.starts_with(crate::review_tree::FIX_PREFIX) {
+                "Fix"
+            } else {
+                "group"
+            };
             let added = members
                 .iter()
-                .filter(|m| !seen.contains(m.as_str()))
+                .filter(|m| !seen.contains_key(m.as_str()))
                 .count();
             if added > 0 {
-                let what = if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
-                    "place"
-                } else if node_id.starts_with(crate::review_tree::FIX_PREFIX) {
-                    "Fix"
-                } else {
-                    "group"
-                };
                 return refusal(
                     StatusCode::CONFLICT,
                     "members_changed",
@@ -331,6 +332,31 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                     )
                 }
             };
+            // The hold each member has now, as the screens show it: the same gate holds with the
+            // same corpus. A member whose hold changed since the screen read it (ruled on in
+            // another tab, say) was decided against a screen that is out of date.
+            let held_now = crate::release_gate::holds::hold_set_with(&reviewed, Some(&corpus))
+                .awaiting_a_ruling;
+            let hold_changed = members
+                .iter()
+                .filter(|m| {
+                    let held = *seen
+                        .get(m.as_str())
+                        .expect("every member is in the seen list after the added check");
+                    held != held_now.contains(m.as_str())
+                })
+                .count();
+            if hold_changed > 0 {
+                return refusal(
+                    StatusCode::CONFLICT,
+                    "members_changed",
+                    format!(
+                        "This {what} changed since you opened it: the held state of \
+                         {hold_changed} {} changed. Look again and decide.",
+                        if hold_changed == 1 { "row" } else { "rows" }
+                    ),
+                );
+            }
             let keep =
                 crate::release_gate::holds::kept_out_for_node(&reviewed, node_id, Some(&corpus));
             with_held.except.extend(

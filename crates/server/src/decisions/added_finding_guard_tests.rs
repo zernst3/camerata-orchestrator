@@ -171,7 +171,7 @@ async fn fix_that_a_reviewer_added_row_splits() -> (
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let mut body = node_req(&node, DecisionState::Confirmed, "the change is real");
-    body.seen_members = Some(sealed.batch_members(&node));
+    body.seen_members = Some(reviewed_seen_members(&state, &pid, &node));
     let (status, value) = post_decision(&state, &app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     (state, app, pid, entry, node, alone, covered)
@@ -266,7 +266,7 @@ async fn apply_to_kept_on_a_pre_split_fix_record_is_refused_fix_was_split() {
 async fn a_finding_added_between_the_read_and_the_commit_is_refused_members_changed() {
     let (state, app, pid, entry, place) = place_project(three_rule_place());
     // The screen reads the place: three rows.
-    let seen = reviewed_members(&state, &pid, &place);
+    let seen = reviewed_seen_members(&state, &pid, &place);
     assert_eq!(seen.len(), 3);
     // Another tab adds a finding at the place.
     add_finding(&state, &pid, &entry, "SEC-9", "low", 9);
@@ -292,7 +292,7 @@ async fn a_finding_added_between_the_read_and_the_commit_is_refused_members_chan
 
     // Looking again (the list as the screen would now read it) writes.
     let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
-    body.seen_members = Some(reviewed_members(&state, &pid, &place));
+    body.seen_members = Some(reviewed_seen_members(&state, &pid, &place));
     let (status, value) = post_decision_raw(&app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
 }
@@ -303,7 +303,7 @@ async fn a_finding_added_between_the_read_and_the_commit_is_refused_members_chan
 async fn matching_member_lists_write_and_an_extra_entry_is_harmless() {
     let (state, app, pid, _entry, place) = place_project(three_rule_place());
     let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
-    let mut seen = reviewed_members(&state, &pid, &place);
+    let mut seen = reviewed_seen_members(&state, &pid, &place);
     body.seen_members = Some(seen.clone());
     let (status, value) = post_decision_raw(&app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
@@ -312,7 +312,10 @@ async fn matching_member_lists_write_and_an_extra_entry_is_harmless() {
 
     // Another place decision, with a key the server lacks in the list.
     let (state, app, pid, _entry, place) = place_project(three_rule_place());
-    seen.push("a-row-that-is-gone".to_string());
+    seen.push(SeenMember {
+        key: "a-row-that-is-gone".to_string(),
+        held: false,
+    });
     let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
     body.seen_members = Some(seen);
     let (status, value) = post_decision_raw(&app, &pid, body).await;
@@ -324,6 +327,248 @@ async fn matching_member_lists_write_and_an_extra_entry_is_harmless() {
         "the extra entry covers nothing"
     );
     assert!(!state.decisions.active(&pid).is_empty());
+}
+
+/// A row whose hold changed between the screen's read and the commit keeps its key, so the
+/// member list alone cannot see it: the held flag is compared too. The held critical row is
+/// ruled on by name in another tab, so it is no longer held when the place decision arrives.
+#[tokio::test]
+async fn a_hold_change_between_read_and_commit_is_refused() {
+    let (state, app, pid, _entry, place) = place_project(place_rows_rated("critical", "low"));
+    let seen = reviewed_seen_members(&state, &pid, &place);
+    let held = seen
+        .iter()
+        .find(|m| m.held)
+        .expect("the critical row is held on the screen");
+    let held_key = held.key.clone();
+    // Another tab rules on the held row by name, so it is no longer held.
+    let (status, value) = post_decision_raw(
+        &app,
+        &pid,
+        req(&held_key, DecisionState::Confirmed, "the query is real"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let written = state.decisions.active(&pid).len();
+
+    let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
+    body.seen_members = Some(seen);
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{value}");
+    assert_eq!(value["code"], "members_changed", "{value}");
+    let message = value["message"].as_str().unwrap_or_default();
+    assert!(
+        message
+            .contains("This place changed since you opened it: the held state of 1 row changed."),
+        "{message}"
+    );
+    assert!(
+        camerata_api_types::decisions::is_members_changed(message),
+        "the app recognises it: {message}"
+    );
+    assert_eq!(
+        state.decisions.active(&pid).len(),
+        written,
+        "the refused place decision wrote nothing"
+    );
+}
+
+/// The twin of the refusal: when no hold changed, the same list with the same held flags writes
+/// the place decision, leaving the still-held row out as the server does.
+#[tokio::test]
+async fn unchanged_holds_write() {
+    let (state, app, pid, _entry, place) = place_project(place_rows_rated("critical", "low"));
+    let seen = reviewed_seen_members(&state, &pid, &place);
+    assert!(seen.iter().any(|m| m.held), "one row is held: {seen:?}");
+    let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
+    body.seen_members = Some(seen);
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    assert_eq!(
+        done.decision.applies_to.len(),
+        1,
+        "the unheld row is written and the held row left out"
+    );
+}
+
+/// Two rows whose holds changed since the read are both counted in the refusal message.
+#[tokio::test]
+async fn a_two_row_hold_change_is_refused_naming_both() {
+    let (state, app, pid, _entry, place) = place_project(place_rows_rated("critical", "critical"));
+    let seen = reviewed_seen_members(&state, &pid, &place);
+    let held: Vec<String> = seen
+        .iter()
+        .filter(|m| m.held)
+        .map(|m| m.key.clone())
+        .collect();
+    assert_eq!(held.len(), 2, "both rows are held: {seen:?}");
+    for key in &held {
+        let (status, value) = post_decision_raw(
+            &app,
+            &pid,
+            req(key, DecisionState::Confirmed, "the query is real"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{value}");
+    }
+    let written = state.decisions.active(&pid).len();
+    let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
+    body.seen_members = Some(seen);
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{value}");
+    let message = value["message"].as_str().unwrap_or_default();
+    assert!(
+        message
+            .contains("This place changed since you opened it: the held state of 2 rows changed."),
+        "{message}"
+    );
+    assert_eq!(
+        state.decisions.active(&pid).len(),
+        written,
+        "the refused place decision wrote nothing"
+    );
+}
+
+/// A hold change on a rule group is refused with the group's name in the message.
+#[tokio::test]
+async fn a_hold_change_on_a_rule_group_names_the_group() {
+    let (state, app, pid) = app_with_project();
+    let mut first = row("SEC-1", "src/a.rs", 10, "let a = secret_a();");
+    first.severity = "critical".to_string();
+    let second = row("SEC-1", "src/b.rs", 20, "let b = secret_b();");
+    let entry = state
+        .inspections
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(
+                &pid,
+                report_of(vec![first, second]),
+                InspectionKind::Full,
+            ),
+        ))
+        .unwrap();
+    let node = entry
+        .report
+        .tree
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| n.level == crate::review_tree::NodeLevel::Rule)
+        .expect("a rule node")
+        .id
+        .clone();
+    let seen = reviewed_seen_members(&state, &pid, &node);
+    let held_key = seen
+        .iter()
+        .find(|m| m.held)
+        .expect("the critical row is held")
+        .key
+        .clone();
+    let (status, value) = post_decision_raw(
+        &app,
+        &pid,
+        req(&held_key, DecisionState::Confirmed, "the query is real"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+
+    let mut body = node_req(&node, DecisionState::Confirmed, "reviewed the group");
+    body.seen_members = Some(seen);
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{value}");
+    let message = value["message"].as_str().unwrap_or_default();
+    assert!(
+        message
+            .contains("This group changed since you opened it: the held state of 1 row changed."),
+        "{message}"
+    );
+}
+
+/// A hold change on a Fix is refused with the Fix's name in the message.
+#[tokio::test]
+async fn a_hold_change_on_a_fix_names_the_fix() {
+    let (state, app, pid) = app_with_project();
+    let mut first = row("SEC-1", "src/a.rs", 10, "let a = secret_a();");
+    first.severity = "critical".to_string();
+    let second = row("SEC-1", "src/b.rs", 20, "let b = secret_b();");
+    let entry = state
+        .inspections
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            InspectionEntry::from_report(
+                &pid,
+                report_of(vec![first, second]),
+                InspectionKind::Full,
+            ),
+        ))
+        .unwrap();
+    let fix = entry
+        .report
+        .tree
+        .as_ref()
+        .unwrap()
+        .fixes
+        .first()
+        .expect("one Fix")
+        .node_id();
+    let seen = reviewed_seen_members(&state, &pid, &fix);
+    let held_key = seen
+        .iter()
+        .find(|m| m.held)
+        .expect("the critical row is held")
+        .key
+        .clone();
+    let (status, value) = post_decision_raw(
+        &app,
+        &pid,
+        req(&held_key, DecisionState::Confirmed, "the query is real"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+
+    let mut body = node_req(&fix, DecisionState::Confirmed, "reviewed the Fix");
+    body.seen_members = Some(seen);
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{value}");
+    let message = value["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("This Fix changed since you opened it: the held state of 1 row changed."),
+        "{message}"
+    );
+}
+
+/// The review route's place_members carries each member's held flag, so the screen can send it
+/// back with the decision.
+#[tokio::test]
+async fn the_review_sites_page_carries_each_place_members_held_flag() {
+    let (_state, app, pid, entry, _place) = place_project(place_rows_rated("critical", "low"));
+    let node = entry
+        .report
+        .tree
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| n.level == crate::review_tree::NodeLevel::Rule)
+        .expect("a rule node")
+        .id
+        .clone();
+    let uri = format!("/api/projects/{pid}/review/sites?node={node}");
+    let (status, page) = call_unfilled(&app, "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let rows = page["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "{page}");
+    let mut flags = std::collections::BTreeMap::new();
+    for member in rows[0]["place_members"].as_array().expect("place_members") {
+        flags.insert(
+            member["key"].as_str().unwrap().to_string(),
+            member["held"].as_bool().unwrap(),
+        );
+    }
+    assert_eq!(flags.len(), 2, "{flags:?}");
+    assert_eq!(flags.values().filter(|held| **held).count(), 1, "{flags:?}");
 }
 
 /// A node decision with no list at all is refused 422: the server cannot tell what the reviewer
@@ -663,7 +908,14 @@ async fn a_sealed_node_that_a_split_removed_is_refused() {
     );
 
     let mut body = node_req(&sealed_sub, DecisionState::Confirmed, "the old group");
-    body.seen_members = Some(keys.clone());
+    body.seen_members = Some(
+        keys.iter()
+            .map(|key| SeenMember {
+                key: key.clone(),
+                held: false,
+            })
+            .collect(),
+    );
     let (status, value) = post_decision_raw(&app, &pid, body).await;
     assert!(!status.is_success(), "{status}: {value}");
     assert_eq!(value["code"], "unknown_node", "{value}");

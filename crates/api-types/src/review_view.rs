@@ -20,7 +20,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::audit::FindingKind;
-use crate::decisions::{ClientAck, DecisionState, Scope};
+use crate::decisions::{ClientAck, DecisionState, Scope, SeenMember};
 use crate::edits::EditField;
 use crate::review::{
     EscalationBudget, EscalationCandidate, EscalationReason, EscalationState, OutlierReason,
@@ -474,11 +474,12 @@ pub struct SiteRow {
     /// alone at its place. Deciding the place writes a record for every rule it covers.
     #[serde(default)]
     pub place_id: String,
-    /// Every site key at this place, as the server counts them when a place decision arrives
-    /// (empty when the row is alone at its place). The screen sends them back with the decision
-    /// so the server can tell a row added since from one the reviewer saw (#1215).
+    /// Every member at this place, as the server counts them when a place decision arrives, with
+    /// its site key and whether the screen shows it held (empty when the row is alone at its
+    /// place). The screen sends them back with the decision so the server can tell a row added
+    /// or a hold changed since the screen was drawn (#1215).
     #[serde(default)]
-    pub place_members: Vec<String>,
+    pub place_members: Vec<SeenMember>,
     /// The rules of the other rows at this place, when this row is the one that carries them.
     #[serde(default)]
     pub carries: Vec<CarriedRuleView>,
