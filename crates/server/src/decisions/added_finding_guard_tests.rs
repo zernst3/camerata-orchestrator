@@ -385,7 +385,7 @@ async fn a_place_made_only_by_an_added_finding_is_decided_exported_and_released(
     let (status, value) = post_decision(&state, &app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
-    let mut covered = done.decision.applies_to.clone();
+    let mut covered = done.decision.applies_to;
     covered.sort();
     let mut both = vec![scan_key.clone(), added_key.clone()];
     both.sort();
@@ -403,7 +403,7 @@ async fn a_place_made_only_by_an_added_finding_is_decided_exported_and_released(
     assert_eq!(records.len(), 3, "the place record and one per row: {file}");
     let site = |key: &str| ("site".to_string(), crate::report_export::site_id(key));
     let expected: std::collections::BTreeSet<(String, String)> = [
-        ("node".to_string(), place.node_id().to_string()),
+        ("node".to_string(), place.node_id()),
         site(&scan_key),
         site(&added_key),
     ]
@@ -487,7 +487,7 @@ async fn a_closing_ruling_at_an_added_head_has_the_same_head_in_the_route_the_pa
     );
     let site = |key: &str| ("site".to_string(), crate::report_export::site_id(key));
     let expected: std::collections::BTreeSet<(String, String)> = [
-        ("node".to_string(), place.node_id().to_string()),
+        ("node".to_string(), place.node_id()),
         site(&sec2),
         site(&sec3),
         site(&added_key),
@@ -745,7 +745,7 @@ async fn promoted_head_leaves_a_closed_row_alone(state: DecisionState) {
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
-    let mut covered = done.decision.applies_to.clone();
+    let mut covered = done.decision.applies_to;
     covered.sort();
     let mut open_two = vec![b.clone(), c.clone()];
     open_two.sort();
@@ -808,7 +808,7 @@ async fn confirmed_on_a_place_whose_rows_are_all_closed_writes_them_all() {
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
-    let mut covered = done.decision.applies_to.clone();
+    let mut covered = done.decision.applies_to;
     covered.sort();
     let mut both = vec![a.clone(), b.clone()];
     both.sort();

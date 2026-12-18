@@ -91,7 +91,7 @@ async fn an_identical_wrapped_specific_fix_is_not_repeated_as_general_guidance()
     let corpus = corpus().await;
     let f0 = finding(SERVICE_ROLE, "apps/web/.env.production", 3, "critical");
     let generic = resolve_fix(SERVICE_ROLE, Some(&corpus), &f0, None).unwrap();
-    let mut f = f0.clone();
+    let mut f = f0;
     f.fix_specific = Some(generic.replace(". ", ".\n"));
     let report = report_with(vec![f], vec![SERVICE_ROLE]).seal();
     let json = build_report_json(

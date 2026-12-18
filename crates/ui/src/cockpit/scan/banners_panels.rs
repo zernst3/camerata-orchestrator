@@ -30,7 +30,7 @@ pub(in crate::cockpit) fn ScanJobFailedBanner(
             {
                 let kind = job_failure_kind(&msg);
                 // Only the refusal it came with: a file kept from an earlier failure never shows.
-                let show = rule_file.clone().filter(|_| kind == JobFailureKind::RuleLibrary);
+                let show = rule_file.filter(|_| kind == JobFailureKind::RuleLibrary);
                 rsx! {
                     div {
                         class: "onboard-gate scan-job-failed-banner",

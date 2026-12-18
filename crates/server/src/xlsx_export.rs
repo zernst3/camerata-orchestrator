@@ -3559,10 +3559,7 @@ mod tests {
     fn all_problems_headers_are_the_vocabularys_in_the_proposed_order() {
         let report = report_with(vec![finding("SEC-1", "a.rs", 1, "critical")], vec!["SEC-1"]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -3616,10 +3613,7 @@ mod tests {
         let f = finding("SEC-1", "a.rs", 1, "critical");
         let report = report_with(vec![f], vec!["SEC-1"]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -3638,7 +3632,7 @@ mod tests {
         let mut dep = finding(DEP_AUDIT_RULE_ID, "Cargo.lock", 0, "high");
         dep.snippet = "foo@1.0.0".to_string();
         let report = report_with(vec![critical, dep], vec!["SUPABASE-RLS-ENABLED-1"]);
-        let sealed = report.clone().seal();
+        let sealed = report.seal();
 
         let exports = build_json_exports(
             &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
@@ -3675,7 +3669,7 @@ mod tests {
         let mut f = finding("SEC-NO-RAW-SQL-CONCAT-1", "a.rs", 1, "high");
         f.detail = "line one, with a comma and a \"quote\"\nand a second line".to_string();
         let report = report_with(vec![f], vec!["SEC-NO-RAW-SQL-CONCAT-1"]);
-        let sealed = report.clone().seal();
+        let sealed = report.seal();
 
         let exports = build_csv_exports(
             &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
@@ -3726,7 +3720,7 @@ mod tests {
         // set from the SAME partition_rows pass. If they ever diverge, the artifacts disagree.
         let f = finding("SEC-NO-RAW-SQL-CONCAT-1", "a.rs", 1, "high");
         let report = report_with(vec![f], vec!["SEC-NO-RAW-SQL-CONCAT-1"]);
-        let sealed = report.clone().seal();
+        let sealed = report.seal();
 
         let report_json = crate::report_export::build_report_json(
             &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
@@ -3767,10 +3761,7 @@ mod tests {
         dep.snippet = "foo@1.0.0".to_string();
         let report = report_with(vec![critical, dep], vec!["SUPABASE-RLS-ENABLED-1"]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -3814,10 +3805,7 @@ mod tests {
         let f = finding("SEC-1", "a.rs", 1, "critical");
         let report = report_with(vec![f], vec!["SEC-1"]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -3928,10 +3916,7 @@ mod tests {
     fn rules_checked_leaves_the_alternative_columns_blank_when_there_are_no_recommendations() {
         let report = report_with(vec![], vec!["SEC-1"]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -3953,10 +3938,7 @@ mod tests {
         let arch = finding("ARCH-1", "b.rs", 2, "medium");
         let report = report_with(vec![rls, arch], vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -3996,10 +3978,7 @@ mod tests {
             vec![],
         );
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -4039,7 +4018,7 @@ mod tests {
             vec![finding("SEC-NO-HARDCODED-SECRETS-1", "src/a.rs", 1, "high")],
             vec!["SEC-NO-HARDCODED-SECRETS-1"],
         );
-        let sealed = report.clone().seal();
+        let sealed = report.seal();
         let first = build_workbook(
             &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
             None,
@@ -4082,10 +4061,7 @@ mod tests {
             vec!["SEC-NO-HARDCODED-SECRETS-1"],
         );
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -4116,10 +4092,7 @@ mod tests {
             vec!["SEC-NO-HARDCODED-SECRETS-1"],
         );
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -4143,10 +4116,7 @@ mod tests {
         // be a tab if the suppression broke.
         let report = report_with(vec![], vec!["SUPABASE-RLS-ENABLED-1"]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -4173,10 +4143,7 @@ mod tests {
         );
         let report = report_with(vec![f], vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &dispositions,
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
             None,
             &empty_opts(),
         )
@@ -4209,10 +4176,7 @@ mod tests {
             .insert("table".to_string(), "profiles".to_string());
         let report = report_with(vec![f], vec![]);
         let (rows, _) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &HashMap::new(),
         );
@@ -4252,10 +4216,7 @@ mod tests {
         f.preview_tool = Some("semgrep".to_string());
         let report = report_with(vec![f], vec![]);
         let (rows, _) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &HashMap::new(),
         );
@@ -4283,10 +4244,7 @@ mod tests {
         let f = finding("SEC-NO-RAW-SQL-CONCAT-1", "a.py", 1, "critical");
         let report = report_with(vec![f], vec![]);
         let (rows, _) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &HashMap::new(),
         );
@@ -4298,10 +4256,7 @@ mod tests {
         let f = finding("AI-CUSTOM-ARCH-RULE-1", "a.rs", 1, "medium");
         let report = report_with(vec![f], vec![]);
         let (rows, _) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &HashMap::new(),
         );
@@ -4322,10 +4277,7 @@ mod tests {
         let f = finding("SEC-TEST-UNAUTHORED-1", "a.py", 1, "critical");
         let report = report_with(vec![f], vec![]);
         let (rows, _) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &HashMap::new(),
         );
@@ -4346,10 +4298,7 @@ mod tests {
         );
         let report = report_with(vec![f], vec![]);
         let (rows, _) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &HashMap::new(),
         );
@@ -4364,10 +4313,7 @@ mod tests {
         let f = finding("ARCH-1", "a.rs", 1, "high");
         let report = report_with(vec![f], vec![]);
         let (rows, _) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &HashMap::new(),
         );
@@ -4392,10 +4338,7 @@ mod tests {
         f.fix_specific = Some("Enable RLS directly on `profiles`.".to_string());
         let report = report_with(vec![f], vec![]);
         let (rows, _) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &HashMap::new(),
         );
@@ -4431,10 +4374,7 @@ mod tests {
         let report = report_with(vec![f], vec![]);
         let sealed = report.clone().seal();
         let (rows, _) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &HashMap::new(),
         );
@@ -4615,10 +4555,7 @@ mod tests {
             &empty_opts(),
         );
         let export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &json,
             &HashMap::new(),
@@ -4723,10 +4660,7 @@ mod tests {
             &empty_opts(),
         );
         let export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &json,
             &HashMap::new(),
@@ -4776,10 +4710,7 @@ mod tests {
         let legacy = finding("LEGACY-1", "b.rs", 2, "high");
         let report = report_with(vec![dev, legacy], vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -4832,10 +4763,7 @@ mod tests {
         )
         .unwrap();
         let findings_export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &dispositions,
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
             None,
             &json,
             &HashMap::new(),
@@ -4883,10 +4811,7 @@ mod tests {
             &empty_opts(),
         );
         let findings_export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &json,
             &HashMap::new(),
@@ -4922,10 +4847,7 @@ mod tests {
             &empty_opts(),
         );
         let findings_export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &json,
             &HashMap::new(),
@@ -4958,10 +4880,7 @@ mod tests {
             &empty_opts(),
         );
         let findings_export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &json,
             &HashMap::new(),
@@ -4998,10 +4917,7 @@ mod tests {
             &empty_opts(),
         );
         let findings_export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &json,
             &HashMap::new(),
@@ -5029,10 +4945,7 @@ mod tests {
             &empty_opts(),
         );
         let findings_export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &json,
             &HashMap::new(),
@@ -5060,10 +4973,7 @@ mod tests {
             &empty_opts(),
         );
         let findings_export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &dispositions,
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
             None,
             &json,
             &HashMap::new(),
@@ -5147,10 +5057,7 @@ mod tests {
             &HashMap::new(),
         );
         let xlsx_bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &empty_opts(),
         )
@@ -5242,10 +5149,7 @@ mod tests {
             &empty_opts(),
         );
         let findings_export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &json,
             &HashMap::new(),
@@ -5273,10 +5177,7 @@ mod tests {
         f.needs_review = true;
         let report = report_with(vec![f], vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -5303,10 +5204,7 @@ mod tests {
     fn zero_findings_produces_a_sane_workbook_without_panicking() {
         let report = report_with(vec![], vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -5323,10 +5221,7 @@ mod tests {
         dispositions.insert(finding_key(&f2), wire("FalsePositive", "fixture"));
         let report = report_with(vec![f1, f2], vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &dispositions,
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
             None,
             &empty_opts(),
         )
@@ -5344,10 +5239,7 @@ mod tests {
         let f = finding("SEC-1", "a.rs", 1, "low");
         let report = report_with(vec![f], vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -5361,10 +5253,7 @@ mod tests {
         let f = finding("SEC-1", "a.rs", 1, "medium");
         let report = report_with(vec![f], vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -5442,10 +5331,7 @@ mod tests {
             &opts,
         );
         let (rows, _dep) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &dispositions,
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
             None,
             &opts.chosen_options,
         );
@@ -5603,10 +5489,7 @@ mod tests {
         assert_eq!(json.matrix.plan[1].rule_id, "ARCH-STANCE-DEMO-1");
 
         let (rows, _dep) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &dispositions,
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
             Some(&corpus),
             &opts.chosen_options,
         );
@@ -5676,10 +5559,7 @@ mod tests {
             &HashMap::new(),
         );
         let xlsx_bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &dispositions,
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
             Some(&corpus),
             &opts,
         )
@@ -5809,10 +5689,7 @@ mod tests {
             &opts,
         );
         let findings_export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &dispositions,
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
             None,
             &json,
             &HashMap::new(),
@@ -5912,10 +5789,7 @@ mod tests {
             &empty_opts(),
         );
         let findings_export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &json,
             &HashMap::new(),
@@ -6160,10 +6034,7 @@ mod tests {
         );
 
         let xlsx_bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &dispositions,
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
             Some(&corpus),
             &opts,
         )
@@ -6266,10 +6137,7 @@ mod tests {
         // The workbook renders the same sites in the "Also found at" column (path:line,
         // client-facing — no raw rule ids), with the consequence site labeled.
         let xlsx = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -6344,10 +6212,7 @@ mod tests {
             "the source's line is another place: {row}"
         );
         let xlsx = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -6380,10 +6245,8 @@ mod tests {
             "the survivor is the other rule"
         );
         let report = report_with(collapsed.rows, vec!["SEC-NO-RAW-SQL-CONCAT-1"]);
-        let reviewed = crate::report_export::ReviewedReport::unreviewed(
-            &report.clone().seal(),
-            &HashMap::new(),
-        );
+        let reviewed =
+            crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new());
         let json = crate::report_export::build_report_json(&reviewed, None, &empty_opts());
         let wire = serde_json::to_string(&json).unwrap();
         assert!(
@@ -6678,10 +6541,7 @@ mod tests {
             &empty_opts(),
         );
         let export = build_findings_export(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &json,
             &HashMap::new(),
@@ -6807,10 +6667,7 @@ mod tests {
             &HashMap::new(),
         );
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &dispositions,
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
             None,
             &empty_opts(),
         )
@@ -6879,10 +6736,7 @@ mod tests {
     fn req_pass3_deviation_sheet_states_numerator_and_denominator() {
         let report = report_with(all_five_kinds(), vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -6947,10 +6801,7 @@ mod tests {
         );
         let report = report_with(vec![dev], vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -7014,10 +6865,7 @@ mod tests {
         );
 
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -7056,10 +6904,7 @@ mod tests {
             .collect();
         let report = report_with(rows, vec![]);
         let (rows, _dep) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &HashMap::new(),
         );
@@ -7092,10 +6937,7 @@ mod tests {
         );
         let report = report_with(vec![dev], vec![]);
         let (rows, _dep) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &HashMap::new(),
         );
@@ -7151,10 +6993,7 @@ mod tests {
         );
         let report = report_with(vec![f], vec![]);
         let (rows, _dep) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &HashMap::new(),
         );
@@ -7212,10 +7051,7 @@ mod tests {
         let sealed = report.clone().seal();
 
         let (rows, _dep) = partition_rows(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &HashMap::new(),
         );
@@ -7280,7 +7116,7 @@ mod tests {
             vec![],
         );
         report.repos = vec!["owner/api".to_string(), "owner/web".to_string()];
-        let sealed = report.clone().seal();
+        let sealed = report.seal();
 
         let csv_of = |sealed: &crate::onboard::SealedReport| -> Vec<(String, Vec<u8>)> {
             build_csv_exports(
@@ -7375,10 +7211,7 @@ mod tests {
     fn req_pass3_conventions_sheet_reports_followed_and_no_convention_distinctly() {
         let report = report_with(all_five_kinds(), vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -7460,10 +7293,7 @@ mod tests {
             &HashMap::new(),
         );
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -7562,10 +7392,7 @@ mod tests {
             vec!["SUPABASE-RLS-ENABLED-1", "SEC-NO-HARDCODED-SECRETS-1"],
         );
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &empty_opts(),
         )
@@ -7744,10 +7571,7 @@ mod tests {
 
         let report = report_with(vec![dev, conv], vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -7801,10 +7625,7 @@ mod tests {
     fn req_pass3_the_four_named_sheets_exist_even_when_a_scan_finds_nothing() {
         let report = report_with(vec![], vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -7860,10 +7681,7 @@ mod tests {
             vec!["SUPABASE-RLS-ENABLED-1", "SEC-NO-HARDCODED-SECRETS-1"],
         );
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             Some(&corpus),
             &empty_opts(),
         )
@@ -7912,10 +7730,7 @@ mod tests {
     fn req_pass3_start_here_counts_each_sheet_and_unclassified_rows_stay_visible() {
         let report = report_with(all_five_kinds(), vec![]);
         let bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &report.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )
@@ -7948,10 +7763,7 @@ mod tests {
             vec![],
         );
         let clean_bytes = build_workbook(
-            &crate::report_export::ReviewedReport::unreviewed(
-                &clean.clone().seal(),
-                &HashMap::new(),
-            ),
+            &crate::report_export::ReviewedReport::unreviewed(&clean.seal(), &HashMap::new()),
             None,
             &empty_opts(),
         )

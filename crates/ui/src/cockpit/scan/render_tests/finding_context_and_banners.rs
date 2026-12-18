@@ -1296,7 +1296,7 @@ fn rule_option_lines_render_evidence_and_not_applicable_marker() {
                 proposed_rules: props.rules.clone(),
                 findings: vec![],
                 repos: vec!["owner/repo".to_string()],
-                recommendations: props.recommendations.clone(),
+                recommendations: props.recommendations,
                 audit,
                 RuleOptionsView {}
             }

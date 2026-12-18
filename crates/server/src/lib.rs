@@ -1928,7 +1928,7 @@ pub fn router(state: AppState) -> Router {
             "/api/onboard/open-pr",
             post(onboard_open_pr)
                 .layer(delivery_gate.clone())
-                .layer(source_gate.clone()),
+                .layer(source_gate),
         )
         .route(
             "/api/onboard/draft",
@@ -2223,7 +2223,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/uow/:story_id/pr", get(uow_pr_get))
         .route(
             "/api/uow/:story_id/pr/comment",
-            post(uow_pr_comment).layer(delivery_gate.clone()),
+            post(uow_pr_comment).layer(delivery_gate),
         )
         .route("/api/uow/:story_id/pr/resolve", post(uow_pr_resolve))
         .route(

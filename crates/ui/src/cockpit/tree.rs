@@ -348,7 +348,7 @@ pub(crate) fn TreeScreen(
                     NodeSide {
                         crumbs: index.breadcrumb(&node.id),
                         node,
-                        prompt: prompt.clone(),
+                        prompt: prompt,
                         on_batch,
                         on_edit_summary,
                         on_edit_why,
@@ -363,7 +363,7 @@ pub(crate) fn TreeScreen(
                         let node_label = index.node(&node).map(|n| n.label.clone()).unwrap_or_default();
                         let ctx = context_for(&index, &state, &node, &row);
                         // A site's own reason prompt, or the place decision this row heads.
-                        let site_prompt = prompt.clone().filter(|p| match p {
+                        let site_prompt = prompt.filter(|p| match p {
                             TreePrompt::Site { key, .. } => *key == row.site_key,
                             TreePrompt::Batch { node, .. } => {
                                 !row.place_id.is_empty() && *node == row.place_id
@@ -376,7 +376,7 @@ pub(crate) fn TreeScreen(
                                 position: site_position(&state, &node, &row),
                                 ticked: state.ticked.contains(&row.site_key),
                                 unticked: state.place_unticked.clone(),
-                                panel: detail.clone(),
+                                panel: detail,
                                 ctx,
                                 row,
                                 on_event: on_detail,
@@ -644,7 +644,7 @@ fn SiteTable(
                         button {
                             class: "btn-edit-sm",
                             onclick: {
-                                let node = node.clone();
+                                let node = node;
                                 move |_| on_more.call(node.clone())
                             },
                             "{label}"
@@ -1005,7 +1005,7 @@ pub(super) fn UndoDock(
 #[component]
 fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callback<()>) -> Element {
     let sentence = kept_own_sentence(offer.count);
-    let id = offer.decision_id.clone();
+    let id = offer.decision_id;
     rsx! {
         div { class: "pane-undo tree-kept-offer", role: "status",
             span { class: "pane-undo-msg", title: "{sentence} The group decision did not change them.", "{sentence} The group decision did not change them." }
@@ -2096,7 +2096,7 @@ pub(crate) fn TreeHost(
 
     // The explicit action: apply a group decision to the rows that kept their own decision.
     let on_apply_kept = use_callback({
-        let api = api.clone();
+        let api = api;
         move |decision_id: String| {
             kept_offer.set(None);
             let api = api.clone();

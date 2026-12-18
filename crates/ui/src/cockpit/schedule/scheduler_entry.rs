@@ -250,7 +250,7 @@ pub(crate) fn SchedulerEntryRow() -> Element {
             Some(Dialog::Install { text }) => rsx! {
                 EntryDialog {
                     title: "Install scheduler entry",
-                    view: current.clone(),
+                    view: current,
                     text: text.clone(),
                     installing: true,
                     busy: busy(),
@@ -271,7 +271,6 @@ pub(crate) fn SchedulerEntryRow() -> Element {
                         }
                     },
                     on_install: {
-                        let text = text.clone();
                         move |_| {
                             if busy() {
                                 return;
@@ -308,7 +307,7 @@ pub(crate) fn SchedulerEntryRow() -> Element {
                     error: current.read_error.clone(),
                     copied: copied(),
                     on_copy: {
-                        let text = current.on_disk_text.clone().unwrap_or_default();
+                        let text = current.on_disk_text.unwrap_or_default();
                         move |_| {
                             let text = text.clone();
                             spawn(async move {

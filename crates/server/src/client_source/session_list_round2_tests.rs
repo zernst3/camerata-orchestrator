@@ -338,7 +338,7 @@ async fn a_job_with_no_run_folder_on_the_claude_code_backend_does_not_start() {
     .await;
     let job = crate::cockpit_resume_tests::finished(&fx.state, &job).await;
     assert_eq!(job.status, "failed", "{:?}", job.message);
-    let why = job.message.clone().unwrap_or_default();
+    let why = job.message.unwrap_or_default();
     assert!(
         why.contains("cannot start on the Claude Code backend")
             && why.contains("Nothing was sent to the model")

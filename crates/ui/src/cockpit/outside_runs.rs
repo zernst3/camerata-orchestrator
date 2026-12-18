@@ -82,7 +82,7 @@ pub(super) fn RunImport(
     let mut chosen = use_signal(String::new);
     let mut refusal = use_signal(|| Option::<String>::None);
     let mut imported = use_signal(|| Option::<String>::None);
-    let id = run_id.clone();
+    let id = run_id;
     let fixed = project.clone();
     let import = move |_| {
         let id = id.clone();

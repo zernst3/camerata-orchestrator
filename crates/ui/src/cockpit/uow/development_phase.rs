@@ -96,7 +96,6 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
     let mut crosses_contract_boundary = use_signal(|| false);
     // Keep the contract-gate signals in sync as the shared UoW resource resolves/refreshes.
     {
-        let invest_state = invest_state.clone();
         use_effect(use_reactive(&invest_state, move |invest_state| {
             has_contract.set(
                 invest_state
@@ -232,7 +231,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
             .read()
             .clone()
             .flatten()
-            .map(|p| p.repos.clone())
+            .map(|p| p.repos)
             .unwrap_or_default();
         if repos.is_empty() {
             // Graceful fallback: no repos configured means nothing to ship.
@@ -303,7 +302,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                     }
                 }
 
-                UowPanel { story_id: story_id.clone(), uow_refresh }
+                UowPanel { story_id: story_id, uow_refresh }
             }
         };
     }
@@ -735,7 +734,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                             "data-control": crate::delivery_notice::CTRL_PUSH_BRANCH,
                                             disabled: ship_running(),
                                             onclick: {
-                                                let sid = sid_push.clone();
+                                                let sid = sid_push;
                                                 let base = ship_base_branch();
                                                 move |_| {
                                                     let sid = sid.clone();
@@ -786,7 +785,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                             "data-control": crate::delivery_notice::CTRL_OPEN_PR_STEP,
                                             disabled: !(ship_pushed() || client_engagement || push_notice().is_some()) || ship_running(),
                                             onclick: {
-                                                let sid = sid_pr.clone();
+                                                let sid = sid_pr;
                                                 let base = ship_base_branch();
                                                 move |_| {
                                                     let sid = sid.clone();
@@ -835,7 +834,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                             "data-control": crate::delivery_notice::CTRL_COMMENT_LINK,
                                             disabled: !(ship_pr_opened() || client_engagement || link_notice().is_some()) || ship_running(),
                                             onclick: {
-                                                let sid = sid_comment.clone();
+                                                let sid = sid_comment;
                                                 move |_| {
                                                     let sid = sid.clone();
                                                     let toasts = toasts;
@@ -981,10 +980,10 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
 
             // ── PR lifecycle panel (reused existing control) ──────────────────────
             UowPrControl {
-                story_id: story_id.clone(),
+                story_id: story_id,
                 has_branch,
                 uow_refresh,
-                models: models.clone(),
+                models: models,
             }
 
             // ── Finish Development / Mark Done ────────────────────────────────────

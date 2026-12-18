@@ -619,7 +619,7 @@ pub(crate) async fn spawn_brownfield_dev_run(
         let selections = state
             .projects
             .active()
-            .map(|p| p.ruleset.selections.clone())
+            .map(|p| p.ruleset.selections)
             .unwrap_or_default();
         let in_scope: Vec<crate::dev_implement_run::EscalationInScope> = selections
             .iter()

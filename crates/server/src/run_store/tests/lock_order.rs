@@ -102,7 +102,7 @@ fn a_write_that_lands_before_the_lock_is_taken_is_not_missed_by_the_release_reco
 fn a_resume_checks_the_record_read_under_the_lock() {
     let (_s, _g, repo, id) = a_saved_run();
     let record = read_record(&id).unwrap();
-    let pin = record.pin.clone().unwrap();
+    let pin = record.pin.unwrap();
     let sources = vec![("acme/api".to_string(), repo.path().to_path_buf())];
     let _hook = once_before_take(|dir| {
         another_worker_writes(dir, |r| {

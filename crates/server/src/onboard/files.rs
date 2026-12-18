@@ -3884,7 +3884,7 @@ mod tests {
             extracted.too_deep_contents,
             [
                 ("config/Deep.TOML".to_string(), arrays(limit + 1)),
-                ("config/marked.toml".to_string(), bom_header.clone()),
+                ("config/marked.toml".to_string(), bom_header),
             ]
         );
         let listed = extracted.over_limit_files();

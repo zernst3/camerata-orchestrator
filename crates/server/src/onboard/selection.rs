@@ -323,7 +323,7 @@ mod tests {
             started_selection_matches(&ids[..1], &stacks, &set, &recorded),
             Ok(false)
         );
-        let mut more = ids.clone();
+        let mut more = ids;
         more.push("ACME-SEL-1".to_string());
         more.dedup();
         let mut set_plus = set.clone();

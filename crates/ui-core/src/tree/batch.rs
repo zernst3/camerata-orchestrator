@@ -991,7 +991,7 @@ mod tests {
                 "{node}: {sentence}"
             );
         }
-        let many = vec![plain(0), own.clone(), {
+        let many = vec![plain(0), own, {
             let mut o = plain(2);
             o.decided_alone = true;
             o
@@ -1041,11 +1041,7 @@ mod tests {
             &rows,
             &BTreeSet::new(),
         );
-        assert_eq!(
-            plan.decided_alone,
-            vec![edited.site_key.clone()],
-            "{plan:?}"
-        );
+        assert_eq!(plan.decided_alone, vec![edited.site_key], "{plan:?}");
         assert_eq!(plan.keys.len(), 1);
     }
 
@@ -1243,7 +1239,7 @@ mod tests {
             plan.already_recorded.is_empty(),
             "the stale record counts for nothing"
         );
-        assert_eq!(plan.keys, vec![row.site_key.clone()]);
+        assert_eq!(plan.keys, vec![row.site_key]);
     }
 
     #[test]

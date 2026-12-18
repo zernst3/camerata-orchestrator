@@ -251,7 +251,7 @@ fn a_64_number_array_that_is_not_bytes_or_not_64_long_is_not_reported() {
     );
     let numbers = solana_keypair_numbers(33);
     assert!(kinds(&json_number_array(&numbers[..63])).is_empty(), "63");
-    let mut longer = numbers.clone();
+    let mut longer = numbers;
     longer.push(7);
     assert!(kinds(&json_number_array(&longer)).is_empty(), "65");
 }

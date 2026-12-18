@@ -35,7 +35,7 @@ impl LlmPort for Recording {
             cli_cost_usd: None,
             elapsed_ms: None,
             text: "{}".to_string(),
-            model: req.model.clone(),
+            model: req.model,
             backend: "stub".to_string(),
             cost_usd: Some(0.0),
             input_tokens: Some(1),

@@ -109,7 +109,7 @@ fn a_repository_link_moved_to_another_folder_is_refused() {
     // Moved back: the resume goes ahead.
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(&first, &link).unwrap();
-    let sources = vec![("acme/api".to_string(), link.clone())];
+    let sources = vec![("acme/api".to_string(), link)];
     let (reopened, _) = open_for_resume(&id, &sources, &key(), &models(), &pin())
         .unwrap_or_else(|e| panic!("the link moved back was refused: {e}"));
     drop(reopened);

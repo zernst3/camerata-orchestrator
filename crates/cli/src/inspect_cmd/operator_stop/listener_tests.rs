@@ -585,12 +585,7 @@ fn a_cancel_given_no_time_is_listed_as_no_time_left() {
     };
     let (stop, signals, exited) = listener(window);
     let provider = Provider::new(&[("msgbatch_silent_0", Cancel::NeverAnswers)]);
-    let run = blocked_run(
-        stop,
-        provider.clone(),
-        &["msgbatch_silent_0"],
-        Pipeline::Blocked,
-    );
+    let run = blocked_run(stop, provider, &["msgbatch_silent_0"], Pipeline::Blocked);
 
     signals.send(StopSignal::Interrupt).unwrap();
     let code = exited
@@ -737,12 +732,7 @@ fn a_stop_that_finished_on_its_own_waits_out_the_window_and_keeps_its_record() {
 fn a_forced_exit_that_panics_still_exits_with_the_stop_code() {
     let (stop, signals, exited) = listener(LONG);
     let provider = Provider::new(&[("msgbatch_broken_0", Cancel::Panics)]);
-    let run = blocked_run(
-        stop,
-        provider.clone(),
-        &["msgbatch_broken_0"],
-        Pipeline::Blocked,
-    );
+    let run = blocked_run(stop, provider, &["msgbatch_broken_0"], Pipeline::Blocked);
 
     signals.send(StopSignal::Interrupt).unwrap();
     signals.send(StopSignal::Terminate).unwrap();
@@ -770,7 +760,7 @@ fn a_forced_exit_whose_cancel_panics_still_lists_the_batch_in_its_note() {
     let provider = Provider::new(&[("msgbatch_broken_0", Cancel::Panics)]);
     let run = blocked_run(
         stop,
-        provider.clone(),
+        provider,
         &["msgbatch_broken_0", "msgbatch_ok_0"],
         Pipeline::Blocked,
     );
@@ -841,7 +831,7 @@ fn a_sighup_is_the_runs_own_stop_when_the_pipeline_yields() {
         .build()
         .unwrap();
     let run_ledger = ledger.clone();
-    let run_provider = provider.clone();
+    let run_provider = provider;
     let result = rt.block_on(run_stoppable(stop, |control: Arc<RunControl>| async move {
         control.set_ledger_file(run_ledger);
         control.note_batch_submitted("msgbatch_ok_0", run_provider.clone());

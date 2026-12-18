@@ -1827,7 +1827,7 @@ mod tests {
         api.applied_version = Some(1);
         let mut web = baselined("R-1", None, &["me/web"]);
         web.applied_version = Some(2);
-        let prior = [api.clone(), web.clone()];
+        let prior = [api, web];
         // Incoming order differs from the prior order.
         let mut incoming = [
             bare("R-1", None, &["me/web"]),
