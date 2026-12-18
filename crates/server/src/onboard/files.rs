@@ -1332,6 +1332,12 @@ pub struct ExtractedRepo {
     /// Files of those classes past [`super::secret_only::MAX_SECRET_ONLY_FILES`]: counted, not
     /// named, checked by name only.
     pub secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals,
+    /// Files of those classes the secret search would reach that the walk leaves out without
+    /// naming them, because the project's exclusion list or `CAMERATA_SCAN_EXCLUDE_DIRS` names
+    /// them (a file of these classes is never listed as excluded by agreement). The key-value
+    /// check refuses on it when the saved inspection kept no class counts to compare
+    /// (`key_values::backfill::WalkReach`). A count only.
+    pub secret_only_left_out: usize,
     /// Why the repository's list of committed files could not be read, when the folder is a git
     /// repository whose index gitoxide could not read (#587). The walk still ran, but files a
     /// `.gitignore` hides were not added: the inspection says so in its coverage notes.
@@ -1607,6 +1613,7 @@ struct WalkSink {
     too_deep_on_disk: Vec<String>,
     secret_only: Vec<super::secret_only::SecretOnlyFile>,
     secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals,
+    secret_only_left_out: usize,
     git_read_failure: Option<String>,
 }
 
@@ -1630,6 +1637,7 @@ impl WalkSink {
             too_deep_on_disk: Vec::new(),
             secret_only: Vec::new(),
             secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals::default(),
+            secret_only_left_out: 0,
             git_read_failure: None,
         }
     }
@@ -1666,11 +1674,15 @@ impl WalkSink {
     /// Name a noise file for the secret search ([`super::secret_only`]) when it is one the search
     /// reaches. Past the per-repository list limit the file is only counted. `len` is its size.
     fn secret_only(&mut self, rel: &str, len: impl FnOnce() -> Option<u64>) {
-        // A folder the operator named in `CAMERATA_SCAN_EXCLUDE_DIRS` is never opened.
+        // A folder the operator named in `CAMERATA_SCAN_EXCLUDE_DIRS` is never opened, only
+        // counted when the search would have reached the file.
         if rel
             .split('/')
             .any(|seg| self.extra_dirs.iter().any(|d| d == seg))
         {
+            if super::secret_only::class_of(rel, true).is_some() && len().is_some() {
+                self.secret_only_left_out += 1;
+            }
             return;
         }
         let Some(class) = super::secret_only::class_of(rel, true) else {
@@ -1765,6 +1777,13 @@ impl WalkSink {
                     self.admitted.sizes.insert(rel.clone(), len);
                 }
                 self.excluded_by_agreement.push(rel);
+            } else if noise
+                && walked == Walked::File
+                && super::secret_only::class_of(&rel, noise).is_some()
+                && len().is_some()
+            {
+                // A file the secret search would reach, left out unnamed: counted only.
+                self.secret_only_left_out += 1;
             }
             return;
         }
@@ -1888,6 +1907,7 @@ impl WalkSink {
             matched_patterns: self.matched_patterns.into_iter().collect(),
             secret_only: self.secret_only,
             secret_only_unnamed: self.secret_only_unnamed,
+            secret_only_left_out: self.secret_only_left_out,
             git_read_failure: self.git_read_failure,
         }
         .sorted()
