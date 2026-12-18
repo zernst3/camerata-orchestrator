@@ -143,7 +143,7 @@ pub(super) fn has_parameter(function: Node<'_>, name: &str, source: &str) -> boo
     })
 }
 
-/// Whether the function `function` binds `name` itself: a parameter, an import, or a write of
+/// Whether the function `function` binds `name` itself: a parameter, an import or a write of
 /// the name in its body outside the functions and classes nested in it.
 pub(super) fn binds_name(function: Node<'_>, name: &str, source: &str) -> bool {
     if has_parameter(function, name, source) {
