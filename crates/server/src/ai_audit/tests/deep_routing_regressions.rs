@@ -2,7 +2,7 @@
 
 use super::*;
 
-// ── Deep compliance & security tier (#55) ──────────────────────────────────────
+// ── Deep security review tier (#55) ──────────────────────────────────────
 
 #[test]
 fn parse_soc2_gaps_reads_controls_and_normalizes_status() {
