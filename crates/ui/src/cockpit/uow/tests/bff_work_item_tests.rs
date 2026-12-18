@@ -683,6 +683,15 @@ async fn set_work_item_parent_refusal_is_the_notice() {
     );
 }
 
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn set_work_item_parent_transport_failure_is_failed() {
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:1");
+    let out = super::set_work_item_parent("wi-1", "42").await;
+
+    assert_eq!(out, crate::delivery_notice::Delivery::Failed);
+}
+
 // ── fetch_work_item_comments / _assignees: degrade to empty ─────────────────
 #[tokio::test]
 #[serial_test::serial(process_env)]
