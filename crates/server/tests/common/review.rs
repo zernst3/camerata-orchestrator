@@ -58,6 +58,9 @@ pub struct ReviewFixture {
     pub sql_rule_node: String,
     /// The sub-group node holding the deviation row.
     pub deviation_sub: String,
+    /// A real git clone at the commit the report records, holding every file a row cites: the
+    /// client export re-checks evidence against it (#559). Kept alive with the fixture.
+    pub clone_dir: tempfile::TempDir,
 }
 
 fn row(rule: &str, path: &str, line: usize, severity: &str) -> Finding {
@@ -167,6 +170,23 @@ pub fn review_fixture(n_sql: usize) -> ReviewFixture {
         .create("Acme", vec![REPO.to_string()])
         .expect("project");
     let mut report = report_with(n_sql);
+    // A real clone at a real commit, holding every cited file, so a client export can re-check.
+    let clone_dir = tempfile::tempdir().expect("temp dir");
+    let mut paths: Vec<&str> = report.findings.iter().map(|f| f.path.as_str()).collect();
+    paths.sort_unstable();
+    paths.dedup();
+    let files: Vec<(&str, &str)> = paths.iter().map(|p| (*p, "fn main() {}\n")).collect();
+    let sha = camerata_server::test_git::init_repo(clone_dir.path(), &files);
+    report.provenance.audited_refs[0].sha = Some(sha);
+    // The run reviewed every file the rows cite (an empty not-reviewed list): the re-check reads a
+    // model-written row of a report with no finder coverage as outside the admitted set.
+    report.ledger.record_finder_coverage(
+        REPO,
+        [camerata_server::scan_ledger::FinderPieceCoverage::default()],
+    );
+    state
+        .settings()
+        .set_repo_path(REPO, Some(clone_dir.path().display().to_string()));
     // The story rows are the first rows of the SQL rule.
     report.findings[1].captures.insert(
         camerata_server::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE.to_string(),
@@ -346,5 +366,6 @@ pub fn review_fixture(n_sql: usize) -> ReviewFixture {
         sql_sub,
         sql_rule_node,
         deviation_sub,
+        clone_dir,
     }
 }
