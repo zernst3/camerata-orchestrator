@@ -86,7 +86,7 @@ async fn triage_log(fx: &Fx, inspection: &str) -> String {
     text
 }
 
-/// The first inspection is decided, the second is recorded, and the reviewer then changes their
+/// The first inspection is decided, the second is recorded and the reviewer then changes their
 /// mind on the same row: the first inspection still reads the ruling it had.
 #[tokio::test]
 #[serial_test::serial(process_env)]
@@ -138,4 +138,93 @@ async fn an_earlier_inspection_keeps_the_decisions_it_had_when_the_next_one_repl
         "the latest has today's ruling:\n{now}"
     );
     assert!(!now.contains("a test double, not shipped"), "{now}");
+}
+
+/// A record whose stamp does not parse, written between the cutoff's check and the export's
+/// read, refuses the export instead of vanishing into an empty overlay.
+#[test]
+fn a_bad_stamp_written_after_the_cutoff_was_checked_refuses_the_export() {
+    for which in ["decision", "edit", "added finding"] {
+        let fx = fixture();
+        fx.state.projects.set_active(&fx.project_id);
+        inspect_run(&fx, "run-1", "2026-12-01T10:00:00Z", &["high", "critical"]);
+        let first = fx.state.inspections.latest(&fx.project_id).unwrap();
+        inspect_run(&fx, "run-2", "2026-12-02T10:00:00Z", &["high", "critical"]);
+        let as_of = crate::earlier_export::AsOf::of_entry(&fx.state, &fx.project_id, &first.id)
+            .expect("valid stamps")
+            .expect("an earlier inspection");
+        let key = first.report.findings[0].site_key.clone();
+        match which {
+            "decision" => {
+                let r = req(&key, DecisionState::FalsePositive, "concurrent");
+                let ctx = DecisionCtx {
+                    run_id: "run-2",
+                    engine_version: "test",
+                    now: "not-a-date",
+                };
+                fx.state
+                    .decisions
+                    .record_site(&fx.project_id, &r, ctx)
+                    .expect("a decision");
+            }
+            "edit" => {
+                let draft = crate::edits::EditDraft {
+                    key: key.clone(),
+                    field: crate::edits::EditField::Summary,
+                    old: "a".to_string(),
+                    new: "b".to_string(),
+                    reason: "concurrent".to_string(),
+                    by: "reviewer".to_string(),
+                    run_id: "run-2".to_string(),
+                    fingerprint: String::new(),
+                };
+                fx.state
+                    .edits
+                    .record_edit(
+                        &fx.project_id,
+                        draft,
+                        crate::edits::EditCtx {
+                            run_id: "run-2",
+                            now: "not-a-date",
+                        },
+                    )
+                    .expect("an edit");
+            }
+            _ => {
+                let mut f = finding(1, "high");
+                f.detail = "the detail".to_string();
+                f.kind = Some(camerata_api_types::audit::FindingKind::Defect);
+                let added = crate::edits::AddedFinding {
+                    finding: f,
+                    reason: "concurrent".to_string(),
+                    by: "reviewer".to_string(),
+                    at: "not-a-date".to_string(),
+                    run_id: "run-2".to_string(),
+                };
+                fx.state
+                    .edits
+                    .add_finding(&fx.project_id, added)
+                    .expect("an added finding");
+            }
+        }
+        let sealed = first.report.clone().seal();
+        let message = crate::reviewed_for_export_of(
+            &fx.state,
+            &fx.project_id,
+            &sealed,
+            &std::collections::HashMap::new(),
+            Some("run-1"),
+            Some(&as_of),
+        )
+        .expect_err("an unreadable stamp refuses the export");
+        assert!(
+            message.contains("\"not-a-date\""),
+            "{which}: the refusal names the stamp: {message}"
+        );
+        if which == "decision" {
+            let message = crate::decisions_of(&fx.state, &fx.project_id, Some(&as_of))
+                .expect_err("the restored keys refuse too");
+            assert!(message.contains("\"not-a-date\""), "{message}");
+        }
+    }
 }
