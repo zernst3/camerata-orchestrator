@@ -20,9 +20,11 @@
 //!    itself said it offered an automatic fix for every rule the Fix breaks: the tool's own word
 //!    recorded on the row at scan time ([`crate::onboard::Finding::tool_fixable`]: the `fix`
 //!    object of an ESLint message or Ruff's fix applicability or Clippy's machine applicable
-//!    suggestion). A row saved before the scan recorded the tool's word (`None`) keeps the fixed
-//!    table of rules `LINTERS` below. A tool-fixable rule found in two repositories is two
-//!    Tasks, one for each repository.
+//!    suggestion). A linter's security check is never tool-fixable, even when the tool offered a
+//!    safe fix. A rule folded into another row's `also_rules` has no row of its own to carry the
+//!    tool's word, so in a new run it is not tool-fixable either; only rows of older saved runs
+//!    (every place has no word, `None`) keep the fixed table of rules `LINTERS` below. A
+//!    tool-fixable rule found in two repositories is two Tasks, one for each repository.
 //! 3. **The same rule in several Fixes: one Task.** Two or more of the Fixes the rules above left
 //!    whose main rule is the same rule are one Task named for the rule, whether they are in one
 //!    repository or in several, with no limit on how many. Each repository's Fix is beneath it,
@@ -302,6 +304,17 @@ pub(crate) fn repo_of(g: &FixFacts) -> String {
         .unwrap_or_else(|| g.repo.clone())
 }
 
+/// Whether `rule_id` is a security check of the linter `tool`: never tool-fixable, even when
+/// the tool offers a safe fix for it. ESLint's security plugin names its rules `security/...`,
+/// and Ruff's bandit-derived rules are `S` followed by digits.
+fn is_security_rule(tool: &str, rule_id: &str) -> bool {
+    rule_id.to_ascii_lowercase().contains("security")
+        || (tool.eq_ignore_ascii_case("ruff")
+            && rule_id
+                .strip_prefix('S')
+                .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())))
+}
+
 /// The linter whose own automatic fix makes the change of `g`, when `g` is tool-fixable (rule 2
 /// of the module doc).
 fn tool_fixable(g: &FixFacts) -> Option<&'static Linter> {
@@ -316,9 +329,17 @@ fn tool_fixable(g: &FixFacts) -> Option<&'static Linter> {
     if g.rules.is_empty() {
         return None;
     }
+    // A rule folded into another row's `also_rules` has no row of its own to carry the tool's
+    // word. Once any place of the Fix carries a word, the run recorded the tool's answer, so
+    // such a rule is not tool-fixable (fail closed). Only a Fix whose every place is from an
+    // older saved run (`None`) keeps the table for it.
+    let run_recorded_the_word = g.to_do.iter().any(|s| s.tool_fixable.is_some());
     // Every rule the Fix breaks is one the tool said it offered a fix for, or one the fixed
     // table lists when the row was saved before the scan recorded the tool's word.
     let all_fixable = g.rules.iter().all(|rule| {
+        if is_security_rule(linter.tool, &rule.rule_id) {
+            return false;
+        }
         let on_table = linter.rules.contains(&rule.rule_id.as_str());
         let sites: Vec<&SiteFact> = g
             .to_do
@@ -326,9 +347,7 @@ fn tool_fixable(g: &FixFacts) -> Option<&'static Linter> {
             .filter(|s| s.counted_rule_id == rule.rule_id)
             .collect();
         if sites.is_empty() {
-            // A rule only collapsed into another row has no row of its own to carry the tool's
-            // word, so it keeps the table.
-            on_table
+            !run_recorded_the_word && on_table
         } else {
             sites.iter().all(|s| s.tool_fixable.unwrap_or(on_table))
         }
@@ -909,6 +928,136 @@ mod tests {
         g.to_do_places = 2;
         let tasks = drawn(&[g]);
         assert!(matches!(tasks[0].kind, TaskKind::OneFix { .. }));
+    }
+
+    /// A rule folded into another row's `also_rules` has no row of its own to carry the tool's
+    /// word. In a new run (a place that carries the tool's word) it is not tool-fixable, even
+    /// when the fixed table lists it: fail closed rather than fall back to the table.
+    #[test]
+    fn a_folded_rule_with_no_row_of_its_own_is_not_tool_fixable_in_a_new_run() {
+        let mut g = fix("aaa", "acme/web", "semi", "eslint", "Low");
+        g.to_do[0].tool_fixable = Some(true);
+        g.to_do[0].also_rules = vec![(
+            "quotes".to_string(),
+            "Title of quotes".to_string(),
+            String::new(),
+            true,
+        )];
+        g.rules.push(FixRule {
+            rule_id: "quotes".to_string(),
+            title: "Title of quotes".to_string(),
+            known: true,
+            citation: String::new(),
+            severity: "Low".to_string(),
+            places: 1,
+            only_at: Vec::new(),
+            state: RuleState::Open,
+            waiting: String::new(),
+        });
+        let tasks = drawn(&[g]);
+        assert!(
+            matches!(tasks[0].kind, TaskKind::OneFix { .. }),
+            "a folded rule in a new run is not tool-fixable: {:?}",
+            tasks[0].kind
+        );
+    }
+
+    /// A rule folded into another row of an older saved run (every place carries no tool word)
+    /// still keeps the fixed table, as every row of an older saved run does.
+    #[test]
+    fn a_folded_rule_of_an_older_saved_run_keeps_the_table() {
+        let mut g = fix("aaa", "acme/web", "semi", "eslint", "Low");
+        g.to_do[0].also_rules = vec![(
+            "quotes".to_string(),
+            "Title of quotes".to_string(),
+            String::new(),
+            true,
+        )];
+        g.rules.push(FixRule {
+            rule_id: "quotes".to_string(),
+            title: "Title of quotes".to_string(),
+            known: true,
+            citation: String::new(),
+            severity: "Low".to_string(),
+            places: 1,
+            only_at: Vec::new(),
+            state: RuleState::Open,
+            waiting: String::new(),
+        });
+        let tasks = drawn(&[g]);
+        assert_eq!(
+            tasks[0].kind,
+            TaskKind::Lint {
+                repo: "acme/web".to_string(),
+                tool: "eslint".to_string()
+            }
+        );
+
+        // A folded rule the table does not list is still not tool-fixable.
+        let mut unlisted = fix("bbb", "acme/web", "semi", "eslint", "Low");
+        unlisted.to_do[0].also_rules = vec![(
+            "no-eval".to_string(),
+            "Title of no-eval".to_string(),
+            String::new(),
+            true,
+        )];
+        unlisted.rules.push(FixRule {
+            rule_id: "no-eval".to_string(),
+            title: "Title of no-eval".to_string(),
+            known: true,
+            citation: String::new(),
+            severity: "Low".to_string(),
+            places: 1,
+            only_at: Vec::new(),
+            state: RuleState::Open,
+            waiting: String::new(),
+        });
+        let tasks = drawn(&[unlisted]);
+        assert!(matches!(tasks[0].kind, TaskKind::OneFix { .. }));
+    }
+
+    /// A linter's security check is never tool-fixable, even when the tool offered a safe fix
+    /// for it (a Ruff `S` rule whose fix applicability is `safe`).
+    #[test]
+    fn a_ruff_security_rule_with_a_safe_fix_is_not_tool_fixable() {
+        let mut g = fix("aaa", "acme/api", "S608", "ruff", "Medium");
+        g.to_do[0].tool_fixable = Some(true);
+        let tasks = drawn(&[g]);
+        assert!(
+            matches!(tasks[0].kind, TaskKind::OneFix { .. }),
+            "a linter's security check is never tool-fixable: {:?}",
+            tasks[0].kind
+        );
+    }
+
+    /// An ESLint security plugin rule is never tool-fixable either, even when the tool offered
+    /// a fix for it.
+    #[test]
+    fn an_eslint_security_rule_with_a_fix_is_not_tool_fixable() {
+        let mut g = fix(
+            "aaa",
+            "acme/web",
+            "security/detect-eval-with-expression",
+            "eslint",
+            "Medium",
+        );
+        g.to_do[0].tool_fixable = Some(true);
+        let tasks = drawn(&[g]);
+        assert!(matches!(tasks[0].kind, TaskKind::OneFix { .. }));
+    }
+
+    #[test]
+    fn security_rule_detection_covers_eslint_security_ids_and_ruff_s_codes_only() {
+        assert!(is_security_rule(
+            "eslint",
+            "security/detect-eval-with-expression"
+        ));
+        assert!(is_security_rule("ruff", "S608"));
+        assert!(!is_security_rule("ruff", "W291"));
+        assert!(!is_security_rule("ruff", "S"));
+        assert!(!is_security_rule("ruff", "SOMETHING"));
+        assert!(!is_security_rule("eslint", "S608"));
+        assert!(!is_security_rule("eslint", "semi"));
     }
 
     #[test]

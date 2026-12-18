@@ -316,6 +316,34 @@ fn the_tool_fix_word_on_a_row_draws_rule_2_and_an_old_row_keeps_the_table() {
     assert_eq!(one[0]["id"], listed_unfixable_fix);
 }
 
+/// A linter's security rule is never tool-fixable, even when the tool offers a safe fix: a Ruff
+/// `S` rule whose `fix.applicability` is `safe` stays out of the auto-fix Task.
+#[test]
+fn a_ruff_security_rule_with_a_safe_fix_stays_out_of_the_auto_fix_task() {
+    let mut report = scan_report();
+    report.repos = vec!["acme/api".to_string()];
+    let findings = crate::scan_tools::parse_ruff_json(
+        "acme/api",
+        r#"[{"code":"S608","message":"possible SQL injection","filename":"src/a.py","location":{"row":1,"column":1},"fix":{"applicability":"safe","edits":[],"message":"Rewrite query"}}]"#,
+    )
+    .unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(
+        findings[0].tool_fixable,
+        Some(true),
+        "anti-vacuity: the tool offered a safe fix"
+    );
+    report.findings = findings;
+    let (entries, _) = entries_of(package_for(report));
+    let tasks = tasks_by_kind(&entries);
+    assert!(
+        !tasks.contains_key("tool_fixable_lint"),
+        "a linter's security check is never tool-fixable: {tasks:?}"
+    );
+    let one = &tasks["one_fix"];
+    assert_eq!(one.len(), 1, "{one:?}");
+}
+
 /// The owner's ruling of 2026-11-30: tool-fixable lint is drawn before the same rule. `semi` is
 /// found by eslint in both repos, so it is two Tasks, one for each repo, and never one Task of
 /// the rule across the two.
