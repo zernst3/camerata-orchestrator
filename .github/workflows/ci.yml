@@ -233,8 +233,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # The count is in this step's NAME so the review gate can read it from the jobs API (#1448).
       - name: "Light set crates: ${{ needs.scope.outputs.count }}"
+        env:
+          COUNT: ${{ needs.scope.outputs.count }}
         run: |
-          echo "Crates in the light set: ${{ needs.scope.outputs.count }}"
+          echo "Crates in the light set: ${COUNT}"
       - name: The crates this push reaches
         run: |
           {
