@@ -63,6 +63,19 @@ refuses "bad model id for the author name" author-name openrouter 'deepseek/a b'
 refuses "unknown provider for the author name" author-name bedrock claude-sonnet-5-5
 refuses "no arguments"
 
+# A UTF-8 locale must not widen the model id check (#1431 ruling 1): the script sets LC_ALL=C itself,
+# so a non-ASCII slug is refused whatever locale the caller has. Each case sets both variables.
+eacute="$(printf 'deepseek/\303\251')"
+for loc in en_US.UTF-8 C.UTF-8 UTF-8; do
+  for kind in commit footer author-email author-name; do
+    out="$(LC_ALL="$loc" LANG="$loc" "$T" "$kind" openrouter "$eacute" 2> /dev/null)" && fail "a non-ASCII slug was accepted for ${kind} under ${loc} ($out)"
+    [ -z "$out" ] || fail "a non-ASCII slug printed text for ${kind} under ${loc}"
+  done
+done
+out="$(LC_ALL=en_US.UTF-8 "$T" commit openrouter "deepseek/ä-ö" 2> /dev/null)" && fail "an umlaut slug was accepted under a UTF-8 locale ($out)"
+got="$(LC_ALL=en_US.UTF-8 "$T" commit openrouter deepseek/deepseek-v4.1-flash-1214)"
+[ "$got" = "Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter" ] || fail "an ASCII slug broke under a UTF-8 locale: $got"
+
 # The publish check. A throwaway repo with a start commit and one agent commit per case.
 base="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/agent-trailer-test.XXXXXX")" && pwd -P)"
 cd "$base"
@@ -127,6 +140,39 @@ bundle_with "$(printf 'change\n\nModel: deepseek/other via OpenRouter')"
 if run_check openrouter "$DS"; then fail "a commit with another model trailer was accepted"; fi
 bundle_with "$(printf 'change\n\n%s\n\nmore text' "$DS")"
 if run_check openrouter "$DS"; then fail "a trailer that is not the last line was accepted"; fi
+# Any Co-Authored-By trailer on a non-Anthropic run is refused, whatever the address and wherever it
+# sits (#1431 ruling 2), even with the correct Model line last.
+for line in \
+  "Co-Authored-By: Someone <someone@example.test>" \
+  "Co-Authored-By: Someone Without An Address" \
+  "co-authored-by: lower case <a@example.test>" \
+  "CO-AUTHORED-BY: UPPER CASE <a@example.test>" \
+  "Co-authored-by: Mixed <agent-build@camerata.invalid>"; do
+  bundle_with "$(printf 'change\n\n%s\n%s' "$line" "$DS")"
+  if run_check openrouter "$DS"; then fail "a Co-Authored-By line above the Model line was accepted: $line"; fi
+  grep -qi 'co-authored-by' "$base/out" || fail "the refusal does not name Co-Authored-By for '$line': $(cat "$base/out")"
+done
+bundle_with "$(printf 'change\n\nCo-Authored-By: Someone <someone@example.test>\n\nmore text\n\n%s' "$DS")"
+if run_check openrouter "$DS"; then fail "a Co-Authored-By line in the middle of the message was accepted"; fi
+bundle_with "$(printf 'Co-Authored-By: Someone <someone@example.test>\n\nchange\n\n%s' "$DS")"
+if run_check openrouter "$DS"; then fail "a Co-Authored-By line at the top of the message was accepted"; fi
+# On a second commit of a run: every commit is read, not only the first or the last.
+git checkout -q -B "agent/${ISSUE}-${RUN}" "$START"
+echo "$RANDOM" >> f; git add -A; git commit -q -m "$(printf 'first\n\nCo-Authored-By: Someone <someone@example.test>\n\n%s' "$DS")"
+echo "$RANDOM" >> f; git add -A; git commit -q -m "$(printf 'second\n\n%s' "$DS")"
+rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "${START}..agent/${ISSUE}-${RUN}" 2> /dev/null
+git checkout -q main; git branch -q -D "agent/${ISSUE}-${RUN}"
+if run_check openrouter "$DS"; then fail "a Co-Authored-By line in the first of two commits was accepted"; fi
+# The word in a plain sentence is not a trailer line.
+bundle_with "$(printf 'change\n\nthe old code was co-authored by hand\n\n%s' "$DS")"
+run_check openrouter "$DS" || fail "prose that mentions co-authored by was refused: $(cat "$base/out")"
+# Anthropic runs are unchanged: their Co-Authored-By line is the trailer.
+bundle_with "$(printf 'change\n\nCo-Authored-By: Someone <someone@example.test>\n%s' "$AN")"
+run_check anthropic "$AN" || fail "an extra Co-Authored-By line on an Anthropic run was refused: $(cat "$base/out")"
+# Fail closed (ruling 3): a provider the check cannot place is refused, never treated as Anthropic.
+bundle_with "$(printf 'change\n\n%s' "$DS")"
+if run_check bedrock "$DS"; then fail "an unknown provider was accepted"; fi
+if run_check "" "$DS"; then fail "an empty provider was accepted"; fi
 # An Anthropic author or committer address on a non-Anthropic run is refused, trailer or not.
 author_bundle() { # <author email> <committer email>
   git checkout -q -B "agent/${ISSUE}-${RUN}" "$START"

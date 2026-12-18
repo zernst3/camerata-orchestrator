@@ -409,7 +409,11 @@ the agent wrote.
 It fails closed. A model id with a character outside letters, digits, `/`, `.`, `-`, `_` and `:`, an
 unknown provider or an unknown Anthropic model builds nothing, and the agent does not start. The
 publish check (`scripts/agent-build-check.sh`) then refuses a bundle in which any commit does not
-end with the expected line, or on a non-Anthropic run carries `noreply@anthropic.com`.
+end with the expected line, or on a non-Anthropic run carries `noreply@anthropic.com`. A
+non-Anthropic run carries no `Co-Authored-By` at all: the publish check refuses any commit whose
+message holds that trailer, whatever the address and wherever it sits. The trailer script runs under
+`LC_ALL=C`, so a non-ASCII model id is refused under any caller locale. A provider the check cannot
+place is refused too.
 
 The commit author and committer address follows the provider too, chosen by the same script
 (`agent-build-trailer.sh author-email`) in both places the workflow runs `git config user.email`.
