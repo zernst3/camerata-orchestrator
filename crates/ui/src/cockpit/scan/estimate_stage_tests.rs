@@ -7,21 +7,34 @@ use serde_json::{json, Value};
 use super::*;
 
 /// The estimate block's visible text, the screen mounted for a project on `finder` whose saved
-/// limits are `limits` (none: a project saved before limits existed).
+/// limits are `limits` (none: a project saved before limits existed). The stub server's
+/// `fix_on_haiku` setting is on.
 async fn estimate_with(finder: &str, limits: Option<Value>) -> String {
     estimate_for_project(finder, |_| {}, limits).await
 }
 
 /// The estimate block's visible text for a project on `finder`, after `change` edits the project
-/// JSON the screen reads.
+/// JSON the screen reads, with the stub server's `fix_on_haiku` setting on.
 async fn estimate_for_project(
     finder: &str,
     change: impl FnOnce(&mut Value),
     limits: Option<Value>,
 ) -> String {
+    estimate_for_project_with_server(finder, change, limits, Some(true)).await
+}
+
+/// The same, with the stub server reporting the fix model from its own `fix_on_haiku` setting:
+/// `Some(true)` on, `Some(false)` off, or `None` to omit the `fix_model` field.
+async fn estimate_for_project_with_server(
+    finder: &str,
+    change: impl FnOnce(&mut Value),
+    limits: Option<Value>,
+    server_fix_on_haiku: Option<bool>,
+) -> String {
     let (server, shared) = stub_server(finder, Sizes::Back).await;
+    shared.set_server_fix_on_haiku(server_fix_on_haiku);
     {
-        let mut project = shared.0.lock().unwrap();
+        let mut project = shared.project.lock().unwrap();
         if let Some(limits) = limits {
             project["limits"] = limits;
         }
@@ -131,8 +144,8 @@ async fn a_raised_group_review_effort_raises_that_stage_only() {
     );
 }
 
-/// The fix stage follows the `fix_on_haiku` setting: with it off, the screen names the
-/// calibration model the setting chose and prices the fix stage at it. The finder stage does not
+/// The fix stage follows the server's `fix_on_haiku` setting: with it off, the screen names the
+/// calibration model the server chose and prices the fix stage at it. The finder stage does not
 /// move, and the total rises.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
@@ -145,10 +158,7 @@ async fn with_the_haiku_fix_switch_off_the_screen_names_the_fix_model_and_prices
         );
         let on_total = dollars_after(&on, "Estimated cost");
 
-        let off = {
-            let _env = camerata_test_env::EnvGuard::set("CAMERATA_EFFICIENCY", "fix_on_haiku=off");
-            estimate_with(finder, None).await
-        };
+        let off = estimate_for_project_with_server(finder, |_| {}, None, Some(false)).await;
         assert!(
             off.contains("Fix stage on Claude Opus 5.5."),
             "{finder}: {off}"
@@ -178,6 +188,41 @@ async fn with_the_haiku_fix_switch_off_the_screen_names_the_fix_model_and_prices
     }
 }
 
+/// The screen reads the fix model the server reports, never the app's own environment: when the
+/// app says the measure is off and the server says it is on, the screen names and prices Haiku;
+/// when the app says on (unset) and the server says off, the screen names and prices Opus.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_screen_follows_the_servers_fix_model_when_the_app_setting_disagrees() {
+    for finder in ["agent", "engine"] {
+        let server_on_app_off = {
+            let _env = camerata_test_env::EnvGuard::set("CAMERATA_EFFICIENCY", "fix_on_haiku=off");
+            estimate_for_project_with_server(finder, |_| {}, None, Some(true)).await
+        };
+        assert!(
+            server_on_app_off.contains("Fix stage on Claude Haiku 5.5."),
+            "{finder}: {server_on_app_off}"
+        );
+        assert!(
+            !server_on_app_off.contains("Fix stage on Claude Opus 5.5."),
+            "{finder}: {server_on_app_off}"
+        );
+
+        let server_off_app_on = {
+            let _env = camerata_test_env::EnvGuard::remove("CAMERATA_EFFICIENCY");
+            estimate_for_project_with_server(finder, |_| {}, None, Some(false)).await
+        };
+        assert!(
+            server_off_app_on.contains("Fix stage on Claude Opus 5.5."),
+            "{finder}: {server_off_app_on}"
+        );
+        assert!(
+            !server_off_app_on.contains("Fix stage on Claude Haiku 5.5."),
+            "{finder}: {server_off_app_on}"
+        );
+    }
+}
+
 /// The project's Fix model setting wins over the switch and is named and priced.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
@@ -200,11 +245,11 @@ async fn the_project_fix_model_setting_is_named_and_priced() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn an_unpriced_fix_model_is_named_and_not_priced() {
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_EFFICIENCY", "fix_on_haiku=off");
-    let text = estimate_for_project(
+    let text = estimate_for_project_with_server(
         "agent",
         |project| project["step_models"]["calibration"] = json!("vendor/unpriced"),
         None,
+        Some(false),
     )
     .await;
     assert!(
@@ -213,6 +258,68 @@ async fn an_unpriced_fix_model_is_named_and_not_priced() {
     );
     assert!(text.contains("fix stage not priced"), "{text}");
     assert!(!text.contains("fix stage about $0.00"), "{text}");
+}
+
+/// Fail closed: when the server does not report the fix model (the field is missing), the screen
+/// shows no fix-stage price and says the model is unknown. It never guesses a model.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_missing_server_fix_model_says_unknown_and_prices_no_fix_stage() {
+    for finder in ["agent", "engine"] {
+        let text = estimate_for_project_with_server(finder, |_| {}, None, None).await;
+        assert!(
+            text.contains("Fix stage model unknown, so the fix stage is not priced."),
+            "{finder}: {text}"
+        );
+        assert!(!text.contains("Fix stage on "), "{finder}: {text}");
+        assert!(!text.contains("fix stage about $"), "{finder}: {text}");
+        if finder == "agent" {
+            assert!(text.contains("fix stage not priced"), "{finder}: {text}");
+            assert!(
+                text.contains("The fix stage is not in the figure: its model is unknown."),
+                "{finder}: {text}"
+            );
+        }
+    }
+}
+
+/// A blank Calibration setting with `fix_on_haiku` off: the run passes the project's raw blank
+/// calibration string (`Some("")`) to `resolve_fix_model`, so the resolver returns blank and the
+/// run's `resolve_audit_model` falls back to `DEFAULT_MODEL` (Claude Sonnet 5.5), not the scan
+/// model. The screen names and prices that same model.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_blank_calibration_setting_with_the_switch_off_names_the_runs_fix_model() {
+    let text = estimate_for_project_with_server(
+        "agent",
+        |project| {
+            project["step_models"]["audit"] = json!("claude-opus-5-5");
+            project["step_models"]["calibration"] = json!("");
+        },
+        None,
+        Some(false),
+    )
+    .await;
+    assert!(text.contains("Fix stage on Claude Sonnet 5.5."), "{text}");
+    assert!(!text.contains("Fix stage on Claude Opus 5.5."), "{text}");
+    // Priced at Sonnet, not at the scan model's Opus rates: the fix stage share is below the
+    // Opus-priced share for the same size (Opus is over 2x Sonnet per token).
+    let sonnet_priced = estimate_for_project_with_server(
+        "agent",
+        |project| {
+            project["step_models"]["audit"] = json!("claude-opus-5-5");
+            project["step_models"]["calibration"] = json!("");
+            project["step_models"]["fix"] = json!("claude-sonnet-5-5");
+        },
+        None,
+        Some(false),
+    )
+    .await;
+    assert_eq!(
+        dollars_after(&text, "fix stage about"),
+        dollars_after(&sonnet_priced, "fix stage about"),
+        "{text}\n{sonnet_priced}"
+    );
 }
 
 /// Fail closed: a saved effort that cannot be read stops the run from starting, so the screen

@@ -34,8 +34,11 @@ pub const FIX_STAGE_HAIKU_MODEL: &str = "claude-haiku-5-5";
 ///
 /// The ONE place this is decided: the fix call, the spend-limit preflight
 /// (`camerata_server::cost_cap::models_the_run_will_use`), the pre-flight estimate and the
-/// cockpit estimate all come through here, so the model the screen prices is the model the run
-/// calls. The server re-exports it as `camerata_server::ai_audit::resolve_fix_model`.
+/// server's answer for the cockpit estimate all come through here. The server resolves the
+/// cockpit's fix model with the same resolver and `fix_on_haiku` setting the run reads and
+/// reports it on the models response; the screen names and prices only that reported model, so
+/// the two cannot disagree while it is reported, and a missing field fails closed as unknown.
+/// The server re-exports it as `camerata_server::ai_audit::resolve_fix_model`.
 pub fn resolve_fix_model<'a>(
     explicit: Option<&'a str>,
     fix_on_haiku: bool,
@@ -49,6 +52,30 @@ pub fn resolve_fix_model<'a>(
         return Some(FIX_STAGE_HAIKU_MODEL);
     }
     calibration_model.or(model)
+}
+
+/// The fix stage's model for the cockpit estimate, resolved on the server exactly as the run
+/// resolves it from the project's raw step model settings and the server's `fix_on_haiku`
+/// setting. `None` for `step_models` means no active project, which the run treats as both the
+/// scan and the calibration model at [`DEFAULT_MODEL`].
+///
+/// The run passes the raw project strings to [`resolve_fix_model`] and then resolves a blank
+/// result to [`DEFAULT_MODEL`]. In particular a blank Calibration setting with `fix_on_haiku`
+/// off passes `Some("")` as the calibration model, so the resolver returns blank and the run's
+/// fallback is [`DEFAULT_MODEL`] (Claude Sonnet 5.5), not the scan model.
+pub fn resolved_fix_model_for_project(
+    step_models: Option<&StepModels>,
+    fix_on_haiku: bool,
+) -> String {
+    let (scan, calibration, explicit) = match step_models {
+        Some(s) => (s.audit.as_str(), s.calibration.as_str(), s.fix.as_str()),
+        None => (DEFAULT_MODEL, DEFAULT_MODEL, ""),
+    };
+    resolve_fix_model(Some(explicit), fix_on_haiku, Some(scan), Some(calibration))
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .unwrap_or(DEFAULT_MODEL)
+        .to_string()
 }
 
 /// A model id as a person reads it: `claude-haiku-5-5` is `Claude Haiku 5.5`. Words are
