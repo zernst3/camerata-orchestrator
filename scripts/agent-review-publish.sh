@@ -155,6 +155,13 @@ else
       moved=true
       first_line="${first_line} | HEAD MOVED: this review read ${want:-an unknown head}, the head is now ${got:-unknown}; it is not counted"
     fi
+    # Which CI set the gate saw at the head (#1448). Only the two exact words are taken from the file.
+    if [ -n "${INPUT_DIR:-}" ] && [ -s "${INPUT_DIR}/pr-${n}/ci-kind.txt" ]; then
+      ci_kind="$(head -c 40 "${INPUT_DIR}/pr-${n}/ci-kind.txt" 2> /dev/null | head -n1 | tr -d '\r' || true)"
+      case "$ci_kind" in
+        "light set" | "full suite") first_line="${first_line} | CI: ${ci_kind}" ;;
+      esac
+    fi
     if [ -n "${INPUT_DIR:-}" ] && [ -s "${INPUT_DIR}/allow-red-reason.txt" ]; then
       first_line="${first_line} | allow_red: $(head -c 300 "${INPUT_DIR}/allow-red-reason.txt" | head -n1 | iconv -c -f UTF-8 -t UTF-8 | sed "s/@/@${zwsp}/g")"
     fi

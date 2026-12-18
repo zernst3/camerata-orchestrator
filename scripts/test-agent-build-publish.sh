@@ -38,6 +38,7 @@ case "$1 $2" in
   "api repos/"*)
     [ -z "${STUB_FAIL_API:-}" ] || { echo "stub: api call refused" >&2; exit 1; } ;;
   "workflow run")
+    case " $* " in *" scope=light "*) [ -z "${STUB_REFUSE_LIGHT:-}" ] || { echo "stub: Unexpected inputs provided: [scope]" >&2; exit 1; } ;; esac
     case "$3" in "${STUB_FAIL_DISPATCH:-@none@}") echo "stub: dispatch failed" >&2; exit 1 ;; esac ;;
 esac
 STUB
@@ -124,6 +125,9 @@ for wf in ci.yml ui-checks.yml script-tests.yml; do
   grep -qF "[workflow] [run] [$wf] [--repo] [o/r] [--ref] [agent/7-555]" "$base/gh.log" || fail "$wf was not dispatched on the agent branch"
 done
 [ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 3 ] || fail "expected exactly three dispatches"
+# #1448: only ci.yml asks for the light set, and only with the exact input scope=light
+grep -qF "[workflow] [run] [ci.yml] [--repo] [o/r] [--ref] [agent/7-555] [-f] [scope=light]" "$base/gh.log" || fail "ci.yml was not dispatched with scope=light: $(grep 'workflow\] \[run' "$base/gh.log")"
+[ "$(grep -c 'scope=' "$base/gh.log")" -eq 1 ] || fail "only the ci.yml dispatch may carry a scope input"
 [ "$(grep -n 'workflow\] \[run' "$base/gh.log" | head -1 | cut -d: -f1)" -gt "$(grep -n 'pr\] \[create' "$base/gh.log" | head -1 | cut -d: -f1)" ] || fail "CI dispatched before the PR"
 START="$NEW_TIP"   # later bundles are cut from the new tip
 
@@ -371,8 +375,22 @@ for bad in ci.yml ui-checks.yml script-tests.yml; do
   STUB_FAIL_DISPATCH="$bad" publish || fail "a failed $bad dispatch failed the publish: $(cat "$base/out")"
   grep -qF "::warning::$bad could not be started" "$base/out" || fail "no warning for a failed $bad dispatch"
   tail -n 20 "$base/comments.log" | grep -qF "$bad could not be started" || fail "failed $bad dispatch not named in the comment"
-  [ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 3 ] || fail "a failed $bad dispatch stopped the others"
+  want_runs=3
+  [ "$bad" != ci.yml ] || want_runs=4   # the light dispatch and then the full fallback, both failing
+  [ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq "$want_runs" ] || fail "a failed $bad dispatch stopped the others"
 done
+# #1448: a base whose ci.yml has no scope input refuses the light dispatch; the full suite is
+# dispatched instead and the step summary and the comment say so
+reset_origin; : > "$base/gh.log"; : > "$base/summary.md"
+GITHUB_STEP_SUMMARY="$base/summary.md" STUB_REFUSE_LIGHT=1 publish || fail "a refused light dispatch failed the publish: $(cat "$base/out")"
+grep -qF "[workflow] [run] [ci.yml] [--repo] [o/r] [--ref] [agent/7-555] [-f] [scope=light]" "$base/gh.log" || fail "the light dispatch was not tried first"
+grep -qF "[workflow] [run] [ci.yml] [--repo] [o/r] [--ref] [agent/7-555]" "$base/gh.log" || fail "no ci.yml dispatch at all"
+[ "$(grep -c 'workflow\] \[run\] \[ci.yml\]' "$base/gh.log")" -eq 2 ] || fail "expected the light try and one full fallback for ci.yml"
+[ "$(grep 'workflow\] \[run\] \[ci.yml\]' "$base/gh.log" | tail -n 1 | grep -c 'scope=')" -eq 0 ] || fail "the fallback dispatch still carried a scope input"
+[ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 4 ] || fail "expected four dispatches with the fallback"
+grep -qi 'full suite' "$base/summary.md" || fail "the step summary does not say the full suite was dispatched: $(cat "$base/summary.md")"
+grep -qF "::warning::" "$base/out" && fail "a fallback that worked must not warn: $(cat "$base/out")"
+tail -n 20 "$base/comments.log" | grep -qi 'full suite' || fail "the comment does not say the full suite was dispatched"
 # no dispatch when the PR was not opened
 reset_origin; : > "$base/gh.log"
 STUB_FAIL_PR=1 publish || true
