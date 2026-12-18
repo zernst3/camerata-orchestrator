@@ -34,8 +34,10 @@ fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
 
-/// A dollar figure rounded UP to whole cents, so a limit set to it covers the estimate.
-fn ceil_cents(usd: f64) -> f64 {
+/// A dollar figure rounded UP to whole cents, so a limit set to it covers the estimate. The one
+/// rounding every advised or suggested spend limit uses (#1202): never down.
+#[must_use]
+pub fn ceil_cents(usd: f64) -> f64 {
     (usd * 100.0 - 1e-6).ceil() / 100.0
 }
 
