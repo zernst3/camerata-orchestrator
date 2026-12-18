@@ -3,8 +3,9 @@
 //!
 //! What the check covers: every counted site in `work_count` (the collapse's followers, the
 //! grouping's pair tests, the rest of `group_semantic`, `write_links`, the tree assembly and the
-//! keying) and the whole-pipeline total, at three sizes. Each site and the total must pass the
-//! same per-doubling growth check. The 120 s watchdog at the end of the test only stops a hang.
+//! keying, which includes the shared site key helper) and the whole-pipeline total, at three
+//! sizes. Each site and the total must pass the same per-doubling growth check. The 120 s watchdog
+//! at the end of the test only stops a hang.
 
 use std::time::Instant;
 
