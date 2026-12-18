@@ -99,6 +99,12 @@ on_base() {
 }
 printf '{"commit":{"sha":"%s"}}\n' "$BASE_SHA" > "$STUB_DIR/repos_o_r_branches_feat_audit-report-export.json"
 on_base ci.yml agent-review.yml
+on_main_scripts() { # name...  -> the files in scripts/ on main
+  local body="" f
+  for f in "$@"; do body="${body:+$body,}{\"name\":\"$f\"}"; done
+  printf '[%s]\n' "$body" > "$STUB_DIR/repos_o_r_contents_scripts?ref=main.json"
+}
+on_main_scripts agent-review-gate.sh
 green_ci "$BASE_SHA" 9001
 set_statuses "$BASE_SHA" '[]'
 # set_comments <pr> <json-array>  -> the PR's comments
@@ -117,7 +123,7 @@ prereview_comment() {
 pr() {
   local n="$1" state="${2:-open}" repo="${3:-o/r}" labels="${4:-[]}" created="${5:-2099-01-01T00:00:00Z}" sha
   sha="$(sha_of "$n")"
-  printf '{"number":%s,"state":"%s","title":"Title %s","body":"Does the thing. Refs #%s","created_at":"%s","labels":%s,"head":{"ref":"agent/%s-1","sha":"%s","repo":{"full_name":"%s"}},"base":{"ref":"feat/audit-report-export"}}\n' \
+  printf '{"number":%s,"state":"%s","title":"Title %s","body":"Does the thing. Refs #%s","created_at":"%s","labels":%s,"user":{"login":"github-actions[bot]"},"head":{"ref":"agent/%s-1","sha":"%s","repo":{"full_name":"%s"}},"base":{"ref":"feat/audit-report-export"}}\n' \
     "$n" "$state" "$n" "$((n + 100))" "$created" "$labels" "$n" "$sha" "$repo" > "$STUB_DIR/repos_o_r_pulls_${n}.json"
   prereview_comment "$n" "$sha" APPROVE
   echo '{"check_runs":[{"name":"Format gate","conclusion":"success"},{"name":"Tests","conclusion":"failure"}]}' \
@@ -187,7 +193,7 @@ pass "gate: all green passes and writes ci.txt and base-ci.txt"
 four_runs() {
   local sha="$1" skip="$2" mode="$3" id=7000 f c
   local runs=()
-  for f in ci.yml ui-checks.yml script-tests.yml red-first.yml; do
+  for f in ci.yml ui-checks.yml script-tests.yml; do
     id=$((id + 1))
     if [ "$f" = "$skip" ] && [ "$mode" != green ]; then
       case "$mode" in
@@ -204,7 +210,7 @@ four_runs() {
   set_runs "$sha" "${runs[@]}"
 }
 on_base ci.yml ui-checks.yml script-tests.yml red-first.yml
-for spec in "CI|ci.yml" "UI checks (Linux)|ui-checks.yml" "Script tests|script-tests.yml" "Red first|red-first.yml"; do
+for spec in "CI|ci.yml" "UI checks (Linux)|ui-checks.yml" "Script tests|script-tests.yml"; do
   label="${spec%%|*}"; file="${spec##*|}"
   pr 61
   four_runs "$(sha_of 61)" "$file" green
@@ -250,22 +256,121 @@ grep -q 'CI: missing' "$base/out" || fail "missing CI not named"
 on_base ci.yml ui-checks.yml script-tests.yml red-first.yml
 pass "gate: a workflow not on the base is not required, CI always is"
 
-# the agent-precheck status: required once the base carries it
+# the agent-precheck status: required for every agent PR (head branch agent/**) once the precheck
+# script is on main, whatever the base tip carries (a first round PR's base never has the status)
 pr 65
-set_statuses "$BASE_SHA" '[{"id":1,"context":"agent-precheck","state":"success"}]'
 four_runs "$(sha_of 65)" ci.yml green
-if run_gate 65; then fail "a missing agent-precheck status was accepted"; fi
+run_gate 65 || fail "agent-precheck was required before its script is on main: $(cat "$base/out")"
+grep -q '^agent-precheck: missing (not required' "$base/outdir/pr-65/ci.txt" || fail "ci.txt does not say agent-precheck is not required yet: $(cat "$base/outdir/pr-65/ci.txt")"
+on_main_scripts agent-review-gate.sh agent-build-precheck.sh
+set_statuses "$BASE_SHA" '[]'
+if run_gate 65; then fail "a missing agent-precheck status was accepted although the base tip has none"; fi
 grep -q 'agent-precheck: missing' "$base/out" || fail "missing agent-precheck not named: $(cat "$base/out")"
 set_statuses "$(sha_of 65)" '[{"id":9,"context":"agent-precheck","state":"failure"},{"id":3,"context":"agent-precheck","state":"success"}]'
 if run_gate 65; then fail "a failed agent-precheck status was accepted"; fi
 grep -q 'agent-precheck: red (failure)' "$base/out" || fail "failed agent-precheck not named"
+for st in pending error; do
+  set_statuses "$(sha_of 65)" "[{\"id\":9,\"context\":\"agent-precheck\",\"state\":\"${st}\"}]"
+  if run_gate 65; then fail "an agent-precheck status that is ${st} was accepted"; fi
+  grep -q "agent-precheck: red (${st})" "$base/out" || fail "an agent-precheck ${st} is not named: $(cat "$base/out")"
+done
 set_statuses "$(sha_of 65)" '[{"id":9,"context":"agent-precheck","state":"success"},{"id":3,"context":"agent-precheck","state":"failure"}]'
 run_gate 65 || fail "a green latest agent-precheck status was refused: $(cat "$base/out")"
 grep -qx 'agent-precheck: success' "$base/outdir/pr-65/ci.txt" || fail "ci.txt lacks the status"
-set_statuses "$BASE_SHA" '[]'
+# a PR that is not agent built (its head branch is not agent/**) is not held to it
 set_statuses "$(sha_of 65)" '[]'
-run_gate 65 || fail "agent-precheck was required although the base does not carry it: $(cat "$base/out")"
-pass "gate: agent-precheck is required once the base carries it"
+jq '.head.ref = "ci/hand-made"' "$STUB_DIR/repos_o_r_pulls_65.json" > "$base/p65.json"; cp "$base/p65.json" "$STUB_DIR/repos_o_r_pulls_65.json"
+run_gate 65 || fail "agent-precheck was required of a PR that is not agent built: $(cat "$base/out")"
+grep -q '^agent-precheck: missing (not required: not an agent PR' "$base/outdir/pr-65/ci.txt" || fail "ci.txt does not say the PR is not an agent PR"
+# the list of scripts on main must be readable
+on_main_scripts agent-build-precheck.sh
+mv "$STUB_DIR/repos_o_r_contents_scripts?ref=main.json" "$base/main-scripts.gone"
+if run_gate 65; then fail "an unreadable scripts folder on main was accepted"; fi
+grep -q 'scripts on main' "$base/out" || fail "an unreadable scripts folder: no reason printed: $(cat "$base/out")"
+mv "$base/main-scripts.gone" "$STUB_DIR/repos_o_r_contents_scripts?ref=main.json"
+on_main_scripts agent-review-gate.sh
+pass "gate: agent-precheck is required of an agent PR once its script is on main, whatever the base tip carries"
+
+# Red first: required only for a check:script story, matched by the result artifact of the head sha
+pr 74
+four_runs "$(sha_of 74)" ci.yml green
+run_gate 74 || fail "Red first was required of a story that is not check:script: $(cat "$base/out")"
+grep -qx 'Red first: not a check:script story' "$base/outdir/pr-74/ci.txt" || fail "ci.txt does not say not a check:script story: $(cat "$base/outdir/pr-74/ci.txt")"
+issue 174 '[{"name":"check:script"}]'
+art_file="$STUB_DIR/repos_o_r_actions_artifacts?name=red-first-result-$(sha_of 74)&per_page=100.json"
+printf '{"artifacts":[]}\n' > "$art_file"
+if run_gate 74; then fail "a check:script story with no Red first result was accepted"; fi
+grep -q 'Red first: missing' "$base/out" || fail "missing Red first not named: $(cat "$base/out")"
+art() { # run-id expired name-sha
+  printf '{"artifacts":[{"name":"red-first-result-%s","expired":%s,"workflow_run":{"id":%s}}]}\n' "$3" "$2" "$1" > "$art_file"
+}
+rf_run() { # id path status conclusion
+  printf '{"id":%s,"path":"%s","status":"%s","conclusion":"%s"}\n' "$1" "$2" "$3" "$4" > "$STUB_DIR/repos_o_r_actions_runs_$1.json"
+}
+rf_run 8801 .github/workflows/red-first.yml completed success
+art 8801 false "$(sha_of 74)"
+run_gate 74 || fail "a green Red first result for the head was refused: $(cat "$base/out")"
+grep -qx 'Red first: success' "$base/outdir/pr-74/ci.txt" || fail "ci.txt lacks Red first success"
+rf_run 8801 .github/workflows/red-first.yml completed failure
+if run_gate 74; then fail "a failed Red first run was accepted"; fi
+grep -q 'Red first: red' "$base/out" || fail "a failed Red first run is not named"
+rf_run 8801 .github/workflows/other.yml completed success
+if run_gate 74; then fail "a green run of another workflow stood in for Red first"; fi
+rf_run 8801 .github/workflows/red-first.yml completed success
+art 8801 true "$(sha_of 74)"
+if run_gate 74; then fail "an expired Red first artifact was accepted"; fi
+art 8801 false "$(sha_of 73)"
+if run_gate 74; then fail "a Red first artifact named for another sha was accepted"; fi
+art 8801 false "$(sha_of 74)"
+mv "$art_file" "$base/art.gone"
+if run_gate 74; then fail "an unreadable artifact list was accepted"; fi
+grep -q 'Red first' "$base/out" || fail "an unreadable artifact list: no reason printed"
+mv "$base/art.gone" "$art_file"
+run_gate 74 || fail "test setup: restored Red first result refused"
+pass "gate: Red first is required of a check:script story only, by the head sha's result artifact"
+
+# a fix round (base branch agent/...) of a check:script story: Red first does not run on agent bases, so
+# the result of the story's first-round head is used, found among same-repository PRs of the bot or owner
+xref() { # issue pr... -> the issue's timeline mentions these PRs
+  local issue="$1" body="" p; shift
+  for p in "$@"; do body="${body:+$body,}{\"event\":\"cross-referenced\",\"source\":{\"issue\":{\"number\":$p,\"pull_request\":{},\"repository_url\":\"https://api.github.com/repos/o/r\"}}}"; done
+  printf '[%s]\n' "$body" > "$STUB_DIR/repos_o_r_issues_${issue}_timeline.json"
+}
+printf '{"commit":{"sha":"%s"}}\n' "$(sha_of 9100)" > "$STUB_DIR/repos_o_r_branches_agent_175-1.json"
+printf '[{"name":"ci.yml"}]\n' > "$STUB_DIR/repos_o_r_contents_.github_workflows?ref=agent_175-1.json"
+green_ci "$(sha_of 9100)" 9101
+set_statuses "$(sha_of 9100)" '[]'
+pr 73; pr 75; pr 76
+jq '.head.repo.full_name = "someone/fork"' "$STUB_DIR/repos_o_r_pulls_73.json" > "$base/p73.json"; cp "$base/p73.json" "$STUB_DIR/repos_o_r_pulls_73.json"
+jq '.user.login = "mallory"' "$STUB_DIR/repos_o_r_pulls_75.json" > "$base/p75.json"; cp "$base/p75.json" "$STUB_DIR/repos_o_r_pulls_75.json"
+jq '.base.ref = "agent/175-1"' "$STUB_DIR/repos_o_r_pulls_76.json" > "$base/p76.json"; cp "$base/p76.json" "$STUB_DIR/repos_o_r_pulls_76.json"
+issue 176 '[{"name":"check:script"}]'
+four_runs "$(sha_of 76)" ci.yml green
+set_runs "$(sha_of 76)" "$(run_json 7601 ci.yml completed success 2026-12-17T10:00:00Z)" "$(run_json 7602 ui-checks.yml completed success 2026-12-17T10:00:00Z)" "$(run_json 7603 script-tests.yml completed success 2026-12-17T10:00:00Z)"
+on_base ci.yml
+rf_run 8802 .github/workflows/red-first.yml completed success
+first_art() { printf '{"artifacts":[{"name":"red-first-result-%s","expired":false,"workflow_run":{"id":8802}}]}\n' "$1" > "$STUB_DIR/repos_o_r_actions_artifacts?name=red-first-result-${1}&per_page=100.json"; }
+# only a fork PR (73) and a stranger's PR (75) mention the issue before the fix round: no first round found
+xref 176 73 75 76
+first_art "$(sha_of 73)"; first_art "$(sha_of 75)"
+if run_gate 76; then fail "a fix round took the Red first result of a fork or a stranger's PR"; fi
+grep -q 'no first round PR' "$base/out" || fail "no first round PR: no reason printed: $(cat "$base/out")"
+# a first round PR of the bot, with its result
+pr 74
+xref 176 73 74 75 76
+first_art "$(sha_of 74)"
+printf '{"artifacts":[]}\n' > "$STUB_DIR/repos_o_r_actions_artifacts?name=red-first-result-$(sha_of 76)&per_page=100.json"
+run_gate 76 || fail "a fix round was refused although its first round head has a green Red first result: $(cat "$base/out")"
+grep -q "first round PR #74" "$base/outdir/pr-76/ci.txt" || fail "ci.txt does not name the first round PR used: $(cat "$base/outdir/pr-76/ci.txt")"
+printf '{"artifacts":[]}\n' > "$STUB_DIR/repos_o_r_actions_artifacts?name=red-first-result-$(sha_of 74)&per_page=100.json"
+first_art "$(sha_of 76)"
+if run_gate 76; then fail "a fix round was passed on a Red first result of its own head, not the first round head's"; fi
+grep -q 'Red first: missing' "$base/out" || fail "the missing first round result is not named"
+mv "$STUB_DIR/repos_o_r_issues_176_timeline.json" "$base/t176.gone"
+if run_gate 76; then fail "an unreadable timeline was accepted for a check:script fix round"; fi
+mv "$base/t176.gone" "$STUB_DIR/repos_o_r_issues_176_timeline.json"
+on_base ci.yml ui-checks.yml script-tests.yml red-first.yml
+pass "gate: a fix round of a check:script story uses the first round head's Red first result, and refuses with none"
 
 # the setting: one list, with a default, overridable
 pr 66
@@ -610,9 +715,10 @@ VERDICT: APPROVE
 R
 mkdir -p "$base/results"
 echo '{"subtype":"success","num_turns":10,"total_cost_usd":1.5,"modelUsage":{"m":{"inputTokens":100,"outputTokens":50,"cacheReadInputTokens":10,"cacheCreationInputTokens":5}}}' > "$base/results/result-all.json"
-run_publish() { # extra env as args
+for n in 31 32 33; do pr "$n"; mkdir -p "$base/pubin/pr-$n"; sha_of "$n" > "$base/pubin/pr-$n/head-sha.txt"; done
+run_publish() { # extra env as args (INPUT_DIR defaults to the saved heads of PRs 31 to 33)
   rm -f "$STUB_DIR"/posted-*.md "$STUB_DIR"/patched-*.md "$base/gh.log"
-  ( cd "$base" && env REPO=o/r PRS="31 32 33" MODEL=opus MODEL_ID=claude-opus-5-5 RUN_ID=555 REVIEW="$base/review2.md" \
+  ( cd "$base" && env REPO=o/r PRS="31 32 33" MODEL=opus MODEL_ID=claude-opus-5-5 RUN_ID=555 REVIEW="$base/review2.md" INPUT_DIR="$base/pubin" \
       RESULTS_DIR="$base/results" "$@" "$PUBLISH" ) > "$base/pub.out" 2>&1
 }
 run_publish || fail "publish failed: $(cat "$base/pub.out")"
@@ -638,7 +744,9 @@ grep -E '@[A-Za-z]' "$STUB_DIR/posted-31.md" > /dev/null && fail "a bare @name i
 pass "masking: an @ in model text pings nobody"
 
 # the head must be the one the review read, and an allowed red is said in the first line (#1417)
-for n in 31 32 33; do pr "$n"; mkdir -p "$base/pubin/pr-$n"; sha_of "$n" > "$base/pubin/pr-$n/head-sha.txt"; done
+if run_publish INPUT_DIR=; then fail "an unset INPUT_DIR was taken as a known head"; fi
+head -n1 "$STUB_DIR/posted-31.md" | grep -q 'HEAD MOVED' || fail "an unset INPUT_DIR did not say HEAD MOVED: $(head -n1 "$STUB_DIR/posted-31.md")"
+grep -q 'issues/31/labels' "$base/gh.log" && fail "a review with an unset INPUT_DIR was labeled"
 run_publish INPUT_DIR="$base/pubin" || fail "publish with unmoved heads failed: $(cat "$base/pub.out")"
 head -n1 "$STUB_DIR/posted-32.md" | grep -qx 'Automated review (opus, API)' || fail "an unmoved head changed the first line"
 grep -q 'issues/32/labels -f labels\[\]=review:changes' "$base/gh.log" || fail "an unmoved head lost its label"
@@ -653,6 +761,12 @@ cp "$base/pulls32.keep" "$STUB_DIR/repos_o_r_pulls_32.json"
 rm -f "$base/pubin/pr-33/head-sha.txt"
 if run_publish INPUT_DIR="$base/pubin"; then fail "an unknown reviewed head did not turn the run red"; fi
 head -n1 "$STUB_DIR/posted-33.md" | grep -q 'HEAD MOVED' || fail "an unknown reviewed head is not treated as moved"
+# the saved head AND the live head both unreadable: two empty values must not compare equal
+mv "$STUB_DIR/repos_o_r_pulls_33.json" "$base/pulls33.gone"
+if run_publish INPUT_DIR="$base/pubin"; then fail "an unreadable saved head and an unreadable PR did not turn the run red"; fi
+head -n1 "$STUB_DIR/posted-33.md" | grep -q 'HEAD MOVED' || fail "two unreadable heads were taken as equal: $(head -n1 "$STUB_DIR/posted-33.md")"
+grep -q 'issues/33/labels' "$base/gh.log" && fail "a review with two unreadable heads was labeled"
+mv "$base/pulls33.gone" "$STUB_DIR/repos_o_r_pulls_33.json"
 sha_of 33 > "$base/pubin/pr-33/head-sha.txt"
 mv "$STUB_DIR/repos_o_r_pulls_31.json" "$base/pulls31.gone"
 if run_publish INPUT_DIR="$base/pubin"; then fail "a head that could not be read did not turn the run red"; fi
