@@ -496,6 +496,13 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
         "T.count('.export-clear .btn-run') === 1",
     );
     assert_eq!(stack.js("T.count('.export-blocked')").as_u64(), Some(0));
+    // The strip and the export gate are two reads fired by one refresh. Either can land first,
+    // and the server agrees on both (one gate), so wait for the strip to catch up before
+    // asserting on it (#1385).
+    stack.wait_for(
+        "the held count to clear",
+        "!/Held [1-9]/.test(T.text('.review-strip'))",
+    );
     assert_eq!(stack.strip().held, 0, "{:?}", stack.strip());
     assert!(stack.gate_held().is_empty());
     let decisions = stack.store("decisions");
