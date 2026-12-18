@@ -226,8 +226,8 @@ fn three_nonlocal_binds_an_imported_name_of_the_enclosing_function() {
     for model in ["acme-sonnet-1", "acme-sonnet-2"] {
         let site = with_model(&found, model);
         assert_eq!(site.library, "anthropic");
-        assert_eq!(provider(&site), Some("anthropic"), "{site:#?}");
-        assert_eq!(operation(&site), Some(Operation::Generation));
+        assert_eq!(provider(site), Some("anthropic"), "{site:#?}");
+        assert_eq!(operation(site), Some(Operation::Generation));
     }
 }
 
@@ -434,4 +434,121 @@ fn pin_an_unlisted_class_of_an_unscoped_listed_module_stays_open() {
     assert_eq!(site.model, literal("acme-chat-1"));
     assert_eq!(site.library, "openai");
     assert!(site.provider.reason().is_some(), "{site:#?}");
+}
+
+// ── Round 2 review of PR 1336 ──────────────────────────────────────────────────────────────
+
+/// A conditional fallback whose other branch is not a construction keeps the provider open:
+/// the variable may hold another object beside the client.
+#[test]
+fn round2_js_conditional_other_branch_keeps_the_provider_open() {
+    let site = one("src/a.ts", fixture!("conditional_fallback.ts"));
+    assert_eq!(site.model, literal("acme-coalesce-1"));
+    assert_eq!(site.library, "openai");
+    assert!(
+        provider_reason(&site).contains("another object"),
+        "{site:#?}"
+    );
+}
+
+#[test]
+fn round2_python_conditional_other_branch_keeps_the_provider_open() {
+    let site = one("app/a.py", fixture!("conditional_fallback.py"));
+    assert_eq!(site.model, literal("acme-or-1"));
+    assert_eq!(site.library, "openai");
+    assert!(
+        provider_reason(&site).contains("another object"),
+        "{site:#?}"
+    );
+}
+
+/// A provider factory variable that gets a second factory or a non-factory branch is not
+/// determined: the code chooses the provider at runtime.
+#[test]
+fn round2_a_provider_factory_with_a_second_branch_is_not_determined() {
+    let found = sites(&[("src/a.ts", fixture!("factory_branches.ts"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for model in ["acme-two-factories", "acme-non-factory"] {
+        let site = with_model(&found, model);
+        assert!(site.provider.reason().is_some(), "{site:#?}");
+    }
+}
+
+/// Every operator in the JavaScript logical fallback arm stores both branches.
+#[test]
+fn round3_javascript_logical_operator_arm_stores_both_branches() {
+    let found = sites(&[("src/a.ts", fixture!("logical_fallbacks.ts"))]);
+    assert_eq!(found.len(), 3, "{found:#?}");
+    for model in [
+        "acme-fallback-coalesce",
+        "acme-fallback-or",
+        "acme-fallback-and",
+    ] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, "openai");
+        assert!(
+            provider_reason(site).contains("another object"),
+            "{site:#?}"
+        );
+    }
+}
+
+/// The Python boolean operator arm stores both branches for `or` and `and`.
+#[test]
+fn round3_python_boolean_operator_arm_stores_both_branches() {
+    let found = sites(&[("app/a.py", fixture!("logical_fallbacks.py"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for model in ["acme-fallback-py-or", "acme-fallback-py-and"] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, "openai");
+        assert!(
+            provider_reason(site).contains("another object"),
+            "{site:#?}"
+        );
+    }
+}
+
+/// A plain `import client` binds the name in the enclosing function, so `nonlocal` refers to it.
+#[test]
+fn round3_python_plain_import_binds_nonlocal_name() {
+    let found = sites(&[("app/a.py", fixture!("nonlocal_plain_imports.py"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    let site = with_model(&found, "acme-plain-import");
+    assert_eq!(site.library, "anthropic");
+    assert_eq!(provider(site), Some("anthropic"), "{site:#?}");
+    assert_eq!(operation(site), Some(Operation::Generation));
+}
+
+/// A plain `from myapp import client` binds the name in the enclosing function too.
+#[test]
+fn round3_python_from_import_binds_nonlocal_name() {
+    let found = sites(&[("app/a.py", fixture!("nonlocal_plain_imports.py"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    let site = with_model(&found, "acme-from-import");
+    assert_eq!(site.library, "anthropic");
+    assert_eq!(provider(site), Some("anthropic"), "{site:#?}");
+    assert_eq!(operation(site), Some(Operation::Generation));
+}
+
+/// An import inside an `if` or `try` of the enclosing function binds the name there too.
+#[test]
+fn round3_python_nested_block_import_binds_nonlocal_name() {
+    let found = sites(&[("app/a.py", fixture!("nonlocal_nested_import_binding.py"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for model in ["acme-if-import", "acme-try-import"] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, "anthropic");
+        assert_eq!(provider(site), Some("anthropic"), "{site:#?}");
+        assert_eq!(operation(site), Some(Operation::Generation));
+    }
+}
+
+/// A module-level const that aliases an imported namespace still names the class it calls.
+#[test]
+fn six_a_namespace_alias_keeps_the_extended_cloud_client() {
+    let site = one("src/a.ts", fixture!("namespace_alias.ts"));
+    assert_eq!(site.model, literal("acme-legacy-ns-alias"));
+    assert_eq!(site.library, "@anthropic-ai/aws-sdk");
+    assert_eq!(operation(&site), Some(Operation::Generation));
+    assert!(provider_reason(&site).contains("AnthropicAws"), "{site:#?}");
 }

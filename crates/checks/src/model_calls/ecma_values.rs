@@ -430,14 +430,13 @@ fn provider_function(
     factories: &HashMap<String, FactoryBinding>,
 ) -> Option<Fact<String>> {
     if let Some(binding) = factories.get(name) {
-        return Some(if binding.base_url {
+        let FactoryBinding::Factory { sdk, base_url } = binding else {
+            return Some(resolve::provider_factory_not_determined());
+        };
+        return Some(if *base_url {
             resolve::own_base_url()
         } else {
-            binding
-                .sdk
-                .provider
-                .map(resolve::provider)
-                .unwrap_or_default()
+            sdk.provider.map(resolve::provider).unwrap_or_default()
         });
     }
     let module = ctx.names.imported.get(name)?;

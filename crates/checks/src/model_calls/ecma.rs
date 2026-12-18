@@ -252,11 +252,12 @@ fn chain<'t>(node: Node<'t>, source: &str) -> (Base<'t>, Vec<String>) {
     }
 }
 
-/// A Vercel AI SDK provider made by a factory (`const acme = createOpenAI({...})`).
+/// A Vercel AI SDK provider made by a factory (`const acme = createOpenAI({...})`) or a
+/// variable that may be made by more than one factory or another value.
 #[derive(Clone, Copy)]
-pub(super) struct FactoryBinding {
-    pub(super) sdk: &'static Sdk,
-    pub(super) base_url: bool,
+pub(super) enum FactoryBinding {
+    Factory { sdk: &'static Sdk, base_url: bool },
+    NotDetermined,
 }
 
 struct File<'s, 't> {
@@ -326,17 +327,49 @@ impl<'s, 't> File<'s, 't> {
             return;
         };
         if node.kind() == "call_expression" {
-            if let Some(binding) = self.factory_of(node) {
-                self.factories.insert(key, binding);
+            let factory = self.factory_of(node);
+            let sibling_not_factory =
+                conditional_siblings(node, self.source)
+                    .into_iter()
+                    .any(|branch| {
+                        let branch = unwrap(branch);
+                        branch.kind() != "call_expression" || self.factory_of(branch).is_none()
+                    });
+            match factory {
+                Some(binding) => {
+                    let state = if self.factories.contains_key(&key) || sibling_not_factory {
+                        FactoryBinding::NotDetermined
+                    } else {
+                        binding
+                    };
+                    self.factories.insert(key, state);
+                }
+                None if self.factories.contains_key(&key) => {
+                    self.factories.insert(key, FactoryBinding::NotDetermined);
+                }
+                None => {}
             }
             return;
+        }
+        if self.factories.contains_key(&key) {
+            self.factories
+                .insert(key.clone(), FactoryBinding::NotDetermined);
         }
         // A class the file defines itself is not stored: it stays open to the shape rule.
         let Some(held) = self.held_of(node) else {
             return;
         };
+        let other_branch = conditional_siblings(node, self.source)
+            .into_iter()
+            .any(|branch| {
+                let branch = unwrap(branch);
+                !matches!(branch.kind(), "null" | "undefined") && self.held_of(branch).is_none()
+            });
         let visible = visible_range(node, &key, self.source);
-        self.clients.insert(key, visible, held);
+        self.clients.insert(key.clone(), visible.clone(), held);
+        if other_branch {
+            self.clients.insert(key, visible, Held::Other);
+        }
     }
 
     /// What a `new` expression of an imported class makes: a listed client; an unlisted class
@@ -464,7 +497,7 @@ impl<'s, 't> File<'s, 't> {
                     .iter()
                     .any(|f| names_export(&path, f))
             })
-            .map(|sdk| FactoryBinding {
+            .map(|sdk| FactoryBinding::Factory {
                 sdk,
                 base_url: values::has_option(call, &["baseURL"], self.source),
             })
@@ -772,6 +805,49 @@ fn branch_of_conditional(parent: Node<'_>, value: Node<'_>, source: &str) -> boo
             matches!(operator, "??" | "||" | "&&") && (is_field("left") || is_field("right"))
         }
         _ => false,
+    }
+}
+
+/// The branch of each conditional expression or logical fallback that `node` is not, along the
+/// walk from the construction to the variable it is stored in.
+fn conditional_siblings<'t>(node: Node<'t>, source: &str) -> Vec<Node<'t>> {
+    let mut siblings = Vec::new();
+    let mut value = node;
+    let mut parent = value.parent();
+    while let Some(p) = parent {
+        if branch_of_conditional(p, value, source) {
+            if let Some(sibling) = sibling_branch(p, value) {
+                siblings.push(sibling);
+            }
+        } else if !matches!(
+            p.kind(),
+            "await_expression"
+                | "parenthesized_expression"
+                | "as_expression"
+                | "satisfies_expression"
+                | "non_null_expression"
+        ) {
+            break;
+        }
+        value = p;
+        parent = value.parent();
+    }
+    siblings
+}
+
+/// The other result branch of a ternary expression or a logical fallback.
+fn sibling_branch<'t>(parent: Node<'t>, value: Node<'t>) -> Option<Node<'t>> {
+    let is = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|f| f.id() == value.id())
+    };
+    match parent.kind() {
+        "ternary_expression" if is("consequence") => parent.child_by_field_name("alternative"),
+        "ternary_expression" if is("alternative") => parent.child_by_field_name("consequence"),
+        "binary_expression" if is("left") => parent.child_by_field_name("right"),
+        "binary_expression" if is("right") => parent.child_by_field_name("left"),
+        _ => None,
     }
 }
 
