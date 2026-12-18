@@ -7,7 +7,9 @@
 # main, a feat/ branch or another agent name, history that does not descend from the start commit,
 # a protected path (plain, renamed away, non-ASCII, added then removed); failure paths (push
 # rejected, PR creation fails, agent exit code, no result, smoke) still post the usage comment;
-# the report treats the result JSON as untrusted. Leaves the temp folder.
+# the report treats the result JSON as untrusted; one PR per story (a fix round fast-forwards the
+# story's branch and comments on its one bot PR; a moved branch or an unreadable lookup stops; an
+# untrusted or missing PR is a first round). Leaves the temp folder.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 CHECK="$here/agent-build-check.sh"
@@ -35,6 +37,16 @@ case "$1 $2" in
       shift
     done
     echo "https://github.com/o/r/pull/99" ;;
+  "pr comment")
+    [ -z "${STUB_FAIL_PR_COMMENT:-}" ] || { echo "stub: pr comment failed" >&2; exit 1; }
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --body-file ]; then cat "$2" >> "$STUB_PR_COMMENT_LOG"; echo "=====" >> "$STUB_PR_COMMENT_LOG"; fi
+      shift
+    done ;;
+  "api repos/"*"/pulls?"*)
+    # The open-PR lookup of a fix round: the answer is the file STUB_PULLS_FILE (none: an empty answer).
+    [ -z "${STUB_FAIL_PULLS:-}" ] || { echo "stub: pulls lookup refused" >&2; exit 1; }
+    [ -z "${STUB_PULLS_FILE:-}" ] || cat "$STUB_PULLS_FILE" ;;
   "api repos/"*)
     [ -z "${STUB_FAIL_API:-}" ] || { echo "stub: api call refused" >&2; exit 1; } ;;
   "workflow run")
@@ -47,6 +59,7 @@ export PATH="$base/bin:$PATH"
 export STUB_GH_LOG="$base/gh.log"
 export STUB_COMMENT_LOG="$base/comments.log"
 export STUB_PR_BODY_LOG="$base/prbody.log"
+export STUB_PR_COMMENT_LOG="$base/prcomment.log"
 
 git init -q --bare -b main "$base/origin.git"
 git clone -q "$base/origin.git" "$base/repo" 2>/dev/null
@@ -396,6 +409,125 @@ MODEL_ID='deepseek/a b' PROV=openrouter publish && fail "a bad model id was publ
 if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "a PR was opened for a bad model id"; fi
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no usage comment for a bad model id"
 : > "$base/prbody.log"
+
+# One PR per story (owner, 2026-12-18). A fix round is a build whose base is this issue's own agent
+# branch with exactly one open PR on it, opened by the Actions bot from this repository, whose base is
+# not an agent branch. It pushes onto that branch as a fast-forward and comments on that PR; it never
+# opens a second PR. Anything else is a first round.
+FIX=agent/7-444
+# pulls_answer <login> <head repo> <pr base> [head ref]: one open PR on FIX, written to pulls.json
+pulls_answer() {
+  printf '[{"number":42,"state":"open","user":{"login":"%s"},"head":{"ref":"%s","repo":{"full_name":"%s"}},"base":{"ref":"%s"},"body":"EXISTING PR BODY\\n\\nRefs #7."}]\n' \
+    "$1" "${4:-$FIX}" "$2" "$3" > "$base/pulls.json"
+}
+printf '#!/usr/bin/env bash\ncat "$3" > "%s/precheck-body.txt"\nexit 0\n' "$base" > "$base/bin/precheck-copy"; chmod +x "$base/bin/precheck-copy"
+fix_setup() { # FIX on origin is one commit past START; the bundle is one more commit on top of it
+  reset_origin
+  git checkout -q -B fixbase "$START"; echo first >> f; git commit -q -am "first round" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+  git push -q origin "fixbase:refs/heads/$FIX"
+  git checkout -q "$BASE"; git branch -q -D fixbase; git fetch -q --prune origin
+  FIX_START="$(git rev-parse "origin/$FIX")"
+  FEAT_SAVE="$START"; START="$FIX_START"; make_bundle agent/7-555 "fix round"; START="$FEAT_SAVE"
+  FIX_TIP="$(git bundle list-heads "$base/a.bundle" | awk '{print $1}')"
+  : > "$base/gh.log"; : > "$base/comments.log"; : > "$base/prcomment.log"; : > "$base/prbody.log"; rm -f "$base/precheck-body.txt"
+}
+fix_publish() { BASE="$FIX" START_SHA="$FIX_START" STUB_PULLS_FILE="$base/pulls.json" PRECHECK="$base/bin/precheck-copy" publish; }
+origin_ref() { git -C "$base/origin.git" rev-parse --verify --quiet "refs/heads/$1" || echo none; }
+
+# (a) a fix round onto the existing bot PR: one fast-forward push onto FIX, no new PR, a comment on PR
+# 42, CI (light) and Script tests on FIX, Red first on feat with pr=42 and the new head
+fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE"
+fix_publish || fail "fix round: publish failed: $(cat "$base/out")"
+[ "$(origin_ref "$FIX")" = "$FIX_TIP" ] || fail "fix round: $FIX was not moved to the new tip"
+[ "$(origin_ref agent/7-555)" = none ] || fail "fix round: a new branch agent/7-555 was pushed"
+grep -q '\[pr\] \[create\]' "$base/gh.log" && fail "fix round: a second PR was opened"
+grep -qF "[api] [repos/o/r/pulls?head=o:$FIX&state=open]" "$base/gh.log" || fail "fix round: the open PR on $FIX was not looked up: $(grep api "$base/gh.log")"
+grep -qF '[pr] [comment] [42] [--repo] [o/r] [--body-file]' "$base/gh.log" || fail "fix round: no comment on the existing PR"
+grep -qF "$FIX_TIP" "$base/prcomment.log" || fail "fix round: the PR comment does not name the new head"
+grep -qF 'run 555' "$base/prcomment.log" || fail "fix round: the PR comment does not name the run"
+grep -qF "[workflow] [run] [ci.yml] [--repo] [o/r] [--ref] [$FIX] [-f] [scope=light]" "$base/gh.log" || fail "fix round: ci.yml light was not dispatched on $FIX"
+grep -qF "[workflow] [run] [script-tests.yml] [--repo] [o/r] [--ref] [$FIX]" "$base/gh.log" || fail "fix round: script-tests.yml was not dispatched on $FIX"
+grep -qF "[workflow] [run] [red-first.yml] [--repo] [o/r] [--ref] [feat/audit-report-export] [-f] [pr=42] [-f] [head=$FIX_TIP]" "$base/gh.log" || fail "fix round: red-first.yml was not dispatched with pr=42 and the new head"
+[ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 3 ] || fail "fix round: expected exactly three dispatches"
+grep -qF '[ui-checks.yml]' "$base/gh.log" && fail "fix round: ui-checks.yml was dispatched"
+grep -qF "[api] [repos/o/r/statuses/$FIX_TIP]" "$base/gh.log" || fail "fix round: no agent-precheck status on the new tip"
+grep -qF 'EXISTING PR BODY' "$base/precheck-body.txt" || fail "fix round: the precheck did not read the existing PR's body"
+grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "fix round: no usage comment"
+grep -qF 'pull request 42' "$base/comments.log" || fail "fix round: the usage comment does not name the existing PR"
+
+# (b) FIX moved since the build started: the fast-forward push is rejected, nothing else is pushed,
+# no PR, no comment on the PR, no dispatch, a note, a red run. Once with a stale clone (the push is the
+# only guard) and once with the move fetched.
+for fetched in no yes; do
+  fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE"
+  git checkout -q -B mover "$FIX_START"; echo moved >> f; git commit -q -am "someone else"; git push -q origin "mover:refs/heads/$FIX"
+  MOVED="$(git rev-parse mover)"; git checkout -q "$BASE"; git branch -q -D mover
+  [ "$fetched" = no ] || git fetch -q origin
+  fix_publish && fail "moved base ($fetched fetched): publish ended green"
+  [ "$(origin_ref "$FIX")" = "$MOVED" ] || fail "moved base ($fetched fetched): $FIX was changed"
+  [ "$(origin_ref agent/7-555)" = none ] || fail "moved base ($fetched fetched): a new branch was pushed"
+  grep -q '\[pr\] \[create\]' "$base/gh.log" && fail "moved base ($fetched fetched): a PR was opened"
+  grep -q '\[pr\] \[comment\]' "$base/gh.log" && fail "moved base ($fetched fetched): the PR was commented"
+  grep -q '\[workflow\] \[run\]' "$base/gh.log" && fail "moved base ($fetched fetched): a workflow was dispatched"
+  grep -qF 'moved' "$base/comments.log" || fail "moved base ($fetched fetched): the note does not say the branch moved"
+done
+
+# (c) the PR lookup cannot be read (refused or not a list): stop, nothing pushed or opened, a note
+for how in refused object; do
+  fix_setup
+  if [ "$how" = refused ]; then
+    BASE="$FIX" START_SHA="$FIX_START" STUB_FAIL_PULLS=1 PRECHECK="$base/bin/precheck-copy" publish && fail "unreadable lookup ($how): publish ended green"
+  else
+    echo '{"message":"Not Found"}' > "$base/pulls.json"
+    fix_publish && fail "unreadable lookup ($how): publish ended green"
+  fi
+  [ "$(origin_ref "$FIX")" = "$FIX_START" ] || fail "unreadable lookup ($how): $FIX was changed"
+  [ "$(origin_ref agent/7-555)" = none ] || fail "unreadable lookup ($how): a new branch was pushed"
+  grep -q '\[pr\] \[create\]' "$base/gh.log" && fail "unreadable lookup ($how): a PR was opened"
+  grep -q '\[workflow\] \[run\]' "$base/gh.log" && fail "unreadable lookup ($how): a workflow was dispatched"
+  grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "unreadable lookup ($how): no usage comment"
+  grep -qF 'could not be read' "$base/comments.log" || fail "unreadable lookup ($how): the note does not say the lookup failed"
+done
+
+# (d) no open PR on FIX (a readable empty answer): a first round with a new branch and a new PR; the
+# note says why
+fix_setup; echo '[]' > "$base/pulls.json"
+fix_publish || fail "no open PR: publish failed: $(cat "$base/out")"
+[ "$(origin_ref "$FIX")" = "$FIX_START" ] || fail "no open PR: $FIX was changed"
+[ "$(origin_ref agent/7-555)" = "$FIX_TIP" ] || fail "no open PR: the new branch was not pushed"
+grep -qF "[pr] [create] [--repo] [o/r] [--draft] [--base] [$FIX] [--head] [agent/7-555]" "$base/gh.log" || fail "no open PR: no new draft PR"
+grep -q '\[pr\] \[comment\]' "$base/gh.log" && fail "no open PR: a PR was commented"
+grep -qF "No open pull request on $FIX" "$base/comments.log" || fail "no open PR: the note does not say why a new PR was opened"
+
+# (e) never pushed onto: a PR on FIX by someone other than the bot, from a fork, on an agent base or
+# on another head; two open PRs; a base that belongs to another issue (no lookup at all)
+not_fix() { # <label>: a first round, FIX untouched, a new PR
+  fix_publish || fail "$1: publish failed: $(cat "$base/out")"
+  [ "$(origin_ref "$FIX")" = "$FIX_START" ] || fail "$1: $FIX was pushed onto"
+  [ "$(origin_ref agent/7-555)" = "$FIX_TIP" ] || fail "$1: the new branch was not pushed"
+  grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "$1: no new PR"
+  grep -q '\[pr\] \[comment\]' "$base/gh.log" && fail "$1: a PR was commented"
+  grep -qF 'not a fix round' "$base/comments.log" || fail "$1: the note does not say why"
+}
+fix_setup; pulls_answer zernst3 o/r "$BASE"; not_fix "a PR by the owner, not the bot"
+fix_setup; pulls_answer someone o/r "$BASE"; not_fix "a PR by a stranger"
+fix_setup; pulls_answer 'github-actions[bot]' evil/r "$BASE"; not_fix "a PR from a fork"
+fix_setup; pulls_answer 'github-actions[bot]' o/r agent/7-333; not_fix "a PR whose base is an agent branch"
+fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE" agent/7-999; not_fix "a PR whose head is another branch"
+fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE"
+sed 's/^\[\(.*\)\]$/[\1,\1]/' "$base/pulls.json" > "$base/pulls2.json"; mv "$base/pulls2.json" "$base/pulls.json"
+not_fix "two open PRs on the branch"
+for other in agent/8-444 agent/77-444 agent/7-444/x; do
+  reset_origin; git push -q origin "$START:refs/heads/$other"; git fetch -q --prune origin
+  make_bundle agent/7-555 other; : > "$base/gh.log"; : > "$base/prcomment.log"
+  pulls_answer 'github-actions[bot]' o/r "$BASE" "$other"
+  BASE="$other" STUB_PULLS_FILE="$base/pulls.json" publish || fail "base $other: publish failed: $(cat "$base/out")"
+  grep -q 'pulls?' "$base/gh.log" && fail "base $other: an open PR was looked up for another issue's branch"
+  [ "$(origin_ref "$other")" = "$START" ] || fail "base $other: it was pushed onto"
+  grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "base $other: no new PR"
+  grep -q '\[pr\] \[comment\]' "$base/gh.log" && fail "base $other: a PR was commented"
+done
+reset_origin; : > "$base/prbody.log"
 
 # failure paths still comment, and the run ends red
 make_bundle agent/7-555 ok

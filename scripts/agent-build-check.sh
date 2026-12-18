@@ -17,6 +17,10 @@
 #
 # On success it fetches the tip into refs/agent-bundle/tip and prints the tip sha as the last
 # line. Tested by scripts/test-agent-build-publish.sh. Kept to bash 3.2.
+#
+# The bundle's ref name is the agent's local branch, in every round. In a fix round (one PR per story)
+# publish pushes the tip onto <base-ref>'s branch instead of a new one; that push is a plain
+# fast-forward, so it also refuses a base that moved past <start-sha> during the build.
 
 set -euo pipefail
 export LC_ALL=C

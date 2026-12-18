@@ -140,6 +140,30 @@ before any real brief.
    and comments the usage on the issue. A refused bundle, a rejected push, a failed PR creation or
    a failed agent never skip the comment; they turn the run red after it.
 
+**One PR per story (fix rounds, owner 2026-12-18).** A fix round is dispatched with `base` set to the
+story's existing branch, `agent/<issue>-<old_run_id>`. It no longer opens a second PR. Publish treats a
+build as a fix round when `base` is `agent/<issue>-<n>` for the SAME issue and the open-PR lookup
+(`gh api repos/<repo>/pulls?head=<owner>:<base>&state=open`) answers exactly one PR whose head is that
+branch in this repository (not a fork), opened by `github-actions[bot]`, whose base is not an `agent/`
+branch. Then it pushes the checked tip onto `base` as a plain fast-forward (one explicit refspec, never
+forced), opens no PR and comments on the existing PR with the run, the new head sha and the round's
+summary (by `--body-file`). It records `agent-precheck` on the new head against the existing PR's body
+and dispatches `ci.yml` (light, with the same full-suite fallback) and `script-tests.yml` on `base`,
+and `red-first.yml` on the trusted branch picked from the existing PR's base, with that PR's number and
+the new head. The usage comment names the PR. Fail closed:
+- the branch moved since the build started: the push is rejected, nothing else is pushed, the PR is
+  left as it was, the usage comment says so and the run is red; dispatch the round again;
+- the lookup cannot be read (refused or not a list): nothing is pushed or opened, the usage comment
+  says so and the run is red; it never falls back to a second PR;
+- no open PR, more than one or one that fails the trust rule (another author, a fork, an `agent/`
+  base, another head): a first round as below (a new branch and a new draft PR); the usage comment
+  says why it was not a fix round.
+
+A first round (a `feat/` or `main` base, another issue's agent branch) and a merge round (dispatched
+from feat) are unchanged: a new branch `agent/<issue>-<run_id>` and a new draft PR. The publish job
+needs no new permission for this: the push is `contents: write`, the lookup and the PR comment are
+`pull-requests: write`.
+
 A PR opened with the workflow's own token does not start a normal run, but a `workflow_dispatch` made
 with that token does ("`workflow_dispatch` and `repository_dispatch` events always create workflow
 runs"). So after the draft PR is opened the publish job runs `gh workflow run <file> --ref
@@ -390,7 +414,8 @@ results, statuses and check conclusions at the head sha); and `base-ci.txt` (the
 statuses at the tip of the PR's base branch, marked with that sha, so a red the base shares can be
 told from one the PR caused). Only the owner's and the Actions bot's comments are kept (each other one becomes a
 `comment by <login> left out` line), and a linked issue not opened by the owner is skipped, with a
-note in its place. Each round is a new PR, so for each linked issue the gate also saves the review
+note in its place. A fix round now lands on the story's one PR ("One PR per story" above), so its
+earlier verdicts are in that PR's own comments; stories from before that rule have a PR per round, so for each linked issue the gate also saves the review
 comments of that issue's earlier PRs (open or closed, found from the issue's timeline, owner and
 Actions bot only, the bot's pre-reviews left out) as `earlier-reviews.md`: a fix round reads the
 earlier verdict there. With no earlier PRs the file is the single line `no earlier reviews`; a fetch
