@@ -228,6 +228,35 @@ ci_run_kind() { # run-id
     else error("not a job list") end' 2> /dev/null
 }
 
+# The number of crates a light run tested, from the name of a step of its light job ("Light set crates:
+# <n>", written by ci.yml from the scope job's count): a number, or "unknown" when it cannot be read.
+# Never a reason to refuse (#1448).
+ci_light_crates() { # run-id
+  local n
+  n="$(gh api --paginate "repos/${REPO}/actions/runs/${1}/jobs?filter=latest&per_page=100" 2> /dev/null \
+    | jq -s -r '[.[].jobs[]? | select(.name == "Changed crate tests (light set)") | .steps[]?.name
+        | select(test("^Light set crates: [0-9]{1,6}$")) | sub("^Light set crates: "; "")] | if length == 1 then .[0] else "unknown" end' 2> /dev/null)" || n=""
+  case "$n" in '' | *[!0-9]*) echo unknown ;; *) echo "$n" ;; esac
+}
+
+# Whether an earlier completed CI run at this head was a red FULL run: its conclusion is failure or
+# timed_out and a test partition or long test job of it ran (was not skipped). Prints the run id of the
+# first such run, or nothing. Returns 1 when a run's jobs cannot be read (the caller refuses).
+earlier_red_full_run() { # runs-json current-run-id
+  local id raw hit
+  for id in $(printf '%s' "$1" | jq -r --arg cur "$2" '[ .[] | select(((.path // "") | sub("@.*$"; "") | split("/") | last) == "ci.yml"
+      and (.id | tostring) != $cur and .status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out")) | .id | tostring ] | .[]'); do
+    [[ "$id" =~ ^[0-9]{1,20}$ ]] || return 1
+    raw="$(gh api --paginate "repos/${REPO}/actions/runs/${id}/jobs?filter=latest&per_page=100")" || return 1
+    hit="$(printf '%s' "$raw" | jq -s -r -e 'if length > 0 and all(.[]; type == "object" and (.jobs | type) == "array") then
+        [.[].jobs[] | select(((.name // "") | startswith("Test gate (partition ")) or ((.name // "") | startswith("Test gate (long test ")))
+          | select(.conclusion != "skipped" and .conclusion != null)] | length
+      else error("not a job list") end' 2> /dev/null)" || return 1
+    if [ "$hit" -gt 0 ]; then echo "$id"; return 0; fi
+  done
+  return 0
+}
+
 # The same filter for an earlier PR's comments, which also leaves out the bot's pre-review comments:
 # a pre-review is a cheap first pass and never an earlier verdict of a paid review (#1419).
 keep_trusted_review_comments() {
@@ -516,7 +545,7 @@ for n in $prs; do
   base_runs="$(runs_at "$base_sha")" || refuse "could not read the workflow runs at the tip of ${base_ref}"
   base_statuses="$(statuses_at "$base_sha")" || refuse "could not read the commit statuses at the tip of ${base_ref}"
 
-  head_lines=""; base_lines=""; problems=""; ci_kind=""
+  head_lines=""; base_lines=""; problems=""; ci_kind=""; ci_crates=""
   rm -f "${dir}/ci-kind.txt"
   i=0
   while [ "$i" -lt "${#wf_files[@]}" ]; do
@@ -540,7 +569,10 @@ for n in $prs; do
       case "$kind" in
         light)
           [[ "$head_ref" =~ $agent_branch_re ]] || refuse "the CI run ${hid} at the head ${head_sha} of #${n} is the light set, which is accepted only on an agent/** branch (this head is ${head_ref}); run the full suite"
-          ci_kind="light set" ;;
+          red_full="$(earlier_red_full_run "$head_runs" "$hid")" || refuse "could not read the jobs of an earlier CI run at the head ${head_sha} of #${n}"
+          [ -z "$red_full" ] || refuse "the CI run ${hid} at the head ${head_sha} of #${n} is the light set, but an earlier full CI run (${red_full}) at the same head is red; fix it and run the full suite"
+          ci_kind="light set"
+          ci_crates="$(ci_light_crates "$hid")" ;;
         full) ci_kind="full suite" ;;
         *) refuse "the CI run ${hid} at the head ${head_sha} of #${n} is neither a light set (its changed crate job green, every test partition skipped) nor a full suite (every partition and long test job green); send it back or run the full suite by hand" ;;
       esac
@@ -583,6 +615,7 @@ for n in $prs; do
   {
     echo "head sha: ${head_sha}"
     [ -z "$ci_kind" ] || echo "CI: ${ci_kind}"
+    [ -z "$ci_crates" ] || echo "CI crates: ${ci_crates}"
     printf '%s' "$head_lines"
     if [ "$allow_red" = true ]; then
       echo "allow_red used by ${owner}. Reason: ${allow_red_reason}"

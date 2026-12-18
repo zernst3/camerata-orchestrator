@@ -265,7 +265,11 @@ succeeded and every test partition and long test job was skipped. It is the full
 partition and long test job succeeded. The gate accepts a green light run only when the head branch is
 `agent/**`; any other mix is refused, and so is a CI run whose jobs cannot be read. `ci.txt` has a
 line `CI: light set` or `CI: full suite`, and the first line of the review comment ends with the same
-words after `| `. A light run on an agent head is never the last word: the gate branch runs the full
+words after `| `. For a light run `ci.txt` also has `CI crates: <n>`, read from the name of a step of the
+light job (`Light set crates: <n>`), or `unknown` when that cannot be read; the count never refuses a
+run. A light run is refused when an earlier full `ci.yml` run at the same head is red (a full run
+whose test partitions or long tests ran and the run failed). The review prompt tells the reviewer
+what `CI: light set` means. A light run on an agent head is never the last word: the gate branch runs the full
 suite before anything reaches the integration branch.
 
 The commit status `agent-precheck` (`REQUIRED_STATUSES`) is required of every agent PR (head branch

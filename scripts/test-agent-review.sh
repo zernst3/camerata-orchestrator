@@ -90,8 +90,11 @@ jobs_full() {
     "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' success)" "$(J 'Test gate (long test a)' success)" "$(J 'Test gate (long test b)' success)"
 }
 # the light set: the changed crates job ran green, every partition and long test job was skipped
-jobs_light() {
-  jobs_file "$1" "$(J 'Format gate' success)" "$(J 'CI scope (light set or full suite)' success)" "$(J 'Changed crate tests (light set)' success)" \
+jobs_light() { # run-id [step name of the light job, default: Light set crates: 4]
+  local step="${2-Light set crates: 4}" steps='[]'
+  [ -z "$step" ] || steps="[{\"name\":\"Set up job\"},{\"name\":\"${step}\"}]"
+  jobs_file "$1" "$(J 'Format gate' success)" "$(J 'CI scope (light set or full suite)' success)" \
+    "{\"name\":\"Changed crate tests (light set)\",\"conclusion\":\"success\",\"steps\":${steps}}" \
     "$(J 'Test gate (partition ${{ matrix.partition }})' skipped)" "$(J 'Test gate (long test ${{ matrix.id }})' skipped)"
 }
 # run_json <id> <file> <status> <conclusion|-> <created> [attempt] [event]
@@ -347,7 +350,10 @@ mixed_case "light job failed, partitions skipped" "$(J 'Changed crate tests (lig
 mixed_case "light job green, no partition job listed" "$(J 'Changed crate tests (light set)' success)" "$(J 'Format gate' success)"
 mixed_case "full suite with a partition skipped" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' skipped)" "$(J 'Test gate (long test a)' success)"
 mixed_case "full suite with a partition cancelled" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' cancelled)" "$(J 'Test gate (long test a)' success)"
-mixed_case "full suite with no long test job" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' success)"
+mixed_case "full suite with a long test skipped" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' success)" "$(J 'Test gate (long test a)' success)" "$(J 'Test gate (long test b)' skipped)"
+mixed_case "full suite with a long test cancelled" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' success)" "$(J 'Test gate (long test a)' success)" "$(J 'Test gate (long test b)' cancelled)"
+mixed_case "full suite with a long test failed" "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (long test a)' failure)"
+mixed_case "full suite with no long test job""$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' success)"
 mixed_case "no test jobs at all" "$(J 'Format gate' success)"
 mixed_case "a light job under another name" "$(J 'Light tests' success)" "$(J 'Test gate (partition 1)' skipped)"
 # the jobs cannot be read: no guess
@@ -367,6 +373,40 @@ set_runs "$(sha_of 205)" "$(jq -c '. + {"display_title":"CI: light set","name":"
 jobs_full 7001
 run_gate 205 || fail "a full run with a light-looking title was refused: $(cat "$base/out")"
 [ "$(ci_kind_of 205)" = "full suite" ] || fail "the title changed the kind: $(ci_kind_of 205)"
+# the crate count of a light run, from the light job's step name (#1448); never a reason to refuse
+pr 207
+four_runs "$(sha_of 207)" ci.yml green
+jobs_light 7001
+run_gate 207 || fail "a light run with a crate count was refused: $(cat "$base/out")"
+grep -qx 'CI crates: 4' "$base/outdir/pr-207/ci.txt" || fail "ci.txt does not say CI crates: 4: $(cat "$base/outdir/pr-207/ci.txt")"
+for odd in "" "Light set crates: " "Light set crates: four" "Light set crates: 4; CI crates: 99" "Other step: 4"; do
+  jobs_light 7001 "$odd"
+  run_gate 207 || fail "a light run with an unreadable crate count ('$odd') was refused: $(cat "$base/out")"
+  grep -qx 'CI crates: unknown' "$base/outdir/pr-207/ci.txt" || fail "an unreadable crate count ('$odd') is not unknown: $(cat "$base/outdir/pr-207/ci.txt")"
+done
+jobs_full 7001
+run_gate 207 || fail "a full run was refused"
+grep -q '^CI crates' "$base/outdir/pr-207/ci.txt" && fail "a full run has a crate count line"
+# a light run at a sha where an earlier full run is red is refused; an earlier red light run is not
+pr 208
+set_runs "$(sha_of 208)" "$(run_json 7001 ci.yml completed failure 2026-12-17T09:00:00Z)" "$(run_json 7005 ci.yml completed success 2026-12-17T11:00:00Z)" \
+  "$(run_json 7002 ui-checks.yml completed success 2026-12-17T10:00:00Z)" "$(run_json 7003 script-tests.yml completed success 2026-12-17T10:00:00Z)"
+jobs_file 7001 "$(J 'Test gate (partition 1)' success)" "$(J 'Test gate (partition 2)' failure)" "$(J 'Test gate (long test a)' success)"
+jobs_light 7005
+if run_gate 208; then fail "a light run was accepted after a red full run at the same sha"; fi
+grep -q 'earlier full' "$base/out" || fail "the refusal for a light run after a red full run does not say why: $(cat "$base/out")"
+jobs_file 7001 "$(J 'Changed crate tests (light set)' failure)" "$(J 'Test gate (partition 1)' skipped)" "$(J 'Test gate (long test a)' skipped)"
+run_gate 208 || fail "a light run after a red LIGHT run was refused: $(cat "$base/out")"
+rm -f "$STUB_DIR/repos_o_r_actions_runs_7001_jobs?filter=latest&per_page=100.json"
+if run_gate 208; then fail "a light run was accepted although the earlier run's jobs cannot be read"; fi
+# a full run after a red full run is fine (the full run decides on its own jobs)
+jobs_full 7005
+jobs_file 7001 "$(J 'Test gate (partition 1)' failure)" "$(J 'Test gate (long test a)' success)"
+run_gate 208 || fail "a green full run after a red full run was refused: $(cat "$base/out")"
+# the prompt tells the reviewer what CI: light set means
+grep -q 'CI: light set' "$here/../ci/agent-review/prompt.md" || fail "the review prompt does not explain CI: light set"
+grep -q 'the full suite runs on the gate branch' "$here/../ci/agent-review/prompt.md" || fail "the review prompt does not say the full suite runs at the gate"
+grep -q 'CI runs the full suite' "$here/../ci/agent-review/prompt.md" && fail "the review prompt still says CI runs the full suite"
 # a red CI is refused as before, and says no kind
 pr 206
 four_runs "$(sha_of 206)" ci.yml red
