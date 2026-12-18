@@ -434,7 +434,7 @@ pub(super) async fn run_prose_lens(
     );
     let (parts, fit) = request_budget::fit_chunks(&[files], None, nonce, budget);
     if fit.parts_added > 0 {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] {repo} {}: the repository is over the model's context window and \
              is read in {} parts",
             lens.title(),
@@ -749,10 +749,11 @@ pub(super) async fn run_security_passes(
     );
     let (parts, fit) = request_budget::fit_chunks(chunks, None, nonce, budget);
     if fit.parts_added > 0 {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] {repo} deep security: {} chunk(s) were over the model's context \
              window and were split into {} more part(s)",
-            fit.chunks_split, fit.parts_added
+            fit.chunks_split,
+            fit.parts_added
         );
         if let Some(m) = meter {
             m.record_request_splits(crate::stage_telemetry::RequestSplits {

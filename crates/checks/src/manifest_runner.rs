@@ -76,7 +76,7 @@ impl ManifestCheckRunner {
             Ok(Some(m)) => {
                 let n = m.in_loop_checks().count();
                 if n > 0 {
-                    eprintln!(
+                    crate::print::errln!(
                         "[camerata-checks] manifest: {} in_loop check(s) loaded from {}/.camerata/checks.toml",
                         n,
                         worktree.display()
@@ -85,7 +85,7 @@ impl ManifestCheckRunner {
                 Self::from_manifest(Some(m))
             }
             Ok(None) => {
-                eprintln!(
+                crate::print::errln!(
                     "[camerata-checks] manifest: no .camerata/checks.toml found at {}; \
                      skipping manifest checks",
                     worktree.display()
@@ -93,7 +93,7 @@ impl ManifestCheckRunner {
                 Self::from_manifest(None)
             }
             Err(e) => {
-                eprintln!(
+                crate::print::errln!(
                     "[camerata-checks] manifest: WARNING — {} — treating as zero manifest checks",
                     e
                 );
@@ -166,7 +166,7 @@ impl CheckRunner for ManifestCheckRunner {
                              Skipping check to avoid false-green.",
                             check.id, check.name, tool, reported, pinned_version, install_hint
                         );
-                        eprintln!("{msg}");
+                        crate::print::errln!("{msg}");
                         outcome.violated.push(RuleId(check.id.clone()));
                         outcome.push_diagnostics(&msg);
                         // Do NOT run the check command — its output is not trustworthy.
@@ -183,7 +183,7 @@ impl CheckRunner for ManifestCheckRunner {
                              or could not be queried ({}){} Skipping check.",
                             check.id, check.name, tool, reason, install_hint
                         );
-                        eprintln!("{msg}");
+                        crate::print::errln!("{msg}");
                         outcome.violated.push(RuleId(check.id.clone()));
                         outcome.push_diagnostics(&msg);
                         // Do NOT run the check command — tool is absent/broken.
@@ -197,7 +197,7 @@ impl CheckRunner for ManifestCheckRunner {
                              check; it was not run.",
                             check.id, check.name, reason
                         );
-                        eprintln!("{msg}");
+                        crate::print::errln!("{msg}");
                         outcome.violated.push(RuleId(check.id.clone()));
                         outcome.push_diagnostics(&msg);
                         continue;
@@ -214,9 +214,10 @@ impl CheckRunner for ManifestCheckRunner {
                 Ok(out) => {
                     // Non-zero exit = violation. Report under the check's rule id AND
                     // forward the command's captured output as diagnostics.
-                    eprintln!(
+                    crate::print::errln!(
                         "[camerata-checks] manifest check {} ({}) failed (non-zero exit)",
-                        check.id, check.name
+                        check.id,
+                        check.name
                     );
                     outcome.violated.push(RuleId(check.id.clone()));
                     let diag = out.combined.trim();
@@ -232,9 +233,11 @@ impl CheckRunner for ManifestCheckRunner {
                     // continue — we do NOT fail-close the whole run for a missing
                     // custom script; a missing built-in (e.g. cargo) would already
                     // have failed the built-in runner. The manifest check is ADDITIVE.
-                    eprintln!(
+                    crate::print::errln!(
                         "[camerata-checks] manifest check {} ({}) could not run: {}; skipping",
-                        check.id, check.name, e
+                        check.id,
+                        check.name,
+                        e
                     );
                 }
             }

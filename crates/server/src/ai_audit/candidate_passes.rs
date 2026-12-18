@@ -240,7 +240,7 @@ async fn plan_unit(
         // A fallback is stated whether or not a meter is attached: a scan that quietly sent whole
         // files where it promised excerpts is a cost surprise nobody can find.
         if let ChunkVerdict::Fallback(reason) = verdict {
-            eprintln!(
+            crate::print::errln!(
                 "[camerata-server] candidate prefilter: {repo} {} chunk {} [{}] falls back to \
                  whole files: {reason}",
                 unit.label,

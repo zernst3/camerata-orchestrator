@@ -1385,7 +1385,7 @@ where
             }
             Err(e) => {
                 consecutive_failures += 1;
-                eprintln!(
+                crate::print::errln!(
                     "[camerata-server] batch poll failed ({consecutive_failures}/\
                      {max_consecutive_failures} consecutive failures): {e}"
                 );
@@ -1553,7 +1553,7 @@ pub(super) async fn run_passes_batch(
                 nonce,
             );
             if let Some(exact) = llm.count_input_tokens(&sample_req, &model).await {
-                eprintln!(
+                crate::print::errln!(
                     "[camerata-server] batch mode: exact input-token count for chunk {} rule-batch \
                      {} = {exact} tokens (via count_tokens; {} total (chunk,batch) pairs this run)",
                     first.ci,
@@ -1618,7 +1618,7 @@ pub(super) async fn run_passes_batch(
             })
             .collect();
         if !failed.is_empty() {
-            eprintln!(
+            crate::print::errln!(
                 "[camerata-server] batch mode: {} item(s) errored, expired or went missing; \
                  resubmitting them once in a follow-up batch",
                 failed.len()
@@ -1935,7 +1935,7 @@ pub(super) fn reassemble_batch_passes(
                     .get(&custom_id)
                     .cloned()
                     .unwrap_or_else(|| format!("batch item {custom_id} missing from results"));
-                eprintln!(
+                crate::print::errln!(
                     "[camerata-server] batch item {custom_id} (chunk {ci}, rule-batch {bi}) \
                      failed: {reason}"
                 );

@@ -212,7 +212,7 @@ impl OpenRouterCompleter {
         let or_cache_discount = v["cache_discount"].as_f64();
         if let Some(d) = or_cache_discount {
             if d > 0.0 {
-                eprintln!(
+                crate::print::errln!(
                     "[camerata-llm] OpenRouter cache_discount={d:.2} for session={} model={model_returned}",
                     self.session_id
                 );

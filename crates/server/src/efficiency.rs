@@ -183,7 +183,7 @@ impl EfficiencyConfig {
     /// stop a scan, and the log says why a measure the operator tried to disable is still on.
     pub fn from_env_or_default() -> Self {
         Self::from_env().unwrap_or_else(|e| {
-            eprintln!("[camerata-server] {e}; running with every efficiency measure ON");
+            crate::print::errln!("[camerata-server] {e}; running with every efficiency measure ON");
             Self::default()
         })
     }

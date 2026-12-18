@@ -577,7 +577,7 @@ pub(super) fn mark_discarded_invented_rows(
         marked.push(format!("{} at {}:{}", f.rule_id, f.path, f.line));
     }
     if !marked.is_empty() {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] {repo}: threw out {} finding(s) the model's own text said to discard (kept, marked): {}",
             marked.len(),
             marked.join("; ")

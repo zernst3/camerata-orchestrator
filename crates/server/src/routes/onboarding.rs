@@ -2010,7 +2010,7 @@ pub(crate) async fn generate_ci_workflow(
         Ok(Some(m)) => m,
         Ok(None) => camerata_checks::CheckManifest::default(),
         Err(e) => {
-            eprintln!(
+            crate::print::errln!(
                 "[camerata-server] generate-ci-workflow: manifest parse error: {}; \
                  generating without manifest checks",
                 e

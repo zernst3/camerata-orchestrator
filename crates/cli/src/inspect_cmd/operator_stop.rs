@@ -180,7 +180,7 @@ where
                 match camerata_server::failure_report::write_operator_stop(&ledger, &report) {
                     Ok(paths) => paths.map(|(json, _md)| json),
                     Err(e) => {
-                        eprintln!("camerata inspect: could not record the stop: {e}");
+                        crate::errln!("camerata inspect: could not record the stop: {e}");
                         None
                     }
                 }

@@ -664,10 +664,11 @@ pub(super) async fn recommend_alternatives_in(
     );
     let (parts, fit) = request_budget::fit_chunks(read_chunks, None, nonce, digest_budget);
     if fit.parts_added > 0 {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] {repo} alternatives: {} chunk(s) were over the model's context \
              window and were split into {} more part(s)",
-            fit.chunks_split, fit.parts_added
+            fit.chunks_split,
+            fit.parts_added
         );
         if let Some(m) = meter {
             m.record_request_splits(crate::stage_telemetry::RequestSplits {
