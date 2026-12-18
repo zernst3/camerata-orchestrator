@@ -198,12 +198,126 @@ gh workflow run agent-review.yml --ref main -f prs=1305 -f model=fable -f group=
 | Input | Default | Meaning |
 |---|---|---|
 | `prs` | required | 1 to 4 PR numbers, space separated. Open, from a branch of this repository (a fork is refused), each number once. |
-| `model` | `opus` | `opus` maps to `claude-opus-5-5`, `fable` to `claude-fable-5-2` (security, gate and client-facing work). The mapping is in one place, `model_id` in `scripts/agent-review-gate.sh`. **Owner check: confirm both ids are right before the first run**; a wrong id fails the run at the first model call, after the gate. |
+| `model` | `opus` | `opus` maps to `claude-opus-5-5`, `fable` to `claude-fable-5-2` (security, gate and client-facing work). `prereview` is the cheap pre-review (see "The loop, in order" below). The mapping is in one place, `model_id` in `scripts/agent-review-gate.sh`. **Owner check: confirm both ids are right before the first run**; a wrong id fails the run at the first model call, after the gate. |
 | `group` | `true` | `true`: one reviewer session sees every PR (cheaper, and it can see two PRs touching the same file). `false`: one session per PR, each with its own turn and budget cap. |
 | `max_turns` | 120 | Cap on agent turns per session. |
 | `max_budget_usd` | 10 | Cap on one session's spend (soft: one response can pass it; ceiling 50 in the gate). With `group=false` the run can spend up to the cap times the number of PRs. |
+| `allow_red` | `false` | Owner only. `true` lets a review run although a required workflow is missing, running or red at the head. Needs `allow_red_reason`. |
+| `allow_red_reason` | empty | Required with `allow_red`: three words or more on why the red is noise. It is printed into `ci.txt` and into the first line of the review comment. |
 
 The row in the Actions list reads `review #<prs> | <model>`.
+
+**Which model reviews what.** The default `model` is `auto`; setting it to `opus`, `fable` or `sonnet`
+always wins. `sonnet` maps to `claude-sonnet-5-5` in `model_id`, the one place ids are mapped.
+
+| Review | Model with `auto` |
+|---|---|
+| First round of a story | `opus`, or `fable` when the repository variable `FIRST_ROUND_MODEL` says so |
+| Fix round (the issue has a `## ROUND N FIXES` section, N of 2 or more) or merge round (a line of the PR body that is exactly `Replaces PR <n>`, a trailing period allowed) of at most 400 changed code lines | `sonnet` (turn off with `SONNET_FIX_ROUNDS=false`) |
+| The same, over 400 changed code lines (tests excluded; `ROUND_MAX_LINES`) | the first-round model |
+| A fix round with no earlier PR found to diff against | the first-round model |
+| A round whose line count cannot be trusted (the previous head is not an ancestor; the compare holds 300 files or more; the compare could not be read) | the first-round model, with the reason in `round-kind.txt` |
+| A group of PRs | the first-round model unless every PR qualifies for `sonnet` |
+| Final round of a story with the label `fable-final`, or a PR touching `.github/`, `ci/`, `scripts/agent-*`, a gate or guard script, `scripts/red-first*` or `scripts/story-check.sh` | `fable` is required (below) |
+
+The round diff is the new head against the previous round's head (for a merge round, the replaced PR's
+last head), written as `round-diff.patch` next to `earlier-reviews.md`; the gate counts its changed
+code lines from the compare API. The count is trusted only when the previous head is an ancestor of
+the new head (so the compare and the round diff are the same diff) and the answer holds every file
+(the API lists 300 at most); otherwise the more thorough review runs and `round-kind.txt` says why.
+Earlier PRs and the previous round count only when they are in this repository (not a fork) and were
+opened by the Actions bot or the owner, and a merge round replacing any other PR is refused. A
+fix round's `Replaces` line is read only in the body of such a PR, so a stranger's PR cannot change
+which model reviews or what diff it reads. The guarded-path rule checks both the old and the new
+name of a renamed file.
+
+An approval by any model other than `fable` (`sonnet` and `opus` included) of a story that needs a
+Fable final says `needs fable final` in its comment and sets the label `needs-fable-final` instead of
+`review:approve`, and removes a stale `review:approve` or `review:changes`; the story is not ready to
+merge until a Fable review approves it, which sets `review:approve` and clears the label. The gate
+writes `fable-required.txt` with the reason.
+`sonnet` still hunts a fail-open or security bug anywhere in the PR (see the fix-round rule).
+
+**No review until CI is green at the head.** A review spends money, so the gate checks first.
+It refuses without spending anything unless every required workflow has completed with success at the
+exact head sha the review will read. It reads the workflow runs at that sha for every event
+(dispatched runs count) and takes the latest run of each workflow, so an earlier failed attempt does
+not count against a later green one. The required workflows are one setting, `REQUIRED_WORKFLOWS` in
+`scripts/agent-review-gate.sh`, as `Label=file.yml` entries separated by `;`. The default is
+`CI=ci.yml;UI checks (Linux)=ui-checks.yml;Script tests=script-tests.yml`.
+`ci.yml` is always required; any other entry is required once its file exists on the PR's base
+branch. To change the list, set the repository variable `REVIEW_REQUIRED_WORKFLOWS`.
+
+The commit status `agent-precheck` (`REQUIRED_STATUSES`) is required of every agent PR (head branch
+`agent/**`) once `scripts/agent-build-precheck.sh` is on `main`; what the PR's base tip carries does
+not matter, because a first round PR's base never has the status. A pending or error status counts
+as red. A PR that is not an agent PR is not held to it, and `ci.txt` says so.
+
+Red first is required only of a story with a check script, which the gate reads from the `check:script`
+label on the PR's linked issue, never from finding a result. It is matched by the artifact
+`red-first-result-<head sha>`, and trust comes from the run behind it, never from the artifact's name
+or the result file's own fields. The gate reads the run and requires all of: it is this repository's
+`red-first.yml`; it is the run the artifact names; it ran in this repository (not a fork) and its
+head repository id and head sha equal the artifact's; its event is `workflow_dispatch` (a
+`pull_request` run uses the PR's own copy of the workflow, so it never counts); its branch is in
+`RED_FIRST_TRUSTED_REFS` (default `main,feat/audit-report-export`, set in the trusted checkout); and
+it completed with success. Any read failure refuses. A check-script story
+with no such result is refused, and a story without the label needs none (`ci.txt` says
+`not a check:script story`). Red first does not run on `agent/**` bases, so a fix round of a
+check-script story uses the result of that story's first-round head: the lowest numbered earlier PR
+that names the issue, is in this repository (not a fork), is on an `agent/` branch and was opened by
+the Actions bot or the owner. With none, the gate refuses. The first-round PR's current head is
+used, so a branch pushed after its Red first run reads as missing and is refused (fail closed), and
+result artifacts expire after 14 days. #1434 still adds three things: the one shared check that every future
+consumer calls; the tag-named-like-a-branch rule (`ref_type == branch`); the refusal of empty
+`EXPECT_HEAD` and `EXPECT_BASE` in `scripts/red-first.py`.
+
+A refusal prints one line per workflow that is missing, running or red, with the names of the
+failing jobs (job names, not test names), so the operator can paste them into the next round for the
+builder. A query that fails, returns nothing or cannot be parsed refuses too, and a workflow with no
+run at the head counts as missing, never as green. The gate reads the PR's head again at the end,
+and the publish job reads it once more before it comments: a head that moved is refused by the gate,
+and a comment for a head that moved says `HEAD MOVED` in its first line and sets no label.
+
+**The loop, in order.** A story goes through these steps, each one a gate for the next:
+
+1. The builder opens its PR.
+2. `agent-precheck` (the check script) runs and its status is success at the head.
+3. CI is green at the head (the rule above).
+4. A pre-review runs: dispatch with `model=prereview`. It runs the same review prompt on the OpenRouter
+   model named by the repository variable `AGENT_OPENROUTER_MODEL` (the one place that model is
+   set; it must be a `deepseek/` slug), with the same input folder and the same read-only tools,
+   and the OpenRouter key in place of the Anthropic key. Its comment starts `Pre-review (` and
+   records `Head: <sha>`. It sets no `review:` label and is never a review round.
+5. Fix loop. A pre-review that ends `VERDICT: CHANGES` writes its must-fix list to the top of the
+   issue, between `<!-- prereview-fixes:start -->` and `<!-- prereview-fixes:end -->`, as
+   `## PRE-REVIEW FIXES <k> for PR <n>`. Each pre-review replaces that section (it never stacks) and
+   an approval removes it. The model's text is copied with every marker line dropped and every line
+that starts with `#` escaped with a backslash, and round counting reads `## ROUND N FIXES` headings
+only outside that block, so model text can never forge a round. Only issues the
+   owner opened are edited. The builder fixes, steps 2 to 4 repeat.
+6. A paid review (`opus` or `fable`) starts only when the latest pre-review of the PR is by the Actions
+   bot (a `Pre-review (` comment from anyone else is ignored), is for the exact head sha and has
+   exactly one well formed `VERDICT: APPROVE` line. No pre-review, a CHANGES one, one for an older
+   head or one whose verdict does not parse is refused by the gate, which names the pre-review it
+   found or says none.
+
+Two things stop the loop. A pre-review that writes an `OWNER QUESTION:` line labels the issue
+`needs-po`; the gate refuses a pre-review on such an issue until the label is lifted by hand. And the
+safety cap: the gate counts the bot's pre-review comments on all PRs that mention the issue, and at
+the cap it refuses. The `label-stuck` job then labels the issue `prereview-stuck` for the EM to decide.
+Only PRs of this repository opened by the Actions bot or the owner count: a plain issue, another
+repository's PR or a stranger's PR that names the issue changes nothing. A timeline that cannot be
+read refuses the pre-review ("could not count"), never counts as zero. The `Head:` line of a
+pre-review comment is the sha the review read, and is left out when that is unknown. A verdict line
+may be indented, as in the paid review's own check; two verdict lines are unparseable.
+The cap is the repository variable `PREREVIEW_CAP` (default 6). A pre-review run that fails or ends
+with no verdict line leaves no approval, so it blocks the paid review.
+
+**Owner override.** `allow_red=true` with an `allow_red_reason` of three words or more runs the
+review anyway, for a red the owner has ruled is noise. It is owner only in code: the gate refuses
+it unless both the actor and the triggering actor are the repository owner. The reason is printed
+into `ci.txt` and after `allow_red:` in the first line of each review comment.
 
 **Grouping limits and `review-alone`.** At most 4 PRs per run. A PR labeled `review-alone`, or whose
 linked issue is labeled `review-alone`, must be reviewed on its own: the gate refuses any run with
@@ -213,15 +327,31 @@ reviewer's whole attention (a security or gate change, a large diff).
 **What the gate saves for the reviewer** (plain files, no secrets), per PR: the title, the body, the
 base and head refs, the head sha and the age; every linked issue's body (the brief: a closing
 reference or `Refs`, `Closes`, `Fixes` or `Resolves #N` in the PR body, at most 5); the PR's
-comments and the issues' comments (round history and earlier reviews); and the check conclusions at
-the head sha. Only the owner's and the Actions bot's comments are kept (each other one becomes a
+comments and the issues' comments (round history and earlier reviews); `ci.txt` (the workflow
+results, statuses and check conclusions at the head sha); and `base-ci.txt` (the same workflows and
+statuses at the tip of the PR's base branch, marked with that sha, so a red the base shares can be
+told from one the PR caused). Only the owner's and the Actions bot's comments are kept (each other one becomes a
 `comment by <login> left out` line), and a linked issue not opened by the owner is skipped, with a
-note in its place. The agent job then adds, per PR, `diff.patch`, `log.txt`, `merge-tree.txt`,
+note in its place. Each round is a new PR, so for each linked issue the gate also saves the review
+comments of that issue's earlier PRs (open or closed, found from the issue's timeline, owner and
+Actions bot only, the bot's pre-reviews left out) as `earlier-reviews.md`: a fix round reads the
+earlier verdict there. With no earlier PRs the file is the single line `no earlier reviews`; a fetch
+that fails refuses the review. The agent job then adds, per PR, `diff.patch`, `log.txt`, `merge-tree.txt`,
 `changed-files.txt` and each changed file in full under `files/`. The reviewer follows `ci/agent-review/prompt.md`, the EM's checklist: the PR does
 exactly the brief; tests are red first and assert; the docs match; the body claims only what was
 checked; no em dashes and no serial commas; a round-N PR closes every earlier must-fix; the PR
 merges cleanly (the `merge-tree.txt` result against the PR's base branch, naming conflicting files). A PR older
 than 10 days also gets `STILL RELEVANT: yes|no|unsure` with why.
+
+**What is not a must-fix, and fix rounds.** Commit message prose is never a must-fix, a failing
+aggregate job is not a second finding from the job it sums and a prose-only slip in a PR body is a
+non-blocking note unless it is in shipped docs or user-facing text. The reviewer never asks for a
+whole-crate run of `camerata-server`, `camerata` or `camerata-ui` (CI runs the full suite); it may ask
+for a missing filtered run or a missing red-first run. In a fix round it first lists each earlier
+must-fix as fixed or not fixed, and new must-fixes are allowed only for an earlier must-fix not
+fixed, something the round's own diff introduced or a fail-open or security bug anywhere in the PR;
+anything else is a non-blocking note. Non-blocking notes stay non-blocking, so whatever must change
+goes in Must-fix. The prompt lines are pinned by `scripts/test-agent-review.sh`.
 
 **What the comment holds.** Each PR gets one comment that starts with `Automated review (<model>,
 API)`, holds that PR's section (what it does, numbered must-fixes as file:line, scenario and fix,
