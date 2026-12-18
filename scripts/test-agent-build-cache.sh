@@ -65,6 +65,11 @@ printf '%s\n' "$chk" | grep -Eq 'if: *\$\{\{ *!inputs.smoke' || fail "the image 
 imgstep="$(printf '%s\n' "$agent" | awk '/- name: Build or load the test image/{f=1;print;next} f&&/^      - /{exit} f')"
 # the load, the delete and the rebuild are the trusted script's image-load mode, tested below with stubs
 printf '%s\n' "$imgstep" | grep -q 'trusted/scripts/agent-build-cache-key.sh" image-load' || fail "the image step does not run the trusted image-load"
+# a failed image-load or image-check must fail its step through the tee: both steps pin the shell
+# (GitHub's bash default is -eo pipefail) and set pipefail themselves, each on its own
+printf '%s\n' "$imgstep" | grep -Eq '^        shell: bash$' || fail "the image step does not pin shell: bash"
+printf '%s\n' "$imgstep" | grep -q 'set -o pipefail' || fail "the image step does not set pipefail before the tee"
+printf '%s\n' "$chk" | grep -Eq '^        shell: bash$' || fail "the image check step does not pin shell: bash"
 # an old base has no in-test-image.sh: the check step answers build and the image step fails by name
 printf '%s\n' "$chk" | grep -q 'set -o pipefail' || fail "the image check can hide a failing image-check behind tee"
 printf '%s\n' "$chk" | grep -q 'in-test-image.sh' || fail "the image check does not look for the base's in-test-image.sh"

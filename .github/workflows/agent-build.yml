@@ -196,6 +196,7 @@ jobs:
         id: image
         if: ${{ !inputs.smoke }}
         working-directory: work
+        shell: bash
         run: |
           set -o pipefail
           archive_dir="${RUNNER_TEMP}/image-archive"
@@ -212,6 +213,7 @@ jobs:
         # loudly: the report job says so. The trusted script runs the base's own in-test-image.sh in
         # the work tree. With a checked image it loads from the folder; if that load fails the loaded
         # tag is removed, the folder is deleted and the image is built. A failed build fails the step.
+        shell: bash
         run: |
           set -o pipefail
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" image-load "${GITHUB_WORKSPACE}/work" "${RUNNER_TEMP}/image-archive" | tee -a "$GITHUB_STEP_SUMMARY"
