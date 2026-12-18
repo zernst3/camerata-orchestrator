@@ -117,14 +117,19 @@ set_files() {
 pr_body() { jq --arg b "$2" '.body = $b' "$STUB_DIR/repos_o_r_pulls_${1}.json" > "$base/prb.json"; cp "$base/prb.json" "$STUB_DIR/repos_o_r_pulls_${1}.json"; }
 # issue_body <issue> <text>  -> replace the issue's body
 issue_body() { jq --arg b "$2" '.body = $b' "$STUB_DIR/repos_o_r_issues_${1}.json" > "$base/ib.json"; cp "$base/ib.json" "$STUB_DIR/repos_o_r_issues_${1}.json"; }
-# set_compare <from-sha> <to-sha> <file:additions:deletions>...  -> the round diff
+# set_compare <from-sha> <to-sha> <file:additions:deletions>...  -> the round diff (CMP_STATUS and
+# CMP_BEHIND override the answer's status and behind_by; default: the head is ahead, nothing behind)
 set_compare() {
   local from="$1" to="$2" body="" s f a d; shift 2
   for s in "$@"; do
     f="${s%%:*}"; a="${s#*:}"; d="${a#*:}"; a="${a%%:*}"
     body="${body:+$body,}{\"filename\":\"$f\",\"additions\":$a,\"deletions\":$d}"
   done
-  printf '{"files":[%s]}\n' "$body" > "$STUB_DIR/repos_o_r_compare_${from}...${to}.json"
+  printf '{"status":"%s","behind_by":%s,"files":[%s]}\n' "${CMP_STATUS:-ahead}" "${CMP_BEHIND:-0}" "$body" > "$STUB_DIR/repos_o_r_compare_${from}...${to}.json"
+}
+# set_renamed <pr> <new path> <old path>  -> the PR's one changed file, renamed
+set_renamed() {
+  printf '[{"filename":"%s","previous_filename":"%s","status":"renamed"}]\n' "$2" "$3" > "$STUB_DIR/repos_o_r_pulls_${1}_files.json"
 }
 # set_comments <pr> <json-array>  -> the PR's comments
 set_comments() { printf '%s\n' "$2" > "$STUB_DIR/repos_o_r_issues_${1}_comments.json"; }
@@ -722,23 +727,110 @@ xref 200 100
 MODEL=auto run_gate 100 || fail "refused"
 [ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a fix round with no earlier PR was sent to sonnet with no diff base"
 xref 200 99 100
+# a line count that cannot be trusted goes to the first-round model (the more thorough review), with the
+# reason in round-kind.txt: a failed compare, a previous head that is not an ancestor, 300 files or more
 mv "$STUB_DIR/repos_o_r_compare_$(sha_of 99)...$(sha_of 100).json" "$base/cmp.gone"
-if MODEL=auto run_gate 100; then fail "a failed round diff read did not refuse"; fi
-grep -q 'round diff' "$base/out" || fail "a failed round diff read: no reason printed: $(cat "$base/out")"
+MODEL=auto run_gate 100 || fail "a failed round diff read refused instead of using the first-round model: $(cat "$base/out")"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a failed compare did not use the first-round model"
+grep -q 'not trusted' "$base/outdir/pr-100/round-kind.txt" || fail "a failed compare: no reason in round-kind.txt: $(cat "$base/outdir/pr-100/round-kind.txt")"
 mv "$base/cmp.gone" "$STUB_DIR/repos_o_r_compare_$(sha_of 99)...$(sha_of 100).json"
-pass "gate: ROUND 1 is not a fix round, no earlier PR means a full review, a failed round diff read refuses"
+CMP_STATUS=diverged CMP_BEHIND=2 set_compare "$(sha_of 99)" "$(sha_of 100)" 'scripts/a.sh:3:1'
+MODEL=auto run_gate 100 || fail "a diverged compare refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a previous head that is not an ancestor still went to sonnet"
+grep -q 'not an ancestor' "$base/outdir/pr-100/round-kind.txt" || fail "a diverged compare: no reason in round-kind.txt: $(cat "$base/outdir/pr-100/round-kind.txt")"
+CMP_STATUS=diverged CMP_BEHIND=0 set_compare "$(sha_of 99)" "$(sha_of 100)" 'scripts/a.sh:3:1'
+MODEL=auto run_gate 100 || fail "a diverged compare (behind 0) refused"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a compare status other than ahead or identical was trusted"
+CMP_STATUS=ahead CMP_BEHIND=1 set_compare "$(sha_of 99)" "$(sha_of 100)" 'scripts/a.sh:3:1'
+MODEL=auto run_gate 100 || fail "an ahead compare that is behind by one refused"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a compare that is behind the previous head was trusted"
+CMP_STATUS=identical CMP_BEHIND=0 set_compare "$(sha_of 99)" "$(sha_of 100)"
+MODEL=auto run_gate 100 || fail "an identical compare refused"
+[ "$(cat "$base/outdir/model.txt")" = sonnet ] || fail "an identical compare (no change in the round) was not trusted"
+CMP_STATUS=behind CMP_BEHIND=1 set_compare "$(sha_of 99)" "$(sha_of 100)" 'scripts/a.sh:3:1'
+MODEL=auto run_gate 100 || fail "a behind compare refused"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a head behind the previous head still went to sonnet"
+many=""; k=0; while [ "$k" -lt 300 ]; do many="${many} f${k}.sh:1:0"; k=$((k + 1)); done
+# shellcheck disable=SC2086
+set_compare "$(sha_of 99)" "$(sha_of 100)" $many
+MODEL=auto run_gate 100 || fail "a 300 file compare refused"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a compare of 300 files (the API's limit) was trusted"
+grep -q '300' "$base/outdir/pr-100/round-kind.txt" || fail "a 300 file compare: no reason in round-kind.txt"
+# shellcheck disable=SC2086
+set_compare "$(sha_of 99)" "$(sha_of 100)" $(printf '%s ' $many | cut -d' ' -f1-299)
+MODEL=auto run_gate 100 || fail "a 299 file compare refused"
+[ "$(cat "$base/outdir/model.txt")" = sonnet ] || fail "a compare of 299 files was not trusted"
+set_compare "$(sha_of 99)" "$(sha_of 100)" 'scripts/a.sh:3:1'
+MODEL=auto run_gate 100 || fail "test setup: the restored compare refused"
+[ "$(cat "$base/outdir/model.txt")" = sonnet ] || fail "test setup: the restored compare is not sonnet"
+pass "gate: ROUND 1 is not a fix round, no earlier PR means a full review, an untrusted line count means a full review with the reason saved"
+
+# a higher numbered PR in the timeline is not the previous round
+pr 150
+xref 200 99 100 150
+MODEL=auto run_gate 100 || fail "a later PR in the timeline refused: $(cat "$base/outdir/../out")"
+[ "$(cat "$base/outdir/pr-100/prev-pr.txt")" = 99 ] || fail "a higher numbered PR became the previous round: $(cat "$base/outdir/pr-100/prev-pr.txt")"
+xref 200 100 150
+MODEL=auto run_gate 100 || fail "refused"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "with only a later PR in the timeline the round was not a first round"
+[ ! -e "$base/outdir/pr-100/prev-pr.txt" ] || fail "a later PR was used as the previous round"
+xref 200 99 100
+# a fork PR, or a PR of a stranger, is not the previous round: the next qualifying PR below is
+pr 96; pr 97
+jq '.head.repo.full_name = "someone/fork"' "$STUB_DIR/repos_o_r_pulls_99.json" > "$base/p99.json"
+cp "$STUB_DIR/repos_o_r_pulls_99.json" "$base/p99.keep"; cp "$base/p99.json" "$STUB_DIR/repos_o_r_pulls_99.json"
+xref 200 97 99 100
+set_compare "$(sha_of 97)" "$(sha_of 100)" 'scripts/a.sh:2:2'
+MODEL=auto run_gate 100 || fail "a timeline with a fork PR refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/pr-100/prev-pr.txt")" = 97 ] || fail "a fork PR was taken as the previous round: $(cat "$base/outdir/pr-100/prev-pr.txt")"
+grep -q 'PR #99' "$base/outdir/pr-100/earlier-reviews.md" && fail "a fork PR reached earlier-reviews.md"
+cp "$base/p99.keep" "$STUB_DIR/repos_o_r_pulls_99.json"
+jq '.user.login = "mallory"' "$STUB_DIR/repos_o_r_pulls_99.json" > "$base/p99.json"; cp "$base/p99.json" "$STUB_DIR/repos_o_r_pulls_99.json"
+xref 200 97 99 100
+MODEL=auto run_gate 100 || fail "a timeline with a stranger's PR refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/pr-100/prev-pr.txt")" = 97 ] || fail "a stranger's PR was taken as the previous round: $(cat "$base/outdir/pr-100/prev-pr.txt")"
+cp "$base/p99.keep" "$STUB_DIR/repos_o_r_pulls_99.json"
+MODEL=auto run_gate 100 || fail "refused"
+[ "$(cat "$base/outdir/pr-100/prev-pr.txt")" = 99 ] || fail "test setup: the qualifying PR 99 was not the previous round"
+xref 200 99 100
+pass "gate: the previous round is the highest LOWER numbered PR of this repository by the bot or the owner"
 
 # a merge round: a new PR that replaces an earlier one, diffed against the replaced PR's last head
 pr 98; pr 101
-pr_body 101 "Replaces PR 98. Refs #201"
+pr_body 101 "Replaces PR 98.
+
+Refs #201"
 set_compare "$(sha_of 98)" "$(sha_of 101)" 'scripts/a.sh:5:5'
 MODEL=auto run_gate 101 || fail "a merge round refused: $(cat "$base/out")"
 [ "$(cat "$base/outdir/model.txt")" = sonnet ] || fail "a merge round did not default to sonnet"
 grep -qx 'merge round' "$base/outdir/pr-101/round-kind.txt" || fail "a merge round is not marked"
 [ "$(cat "$base/outdir/pr-101/prev-head-sha.txt")" = "$(sha_of 98)" ] || fail "the merge round's diff base is not the replaced PR's head"
-# a group is reviewed in full when any PR is a first round
+# a group is reviewed in full when any PR is a first round, in either order
 MODEL=auto run_gate "101 7" || fail "a mixed group refused"
 [ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a group with a first round PR went to sonnet"
+MODEL=auto run_gate "7 101" || fail "a mixed group (first round first) refused"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a group of a first round and then a small fix round went to sonnet"
+# only the exact line "Replaces PR <n>" (a trailing period allowed) in a PR of the bot or the owner is a merge round
+for body in 'This replaces 3 calls to the helper' 'Replaces PR 98 and more words' 'See also: Replaces PR 98.' 'replaces pr 98' 'Replaces #98'; do
+  pr_body 101 "$body"
+  MODEL=auto run_gate 101 || fail "refused: $body"
+  grep -qx 'first round' "$base/outdir/pr-101/round-kind.txt" || fail "a body that is not the exact line was taken as a merge round: $body"
+  [ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a body that is not the exact line went to sonnet: $body"
+done
+pr_body 101 "Replaces PR 98"
+MODEL=auto run_gate 101 || fail "refused"
+grep -qx 'merge round' "$base/outdir/pr-101/round-kind.txt" || fail "the exact line without a period is not a merge round"
+jq '.user.login = "mallory"' "$STUB_DIR/repos_o_r_pulls_101.json" > "$base/p101.json"; cp "$base/p101.json" "$STUB_DIR/repos_o_r_pulls_101.json"
+MODEL=auto run_gate 101 || fail "refused"
+grep -qx 'first round' "$base/outdir/pr-101/round-kind.txt" || fail "a stranger's PR that says Replaces PR 98 was a merge round"
+jq '.user.login = "github-actions[bot]"' "$STUB_DIR/repos_o_r_pulls_101.json" > "$base/p101.json"; cp "$base/p101.json" "$STUB_DIR/repos_o_r_pulls_101.json"
+# the replaced PR must be a PR of this repository by the bot or the owner
+jq '.head.repo.full_name = "someone/fork"' "$STUB_DIR/repos_o_r_pulls_98.json" > "$base/p98.json"
+cp "$STUB_DIR/repos_o_r_pulls_98.json" "$base/p98.keep"; cp "$base/p98.json" "$STUB_DIR/repos_o_r_pulls_98.json"
+if MODEL=auto run_gate 101; then fail "a merge round replacing a fork PR was accepted"; fi
+grep -q 'replace' "$base/out" || fail "a fork Replaces target: no reason printed: $(cat "$base/out")"
+cp "$base/p98.keep" "$STUB_DIR/repos_o_r_pulls_98.json"
+MODEL=auto run_gate 101 || fail "test setup: the merge round is refused again after restoring PR 98"
 pass "gate: a merge round counts as a fix round against the replaced PR's last head; a mixed group gets the first-round model"
 
 # Fable final: the label or a path
@@ -759,6 +851,19 @@ for path in crates/x/src/a.rs scripts/test-agent-review.sh docs/GATE_NOTES.md; d
   run_gate 103 || fail "refused"
   [ ! -e "$base/outdir/pr-103/fable-required.txt" ] || fail "the path $path wrongly required a Fable final"
 done
+# a rename OUT of a guarded path (or into one) is a touch of it
+set_renamed 103 docs/moved.md scripts/agent-review-gate.sh
+run_gate 103 || fail "refused"
+[ -f "$base/outdir/pr-103/fable-required.txt" ] || fail "a rename out of a guarded path did not require a Fable final"
+set_renamed 103 .github/workflows/new.yml docs/old.md
+run_gate 103 || fail "refused"
+[ -f "$base/outdir/pr-103/fable-required.txt" ] || fail "a rename into a guarded path did not require a Fable final"
+# the list of the PR's changed files must be readable
+set_files 103 crates/x/src/a.rs
+mv "$STUB_DIR/repos_o_r_pulls_103_files.json" "$base/f103.gone"
+if run_gate 103; then fail "an unreadable list of changed files was accepted"; fi
+grep -q 'files changed' "$base/out" || fail "an unreadable file list: no reason printed: $(cat "$base/out")"
+mv "$base/f103.gone" "$STUB_DIR/repos_o_r_pulls_103_files.json"
 pass "gate: the fable-final label or a .github, ci, agent script, gate or guard path requires a Fable final"
 
 # ---- the review prompt (#1419): the lines are pinned
@@ -1061,6 +1166,16 @@ grep -q 'issues/32/labels -f labels\[\]=review:changes' "$base/gh.log" || fail "
 grep -q 'needs fable final' "$STUB_DIR/posted-32.md" && fail "a CHANGES review says needs fable final"
 grep -q 'issues/33/labels -f labels\[\]=review:approve' "$base/gh.log" || fail "a sonnet approval of an ordinary story lost review:approve"
 grep -q 'needs fable final' "$STUB_DIR/posted-33.md" && fail "an ordinary story needs a Fable final"
+grep -q 'DELETE repos/o/r/issues/31/labels/review%3Aapprove' "$base/gh.log" || fail "a needs-final approval did not remove a stale review:approve"
+grep -q 'DELETE repos/o/r/issues/31/labels/review%3Achanges' "$base/gh.log" || fail "a needs-final approval did not remove a stale review:changes"
+grep -q 'DELETE repos/o/r/issues/31/labels/needs-fable-final' "$base/gh.log" && fail "a sonnet approval cleared needs-fable-final"
+# ruling 6 of #1422: an approval by ANY model that is not Fable (opus included) is not the final
+run_publish MODEL=opus INPUT_DIR="$base/pubin" REVIEW="$base/review7.md" || fail "publish of an opus review failed: $(cat "$base/pub.out")"
+grep -qx 'needs fable final' "$STUB_DIR/posted-31.md" || fail "an opus approval of a Fable-final story does not say needs fable final"
+grep -q 'issues/31/labels -f labels\[\]=needs-fable-final' "$base/gh.log" || fail "an opus approval did not set needs-fable-final"
+grep -q 'issues/31/labels -f labels\[\]=review:approve' "$base/gh.log" && fail "an opus approval of a Fable-final story got review:approve"
+grep -q 'DELETE repos/o/r/issues/31/labels/needs-fable-final' "$base/gh.log" && fail "an opus approval cleared needs-fable-final"
+grep -q 'issues/33/labels -f labels\[\]=review:approve' "$base/gh.log" || fail "an opus approval of an ordinary story lost review:approve"
 run_publish MODEL=fable MODEL_ID=claude-fable-5-2 INPUT_DIR="$base/pubin" REVIEW="$base/review7.md" || fail "publish of a fable review failed: $(cat "$base/pub.out")"
 grep -q 'issues/31/labels -f labels\[\]=review:approve' "$base/gh.log" || fail "a Fable approval of a Fable-final story did not get review:approve"
 grep -q 'DELETE repos/o/r/issues/31/labels/needs-fable-final' "$base/gh.log" || fail "a Fable approval did not clear needs-fable-final"
@@ -1223,9 +1338,13 @@ git -C "$repo" rev-parse refs/review/pr-52 > "$base/in/pr-51/prev-head-sha.txt"
 grep -q '^+four' "$base/in/pr-51/round-diff.patch" || fail "the round diff is not the change from the previous head to this head: $(head -n 20 "$base/in/pr-51/round-diff.patch")"
 grep -q 'ONE' "$base/in/pr-51/round-diff.patch" || fail "the round diff does not start from the previous round's head"
 [ ! -e "$base/in/pr-52/round-diff.patch" ] || fail "a round diff was written for a PR with no previous head"
+# a previous ref at another sha than the gate recorded refuses: the reviewer must read the diff the gate sized
+git -C "$repo" update-ref refs/review/prev-51 "$(git -C "$repo" rev-parse refs/review/pr-51)"
+if ( cd "$repo" && env INPUT_DIR="$base/in" PRS="51" "$MAT" ) > "$base/mat3.out" 2>&1; then fail "a previous ref at another sha did not refuse"; fi
+grep -q 'previous head' "$base/mat3.out" || fail "a previous ref at another sha: no reason printed: $(cat "$base/mat3.out")"
 git -C "$repo" update-ref -d refs/review/prev-51
 if ( cd "$repo" && env INPUT_DIR="$base/in" PRS="51" "$MAT" ) > /dev/null 2>&1; then fail "a missing previous head did not refuse"; fi
-pass "materialize: the round diff is written against the previous round's head, and a missing ref refuses"
+pass "materialize: the round diff is written against the previous round's head, and a missing ref or a ref at another sha refuses"
 
 # ---- the reviewer's file tools are scoped to the input folder (round 3)
 SETTINGS="$here/agent-review-settings.sh"

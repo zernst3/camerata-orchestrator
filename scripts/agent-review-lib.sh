@@ -58,6 +58,15 @@ body_verdict() {
   esac
 }
 
+# Whether a PR (its JSON on stdin) counts as a round of a story: its head is in this repository (not a
+# fork) and it was opened by the Actions bot or the owner. A fork PR or a stranger's PR that names an
+# issue never changes which model reviews or what diff it reads.
+pr_qualifies() { # owner
+  jq -e --arg repo "$REPO" --arg owner "$1" '
+    .head.repo.full_name == $repo
+    and ((.user.login // "") == $owner or (.user.login // "") == "github-actions[bot]")' > /dev/null 2>&1
+}
+
 # The first-round head of a story: the head sha of the lowest numbered PR that mentions the issue, is in
 # this repository (not a fork), was opened by the Actions bot or the owner and is on an agent/ branch.
 # Prints "<pr> <sha>", or nothing when there is none. Fails when a query fails.

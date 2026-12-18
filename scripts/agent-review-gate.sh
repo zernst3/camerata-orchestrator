@@ -361,6 +361,9 @@ for n in $prs; do
     earlier_prs="$(issue_prs "$i")" || refuse "could not list the earlier PRs of issue #${i}"
     for p in $earlier_prs; do
       [ "$p" != "$n" ] || continue
+      # Only a PR of this repository (not a fork) by the bot or the owner is an earlier round.
+      earlier_json="$(gh api "repos/${REPO}/pulls/${p}")" || refuse "could not read the earlier PR #${p} of issue #${i}"
+      printf '%s' "$earlier_json" | pr_qualifies "$owner" || continue
       earlier_found=yes
       if [ "$p" -lt "$n" ] && [ "$p" -gt "$prev_cand" ]; then prev_cand="$p"; fi
       { echo "## Earlier PR #${p} (issue #${i})"; echo; gh api --paginate "repos/${REPO}/issues/${p}/comments" | keep_trusted_review_comments; } \
@@ -378,7 +381,13 @@ for n in $prs; do
   # What kind of round is this (#1422)? A merge round (a new PR that says it replaces an earlier one)
   # counts as a fix round and is diffed against the replaced PR's last head; so is a PR whose issue has a
   # ROUND N FIXES section (N of 2 or more), against the latest earlier PR of that issue.
-  replaced="$(printf '%s' "$pr_json" | jq -r '.body // ""' | grep -oiE 'replaces (pr |#)?[0-9]{1,9}' | head -n 1 | grep -oE '[0-9]+$' || true)"
+  # A merge round is recognised only by a line that is exactly "Replaces PR <n>" (a trailing period
+  # allowed) in the body of a PR opened by the bot or the owner; prose that happens to say "replaces"
+  # is not one.
+  replaced=""
+  if printf '%s' "$pr_json" | pr_qualifies "$owner"; then
+    replaced="$(printf '%s' "$pr_json" | jq -r '.body // ""' | tr -d '\r' | grep -E '^Replaces PR [0-9]{1,9}\.?$' | head -n 1 | grep -oE '[0-9]+' || true)"
+  fi
   round_kind="first round"; prev_pr=""
   if [ -n "$replaced" ] && [ "$replaced" != "$n" ]; then
     round_kind="merge round"; prev_pr="$replaced"
@@ -389,28 +398,51 @@ for n in $prs; do
       round_kind="first round (ROUND ${fix_round} FIXES, but no earlier PR was found to diff against)"
     fi
   fi
-  printf '%s\n' "$round_kind" > "${dir}/round-kind.txt"
   round_ok=no
   if [ -n "$prev_pr" ]; then
     prev_json="$(gh api "repos/${REPO}/pulls/${prev_pr}")" || refuse "could not read the previous round PR #${prev_pr} of #${n}"
+    printf '%s' "$prev_json" | pr_qualifies "$owner" \
+      || refuse "#${n} says it replaces PR #${prev_pr}, which is not a PR of this repository opened by the Actions bot or ${owner}"
     prev_sha="$(printf '%s' "$prev_json" | jq -r '.head.sha // empty')"
     [[ "$prev_sha" =~ ^[0-9a-f]{40}$ ]] || refuse "the previous round PR #${prev_pr} of #${n} has an odd head sha"
-    round_lines="$(gh api --paginate "repos/${REPO}/compare/${prev_sha}...${head_sha}" \
-      | jq -s -e --arg t "$test_path_re" 'if length > 0 and all(.[]; type == "object" and (.files | type) == "array")
-          then [.[].files[]] | unique_by(.filename) | map(select(.filename | test($t) | not))
-               | map((.additions // 0) + (.deletions // 0)) | add // 0
-          else error("not a compare result") end')" \
-      || refuse "could not read the round diff of #${n} against #${prev_pr}"
+    # The round's line count is trusted only when it is the diff the reviewer reads: the previous head must
+    # be an ancestor of this head (then the compare's three dots and the round diff's two dots agree), and
+    # the answer must hold every file (the API lists 300 at most). Otherwise the more thorough review runs.
+    cmp_out="$(gh api --paginate "repos/${REPO}/compare/${prev_sha}...${head_sha}" \
+      | jq -s -r --arg t "$test_path_re" 'if length > 0 and all(.[]; type == "object" and (.files | type) == "array")
+          then ([.[].files[]] | unique_by(.filename)) as $f
+               | [(.[0].status // "unknown"), ((.[0].behind_by // -1) | tostring), ($f | length | tostring),
+                  ($f | map(select(.filename | test($t) | not)) | map((.additions // 0) + (.deletions // 0)) | add // 0 | tostring)]
+               | join(" ")
+          else error("not a compare result") end' 2> /dev/null)" || cmp_out=""
     printf '%s\n' "$prev_pr" > "${dir}/prev-pr.txt"
     printf '%s\n' "$prev_sha" > "${dir}/prev-head-sha.txt"
-    printf '%s\n' "$round_lines" > "${dir}/round-lines.txt"
-    if [ "$round_lines" -le "$round_max_lines" ]; then round_ok=yes; fi
+    untrusted=""
+    if [ -z "$cmp_out" ]; then
+      untrusted="the compare of the previous head with this head could not be read"
+    else
+      read -r cmp_status cmp_behind cmp_files round_lines <<< "$cmp_out"
+      if [ "$cmp_status" != ahead ] && [ "$cmp_status" != identical ]; then
+        untrusted="the previous head is not an ancestor of this head (compare status ${cmp_status})"
+      elif [ "$cmp_behind" != 0 ]; then
+        untrusted="the previous head is not an ancestor of this head (behind by ${cmp_behind})"
+      elif [ "$cmp_files" -ge 300 ]; then
+        untrusted="the compare lists ${cmp_files} files, the API's limit of 300, so the count may be short"
+      fi
+    fi
+    if [ -n "$untrusted" ]; then
+      round_kind="${round_kind} (line count not trusted: ${untrusted}; the first-round model is used)"
+    else
+      printf '%s\n' "$round_lines" > "${dir}/round-lines.txt"
+      if [ "$round_lines" -le "$round_max_lines" ]; then round_ok=yes; fi
+    fi
   fi
+  printf '%s\n' "$round_kind" > "${dir}/round-kind.txt"
   if [ "$round_ok" = no ]; then all_rounds_small=no; fi
 
   # A Fable final is required for a story with the label or a PR touching the guarded paths.
   changed_paths="$(gh api --paginate "repos/${REPO}/pulls/${n}/files" \
-    | jq -s -r 'if length > 0 and all(.[]; type == "array") then .[][].filename else error("not a file list") end')" \
+    | jq -s -r 'if length > 0 and all(.[]; type == "array") then .[][] | .filename, (.previous_filename // empty) else error("not a file list") end')" \
     || refuse "could not read the files changed by #${n}"
   if [ -z "$fable_why" ]; then
     hit="$(printf '%s\n' "$changed_paths" | grep -E "$fable_path_re" | head -n 1 || true)"

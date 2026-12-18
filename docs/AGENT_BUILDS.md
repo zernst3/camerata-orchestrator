@@ -214,18 +214,29 @@ always wins. `sonnet` maps to `claude-sonnet-5-5` in `model_id`, the one place i
 | Review | Model with `auto` |
 |---|---|
 | First round of a story | `opus`, or `fable` when the repository variable `FIRST_ROUND_MODEL` says so |
-| Fix round (the issue has a `## ROUND N FIXES` section, N of 2 or more) or merge round (the PR body says `Replaces PR <n>`) of at most 400 changed code lines | `sonnet` (turn off with `SONNET_FIX_ROUNDS=false`) |
+| Fix round (the issue has a `## ROUND N FIXES` section, N of 2 or more) or merge round (a line of the PR body that is exactly `Replaces PR <n>`, a trailing period allowed) of at most 400 changed code lines | `sonnet` (turn off with `SONNET_FIX_ROUNDS=false`) |
 | The same, over 400 changed code lines (tests excluded; `ROUND_MAX_LINES`) | the first-round model |
 | A fix round with no earlier PR found to diff against | the first-round model |
+| A round whose line count cannot be trusted (the previous head is not an ancestor, 300 files or more, or the compare could not be read) | the first-round model, with the reason in `round-kind.txt` |
 | A group of PRs | the first-round model unless every PR qualifies for `sonnet` |
 | Final round of a story with the label `fable-final`, or a PR touching `.github/`, `ci/`, `scripts/agent-*` or a gate or guard script | `fable` is required (below) |
 
 The round diff is the new head against the previous round's head (for a merge round, the replaced PR's
 last head), written as `round-diff.patch` next to `earlier-reviews.md`; the gate counts its changed
-code lines from the compare API and refuses if it cannot read it. A `sonnet` approval of a story that
-needs a Fable final says `needs fable final` in its comment and sets the label `needs-fable-final`
-instead of `review:approve`; the story is not ready to merge until a Fable review approves it, which
-sets `review:approve` and clears the label. The gate writes `fable-required.txt` with the reason.
+code lines from the compare API. The count is trusted only when the previous head is an ancestor of
+the new head (so the compare and the round diff are the same diff) and the answer holds every file
+(the API lists 300 at most); otherwise the more thorough review runs and `round-kind.txt` says why.
+Earlier PRs and the previous round count only when they are in this repository (not a fork) and were
+opened by the Actions bot or the owner, and a merge round replacing any other PR is refused. A
+fix round's `Replaces` line is read only in the body of such a PR, so a stranger's PR cannot change
+which model reviews or what diff it reads. The guarded-path rule checks both the old and the new
+name of a renamed file.
+
+An approval by any model other than `fable` (`sonnet` and `opus` included) of a story that needs a
+Fable final says `needs fable final` in its comment and sets the label `needs-fable-final` instead of
+`review:approve`, and removes a stale `review:approve` or `review:changes`; the story is not ready to
+merge until a Fable review approves it, which sets `review:approve` and clears the label. The gate
+writes `fable-required.txt` with the reason.
 `sonnet` still hunts a fail-open or security bug anywhere in the PR (see the fix-round rule).
 
 **No review until CI is green at the head.** A review spends money, so the gate checks first, and

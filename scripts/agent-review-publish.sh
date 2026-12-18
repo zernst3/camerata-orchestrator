@@ -156,7 +156,7 @@ else
     # A sonnet approval of a story that needs a Fable final (#1422) is not yet an approval: the comment
     # says "needs fable final" and the label needs-fable-final stands until a Fable review approves.
     needs_final=false
-    if [ "$MODEL" = sonnet ] && [ -n "${INPUT_DIR:-}" ] && [ -s "${INPUT_DIR}/pr-${n}/fable-required.txt" ] \
+    if [ "$MODEL" != fable ] && [ "$MODEL" != prereview ] && [ -n "${INPUT_DIR:-}" ] && [ -s "${INPUT_DIR}/pr-${n}/fable-required.txt" ] \
       && [ "$("$here/agent-review-verdict.sh" "$work/sections/pr-${n}.md" 2> /dev/null || true)" = review:approve ]; then
       needs_final=true
     fi
@@ -188,7 +188,8 @@ else
       if [ "$needs_final" = true ]; then
         if add_label "$n" needs-fable-final; then
           gh api -X DELETE "repos/${REPO}/issues/${n}/labels/review%3Aapprove" > /dev/null 2>&1 || true
-          add_note "#${n}: approved on sonnet, but it needs a Fable final review (label needs-fable-final)."
+          gh api -X DELETE "repos/${REPO}/issues/${n}/labels/review%3Achanges" > /dev/null 2>&1 || true
+          add_note "#${n}: approved on ${MODEL}, but it needs a Fable final review (label needs-fable-final)."
         else
           status=1; add_note "#${n}: the label needs-fable-final could not be set."
         fi
