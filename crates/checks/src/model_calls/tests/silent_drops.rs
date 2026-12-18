@@ -530,3 +530,13 @@ fn round3_python_nested_block_import_binds_nonlocal_name() {
         assert_eq!(operation(&site), Some(Operation::Generation));
     }
 }
+
+/// A module-level const that aliases an imported namespace still names the class it calls.
+#[test]
+fn six_a_namespace_alias_keeps_the_extended_cloud_client() {
+    let site = one("src/a.ts", fixture!("namespace_alias.ts"));
+    assert_eq!(site.model, literal("acme-legacy-ns-alias"));
+    assert_eq!(site.library, "@anthropic-ai/aws-sdk");
+    assert_eq!(operation(&site), Some(Operation::Generation));
+    assert!(provider_reason(&site).contains("AnthropicAws"), "{site:#?}");
+}
