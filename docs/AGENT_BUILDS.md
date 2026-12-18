@@ -261,6 +261,33 @@ verdict's refusal of an untrusted grader ref.
 `scripts/test-workflow-dispatch-triggers.sh` pins the `workflow_dispatch` trigger and the two
 required inputs.
 
+## Which CI set a branch gets (#1448)
+
+An agent round used to get the full suite, about 20 jobs. `ci.yml` has a `workflow_dispatch` input
+`scope` with two values: `full` is the default; the other is `light`. The publish step dispatches `scope=light` on the
+agent branch.
+
+| Branch or run | Set |
+|---|---|
+| a dispatch on `agent/**` with `scope=light` | the light set: `scope` and `changed-crates` (the changed crates, their dependents and the crates whose tests use them) plus the cheap gates |
+| a dispatch on `agent/**` with no input or `scope=full` | the full suite |
+| `scope=light` on any other ref or event | ignored: the run is full |
+| a push to `claude/**` or `cloud/**` | the light set, as before (#1047) |
+| `feat/gate-*`, `main`, a pull request into `main`, any hand-started run | the full suite, with the heavy informational jobs |
+| a push to `feat/audit-report-export` itself, and every light run | no heavy informational jobs: the full-size rehearsals, the 30,000-row export and strict frontier |
+
+`[full ci]` in a commit message is ignored on `agent/**`: builders write those messages, so the marker
+would let a builder pick its own cost. On `claude/**` and `cloud/**` it still asks for the full suite.
+On an agent branch the full suite comes only from a hand-started run. Every fail-closed case of
+`scripts/ci-scope.sh` (no merge base, a CI or root Cargo file changed, a script error) still gives the
+full suite on an agent branch. So is a change that reaches no crate at all: a light set would test
+nothing, so an agent dispatch gets the full suite there. The scope summary prints `Crate count: <n>`
+and the light job has a step named `Light set crates: <n>` so the review gate can read the count.
+Nothing merges on a light run alone: the gate branch runs the full suite before feat moves.
+
+The `govern` job's decision (which jobs block, and the heavy jobs) is `scripts/ci-govern.sh`, tested with
+fixtures by `scripts/test-ci-govern.sh`.
+
 ## Tests
 
 `scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh` and `scripts/test-red-first.sh` run in the Script tests
