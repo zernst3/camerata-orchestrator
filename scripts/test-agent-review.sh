@@ -756,6 +756,27 @@ if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 82; then fail 
 on_base ci.yml agent-review.yml
 pass "gate: no pre-review over a red CI"
 
+# UI checks run after the pre-review approves (owner, 2026-12-18): a pre-review of an agent head does
+# not wait for them, missing, running or red; a paid review and a head that is not an agent's still do.
+on_base ci.yml ui-checks.yml script-tests.yml red-first.yml agent-review.yml
+pr 84
+set_comments 84 '[]'
+for mode in missing running red; do
+  four_runs "$(sha_of 84)" ui-checks.yml "$mode"
+  MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 84 \
+    || fail "a pre-review of an agent head waited for UI checks ($mode): $(cat "$base/out")"
+  grep -q 'UI checks (Linux): .*not required for a pre-review' "$base/outdir/pr-84/ci.txt" \
+    || fail "ci.txt does not say UI checks are not required for a pre-review ($mode)"
+  if run_gate 84; then fail "a paid review was let through with UI checks $mode"; fi
+done
+four_runs "$(sha_of 84)" script-tests.yml red
+if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 84; then fail "a pre-review let a red Script tests through"; fi
+jq '.head.ref = "ci/hand-made" | .user.login = "zernst3"' "$STUB_DIR/repos_o_r_pulls_84.json" > "$base/p84.json"; cp "$base/p84.json" "$STUB_DIR/repos_o_r_pulls_84.json"
+four_runs "$(sha_of 84)" ui-checks.yml red
+if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 84; then fail "a pre-review of a head that is not an agent's let red UI checks through"; fi
+on_base ci.yml agent-review.yml
+pass "gate: a pre-review of an agent head does not wait for UI checks; a paid review and other heads do"
+
 # the cap: counted from the bot's pre-review comments on the issue's PRs, a setting with a default of 6
 many_pre() { # pr count login
   local body="" k

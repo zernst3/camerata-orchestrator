@@ -99,7 +99,11 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
         # changed crates and what reaches them) and the review gate accepts a green light run on
         # an agent head. A base whose ci.yml has no such input refuses that dispatch; the full
         # suite is dispatched instead and the step summary says so.
-        for wf in ci.yml ui-checks.yml script-tests.yml; do
+        # ui-checks.yml is not dispatched here (owner, 2026-12-18): the click-throughs take about 80
+        # machine-minutes, so they run once per head after the DeepSeek pre-review approves it, not on
+        # every round. The paid review still requires them green (scripts/agent-review-gate.sh), and the
+        # gate runs the full UI suite before anything reaches feat.
+        for wf in ci.yml script-tests.yml; do
           started=no
           if [ "$wf" = ci.yml ]; then
             if gh workflow run "$wf" --repo "$REPO" --ref "$branch" -f scope=light; then

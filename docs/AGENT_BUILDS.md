@@ -143,7 +143,7 @@ before any real brief.
 A PR opened with the workflow's own token does not start a normal run, but a `workflow_dispatch` made
 with that token does ("`workflow_dispatch` and `repository_dispatch` events always create workflow
 runs"). So after the draft PR is opened the publish job runs `gh workflow run <file> --ref
-agent/<issue>-<run_id>` for `ci.yml`, `ui-checks.yml` and `script-tests.yml` (it holds `actions: write`
+agent/<issue>-<run_id>` for `ci.yml` and `script-tests.yml` (it holds `actions: write`
 for this and nothing else). Each run reports its check runs on the branch head commit, where the agent
 review reads them. Each dispatch is separate and non-fatal: a failed one warns, is named in the usage
 comment and the run summary, and does not fail the publish or stop the others; start that workflow by
@@ -275,6 +275,15 @@ not count against a later green one. The required workflows are one setting, `RE
 `CI=ci.yml;UI checks (Linux)=ui-checks.yml;Script tests=script-tests.yml`.
 `ci.yml` is always required; any other entry is required once its file exists on the PR's base
 branch. To change the list, set the repository variable `REVIEW_REQUIRED_WORKFLOWS`.
+
+**UI checks run once, after the pre-review approves (owner, 2026-12-18).** The click-throughs take
+about 80 machine-minutes, and on 2026-12-18 they were 23% of all runner time because every round ran
+them. So the publish step no longer dispatches `ui-checks.yml`. A pre-review (`model=prereview`) of
+an `agent/**` head does not wait for UI checks (missing, running or red; `ci.txt` says so). Once the
+pre-review approves a head, UI checks are dispatched on it, and a paid review still requires them
+green. A head that is not an agent's still needs them for a pre-review too. The gate runs the full UI
+suite before anything reaches the integration branch. Pinned by `scripts/test-agent-review.sh` and
+`scripts/test-agent-build-publish.sh`.
 
 **Which branch gets which CI set (#1448).** Agent branches get the light set: `ci.yml` is dispatched
 with `scope=light`, and on an `agent/**` ref only, `scripts/ci-scope.sh` works out the changed crates
@@ -560,8 +569,8 @@ largest crates took about two hours of a 150 minute limit.
   and clippy with `-D warnings` on the changed crates, all targets.
 - **Merge rounds.** Resolve, then run the red-first tests of the story and the filtered tests for the
   files the conflicts touched, with the same stop line.
-- **CI runs the full suite.** CI, UI checks and Script tests run it on every agent PR in parallel
-  shards. A CI red is fixed in the next round, from the failure pasted into the issue.
+- **CI runs the light set per round.** CI (the light set) and Script tests run on every agent round;
+  UI checks run once the pre-review approves the head, and the gate runs the full suite. A CI red is fixed in the next round, from the failure pasted into the issue.
 - **No overclaiming.** "How it was tested" lists each filter and its `test result:` line and never
   says all tests pass. `Not done` always carries "Full suite left to CI." The agent review does not
   count that line as a must-fix, and still flags a missing red-first run or a missing filter for a

@@ -91,7 +91,9 @@ pub="$(awk '/^  publish:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$W")"
 printf '%s\n' "$pub" | grep -q '^      actions: write$' || fail "publish job lacks actions: write"
 [ "$(grep -c 'actions: write' "$W")" -eq 1 ] || fail "actions: write appears outside the publish job (or twice)"
 PUB="$here/agent-build-publish.sh"
-grep -q 'for wf in ci.yml ui-checks.yml script-tests.yml' "$PUB" || fail "publish script does not dispatch the three workflows"
+grep -q 'for wf in ci.yml script-tests.yml; do' "$PUB" || fail "publish script does not dispatch CI and Script tests"
+# UI checks run after the pre-review approves (owner, 2026-12-18), so publish never names them in a dispatch
+if grep -q 'for wf in .*ui-checks.yml' "$PUB"; then fail "publish script dispatches ui-checks.yml (it runs after the pre-review approves)"; fi
 grep -q 'gh workflow run "\$wf" --repo "\$REPO" --ref "\$branch"' "$PUB" || fail "publish script does not dispatch on the agent branch"
 dispatch="$(grep -n 'gh workflow run' "$PUB" | head -1 | cut -d: -f1)"
 created="$(grep -n 'gh pr create' "$PUB" | head -1 | cut -d: -f1)"

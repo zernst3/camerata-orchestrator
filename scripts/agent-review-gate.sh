@@ -83,6 +83,8 @@ red_first_artifact="red-first-result-"
 # checkout, never from the dispatched ref.
 red_first_trusted_refs="${RED_FIRST_TRUSTED_REFS:-main,feat/audit-report-export}"
 ALWAYS_REQUIRED_FILE="ci.yml"
+# The click-through workflow: a pre-review of an agent head does not wait for it (see the CI check).
+UI_CHECKS_FILE="ui-checks.yml"
 required_workflows="${REQUIRED_WORKFLOWS:-$DEFAULT_REQUIRED_WORKFLOWS}"
 required_statuses="${REQUIRED_STATUSES:-$DEFAULT_REQUIRED_STATUSES}"
 allow_red="${ALLOW_RED:-false}"
@@ -558,6 +560,13 @@ for n in $prs; do
     if [ "$file" = "$ALWAYS_REQUIRED_FILE" ] || grep -qxF "$file" <<< "$base_files"; then required=yes; fi
     if [ "$required" = no ]; then
       head_lines="${head_lines}${label}: ${hstate} (not on the base branch, so not required)"$'\n'
+      continue
+    fi
+    # UI checks run once per agent head, after the pre-review approves it (owner, 2026-12-18): the
+    # click-throughs are about 80 machine-minutes, so a pre-review of an agent head does not wait for
+    # them. A paid review still requires them green, and so does every head that is not an agent's.
+    if [ "$MODEL" = prereview ] && [ "$file" = "$UI_CHECKS_FILE" ] && [[ "$head_ref" =~ $agent_branch_re ]]; then
+      head_lines="${head_lines}${label}: ${hstate} (not required for a pre-review: they run after it approves)"$'\n'
       continue
     fi
     head_lines="${head_lines}${label}: ${hstate}"$'\n'
