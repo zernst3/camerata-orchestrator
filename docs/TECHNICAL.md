@@ -13636,8 +13636,8 @@ same patterns; none keeps a wall time, and each new check fails on the regressio
   of advancing the clock until the CI job limit.
 - `PromptWriter::finish` and `cli_system_prompt_tests.rs` (under 6 s against a started process):
   a paused-clock test in `claude_cli.rs` holds a stuck writer to exactly `PROMPT_WRITE_GRACE`. The
-  process test proves "not for long" by order: the grandchild holding the pipe lives ten minutes,
-  until the test ends it, and the call must return while it still lives (120 s watchdog).
+  process test proves "not for long" by order: the grandchild holding the pipe lives ten minutes
+  until the test ends it; the call must return while it still lives (120 s watchdog).
 - `stream_tests.rs` (under 3 s, a 1 s idle window against a 4 s delay): the server is a local
   listener that accepts each connection and never answers. A call that ends at all ended on its
   idle window; the listener saw both attempts and the retry wait was asked once (60 s watchdog).
@@ -13673,8 +13673,9 @@ same patterns; none keeps a wall time, and each new check fails on the regressio
   compile was killed; `kill_on_drop(false)` passed it). 60 s watchdogs.
 - `onboard/source_file.rs` (the `Highlighted` assertions of the small file and the windowed file
   tests): no change. Both already read within the tests' 600 s highlight budget
-  (`TEST_HIGHLIGHT_BUDGET`, since #610), and `a_zero_highlight_budget_always_skips_and_keeps_the_text`
-  holds `decorate` to the budget it is given.
+  (`TEST_HIGHLIGHT_BUDGET`, since #610). The test
+  `a_zero_highlight_budget_always_skips_and_keeps_the_text` holds `decorate` to the budget it is
+  given.
 - `highlight.rs` (`every_language_yields_keyword_string_and_comment_spans` and four more tests that
   read spans at the 250 ms default budget): they now highlight within the same 600 s
   `TEST_HIGHLIGHT_BUDGET`, since their subject is what the highlighter marks, not how fast.
