@@ -41,6 +41,9 @@ TEST_NAME_RE = re.compile(r"^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*$")
 PACKAGE_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+ROUND_BASE_PREFIXES = ("agent/", "claude/")
+# The only refs whose copy of this script and of the workflow may grade a PR (#1395).
+TRUSTED_GRADER_REFS = ("main", "feat/audit-report-export")
 KEYS = {"paths", "new_tests", "must_still_pass", "red_first", "mutant", "docs_required"}
 
 
@@ -121,9 +124,34 @@ def gh_json(args):
 LINK_RE = re.compile(r"\b(?:closes|closed|fixes|fixed|resolves|resolved|refs?|issue|story)\b:?\s+#(\d+)", re.IGNORECASE)
 
 
+def check_dispatch(pr, args):
+    """Refuse a dispatched run whose inputs do not describe the PR as it is now (#1395).
+
+    A dispatch carries the head sha the publish job pushed and runs on the PR's base branch.
+    The PR must still be open, still be on that head and still be based on that branch; if not,
+    the run goes red with the reason, and no spec is written.
+    """
+    if args.expect_head:
+        head = pr.get("headRefOid", "")
+        if head != args.expect_head:
+            raise SpecError("the PR head %s differs from the dispatched head %s: the PR moved on, dispatch again"
+                            % (head[:12], args.expect_head[:12]))
+    if args.expect_base:
+        base = pr.get("baseRefName", "")
+        # The grading code is the dispatch ref's (a trusted integration branch). The PR's own base
+        # may also be a round build's previous agent branch: it is only the tree the diff is
+        # taken against, never grading code.
+        if base != args.expect_base and not base.startswith(ROUND_BASE_PREFIXES):
+            raise SpecError("PR %s is based on %s, which is neither %s, the branch this run is from, nor an agent/ or claude/ branch"
+                            % (pr.get("number"), base, args.expect_base))
+    if pr.get("state", "OPEN") != "OPEN":
+        raise SpecError("PR %s is not open (%s)" % (pr.get("number"), pr.get("state")))
+
+
 def cmd_resolve(args):
     pr = gh_json(["pr", "view", str(args.pr), "--repo", args.repo, "--json",
-                  "number,headRefOid,baseRefName,body,closingIssuesReferences"])
+                  "number,state,headRefOid,baseRefName,body,closingIssuesReferences"])
+    check_dispatch(pr, args)
     candidates = [ref["number"] for ref in pr.get("closingIssuesReferences") or []]
     for number in LINK_RE.findall(pr.get("body") or ""):
         if int(number) not in candidates:
@@ -133,7 +161,7 @@ def cmd_resolve(args):
         issue = gh_json(["issue", "view", str(number), "--repo", args.repo, "--json", "number,labels,body"])
         if LABEL in [label["name"] for label in issue.get("labels", [])]:
             labelled.append(issue)
-    out = {"applies": "false"}
+    out = {"applies": "false", "summary": "not a check:script story"}
     if len(labelled) > 1:
         raise SpecError("the PR links %d issues labelled %s; it must link one" % (len(labelled), LABEL))
     os.makedirs(args.out, exist_ok=True)
@@ -150,6 +178,9 @@ def cmd_resolve(args):
         out = {"applies": "true", "head": head, "base_ref": base, "issue": str(issue["number"])}
     emit_outputs(out)
     print("resolve:", json.dumps(out))
+    if out.get("summary") and os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as handle:
+            handle.write("Red first: %s\n" % out["summary"])
     return 0
 
 
@@ -339,7 +370,11 @@ def status_of(spec_name, run_data):
 
 
 def cmd_verdict(args):
-    result = {"schema": 1, "head_sha": args.head, "ok": False, "reason": "", "tests": []}
+    # grader_ref and grader_sha: where the grading code (this script and the workflow) came from.
+    # This verdict refuses to be green when grader_ref is not a trusted integration branch, and says
+    # so in `reason` and in `grader_trusted`. The EM's reading of the result is outside this script.
+    result = {"schema": 1, "head_sha": args.head, "grader_ref": args.grader_ref, "grader_sha": args.grader_sha,
+              "grader_trusted": args.grader_ref in TRUSTED_GRADER_REFS, "ok": False, "reason": "", "tests": []}
     if not os.path.isfile(args.plan):
         result["reason"] = "the job stopped before it had a plan: read the job log"
     else:
@@ -365,6 +400,11 @@ def cmd_verdict(args):
             problems.append("a run did not finish (a step before it failed): read the job log")
         result["reason"] = "; ".join(problems)
         result["ok"] = not problems
+    if not result["grader_trusted"]:
+        refusal = "the grading code came from %r, which is not a trusted grader ref (%s): the result is refused" % (
+            args.grader_ref, " or ".join(TRUSTED_GRADER_REFS))
+        result["ok"] = False
+        result["reason"] = "; ".join(part for part in (result["reason"], refusal) if part)
     out_dir = os.path.dirname(args.out)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
@@ -383,6 +423,8 @@ def main(argv):
     p.add_argument("--repo", required=True)
     p.add_argument("--pr", type=int, required=True)
     p.add_argument("--out", required=True)
+    p.add_argument("--expect-head", default="", help="a dispatch: the head sha it was started for")
+    p.add_argument("--expect-base", default="", help="a dispatch: the branch the run is from, the PR's base")
     p.set_defaults(fn=cmd_resolve)
     p = sub.add_parser("prepare")
     p.add_argument("--spec", required=True)
@@ -405,6 +447,8 @@ def main(argv):
     p.add_argument("--first", required=True, help="path prefix of the first run: <prefix>.xml, .exit, .log")
     p.add_argument("--head-run", required=True, help="path prefix of the head run")
     p.add_argument("--head", required=True, help="the head sha the result is keyed by")
+    p.add_argument("--grader-ref", default="", help="the ref the grading code came from")
+    p.add_argument("--grader-sha", default="", help="the commit of the grading code")
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_verdict)
     args = parser.parse_args(argv)

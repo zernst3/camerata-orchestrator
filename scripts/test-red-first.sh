@@ -73,18 +73,19 @@ json.dump({"number": int(number), "labels": [{"name": n} for n in json.loads(lab
 PYEOF
 }
 SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-write_pr() { # $1 = PR body, $2 = closing issues json list of numbers
-  python3 -I - "$T/gh/pr.json" "$1" "$2" "$SHA" <<'PYEOF'
+write_pr() { # $1 = PR body, $2 = closing issues json list of numbers, $3 = state (default OPEN), $4 = base (default feat/x)
+  python3 -I - "$T/gh/pr.json" "$1" "$2" "$SHA" "${3:-OPEN}" "${4:-feat/x}" <<'PYEOF'
 import json, sys
-path, body, closing, sha = sys.argv[1:]
-json.dump({"number": 7, "headRefOid": sha, "baseRefName": "feat/x", "body": body,
+path, body, closing, sha, state, basename = sys.argv[1:]
+json.dump({"number": 7, "headRefOid": sha, "baseRefName": basename, "body": body, "state": state,
            "closingIssuesReferences": [{"number": n} for n in json.loads(closing)]}, open(path, "w"))
 PYEOF
 }
-resolve() { # runs resolve; output folder $T/res
+resolve() { # runs resolve; output folder $T/res; extra arguments (a dispatch's --expect-*) go after
   rm -rf "$T/res"
   : > "$T/gh-output"
-  GH_DIR="$T/gh" GITHUB_OUTPUT="$T/gh-output" PATH="$T/bin:$PATH" python3 -I "$PY" resolve --repo o/r --pr 7 --out "$T/res"
+  : > "$T/summary"
+  GH_DIR="$T/gh" GITHUB_STEP_SUMMARY="$T/summary" GITHUB_OUTPUT="$T/gh-output" PATH="$T/bin:$PATH" python3 -I "$PY" resolve --repo o/r --pr 7 --out "$T/res" "$@"
 }
 
 # a spec block in an issue body
@@ -163,6 +164,65 @@ write_pr "Closes #5 and #6" '[5, 6]'
 run resolve-two-issues resolve
 bad
 has "must link one"
+
+# ---- a dispatched run (#1395): the inputs are checked against the PR before anything else ----
+OTHER="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+write_issue 5 '["check:script"]' "$(body_with "$SPEC_BASE")"
+write_pr "Closes #5" '[5]'
+run dispatch-matching-head-and-base resolve --expect-head "$SHA" --expect-base feat/x
+ok
+grep -q '^applies=true$' "$T/gh-output" || fail "a dispatch whose head and base match must resolve the spec"
+[ ! -s "$T/summary" ] || fail "a check:script story must not write the not-a-check:script summary"
+
+run dispatch-head-mismatch resolve --expect-head "$OTHER" --expect-base feat/x
+bad
+has "head"
+has "differs"
+[ ! -f "$T/res/spec.json" ] || fail "a head mismatch must write no spec"
+
+write_pr "Closes #5" '[5]' CLOSED
+run dispatch-closed-pr resolve --expect-head "$SHA" --expect-base feat/x
+bad
+has "not open"
+[ ! -f "$T/res/spec.json" ] || fail "a closed PR must write no spec"
+
+write_pr "Closes #5" '[5]'
+run dispatch-other-base resolve --expect-head "$SHA" --expect-base main
+bad
+has "based on"
+[ ! -f "$T/res/spec.json" ] || fail "a PR on another base must write no spec"
+
+# a round PR's base is the previous agent branch: accepted (the grading code is the dispatch ref's, not that branch's)
+write_pr "Closes #5" '[5]' OPEN agent/6-444
+run dispatch-agent-base resolve --expect-head "$SHA" --expect-base feat/x
+ok
+grep -q '^applies=true$' "$T/gh-output" || fail "a PR based on an agent/ branch must be accepted"
+grep -q '^base_ref=agent/6-444$' "$T/gh-output" || fail "the grading must compare against the PR's own base"
+write_pr "Closes #5" '[5]' OPEN claude/story-1
+run dispatch-claude-base resolve --expect-head "$SHA" --expect-base feat/x
+ok
+grep -q '^applies=true$' "$T/gh-output" || fail "a PR based on a claude/ branch must be accepted"
+# any other base is refused, even a branch name that only contains agent/
+write_pr "Closes #5" '[5]' OPEN fix/x
+run dispatch-fix-base resolve --expect-head "$SHA" --expect-base feat/x
+bad
+has "based on"
+[ ! -f "$T/res/spec.json" ] || fail "a PR on fix/x must write no spec"
+write_pr "Closes #5" '[5]' OPEN fix/agent/x
+run dispatch-nested-agent-base resolve --expect-head "$SHA" --expect-base feat/x
+bad
+has "based on"
+write_pr "Closes #5" '[5]'
+
+# a dispatch on a PR with no check:script issue still ends green, and says why
+write_issue 5 '["refined"]' "$(body_with "$SPEC_BASE")"
+run dispatch-not-check-script resolve --expect-head "$SHA" --expect-base feat/x
+ok
+grep -q '^applies=false$' "$T/gh-output" || fail "a dispatch on a PR with no check:script issue must not apply"
+grep -q '^summary=not a check:script story$' "$T/gh-output" || fail "the output lacks the summary: not a check:script story"
+has "not a check:script story"
+grep -q '^Red first: not a check:script story$' "$T/summary" || fail "the step summary lacks: Red first: not a check:script story"
+write_issue 5 '["check:script"]' "$(body_with "$SPEC_BASE")"
 
 # ---- a throwaway repo: base on main, head on a branch ------------------------------------
 R="$T/repo"
@@ -268,7 +328,8 @@ junit() { # $1 = file, then triples: classname name pass|fail
 }
 PLAN="$T/vplan.json"
 printf '{"mode": "%s", "issue": 5, "spec_sha256": "abc", "new_tests": ["t::a_new_test"]}' base > "$PLAN"
-verdict() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --out "$T/result.json"; }
+GRADER_SHA="cccccccccccccccccccccccccccccccccccccccc"
+verdict() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --grader-ref feat/audit-report-export --grader-sha "$GRADER_SHA" --out "$T/result.json"; }
 reset_runs() { rm -f "$T"/first.* "$T"/headrun.*; }
 
 reset_runs; junit "$T/first.xml" "foo::t" a_new_test fail; echo 100 > "$T/first.exit"
@@ -277,6 +338,9 @@ run verdict-green verdict
 ok
 grep -q '"ok": true' "$T/result.json" || fail "result.json is not ok"
 grep -q "\"head_sha\": \"$HEAD_SHA\"" "$T/result.json" || fail "result.json lacks the head sha"
+# the ref and sha the grading code came from (#1395): the verdict refuses an untrusted ref (tested below)
+grep -q '"grader_ref": "feat/audit-report-export"' "$T/result.json" || fail "result.json lacks grader_ref"
+grep -q "\"grader_sha\": \"$GRADER_SHA\"" "$T/result.json" || fail "result.json lacks grader_sha"
 
 reset_runs; junit "$T/first.xml" "foo::t" a_new_test pass; echo 0 > "$T/first.exit"
 junit "$T/headrun.xml" "foo::t" a_new_test pass; echo 0 > "$T/headrun.exit"
@@ -321,7 +385,7 @@ run no_plan_is_red verdict
 bad
 has "before it had a plan"
 grep -q '"ok": false' "$T/not-yet/deeper/result.json" || fail "no plan did not write a red result in a new folder"
-verdict() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --out "$T/result.json"; }
+verdict() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --grader-ref feat/audit-report-export --grader-sha "$GRADER_SHA" --out "$T/result.json"; }
 
 # a mutant that does not compile proves nothing: red in "mutant" mode, accepted in "base" mode
 printf '{"mode": "mutant", "issue": 5, "spec_sha256": "abc", "new_tests": ["t::a_new_test"]}' > "$PLAN"
@@ -368,6 +432,59 @@ else
   grep -q 'secrets\.' "$T/wf" && fail "the workflow reads a secret"
   grep -q 'pull_request_target' "$T/wf" && fail "the workflow uses pull_request_target"
   grep -q '^  pull_request:' "$T/wf" || fail "the workflow does not run on pull_request"
+  # #1395: agent PRs get the check from a dispatch on the base ref, with the PR number and the head sha.
+  grep -q '^  workflow_dispatch:' "$T/wf" || fail "the workflow does not take workflow_dispatch"
+  disp_block="$(awk '/^  workflow_dispatch:/ { on = 1; print; next } on && /^  [A-Za-z_]+:/ { on = 0 } on && /^[^ ]/ { on = 0 } on { print }' "$T/wf")"
+  printf '%s\n' "$disp_block" | grep -q -E '^      pr:' || fail "workflow_dispatch has no pr input"
+  printf '%s\n' "$disp_block" | grep -q -E '^      head:' || fail "workflow_dispatch has no head input"
+  conc_block="$(awk '/^concurrency:/ { on = 1; print; next } on && /^[^ ]/ { on = 0 } on { print }' "$T/wf")"
+  printf '%s\n' "$conc_block" | grep -q 'inputs\.pr' || fail "the concurrency group does not use the pr input on a dispatch"
+  printf '%s\n' "$conc_block" | grep -q 'github\.event\.pull_request\.number' || fail "the concurrency group does not use the PR number on pull_request"
+  printf '%s\n' "$conc_block" | grep -q 'github\.event_name' || fail "the concurrency group does not tell a dispatch from a pull_request, so the two could cancel each other"
+  grep -q -- '--expect-head' "$T/wf" || fail "the resolve step does not pass the dispatched head to the check"
+  # Ruling 1: the grading code is a separate checkout of the trusted ref (the dispatch ref, or the PR's
+  # base on pull_request), never the PR's own checkout. Nothing from the PR head runs but the tests.
+  grep -q -E '^[[:space:]]+path:[[:space:]]*grader[[:space:]]*$' "$T/wf" || fail "no checkout of the grading code into grader/"
+  # The exact commit, not a branch name: the grader that resolves and the grader that grades are the
+  # one commit that result.json records as grader_sha.
+  gref="github.event_name == 'workflow_dispatch' && github.sha || github.event.pull_request.base.sha"
+  [ "$(grep -c -F "ref: \${{ $gref }}" "$T/wf")" -eq 2 ] || fail "both grader checkouts must use the dispatch sha, or the PR's base sha on pull_request"
+  grep -q -F "GRADER_SHA: \${{ $gref }}" "$T/wf" || fail "grader_sha is not the sha the grader was checked out at"
+  n_checkout="$(grep -c 'uses: actions/checkout@' "$T/wf")"
+  n_nocred="$(grep -c 'persist-credentials: false' "$T/wf")"
+  [ "$n_checkout" -eq "$n_nocred" ] || fail "a checkout keeps its credentials ($n_checkout checkouts, $n_nocred with persist-credentials: false)"
+  own_script="$(grep -E 'red-first\.py|red-first-run\.sh|scripts/ci-' "$T/wf" | grep -v -E 'grader/scripts/' || true)"
+  [ -z "$own_script" ] || { echo "$own_script" > "$T/out"; fail "a step runs a script from the PR checkout, not the grader copy"; }
+  # Each call is the subcommand, a space, then its flags: a glued `resolve--repo` is an argparse error.
+  for call in 'resolve --repo' 'prepare --spec' 'overlay --plan' 'mutate --plan' 'verdict --plan'; do
+    grep -q -F "python3 grader/scripts/red-first.py $call" "$T/wf" || fail "no call of the form: python3 grader/scripts/red-first.py $call"
+  done
+  # And every call is parsed by the real argparse: the command lines of the workflow, with the
+  # variables they use set to plain values, run against red-first.py with each subcommand's body stubbed.
+  cat > "$T/argcheck.py" <<'PYEOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("rf", sys.argv[1])
+rf = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rf)
+for name in dir(rf):
+    if name.startswith("cmd_"):
+        setattr(rf, name, lambda args: 0)
+sys.exit(rf.main(sys.argv[2:]))
+PYEOF
+  grep -E 'python3 grader/scripts/red-first\.py' "$T/wf" | sed -E 's/^[[:space:]]*(run:[[:space:]]*)?//' > "$T/calls"
+  [ -s "$T/calls" ] || fail "the workflow has no red-first.py calls to parse"
+  while IFS= read -r line; do
+    cmdline="python3 -I \"$T/argcheck.py\" \"$PY\" ${line#python3 grader/scripts/red-first.py }"
+    if ! (REPO=o/r PR=7 RUNNER_TEMP="$T/rt" EXPECT_HEAD="" EXPECT_BASE="" HEAD="$SHA" BASE_REF=main GRADER_REF=main GRADER_SHA="$SHA" eval "$cmdline") > "$T/out" 2>&1; then
+      fail "argparse rejects the workflow line: $line"
+    else
+      echo "argparse accepts: ${line%% --*}"
+    fi
+  done < "$T/calls"
+  [ "$(grep -c 'python3 grader/scripts/red-first.py' "$T/wf")" -ge 5 ] || fail "resolve, prepare, overlay, mutate and verdict must all run python3 grader/scripts/red-first.py"
+  grep -q -- '--grader-ref "\$GRADER_REF"' "$T/wf" || fail "the verdict step does not record the grader ref"
+  grep -q -- '--grader-sha "\$GRADER_SHA"' "$T/wf" || fail "the verdict step does not record the grader sha"
+  grep -q -- '--expect-base' "$T/wf" || fail "the resolve step does not pass the base ref the run is on to the check"
   grep -q '^permissions:' "$T/wf" || fail "no workflow-level permissions block"
   grep -E '^[[:space:]]+(contents|issues|pull-requests|actions|packages|checks|statuses|id-token):[[:space:]]*write' "$T/wf" && fail "a job has a write permission"
   grep -q 'persist-credentials: false' "$T/wf" || fail "the checkout keeps its credentials"
@@ -386,7 +503,75 @@ else
   printf '%s\n' "$rs_block" | grep -q -E 'issues:[[:space:]]*read' || fail "the resolve job lost issues: read"
   bad_uses="$(grep -E '^[[:space:]]*-?[[:space:]]*uses:' "$T/wf" | grep -v -E '@[0-9a-f]{40}( |$)')"
   [ -z "$bad_uses" ] || { echo "$bad_uses" > "$T/out"; fail "an action is not pinned to a full commit sha"; }
+
+  # #1395: the verdict records where the grading code came from. A dispatch records the branch it ran
+  # on; a pull_request run records the PR's base branch (the grader checkout is the base's), not the
+  # merge ref.
+  grep -q -F "GRADER_REF: \${{ github.event_name == 'workflow_dispatch' && github.ref_name || github.base_ref }}" "$T/wf" \
+    || fail "GRADER_REF is not the dispatch branch, or the PR's base branch on pull_request"
+
+  # A PR may not track anything under grader/ (#1395). The grader checkout is written over the PR's tree,
+  # so a tracked grader/scripts/red-first.py would be restored from the PR's index by `git checkout -- .`
+  # in mutant mode and then run. Two defences: a step before the grader checkout that fails on any tracked
+  # grader/ file, and a restore that cannot reach grader/.
+  scenario="grader-dir-guard"
+  [ "$(grep -c -F 'git ls-files grader' "$T/wf")" -eq 1 ] || fail "the workflow must hold exactly one step that checks git ls-files grader"
+  guard_line="$(grep -F 'git ls-files grader' "$T/wf" | sed -E 's/^[[:space:]]*(-[[:space:]]*)?run:[[:space:]]*//')"
+  guard_no="$(grep -n -F 'git ls-files grader' "$T/wf" | head -1 | cut -d: -f1)"
+  second_grader_no="$(grep -n -E '^[[:space:]]+path:[[:space:]]*grader[[:space:]]*$' "$T/wf" | sed -n 2p | cut -d: -f1)"
+  { [ -n "$guard_no" ] && [ -n "$second_grader_no" ] && [ "$guard_no" -lt "$second_grader_no" ]; } \
+    || fail "the grader/ guard must come before the second grader checkout (the one in the red-first job)"
+  GUARD_REPO="$T/guard-repo"
+  mkdir -p "$GUARD_REPO/scripts"
+  ( cd "$GUARD_REPO" && git init -q -b main . && git config user.email t@t && git config user.name t
+    printf 'x\n' > scripts/other.sh && git add -A && git commit -q -m clean )
+  run a_pr_that_tracks_nothing_under_grader_passes_the_guard bash -c "cd '$GUARD_REPO' && $guard_line"
+  ok
+  mkdir -p "$GUARD_REPO/grader/scripts"
+  printf 'print("the PR own script")\n' > "$GUARD_REPO/grader/scripts/red-first.py"
+  git -C "$GUARD_REPO" add grader/scripts/red-first.py
+  git -C "$GUARD_REPO" commit -q -m "a PR that tracks the grader script"
+  run a_pr_that_tracks_grader_red_first_py_fails_the_guard bash -c "cd '$GUARD_REPO' && $guard_line"
+  bad
+  has "grader"
+
+  # The restore after the mutant run: with a tracked grader/ file (the guard failed to stop it), the
+  # grader's copy must survive and the PR's own file under src/ must be restored.
+  restore_line="$(grep -F 'git checkout -- .' "$T/wf" | sed -E 's/^[[:space:]]*//')"
+  [ -n "$restore_line" ] || fail "the mutant mode has no git checkout -- . restore"
+  printf 'the grader copy of the script\n' > "$GUARD_REPO/grader/scripts/red-first.py"
+  printf 'mutated\n' > "$GUARD_REPO/scripts/other.sh"
+  run the_mutant_restore_keeps_the_grader_copy bash -c "cd '$GUARD_REPO' && $restore_line"
+  ok
+  [ "$(cat "$GUARD_REPO/scripts/other.sh")" = "x" ] || fail "the restore did not undo the mutant"
+  [ "$(cat "$GUARD_REPO/grader/scripts/red-first.py")" = "the grader copy of the script" ] \
+    || fail "the restore replaced the grader's script with the PR's tracked copy"
 fi
+
+# ---- a result from an untrusted grader ref is refused (#1395) ---------------------------
+scenario="grader-ref-refusal"
+printf '{"mode": "base", "issue": 5, "spec_sha256": "abc", "new_tests": ["t::a_new_test"]}' > "$PLAN"
+reset_runs; junit "$T/first.xml" "foo::t" a_new_test fail; echo 100 > "$T/first.exit"
+junit "$T/headrun.xml" "foo::t" a_new_test pass; echo 0 > "$T/headrun.exit"
+verdict_ref() { python3 -I "$PY" verdict --plan "$PLAN" --first "$T/first" --head-run "$T/headrun" --head "$HEAD_SHA" --grader-ref "$1" --grader-sha "$GRADER_SHA" --out "$T/result.json"; }
+run verdict-on-main-is-accepted verdict_ref main
+ok
+grep -q '"grader_trusted": true' "$T/result.json" || fail "a result from main does not say the grader is trusted"
+run verdict-on-feat-is-accepted verdict_ref feat/audit-report-export
+ok
+for untrusted in "ci/1395-red-first-feat" "agent/1-2" "1400/merge" "main-evil" ""; do
+  run "verdict-refuses-grader-ref-[$untrusted]" verdict_ref "$untrusted"
+  bad
+  has "is not a trusted grader ref"
+  grep -q '"ok": false' "$T/result.json" || fail "a result from [$untrusted] is not red"
+  grep -q '"grader_trusted": false' "$T/result.json" || fail "a result from [$untrusted] does not say the grader is untrusted"
+  grep -q "is not a trusted grader ref" "$T/result.json" || fail "the reason in result.json does not name the refusal for [$untrusted]"
+done
+# the refusal also applies when the job stopped before it had a plan
+rm -f "$PLAN"
+run verdict-without-a-plan-and-an-untrusted-ref verdict_ref "ci/x"
+bad
+has "is not a trusted grader ref"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
