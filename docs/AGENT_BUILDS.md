@@ -734,8 +734,8 @@ the warm run now saves the image it built the tree in and the agent job loads th
   the base's `in-test-image.sh` already writes to) and `scripts/agent-build-cache-key.sh image-package`
   uploads it as the artifact `test-image`, with `test-image-manifest`: three lines naming the image tag
   (the hash of every file the image is built from), the tar's sha256 and the architecture. Both keep 3
-  days, like the tree, and both are uploaded before the cache manifest, which still marks a complete
-  run. The warm run's summary shows the tag, the size and the sha256.
+  days like the tree. Both go up before the cache manifest, which still marks a complete run. The
+  warm run's summary shows the tag with the size and the sha256.
 - **How it is checked.** The agent job downloads them in the same step as the tree (the only step with
   a token) from the latest successful warm run on main. `image-check` keeps the tar only when the
   manifest's tag equals the tag the agent's own base computes (`in-test-image.sh tag`), the manifest's
