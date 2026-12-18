@@ -106,7 +106,13 @@ before any real brief.
 1. **gate** (no key, no environment). `scripts/agent-build-gate.sh` fails the run unless the issue is
    open and is an issue (not a pull request), its author is `zernst3`, it has the labels
    `agent-build` and `refined` and both `github.actor` and `github.triggering_actor` are `zernst3`. It validates
-   the inputs and checks that `base` is a real branch. The brief saved for the agent is the issue
+   the inputs and checks that `base` is a real branch that carries `scripts/in-test-image.sh` (a smoke
+   run is not asked). A base from before the test container is refused here, before a runner
+   starts, with "this base predates the test container; dispatch from feat/audit-report-export and
+   name this branch in a MERGE ROUND brief". When the brief's first line is a `MERGE ROUND` heading
+   (any letter case, an optional `#` run in front), it must name an existing branch (a word with a
+   slash, an optional `origin/` in front) other than the base; otherwise the gate refuses. Only the
+   first line is read, as the prompt reads it. The brief saved for the agent is the issue
    **body only**. The gate never asks for comments: anyone can comment on a public repository, so a
    comment is a prompt-injection path.
 2. **agent** (environment `agent-pilot`, `contents: read` and `actions: read`). Builds the test image,
@@ -630,8 +636,9 @@ dispatch again. A later run for the same issue that ends well removes the label 
 step). The report script is `scripts/agent-build-failure-report.sh`.
 
 Every build starts from feat (base `feat/audit-report-export`), which has `scripts/in-test-image.sh`.
-An old base has no such script, so the "Build or load the test image" step fails and the report job
-says so. A merge round starts from feat too: its brief's first line is a `MERGE ROUND` heading naming
+An old base has no such script, so the gate refuses it before a runner starts (and the "Build or
+load the test image" step would fail by name if one got through). To bring an old PR branch up to
+feat, dispatch with the default base and name the old branch in a `MERGE ROUND` brief. A merge round starts from feat too: its brief's first line is a `MERGE ROUND` heading naming
 the old PR branch, the agent runs `git merge --squash origin/<that branch>` (the one exception to the no-merge
 rule; the work checkout uses `fetch-depth: 0`, so every branch is there), resolves conflicts and makes
 one ordinary commit, and the publish job opens a new PR into feat. Merge rounds squash-merge the old

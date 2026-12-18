@@ -83,6 +83,16 @@ esac
 resolved="$(gh api "repos/${REPO}/git/ref/heads/${BASE}" 2> /dev/null | jq -r '.ref // empty' || true)"
 [ "$resolved" = "refs/heads/${BASE}" ] || refuse "base '$BASE' is not a branch of ${REPO}"
 
+# The base must carry the test image script (#1449): every agent build runs its cargo, click-through
+# and visual commands through scripts/in-test-image.sh, and the image step loads the warm run's image
+# with it. A base from before the test container has none, so the run would fail after the runner
+# started and the checkout and the install were paid for. A smoke run builds no image and is not asked.
+# A failed read refuses too: no guess.
+if [ "$SMOKE" != true ]; then
+  script_type="$(gh api "repos/${REPO}/contents/scripts/in-test-image.sh?ref=${BASE}" 2> /dev/null | jq -r '.type // empty' || true)"
+  [ "$script_type" = file ] || refuse "this base predates the test container (${BASE} has no scripts/in-test-image.sh, or it could not be read); dispatch from feat/audit-report-export and name this branch in a MERGE ROUND brief"
+fi
+
 # The issue itself, one call. Never the comments.
 issue_json="$(gh api "repos/${REPO}/issues/${ISSUE}")" || refuse "could not read issue #${ISSUE}"
 
@@ -100,6 +110,35 @@ if ! printf '%s' "$issue_json" | jq -e --arg l "$refined_label" '[.labels[].name
 fi
 body="$(printf '%s' "$issue_json" | jq -r '.body // empty')"
 [ -n "$body" ] || refuse "issue #${ISSUE} has no body, so there is no brief"
+
+# A MERGE ROUND brief (ci/agent-build/prompt.md): when the FIRST line is a heading that starts with
+# MERGE ROUND (any letter case, an optional run of # before it), the agent merges the one branch that
+# line names, as `git merge --squash origin/<branch>`. A heading that names no existing branch would
+# leave the agent with nothing to merge, so it is refused here, before the runner starts. The branch
+# is the first word of the line that looks like a branch name (letters, digits, . _ - with at least
+# one /, an optional origin/ in front, quotes, backticks, brackets and a trailing . , : ; stripped).
+first_line="$(printf '%s\n' "$body" | head -n 1 | tr -d '\r')"
+first_lc="$(printf '%s' "$first_line" | tr '[:upper:]' '[:lower:]')"
+if [[ "$first_lc" =~ ^[[:space:]]*(#+[[:space:]]*)?merge[[:space:]]+round([^a-z0-9]|$) ]]; then
+  rest="${first_line#*[Rr][Oo][Uu][Nn][Dd]}"
+  rest="$(printf '%s' "$rest" | tr '`"'"'"'()[]<>,;:' ' ')"
+  merge_branch=""
+  set -f
+  for word in $rest; do
+    word="${word%.}"
+    word="${word#origin/}"
+    if [[ "$word" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9._-]+)+$ ]]; then merge_branch="$word"; break; fi
+  done
+  set +f
+  merge_msg="the brief's first line is a MERGE ROUND heading, which must name the branch to merge (for example: # MERGE ROUND claude/old-pr-branch)"
+  [ -n "$merge_branch" ] || refuse "$merge_msg; no branch name found in '${first_line}'"
+  case "$merge_branch" in
+    *..* | */ | *//* | *.lock | refs/* | heads/*) refuse "$merge_msg; '${merge_branch}' is not a plain branch name" ;;
+  esac
+  [ "$merge_branch" != "$BASE" ] || refuse "$merge_msg; '${merge_branch}' is the base itself: a merge round builds on feat and merges the OLD branch into it"
+  merge_resolved="$(gh api "repos/${REPO}/git/ref/heads/${merge_branch}" 2> /dev/null | jq -r '.ref // empty' || true)"
+  [ "$merge_resolved" = "refs/heads/${merge_branch}" ] || refuse "$merge_msg; '${merge_branch}' is not a branch of ${REPO}"
+fi
 
 mkdir -p "$OUT_DIR"
 printf '%s\n' "$body" > "${OUT_DIR}/brief.md"

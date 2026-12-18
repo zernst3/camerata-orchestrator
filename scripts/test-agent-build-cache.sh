@@ -329,7 +329,10 @@ STUB_BUILD_FAIL=1 run_load no && fail "a failed build went on without a test ima
 run_load no || fail "a plain build failed: $(cat "$tmp/load.out")"
 grep -q 'docker image rm' "$tmp/load.log" && fail "a plain build removed an image"
 # the base has no in-test-image.sh: image-load fails by name
-PATH="$tmp/lstub:$PATH" STUB_TAG="$TAG" STUB_LOG="$tmp/load.log" "$S" image-load "$tmp/nowork" "$tmp/larch" > /dev/null 2>&1 && fail "image-load went on with no in-test-image.sh"
+PATH="$tmp/lstub:$PATH" STUB_TAG="$TAG" STUB_LOG="$tmp/load.log" "$S" image-load "$tmp/nowork" "$tmp/larch" > "$tmp/nowork.out" 2>&1 && fail "image-load went on with no in-test-image.sh"
+grep -q 'predates the test container' "$tmp/nowork.out" || fail "image-load with no script does not say the base predates the test container: $(cat "$tmp/nowork.out")"
+grep -q 'dispatch from feat/audit-report-export' "$tmp/nowork.out" || fail "image-load with no script does not say to dispatch from feat"
+grep -q 'MERGE ROUND' "$tmp/nowork.out" || fail "image-load with no script does not name the MERGE ROUND brief"
 
 # smaller pins: a manifest with a bad sha or architecture shape is malformed; a bad tag is refused
 mk_dl "$tmp/dl"; printf 'tag=%s\ntar-sha256=zzz\narch=arm64\n' "$TAG" > "$tmp/dl/image-manifest/image-manifest.txt"; check_fell_back "a manifest with a short sha256" "malformed"
