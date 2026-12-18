@@ -118,10 +118,11 @@ fn a_client_engagement_with_no_key(project: &SeededProject) {
 }
 
 /// What the failure message says about the run when Review never shows: how many inspections the
-/// server saved (a run that ended saves one; a stuck run saves none), and the tail of the
-/// server's and the liveview build's logs. The page text alone cannot say whether the run is
-/// still going, failed, or never started.
-fn run_report(saved: &serde_json::Value, server_log: &str, liveview_log: &str) -> String {
+/// server saved (a run that ended saves one; a stuck run saves none) and the `status` of every
+/// row the server lists (`live`, `interrupted` and so on). The page text alone cannot say whether
+/// the run is still going, failed or never started. The liveview log is already printed in full
+/// by the wait, and the whole-app server runs in this process, so it writes no log file.
+fn run_report(saved: &serde_json::Value, listing: &serde_json::Value) -> String {
     let mut out = String::new();
     match saved["entries"].as_array() {
         Some(entries) => {
@@ -145,9 +146,24 @@ fn run_report(saved: &serde_json::Value, server_log: &str, liveview_log: &str) -
             "\n--- the server's saved inspections ---\nthe saved inspections could not be read\n",
         ),
     }
-    out.push_str(&format!(
-        "--- server log (tail) ---\n{server_log}\n--- liveview log (tail) ---\n{liveview_log}\n"
-    ));
+    out.push_str("--- the server's run listing (GET /api/inspections) ---\n");
+    match listing["inspections"].as_array() {
+        Some(rows) if rows.is_empty() => out.push_str("no runs listed\n"),
+        Some(rows) => {
+            let runs: Vec<String> = rows
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{} ({})",
+                        r["id"].as_str().unwrap_or("?"),
+                        r["status"].as_str().unwrap_or("no status")
+                    )
+                })
+                .collect();
+            out.push_str(&format!("{}\n", runs.join(", ")));
+        }
+        None => out.push_str("the listing could not be read\n"),
+    }
     out
 }
 
@@ -202,9 +218,10 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
         "T.has('#review-open', 'Review')",
         |s| {
             run_report(
-                &s.try_store("inspections").unwrap_or(serde_json::Value::Null),
-                &s.log_tail("server.log", 40),
-                &s.log_tail("liveview.err", 40),
+                &s.try_store("inspections")
+                    .unwrap_or(serde_json::Value::Null),
+                &support::try_get_json(&format!("{}/api/inspections", s.server))
+                    .unwrap_or(serde_json::Value::Null),
             )
         },
     );
@@ -289,16 +306,30 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
 /// The failure's diagnostic: when Review never shows, the failure names what the server did, not
 /// only the settings screen the page was left on.
 #[test]
-fn the_timeout_report_names_the_saved_inspections_and_both_log_tails() {
-    let none = run_report(&json!({ "entries": [] }), "server line", "liveview line");
+fn the_timeout_report_names_the_saved_inspections_and_each_runs_status() {
+    let none = run_report(&json!({ "entries": [] }), &json!({ "inspections": [] }));
     assert!(none.contains("0 inspections saved"), "{none}");
-    assert!(none.contains("server line"), "{none}");
-    assert!(none.contains("liveview line"), "{none}");
+    assert!(none.contains("no runs listed"), "{none}");
 
-    let one = run_report(&json!({ "entries": [{ "id": "insp-1" }] }), "", "");
+    let one = run_report(
+        &json!({ "entries": [{ "id": "insp-1" }] }),
+        &json!({ "inspections": [
+            { "id": "insp-1", "status": "complete" },
+            { "id": "insp-2", "status": "live" }
+        ] }),
+    );
     assert!(one.contains("1 inspection saved"), "{one}");
     assert!(one.contains("insp-1"), "{one}");
+    assert!(one.contains("insp-1 (complete)"), "{one}");
+    assert!(one.contains("insp-2 (live)"), "{one}");
 
-    let unreadable = run_report(&json!(null), "", "");
-    assert!(unreadable.contains("could not be read"), "{unreadable}");
+    let unreadable = run_report(&json!(null), &json!(null));
+    assert!(
+        unreadable.contains("saved inspections could not be read"),
+        "{unreadable}"
+    );
+    assert!(
+        unreadable.contains("listing could not be read"),
+        "{unreadable}"
+    );
 }

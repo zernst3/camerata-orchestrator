@@ -179,6 +179,23 @@ pub fn get_json(url: &str) -> Value {
     })
 }
 
+/// GET `url` as JSON, or `None` when it cannot be had in two seconds (no answer, an error status
+/// or a body that is not JSON): for a failure message, which must never panic or hang while it
+/// is being built.
+pub fn try_get_json(url: &str) -> Option<Value> {
+    runtime().block_on(async {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .ok()?;
+        let resp = client.get(url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        serde_json::from_str(&resp.text().await.ok()?).ok()
+    })
+}
+
 /// GET `url`, returning the status and the body text.
 pub fn get_status(url: &str) -> (u16, String) {
     runtime().block_on(async {
@@ -1095,14 +1112,6 @@ impl Stack {
         }
     }
 
-    /// The last `lines` lines of the log file `name` this stack's processes write (empty when
-    /// there is no such file), for failure messages.
-    pub fn log_tail(&self, name: &str, lines: usize) -> String {
-        let all = read_log(self._logs.path(), name);
-        let kept: Vec<&str> = all.lines().rev().take(lines).collect();
-        kept.into_iter().rev().collect::<Vec<_>>().join("\n")
-    }
-
     /// Wait until `selector` has an element whose text contains `text`.
     pub fn wait_text(&self, selector: &str, text: &str) {
         self.wait_for(
@@ -1328,12 +1337,7 @@ impl Stack {
 
     /// What the server's own files hold, as one string per file (the decisions file, the edits).
     pub fn store(&self, name: &str) -> Value {
-        let path = self
-            .data
-            .path()
-            .join("seed/camerata")
-            .join(name)
-            .join(format!("{}.json", self.project));
+        let path = self.store_path(name);
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
         serde_json::from_str(&text)
@@ -1343,14 +1347,17 @@ impl Stack {
     /// [`Self::store`], or `None` when the file is missing or not JSON: for a failure message,
     /// which must not panic again while it is being built.
     pub fn try_store(&self, name: &str) -> Option<Value> {
-        let path = self
-            .data
+        let text = std::fs::read_to_string(self.store_path(name)).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    /// Where the seeded data folder keeps the store `name` for this project.
+    fn store_path(&self, name: &str) -> PathBuf {
+        self.data
             .path()
             .join("seed/camerata")
             .join(name)
-            .join(format!("{}.json", self.project));
-        let text = std::fs::read_to_string(path).ok()?;
-        serde_json::from_str(&text).ok()
+            .join(format!("{}.json", self.project))
     }
 
     /// A hash-like fingerprint of every file in the server's data folder, to prove a gesture
