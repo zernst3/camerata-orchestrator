@@ -152,6 +152,12 @@ Git commands Camerata runs inside a checkout switch off `core.fsmonitor`, a sett
 <!-- crates/server/src/workspace.rs: GIT_NO_REPO_COMMANDS, used by git_command; crates/server/src/onboard.rs capture_audited_ref and commits_touching_path (the constant directly); crates/server/src/onboard/files.rs git_tracked_files (the constant directly); crates/server/src/lib.rs revert_worktree and the worktree base-commit capture, crates/server/src/dev_implement_run.rs worktree_diff_from_base and the base-commit capture (git_command) -->
 <!-- tests: crates/server/src/onboard.rs recording_the_commit_never_runs_the_repositorys_fsmonitor_command; crates/server/src/lib.rs the_dev_loop_revert_never_runs_the_repositorys_fsmonitor_command; crates/server/src/dev_implement_run.rs worktree_diff_from_base_never_runs_the_repositorys_fsmonitor_command. Each prints SKIPPED for a git that ignores core.fsmonitor -->
 
+## The AI inventory
+
+An inspection of an app that uses AI lists every place the app calls a model, from the code alone (#463). It records where each call is (repo, file, line, function), the provider, library and model id the code names and where its prompts, inputs, outputs, tools and stores are. It never records a prompt's text, an endpoint or a key: a key that sits in the client's code is not copied into the inventory, the client package or the review screen's AI lane. Building it calls no model and runs none of the client's code; the inspection reads the files as text. The inventory is in the client package (`csv/ai-inventory.csv`, `json/ai-inventory.json` and `json/inspection.json`) and on the review screen, for an inspection that found AI use only. The code viewer the lane opens shows the client's own file, as it does for every finding.
+<!-- crates/server/src/ai_inventory.rs: repo_map; crates/server/src/ai_inventory/assemble.rs: section, lane_view; crates/api-types/src/ai_inventory.rs: AiSection, AiCallSite (no prompt text field), AiSection::for_client -->
+<!-- tests: crates/server/src/seed/ai_tests.rs the_ai_lane_read_never_carries_prompt_text_or_the_key; crates/ui/src/cockpit/ai_lane_tests.rs no_prompt_text_or_key_is_drawn_anywhere_in_the_lane; crates/server/src/release_gate/ai_inventory_tests.rs the_package_has_no_reviewer_only_field_of_the_ai_section; crates/ui/tests/clickthrough/ai_lane.rs c1_the_ai_lane_lists_the_package_rows_and_each_control_works -->
+
 ## Other services
 
 Apart from the model API, an inspection contacts these services. None of them receives the client's source code.

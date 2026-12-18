@@ -120,6 +120,9 @@ pub(crate) fn columns_of(dataset: &str) -> Option<Vec<&'static str>> {
             "also_found_at",
         ],
         DS_NOT_ASSESSED => &["rule_title", "rule_id", "why", "headline", "detail"],
+        camerata_api_types::package_paths::DS_AI_INVENTORY => {
+            &camerata_api_types::ai_inventory::CALL_SITE_COLUMNS
+        }
         DS_DEPENDENCIES => &[
             "package",
             "path",

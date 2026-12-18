@@ -45,6 +45,7 @@ pub(crate) use camerata_ui_core::run::{
     format_idle, live_event_style, run_is_cancellable, run_stall_banner_visible,
 };
 
+pub(crate) mod ai_lane;
 pub(crate) mod ask;
 mod decision_cards;
 pub(crate) mod engine_check;
