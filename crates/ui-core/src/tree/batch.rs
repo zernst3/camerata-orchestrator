@@ -129,10 +129,7 @@ pub fn covers_needing_decision(node: &str) -> bool {
 }
 
 fn needs_own_decision(reason: HoldReason) -> bool {
-    matches!(
-        reason,
-        HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision
-    )
+    reason.needs_own_decision()
 }
 
 /// One rule of a place decision as the prompt names it.
@@ -329,7 +326,7 @@ pub fn plan_sentence(plan: &BatchPlan) -> String {
     let n_cov = plan.covers_needing_decision;
     if n_cov > 0 {
         s.push_str(&format!(
-            " {} critical or unsure {} covered by this decision.",
+            " {} major or unsure {} covered by this decision.",
             thousands(n_cov),
             plural(n_cov, "row is", "rows are")
         ));
@@ -826,16 +823,17 @@ mod tests {
             &rows,
             &BTreeSet::new(),
         );
-        // A rule group decision covers the critical and unsure rows (#611): the reviewer is shown
-        // them with the group. Every other hold still leaves the row out.
+        // A rule group decision covers the major (critical and high) and unsure rows (#611,
+        // #1133): the reviewer is shown them with the group. Every other hold still leaves the row
+        // out.
         assert_eq!(
             plan.keys.len(),
-            4 + 2,
-            "the plain rows and the critical and unsure rows are written: {plan:?}"
+            4 + 3,
+            "the plain rows and the major and unsure rows are written: {plan:?}"
         );
         assert_eq!(
             plan.excluded_held.len(),
-            HoldReason::ALL.len() - 2,
+            HoldReason::ALL.len() - 3,
             "{plan:?}"
         );
         assert_eq!(plan.excluded_merged, vec![merged_key], "{plan:?}");
@@ -852,13 +850,13 @@ mod tests {
         );
         let sentence = plan_sentence(&plan);
         assert!(
-            sentence.starts_with("This writes 6 site records."),
+            sentence.starts_with("This writes 7 site records."),
             "{sentence}"
         );
         assert!(
             sentence.contains(&format!(
                 "{} held rows are excluded.",
-                HoldReason::ALL.len() - 2
+                HoldReason::ALL.len() - 3
             )),
             "{sentence}"
         );
@@ -886,10 +884,40 @@ mod tests {
             assert_eq!(plan.excluded_held, vec![rows[3].site_key.clone()], "{node}");
             let sentence = plan_sentence(&plan);
             assert!(
-                sentence.contains("2 critical or unsure rows are covered by this decision."),
+                sentence.contains("2 major or unsure rows are covered by this decision."),
                 "{node}: {sentence}"
             );
         }
+    }
+
+    /// #1133: a high the gate holds for a decision of its own is covered by its Fix or rule group
+    /// like a critical, and the sentence says "major".
+    #[test]
+    fn a_fix_plan_covers_a_held_high_and_says_major() {
+        let rows = vec![
+            plain(0),
+            needs_own_decision(1, HoldReason::HighWithoutDecision),
+            needs_own_decision(2, HoldReason::CriticalWithoutDecision),
+        ];
+        let plan = batch_plan(
+            "fix:0123456789ab",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        assert_eq!(plan.keys.len(), 3, "{plan:?}");
+        let sentence = plan_sentence(&plan);
+        assert!(
+            sentence.contains("2 major or unsure rows are covered by this decision."),
+            "{sentence}"
+        );
+        let plan = batch_plan(
+            "rule:SEC-1",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        assert_eq!(plan.keys.len(), 1, "{plan:?}");
     }
 
     /// A critical outlier the reviewer did not tick stays out of a Fix decision, so the gate still

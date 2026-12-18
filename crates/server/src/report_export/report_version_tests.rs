@@ -238,19 +238,19 @@ fn the_release_gate_refuses_a_version_or_a_date_that_disagrees() {
     assert!(readme_problems(&tampered) > 0, "{tampered}");
 }
 
-/// The PO's 2026-12-02 ruling on #646: the sign-off prints the sealed date of the version it
-/// signs, on every version, from the same field as the cover's "dated" line. The code records no
-/// separate reviewer sign-off date, so there is no other date to print.
+/// The PO's 2026-12-02 ruling on #646: the closing block prints the sealed date of the version it
+/// closes, on every version, from the same field as the cover's "dated" line. The code records no
+/// separate review date, so there is no other date to print. (#1107: "reviewed", not "signed off".)
 #[test]
-fn the_sign_off_prints_the_version_date_the_cover_and_manifest_read() {
+fn the_closing_block_prints_the_version_date_the_cover_and_manifest_read() {
     let template = include_str!("../../templates/audit_report.typ");
     let at = template
-        .find("Prepared and signed off by:")
-        .expect("the sign-off block");
+        .find("Prepared and reviewed by:")
+        .expect("the closing block");
     let block = &template[at..at + 300];
     assert!(
         block.contains("#d.cover.version_dated") && !block.contains("#d.cover.generated_at"),
-        "the sign-off reads the version date: {block}"
+        "the closing block reads the version date: {block}"
     );
 }
 

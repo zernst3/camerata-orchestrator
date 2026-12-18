@@ -308,7 +308,11 @@ async fn matching_member_lists_write_and_an_extra_entry_is_harmless() {
     let (status, value) = post_decision_raw(&app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
-    assert_eq!(done.decision.applies_to.len(), 3);
+    assert_eq!(
+        done.decision.applies_to.len(),
+        2,
+        "the High row is a major problem and is left for its own decision (#1133)"
+    );
 
     // Another place decision, with a key the server lacks in the list.
     let (state, app, pid, _entry, place) = place_project(three_rule_place());
@@ -320,8 +324,8 @@ async fn matching_member_lists_write_and_an_extra_entry_is_harmless() {
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
     assert_eq!(
         done.decision.applies_to.len(),
-        3,
-        "the extra entry covers nothing"
+        2,
+        "the extra entry covers nothing and the High row keeps its own decision (#1133)"
     );
     assert!(!state.decisions.active(&pid).is_empty());
 }
@@ -433,9 +437,10 @@ async fn place_with_an_added_high_row() -> (
     (state, app, pid, entry, place, added_key)
 }
 
-/// "This rule" is ruled a false positive where the added High row heads the place: the route
-/// checks it against that head, the package records the added row as the carrier, and the gate
-/// passes it.
+/// "This rule" is ruled a false positive where the added High row heads the place: a High row is a
+/// major problem (#1133), so a ruling at the place leaves it for a decision of its own and the row
+/// is ruled by name first. The promoted Medium row then heads the place: the route checks it
+/// against that head, the package records the promoted row as the carrier, and the gate passes it.
 #[tokio::test]
 async fn a_closing_ruling_at_an_added_head_has_the_same_head_in_the_route_the_package_and_the_gate()
 {
@@ -444,18 +449,9 @@ async fn a_closing_ruling_at_an_added_head_has_the_same_head_in_the_route_the_pa
         place.carrier, added_key,
         "the reviewed place is headed by the added High row"
     );
-    // The two scan rows are ruled on by name first, so only the added row is left to rule on.
     let (sec2, sec3) = (key_of_rule(&entry, "SEC-2"), key_of_rule(&entry, "SEC-3"));
-    for key in [&sec2, &sec3] {
-        let (status, value) = post_decision(
-            &state,
-            &app,
-            &pid,
-            req(key, DecisionState::Confirmed, "reviewed by hand"),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{value}");
-    }
+    // The added High row is a major problem: a ruling at the place leaves it out and writes
+    // nothing when only it is left to rule on.
     let (status, value) = post_decision(
         &state,
         &app,
@@ -467,9 +463,40 @@ async fn a_closing_ruling_at_an_added_head_has_the_same_head_in_the_route_the_pa
         ),
     )
     .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{value}");
+    assert_eq!(value["code"], "empty_node", "{value}");
+    // Ruled on its own row, the added row closes and the promoted Medium row heads the place.
+    let (status, value) = post_decision(
+        &state,
+        &app,
+        &pid,
+        req(
+            &added_key,
+            DecisionState::FalsePositive,
+            "the added row is not a defect",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    // The Low scan row is ruled on by name, so only the promoted Medium row is left to rule on.
+    let (status, value) = post_decision(
+        &state,
+        &app,
+        &pid,
+        req(&sec3, DecisionState::Confirmed, "reviewed by hand"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let (status, value) = post_decision(
+        &state,
+        &app,
+        &pid,
+        closing_place_req(&place.node_id(), RulingScope::ThisRule, vec![sec3.clone()]),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
-    assert_eq!(done.decision.applies_to, vec![added_key.clone()]);
+    assert_eq!(done.decision.applies_to, vec![sec2.clone()]);
 
     let entries = released(&state, &pid, &entry)
         .unwrap_or_else(|problems| panic!("the gate refused the package: {problems:#?}"));
@@ -482,8 +509,8 @@ async fn a_closing_ruling_at_an_added_head_has_the_same_head_in_the_route_the_pa
     assert_eq!(place_record["ruling_scope"], "this_rule");
     assert_eq!(
         place_record["carrier"],
-        crate::report_export::site_id(&added_key),
-        "the package names the added row as the head the ruling was made at"
+        crate::report_export::site_id(&sec2),
+        "the package names the promoted row as the head the ruling was made at"
     );
     let site = |key: &str| ("site".to_string(), crate::report_export::site_id(key));
     let expected: std::collections::BTreeSet<(String, String)> = [
@@ -716,25 +743,23 @@ async fn undo_clears_a_decision_on_a_node_whose_split_was_discarded() {
 
 // ── a ruling from a promoted head, and from a head that is not promoted ───────────────────────
 
-/// A place of three rules where SEC-1 is closed by a place ruling, so SEC-2 heads the place (the
-/// prompt does not draw SEC-1). `state` is then ruled from that promoted head; SEC-1 must keep
-/// its ruling.
+/// A place of three rules where SEC-1 (High, a major problem, #1133) is closed on its own row, so
+/// SEC-2 heads the place (the prompt does not draw SEC-1). `state` is then ruled from that
+/// promoted head; SEC-1 must keep its ruling.
 async fn promoted_head_leaves_a_closed_row_alone(state: DecisionState) {
-    use camerata_api_types::decisions::RulingScope;
     let (state_, app, pid, entry, place) = place_project(three_rule_place());
     let (a, b, c) = (
         key_of_rule(&entry, "SEC-1"),
         key_of_rule(&entry, "SEC-2"),
         key_of_rule(&entry, "SEC-3"),
     );
-    let mut first = node_req(
-        &place,
-        DecisionState::FalsePositive,
-        "the input is a constant",
-    );
-    first.except = vec![b.clone(), c.clone()];
-    first.ruling_scope = Some(RulingScope::ThisRule);
-    let (status, value) = post_decision(&state_, &app, &pid, first).await;
+    let (status, value) = post_decision(
+        &state_,
+        &app,
+        &pid,
+        req(&a, DecisionState::FalsePositive, "the input is a constant"),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let (status, value) = post_decision(
         &state_,
