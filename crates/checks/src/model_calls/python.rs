@@ -13,7 +13,7 @@ use super::python_writes::{binds_name, declared_global, declared_nonlocal};
 use super::receiver::{self, ClientBinding, Held, UnlistedClass};
 use super::resolve;
 use super::scoped::{Scoped, EVERYWHERE};
-use super::table::{self, Client, ModelArg, Sdk, SdkLang, Shape};
+use super::table::{self, Client, Sdk, SdkLang, Shape};
 use super::Recognized;
 use crate::ai_app::inventory::{Fact, Operation, Reason};
 use crate::extract::ecma_walk::{descendants, named_children, text};
@@ -562,13 +562,9 @@ impl<'s, 't> File<'s, 't> {
         {
             return None;
         }
-        let model = ModelArg {
-            keys,
-            position: None,
-        };
         let operation = resolve::unlisted_constructor(&name, &module);
         let provider = resolve::unlisted_constructor_provider(&name, &module);
-        let mut site = self.bound_with(call, sdk, model, operation, Some(provider));
+        let mut site = self.bound_with(call, sdk, &keys, None, operation, Some(provider));
         site.library = module;
         Some(site)
     }
@@ -589,20 +585,28 @@ impl<'s, 't> File<'s, 't> {
         shape: &'static Shape,
         provider: Option<Fact<String>>,
     ) -> Recognized {
-        self.bound_with(call, sdk, shape.model, resolve::operation(shape), provider)
+        self.bound_with(
+            call,
+            sdk,
+            shape.model.keys,
+            shape.model.position,
+            resolve::operation(shape),
+            provider,
+        )
     }
 
-    /// A recognized call of `sdk` whose model sits at `model`, with `operation` as the call's
-    /// kind.
+    /// A recognized call of `sdk` whose model sits at `keys` or `position`, with `operation` as
+    /// the call's kind.
     fn bound_with(
         &self,
         call: Node<'t>,
         sdk: &'static Sdk,
-        model: ModelArg,
+        keys: &[&str],
+        position: Option<usize>,
         operation: Fact<Operation>,
         provider: Option<Fact<String>>,
     ) -> Recognized {
-        let resolved = values::model_of_call(call, model, &self.names, self.source);
+        let resolved = values::model_of_call(call, keys, position, &self.names, self.source);
         let provider = provider.unwrap_or_else(|| match sdk.provider {
             Some(p) => resolve::provider(p),
             None => values::named_provider(call, resolved.model.as_ref(), self.source),
@@ -625,7 +629,13 @@ impl<'s, 't> File<'s, 't> {
             let found = table::methods_named(SdkLang::Python, &segments[start..].join("."));
             (!found.is_empty()).then_some(found)
         })?;
-        let resolved = values::model_of_call(call, matches[0].1.model, &self.names, self.source);
+        let resolved = values::model_of_call(
+            call,
+            matches[0].1.model.keys,
+            matches[0].1.model.position,
+            &self.names,
+            self.source,
+        );
         if !resolved.visible {
             return None;
         }
