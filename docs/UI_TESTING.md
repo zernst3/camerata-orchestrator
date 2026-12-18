@@ -232,6 +232,15 @@ never every toast (#1230): the boot warning or an info toast from an earlier ste
 and the success toast shows as soon as the save is done. Never
 widen `PATIENCE` to get a test through: a wait that runs out is a bug to find.
 
+**Build the click-throughs from a clean tree.** `crates/server/build.rs` records
+`CAMERATA_GIT_DIRTY=1` when `git status --porcelain` is not empty (untracked files count), and a
+client inspection refuses to start on a dirty build ("This copy of Camerata was built with changes
+that are not committed"). The tests that seed a client engagement (`clickthrough_det_only_no_key`
+and others that start one) then see their run fail at once and wait out `PATIENCE` for a Review
+that never shows. The flag is set when the build script last ran, which includes a change of HEAD.
+Commit or remove local changes before the build, and keep byte-code out of the tree
+(`.gitignore` ignores `__pycache__/` and `*.pyc`, and `scripts/test-python-bytecode.sh` pins it).
+
 **Adding a story's seed and screen.** A story extends the harness from its own test file, with no
 change to `support.rs` or `app_server.rs`; `story_extension.rs` is the worked example.
 
