@@ -203,7 +203,6 @@ gh workflow run agent-review.yml --ref main -f prs=1305 -f model=fable -f group=
 | `group` | `true` | `true`: one reviewer session sees every PR (cheaper, and it can see two PRs touching the same file). `false`: one session per PR, each with its own turn and budget cap. |
 | `max_turns` | 120 | Cap on agent turns per session. |
 | `max_budget_usd` | 10 | Cap on one session's spend (soft: one response can pass it; ceiling 50 in the gate). With `group=false` the run can spend up to the cap times the number of PRs. |
-
 | `allow_red` | `false` | Owner only. `true` lets a review run although a required workflow is missing, running or red at the head. Needs `allow_red_reason`. |
 | `allow_red_reason` | empty | Required with `allow_red`: three words or more on why the red is noise. It is printed into `ci.txt` and into the first line of the review comment. |
 
@@ -215,12 +214,26 @@ exact head sha the review will read. It reads the workflow runs at that sha for 
 (dispatched runs count) and takes the latest run of each workflow, so an earlier failed attempt does
 not count against a later green one. The required workflows are one setting, `REQUIRED_WORKFLOWS` in
 `scripts/agent-review-gate.sh`, as `Label=file.yml` entries separated by `;`. The default is
-`CI=ci.yml;UI checks (Linux)=ui-checks.yml;Script tests=script-tests.yml;Red first=red-first.yml`.
+`CI=ci.yml;UI checks (Linux)=ui-checks.yml;Script tests=script-tests.yml`.
 `ci.yml` is always required; any other entry is required once its file exists on the PR's base
-branch. To change the list, set the repository variable `REVIEW_REQUIRED_WORKFLOWS`. The commit
-status `agent-precheck` (`REQUIRED_STATUSES`) is required the same way, once the base branch tip
-carries a status of that name. A refusal prints one line per workflow that is missing, running or
-red, with the names of the failing jobs, so the operator can paste them into the next round for the
+branch. To change the list, set the repository variable `REVIEW_REQUIRED_WORKFLOWS`.
+
+The commit status `agent-precheck` (`REQUIRED_STATUSES`) is required of every agent PR (head branch
+`agent/**`) once `scripts/agent-build-precheck.sh` is on `main`; what the PR's base tip carries does
+not matter, because a first round PR's base never has the status. A pending or error status counts
+as red. A PR that is not an agent PR is not held to it, and `ci.txt` says so.
+
+Red first is required only of a story with a check script, which the gate reads from the `check:script`
+label on the PR's linked issue, never from finding a result. It is matched by the artifact
+`red-first-result-<head sha>` of a completed, successful run of `red-first.yml`. A check-script story
+with no such result is refused, and a story without the label needs none (`ci.txt` says
+`not a check:script story`). Red first does not run on `agent/**` bases, so a fix round of a
+check-script story uses the result of that story's first-round head: the lowest numbered earlier PR
+that names the issue, is in this repository (not a fork), is on an `agent/` branch and was opened by
+the Actions bot or the owner. With none, the gate refuses.
+
+A refusal prints one line per workflow that is missing, running or red, with the names of the
+failing jobs (job names, not test names), so the operator can paste them into the next round for the
 builder. A query that fails, returns nothing or cannot be parsed refuses too, and a workflow with no
 run at the head counts as missing, never as green. The gate reads the PR's head again at the end,
 and the publish job reads it once more before it comments: a head that moved is refused by the gate,
@@ -251,6 +264,11 @@ Two things stop the loop. A pre-review that writes an `OWNER QUESTION:` line lab
 `needs-po`; the gate refuses a pre-review on such an issue until the label is lifted by hand. And the
 safety cap: the gate counts the bot's pre-review comments on all PRs that mention the issue, and at
 the cap refuses, and the `label-stuck` job labels the issue `prereview-stuck` for the EM to decide.
+Only PRs of this repository opened by the Actions bot or the owner count: a plain issue, another
+repository's PR or a stranger's PR that names the issue changes nothing. A timeline that cannot be
+read refuses the pre-review ("could not count"), never counts as zero. The `Head:` line of a
+pre-review comment is the sha the review read, and is left out when that is unknown. A verdict line
+may be indented, as in the paid review's own check; two verdict lines are unparseable.
 The cap is the repository variable `PREREVIEW_CAP` (default 6). A pre-review run that fails or ends
 with no verdict line leaves no approval, so it blocks the paid review.
 
