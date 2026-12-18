@@ -28,6 +28,7 @@
 //!   holds the spend ([`NOT_KNOWN_UNDER_LIMIT`]): every resume that can send a model call runs
 //!   under the run-time spend guard, which stops it at that limit.
 
+use camerata_api_types::inspection_estimate::EstimateKind;
 use std::path::Path;
 
 use serde::Serialize;
@@ -339,6 +340,20 @@ pub const PART_NOT_KNOWN_UNDER_LIMIT: &str =
     "Part of the estimate is not known. The run stops if it reaches your spend limit.";
 
 impl ResumeEstimate {
+    /// How sure the figure is (#1124): known when nothing is left unpriced, at least when part is
+    /// priced and part is not, not known when nothing left is priced. The resume plan prints this
+    /// rule and the saved listing sends it, so both read it from here and not from their own copy.
+    #[must_use]
+    pub fn kind(&self) -> EstimateKind {
+        if self.not_priced.is_empty() {
+            EstimateKind::Known
+        } else if self.usd < NOTHING_USD {
+            EstimateKind::NotKnown
+        } else {
+            EstimateKind::AtLeast
+        }
+    }
+
     /// This estimate for a resume that runs under `limit` (the limit the run-time spend guard
     /// holds it to).
     #[must_use]
@@ -372,21 +387,19 @@ impl ResumeEstimate {
                 pieces_text(self.finder_pieces_stored)
             ));
         }
-        let figure = if self.not_priced.is_empty() {
-            format!("up to ${:.2} ({})", self.usd, self.basis)
-        } else if self.usd < NOTHING_USD {
-            format!(
+        let figure = match self.kind() {
+            EstimateKind::Known => format!("up to ${:.2} ({})", self.usd, self.basis),
+            EstimateKind::NotKnown => format!(
                 "not known ({}; not priced: {})",
                 self.basis,
                 self.not_priced.join("; ")
-            )
-        } else {
-            format!(
+            ),
+            EstimateKind::AtLeast => format!(
                 "at least ${:.2} ({}; not priced: {})",
                 self.usd,
                 self.basis,
                 self.not_priced.join("; ")
-            )
+            ),
         };
         out.push_str(&format!(
             "  estimated cost of the remaining work: {figure}\n"

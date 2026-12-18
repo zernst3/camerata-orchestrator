@@ -14218,8 +14218,13 @@ same in the whole app.
 
 **Saved inspections in the cockpit.** `GET /api/inspections` lists the open project's saved runs
 (`run_store::list_inspections_in`): id, start time, repos, status (`complete`, `incomplete`,
-`interrupted` or `live`), the number of parts that remain, the expected cost of finishing it, the
-origin and whether the cockpit can resume it. A cockpit run records the id of the project it was
+`interrupted` or `live`), the number of parts that remain, the expected cost of finishing it (`estimate_usd`) and how sure
+that figure is (`estimate_kind`, #1124), the origin and whether the cockpit can resume it. The kind
+is `known` when every part left is priced, `at_least` when some is priced and `estimate_usd` is the
+priced lower bound (the resume plan's "at least $X"), and `not_known` when nothing left is priced; then
+`estimate_usd` is 0 and is not a figure. The server computes it with `ResumeEstimate::kind`, the rule
+the resume plan prints. The app reads a missing or unrecognized kind as `not_known`, so an old or
+unknown server never shows a dollar figure it cannot vouch for. A cockpit run records the id of the project it was
 started in (`RunRecord.project_id`) and belongs to that project only, however many repos two
 projects share; `POST /api/inspections/:id/resume` and `GET /api/inspections/:id/plan` refuse (409,
 naming both projects) when the open project is not that one. A command line run belongs to the project that holds every repo it
