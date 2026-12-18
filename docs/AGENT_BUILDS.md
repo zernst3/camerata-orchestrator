@@ -200,6 +200,28 @@ both with throwaway git repos and a stub `gh` and `cargo`, and checks the workfl
 (no secrets, no `pull_request_target`, no write permission, the run job holding `contents: read`
 only, every action pinned to a SHA).
 
+## Which CI set a branch gets (#1448)
+
+An agent round used to get the full suite, about 20 jobs. `ci.yml` has a `workflow_dispatch` input
+`scope` (`full`, the default, or `light`), and the publish step dispatches `scope=light` on the
+agent branch.
+
+| Branch or run | Set |
+|---|---|
+| a dispatch on `agent/**` with `scope=light` | the light set: `scope` and `changed-crates` (the changed crates, their dependents and the crates whose tests use them) plus the cheap gates |
+| a dispatch on `agent/**` with no input or `scope=full` | the full suite |
+| `scope=light` on any other ref or event | ignored: the run is full |
+| a push to `claude/**` or `cloud/**` | the light set, as before (#1047) |
+| `feat/gate-*`, `main`, a pull request into `main`, any hand-started run | the full suite, with the heavy informational jobs |
+| a push to `feat/audit-report-export` itself, and every light run | no heavy informational jobs: the full-size rehearsals, the 30,000-row export and strict frontier |
+
+`[full ci]` in a commit message is ignored on `agent/**`: builders write those messages, so the marker
+would let a builder pick its own cost. On `claude/**` and `cloud/**` it still asks for the full suite.
+On an agent branch the full suite comes only from a hand-started run. Every fail-closed case of
+`scripts/ci-scope.sh` (no merge base, a CI or root Cargo file changed, a script error) still gives the
+full suite on an agent branch. Nothing merges on a light run alone: the gate branch runs the full
+suite before feat moves.
+
 ## Tests
 
 `scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh` and `scripts/test-red-first.sh` run in the Script tests

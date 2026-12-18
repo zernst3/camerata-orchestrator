@@ -45,6 +45,7 @@ base_ref="${CI_SCOPE_BASE:-origin/feat/audit-report-export}"
 event="${CI_SCOPE_EVENT:-}"
 ref="${CI_SCOPE_REF:-}"
 message="${CI_SCOPE_MESSAGE:-}"
+input="${CI_SCOPE_INPUT:-}"
 workflow=".github/workflows/ci.yml"
 
 emit() { # mode crates doc_crates reason
@@ -60,14 +61,27 @@ emit() { # mode crates doc_crates reason
 full() { emit full "" "" "Full suite: $1"; exit 0; }
 
 # --- event, branch and marker: anything but a plain push to a cloud builder branch is full ---
-[ "$event" = push ] || full "this is a '${event:-unknown}' run, not a push."
-case "$ref" in
-  refs/heads/claude/?* | refs/heads/cloud/?*) ;;
-  *) full "$ref is not a cloud builder branch (claude/** or cloud/**)." ;;
-esac
-case "$(printf '%s' "$message" | tr '[:upper:]' '[:lower:]')" in
-  *'[full ci]'*) full "the pushed commit's message asks for it with [full ci]." ;;
-esac
+# An agent branch (agent/**) gets the light set only from a dispatch with the exact input scope=light
+# (publish asks for it). The commit message is never read there: builders write those messages, so a
+# [full ci] marker would let a builder choose its own cost. A hand-started run defaults to full.
+# scope=light on any other ref, or on any other event, is ignored.
+agent_light=no
+if [ "$input" = light ]; then
+  case "$event:$ref" in
+    workflow_dispatch:refs/heads/agent/?*) agent_light=yes ;;
+    *) full "scope=light is only honoured for a dispatch on an agent/** branch, not '${event:-unknown}' on ${ref:-no ref}." ;;
+  esac
+fi
+if [ "$agent_light" = no ]; then
+  [ "$event" = push ] || full "this is a '${event:-unknown}' run, not a push."
+  case "$ref" in
+    refs/heads/claude/?* | refs/heads/cloud/?*) ;;
+    *) full "$ref is not a cloud builder branch (claude/** or cloud/**)." ;;
+  esac
+  case "$(printf '%s' "$message" | tr '[:upper:]' '[:lower:]')" in
+    *'[full ci]'*) full "the pushed commit's message asks for it with [full ci]." ;;
+  esac
+fi
 
 # --- the changed files since the merge base ---
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || full "this is not a git checkout."
