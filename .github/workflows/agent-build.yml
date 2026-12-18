@@ -20,7 +20,8 @@ run-name: "#${{ inputs.issue }} | ${{ inputs.provider == 'openrouter' && inputs.
 #   report    runs only after a failure: labels the issue, comments and logs the failure (below).
 #   publish   no environment, no key. contents/pull-requests/issues: write. Checks the bundle only
 #             adds commits after the base commit the agent started from (the base may have moved), pushes ONLY agent/<issue>-<run>, opens a DRAFT pull
-#             request and comments the tokens and cost on the issue.
+#             request and comments the tokens and cost on the issue. A fix round (base = this issue's agent
+#             branch with one open bot PR) instead fast-forwards that branch and comments on that PR: one PR per story.
 #
 # Every action is pinned to a full commit SHA, the version in the trailing comment.
 #
@@ -86,7 +87,7 @@ concurrency:
 jobs:
   gate:
     name: Gate (author, label, actor)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest # x64: a short job that only runs git, jq and gh; the arm pool is for builds (owner, 2026-12-18)
     timeout-minutes: 5
     permissions:
       contents: read
@@ -454,7 +455,7 @@ jobs:
     needs: [gate, agent]
     # Runs after a failed agent too: the usage comment is always posted.
     if: ${{ always() && needs.gate.result == 'success' }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest # x64: a short job that only runs git, jq and gh; the arm pool is for builds (owner, 2026-12-18)
     timeout-minutes: 15
     # No environment and no model key. This job never runs agent code: it reads a bundle with git.
     permissions:
@@ -535,7 +536,7 @@ jobs:
     name: Report (failed run)
     needs: [gate, agent, publish]
     if: ${{ failure() && !inputs.smoke && needs.gate.result == 'success' }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest # x64: a short job that only runs git, jq and gh; the arm pool is for builds (owner, 2026-12-18)
     timeout-minutes: 10
     permissions:
       actions: read

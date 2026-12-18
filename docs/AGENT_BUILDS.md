@@ -140,10 +140,34 @@ before any real brief.
    and comments the usage on the issue. A refused bundle, a rejected push, a failed PR creation or
    a failed agent never skip the comment; they turn the run red after it.
 
+**One PR per story (fix rounds, owner 2026-12-18).** A fix round is dispatched with `base` set to the
+story's existing branch, `agent/<issue>-<old_run_id>`. It no longer opens a second PR. Publish treats a
+build as a fix round when `base` is `agent/<issue>-<n>` for the SAME issue and the open-PR lookup
+(`gh api repos/<repo>/pulls?head=<owner>:<base>&state=open`) answers exactly one PR whose head is that
+branch in this repository (not a fork), opened by `github-actions[bot]`, whose base is not an `agent/`
+branch. Then it pushes the checked tip onto `base` as a plain fast-forward (one explicit refspec, never
+forced), opens no PR and comments on the existing PR with the run, the new head sha and the round's
+summary (by `--body-file`). It records `agent-precheck` on the new head against the existing PR's body
+and dispatches `ci.yml` (light, with the same full-suite fallback) and `script-tests.yml` on `base`,
+and `red-first.yml` on the trusted branch picked from the existing PR's base, with that PR's number and
+the new head. The usage comment names the PR. Fail closed:
+- the branch moved since the build started: the push is rejected, nothing else is pushed, the PR is
+  left as it was, the usage comment says so and the run is red; dispatch the round again;
+- the lookup cannot be read (refused or not a list): nothing is pushed or opened, the usage comment
+  says so and the run is red; it never falls back to a second PR;
+- no open PR, more than one or one that fails the trust rule (another author, a fork, an `agent/`
+  base, another head): a first round as below (a new branch and a new draft PR); the usage comment
+  says why it was not a fix round.
+
+A first round (a `feat/` or `main` base, another issue's agent branch) and a merge round (dispatched
+from feat) are unchanged: a new branch `agent/<issue>-<run_id>` and a new draft PR. The publish job
+needs no new permission for this: the push is `contents: write`, the lookup and the PR comment are
+`pull-requests: write`.
+
 A PR opened with the workflow's own token does not start a normal run, but a `workflow_dispatch` made
 with that token does ("`workflow_dispatch` and `repository_dispatch` events always create workflow
 runs"). So after the draft PR is opened the publish job runs `gh workflow run <file> --ref
-agent/<issue>-<run_id>` for `ci.yml`, `ui-checks.yml` and `script-tests.yml` (it holds `actions: write`
+agent/<issue>-<run_id>` for `ci.yml` and `script-tests.yml` (it holds `actions: write`
 for this and nothing else). Each run reports its check runs on the branch head commit, where the agent
 review reads them. Each dispatch is separate and non-fatal: a failed one warns, is named in the usage
 comment and the run summary, and does not fail the publish or stop the others; start that workflow by
@@ -276,6 +300,19 @@ not count against a later green one. The required workflows are one setting, `RE
 `ci.yml` is always required; any other entry is required once its file exists on the PR's base
 branch. To change the list, set the repository variable `REVIEW_REQUIRED_WORKFLOWS`.
 
+**Runners (owner, 2026-12-18).** Only the `agent` job of `agent-build.yml` runs on the arm runners,
+where its build cache lives. The `gate`, `publish` and `report` jobs run only git, jq and gh, so they
+run on `ubuntu-latest` (x64) and never wait behind the arm builds.
+
+**UI checks run once, after the pre-review approves (owner, 2026-12-18).** The click-throughs take
+about 80 machine-minutes, and on 2026-12-18 they were 23% of all runner time because every round ran
+them. So the publish step no longer dispatches `ui-checks.yml`. A pre-review (`model=prereview`) of
+an `agent/**` head does not wait for UI checks (missing, running or red; `ci.txt` says so). Once the
+pre-review approves a head, UI checks are dispatched on it, and a paid review still requires them
+green. A head that is not an agent's still needs them for a pre-review too. The gate runs the full UI
+suite before anything reaches the integration branch. Pinned by `scripts/test-agent-review.sh` and
+`scripts/test-agent-build-publish.sh`.
+
 **Which branch gets which CI set (#1448).** Agent branches get the light set: `ci.yml` is dispatched
 with `scope=light`, and on an `agent/**` ref only, `scripts/ci-scope.sh` works out the changed crates
 (the same rules as a `claude/**` or `cloud/**` push; every fail-closed case still gives the full
@@ -381,7 +418,8 @@ results, statuses and check conclusions at the head sha); and `base-ci.txt` (the
 statuses at the tip of the PR's base branch, marked with that sha, so a red the base shares can be
 told from one the PR caused). Only the owner's and the Actions bot's comments are kept (each other one becomes a
 `comment by <login> left out` line), and a linked issue not opened by the owner is skipped, with a
-note in its place. Each round is a new PR, so for each linked issue the gate also saves the review
+note in its place. A fix round now lands on the story's one PR ("One PR per story" above), so its
+earlier verdicts are in that PR's own comments; stories from before that rule have a PR per round, so for each linked issue the gate also saves the review
 comments of that issue's earlier PRs (open or closed, found from the issue's timeline, owner and
 Actions bot only, the bot's pre-reviews left out) as `earlier-reviews.md`: a fix round reads the
 earlier verdict there. With no earlier PRs the file is the single line `no earlier reviews`; a fetch
@@ -445,6 +483,59 @@ that damage. The model key is prepaid credit, as for builds.
 **Not yet verified.** The workflow has not been run. Whether `--tools "Read,Glob,Grep"` is accepted
 at the pinned Claude Code version, and the two model ids, are the first things the first run shows. Make that run a single small PR with `max_turns` 20. Also check in that run that `--settings` is honoured with `--bare` and that a Read outside the input folder is refused (the Claude Code docs say so; it has not been run).
 
+## Autopilot (GitHub)
+
+`.github/workflows/agent-autopilot.yml` drives the loop above with no machine of the owner's on. Every
+15 minutes (and by hand, with `dry` to print the plan and change nothing) it runs one pass of
+`scripts/agent-autopilot.sh` from `main`. The pass makes no model call; it dispatches `agent-build.yml`,
+`agent-review.yml` and the three check workflows. Its state is only what GitHub holds: runs at a head,
+the bot's comments with their `Head:` line, the `agent-precheck` status, the issue body's first line
+and labels. Per issue it works the newest open `agent/<issue>-...` PR opened by the Actions bot or
+the owner in this repository, one step per pass:
+
+1. A check (`ci.yml` and `script-tests.yml`, and `ui-checks.yml` only once the pre-review of the head
+   approved it) running at the head: wait. None at all:
+   dispatch it (CI with `scope=light`, the full suite when that input is refused). Red once: dispatch
+   it again. Red twice: a fix brief from the failing jobs and error lines and a fix round. A red whose
+   every error line is the package mirror or the network is run again instead, at most three runs.
+2. `agent-precheck` missing or not success: the precheck runs from the `main` checkout against the
+   PR's base, with no token in its environment. Exit 0 or 3 (warnings only) records success; exit 1
+   writes a fix brief of the blocking hits and dispatches a fix round.
+3. No bot pre-review of the head: dispatch `model=prereview`. CHANGES: a fix round (the review run
+   wrote the fixes block). APPROVE: UI checks (step 1), then one paid review (`model=auto`) per head.
+   A fix round pushes onto the same branch, so the story keeps one PR (see "One PR per story"). A paid CHANGES writes a
+   brief from its Must-fix section; a paid APPROVE waits for the owner's gate.
+4. Issues labeled `queue:night`, `refined` and `agent-build` with no open agent PR get a first round on
+   `feat/audit-report-export`, lowest `rank:<n>` label first, then by issue number.
+
+A fix brief goes at the top of the issue as `## ROUND <N> FIXES for PR <pr> (autopilot, head <sha9>)`,
+written once per PR and head, only on issues the owner opened. Model and log text in it is escaped as
+the pre-review fixes block is. A fix round is
+`agent-build.yml` with `provider=openrouter`, the `AGENT_OPENROUTER_MODEL` slug, `max_turns=150`,
+`max_budget_usd=50` and `base` set to the PR's branch.
+
+**What stops it.** An issue labeled `needs-po`, `prereview-stuck` or `autopilot-hold` is skipped. So
+is an issue with a build queued or running. The pass labels an issue `autopilot-hold` (for the
+owner) instead of a third attempt at the same step for the same head, when a brief would carry a
+leak or hardware string (names that must never appear in this public repository come only from the
+optional secret `AUTOPILOT_LEAK_EXTRA`, one extended regex), when a review run ends with no comment, when a verdict cannot be read and
+after 3 paid reviews of one PR without an approval. Any answer from GitHub that fails or does not
+parse skips that PR for the pass; the lists the whole pass needs fail the run.
+
+**Settings.** The repository variable `AUTOPILOT` is the kill switch: the job runs only while it is
+exactly `on` (`gh variable set AUTOPILOT --body off` stops it). `AUTOPILOT_MAX_BUILDS` (default 4)
+holds new builds while that many agent builds are queued or running. `AUTOPILOT_PAID_CAP` (default 25)
+holds paid reviews once that many were started in the last 24 hours. `MAX_ROUNDS` (default 6) caps the fix rounds of one
+story: a seventh brief labels the issue `autopilot-hold` instead. A head whose commit date is in the
+future is held (every per-head count is time since that date). A first round takes `queue:night` off
+the issue before it is dispatched, so a story whose PR merged never gets a second first round.
+
+**The token.** The job holds `contents: read` only. Both gates require the owner as the actor, so the
+pass dispatches and writes with the secret `AUTOPILOT_TOKEN`: a fine-grained token of the owner for
+this repository only, with Actions read and write, Issues read and write, Pull requests read,
+Contents read and Commit statuses read and write. An empty secret fails the run. Tested by
+`scripts/test-agent-autopilot.sh`.
+
 ## Precheck
 
 `scripts/agent-build-precheck.sh <base-ref> <head-ref> <body-file>` finds mechanical slips before
@@ -456,14 +547,18 @@ defined in `AGENTS.md` or `CONVENTIONS.md` on the base (`RUSTSEC-`, `CVE-` and `
 are not rules and are skipped); (4) the body has a `Smoke test:` line and `Self-check`
 and `Not done` headings; (5) each cargo or script test command under the `How it was tested` heading
 is followed in the same block by a pasted result line; (6) every `#[test]` function the diff removes
-is named in the body; (7) `git merge-tree` against the base is clean. It exits 0 when clean, 1 with
-one `check N:` line per hit and 2 when it could not run. The builder runs it after its last commit
-with the summary written, and again until it exits 0 (the prompt says so; it reads commits, so an
-earlier run misses the last one). The agent job copies the script from its trusted checkout to
+is named in the body; (7) `git merge-tree` against the base is clean. Checks 1, 2, 4 and 5 (prose
+and proof format) are warnings, never blocking (owner, 2026-12-18: on that day about 80 of 90 hits
+in the script-written fix briefs were prose, and each cost a full round of build, CI and UI checks).
+They are still listed and fixed later as debt. It exits 0 when clean, 1 when at least one blocking
+hit (3, 6 or 7) is found, 3 when the only hits are warnings, with one `check N:` line per hit, and 2
+when it could not run. The builder runs it after its last commit with the summary written, and again
+until it exits 0 or 3 (the prompt says so; it reads commits, so an earlier run misses the last one). The agent job copies the script from its trusted checkout to
 `.agent-out/agent-build-precheck.sh`, because the base the agent builds on may not have it yet.
 The publish step runs it again on the pushed head and records the result as the `agent-precheck`
-commit status (the publish job holds `statuses: write` for this): success only for a clean run,
-failure for hits and for any error, with the hits in the usage comment. If GitHub refuses the
+commit status (the publish job holds `statuses: write` for this): success for a clean run and for
+warnings only (the warnings go in the usage comment), failure for a blocking hit and for any error,
+with the hits in the usage comment. If GitHub refuses the
 status call the run is not failed and the usage comment says the status was not recorded. A failed
 status never blocks the push; the review gate (#1417, once it lands) refuses a head whose status is
 not success. It runs on every agent PR, so fix rounds and merge
@@ -560,8 +655,8 @@ largest crates took about two hours of a 150 minute limit.
   and clippy with `-D warnings` on the changed crates, all targets.
 - **Merge rounds.** Resolve, then run the red-first tests of the story and the filtered tests for the
   files the conflicts touched, with the same stop line.
-- **CI runs the full suite.** CI, UI checks and Script tests run it on every agent PR in parallel
-  shards. A CI red is fixed in the next round, from the failure pasted into the issue.
+- **CI runs the light set per round.** CI (the light set) and Script tests run on every agent round;
+  UI checks run once the pre-review approves the head, and the gate runs the full suite. A CI red is fixed in the next round, from the failure pasted into the issue.
 - **No overclaiming.** "How it was tested" lists each filter and its `test result:` line and never
   says all tests pass. `Not done` always carries "Full suite left to CI." The agent review does not
   count that line as a must-fix, and still flags a missing red-first run or a missing filter for a

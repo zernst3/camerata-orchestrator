@@ -36,13 +36,15 @@ while IFS= read -r phrase; do
 done <<'PHRASES'
 bash .agent-out/agent-build-precheck.sh <start-commit> HEAD .agent-out/pr-summary.md
 After your last commit, with the summary written
-run it again until it exits 0
+run again until it exits 0 or 3
+Exit 3 means warnings only
+they never block the PR and are fixed later as debt
 by amending your own last commit with `git commit --amend`
 Never rewrite the start commit or anything before it
 commit, write the summary, then the mutant proofs of the branch table, then the precheck last
 they run only if time is left and never past the stop line
 the stop line does not skip it: run it even after the stop line has passed
-Fix every hit
+Exit 1 means a blocking hit
 If a hit is a real false hit, quote it under `Not done` with why
 is "met" only when a pasted output line shows it
 write "not met"
@@ -91,7 +93,9 @@ pub="$(awk '/^  publish:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$W")"
 printf '%s\n' "$pub" | grep -q '^      actions: write$' || fail "publish job lacks actions: write"
 [ "$(grep -c 'actions: write' "$W")" -eq 1 ] || fail "actions: write appears outside the publish job (or twice)"
 PUB="$here/agent-build-publish.sh"
-grep -q 'for wf in ci.yml ui-checks.yml script-tests.yml' "$PUB" || fail "publish script does not dispatch the three workflows"
+grep -q 'for wf in ci.yml script-tests.yml; do' "$PUB" || fail "publish script does not dispatch CI and Script tests"
+# UI checks run after the pre-review approves (owner, 2026-12-18), so publish never names them in a dispatch
+if grep -q 'for wf in .*ui-checks.yml' "$PUB"; then fail "publish script dispatches ui-checks.yml (it runs after the pre-review approves)"; fi
 grep -q 'gh workflow run "\$wf" --repo "\$REPO" --ref "\$branch"' "$PUB" || fail "publish script does not dispatch on the agent branch"
 dispatch="$(grep -n 'gh workflow run' "$PUB" | head -1 | cut -d: -f1)"
 created="$(grep -n 'gh pr create' "$PUB" | head -1 | cut -d: -f1)"
@@ -209,4 +213,12 @@ for f in "$tmpd"/run*.sh; do
 done
 [ "$(ls "$tmpd"/run*.sh 2>/dev/null | wc -l)" -ge 5 ] || fail "run-block extraction found too few blocks"
 rm -rf "$tmpd"
+# The short jobs run on x64 so they never wait behind the arm builds (owner, 2026-12-18); the agent
+# job stays on arm, where its build cache lives.
+for job in gate publish report; do
+  awk -v j="  ${job}:" '$0 == j { on = 1; next } on && /^  [a-z_-]+:$/ { on = 0 } on && /runs-on:/ { print; exit }' "$W" \
+    | grep -q 'runs-on: ubuntu-latest' || fail "the $job job does not run on ubuntu-latest (x64)"
+done
+awk '$0 == "  agent:" { on = 1; next } on && /^  [a-z_-]+:$/ { on = 0 } on && /runs-on:/ { print; exit }' "$W" \
+  | grep -q 'runs-on: ubuntu-24.04-arm' || fail "the agent job left the arm runners"
 echo "OK: agent-build workflow text tests passed"

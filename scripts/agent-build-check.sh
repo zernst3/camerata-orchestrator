@@ -17,6 +17,10 @@
 #
 # On success it fetches the tip into refs/agent-bundle/tip and prints the tip sha as the last
 # line. Tested by scripts/test-agent-build-publish.sh. Kept to bash 3.2.
+#
+# The bundle's ref name is the agent's local branch, in every round. In a fix round (one PR per story)
+# publish pushes the tip onto <base-ref>'s branch instead of a new one; that push is a plain
+# fast-forward, so it also refuses a base that moved past <start-sha> during the build.
 
 set -euo pipefail
 export LC_ALL=C
@@ -83,7 +87,7 @@ while IFS= read -r -d '' p; do
   case "$p" in *[!\ -~]*) nonascii="${nonascii}${n} " ;; esac
   lp="$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')"
   case "$lp" in
-    .github/* | .claude | .claude/* | codeowners | docs/codeowners | scripts/agent-build* | scripts/test-agent-build* | scripts/agent-review* | scripts/test-agent-review* | scripts/red-first* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/agent-review/* | ci/test-image/* | .agent-out/*)
+    .github/* | .claude | .claude/* | codeowners | docs/codeowners | scripts/agent-build* | scripts/test-agent-build* | scripts/agent-review* | scripts/test-agent-review* | scripts/red-first* | scripts/agent-autopilot* | scripts/test-agent-autopilot* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/agent-review/* | ci/test-image/* | .agent-out/*)
       bad="${bad}${p} " ;;
   esac
 done < "$names"
