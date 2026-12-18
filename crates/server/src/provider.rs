@@ -117,11 +117,14 @@ impl ProviderHandle {
     pub async fn post_clarifying_questions(
         &self,
         projects: &crate::project::ProjectStore,
+        keys: &crate::key_values::FoundKeyValues,
         reference: &camerata_worktracker::ExternalRef,
         questions: &[String],
     ) -> anyhow::Result<String> {
         if self.live {
             refuse_item_write(projects, reference)?;
+            // #1006: no question leaves with a key value an inspection found in it.
+            keys.refuse_send("The clarifying questions", &questions.join("\n"))?;
         }
         self.provider
             .post_clarifying_questions(reference, questions)
@@ -133,11 +136,17 @@ impl ProviderHandle {
     pub async fn push_status(
         &self,
         projects: &crate::project::ProjectStore,
+        keys: &crate::key_values::FoundKeyValues,
         reference: &camerata_worktracker::ExternalRef,
         report: &camerata_worktracker::FeatureStatusReport,
     ) -> anyhow::Result<()> {
         if self.live {
             refuse_item_write(projects, reference)?;
+            // #1006: every text of the report, whatever the tracker renders from it. A report
+            // that does not serialize cannot be checked, so it is not sent.
+            let value = serde_json::to_value(report)
+                .map_err(|e| anyhow::anyhow!("the status report could not be checked: {e}"))?;
+            keys.refuse_send("The status comment", &crate::key_values::strings_of(&value))?;
         }
         self.provider.push_status(reference, report).await
     }

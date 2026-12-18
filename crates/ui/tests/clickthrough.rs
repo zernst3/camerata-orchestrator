@@ -26,6 +26,10 @@ mod held_tree;
 #[path = "clickthrough/client_delivery.rs"]
 mod client_delivery;
 
+/// #1006: a send whose text cannot be checked for found key values refuses before the push.
+#[path = "clickthrough/key_value_sends.rs"]
+mod key_value_sends;
+
 /// #913: PR-resolve, update-branch and investigation runs refuse on a client engagement.
 #[path = "clickthrough/client_run_hold.rs"]
 mod client_run_hold;

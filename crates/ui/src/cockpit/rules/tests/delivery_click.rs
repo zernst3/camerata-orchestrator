@@ -10,7 +10,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::delivery_notice::click_support::{
-    assert_notice_under, escaped, posts, refusal_body, Mounted, ToastList,
+    assert_key_value_notice_under, assert_notice_under, escaped, key_value_repo_refusal, posts,
+    refusal_body, Mounted, ToastList, GOVERNANCE_KEY_VALUE_SENTENCE,
 };
 use crate::delivery_notice::{CTRL_APPLY_RULES, CTRL_EMIT_LOCAL, CTRL_OPEN_GOV_PR, NOTICE};
 
@@ -367,4 +368,89 @@ async fn emit_with_nothing_ticked_writes_locally_with_no_notice() {
         .await;
     assert!(!html.contains("delivery-notice"), "{html}");
     assert!(!html.contains(&escaped(NOTICE)), "{html}");
+}
+
+// ── #1006: a key-value refusal of one repository, Apply, Open governance PR and Emit ─────────
+
+/// Apply whose governance update for the repository holds a key value the secret search found:
+/// the server refuses that repository with the seal sweep's sentence, and Apply shows it as the
+/// notice under the button with the link to the key-value Docs section, not as a failure toast.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn apply_shows_a_key_value_refusal_of_a_repository_as_the_notice_under_the_button() {
+    let server = apply_stub(
+        false,
+        ResponseTemplate::new(200).set_body_json(key_value_repo_refusal()),
+    )
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(ApplyPage);
+    page.until("Apply", |h| h.contains("Add rules to repo(s)"))
+        .await;
+    page.pump(200).await;
+    page.click(CTRL_APPLY_RULES);
+    assert_key_value_notice_under(
+        &mut page,
+        &server,
+        CTRL_APPLY_RULES,
+        GOVERNANCE_KEY_VALUE_SENTENCE,
+    )
+    .await;
+    assert!(!page.html().contains(&escaped(NOTICE)), "{}", page.html());
+}
+
+/// Open governance PR whose governance update holds a found key value: the notice under the
+/// button, with the key-value link, and no per-repository toast.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn open_governance_pr_shows_a_key_value_refusal_of_a_repository_as_the_notice() {
+    let server = stub(
+        true,
+        ResponseTemplate::new(200).set_body_json(key_value_repo_refusal()),
+    )
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(RulesPage);
+    page.until("the button, enabled", |h| {
+        h.contains("open-governance-pr") && !button_tag(h).contains("disabled")
+    })
+    .await;
+    page.click(CTRL_OPEN_GOV_PR);
+    assert_key_value_notice_under(
+        &mut page,
+        &server,
+        CTRL_OPEN_GOV_PR,
+        GOVERNANCE_KEY_VALUE_SENTENCE,
+    )
+    .await;
+    assert!(!page.html().contains(&escaped(NOTICE)), "{}", page.html());
+}
+
+/// Emit rules locally with Push ticked, whose governance update holds a found key value: the
+/// refused repository is the notice under Emit, with the key-value link.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn emit_with_push_shows_a_key_value_refusal_of_a_repository_as_the_notice() {
+    let server = emit_stub(key_value_repo_refusal()).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(EmitPage);
+    page.until("Emit", |h| h.contains("Emit rules locally"))
+        .await;
+    page.change(super::CTRL_EMIT_BRANCH, "true");
+    page.pump(50).await;
+    page.change(super::CTRL_EMIT_PUSH, "true");
+    page.pump(50).await;
+    page.click(CTRL_EMIT_LOCAL);
+    assert_key_value_notice_under(
+        &mut page,
+        &server,
+        CTRL_EMIT_LOCAL,
+        GOVERNANCE_KEY_VALUE_SENTENCE,
+    )
+    .await;
+    assert_eq!(
+        posts(&server).await.len(),
+        1,
+        "the one emit and nothing else"
+    );
 }
