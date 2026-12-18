@@ -129,7 +129,7 @@ fn make_session_script(id: usize, ws_url: &str) -> String {
   var term = new Terminal({{
     cursorBlink: true,
     fontSize: 13,
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    fontFamily: '"JetBrains Mono", monospace',
     // Slightly translucent so what's behind shows through. The xterm canvas carries the SINGLE
     // translucent fill; .term-panel behind it is transparent (backdrop-blur only) so the two don't
     // compound to near-opaque. allowTransparency lets the rgba background actually blend.

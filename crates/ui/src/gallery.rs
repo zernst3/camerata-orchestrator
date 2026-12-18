@@ -282,7 +282,7 @@ struct NotBuiltProps {
 #[component]
 fn NotBuilt(props: NotBuiltProps) -> Element {
     rsx! {
-        div { class: "gallery-not-built", style: "padding: 48px; font-family: var(--font-mono, monospace);",
+        div { class: "gallery-not-built", style: "padding: 48px; font-family: \"JetBrains Mono\", monospace;",
             p { "not built: {props.screen}/{props.state}, owned by {props.owner}" }
         }
     }
@@ -303,6 +303,8 @@ pub fn write_gallery(out: &Path) -> std::io::Result<GalleryReport> {
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join(format!("{}.html", s.state)), s.render())?;
     }
+    // The bundled fonts, once, beside the pages that link them (`test_harness::GALLERY_FONTS_PREFIX`).
+    camerata_ui::fonts::write_font_files(&out.join("fonts"))?;
     let report = GalleryReport {
         pages: states.len(),
         placeholders: states.iter().filter(|s| s.is_placeholder()).count(),
@@ -347,7 +349,7 @@ fn index_html(states: &[GalleryState], placeholders: usize) -> String {
         }
         body.push_str("</ul>\n");
     }
-    test_harness::document("Review gallery", &body)
+    test_harness::document_with_fonts("Review gallery", &body, "fonts/")
 }
 
 /// Which of the app's two jobs a command line asks for.

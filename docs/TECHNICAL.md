@@ -13263,6 +13263,32 @@ as `style { dangerous_inner_html: GLOBAL_CSS }` in `App`. The markdown CSS class
 is `.chat-turn-text.md` and styles rendered HTML from `pulldown-cmark` (tables,
 code, headings, lists).
 
+### Fonts: bundled, never fetched, never a system fallback (#1105, story 1b)
+
+The UI draws with two families, both bundled in the app: **Inter** for text and **JetBrains Mono**
+for every monospace rule. They are the files the PDF report already ships
+(`crates/server/templates/fonts/`, SIL Open Font License 1.1, unmodified): `crates/ui/src/fonts.rs`
+includes them with `include_bytes!` and hands them to each surface its own way. The desktop window
+puts `@font-face` rules with the files inside them (`data:` URLs) in its head; the liveview build
+serves them, and the two license files, at `/__fonts/<file>` and names them in its page; the review
+gallery writes them once into `fonts/` beside its pages, and every page names them relative to
+itself. Nothing is loaded from the network (the Google Fonts link is gone), and no rule names a
+system face: the roughly 125 monospace rules all read `"JetBrains Mono", monospace`, so the system
+monospace list (`ui-monospace`, `SFMono-Regular`, `Menlo`) no longer appears anywhere. Courier
+Prime was never bundled, so it never drew, and is gone. Only weights 400 and 600 of Inter and
+weight 400 of JetBrains Mono are bundled, as in the report; a bolder monospace request is the
+browser's synthetic bold of the regular face. Both families are listed in
+`docs/THIRD_PARTY_NOTICES.md`; the OFL requires each license to travel with the font, which is why
+the binary embeds both (`fonts::LICENSES`).
+
+`crates/ui/src/fonts/tests.rs` holds the rules: every monospace rule in the UI's sources resolves
+to the bundled mono, no rule names a font that is not Inter, the mono or `inherit`, the removed
+names and the network font hosts appear nowhere, and the bundled bytes equal the report's files.
+The pinned test image installs the same files and sets fontconfig defaults
+(`ci/test-image/fonts.conf`); `scripts/check-image-fonts.sh` checks that inside the image. The
+visual baselines are renders of the image with these fonts, and are approved only there
+(`docs/UI_TESTING.md`, "Where the baselines come from").
+
 ### Theme: "Bletchley industrial amber"
 
 `crates/ui/src/style.rs` line 4 declares the theme name and palette. The palette is dark
@@ -13491,7 +13517,7 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
 - **Browser click-throughs** (`crates/ui/tests/clickthrough.rs`, run by `scripts/clickthrough.sh`
   on the Mac gate and, in the pinned test container (`ci/test-image/`, `scripts/in-test-image.sh`), on the UI checks job, `.github/workflows/ui-checks.yml`, #1105; not a required check): the real app in a headless Google Chrome against a server seeded by
   `camerata seed-review`, clicked like a person, through the liveview build (`camerata-ui liveview`,
-  feature `liveview-review`, never in a release build). The default mount serves only the review
+  feature `liveview-review`, never in a release build; it also serves the bundled fonts at `/__fonts/<file>`). The default mount serves only the review
   lanes of one project, against `camerata-server` as a process. The whole-app mount
   (`camerata-ui liveview --app`, #757) serves the desktop window's own `AppShell` (Projects home,
   every nav tab, Inspection setup and live run, results, review shell, Settings) against the real

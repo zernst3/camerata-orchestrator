@@ -493,3 +493,23 @@ fn an_empty_baseline_folder_name_is_refused_rather_than_read_as_the_default() {
     assert!(err.contains("CAMERATA_VISUAL_BASELINES"), "{err}");
     assert!(err.contains("empty"), "{err}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Approval runs only in the pinned test image (#1105, story 1b)
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn approval_is_refused_without_the_image_marker() {
+    for marker in [None, Some(""), Some("   ")] {
+        let why = check_approval_environment(marker).unwrap_err();
+        assert!(
+            why.contains("scripts/in-test-image.sh run scripts/visual-approve.sh"),
+            "the refusal names where approval runs: {why}"
+        );
+    }
+}
+
+#[test]
+fn approval_is_allowed_with_the_image_marker() {
+    assert!(check_approval_environment(Some("0123456789abcdef")).is_ok());
+}

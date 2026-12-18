@@ -2,8 +2,8 @@
 #
 # Linux arm64 (it runs natively on an Apple silicon Mac through Docker or Colima, and on GitHub's
 # arm64 Linux runners). Everything that decides a pixel or a click is fixed here: the base image by
-# digest, the packages by an archive snapshot date, the locale, the time zone, the fonts (the
-# packages listed in scripts/ci-apt-deps.sh), the browser (Chrome for Testing, version and
+# digest, the packages by an archive snapshot date, the locale, the time zone, the fonts (the two
+# bundled families below, and the packages listed in scripts/ci-apt-deps.sh for any other glyph), the browser (Chrome for Testing, version and
 # checksums in scripts/ci-install-chrome.sh) and the Rust toolchain (rust-toolchain.toml).
 #
 # Built by scripts/in-test-image.sh, which gives it a context holding only the files copied
@@ -103,6 +103,15 @@ RUN set -eux; \
 
 COPY chrome-in-image /usr/local/bin/chrome-in-image
 RUN chmod 0755 /usr/local/bin/chrome-in-image
+
+# The fonts: the two families the UI bundles (Inter and JetBrains Mono, the report's own files,
+# crates/server/templates/fonts/, SIL OFL 1.1), installed system wide with their license files, and
+# fontconfig rules that make them the defaults for sans-serif, system-ui, serif and monospace and
+# fix the text rendering. The page's web fonts come from the app, so this decides only a missing
+# glyph and a generic family. scripts/check-image-fonts.sh checks the result inside the image.
+COPY Inter-Regular.ttf Inter-Italic.ttf Inter-SemiBold.ttf Inter-SemiBoldItalic.ttf JetBrainsMono-Regular.ttf Inter-OFL.txt JetBrainsMono-OFL.txt /usr/local/share/fonts/camerata/
+COPY fonts.conf /etc/fonts/local.conf
+RUN chmod -R a+rX /usr/local/share/fonts/camerata /etc/fonts/local.conf && fc-cache -f
 
 # The marker: the hash of the files this image was built from. scripts/in-test-image.sh refuses to
 # run in an image whose marker is not the version it asked for. Last, so a new version does not

@@ -11,18 +11,6 @@
 //! mechanically (`cargo run -p camerata-ui --example clipboard_probe`) instead
 //! of by hand-testing a GUI.
 
-/// Google Fonts <link> tags injected into <head> so that "Courier Prime"
-/// (title + monospace) and "Inter" (sans body) are available via the CDN.
-/// These are loaded before the clipboard shim and before the global stylesheet
-/// so the fonts are already resolving when layout paint fires.
-///
-/// Both families are variable-weight subsets served from fonts.googleapis.com.
-/// Courier Prime (400/700 roman only — it has no variable axis) is loaded
-/// alongside Inter's variable range (100..900 wght).
-pub const GOOGLE_FONTS_LINK: &str = r#"<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&family=Inter:wght@100..900&display=swap">"#;
-
 /// JavaScript injected into <head> on every page load.
 ///
 /// WHY THIS EXISTS

@@ -1,0 +1,2 @@
+# The visual baselines are rendered in the pinned test container (#1105 1b); run the visual check inside it, never natively.
+test-image

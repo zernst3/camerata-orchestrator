@@ -573,6 +573,109 @@ Mac. If a test is ever excluded there, it must be named here with its reason.
 
 ---
 
+## Test container (#1105, stories 1a and 1c)
+
+The click-throughs and the visual check run in **one pinned container** so the same code draws the
+same pixels on GitHub, on the owner's Mac and on any builder's machine. The image is
+`ci/test-image/Dockerfile`, Linux arm64: it runs natively on an Apple silicon Mac (Docker or
+Colima) and on GitHub's arm64 Linux runners (`ubuntu-24.04-arm`), and under emulation on x86
+(slow; the click-throughs should pass there, the visual check there is unproven).
+
+**What is pinned in it.**
+
+| What | How |
+|---|---|
+| Base image | `ubuntu:24.04` by digest. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. |
+| Packages | apt reads a dated snapshot of Ubuntu's archive (`APT_SNAPSHOT` in the Dockerfile), not the live archive, so a rebuild installs the same versions. The list is `scripts/ci-apt-deps.sh`, the same one the CI jobs use, so it also installs the CJK and emoji fonts the page text can fall back to. |
+| Browser | Chrome for Testing, the version the baselines were approved with (`baselines/CHROME_VERSION`). `scripts/ci-install-chrome.sh` checks the zip against a pinned SHA-256 and a pinned MD5 (Google's own recorded hash of the object) and checks that the binary reports the pinned version. Any difference fails the build and installs nothing. |
+| Rust | The toolchain is pinned by **version only**: the channel in `rust-toolchain.toml`, with its components. rustup checks each component against that release's manifest, but the image holds no checksum of its own for it. `rustup-init` is pinned by a versioned URL and a SHA-256 (`RUSTUP_VERSION` and `RUSTUP_INIT_SHA256_AARCH64` in the Dockerfile). The CI job needs no Rust toolchain on the runner itself, so nothing outside the image is unpinned. |
+| typst | `scripts/ci-install-typst.sh`, checked against a pinned SHA-256 (the export click-through reads a PDF). |
+| Fonts | The two families the UI bundles: **Inter** (text) and **JetBrains Mono** (every monospace rule), the very files the PDF report ships (`crates/server/templates/fonts/`, SIL OFL 1.1, unmodified). The app serves them to the page itself (`crates/ui/src/fonts.rs`: inline in the desktop window, `/__fonts/<file>` in the liveview build, a `fonts/` folder beside the gallery pages), so a screenshot loads nothing from the network and no rule falls back to a system face (`ui-monospace`, `SFMono-Regular` and `Menlo` are gone from the CSS). The image also installs the same files system wide, with `ci/test-image/fonts.conf` making them the defaults for `sans-serif`, `system-ui`, `serif` and `monospace` and fixing grayscale anti-aliasing and light hinting, so a glyph the bundled faces lack falls back the same way everywhere. `scripts/check-image-fonts.sh` checks all of it inside the image (CI runs it). |
+| Process tools | `procps` (`pgrep`, `pkill`) is listed in the package list so the image always has them (the pinned base happens to carry it already, but nothing here relies on that), and the click-through cleanup tests call them. `scripts/in-test-image.sh` fails by name if either is missing. |
+| Locale, time zone | `LANG=LC_ALL=C.UTF-8`, `TZ=UTC`. `scripts/check-image-fonts.sh` checks both, and the marker, inside the image. |
+| Window size, device scale | Fixed by the tests: 1440x1000, `--force-device-scale-factor=1`. |
+| Marker | `CAMERATA_TEST_IMAGE` holds the image's version, the hash of every file it is built from. The runner script refuses to run in an image whose marker is not the version it asked for. |
+
+`scripts/test-test-image-pins.sh` fails when one of these floats. The browser's own sandbox is off
+inside the image only (`ci/test-image/chrome-in-image`): a container cannot make the user namespace
+the sandbox needs without extra privileges, and the container is the sandbox.
+
+**Running the stages locally.** Docker (or Colima) must be running.
+
+```bash
+scripts/in-test-image.sh clickthrough                  # every click-through, in the image
+scripts/in-test-image.sh clickthrough the_owner_clicks # one test, by name filter
+scripts/in-test-image.sh visual                        # the visual check, in the image
+scripts/in-test-image.sh run bash                      # a shell in the image, repo mounted (-i, plus -t on a terminal)
+```
+
+The first run builds the image (several minutes) and tags it with the hash of its files, so it is
+rebuilt only when one changes. The repository is mounted at `/work`, the container runs as your
+user, and build output goes to `target/test-image`, never to the Mac's own `target/`. The first
+build of the workspace in the image is a full build.
+
+**Where the baselines come from.** The committed baselines in `crates/ui/tests/visual/baselines/`
+are the **image's own renders** (Chrome for Testing on Linux arm64 with the bundled fonts); the
+`CHROME_VERSION` file there records the Chrome version and `linux-aarch64`. `scripts/visual-check.sh`
+compares against them, and a run inside the image (`scripts/in-test-image.sh visual`) is the only
+one that is a gate result. **Approval runs only in the image**: `scripts/visual-approve.sh`
+checks the image's marker (`CAMERATA_TEST_IMAGE`) first and, without it, refuses with the command
+to use and starts nothing (the `visual_approve` test refuses the same way when run through
+`cargo` directly). The file `crates/ui/tests/visual/BASELINE_SOURCE` (a comment line and the one line `test-image`) says so for the release gate, which reads it to run the visual check inside the image and never natively; `visual-approve.sh` keeps it, and `scripts/test-visual-scripts.sh` checks it. Outside the image `visual-check.sh` still runs, with its own exit status, and
+ends with "debugging aid, not a gate result". `scripts/test-visual-scripts.sh` tests both.
+
+```bash
+scripts/in-test-image.sh run scripts/visual-approve.sh                    # re-approve every changed state
+scripts/in-test-image.sh run scripts/visual-approve.sh tree/markers       # only these states, both widths
+```
+
+A builder without Docker approves on GitHub: start the UI checks workflow by hand on the branch
+with **approve_baselines** set (`gh workflow run ui-checks.yml --ref <branch> -f approve_baselines=true`).
+That runs the `approve-baselines` job (and no checks), which approves inside the image and uploads
+`crates/ui/tests/visual/baselines/` as the `visual-baselines-approved` artifact; `gh run download`
+it into the repository, look at every changed image, and commit them. After a reviewed change the
+approved set shows exactly the files whose pixels changed.
+
+**Re-approving everything (#1105, story 1b).** Moving the baselines from the Mac to the image, and
+bundling the fonts, changed every pixel, so all of them were re-approved once from the image. Any
+open pull request that has baselines of its own merges the integration branch and re-approves from
+the image; a baseline it did not approve in the image is rejected by the visual check's platform
+check. The reviewer's verdict per image is still part of every approval.
+
+**The CI job** is `.github/workflows/ui-checks.yml`. It runs for every pull request into
+`feat/audit-report-export` and `main` and after each merge to either. It is **not a required
+check** and `govern` in `ci.yml` does not wait for it (owner, 2026-12-14); the click-throughs
+become blocking only after about three green gates, a later owner call. It builds or loads the
+image, builds the server, the
+liveview binary and the test binaries inside it, runs `scripts/clickthrough.sh --no-fail-fast`
+there (**a red click-through fails the job**; a click-through that fails only in the container
+gets a fix or an issue of its own, never a skip or a looser wait) and then the visual check
+against the committed baselines (a difference fails the job).
+
+**The image cache.** The built image is kept as a tar archive in `$RUNNER_TEMP/test-image-archive`
+(outside `target/`, which cache actions clean) by `actions/cache`, keyed on the image's tag, the
+hash of every file it is built from. A run with a cache hit prints `in-test-image: loading` and
+skips the build. The repository's Actions caches are near GitHub's 10 GB limit and the archive is
+about 1.3 GB, so a **pull request only restores** the cache: it is saved on a push to `main` or
+`feat/audit-report-export`, or on a run started by hand (`workflow_dispatch`). A pull request
+therefore builds the image itself until the integration branch has saved one. The build output
+(`target/test-image`) is not cached.
+
+**What stays outside the container, and why.** Only things outside the click-through harness:
+
+| Piece | Why it is not in the container |
+|---|---|
+| Keychain (reading a stored provider key) | The macOS Keychain. Every click-through already runs with `CAMERATA_NO_KEYCHAIN=1`, so no test reads it. |
+| launchd (installing the scheduler entry) | `launchctl` and the LaunchAgents folder. The scheduler click-through (`scheduler_entry.rs`) runs against a recording stand-in, so it runs in the container too. |
+| Signing (`scripts/sign-dev.sh`, release signing) | `codesign` and a certificate in the login keychain. The script does nothing off macOS. |
+| The `.dmg` | Built and notarized on the Mac. No test builds it. |
+| How text looks under macOS's own rendering | The image checks that nothing changed, not how the app looks on a Mac. That stays with the visual reviewer, the owner's smoke pass and the smoke-week walk. |
+
+No click-through test is skipped in the container: it compiles and runs the same test list as on a
+Mac. If a test is ever excluded there, it must be named here with its reason.
+
+---
+
 ## What to test, in ROI order
 
 1. Extract + unit-test pure logic (the default; most bugs live here).
