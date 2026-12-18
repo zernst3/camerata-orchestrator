@@ -215,12 +215,14 @@ pub fn projected_total(i: &ProjectionInput) -> f64 {
     } else {
         i.preflight_per_piece_usd
     };
+    let finder_finished = i.pieces_planned > 0.0 && i.pieces_done >= i.pieces_planned;
     let later = scaled_later_stages_usd(
         i.later_stages_usd,
         i.assumed_problems,
         Some(i.problems_found),
         i.pieces_done,
         i.pieces_planned,
+        finder_finished,
     );
     let later = (later - i.later_spent_usd).max(0.0);
     i.spent_usd + i.pieces_left * per_piece + i.joints_usd + later
@@ -231,10 +233,13 @@ pub fn projected_total(i: &ProjectionInput) -> f64 {
 /// the problems found so far are scaled to the planned pieces first, as the live cost checkpoint
 /// always did; a piece cut in two counts as the fraction it is (4.5 of 5), never rounded up.
 /// While the finder is open and has found no problem yet, there is no data to scale from, so the
-/// pre-flight figure stands: scaling to zero would under-count. A missing count (`None`) leaves
-/// the pre-flight figure unscaled too, so an old stored piece that recorded no count never turns
-/// the later stages into nothing. Shared by the live cost checkpoint ([`projected_total`]) and
-/// the resume estimate so both give one figure.
+/// pre-flight figure stands: scaling to zero would under-count. `finder_finished` is whether the
+/// finder itself is done: the resume requires the Scan part done, not only the stored pieces
+/// reaching the plan, since stored pieces at or above the plan while the Scan part is still open
+/// do not mean the finder has finished. A missing count (`None`) leaves the pre-flight figure
+/// unscaled too, so an old stored piece that recorded no count never turns the later stages into
+/// nothing. Shared by the live cost checkpoint ([`projected_total`]) and the resume estimate so
+/// both give one figure.
 #[must_use]
 pub(crate) fn scaled_later_stages_usd(
     later_stages_usd: f64,
@@ -242,11 +247,11 @@ pub(crate) fn scaled_later_stages_usd(
     problems_found: Option<usize>,
     pieces_done: f64,
     pieces_planned: f64,
+    finder_finished: bool,
 ) -> f64 {
     let Some(found) = problems_found else {
         return later_stages_usd;
     };
-    let finder_finished = pieces_planned > 0.0 && pieces_done >= pieces_planned;
     if found == 0 && !finder_finished {
         return later_stages_usd;
     }

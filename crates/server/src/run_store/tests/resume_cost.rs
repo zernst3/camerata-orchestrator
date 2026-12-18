@@ -1040,3 +1040,60 @@ fn a_stored_piece_problem_count_reads_back_through_line_problems() {
     let text = serde_json::to_string(&old).unwrap();
     assert_eq!(crate::run_store::resume_cost::line_problems(&text), None);
 }
+
+/// #1104 round 3: the finder is finished only when its Scan part is done, not when the stored
+/// pieces merely reach the plan. Stored pieces at or above the plan with the Scan part still open
+/// must not scale the later stages to zero or call them "not needed".
+#[test]
+#[serial_test::serial(process_env)]
+fn a_finder_with_pieces_at_the_plan_while_scan_is_open_is_not_finished() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Pending);
+    for i in 0..7 {
+        store_finder_piece_with_problems(&store, &format!("piece-{}", i + 1), "claude-a", 0.4, 0);
+    }
+    let estimate = estimate_of(&store);
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    assert!(
+        !estimate.not_priced.iter().any(|n| n.contains("not needed")),
+        "the Scan part is still open: {estimate:?}"
+    );
+    assert!(
+        (estimate.usd - (0.1 + 0.8)).abs() < 1e-9,
+        "the later stages keep the pre-flight $0.80 and the joints $0.10: {estimate:?}"
+    );
+    assert!(
+        estimate.basis.contains(
+            "0 problems found in 7 of 5 pieces so far, so the pre-flight assumption of 12 stands"
+        ),
+        "the basis keeps the pre-flight assumption while the Scan part is open: {}",
+        estimate.basis
+    );
+    assert!(
+        !estimate.render().contains("not needed"),
+        "{}",
+        estimate.render()
+    );
+}
+
+/// #1104 round 3: a later stage whose scaled figure leaves less than a cent with nothing paid on
+/// it still has work left, so it reads "not priced" with the true reason, never $0.00. Assumed
+/// 1000 problems and 1 found in 1 of 5 pieces projects 5 problems: the group review's $0.30
+/// scales to $0.0015.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_scaled_later_stage_below_a_cent_with_nothing_paid_is_named_not_priced() {
+    let (_s, _g) = state_dir();
+    let mut plan = plan_with_later_stages();
+    plan.assumed_problems = Some(1000);
+    let (_repo, store) = agent_run_under(plan, PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    store_finder_piece_with_problems(&store, "piece-1", "claude-a", 0.02, 1);
+    let reason = "group review (the scaled figure leaves less than a cent, so what is left cannot \
+                  be estimated)";
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.not_priced, [reason], "{estimate:?}");
+    let text = estimate.render();
+    assert!(text.contains(reason), "{text}");
+    assert!(!estimate_line(&text).contains("$0.00"), "{text}");
+}
