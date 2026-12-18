@@ -186,6 +186,7 @@ fn open_saved_queue() -> Stack {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     // The saved draft asks whether to carry on with it.
+    let before = stack.mark();
     stack.click("button", "Continue where you left off");
     stack.wait_for(
         "the saved inspection's Queue tab",
@@ -196,6 +197,9 @@ fn open_saved_queue() -> Stack {
         "the deviation rule's header",
         "T.count('.queue-hdr[data-rule=\"API-1\"]') > 0",
     );
+    // The header draws before the release gate is read, and a group action on the header refuses
+    // until the gate has landed (#615): wait for the read before the test clicks.
+    stack.settle(before, &["/review/export-gate"]);
     stack
 }
 
