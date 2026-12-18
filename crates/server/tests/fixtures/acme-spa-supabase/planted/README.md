@@ -6,7 +6,7 @@ Each `<case id>.toml` file here describes one planted case:
 id = "invoices-rls-never-enabled"           # the file name, without .toml
 issue = 853                                 # the story that planted it
 claim = "rls-on-every-exposed-table"        # the site-checks.toml entry the case proves
-rule_id = "SUPABASE-RLS-ENABLED-1"          # the rule the case is for, one of the entry's rules
+rule_id = "<the case rule id>"              # the rule the case is for, one of the entry's rules
 file = "supabase/migrations/20240102000000_invoices.sql"  # relative to the app root
 marker = "planted: invoices-rls-never-enabled"  # a comment on the planted line, once in the file
 expect = "finding"                          # "finding" or "no finding"

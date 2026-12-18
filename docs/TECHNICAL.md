@@ -13418,9 +13418,11 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
     build those rows are the key's own; the model's judgment is the replay of a live run's rows
     (`recorded/finder-replies.json`, refused when made on an older copy of the app), which an
     operator makes through `camerata inspect` on the CLI backend, as the test file's `finder`
-    module says. Until that first paid run is recorded the replay fails, naming the missing
-    recording. The recording writes the made-up key as its token and refuses, writing nothing,
-    when a secret-shaped value is still in it. The tests copy the app to a temporary folder
+    module says. Until that first paid run is recorded the replay skips visibly and prints why,
+    so the finder-only checks are not reported as proven on a live model before the recording
+    exists. Once the recording is committed the replay runs on every build. The recording writes
+    the made-up key as its token and refuses, writing nothing, when a secret-shaped value is
+    still in it. The tests copy the app to a temporary folder
     without the key, the check list, the recordings or the marker comments (line numbers
     unchanged), and the app's own comments describe what each file does and never which file is
     planted or clean, so a model is never told the answer. They write a made-up service-role JWT

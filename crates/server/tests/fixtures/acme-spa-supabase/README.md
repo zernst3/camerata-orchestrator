@@ -6,7 +6,7 @@ functions (Deno). Everything in it is made up: the company, the names, the table
 Nothing here is a real client's code, and no key or token in it is real.
 
 The app exists so every check the site names has a planted case the inspection must find, and a
-twin it must not flag. The key says what each case is, why, and which part of the inspection finds
+twin it must not flag. The key explains each case and names the part of the inspection that finds
 it. The app's own comments only say what each file does: nothing in the app tells a reader which
 file is planted and which is the twin.
 
