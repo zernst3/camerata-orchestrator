@@ -280,7 +280,10 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let out = std::process::Command::new("git")
             .current_dir(tmp.path())
-            .args(["config", "--get", "maintenance.auto"])
+            .args(DETERMINISTIC_GIT)
+            // `--global` reads only the isolated global file: the `-c maintenance.auto=false`
+            // of DETERMINISTIC_GIT would otherwise answer "false" whatever the file says.
+            .args(["config", "--global", "--get", "maintenance.auto"])
             .output()
             .expect("git runs");
         assert_eq!(
