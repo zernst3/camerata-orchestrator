@@ -117,6 +117,40 @@ fn a_client_engagement_with_no_key(project: &SeededProject) {
     );
 }
 
+/// What the failure message says about the run when Review never shows: how many inspections the
+/// server saved (a run that ended saves one; a stuck run saves none), and the tail of the
+/// server's and the liveview build's logs. The page text alone cannot say whether the run is
+/// still going, failed, or never started.
+fn run_report(saved: &serde_json::Value, server_log: &str, liveview_log: &str) -> String {
+    let mut out = String::new();
+    match saved["entries"].as_array() {
+        Some(entries) => {
+            let ids: Vec<&str> = entries.iter().filter_map(|e| e["id"].as_str()).collect();
+            let noun = if entries.len() == 1 {
+                "inspection"
+            } else {
+                "inspections"
+            };
+            out.push_str(&format!(
+                "\n--- the server's saved inspections ---\n{} {noun} saved{}\n",
+                entries.len(),
+                if ids.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", ids.join(", "))
+                }
+            ));
+        }
+        None => out.push_str(
+            "\n--- the server's saved inspections ---\nthe saved inspections could not be read\n",
+        ),
+    }
+    out.push_str(&format!(
+        "--- server log (tail) ---\n{server_log}\n--- liveview log (tail) ---\n{liveview_log}\n"
+    ));
+    out
+}
+
 /// Set a select to `value` the way a person's choice reaches the page.
 fn choose(stack: &Stack, selector: &str, value: &str) {
     stack.wait_for(
@@ -161,7 +195,19 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
     let before_start = stack.mark();
     stack.click("#preflight-start", "Start inspection");
 
-    // The run ends on its results and Review opens on what it found.
+    // The run ends on its results and Review opens on what it found. If it never does, the
+    // failure says what the server did, not only the settings screen the page was left on.
+    stack.wait_for_reporting(
+        "the run to end and Review to show",
+        "T.has('#review-open', 'Review')",
+        |s| {
+            run_report(
+                &s.try_store("inspections").unwrap_or(serde_json::Value::Null),
+                &s.log_tail("server.log", 40),
+                &s.log_tail("liveview.err", 40),
+            )
+        },
+    );
     stack.click("#review-open", "Review");
     stack.wait_text(".triage-tab", "Tree");
     stack.settle(before_start, &["/review/tree"]);
@@ -238,4 +284,21 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
         "the export refused after the click: {}",
         stack.page_text()
     );
+}
+
+/// The failure's diagnostic: when Review never shows, the failure names what the server did, not
+/// only the settings screen the page was left on.
+#[test]
+fn the_timeout_report_names_the_saved_inspections_and_both_log_tails() {
+    let none = run_report(&json!({ "entries": [] }), "server line", "liveview line");
+    assert!(none.contains("0 inspections saved"), "{none}");
+    assert!(none.contains("server line"), "{none}");
+    assert!(none.contains("liveview line"), "{none}");
+
+    let one = run_report(&json!({ "entries": [{ "id": "insp-1" }] }), "", "");
+    assert!(one.contains("1 inspection saved"), "{one}");
+    assert!(one.contains("insp-1"), "{one}");
+
+    let unreadable = run_report(&json!(null), "", "");
+    assert!(unreadable.contains("could not be read"), "{unreadable}");
 }

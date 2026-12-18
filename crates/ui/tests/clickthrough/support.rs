@@ -1070,6 +1070,13 @@ impl Stack {
     /// Wait until `expr` is true in the page. On timeout, panic with what the page said, so the
     /// failure reads as an assertion about the screen.
     pub fn wait_for(&self, what: &str, expr: &str) {
+        self.wait_for_reporting(what, expr, |_| String::new());
+    }
+
+    /// [`Self::wait_for`], and on timeout the failure also carries what `report` says about the
+    /// state the page cannot show (for example the server's view of a run). `report` runs once,
+    /// only on the failing path, so a passing wait costs nothing more.
+    pub fn wait_for_reporting(&self, what: &str, expr: &str, report: impl FnOnce(&Self) -> String) {
         let start = Instant::now();
         loop {
             if self.js_bool(expr) {
@@ -1077,14 +1084,23 @@ impl Stack {
             }
             if start.elapsed() > PATIENCE {
                 let text = self.page_text();
+                let extra = report(self);
                 panic!(
-                    "timed out waiting for {what} ({expr}). The page said:\n{}\n--- liveview log ---\n{}",
+                    "timed out waiting for {what} ({expr}). The page said:\n{}\n--- liveview log ---\n{}{extra}",
                     text.chars().take(2500).collect::<String>(),
                     read_log(self._logs.path(), "liveview.err")
                 );
             }
             std::thread::sleep(Duration::from_millis(40));
         }
+    }
+
+    /// The last `lines` lines of the log file `name` this stack's processes write (empty when
+    /// there is no such file), for failure messages.
+    pub fn log_tail(&self, name: &str, lines: usize) -> String {
+        let all = read_log(self._logs.path(), name);
+        let kept: Vec<&str> = all.lines().rev().take(lines).collect();
+        kept.into_iter().rev().collect::<Vec<_>>().join("\n")
     }
 
     /// Wait until `selector` has an element whose text contains `text`.
@@ -1322,6 +1338,19 @@ impl Stack {
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
         serde_json::from_str(&text)
             .unwrap_or_else(|e| panic!("{} is not JSON: {e}", path.display()))
+    }
+
+    /// [`Self::store`], or `None` when the file is missing or not JSON: for a failure message,
+    /// which must not panic again while it is being built.
+    pub fn try_store(&self, name: &str) -> Option<Value> {
+        let path = self
+            .data
+            .path()
+            .join("seed/camerata")
+            .join(name)
+            .join(format!("{}.json", self.project));
+        let text = std::fs::read_to_string(path).ok()?;
+        serde_json::from_str(&text).ok()
     }
 
     /// A hash-like fingerprint of every file in the server's data folder, to prove a gesture
