@@ -2534,6 +2534,11 @@ html, body {
    label changes. */
 .pg-btn-secondary, .pg-btn-danger { min-width: 108px; text-align: center; }
 .onboard-browse { margin: 8px 0 0; }
+.onboard-address { margin: 10px 0 0; }
+.onboard-address-row { display: flex; gap: 8px; align-items: center; }
+.onboard-address-input { flex: 1; min-width: 0; padding: 6px 8px; font: inherit; }
+.onboard-address-progress, .onboard-address-folder { margin: 6px 0 0; font-size: 13px; }
+.onboard-address-offer { margin: 6px 0 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 
 /* ── Greenfield scaffold form ──────────────────────────────────────────────── */
 .gf-form { display: flex; flex-direction: column; gap: 18px; margin-bottom: 20px; }

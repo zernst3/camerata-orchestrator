@@ -45,6 +45,12 @@ impl GitRemotes {
         self
     }
 
+    /// The address a test mapped `repo` to, or `None` in the product (the caller then uses
+    /// GitHub's own tokenless address). Never contains a token.
+    pub fn override_url(&self, repo: &str) -> Option<String> {
+        self.urls.get(&repo.to_ascii_lowercase()).cloned()
+    }
+
     /// The URL to run network git steps against: the override, else GitHub with the token.
     pub fn fetch_url(&self, repo: &str, token: &str) -> String {
         self.urls
