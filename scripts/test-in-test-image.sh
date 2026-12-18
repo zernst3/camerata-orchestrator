@@ -18,6 +18,8 @@ SRC="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 failures=0
+# The scenarios up to 8 are the arm64 ones, whatever machine runs this; section 9 sets its own.
+export CAMERATA_TEST_IMAGE_HOST_ARCH=aarch64
 scenario=""
 fail() {
   echo "FAIL [$scenario]: $1" >&2
@@ -30,11 +32,13 @@ fail() {
 }
 
 DIGEST="sha256:1111111111111111111111111111111111111111111111111111111111111111"
+AMD_MANIFEST="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ARM_MANIFEST="sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 make_repo() {
   rm -rf "$T/repo"
   mkdir -p "$T/repo/scripts" "$T/repo/ci/test-image" "$T/bin"
   cp "$SRC/in-test-image.sh" "$T/repo/scripts/"
-  printf 'FROM ubuntu:24.04@%s\nARG IMAGE_VERSION\nENV CAMERATA_TEST_IMAGE=$IMAGE_VERSION\n' "$DIGEST" > "$T/repo/ci/test-image/Dockerfile"
+  printf '# base-manifest linux/amd64 %s\n# base-manifest linux/arm64 %s\nFROM ubuntu:24.04@%s\nARG IMAGE_VERSION\nENV CAMERATA_TEST_IMAGE=$IMAGE_VERSION\n' "$AMD_MANIFEST" "$ARM_MANIFEST" "$DIGEST" > "$T/repo/ci/test-image/Dockerfile"
   echo wrapper > "$T/repo/ci/test-image/chrome-in-image"
   echo 'channel = "1.95.0"' > "$T/repo/rust-toolchain.toml"
   for f in ci-apt-deps.sh ci-install-chrome.sh ci-install-typst.sh; do echo "# $f" > "$T/repo/scripts/$f"; done
@@ -62,8 +66,15 @@ case "$1" in
       echo "MediaType: application/vnd.oci.image.index.v1+json"
       echo "Digest:    sha256:2222222222222222222222222222222222222222222222222222222222222222"
       echo "Manifests:"
-      echo "  Name:      docker.io/library/ubuntu:24.04@sha256:3333"
-      if [ -z "${STUB_NO_ARM:-}" ]; then echo "  Platform:  linux/arm64"; else echo "  Platform:  linux/riscv64"; fi
+      echo "  Name:      docker.io/library/ubuntu:24.04@${STUB_AMD_MANIFEST:-sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
+      echo "  Platform:  linux/amd64"
+      if [ -z "${STUB_NO_ARM:-}" ]; then
+        echo "  Name:      docker.io/library/ubuntu:24.04@${STUB_ARM_MANIFEST:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}"
+        echo "  Platform:  linux/arm64/v8"
+      else
+        echo "  Name:      docker.io/library/ubuntu:24.04@sha256:3333"
+        echo "  Platform:  linux/riscv64"
+      fi
     fi
     exit 0
     ;;
@@ -122,14 +133,14 @@ done
 
 # 2. A missing image is built for arm64 with its version, checked against its marker, then used.
 make_repo; : > "$T/images"
-version="$(tag_of_repo | sed 's/^camerata-test-image://')"
+version="$(tag_of_repo | sed 's/^camerata-test-image://; s/-arm64$//; s/-amd64$//')"
 echo "$version" > "$T/expected-version"
 STUB_EXPECTED_VERSION="$T/expected-version" run builds-a-missing-image run echo hello
 [ "$status" -eq 0 ] || fail "exit $status, want 0"
 grep -q "^build .*--platform linux/arm64" "$T/docker.log" || fail "the image was not built for linux/arm64"
 grep -q -- "--build-arg IMAGE_VERSION=$version" "$T/docker.log" || fail "the version was not passed as IMAGE_VERSION"
-grep -q -- "-t camerata-test-image:$version" "$T/docker.log" || fail "the image was not tagged with its version"
-grep -q "^run .*camerata-test-image:$version echo hello" "$T/docker.log" || fail "the command did not run in the image"
+grep -q -- "-t camerata-test-image:$version-arm64" "$T/docker.log" || fail "the image was not tagged with its version"
+grep -q "^run .*camerata-test-image:$version-arm64 echo hello" "$T/docker.log" || fail "the command did not run in the image"
 
 # 3. An image that is there is not built again.
 STUB_EXPECTED_VERSION="$T/expected-version" run does-not-rebuild run echo hello
@@ -158,8 +169,8 @@ grep -q "command -v pkill" "$T/docker.log" || fail "the image was not asked for 
 
 # 5. A cached archive is loaded instead of building, and a build is saved to the archive folder.
 : > "$T/images"; mkdir -p "$T/archives"
-: > "$T/archives/camerata-test-image-$version.tar"
-STUB_ARCHIVE_TAG="camerata-test-image:$version" STUB_EXPECTED_VERSION="$T/expected-version" \
+: > "$T/archives/camerata-test-image-$version-arm64.tar"
+STUB_ARCHIVE_TAG="camerata-test-image:$version-arm64" STUB_EXPECTED_VERSION="$T/expected-version" \
   CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run loads-a-cached-archive run echo hello
 [ "$status" -eq 0 ] || fail "exit $status, want 0"
 grep -q "^load" "$T/docker.log" || fail "the cached archive was not loaded"
@@ -192,7 +203,7 @@ grep -q "^build " "$T/docker.log" || fail "no build although the base lists linu
 # 6c. A registry-prefixed base (Google's Docker Hub mirror) pinned by a real digest is accepted, and
 # the same base without a digest is still refused.
 make_repo; mkdir -p "$T/bin"; cp "$T/docker" "$T/bin/docker"; : > "$T/images"
-printf 'FROM mirror.gcr.io/library/ubuntu:24.04@%s\nARG IMAGE_VERSION\nENV CAMERATA_TEST_IMAGE=$IMAGE_VERSION\n' "$DIGEST" > "$T/repo/ci/test-image/Dockerfile"
+printf '# base-manifest linux/amd64 %s\n# base-manifest linux/arm64 %s\nFROM mirror.gcr.io/library/ubuntu:24.04@%s\nARG IMAGE_VERSION\nENV CAMERATA_TEST_IMAGE=$IMAGE_VERSION\n' "$AMD_MANIFEST" "$ARM_MANIFEST" "$DIGEST" > "$T/repo/ci/test-image/Dockerfile"
 run accepts-a-registry-prefixed-pinned-base run echo hello
 grep -q "^build " "$T/docker.log" || fail "no build although the registry-prefixed base is pinned by a digest"
 grep -q "imagetools inspect mirror.gcr.io/library/ubuntu:24.04@" "$T/docker.log" || fail "the platform check did not inspect the full registry-prefixed name"
@@ -204,7 +215,7 @@ grep -q "^build " "$T/docker.log" && fail "an image was built on a registry-pref
 
 # 7. The run: repo mounted, separate target folder, host user, arm64, marker, flags passed through.
 make_repo; mkdir -p "$T/bin"; cp "$T/docker" "$T/bin/docker"; : > "$T/images"
-version="$(tag_of_repo | sed 's/^camerata-test-image://')"; echo "$version" > "$T/expected-version"
+version="$(tag_of_repo | sed 's/^camerata-test-image://; s/-arm64$//; s/-amd64$//')"; echo "$version" > "$T/expected-version"
 RUSTFLAGS="-D warnings" CAMERATA_CLICK_CPU_SLOWDOWN=6 STUB_EXPECTED_VERSION="$T/expected-version" run clickthrough-mode clickthrough --no-fail-fast
 runline="$(grep '^run ' "$T/docker.log" | grep -v printenv | tail -1)"
 case "$runline" in *"--platform linux/arm64"*) ;; *) fail "the run is not linux/arm64: $runline" ;; esac
@@ -240,6 +251,82 @@ run no-arguments
 [ "$status" -eq 2 ] || fail "exit $status with no arguments, want 2"
 run unknown-mode frobnicate
 [ "$status" -eq 2 ] || fail "exit $status for an unknown mode, want 2"
+
+# 9. The runner's own architecture (CAMERATA_TEST_IMAGE_HOST_ARCH stands in for `uname -m`; #1269).
+X86_LINE="Click-throughs and visual checks run only on arm64. CI's UI checks run (ui-checks.yml) checks them for this PR."
+fresh_repo() {
+  make_repo; mkdir -p "$T/bin"; cp "$T/docker" "$T/bin/docker"; : > "$T/images"
+  # The marker the stub image reports: the version, without the arch the tag may end in.
+  CAMERATA_TEST_IMAGE_HOST_ARCH=aarch64 tag_of_repo | sed 's/^camerata-test-image://; s/-arm64$//' > "$T/expected-version"
+}
+export STUB_EXPECTED_VERSION="$T/expected-version"
+
+# 9a. an_amd64_runner_uses_the_amd64_digest: the build is for linux/amd64, and it is the amd64
+# manifest in the index that is checked against the amd64 pin (the arm64 one is not looked at).
+fresh_repo
+CAMERATA_TEST_IMAGE_HOST_ARCH=x86_64 STUB_ARM_MANIFEST="sha256:cccc" run an_amd64_runner_uses_the_amd64_digest run echo hello
+[ "$status" -eq 0 ] || fail "exit $status, want 0 (an arm64 manifest that differs from its pin must not matter on x86)"
+grep -q "^build .*--platform linux/amd64" "$T/docker.log" || fail "the image was not built for linux/amd64"
+grep -q "linux/arm64" "$T/docker.log" && fail "an arm64 platform was used on an amd64 runner"
+grep -q "base platform: linux/amd64 ${AMD_MANIFEST}" "$T/out" || fail "the amd64 manifest digest is not printed"
+fresh_repo
+CAMERATA_TEST_IMAGE_HOST_ARCH=x86_64 STUB_AMD_MANIFEST="sha256:dddd" run an_amd64_digest_mismatch_is_refused run echo hello
+[ "$status" -ne 0 ] || fail "exit 0 although the amd64 manifest is not the pinned one"
+grep -q "linux/amd64" "$T/out" || fail "the refusal does not name linux/amd64"
+grep -q "sha256:dddd" "$T/out" || fail "the refusal does not show the digest the registry gave"
+grep -q "^build " "$T/docker.log" && fail "an image was built on a base whose amd64 digest changed"
+fresh_repo
+CAMERATA_TEST_IMAGE_HOST_ARCH=aarch64 STUB_AMD_MANIFEST="sha256:dddd" run an_arm64_runner_uses_the_arm64_digest run echo hello
+[ "$status" -eq 0 ] || fail "exit $status, want 0 (an amd64 manifest that differs from its pin must not matter on arm64)"
+grep -q "^build .*--platform linux/arm64" "$T/docker.log" || fail "the image was not built for linux/arm64"
+fresh_repo
+grep -v 'base-manifest linux/amd64' "$T/repo/ci/test-image/Dockerfile" > "$T/df" && cp "$T/df" "$T/repo/ci/test-image/Dockerfile"
+CAMERATA_TEST_IMAGE_HOST_ARCH=x86_64 run a_missing_amd64_pin_is_refused run echo hello
+[ "$status" -ne 0 ] || fail "exit 0 although the Dockerfile pins no amd64 manifest"
+grep -q "linux/amd64" "$T/out" || fail "the refusal does not name linux/amd64"
+
+# 9b. an_unknown_arch_is_refused, before any docker call that builds or runs.
+fresh_repo
+CAMERATA_TEST_IMAGE_HOST_ARCH=riscv64 run an_unknown_arch_is_refused run echo hello
+[ "$status" -ne 0 ] || fail "exit 0 on an unknown architecture"
+grep -q "riscv64" "$T/out" || fail "the refusal does not name the architecture"
+grep -q "amd64" "$T/out" && grep -q "arm64" "$T/out" || fail "the refusal does not say which architectures are supported"
+grep -q "^build \|^run " "$T/docker.log" && fail "docker built or ran on an unknown architecture"
+
+# 9c. clickthrough_on_x86_refuses_with_the_line, and visual_on_x86_refuses_with_the_line: a
+# non-zero exit, the exact line, no docker call that builds or runs, no silent skip.
+for m in clickthrough visual; do
+  fresh_repo
+  CAMERATA_TEST_IMAGE_HOST_ARCH=x86_64 run "${m}_on_x86_refuses_with_the_line" "$m"
+  [ "$status" -ne 0 ] || fail "exit 0: $m on x86 was skipped, not refused"
+  grep -qxF "in-test-image: ${X86_LINE}" "$T/out" || fail "$m on x86 did not print the exact line"
+  grep -q "^build \|^run " "$T/docker.log" && fail "docker built or ran for $m on x86"
+done
+fresh_repo
+CAMERATA_TEST_IMAGE_HOST_ARCH=amd64 run clickthrough_on_amd64_uname_refuses clickthrough
+[ "$status" -ne 0 ] || fail "exit 0: clickthrough on an amd64 host was not refused"
+fresh_repo
+CAMERATA_TEST_IMAGE_HOST_ARCH=aarch64 run clickthrough_on_arm64_is_not_refused run echo hello
+grep -qF "$X86_LINE" "$T/out" && fail "the x86 refusal was printed on an arm64 runner"
+CAMERATA_TEST_IMAGE_HOST_ARCH=x86_64 run run_on_x86_is_allowed run echo hello
+[ "$status" -eq 0 ] || fail "run on x86 exit $status, want 0"
+grep -qF "$X86_LINE" "$T/out" && fail "the x86 refusal was printed for run"
+
+# 9d. the_cache_key_includes_the_arch: the tag (the CI cache key reads it) and the archive file
+# carry the arch, so an arm64 and an amd64 image never share a key or a file.
+fresh_repo
+tag_arm="$(CAMERATA_TEST_IMAGE_HOST_ARCH=aarch64 tag_of_repo)"
+tag_x86="$(CAMERATA_TEST_IMAGE_HOST_ARCH=x86_64 tag_of_repo)"
+scenario="the_cache_key_includes_the_arch"
+[ "$tag_arm" != "$tag_x86" ] || fail "the tag is the same on both architectures: $tag_arm"
+case "$tag_arm" in *arm64*) ;; *) fail "the arm64 tag does not carry arm64: $tag_arm" ;; esac
+case "$tag_x86" in *amd64*) ;; *) fail "the amd64 tag does not carry amd64: $tag_x86" ;; esac
+fresh_repo; mkdir -p "$T/archives"; rm -f "$T/archives/"*
+CAMERATA_TEST_IMAGE_HOST_ARCH=x86_64 CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run the_archive_name_includes_the_arch run echo hello
+ls "$T/archives" | grep -q "amd64" || fail "the saved archive name has no arch: $(ls "$T/archives")"
+: > "$T/images"; rm -f "$T/archives/"*; : > "$T/archives/camerata-test-image-$(tag_of_repo | sed 's/^camerata-test-image://; s/-arm64$//; s/-amd64$//').tar"
+CAMERATA_TEST_IMAGE_HOST_ARCH=x86_64 CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$T/archives" run an_archive_of_another_arch_is_not_loaded run echo hello
+grep -q "^load" "$T/docker.log" && fail "an archive of another arch was loaded"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
