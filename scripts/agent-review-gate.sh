@@ -55,7 +55,10 @@ first_round_model="${FIRST_ROUND_MODEL:-opus}"
 round_max_lines="${ROUND_MAX_LINES:-400}"
 # A story needs a Fable final when its issue has this label or its PR touches one of these paths.
 fable_label="fable-final"
-fable_path_re='^(\.github/|ci/|scripts/agent-|scripts/[^/]*(gate|guard))'
+fable_path_re='^(\.github/|ci/|scripts/agent-|scripts/[^/]*(gate|guard)|scripts/red-first|scripts/story-check\.sh)'
+# The markers around the pre-review's fix section in an issue body (written by agent-review-publish.sh).
+prereview_start='<!-- prereview-fixes:start -->'
+prereview_end='<!-- prereview-fixes:end -->'
 test_path_re='(^|/)(tests?|__tests__)/|(^|/)test-[^/]*$|_tests?\.|\.test\.|\.spec\.'
 : "${REPO:?}" "${PRS:?}" "${MODEL:?}" "${GROUP:?}" "${MAX_TURNS:?}" "${MAX_BUDGET_USD:?}"
 : "${ACTOR:?}" "${TRIGGERING_ACTOR:?}" "${OUT_DIR:?}"
@@ -370,7 +373,8 @@ for n in $prs; do
         >> "${dir}/earlier-reviews.md" || refuse "could not read the comments of the earlier PR #${p} of issue #${i}"
     done
     # A fix round: the issue has a "## ROUND N FIXES" section with N of 2 or more.
-    issue_round="$(printf '%s' "$issue_json" | jq -r '.body // ""' | sed -n 's/^## ROUND \([0-9][0-9]*\) FIXES.*$/\1/p' | sort -n | tail -n 1)"
+    # The pre-review's own section (between its markers) holds model text, so it is never read here.
+    issue_round="$(printf '%s' "$issue_json" | jq -r '.body // ""' | awk -v s="$prereview_start" -v e="$prereview_end" 'index($0, s) { skip = 1 } !skip { print } index($0, e) { skip = 0 }' | sed -n 's/^## ROUND \([0-9][0-9]*\) FIXES.*$/\1/p' | sort -n | tail -n 1)"
     if [ -n "$issue_round" ] && [ "$issue_round" -ge 2 ] && [ "$issue_round" -gt "${fix_round:-0}" ]; then fix_round="$issue_round"; fi
     if printf '%s' "$issue_json" | jq -e --arg l "$fable_label" '[.labels[].name] | index($l) != null' > /dev/null; then
       fable_why="label ${fable_label} on issue #${i}"

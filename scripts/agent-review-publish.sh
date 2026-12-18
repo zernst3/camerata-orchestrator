@@ -97,7 +97,12 @@ handle_prereview() { # pr section-file
       if ! grep -qF "$start_marker" <<< "$old"; then continue; fi
       newbody="$stripped"
     else
-      fixes="$(awk '/^Must-fix:/ { p = 1; next } /^(Non-blocking notes:|VERDICT:)/ { p = 0 } p' "$sec" | sed "s/@/@${zwsp}/g")"
+      fixes="$(awk '/^Must-fix:/ { p = 1; next } /^(Non-blocking notes:|VERDICT:)/ { p = 0 } p' "$sec" \
+        | awk '/<!--[[:space:]]*prereview-fixes:/ { next } /^[[:space:]]*#/ { print "\\" $0; next } { print }' \
+        | sed "s/@/@${zwsp}/g")"
+      # Model text must not forge structure in the issue body: a marker line is dropped (it could end or
+      # restart the section) and a line that starts with # is escaped, so a heading such as "## ROUND 2
+      # FIXES" (which the gate reads to pick the model) can only come from the owner.
       k="$(prereview_count "$i" "$n")" || { rc=1; add_note "The pre-reviews of issue #${i} could not be counted, so its fix section was not written."; continue; }
       newbody="${start_marker}
 ## PRE-REVIEW FIXES ${k} for PR ${n}

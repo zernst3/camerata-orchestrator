@@ -219,7 +219,7 @@ always wins. `sonnet` maps to `claude-sonnet-5-5` in `model_id`, the one place i
 | A fix round with no earlier PR found to diff against | the first-round model |
 | A round whose line count cannot be trusted (the previous head is not an ancestor, 300 files or more, or the compare could not be read) | the first-round model, with the reason in `round-kind.txt` |
 | A group of PRs | the first-round model unless every PR qualifies for `sonnet` |
-| Final round of a story with the label `fable-final`, or a PR touching `.github/`, `ci/`, `scripts/agent-*` or a gate or guard script | `fable` is required (below) |
+| Final round of a story with the label `fable-final`, or a PR touching `.github/`, `ci/`, `scripts/agent-*`, a gate or guard script, `scripts/red-first*` or `scripts/story-check.sh` | `fable` is required (below) |
 
 The round diff is the new head against the previous round's head (for a merge round, the replaced PR's
 last head), written as `round-diff.patch` next to `earlier-reviews.md`; the gate counts its changed
@@ -283,7 +283,9 @@ and a comment for a head that moved says `HEAD MOVED` in its first line and sets
 5. Fix loop. A pre-review that ends `VERDICT: CHANGES` writes its must-fix list to the top of the
    issue, between `<!-- prereview-fixes:start -->` and `<!-- prereview-fixes:end -->`, as
    `## PRE-REVIEW FIXES <k> for PR <n>`. Each pre-review replaces that section (it never stacks) and
-   an approval removes it. Round counting reads only `## ROUND N FIXES` headings. Only issues the
+   an approval removes it. The model's text is copied with every marker line dropped and every line
+that starts with `#` escaped with a backslash, and round counting reads `## ROUND N FIXES` headings
+only outside that block, so model text can never forge a round. Only issues the
    owner opened are edited. The builder fixes, steps 2 to 4 repeat.
 6. A paid review (`opus` or `fable`) starts only when the latest pre-review of the PR is by the Actions
    bot (a `Pre-review (` comment from anyone else is ignored), is for the exact head sha and has
