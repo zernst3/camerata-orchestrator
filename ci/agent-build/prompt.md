@@ -117,19 +117,57 @@ never commit it). It is the body of the draft pull request. It holds, in this or
 5. The `Self-check` section (see below).
 6. What you did not do (a section named `Not done`), and anything left red, with the reason.
 
+Use these headings in the summary: `How it was tested`, `Self-check` and `Not done`.
+
+## Precheck (required)
+
+The precheck script is copied to `.agent-out/agent-build-precheck.sh` before you start, because the
+base you build on may not have it. After your last commit, with the summary written to
+`.agent-out/pr-summary.md`, run
+`bash .agent-out/agent-build-precheck.sh <start-commit> HEAD .agent-out/pr-summary.md`, where
+`<start-commit>` is the commit you started from (note `git rev-parse HEAD` before your first
+commit). It reads commits, so a run before your last commit misses that commit. It finds dashes,
+serial commas, unknown rule IDs, missing summary headings, test commands with no pasted result and
+removed tests that the summary does not name. Fix every hit and run it again until it exits 0. Fix a
+hit in a file or in the summary with a new commit. Fix a hit in a commit message by amending your
+own last commit with `git commit --amend`; for a hit in an older commit of yours, quote it under
+`Not done`. Never rewrite the start commit or anything before it. If a hit is a real false hit,
+quote it under `Not done` with why. Order of work, after the order in "Time and test scope":
+commit, write the summary, then the mutant proofs of the branch table, then the precheck last. The
+mutant proofs are extra filtered runs, so they run only if time is left and never past the stop
+line; a proof that the stop line cuts is marked "test named, mutant not run" and listed under
+`Not done`. Put the mutant lines in the summary before the precheck. The precheck is not a test
+run, so the stop line does not skip it: run it even after the stop line has passed. A pasted run that did not compile has no `test result:`
+line, so put it under `Self-check`, not under `How it was tested`. The same script runs on your
+published head, where it also checks that the head merges cleanly into the base, and a hit there is
+a failed `agent-precheck` status.
+
 ## Self-check (required)
 
 Before you finish, do this check and put the answers in the summary under the heading
 `Self-check`:
 
-- Done-when: take each done-when item of the issue and write one line for it: met, with the test
-  name, or not met and why.
+- Done-when: take each done-when item of the issue and write one line for it. A done-when item is
+  "met" only when a pasted output line shows it, so give the test name and the line. If `Not done`
+  names a gap in that item, write "not met".
+- Branches: list every new `match` arm, `if` or `else` branch, early return and fallback your diff
+  adds, one line each, with the test that reaches it. For each one, break that line (delete the arm
+  or flip the condition), run the test by filter, paste the failing line and then restore the code.
+  After each restore run `git diff` on that file and confirm it matches what it was before the
+  mutant. A mutant left in place is the worst outcome, worse than a missing proof. A branch with no
+  test that fails this way is not done: add the test, or list the branch under `Not done`. Prove at
+  most 8 branches by mutant per build, with error, refusal and fallback branches first. Any branch
+  past 8 still gets its test named in the table. It is marked "test named, mutant not run" and
+  listed under `Not done`. Each mutant runs only the filtered test that should catch it.
+- Fix round: change only what the round lists. Any new branch a fix adds gets the same branch line
+  and mutant.
 - Red-first: paste the output of the failing test run from before the fix, kept short.
 - Docs: name the doc you changed, or say why none needed a change.
 - Fail-open hunt, one line each: (1) text normalization and look-alikes; (2) the latest event,
   corrections and rerun retries; (3) identity, such as the same thing under a second name or
   path; (4) every input that can be missing or empty refuses, and you added the test; (5) no
-  fallback turns a failure into success.
+  fallback turns a failure into success. Each answer names a test or a `file:line`; an answer with
+  neither counts as "not checked".
 - Claims: the summary states only results whose output it shows. Anything you did not run goes
   under `Not done`.
 

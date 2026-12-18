@@ -214,6 +214,9 @@ jobs:
           git checkout -b "agent/${ISSUE}-${RUN_ID}"
           mkdir -p .agent-out
           echo ".agent-out/" >> .git/info/exclude
+          # The precheck is copied from the trusted checkout, because the base the agent builds on
+          # may not have the script yet. The prompt tells the agent to run this copy.
+          cp "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-precheck.sh" .agent-out/agent-build-precheck.sh
           git rev-parse HEAD > "${RUNNER_TEMP}/start-sha"
       # The one step that holds the key. `env -i` hands the agent process an empty environment plus
       # a short allow list, so no GITHUB_TOKEN or GH_TOKEN reaches its environment. That is NOT a
@@ -436,6 +439,8 @@ jobs:
       issues: write
       # Only to dispatch ci.yml on the agent branch after the draft PR is opened.
       actions: write
+      # Only to record the agent-precheck commit status on the pushed head (REST: Create a commit status).
+      statuses: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

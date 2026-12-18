@@ -27,6 +27,45 @@ grep -q 'fetch-depth: 0' "$W" || fail "the work checkout does not fetch every br
 grep -q 'Merge rounds squash-merge' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not say merge rounds squash-merge"
 grep -q 'merge round whose PR branch itself changes protected paths is refused' "$here/../docs/AGENT_BUILDS.md" || fail "docs lack the protected-path merge round sentence"
 
+# The precheck line (#1416) and the branch self-check (#1418): each paragraph is pinned by a phrase,
+# so a later edit cannot drop one silently. The prompt is wrapped, so its lines are joined first.
+PN="$(tr '\n' ' ' < "$P" | tr -s ' ')"
+while IFS= read -r phrase; do
+  printf '%s' "$PN" | grep -qF -- "$phrase" || fail "the prompt lost: $phrase"
+done <<'PHRASES'
+bash .agent-out/agent-build-precheck.sh <start-commit> HEAD .agent-out/pr-summary.md
+After your last commit, with the summary written
+run it again until it exits 0
+by amending your own last commit with `git commit --amend`
+Never rewrite the start commit or anything before it
+commit, write the summary, then the mutant proofs of the branch table, then the precheck last
+they run only if time is left and never past the stop line
+the stop line does not skip it: run it even after the stop line has passed
+Fix every hit
+If a hit is a real false hit, quote it under `Not done` with why
+is "met" only when a pasted output line shows it
+write "not met"
+Branches: list every new `match` arm, `if` or `else` branch, early return and fallback
+run the test by filter, paste the failing line and then restore the code
+run `git diff` on that file and confirm it matches what it was before the mutant
+A mutant left in place is the worst outcome, worse than a missing proof
+A branch with no test that fails this way is not done
+Prove at most 8 branches by mutant per build
+error, refusal and fallback branches first
+marked "test named, mutant not run"
+Fix round: change only what the round lists
+gets the same branch line and mutant
+an answer with neither counts as "not checked"
+PHRASES
+# The publish job records the commit status, so it needs statuses: write. The agent job copies the
+# trusted precheck into .agent-out, because the base it builds on may not have the script.
+pub="$(awk '/^  publish:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$W")"
+[ -n "$pub" ] || fail "no publish job"
+printf '%s\n' "$pub" | grep -q '^      statuses: write' || fail "the publish job lacks statuses: write"
+grep -q 'cp "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-precheck.sh" .agent-out/agent-build-precheck.sh' "$W" || fail "the agent job does not copy the trusted precheck into .agent-out"
+grep -q 'agent-precheck' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not describe the agent-precheck status"
+grep -q 'branch table' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not describe the branch table"
+
 # The report job.
 job="$(awk '/^  report:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$W")"
 [ -n "$job" ] || fail "no report job"

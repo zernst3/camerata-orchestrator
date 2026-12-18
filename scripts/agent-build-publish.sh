@@ -71,6 +71,21 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
         echo "$footer"
         echo "$model_line"
       } > "$body"
+      # The precheck (#1416) on the pushed head, recorded as the agent-precheck commit status. Only a
+      # clean run is success: hits and any error are failure, and neither blocks the push.
+      pc_out="$("${PRECHECK:-$here/agent-build-precheck.sh}" "origin/${BASE}" "$tip" "$body" 2>&1)"; pc_rc=$?
+      if [ "$pc_rc" -eq 0 ]; then
+        pc_state=success; pc_desc="No mechanical slips found."
+      elif [ "$pc_rc" -eq 1 ]; then
+        pc_state=failure; pc_desc="$(printf '%s\n' "$pc_out" | grep -c '^check ') hits, first: $(printf '%s\n' "$pc_out" | head -n 1)"
+      else
+        pc_state=failure; pc_desc="The precheck could not run (exit ${pc_rc}): $(printf '%s\n' "$pc_out" | head -n 1)"
+      fi
+      pc_desc="$(printf '%s' "$pc_desc" | iconv -c -f UTF-8 -t UTF-8 | tr '\n' ' ' | cut -c1-130)"
+      if ! gh api "repos/${REPO}/statuses/${tip}" -f "state=${pc_state}" -f "context=agent-precheck" -f "description=${pc_desc}" > /dev/null; then
+        add_note "The agent-precheck status could not be recorded on ${tip}."
+      fi
+      [ "$pc_state" = success ] || add_note "agent-precheck failed. Hits:"$'\n'"$(printf '%s\n' "$pc_out" | head -c 4000 | sed "s/@/@${zwsp}/g")"
       if pr_url="$(gh pr create --repo "$REPO" --draft --base "$BASE" --head "$branch" \
         --title "Agent build for issue #${ISSUE}" --body-file "$body")"; then
         add_note "Draft pull request: ${pr_url}"
