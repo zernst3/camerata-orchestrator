@@ -507,6 +507,20 @@ fn parse_ruff_json_records_the_fix_applicability() {
 }
 
 #[test]
+fn parse_ruff_json_never_marks_a_security_rule_tool_fixable() {
+    let json = r#"[
+          {"code":"S105","message":"hardcoded password","filename":"a.py","location":{"row":1,"column":1},"fix":{"applicability":"safe","edits":[],"message":"Replace password"}}
+        ]"#;
+    let findings = parse_ruff_json("me/api", json).unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&findings[0]).unwrap()["tool_fixable"],
+        serde_json::json!(false),
+        "a security rule is never tool-fixable even when ruff marks its fix safe"
+    );
+}
+
+#[test]
 fn parse_clippy_json_records_a_machine_applicable_suggestion() {
     let ndjson = r#"{"reason":"compiler-message","message":{"code":{"code":"clippy::needless_return"},"level":"warning","message":"unneeded return","spans":[{"is_primary":true,"file_name":"src/a.rs","line_start":7}],"children":[{"level":"help","message":"remove it","spans":[{"file_name":"src/a.rs","line_start":7,"suggested_replacement":"","suggestion_applicability":"MachineApplicable"}]}]}}
 {"reason":"compiler-message","message":{"code":{"code":"clippy::unwrap_used"},"level":"warning","message":"used unwrap","spans":[{"is_primary":true,"file_name":"src/b.rs","line_start":9}],"children":[{"level":"help","message":"consider","spans":[{"file_name":"src/b.rs","line_start":9,"suggested_replacement":"?","suggestion_applicability":"MaybeIncorrect"}]}]}}
