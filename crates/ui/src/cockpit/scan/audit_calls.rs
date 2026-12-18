@@ -302,6 +302,11 @@ pub(super) struct RegistryResp {
     models: Vec<RegistryEntryWire>,
     #[serde(default)]
     openrouter_fetched: bool,
+    /// The fix stage's model the server resolved for the active project (additive field).
+    /// Absent from an older server: the screen then shows no fix-stage price and says the model
+    /// is unknown (fail closed).
+    #[serde(default)]
+    fix_model: Option<String>,
 }
 
 /// One entry from the registry wire response. Mirrors `camerata_api_types::model_registry::RegistryEntry` (subset, fields tolerated absent).
@@ -714,6 +719,12 @@ pub(in crate::cockpit) struct AuditModelsResp {
     /// Whether the OpenRouter portion of the registry has been fetched.
     #[serde(default)]
     pub openrouter_fetched: bool,
+    /// The fix stage's model the server resolved for the active project with the same resolver
+    /// and `fix_on_haiku` setting the run reads. The estimate names and prices only this model;
+    /// `None` (an older server or a missing field) shows no fix-stage price and says the model
+    /// is unknown.
+    #[serde(default)]
+    pub fix_model: Option<String>,
 }
 
 impl AuditModelsResp {
@@ -792,6 +803,7 @@ pub(in crate::cockpit) async fn fetch_audit_models() -> Option<AuditModelsResp> 
         models,
         default,
         openrouter_fetched: resp.openrouter_fetched,
+        fix_model: resp.fix_model,
     })
 }
 
