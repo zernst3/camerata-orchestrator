@@ -2378,6 +2378,49 @@ override, else `<workspace_root>/<owner>/<repo>`); a repo with no local clone su
 resolved `(spec, dir)` sources and need **no GitHub token** — the token is only used later for
 arm-push and PR.
 
+### A failed Propose rules: the cause and Retry (#1187)
+
+`POST /api/onboard/scan` reads the repositories and proposes rules; it makes no model call. The
+desktop used to drop every failure of it (`scan_repos` returned `None` and the handler cleared the
+saved draft first), so the operator saw nothing and lost the chosen rules. Now
+`cockpit/scan/propose.rs::propose_rules` returns `Result<ScanReportView, ProposeFailure>`, and the
+mapping lives in `camerata_ui_core::propose_failure::ProposeFailure` (pure, no rendering framework):
+
+| What the desktop got | Cause (`data-cause`) |
+|---|---|
+| HTTP 401 or 403 | `no_key` |
+| HTTP 422 | `model_refused` |
+| HTTP 408 or 504, or a client timeout (`reqwest::Error::is_timeout`) | `timeout` |
+| HTTP 502 or 503, or a refused or dropped connection (`is_connect`, `is_request`, `is_body`) | `network` |
+| An HTTP 200 report that names no repository when some were asked for, and is neither `blocked` nor `gated` | `repo_unreadable`, carrying the server's own message (`scan_repos` puts "<repo>: scan failed (...)" there) |
+| Any other status, or a body that is not a report | `unknown`, carrying the status and the body, or "the answer was not a report" |
+
+The statuses of the first four rows follow the failure classes of a model call
+(`camerata_llm::failure::FailureClass`: `AuthOrBilling`, `Content`, `Transport`). The route itself
+returns none of them today, because it calls no model, so the first four rows are a contract the
+desktop honours for whatever answers in front of it (a proxy answers 502, 503 or 504) or a later
+model step, and the click-through forces each one. Only the transport, `repo_unreadable` and
+`unknown` rows come from what the route really does now. A
+refusal the server words itself (a `blocked` or `gated` report) is not a failure: it keeps its own
+banner. Every failure has a sentence (`ProposeFailure::message`, which says "inspection", never
+"scan") and the red `.propose-failure` notice (`ProposeFailureNotice`, `role="alert"`) with a
+**Retry** button, so an unplaced cause is shown, never silent.
+
+A failure changes nothing else: the `scan` signal and the saved onboarding draft are left as they
+were, so every rule chosen before it is still chosen. The one `start_propose` handler serves both
+**Propose rules** and **Retry**; a press that follows a failure skips `clear_onboarding_draft`, so
+the draft that holds the choices is what the retried proposal rehydrates from. A plain press with no
+failure before it clears the draft first, as before.
+
+Tests: `ui-core` `propose_failure::tests` (the mapping and the sentences), `cockpit/scan/propose_tests.rs`
+(the real request against a stand-in server, a closed port and a short client timeout, and the real
+notice component) and the click-through `crates/ui/tests/clickthrough/propose_retry.rs`. The
+click-through forces each failure with `ScanFaults` in `clickthrough/app_server.rs`: the app
+server answers the next `POST /api/onboard/scan` with a queued status and body, and answers for
+real once the queue is empty. The model seams (`core::AgentDriver`, the finder and batch fakes)
+are not in this path, because Propose rules reaches none of them; `assert_no_model_calls` still
+holds.
+
 ### Gitignore-aware file walking
 
 `read_local_repo_files` is a dispatcher. When the target directory is a git repo (`.git` is present),
