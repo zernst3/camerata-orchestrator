@@ -258,8 +258,15 @@ impl<'s, 't> File<'s, 't> {
         let Some(held) = self.held_of(call) else {
             return;
         };
+        let other_branch = values::conditional_siblings(call).into_iter().any(|sibling| {
+            let sibling = values::unwrap(sibling);
+            sibling.kind() != "none" && self.held_of(sibling).is_none()
+        });
         let visible = visible_range(call, &key, self.source);
-        self.clients.insert(key, visible, held);
+        self.clients.insert(key.clone(), visible.clone(), held);
+        if other_branch {
+            self.clients.insert(key, visible, Held::Unknown);
+        }
     }
 
     /// What a call of an imported name makes: a listed client; a name from one of the table's
