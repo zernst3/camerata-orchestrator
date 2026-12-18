@@ -5,18 +5,20 @@
 # A test that exposes a bug is never ignored: it stays red until the fix lands, and a red branch
 # does not merge. An ignore is allowed only for a harness, for one of these reasons:
 #   perf, live network, keychain, real tokens, outside data, baseline re-approval,
-#   external tool, wall time (gate step <name>)
+#   external tool and wall time (which requires a gate step)
 # The ignore attribute's own reason is read too: one that reads as a known failure (bug, flaky,
 # broken, fails or failing, known red, wrong, regression, FIXME, TODO or an issue number) is
 # refused whatever its row says.
 #
-# Wall time is for a correctness test that is ignored only because it is slow. The full gate
-# runs it as the named step: each `gate step <name>: <command>` line below is one command of
-# that step. The gate runs a command as a plain word list with no shell and requires
-# "1 passed", so a command is one `cargo test` of letters, digits, spaces and - _ : . / = only
-# (no shell operator, variable, wildcard, quote or escape). The check refuses a step with no
-# command that names the test's package, its target, --ignored and --exact with the test's
-# full path.
+# Wall time is for a correctness test that is ignored only because it is slow. Any reason may
+# name the gate step that runs its test: `wall time (gate step <name>)` or, for a permitted
+# harness reason such as live network, `<reason> (gate step <name>)`; wall time requires it. A
+# gate runs only the steps written into it. Each `gate step <name>: <command>` line below is
+# one command of that step. The gate runs a command as a plain word list with no shell and
+# requires "1 passed", so a command is one `cargo test` of letters, digits, spaces and
+# - _ : . / = only (no shell operator, variable, wildcard, quote or escape). The check refuses
+# a step with no command that names the test's package, its target, --ignored and --exact with
+# the test's full path.
 #
 # Format: `path::test_name  # reason: what the harness needs or measures`.
 # The text after the reason never names a vendor or a client.
@@ -37,7 +39,7 @@ crates/server/src/onboard/secret_only/tests.rs::secret_only_perf_on_a_large_synt
 
 # Live network
 crates/llm/src/llm/part_b_tests.rs::complete_fails_closed_when_safe_set_never_loaded_live_smoke_test  # live network: calls the live model provider endpoints API
-crates/scaffold/src/skeleton.rs::generated_skeleton_compiles  # live network: fetches and builds the full dependency graph for native and wasm32
+crates/scaffold/src/skeleton.rs::generated_skeleton_compiles  # live network (gate step generated-skeleton-compiles): fetches and builds the full dependency graph for native and wasm32
 crates/server/src/pinned_tools/tests.rs::real_first_run_provision  # live network: downloads every pinned tool from its release location (about 200 MB)
 
 # Keychain
@@ -56,12 +58,13 @@ crates/server/src/ai_audit/stored_replay_tests.rs::the_stored_fix_replies_agains
 # External tool
 crates/preview/src/process.rs::spawns_a_real_dx_serve_and_reports_a_url  # external tool: spawns a real dx serve against a local app under CAMERATA_FIXTURES_DIR
 
-# Wall time, each run by a step of the full gate
+# Wall time, each naming its gate step
 crates/cli/tests/scan_rehearsal_e2e.rs::the_full_size_rehearsal_of_the_whole_scan_runs_to_a_gated_export  # wall time (gate step full-size-rehearsal): about 200K lines and three attempts, minutes of wall time
 crates/cli/tests/app_rehearsal_e2e.rs::the_full_size_rehearsal_through_the_app_routes_matches_the_command_line_export  # wall time (gate step full-size-rehearsal): about 200K lines, the command line rehearsal and then the app's, minutes of wall time
 crates/server/src/xlsx_export/tests/export_scale.rs::a_report_of_30000_rows_across_100_rules_exports_to_xlsx_and_pdf  # wall time (gate step 30000-row-export): the 30,000-row workbook and PDF export, about a minute and several GB of memory
 
-# The full gate's steps for the wall time rows. Each command runs one test alone.
+# The gate steps. Each command runs one test alone; a gate runs only the steps written into it.
 gate step full-size-rehearsal: cargo test -p camerata --locked --test scan_rehearsal_e2e -- --ignored --exact the_full_size_rehearsal_of_the_whole_scan_runs_to_a_gated_export
 gate step full-size-rehearsal: cargo test -p camerata --locked --test app_rehearsal_e2e -- --ignored --exact the_full_size_rehearsal_through_the_app_routes_matches_the_command_line_export
 gate step 30000-row-export: cargo test -p camerata-server --locked --lib -- --ignored --exact xlsx_export::tests::export_scale::a_report_of_30000_rows_across_100_rules_exports_to_xlsx_and_pdf
+gate step generated-skeleton-compiles: cargo test -p camerata-scaffold --locked --lib -- --ignored --exact skeleton::tests::generated_skeleton_compiles
