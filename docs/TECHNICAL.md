@@ -8661,17 +8661,21 @@ clock. In test builds only, a per-thread counter (`review_tree/work_count.rs`) c
 of every review tree stage that loops over rows or pairs: a row looked at as the follower of another
 in `collapse_identical`; a pair offered to the same-cause test in `cluster_rows`; the rest of
 `group_semantic`, which is its row loops and the non-pair loops of `cluster_rows`; `write_links`; the
-tree assembly (`build_tree`, `resolve_rule_categories`, the Fix merge and the place merge); and the
-keying (`assign_site_keys`, `backfill_site_keys` and `site_keys_of`). Every count also adds to the
-whole-pipeline total. A release build has neither counter nor call. The test runs a synthetic report
-at 7,500, 15,000 and 30,000 rows and holds each site count and the whole-pipeline total to two
+tree assembly (`build_tree`, `resolve_rule_categories`, the Fix merge and the place merge, plus the
+lookup and export helpers `fix_of`, `fixes_of`, `fix_of_row`, `fixes_span_repos`, `FixIndex::new`
+and `fix_merge_block`); and the keying (`assign_site_keys`, `backfill_site_keys`, `site_keys_of` and
+the shared `camerata_api_types::site_key` helpers `site_keys` and `assign_ordinals`, the two through
+the `scale-counters` feature that `camerata-server`'s dev-dependencies turn on). Ticks are manual,
+so a new loop is guarded only if its author adds a tick. `backfill_site_keys` is called inside
+`group_semantic` and `build_tree`, so Keying ticks also come from those stages. Every count also adds
+to the whole-pipeline total. A release build has neither counter nor call. The test runs a synthetic
+report at 7,500, 15,000 and 30,000 rows and holds each site count and the whole-pipeline total to two
 checks: doubling the rows at most doubles the count plus a fixed allowance of 1,500 (the measured
 overshoot is 123 for the collapse, 1,167 for the grouping pair tests, 441 for `write_links` and 0 for
 the keying; the `group_semantic` and tree assembly counts and the total come in slightly under
 twice), and the second doubling adds at most 2 percent more than twice what the first added, so a
 constant term cannot hide a quadratic. The count does not depend on the load of the machine. The
-120 s watchdog at the end of the test only stops a hang. The shared `camerata_api_types::site_key`
-helper is outside the review tree and is not counted.
+120 s watchdog at the end of the test only stops a hang.
 
 The rows connected by those pairs form components. Inside one rule node, a component of two or more
 rows becomes a rule group (`sub:<rule>/<n>`, ordinals handed out by `SubgroupAllocator`, so ids are

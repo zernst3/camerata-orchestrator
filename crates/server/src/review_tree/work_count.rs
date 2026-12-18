@@ -7,19 +7,23 @@
 //! compares each row with every other row shows at once, at any load.
 //!
 //! The count is per thread and exists in test builds only (the same shape as the parse count in
-//! `camerata_checks::extract::highlight`, #994): every call site is behind `#[cfg(test)]`, so a
-//! release build has no counter, no call and no cost.
+//! `camerata_checks::extract::highlight`, #994): every call site is behind `#[cfg(test)]` or the
+//! test-only `scale-counters` feature of `camerata-api-types`, so a release build has no counter,
+//! no call and no cost.
 //!
 //! Scope: every review tree stage that loops over rows or pairs has a [`Site`]: the collapse's
 //! follower comparison, the grouping's pair test, the rest of `group_semantic` (its row loops and
 //! the non-pair loops of `cluster_rows`), `write_links`, the tree assembly (`build_tree`,
-//! `resolve_rule_categories`, the Fix merge and the place merge) and the keying
-//! (`assign_site_keys`, `backfill_site_keys` and `site_keys_of`). Every tick also counts in the
-//! whole-pipeline total at [`TOTAL`]. The shared `camerata_api_types::site_key` helper is outside
-//! the review tree and is not counted.
+//! `resolve_rule_categories`, the Fix merge and the place merge, plus the lookup and export
+//! helpers named on [`Site::TreeAssembly`]) and the keying (`assign_site_keys`,
+//! `backfill_site_keys`, `site_keys_of` and the shared `camerata_api_types::site_key` helpers
+//! `site_keys` and `assign_ordinals` under the `scale-counters` feature). `backfill_site_keys` is
+//! called inside `group_semantic` and `build_tree`, so Keying ticks also come from those stages.
+//! Every tick also counts in the whole-pipeline total at [`TOTAL`].
 //!
-//! The review tree stages run on the calling thread, so a test reads exactly the work its own
-//! call made, whatever else the test binary runs in parallel.
+//! Ticks are manual: a new loop is guarded only if its author adds a tick. The review tree stages
+//! run on the calling thread, so a test reads exactly the work its own call made, whatever else
+//! the test binary runs in parallel.
 
 use std::cell::Cell;
 
@@ -36,8 +40,13 @@ pub(crate) enum Site {
     /// `write_links`: a row or pair looked at while a duplicate link is chosen.
     WriteLinks,
     /// Tree assembly: `build_tree`, `resolve_rule_categories`, the Fix merge and the place merge.
+    /// The lookup and export helpers `fix_of`, `fixes_of`, `fix_of_row`, `fixes_span_repos`,
+    /// `FixIndex::new` and `fix_merge_block` carry ticks too.
     TreeAssembly,
-    /// Keying: `assign_site_keys`, `backfill_site_keys` and `site_keys_of`.
+    /// Keying: `assign_site_keys`, `backfill_site_keys`, `site_keys_of` and the shared
+    /// `camerata_api_types::site_key` helpers `site_keys` and `assign_ordinals` (the two under the
+    /// `scale-counters` feature). `backfill_site_keys` is called inside `group_semantic`
+    /// and `build_tree`, so Keying ticks also come from those stages.
     Keying,
 }
 
@@ -90,10 +99,16 @@ pub(crate) fn tick(site: Site) {
 /// Set every count on this thread to zero.
 pub(crate) fn reset() {
     COUNTS.with(|c| c.iter().for_each(|cell| cell.set(0)));
+    camerata_api_types::site_key::reset_scale_count();
 }
 
 /// The counts on this thread, in the order of [`Site::ALL`], then the whole-pipeline total at
-/// [`TOTAL`].
+/// [`TOTAL`]. The shared site key helper keeps its own count, which is added to Keying and to
+/// the total here.
 pub(crate) fn counts() -> [u64; COUNT] {
-    COUNTS.with(|c| std::array::from_fn(|i| c[i].get()))
+    let mut out = COUNTS.with(|c| std::array::from_fn(|i| c[i].get()));
+    let keying = camerata_api_types::site_key::scale_count();
+    out[Site::Keying.index()] += keying;
+    out[TOTAL] += keying;
+    out
 }
