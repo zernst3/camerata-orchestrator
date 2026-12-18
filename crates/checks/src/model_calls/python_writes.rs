@@ -169,19 +169,15 @@ fn imports_name(scope: Node<'_>, name: &str, source: &str) -> bool {
             "import_statement" => {
                 for item in named_children(child) {
                     match item.kind() {
-                        "dotted_name" => {
-                            let full = text(item, source);
-                            if full.split('.').next() == Some(name) {
-                                return true;
-                            }
+                        "dotted_name" if text(item, source).split('.').next() == Some(name) => {
+                            return true;
                         }
-                        "aliased_import" => {
+                        "aliased_import"
                             if item
                                 .child_by_field_name("alias")
-                                .is_some_and(|a| text(a, source) == name)
-                            {
-                                return true;
-                            }
+                                .is_some_and(|a| text(a, source) == name) =>
+                        {
+                            return true;
                         }
                         _ => {}
                     }
@@ -191,18 +187,15 @@ fn imports_name(scope: Node<'_>, name: &str, source: &str) -> bool {
                 let mut cursor = child.walk();
                 for item in child.children_by_field_name("name", &mut cursor) {
                     match item.kind() {
-                        "dotted_name" => {
-                            if text(item, source) == name {
-                                return true;
-                            }
+                        "dotted_name" if text(item, source) == name => {
+                            return true;
                         }
-                        "aliased_import" => {
+                        "aliased_import"
                             if item
                                 .child_by_field_name("alias")
-                                .is_some_and(|a| text(a, source) == name)
-                            {
-                                return true;
-                            }
+                                .is_some_and(|a| text(a, source) == name) =>
+                        {
+                            return true;
                         }
                         _ => {}
                     }

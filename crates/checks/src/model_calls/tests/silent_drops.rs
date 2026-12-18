@@ -226,8 +226,8 @@ fn three_nonlocal_binds_an_imported_name_of_the_enclosing_function() {
     for model in ["acme-sonnet-1", "acme-sonnet-2"] {
         let site = with_model(&found, model);
         assert_eq!(site.library, "anthropic");
-        assert_eq!(provider(&site), Some("anthropic"), "{site:#?}");
-        assert_eq!(operation(&site), Some(Operation::Generation));
+        assert_eq!(provider(site), Some("anthropic"), "{site:#?}");
+        assert_eq!(operation(site), Some(Operation::Generation));
     }
 }
 
@@ -487,7 +487,7 @@ fn round3_javascript_logical_operator_arm_stores_both_branches() {
         let site = with_model(&found, model);
         assert_eq!(site.library, "openai");
         assert!(
-            provider_reason(&site).contains("another object"),
+            provider_reason(site).contains("another object"),
             "{site:#?}"
         );
     }
@@ -502,7 +502,7 @@ fn round3_python_boolean_operator_arm_stores_both_branches() {
         let site = with_model(&found, model);
         assert_eq!(site.library, "openai");
         assert!(
-            provider_reason(&site).contains("another object"),
+            provider_reason(site).contains("another object"),
             "{site:#?}"
         );
     }
@@ -515,8 +515,8 @@ fn round3_python_plain_import_binds_nonlocal_name() {
     assert_eq!(found.len(), 2, "{found:#?}");
     let site = with_model(&found, "acme-plain-import");
     assert_eq!(site.library, "anthropic");
-    assert_eq!(provider(&site), Some("anthropic"), "{site:#?}");
-    assert_eq!(operation(&site), Some(Operation::Generation));
+    assert_eq!(provider(site), Some("anthropic"), "{site:#?}");
+    assert_eq!(operation(site), Some(Operation::Generation));
 }
 
 /// A plain `from myapp import client` binds the name in the enclosing function too.
@@ -526,8 +526,8 @@ fn round3_python_from_import_binds_nonlocal_name() {
     assert_eq!(found.len(), 2, "{found:#?}");
     let site = with_model(&found, "acme-from-import");
     assert_eq!(site.library, "anthropic");
-    assert_eq!(provider(&site), Some("anthropic"), "{site:#?}");
-    assert_eq!(operation(&site), Some(Operation::Generation));
+    assert_eq!(provider(site), Some("anthropic"), "{site:#?}");
+    assert_eq!(operation(site), Some(Operation::Generation));
 }
 
 /// An import inside an `if` or `try` of the enclosing function binds the name there too.
@@ -538,8 +538,8 @@ fn round3_python_nested_block_import_binds_nonlocal_name() {
     for model in ["acme-if-import", "acme-try-import"] {
         let site = with_model(&found, model);
         assert_eq!(site.library, "anthropic");
-        assert_eq!(provider(&site), Some("anthropic"), "{site:#?}");
-        assert_eq!(operation(&site), Some(Operation::Generation));
+        assert_eq!(provider(site), Some("anthropic"), "{site:#?}");
+        assert_eq!(operation(site), Some(Operation::Generation));
     }
 }
 
