@@ -115,6 +115,7 @@ mod rescan;
 mod rule_options;
 mod run_figures_panel;
 mod scan_results;
+mod task_view;
 mod wire;
 pub use audit_calls::*;
 pub use banners_panels::*;
@@ -131,6 +132,7 @@ pub use rescan::*;
 pub(crate) use rule_options::*;
 pub(crate) use run_figures_panel::*;
 pub use scan_results::*;
+pub(crate) use task_view::*;
 pub(super) use wire::*;
 
 /// The export dialog has no triage log box (the log left the client package) and offers it in an
@@ -231,6 +233,14 @@ mod order_preset_reload_tests;
 // ─────────────────────────────────────────────────────────────────────────────
 #[cfg(test)]
 mod order_preset_followup_tests;
+
+/// #936: the Task column and the By Task view of the one review table, mounted.
+#[cfg(test)]
+mod task_view_tests;
+
+/// #936: the results screen's Queue reads the Tasks of its own inspection, again on a new report.
+#[cfg(test)]
+mod queue_tasks_screen_tests;
 
 /// "Run what remains" after a scan run from the screen: every scan is a saved job, the saved id
 /// enables the button and a click fetches the plan.

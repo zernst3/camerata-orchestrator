@@ -76,6 +76,7 @@ fn report_with_one_finding_per_shape() -> SealedReport {
         .collect();
     ScanReport {
         run_id: None,
+        inspection_id: None,
         tree: None,
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),

@@ -918,7 +918,8 @@ mod tests {
         assert!(order
             .iter()
             .all(|e| matches!(e.action, PaletteAction::SetOrder(_))));
-        assert_eq!(order.len(), 3);
+        // Every cut but the one on screen.
+        assert_eq!(order.len(), OrderPreset::ALL.len() - 1);
         // A query nothing matches shows nothing.
         assert!(filter(&list, "zzzz").is_empty());
         assert!(filter(&list, "confirm zzzz").is_empty());

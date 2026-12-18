@@ -80,6 +80,7 @@ fn defect(rule_id: &str, path: &str, line: usize, severity: &str) -> Finding {
 fn report_with(findings: Vec<Finding>, audited_rule_ids: Vec<&str>) -> ScanReport {
     ScanReport {
         run_id: None,
+        inspection_id: None,
         tree: None,
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),

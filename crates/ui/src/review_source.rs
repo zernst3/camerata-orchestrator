@@ -70,6 +70,14 @@ pub trait ReviewSource {
     fn export_gate(&self) -> SourceFuture<'_, ExportGateView>;
     /// The review settings (spec section 9).
     fn settings(&self) -> SourceFuture<'_, ReviewSettingsView>;
+    /// The Tasks of the run and the Task each row is in (#936), for the review table's By Task
+    /// view and Task column. The default cannot read them: the table then says the Tasks are not
+    /// read yet, never that a row is in no Task.
+    fn tasks(&self) -> SourceFuture<'_, camerata_api_types::review_view::ReviewTasksView> {
+        Box::pin(std::future::ready(Err(ReviewSourceError {
+            message: "This version of the app cannot read the Tasks.".to_string(),
+        })))
+    }
     /// The source around one line of a file, as it was inspected, for the add form's read-only
     /// snippet (spec section 8). The default cannot read source.
     fn source_window<'a>(

@@ -28,6 +28,7 @@ const RULE_B: &str = "RUST-DOMAIN-2";
 fn report_with_refs(refs: Vec<AuditedRef>, audited: &[&str]) -> ScanReport {
     ScanReport {
         run_id: None,
+        inspection_id: None,
         tree: None,
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),
