@@ -135,10 +135,19 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
       } > "$body"
       # The precheck (#1416) on the pushed head, recorded as the agent-precheck commit status. Only a
       # clean run is success: hits and any error are failure, and neither blocks the push. A fix
-      # round checks against the existing pull request's body, the one the review reads.
+      # round checks the whole pull request: against the pull request's own base (the merge check
+      # and the removed tests then cover every round, not only this one), with the existing body
+      # followed by this round's summary (the one posted on the pull request), so a test this round
+      # removes and names in its summary counts as named.
       pc_body="$body"
-      [ "$fix_round" = no ] || pc_body="$fix_body"
-      pc_out="$("${PRECHECK:-$here/agent-build-precheck.sh}" "origin/${BASE}" "$tip" "$pc_body" 2>&1)"; pc_rc=$?
+      pc_base="origin/${BASE}"
+      if [ "$fix_round" = yes ]; then
+        pc_body="$fix_body.both"
+        { cat "$fix_body"; echo; cat "$body"; } > "$pc_body"
+        if git rev-parse --verify --quiet "origin/${fix_pr_base}^{commit}" > /dev/null; then pc_base="origin/${fix_pr_base}"; fi
+      fi
+      pc_out="$("${PRECHECK:-$here/agent-build-precheck.sh}" "$pc_base" "$tip" "$pc_body" 2>&1)"; pc_rc=$?
+      rm -f "$fix_body.both"
       if [ "$pc_rc" -eq 0 ]; then
         pc_state=success; pc_desc="No mechanical slips found."
       elif [ "$pc_rc" -eq 3 ]; then

@@ -430,7 +430,7 @@ pulls_answer() {
   printf '[{"number":42,"state":"open","user":{"login":"%s"},"head":{"ref":"%s","repo":{"full_name":"%s"}},"base":{"ref":"%s"},"body":"EXISTING PR BODY\\n\\nRefs #7."}]\n' \
     "$1" "${4:-$FIX}" "$2" "$3" > "$base/pulls.json"
 }
-printf '#!/usr/bin/env bash\ncat "$3" > "%s/precheck-body.txt"\nexit 0\n' "$base" > "$base/bin/precheck-copy"; chmod +x "$base/bin/precheck-copy"
+printf '#!/usr/bin/env bash\ncat "$3" > "%s/precheck-body.txt"\necho "$1" > "%s/precheck-base.txt"\nexit 0\n' "$base" "$base" > "$base/bin/precheck-copy"; chmod +x "$base/bin/precheck-copy"
 fix_setup() { # FIX on origin is one commit past START; the bundle is one more commit on top of it
   reset_origin
   git checkout -q -B fixbase "$START"; echo first >> f; git commit -q -am "first round" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
@@ -462,6 +462,9 @@ grep -qF "[workflow] [run] [red-first.yml] [--repo] [o/r] [--ref] [feat/audit-re
 grep -qF '[ui-checks.yml]' "$base/gh.log" && fail "fix round: ui-checks.yml was dispatched"
 grep -qF "[api] [repos/o/r/statuses/$FIX_TIP]" "$base/gh.log" || fail "fix round: no agent-precheck status on the new tip"
 grep -qF 'EXISTING PR BODY' "$base/precheck-body.txt" || fail "fix round: the precheck did not read the existing PR's body"
+# the whole PR is checked: this round's summary follows the existing body, and the base is the PR's own
+grep -qF 'Built by the agent-build workflow, run 555' "$base/precheck-body.txt" || fail "fix round: the precheck body lacks this round's summary"
+[ "$(cat "$base/precheck-base.txt")" = "origin/$BASE" ] || fail "fix round: the precheck base is $(cat "$base/precheck-base.txt"), not the PR's base origin/$BASE"
 grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "fix round: no usage comment"
 grep -qF 'pull request 42' "$base/comments.log" || fail "fix round: the usage comment does not name the existing PR"
 
