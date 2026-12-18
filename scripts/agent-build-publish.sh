@@ -123,6 +123,21 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
             [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "${wf} could not be started on \`${branch}\`." >> "$GITHUB_STEP_SUMMARY"
           fi
         done
+        # Red first (#1395) runs from a trusted integration branch, never the agent branch and never
+        # the build's base input (a round build's base is the previous agent branch, whose copy of
+        # red-first.py would grade its own PR). A fixed rule picks it: main when the PR's base is
+        # main, feat/audit-report-export otherwise. It takes the PR number and the head sha just
+        # pushed. That branch's copy must carry workflow_dispatch; a failed dispatch warns and
+        # never fails the run.
+        if [ "$BASE" = main ]; then grader_ref=main; else grader_ref=feat/audit-report-export; fi
+        pr_number="${pr_url##*/}"
+        if gh workflow run red-first.yml --repo "$REPO" --ref "$grader_ref" -f "pr=${pr_number}" -f "head=${tip}"; then
+          add_note "red-first.yml was dispatched on ${grader_ref} for PR ${pr_number}."
+        else
+          echo "::warning::red-first.yml could not be started on ${grader_ref}; start it by hand from the Actions tab."
+          add_note "red-first.yml could not be started on ${grader_ref}. Start it by hand from the Actions tab."
+          [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "red-first.yml could not be started on \`${grader_ref}\`." >> "$GITHUB_STEP_SUMMARY"
+        fi
       else
         status=1
         add_note "The branch ${branch} was pushed but the pull request could not be opened. Open it by hand from that branch."

@@ -124,12 +124,41 @@ grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "no issue comment"
 for wf in ci.yml ui-checks.yml script-tests.yml; do
   grep -qF "[workflow] [run] [$wf] [--repo] [o/r] [--ref] [agent/7-555]" "$base/gh.log" || fail "$wf was not dispatched on the agent branch"
 done
-[ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 3 ] || fail "expected exactly three dispatches"
+# Red first (#1395) is dispatched on a trusted grader ref picked by a fixed rule (main for a main base,
+# feat/audit-report-export otherwise), never the agent branch and never the build's base input, with
+# the PR number and the head sha the publish job pushed. This base is feat, so the ref is feat.
+PUSHED="$(git -C "$base/origin.git" rev-parse refs/heads/agent/7-555)"
+grep -qF "[workflow] [run] [red-first.yml] [--repo] [o/r] [--ref] [feat/audit-report-export] [-f] [pr=99] [-f] [head=$PUSHED]" "$base/gh.log" || fail "red-first.yml was not dispatched on the trusted grader ref (feat/audit-report-export) with pr and head"
+if grep -F '[red-first.yml]' "$base/gh.log" | grep -qF '[agent/7-555]'; then fail "red-first.yml was dispatched on the agent branch"; fi
+[ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 4 ] || fail "expected exactly four dispatches"
 # #1448: only ci.yml asks for the light set, and only with the exact input scope=light
 grep -qF "[workflow] [run] [ci.yml] [--repo] [o/r] [--ref] [agent/7-555] [-f] [scope=light]" "$base/gh.log" || fail "ci.yml was not dispatched with scope=light: $(grep 'workflow\] \[run' "$base/gh.log")"
 [ "$(grep -c 'scope=' "$base/gh.log")" -eq 1 ] || fail "only the ci.yml dispatch may carry a scope input"
 [ "$(grep -n 'workflow\] \[run' "$base/gh.log" | head -1 | cut -d: -f1)" -gt "$(grep -n 'pr\] \[create' "$base/gh.log" | head -1 | cut -d: -f1)" ] || fail "CI dispatched before the PR"
 START="$NEW_TIP"   # later bundles are cut from the new tip
+
+# The ref Red first is dispatched on comes from a fixed rule (#1395, ruling 1 amended): main when the
+# PR's base is main, feat/audit-report-export otherwise. It is never the build's base input (a round
+# build's base is the previous agent branch, whose copy of red-first.py would grade its own PR) and
+# never the agent branch.
+red_first_ref() { grep -F '[red-first.yml]' "$base/gh.log" | sed -n 's/.*\[--ref\] \[\([^]]*\)\].*/\1/p'; }
+# a feat base dispatches on feat
+[ "$(red_first_ref)" = "$BASE" ] || fail "a feat base did not dispatch red-first.yml on feat: $(red_first_ref)"
+# an agent-branch base (a round build) dispatches on feat, not on that agent branch
+reset_origin; git push -q origin "$START:refs/heads/agent/6-444"; git fetch -q origin
+make_bundle agent/7-555 round; : > "$base/gh.log"
+BASE=agent/6-444 publish || fail "publish on an agent base failed: $(cat "$base/out")"
+[ "$(red_first_ref)" = "$BASE" ] || fail "an agent-branch base did not dispatch red-first.yml on feat: $(red_first_ref)"
+[ "$(red_first_ref)" != agent/6-444 ] || fail "red-first.yml was dispatched on the build's base input"
+[ "$(red_first_ref)" != agent/7-555 ] || fail "red-first.yml was dispatched on the agent branch"
+grep -qF '[--base] [agent/6-444]' "$base/gh.log" || fail "test setup: the PR was not based on the agent branch"
+# a main base dispatches on main
+reset_origin
+MAIN_START="$(git rev-parse origin/main)"; FEAT_START="$START"; START="$MAIN_START"
+make_bundle agent/7-555 mainwork; : > "$base/gh.log"
+BASE=main publish || fail "publish on a main base failed: $(cat "$base/out")"
+[ "$(red_first_ref)" = main ] || fail "a main base did not dispatch red-first.yml on main: $(red_first_ref)"
+START="$FEAT_START"; reset_origin
 
 # @mentions in the summary ping nobody: a zero-width space follows every @ in the PR body
 grep -q '@name' "$base/prbody.log" && fail "a raw @name reached the PR body"
@@ -231,6 +260,10 @@ protected_idx "review test" 'scripts/Test-Agent-Review.sh'
 protected_idx ".claude settings" '.claude/settings.json'
 protected_idx "upper-case .CLAUDE" '.CLAUDE/x'
 protected_idx "the guard's own tests" 'scripts/test-agent-build-x.sh'
+protected_idx "the red-first script (#1395)" 'scripts/red-first.py'
+protected_idx "the red-first runner (#1395)" 'scripts/red-first-run.sh'
+protected_idx "upper-case red-first script (#1395)" 'Scripts/Red-First.py'
+protected_idx "upper-case red-first runner (#1395)" 'Scripts/Red-First-Run.sh'
 protected_idx "mixed-case Codeowners" 'Codeowners'
 protected_idx "docs/CODEOWNERS" 'docs/CODEOWNERS'
 protected_idx "lower-case .github (no regression)" '.github/x'
@@ -369,14 +402,14 @@ STUB_FAIL_PR=1 publish && fail "failed PR creation ended green"
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no comment after PR creation failed"
 tail -n 20 "$base/comments.log" | grep -q 'could not be opened' || fail "PR failure not named in the comment"
 # a failed dispatch of any one workflow warns, is named in the comment, does not fail the run and
-# does not stop the other two
-for bad in ci.yml ui-checks.yml script-tests.yml; do
+# does not stop the other three
+for bad in ci.yml ui-checks.yml script-tests.yml red-first.yml; do
   reset_origin; : > "$base/gh.log"
   STUB_FAIL_DISPATCH="$bad" publish || fail "a failed $bad dispatch failed the publish: $(cat "$base/out")"
   grep -qF "::warning::$bad could not be started" "$base/out" || fail "no warning for a failed $bad dispatch"
   tail -n 20 "$base/comments.log" | grep -qF "$bad could not be started" || fail "failed $bad dispatch not named in the comment"
-  want_runs=3
-  [ "$bad" != ci.yml ] || want_runs=4   # the light dispatch and then the full fallback, both failing
+  want_runs=4   # CI, UI checks, Script tests and Red first
+  [ "$bad" != ci.yml ] || want_runs=5   # the light dispatch and then the full fallback, both failing
   [ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq "$want_runs" ] || fail "a failed $bad dispatch stopped the others"
 done
 # #1448: a base whose ci.yml has no scope input refuses the light dispatch; the full suite is
@@ -387,7 +420,7 @@ grep -qF "[workflow] [run] [ci.yml] [--repo] [o/r] [--ref] [agent/7-555] [-f] [s
 grep -qF "[workflow] [run] [ci.yml] [--repo] [o/r] [--ref] [agent/7-555]" "$base/gh.log" || fail "no ci.yml dispatch at all"
 [ "$(grep -c 'workflow\] \[run\] \[ci.yml\]' "$base/gh.log")" -eq 2 ] || fail "expected the light try and one full fallback for ci.yml"
 [ "$(grep 'workflow\] \[run\] \[ci.yml\]' "$base/gh.log" | tail -n 1 | grep -c 'scope=')" -eq 0 ] || fail "the fallback dispatch still carried a scope input"
-[ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 4 ] || fail "expected four dispatches with the fallback"
+[ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 5 ] || fail "expected five dispatches with the fallback (two for ci.yml, then UI checks, Script tests and Red first)"
 grep -qi 'full suite' "$base/summary.md" || fail "the step summary does not say the full suite was dispatched: $(cat "$base/summary.md")"
 grep -qF "::warning::" "$base/out" && fail "a fallback that worked must not warn: $(cat "$base/out")"
 tail -n 20 "$base/comments.log" | grep -qi 'full suite' || fail "the comment does not say the full suite was dispatched"
