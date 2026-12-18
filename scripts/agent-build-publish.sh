@@ -48,13 +48,20 @@ elif [ "${OUTPUT_MISSING:-false}" = true ]; then
 elif [ "${SMOKE:-false}" = true ]; then
   add_note "Smoke run: nothing was pushed and no pull request was opened."
 elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
-  if tip="$("$here/agent-build-check.sh" "$BUNDLE" "origin/${BASE}" "$ISSUE" "$RUN_ID" "${START_SHA:-none}")"; then
+  # The attribution lines come from the one script the workflow also uses (#1399). If they cannot be
+  # built (a bad model id), nothing is checked as good and nothing is pushed.
+  if ! expected_trailer="$("$here/agent-build-trailer.sh" commit "${PROVIDER:-anthropic}" "$MODEL")" \
+    || ! model_line="$("$here/agent-build-trailer.sh" footer "${PROVIDER:-anthropic}" "$MODEL")"; then
+    status=1
+    add_note "The commit trailer could not be built from the provider and model, so nothing was pushed. See the run log."
+  elif tip="$(EXPECTED_PROVIDER="${PROVIDER:-anthropic}" EXPECTED_TRAILER="$expected_trailer" "$here/agent-build-check.sh" "$BUNDLE" "origin/${BASE}" "$ISSUE" "$RUN_ID" "${START_SHA:-none}")"; then
     # The only push: one explicit refspec, to the one computed branch name.
     if git push origin "${tip}:refs/heads/${branch}"; then
       {
         if [ -s "${SUMMARY:-/nonexistent}" ]; then
           # Cut to a safe size; the summary's own footer is dropped and re-added once at the end.
-          head -c 50000 "$SUMMARY" | iconv -c -f UTF-8 -t UTF-8 | grep -vxF "$footer" | sed "s/@/@${zwsp}/g" || true
+          # A Model: line of the agent's own is dropped too: publish adds the real one below the footer.
+          head -c 50000 "$SUMMARY" | iconv -c -f UTF-8 -t UTF-8 | grep -vxF "$footer" | grep -v '^Model: ' | sed "s/@/@${zwsp}/g" || true
         else
           echo "The agent wrote no summary."
         fi
@@ -62,7 +69,23 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
         echo "Refs #${ISSUE}. Built by the agent-build workflow, run ${RUN_ID}. A draft: review it, nothing here is merged by itself."
         echo
         echo "$footer"
+        echo "$model_line"
       } > "$body"
+      # The precheck (#1416) on the pushed head, recorded as the agent-precheck commit status. Only a
+      # clean run is success: hits and any error are failure, and neither blocks the push.
+      pc_out="$("${PRECHECK:-$here/agent-build-precheck.sh}" "origin/${BASE}" "$tip" "$body" 2>&1)"; pc_rc=$?
+      if [ "$pc_rc" -eq 0 ]; then
+        pc_state=success; pc_desc="No mechanical slips found."
+      elif [ "$pc_rc" -eq 1 ]; then
+        pc_state=failure; pc_desc="$(printf '%s\n' "$pc_out" | grep -c '^check ') hits, first: $(printf '%s\n' "$pc_out" | head -n 1)"
+      else
+        pc_state=failure; pc_desc="The precheck could not run (exit ${pc_rc}): $(printf '%s\n' "$pc_out" | head -n 1)"
+      fi
+      pc_desc="$(printf '%s' "$pc_desc" | iconv -c -f UTF-8 -t UTF-8 | tr '\n' ' ' | cut -c1-130)"
+      if ! gh api "repos/${REPO}/statuses/${tip}" -f "state=${pc_state}" -f "context=agent-precheck" -f "description=${pc_desc}" > /dev/null; then
+        add_note "The agent-precheck status could not be recorded on ${tip}."
+      fi
+      [ "$pc_state" = success ] || add_note "agent-precheck failed. Hits:"$'\n'"$(printf '%s\n' "$pc_out" | head -c 4000 | sed "s/@/@${zwsp}/g")"
       if pr_url="$(gh pr create --repo "$REPO" --draft --base "$BASE" --head "$branch" \
         --title "Agent build for issue #${ISSUE}" --body-file "$body")"; then
         add_note "Draft pull request: ${pr_url}"
@@ -71,10 +94,30 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
         # run. Each workflow is dispatched on the agent branch and must carry workflow_dispatch in
         # the base branch's copy. The PR exists already, so a failed dispatch warns and never fails
         # the run.
+        #
+        # ci.yml is dispatched with scope=light (#1448): an agent round gets the light set (the
+        # changed crates and what reaches them) and the review gate accepts a green light run on
+        # an agent head. A base whose ci.yml has no such input refuses that dispatch; the full
+        # suite is dispatched instead and the step summary says so.
         for wf in ci.yml ui-checks.yml script-tests.yml; do
-          if gh workflow run "$wf" --repo "$REPO" --ref "$branch"; then
+          started=no
+          if [ "$wf" = ci.yml ]; then
+            if gh workflow run "$wf" --repo "$REPO" --ref "$branch" -f scope=light; then
+              add_note "${wf} was dispatched on ${branch} as the light set (scope=light)."
+              started=yes
+            else
+              echo "ci.yml refused scope=light on ${branch}; dispatching the full suite."
+              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "ci.yml refused scope=light on \`${branch}\` (the base has no such input), so the full suite was dispatched." >> "$GITHUB_STEP_SUMMARY"
+              if gh workflow run "$wf" --repo "$REPO" --ref "$branch"; then
+                add_note "${wf} was dispatched on ${branch} as the full suite (the base's ci.yml refused scope=light)."
+                started=yes
+              fi
+            fi
+          elif gh workflow run "$wf" --repo "$REPO" --ref "$branch"; then
             add_note "${wf} was dispatched on ${branch}."
-          else
+            started=yes
+          fi
+          if [ "$started" = no ]; then
             echo "::warning::${wf} could not be started on ${branch}; start it by hand from the Actions tab."
             add_note "${wf} could not be started on ${branch}. Start it by hand from the Actions tab."
             [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "${wf} could not be started on \`${branch}\`." >> "$GITHUB_STEP_SUMMARY"

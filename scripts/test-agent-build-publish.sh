@@ -35,7 +35,10 @@ case "$1 $2" in
       shift
     done
     echo "https://github.com/o/r/pull/99" ;;
+  "api repos/"*)
+    [ -z "${STUB_FAIL_API:-}" ] || { echo "stub: api call refused" >&2; exit 1; } ;;
   "workflow run")
+    case " $* " in *" scope=light "*) [ -z "${STUB_REFUSE_LIGHT:-}" ] || { echo "stub: Unexpected inputs provided: [scope]" >&2; exit 1; } ;; esac
     case "$3" in "${STUB_FAIL_DISPATCH:-@none@}") echo "stub: dispatch failed" >&2; exit 1 ;; esac ;;
 esac
 STUB
@@ -63,7 +66,8 @@ make_bundle() {
   git checkout -q -B "$1" "$START"
   mkdir -p "$(dirname "${3:-f}")"
   echo "$2" >> "${3:-f}"
-  git add -A; git commit -q -m "agent change"
+  # AEMAIL and CEMAIL set the author and committer address (default t@example.test, the repo's own).
+  git add -A; GIT_AUTHOR_EMAIL="${AEMAIL:-t@example.test}" GIT_COMMITTER_EMAIL="${CEMAIL:-t@example.test}" git commit -q -m "agent change" -m "${TRAILER:-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>}"
   rm -f "$base/a.bundle"
   git bundle create "$base/a.bundle" "$START..$1" 2>/dev/null
   git checkout -q "$BASE"; git branch -q -D "$1"
@@ -82,16 +86,16 @@ cat > "$base/result.json" <<'JSON'
 JSON
 check() { "$CHECK" "$base/a.bundle" "origin/$BASE" 7 555 "${1:-$START}" > "$base/out" 2>&1; }
 publish() {
-  REPO=o/r ISSUE=7 RUN_ID=555 BASE="$BASE" MODEL=claude-sonnet-5-5 BUNDLE="$base/a.bundle" \
+  REPO=o/r ISSUE=7 RUN_ID=555 BASE="$BASE" MODEL="${MODEL_ID:-claude-sonnet-5-5}" PROVIDER="${PROV:-anthropic}" BUNDLE="$base/a.bundle" \
     START_SHA="${START_SHA:-$START}" AGENT_EXIT="${AGENT_EXIT:-0}" SMOKE="${SMOKE:-false}" WITHHELD="${WITHHELD:-false}" WITHHELD_CAUSE="${WITHHELD_CAUSE:-found}" OUTPUT_MISSING="${OUTPUT_MISSING:-false}" \
-    SUMMARY="$base/summary.md" RESULT_JSON="${RESULT_JSON:-$base/result.json}" "$PUBLISH" > "$base/out" 2>&1
+    SUMMARY="${SUMMARY_FILE:-$base/summary.md}" RESULT_JSON="${RESULT_JSON:-$base/result.json}" "$PUBLISH" > "$base/out" 2>&1
 }
 reset_origin() { # drop agent branches on origin
   git -C "$base/origin.git" for-each-ref --format='%(refname)' 'refs/heads/agent' | while read -r r; do git -C "$base/origin.git" update-ref -d "$r"; done
 }
 
 # the workflow's own collect step: branch name bundle, not HEAD (the agent may sit on another branch)
-git checkout -q -B agent/7-555 "$START"; echo x >> f; git commit -q -am "agent"
+git checkout -q -B agent/7-555 "$START"; echo x >> f; git commit -q -am "agent" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 git checkout -q -b scratch-other-branch   # HEAD is NOT the agent branch
 mkdir "$base/ws-out"
 ISSUE=7 RUN_ID=555 START_SHA="$START" OUT="$base/ws-out" RESULT_JSON="$base/result.json" \
@@ -127,6 +131,9 @@ PUSHED="$(git -C "$base/origin.git" rev-parse refs/heads/agent/7-555)"
 grep -qF "[workflow] [run] [red-first.yml] [--repo] [o/r] [--ref] [feat/audit-report-export] [-f] [pr=99] [-f] [head=$PUSHED]" "$base/gh.log" || fail "red-first.yml was not dispatched on the trusted grader ref (feat/audit-report-export) with pr and head"
 if grep -F '[red-first.yml]' "$base/gh.log" | grep -qF '[agent/7-555]'; then fail "red-first.yml was dispatched on the agent branch"; fi
 [ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 4 ] || fail "expected exactly four dispatches"
+# #1448: only ci.yml asks for the light set, and only with the exact input scope=light
+grep -qF "[workflow] [run] [ci.yml] [--repo] [o/r] [--ref] [agent/7-555] [-f] [scope=light]" "$base/gh.log" || fail "ci.yml was not dispatched with scope=light: $(grep 'workflow\] \[run' "$base/gh.log")"
+[ "$(grep -c 'scope=' "$base/gh.log")" -eq 1 ] || fail "only the ci.yml dispatch may carry a scope input"
 [ "$(grep -n 'workflow\] \[run' "$base/gh.log" | head -1 | cut -d: -f1)" -gt "$(grep -n 'pr\] \[create' "$base/gh.log" | head -1 | cut -d: -f1)" ] || fail "CI dispatched before the PR"
 START="$NEW_TIP"   # later bundles are cut from the new tip
 
@@ -287,6 +294,107 @@ rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$START..agent/7-555"
 git checkout -q -f "$BASE"; git branch -q -D agent/7-555
 check || fail "docs/github-notes.md refused: $(cat "$base/out")"
 
+# the agent-precheck commit status (#1416): failure plus the hits for a body without the sections,
+# success for a clean body, failure when the precheck itself errors; never a blocked push
+cat > "$base/summary-clean.md" <<'MD'
+Did the thing.
+
+## How it was tested
+```
+scripts/test-x.sh
+PASS: all 3 cases
+```
+
+Smoke test: ran it by hand.
+
+## Self-check
+Done.
+
+## Not done
+Nothing.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+MD
+printf '#!/usr/bin/env bash\necho boom >&2\nexit 2\n' > "$base/bin/precheck-error"; chmod +x "$base/bin/precheck-error"
+make_bundle agent/7-555 ok
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+publish || fail "a failed precheck failed the publish: $(cat "$base/out")"
+grep -qF '[api] [repos/o/r/statuses/' "$base/gh.log" || fail "no commit status was recorded"
+grep -qF '[context=agent-precheck]' "$base/gh.log" || fail "the status is not named agent-precheck"
+grep -qF '[state=failure]' "$base/gh.log" || fail "a body without the sections did not record a failure"
+grep -qF 'check 4:' "$base/comments.log" || fail "the hits are not in the usage comment"
+grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "a failed precheck blocked the PR"
+reset_origin; : > "$base/gh.log"
+SUMMARY_FILE="$base/summary-clean.md" publish || fail "a clean publish failed: $(cat "$base/out")"
+grep -qF '[state=success]' "$base/gh.log" || fail "a clean body did not record success: $(cat "$base/comments.log" | tail -n 8)"
+grep -qF '[state=failure]' "$base/gh.log" && fail "a clean body also recorded a failure" || true
+reset_origin; : > "$base/gh.log"
+SUMMARY_FILE="$base/summary-clean.md" PRECHECK="$base/bin/precheck-error" publish || fail "an erroring precheck failed the publish"
+grep -qF '[state=failure]' "$base/gh.log" || fail "an erroring precheck did not record a failure"
+grep -qF '[state=success]' "$base/gh.log" && fail "an erroring precheck recorded success" || true
+# a status call that GitHub refuses (for example no statuses permission): the run is not failed by
+# it, the PR is still opened and the usage comment says the status was not recorded
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+STUB_FAIL_API=1 SUMMARY_FILE="$base/summary-clean.md" publish || fail "a refused status call failed the publish: $(cat "$base/out")"
+grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "a refused status call blocked the PR"
+grep -qF 'agent-precheck status could not be recorded' "$base/comments.log" || fail "the usage comment does not say the status was not recorded"
+
+# attribution (#1399): the PR body footer names the model on every run, under the Claude Code line
+make_bundle agent/7-555 ok
+reset_origin; : > "$base/gh.log"; : > "$base/prbody.log"
+publish || fail "anthropic publish failed: $(cat "$base/out")"
+tail -n 2 "$base/prbody.log" | head -n 1 | grep -qxF '🤖 Generated with [Claude Code](https://claude.com/claude-code)' || fail "the footer line is not second to last in the PR body"
+tail -n 1 "$base/prbody.log" | grep -qxF 'Model: claude-sonnet-5-5 via Anthropic' || fail "the PR body does not end with the model line: $(tail -n 3 "$base/prbody.log")"
+# a model line the agent wrote itself is dropped, so the line appears once
+printf 'Model: made up via nowhere\n' >> "$base/summary.md"
+reset_origin; : > "$base/prbody.log"
+publish || fail "publish with an agent-written model line failed"
+grep -q 'made up' "$base/prbody.log" && fail "an agent-written Model line reached the PR body" || true
+[ "$(grep -c '^Model: ' "$base/prbody.log")" -eq 1 ] || fail "the PR body has not exactly one Model line"
+# a non-Anthropic run: the Model trailer passes, the footer names the slug and no Anthropic address is shown
+DSM=deepseek/deepseek-v4.1-flash-1214
+NAMED=agent-build@camerata.invalid
+AEMAIL=$NAMED CEMAIL=$NAMED TRAILER="Model: $DSM via OpenRouter" make_bundle agent/7-555 ok2
+reset_origin; : > "$base/gh.log"; : > "$base/prbody.log"
+MODEL_ID="$DSM" PROV=openrouter publish || fail "an openrouter run with the Model trailer was refused: $(cat "$base/out")"
+tail -n 1 "$base/prbody.log" | grep -qxF "Model: $DSM via OpenRouter" || fail "the openrouter PR body does not end with its model line"
+grep -q 'noreply@anthropic.com' "$base/prbody.log" && fail "an Anthropic address reached an openrouter PR body" || true
+# a non-Anthropic run whose commit carries the Anthropic address is refused: no push, no PR, still a comment
+make_bundle agent/7-555 ok3
+reset_origin; : > "$base/gh.log"
+MODEL_ID="$DSM" PROV=openrouter publish && fail "an Anthropic address on an openrouter run was published"
+if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "a PR was opened for an Anthropic address on an openrouter run"; fi
+[ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "that bundle was pushed"
+grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no usage comment for the refused trailer"
+# a non-Anthropic run whose author or committer address is not the named one is refused at publish
+# (#1399 ruling 6): any other address, and an anthropic.com address, on either side
+refused_address() { # <label> <author email> <committer email>
+  AEMAIL="$2" CEMAIL="$3" TRAILER="Model: $DSM via OpenRouter" make_bundle agent/7-555 addr
+  reset_origin; : > "$base/gh.log"
+  MODEL_ID="$DSM" PROV=openrouter publish && fail "$1: published"
+  if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "$1: a PR was opened"; fi
+  [ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "$1: the bundle was pushed"
+}
+refused_address "another author address" someone@example.test $NAMED
+refused_address "another committer address" $NAMED someone@example.test
+refused_address "an Anthropic author address" noreply@anthropic.com $NAMED
+refused_address "an Anthropic committer address" $NAMED noreply@anthropic.com
+# a Co-Authored-By line with any address above the right Model line on a non-Anthropic run is refused
+# at publish (#1431 ruling 2): no push, no PR, still a usage comment
+AEMAIL=$NAMED CEMAIL=$NAMED TRAILER="$(printf 'Co-Authored-By: Someone <someone@example.test>\nModel: %s via OpenRouter' "$DSM")" make_bundle agent/7-555 coauth
+reset_origin; : > "$base/gh.log"
+MODEL_ID="$DSM" PROV=openrouter publish && fail "a Co-Authored-By line on an openrouter run was published"
+if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "a PR was opened for a Co-Authored-By line on an openrouter run"; fi
+[ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "that Co-Authored-By bundle was pushed"
+grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no usage comment for the refused Co-Authored-By line"
+# a model id that cannot become a trailer: nothing is published
+TRAILER="Model: bad id via OpenRouter" make_bundle agent/7-555 ok4
+reset_origin; : > "$base/gh.log"
+MODEL_ID='deepseek/a b' PROV=openrouter publish && fail "a bad model id was published"
+if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "a PR was opened for a bad model id"; fi
+grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no usage comment for a bad model id"
+: > "$base/prbody.log"
+
 # failure paths still comment, and the run ends red
 make_bundle agent/7-555 ok
 reset_origin; : > "$base/gh.log"
@@ -300,8 +408,22 @@ for bad in ci.yml ui-checks.yml script-tests.yml red-first.yml; do
   STUB_FAIL_DISPATCH="$bad" publish || fail "a failed $bad dispatch failed the publish: $(cat "$base/out")"
   grep -qF "::warning::$bad could not be started" "$base/out" || fail "no warning for a failed $bad dispatch"
   tail -n 20 "$base/comments.log" | grep -qF "$bad could not be started" || fail "failed $bad dispatch not named in the comment"
-  [ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 4 ] || fail "a failed $bad dispatch stopped the others"
+  want_runs=4   # CI, UI checks, Script tests and Red first
+  [ "$bad" != ci.yml ] || want_runs=5   # the light dispatch and then the full fallback, both failing
+  [ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq "$want_runs" ] || fail "a failed $bad dispatch stopped the others"
 done
+# #1448: a base whose ci.yml has no scope input refuses the light dispatch; the full suite is
+# dispatched instead and the step summary and the comment say so
+reset_origin; : > "$base/gh.log"; : > "$base/summary.md"
+GITHUB_STEP_SUMMARY="$base/summary.md" STUB_REFUSE_LIGHT=1 publish || fail "a refused light dispatch failed the publish: $(cat "$base/out")"
+grep -qF "[workflow] [run] [ci.yml] [--repo] [o/r] [--ref] [agent/7-555] [-f] [scope=light]" "$base/gh.log" || fail "the light dispatch was not tried first"
+grep -qF "[workflow] [run] [ci.yml] [--repo] [o/r] [--ref] [agent/7-555]" "$base/gh.log" || fail "no ci.yml dispatch at all"
+[ "$(grep -c 'workflow\] \[run\] \[ci.yml\]' "$base/gh.log")" -eq 2 ] || fail "expected the light try and one full fallback for ci.yml"
+[ "$(grep 'workflow\] \[run\] \[ci.yml\]' "$base/gh.log" | tail -n 1 | grep -c 'scope=')" -eq 0 ] || fail "the fallback dispatch still carried a scope input"
+[ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 5 ] || fail "expected five dispatches with the fallback (two for ci.yml, then UI checks, Script tests and Red first)"
+grep -qi 'full suite' "$base/summary.md" || fail "the step summary does not say the full suite was dispatched: $(cat "$base/summary.md")"
+grep -qF "::warning::" "$base/out" && fail "a fallback that worked must not warn: $(cat "$base/out")"
+tail -n 20 "$base/comments.log" | grep -qi 'full suite' || fail "the comment does not say the full suite was dispatched"
 # no dispatch when the PR was not opened
 reset_origin; : > "$base/gh.log"
 STUB_FAIL_PR=1 publish || true
