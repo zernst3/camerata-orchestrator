@@ -42,9 +42,15 @@ pub struct JobMeta {
     /// The end the body asked for while `end_held` was set, applied by
     /// [`JobStore::release_end`].
     held_end: Option<end_hold::HeldEnd>,
+    /// The waits the provider asked for that are running now (#948), served by the job poll
+    /// ([`JobStore::provider_wait`]).
+    provider_waits: provider_wait::Marks,
 }
 
 mod end_hold;
+mod provider_wait;
+
+pub use provider_wait::{ProviderWait, ProviderWaitGuard, ProviderWaitReason};
 
 /// The lifecycle status of one deterministic scan tool, mirroring how the AI passes stream
 /// `running` → `done` into the transcript. Stable wire strings so the UI can style each state.
@@ -237,11 +243,24 @@ impl JobStore {
             preview_corpus: None,
             end_held: false,
             held_end: None,
+            provider_waits: provider_wait::Marks::new(),
         };
         if let Ok(mut m) = self.job_meta.lock() {
             m.insert(id.clone(), meta);
         }
         id
+    }
+
+    /// Run `f` on the job's metadata, if the job is known.
+    fn with_meta<F: FnOnce(&mut JobMeta)>(&self, id: &str, f: F) {
+        if let Some(meta) = self
+            .job_meta
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(id)
+        {
+            f(meta);
+        }
     }
 
     fn with<F: FnOnce(&mut JobState)>(&self, id: &str, f: F) {
@@ -514,6 +533,16 @@ impl JobStore {
         {
             meta.tracker.record_progress("paused: rate limited");
         }
+    }
+
+    /// `llm`, telling this job while each of its turns streams (#984): every content event moves
+    /// the job's activity clock, so a single long turn never reads as a stall. Keepalives do not
+    /// ([`camerata_llm::turn_progress`]).
+    pub(crate) fn watch_turns(&self, id: &str, llm: crate::llm::Llm) -> crate::llm::Llm {
+        let (jobs, id) = (self.clone(), id.to_string());
+        llm.with_turn_progress(camerata_llm::TurnProgress::new(move || {
+            jobs.touch_activity(&id);
+        }))
     }
 
     /// The label the job's liveness tracker last recorded (`calibration: 6 of 6 ended`), which

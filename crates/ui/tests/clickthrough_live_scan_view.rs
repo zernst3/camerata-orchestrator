@@ -19,6 +19,11 @@
 //! deterministic panel of the running job: the recorded run is fast enough to end inside one of
 //! the live view's polls, and then no poll would see it running.
 //!
+//! A second test (#948) has the finder's first send answered with a 429 asking for an eight second
+//! wait, which the transport really waits out: the live view says the scan is waiting on the
+//! provider's rate limit and when it retries, never warns of a stall, and drops the line once the
+//! retry goes out while the run is still working.
+//!
 //! Run it with `scripts/clickthrough.sh`.
 
 // The shared harness: this binary uses part of it, the other lanes use the rest.
@@ -201,5 +206,110 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
     assert!(
         !nav.contains("$0.00"),
         "the usage meter shows what the run spent: {nav}"
+    );
+}
+
+/// The waiting line's watcher: every text the line showed, whether the stall warning ever came up,
+/// and whether the line went away while the run was still working (the Stop button still there).
+const WATCH_WAIT: &str = r#"(() => {
+  window.__waitView = { lines: [], stall: false, goneWhileRunning: false };
+  const look = () => {
+    const v = window.__waitView;
+    if (document.querySelector('.scan-stall-warning')) { v.stall = true; }
+    const line = document.querySelector('.scan-provider-wait-text');
+    if (line && !v.lines.includes(line.textContent)) { v.lines.push(line.textContent); }
+    if (!line && v.lines.length > 0 && document.querySelector('.audit-thinking')) {
+      v.goneWhileRunning = true;
+    }
+  };
+  new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  look();
+  return true;
+})()"#;
+
+/// How long the provider asks the finder to wait: past two polls of the live view, well inside
+/// the harness's patience.
+const RATE_LIMIT_SECS: u64 = 8;
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_rate_limit_wait_shows_as_a_wait_with_its_retry_time_and_goes_when_the_retry_does() {
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.open_project("Acme Portal", &INSPECTION);
+    // The finder's first send is answered with a 429 asking for an eight second wait, waited out
+    // for real; every send after it is answered well.
+    let server = stack.app_server();
+    server
+        .finder
+        .hiccup_wait_secs
+        .store(RATE_LIMIT_SECS, Ordering::SeqCst);
+    server.finder.hiccups_left.store(1, Ordering::SeqCst);
+
+    stack.script_platform(&json!({ "folders": [stack.clone] }));
+    stack.click("[data-tour='repo-add']", "");
+    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
+    stack.click(".onboard-cta", "Propose rules");
+    stack.click(
+        "[data-tour='run-inspection']",
+        "Inspect code against selected rules",
+    );
+    stack.wait_for(
+        "the pre-flight's Start to be on",
+        "!!document.querySelector('#preflight-start:not([disabled])')",
+    );
+    assert_eq!(stack.js(WATCH_WAIT), json!(true), "the watcher is in place");
+    stack.click("#preflight-start", "Start inspection");
+
+    // The provider asked to wait: the live view says so, and when the retry goes out.
+    stack.wait_for(
+        "the waiting line of the running inspection",
+        "!!document.querySelector('.scan-provider-wait-text')",
+    );
+    // Pieces not yet started wait at the gate from here, so the run is still working once the
+    // retry has gone out; the hold opens the gate again when dropped.
+    let held = server.finder_gate.hold();
+    stack.wait_for(
+        "the waiting line to go once the retry went out, the run still working",
+        "window.__waitView.goneWhileRunning === true",
+    );
+    drop(held);
+    stack.wait_for(
+        "the run's actual cost on the results",
+        "[...document.querySelectorAll('.audit-cost-label')].some(e => \
+         e.textContent.trim() === 'Actual cost')",
+    );
+
+    let shown: Value = serde_json::from_str(&stack.js_string("JSON.stringify(window.__waitView)"))
+        .expect("the watcher's notes are JSON");
+    let lines: Vec<String> = shown["lines"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|l| l.as_str().unwrap_or_default().to_string())
+        .collect();
+    assert!(!lines.is_empty(), "the waiting line showed: {shown}");
+    for line in &lines {
+        let left = line
+            .strip_prefix("Waiting on the provider's rate limit, retrying ")
+            .unwrap_or_else(|| panic!("the line names the rate limit: {line}"));
+        let secs: Option<u64> = left
+            .strip_prefix("in ")
+            .and_then(|s| s.strip_suffix('s'))
+            .and_then(|s| s.parse().ok());
+        assert!(
+            left == "now" || secs.is_some_and(|s| s <= RATE_LIMIT_SECS * 6 / 5),
+            "the line says when the retry goes out, within the wait asked for: {line}"
+        );
+    }
+    assert_eq!(
+        shown["stall"],
+        json!(false),
+        "the stall warning came up over a wait the provider asked for: {shown}"
+    );
+    assert_eq!(
+        server.finder.hiccups_played.load(Ordering::SeqCst),
+        1,
+        "the 429 was played"
     );
 }
