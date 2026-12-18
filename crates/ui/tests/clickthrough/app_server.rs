@@ -474,6 +474,13 @@ impl AppServer {
 }
 
 impl AppServer {
+    /// The fake tools' tooling folder, where the server installs the pinned tools (a temporary
+    /// folder, never the real one). The reinstall lane (#1115) changes an install in it.
+    #[allow(dead_code)]
+    pub fn tooling(&self) -> &Path {
+        self._tools.tooling()
+    }
+
     /// Note that the stack has opened: what the proxy refuses from now on is the test's, not the
     /// seed's. (Saving a provider key in the seed makes the app read that provider's model list.)
     pub fn opened(&self) {
