@@ -445,7 +445,10 @@ fn round2_js_conditional_other_branch_keeps_the_provider_open() {
     let site = one("src/a.ts", fixture!("conditional_fallback.ts"));
     assert_eq!(site.model, literal("acme-coalesce-1"));
     assert_eq!(site.library, "openai");
-    assert!(provider_reason(&site).contains("another object"), "{site:#?}");
+    assert!(
+        provider_reason(&site).contains("another object"),
+        "{site:#?}"
+    );
 }
 
 #[test]
@@ -453,7 +456,10 @@ fn round2_python_conditional_other_branch_keeps_the_provider_open() {
     let site = one("app/a.py", fixture!("conditional_fallback.py"));
     assert_eq!(site.model, literal("acme-or-1"));
     assert_eq!(site.library, "openai");
-    assert!(provider_reason(&site).contains("another object"), "{site:#?}");
+    assert!(
+        provider_reason(&site).contains("another object"),
+        "{site:#?}"
+    );
 }
 
 /// A provider factory variable that gets a second factory or a non-factory branch is not
@@ -480,7 +486,10 @@ fn round3_javascript_logical_operator_arm_stores_both_branches() {
     ] {
         let site = with_model(&found, model);
         assert_eq!(site.library, "openai");
-        assert!(provider_reason(&site).contains("another object"), "{site:#?}");
+        assert!(
+            provider_reason(&site).contains("another object"),
+            "{site:#?}"
+        );
     }
 }
 
@@ -492,7 +501,10 @@ fn round3_python_boolean_operator_arm_stores_both_branches() {
     for model in ["acme-fallback-py-or", "acme-fallback-py-and"] {
         let site = with_model(&found, model);
         assert_eq!(site.library, "openai");
-        assert!(provider_reason(&site).contains("another object"), "{site:#?}");
+        assert!(
+            provider_reason(&site).contains("another object"),
+            "{site:#?}"
+        );
     }
 }
 
