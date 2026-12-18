@@ -709,9 +709,9 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   at every longer length. (b) The strong folder check (`hides_a_strong_folder_rule`) never asks
   `could_hide_watched_word`, so there a shortened run may hold any number of `UNREAD` and a word
   may be completed in the middle of it. What is left of the run on each side of that word is read
-  as a whole side (kept, removed, `.` or `-`), and at the bound even the longest word has room for
-  a placeholder on both sides, so the choices are the same as at every longer length: none left,
-  left only, right only or both. At longest plus one the longest word had no room for both, and
+  as a whole side (kept, removed, read as a dot or a hyphen) and at the bound even the longest word
+  has room for a placeholder on both sides, so the choices are the same as at every longer length:
+  none left, left only, right only or both. At longest plus one the longest word had no room for both, and
   the answers stayed the same only because a shorter environment word does the same work for
   every rule (round 1 review on PR 1088); plus two does not depend on that. The cap still counts
   every length as before, so which names fail closed at it did not change. A reading that holds no watched word as it is skips the rules

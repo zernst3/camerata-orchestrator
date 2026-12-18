@@ -1156,17 +1156,17 @@ mod form_tests;
 mod bypass_tests;
 
 #[cfg(test)]
-#[path = "copy_followup_tests.rs"]
-mod followup_tests;
-
-#[cfg(test)]
-#[path = "copy_name_gap_tests.rs"]
-mod name_gap_tests;
-
-#[cfg(test)]
 #[path = "copy_neighbour_tests.rs"]
 mod neighbour_tests;
 
 #[cfg(test)]
 #[path = "copy_reading_cost_tests.rs"]
 mod reading_cost_tests;
+
+#[cfg(test)]
+#[path = "copy_followup_tests.rs"]
+mod followup_tests;
+
+#[cfg(test)]
+#[path = "copy_name_gap_tests.rs"]
+mod name_gap_tests;
