@@ -28,6 +28,11 @@
 //! 3. **Code calls a known model provider host** (#723): a string literal in source holds the host
 //!    of an API in the reviewed provider table. Comments and documentation never count.
 //!
+//! The AI call map (`camerata_checks::model_calls`, #723) reads the same tables, so what arms the
+//! domain is what the map lists: [`provider_host_of`] gives a literal's host with the provider
+//! that runs it, [`may_name_provider_host`] is the quick filter before a file is parsed and
+//! [`jsr_npm_name`] gives the npm name of the SDK a `jsr:` import binds.
+//!
 //! Every file counts, test files and fixtures included: a host in a test file and an AI library in
 //! a fixture's `package.json` both arm the family, because detection does not judge what a file is
 //! for (#370 does not exempt tests, and a false arm costs a few rules that find nothing). A
@@ -169,10 +174,19 @@ pub(crate) const NPM_SCOPES: &[&str] = &["@langchain/", "@huggingface/"];
 /// arms when its name is here or is a scoped name from the npm lists (JSR names are always
 /// scoped; the SDKs that publish to both under one scope, such as `@anthropic-ai/sdk` and the
 /// `@langchain/` packages, keep the npm name).
-pub(crate) const JSR_PACKAGES: &[&str] = &[
+pub(crate) const JSR_PACKAGES: &[(&str, &str)] = &[
     // OpenAI's official Deno and JSR package (the npm package is `openai`).
-    "@openai/openai",
+    ("@openai/openai", "openai"),
 ];
+
+/// The npm name of the SDK a JSR-only package name publishes (`@openai/openai` is `openai`), or
+/// `None` for any other name. The AI call map (#723) binds a `jsr:` import of it as that SDK.
+pub fn jsr_npm_name(jsr: &str) -> Option<&'static str> {
+    JSR_PACKAGES
+        .iter()
+        .find(|(name, _)| *name == jsr)
+        .map(|(_, npm)| *npm)
+}
 
 /// Python distribution names, normalized (lowercase, `-` for `_` and `.`), exact.
 pub(crate) const PYTHON_EXACT: &[&str] = &[
@@ -730,7 +744,8 @@ struct AiImport {
 
 /// Whether a `jsr:` package name is an AI SDK: a JSR-only name, or a scoped npm-list name.
 fn jsr_name_is_ai(name: &str) -> bool {
-    JSR_PACKAGES.contains(&name) || (name.starts_with('@') && npm_name_is_ai(name))
+    JSR_PACKAGES.iter().any(|(jsr, _)| *jsr == name)
+        || (name.starts_with('@') && npm_name_is_ai(name))
 }
 
 /// The AI library an import specifier (`npm:openai@4`, `jsr:@scope/name`, a CDN or
@@ -944,133 +959,198 @@ pub(crate) enum HostMatch {
     Between(&'static str),
 }
 
+/// One row of the reviewed provider host table.
+#[derive(Clone, Copy)]
+pub(crate) struct HostRow {
+    /// The host, or the part of it [`HostRow::matches`] says how to read.
+    pub(crate) needle: &'static str,
+    pub(crate) matches: HostMatch,
+    /// The provider that runs the host, in lowercase, as the AI call map names it (#723); the
+    /// four SDK providers' names are the SDK table's. `None` for the customer's own cloud
+    /// deployment (Azure OpenAI, Google Vertex AI, Amazon Bedrock), which serves models of more
+    /// than one provider, so the host alone does not settle it.
+    pub(crate) provider: Option<&'static str>,
+    /// The provider's own API documentation the row was checked against. The table tests read
+    /// it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) source: &'static str,
+}
+
+const fn row(
+    needle: &'static str,
+    matches: HostMatch,
+    provider: Option<&'static str>,
+    source: &'static str,
+) -> HostRow {
+    HostRow {
+        needle,
+        matches,
+        provider,
+        source,
+    }
+}
+
 /// Model provider API hosts: the reviewed table. Each row names the provider's own API
 /// documentation as its source. A host here means a string literal naming it is a call site for
 /// a model API. A provider reached only through a proxy host is not in this table and is not
 /// detected.
-pub(crate) const PROVIDER_HOSTS: &[(&str, HostMatch, &str)] = &[
-    (
+pub(crate) const PROVIDER_HOSTS: &[HostRow] = &[
+    row(
         "api.openai.com",
         HostMatch::Exact,
+        Some("openai"),
         "https://platform.openai.com/docs/api-reference",
     ),
-    (
+    row(
         "api.anthropic.com",
         HostMatch::Exact,
+        Some("anthropic"),
         "https://docs.anthropic.com/en/api/getting-started",
     ),
-    (
+    row(
         "generativelanguage.googleapis.com",
         HostMatch::Exact,
+        Some("google"),
         "https://ai.google.dev/api",
     ),
-    (
+    row(
         "api.mistral.ai",
         HostMatch::Exact,
+        Some("mistral"),
         "https://docs.mistral.ai/api/",
     ),
-    (
+    row(
         "api.cohere.com",
         HostMatch::Exact,
+        Some("cohere"),
         "https://docs.cohere.com/reference/about",
     ),
-    (
+    row(
         "api.cohere.ai",
         HostMatch::Exact,
+        Some("cohere"),
         "https://docs.cohere.com/reference/about",
     ),
-    (
+    row(
         "api.groq.com",
         HostMatch::Exact,
+        Some("groq"),
         "https://console.groq.com/docs/api-reference",
     ),
-    (
+    row(
         "api.together.xyz",
         HostMatch::Exact,
+        Some("together"),
         "https://docs.together.ai/reference",
     ),
-    (
+    row(
         "api.together.ai",
         HostMatch::Exact,
+        Some("together"),
         "https://docs.together.ai/reference",
     ),
-    (
+    row(
         "api.perplexity.ai",
         HostMatch::Exact,
+        Some("perplexity"),
         "https://docs.perplexity.ai",
     ),
-    (
+    row(
         "api.deepseek.com",
         HostMatch::Exact,
+        Some("deepseek"),
         "https://api-docs.deepseek.com",
     ),
-    ("api.x.ai", HostMatch::Exact, "https://docs.x.ai"),
-    (
+    row(
+        "api.x.ai",
+        HostMatch::Exact,
+        Some("xai"),
+        "https://docs.x.ai",
+    ),
+    row(
         "api.fireworks.ai",
         HostMatch::Exact,
+        Some("fireworks"),
         "https://docs.fireworks.ai/api-reference",
     ),
-    (
+    row(
         "api.cerebras.ai",
         HostMatch::Exact,
+        Some("cerebras"),
         "https://inference-docs.cerebras.ai",
     ),
-    (
+    row(
         "api.deepinfra.com",
         HostMatch::Exact,
+        Some("deepinfra"),
         "https://deepinfra.com/docs",
     ),
-    ("api.ai21.com", HostMatch::Exact, "https://docs.ai21.com"),
-    (
+    row(
+        "api.ai21.com",
+        HostMatch::Exact,
+        Some("ai21"),
+        "https://docs.ai21.com",
+    ),
+    row(
         "api.voyageai.com",
         HostMatch::Exact,
+        Some("voyage"),
         "https://docs.voyageai.com",
     ),
-    (
+    row(
         "api.jina.ai",
         HostMatch::Exact,
+        Some("jina"),
         "https://jina.ai/embeddings",
     ),
-    (
+    row(
         "api.replicate.com",
         HostMatch::Exact,
+        Some("replicate"),
         "https://replicate.com/docs/reference/http",
     ),
-    (
+    row(
         "openrouter.ai/api",
         HostMatch::Exact,
+        Some("openrouter"),
         "https://openrouter.ai/docs/api-reference/overview",
     ),
-    (
+    row(
         "api-inference.huggingface.co",
         HostMatch::Exact,
+        Some("huggingface"),
         "https://huggingface.co/docs/api-inference",
     ),
-    (
+    row(
         "router.huggingface.co",
         HostMatch::Exact,
+        Some("huggingface"),
         "https://huggingface.co/docs/inference-providers",
     ),
-    (
+    row(
         ".openai.azure.com",
         HostMatch::Suffix,
+        None,
         "https://learn.microsoft.com/azure/ai-services/openai/reference",
     ),
     // Vertex AI: regional hosts join the region with a hyphen (`us-central1-aiplatform...`); the
     // global endpoint has none.
-    (
+    row(
         "-aiplatform.googleapis.com",
         HostMatch::Suffix,
+        None,
         "https://cloud.google.com/vertex-ai/docs/reference/rest",
     ),
-    (
+    row(
         "aiplatform.googleapis.com",
         HostMatch::Exact,
+        None,
         "https://cloud.google.com/vertex-ai/docs/reference/rest",
     ),
-    (
+    row(
         "bedrock-runtime.",
         HostMatch::Between(".amazonaws.com"),
+        None,
         "https://docs.aws.amazon.com/bedrock/latest/APIReference/welcome.html",
     ),
 ];
@@ -1092,8 +1172,18 @@ fn host_ends_at(text: &[u8], end: usize) -> bool {
 /// (`api.openai.com`, `my-resource.openai.azure.com`,
 /// `bedrock-runtime.us-east-1.amazonaws.com`), or `None`.
 fn provider_host(s: &str) -> Option<String> {
+    provider_host_row(s).map(|(host, _)| host)
+}
+
+/// The provider host the lowercased string `s` holds as a whole host, as written there, with the
+/// table row it matched. A [`RUNTIME_PART`] counts as a host label where a cloud deployment row
+/// (a suffix or a region gap) expects one, and the host shows it as `*`; for a provider's own
+/// host it is a boundary, like any other character that is not part of a host.
+fn provider_host_row(s: &str) -> Option<(String, &'static HostRow)> {
     let bytes = s.as_bytes();
-    PROVIDER_HOSTS.iter().find_map(|(needle, kind, _source)| {
+    let is_label_char = |b: u8| is_host_char(b) || b == RUNTIME_PART as u8;
+    PROVIDER_HOSTS.iter().find_map(|row| {
+        let (needle, kind) = (row.needle, &row.matches);
         s.match_indices(needle).find_map(|(at, _)| {
             let before = at.checked_sub(1).map(|i| bytes[i]);
             let after = at + needle.len();
@@ -1105,9 +1195,9 @@ fn provider_host(s: &str) -> Option<String> {
                     // The labels before the suffix are part of the host the code calls.
                     let start = bytes[..at]
                         .iter()
-                        .rposition(|b| !(is_host_char(*b) || *b == b'.'))
+                        .rposition(|b| !(is_label_char(*b) || *b == b'.'))
                         .map_or(0, |i| i + 1);
-                    (before.is_some_and(is_host_char) && host_ends_at(bytes, after))
+                    (before.is_some_and(is_label_char) && host_ends_at(bytes, after))
                         .then_some((start, after))
                 }
                 HostMatch::Between(tail) => {
@@ -1116,16 +1206,29 @@ fn provider_host(s: &str) -> Option<String> {
                     } else {
                         s[after..]
                             .find(tail)
-                            .filter(|gap| s[after..after + gap].bytes().all(is_host_char))
+                            .filter(|gap| s[after..after + gap].bytes().all(is_label_char))
                             .map(|gap| after + gap + tail.len())
                             .filter(|end| host_ends_at(bytes, *end))
                             .map(|end| (at, end))
                     }
                 }
             };
-            span.map(|(start, end)| s[start..end].to_string())
+            span.map(|(start, end)| (shown_host(&s[start..end]), row))
         })
     })
+}
+
+/// A matched host as the map and detection show it: each run of [`RUNTIME_PART`]s is one `*`.
+fn shown_host(host: &str) -> String {
+    let mut out = String::with_capacity(host.len());
+    for c in host.chars() {
+        if c != RUNTIME_PART {
+            out.push(c);
+        } else if !out.ends_with('*') {
+            out.push('*');
+        }
+    }
+    out
 }
 
 /// The model provider host a string literal's text names as a whole host, lowercased as written
@@ -1134,6 +1237,39 @@ fn provider_host(s: &str) -> Option<String> {
 /// model API" (the browser rule, #371) answers from the same list detection arms on.
 pub fn provider_host_in(literal: &str) -> Option<String> {
     provider_host(&literal.to_ascii_lowercase())
+}
+
+/// The character a caller writes for a part of a URL the code fills in when it runs: a template
+/// substitution, an f-string field, a `.format` field or the other side of a `+` (#723). A
+/// control character, so source text never holds it.
+pub const RUNTIME_PART: char = '\u{1}';
+
+/// A model provider host a string literal names, with the provider that runs it (#723).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderHost {
+    /// The host as written in the literal, lowercased (`api.openai.com`,
+    /// `my-resource.openai.azure.com`).
+    pub host: String,
+    /// The provider that runs the host, in lowercase (`openai`), or `None` for the customer's own
+    /// cloud deployment, which serves models of more than one provider.
+    pub provider: Option<&'static str>,
+}
+
+/// The model provider host a string literal's text names as a whole host, with its provider, or
+/// `None`. The AI call map (#723) reads a plain HTTP call's provider here, from the same reviewed
+/// table detection arms on, with each part of the URL the code fills in when it runs written as a
+/// [`RUNTIME_PART`] (a cloud deployment host is shown with `*` there: `*.openai.azure.com`).
+pub fn provider_host_of(literal: &str) -> Option<ProviderHost> {
+    provider_host_row(&literal.to_ascii_lowercase()).map(|(host, row)| ProviderHost {
+        host,
+        provider: row.provider,
+    })
+}
+
+/// Whether the lowercased text `lc` holds any row of the reviewed provider table: a quick filter
+/// before a file is lexed or parsed. A `false` means no literal in it can name a provider host.
+pub fn may_name_provider_host(lc: &str) -> bool {
+    PROVIDER_HOSTS.iter().any(|row| lc.contains(row.needle))
 }
 
 /// Words that must appear in a source file before it is worth lexing: a provider host or a Deno
@@ -1149,10 +1285,7 @@ fn worth_lexing(lc: &str) -> bool {
         "jspm.io",
         "deno.land/x",
     ];
-    SPECIFIER_HINTS.iter().any(|h| lc.contains(h))
-        || PROVIDER_HOSTS
-            .iter()
-            .any(|(needle, _, _)| lc.contains(needle))
+    SPECIFIER_HINTS.iter().any(|h| lc.contains(h)) || may_name_provider_host(lc)
 }
 
 /// A source file arms when a string literal (never a comment) is an AI specifier or holds a
