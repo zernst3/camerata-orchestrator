@@ -22,6 +22,11 @@
 
 set -uo pipefail
 
+# The C locale, before any pattern check (#1431): under a UTF-8 locale the character class below can
+# match a non-ASCII letter. The workflow gate holds the slug to ASCII first, but this script does not
+# rely on that.
+export LC_ALL=C
+
 # The one copy of the author and committer address on a run that is not Anthropic (#1399 ruling 6).
 # .invalid is a reserved top-level domain (RFC 2606): no account can verify it, so GitHub links the
 # commit to nobody. The workflow reads it through `author-email` and the publish check

@@ -295,6 +295,14 @@ refused_address "another author address" someone@example.test $NAMED
 refused_address "another committer address" $NAMED someone@example.test
 refused_address "an Anthropic author address" noreply@anthropic.com $NAMED
 refused_address "an Anthropic committer address" $NAMED noreply@anthropic.com
+# a Co-Authored-By line with any address above the right Model line on a non-Anthropic run is refused
+# at publish (#1431 ruling 2): no push, no PR, still a usage comment
+AEMAIL=$NAMED CEMAIL=$NAMED TRAILER="$(printf 'Co-Authored-By: Someone <someone@example.test>\nModel: %s via OpenRouter' "$DSM")" make_bundle agent/7-555 coauth
+reset_origin; : > "$base/gh.log"
+MODEL_ID="$DSM" PROV=openrouter publish && fail "a Co-Authored-By line on an openrouter run was published"
+if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "a PR was opened for a Co-Authored-By line on an openrouter run"; fi
+[ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "that Co-Authored-By bundle was pushed"
+grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no usage comment for the refused Co-Authored-By line"
 # a model id that cannot become a trailer: nothing is published
 TRAILER="Model: bad id via OpenRouter" make_bundle agent/7-555 ok4
 reset_origin; : > "$base/gh.log"

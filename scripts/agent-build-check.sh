@@ -115,6 +115,9 @@ if [ -n "${EXPECTED_PROVIDER:-}" ] || [ -n "${EXPECTED_TRAILER:-}" ]; then
       # No pipe here: under pipefail a `printf | grep -q` of a large message reads as no match.
       lmsg="$(printf '%s' "$msg" | tr '[:upper:]' '[:lower:]')"
       case "$lmsg" in *noreply@anthropic.com*) refuse "commit ${c} carries noreply@anthropic.com on a run that is not Anthropic" ;; esac
+      # No Co-Authored-By at all on a run that is not Anthropic (#1431): any address, any place in
+      # the message. The expected last line is a Model: line, never a Co-Authored-By one.
+      case "$lmsg" in *co-authored-by*) refuse "commit ${c} carries a Co-Authored-By trailer on a run that is not Anthropic" ;; esac
       ae="$(git log -1 --format=%ae "$c")"
       ce="$(git log -1 --format=%ce "$c")"
       case "$(printf '%s' "$ae" | tr '[:upper:]' '[:lower:]')" in *anthropic.com*) refuse "commit ${c} has an Anthropic author email on a run that is not Anthropic" ;; esac
