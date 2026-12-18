@@ -1,9 +1,10 @@
 //! #1065, from the PR 1034 review: a class the table does not list, imported from a listed
 //! SDK module and constructed with a model, is never silently dropped. It is an entry with the
 //! operation not determined and the provider not determined, as an unlisted class used as a
-//! client is (#872). JavaScript `new` and a call without `new` behave the same. LangChain rows
-//! read `modelName` and `model_name` as their listed constructors do. A construction with no
-//! model key gives no entry. Every model id is made up (`acme-*`).
+//! client is (#872). JavaScript `new` and a call without `new` behave the same. An unlisted
+//! class reads `model` plus every key its row's listed constructors read, so LangChain rows read
+//! `modelName` or `model_name` as well. A construction with no model key gives no entry. Every
+//! model id is made up (`acme-*`).
 
 use super::*;
 
@@ -237,4 +238,99 @@ export const llm = new ChatAcmeNext({ model: \"acme-not-listed\" });\n";
     let other_py = "from acme_chat import ChatAcmeNext\n\
 llm = ChatAcmeNext(model=\"acme-not-listed\")\n";
     none("app/other.py", other_py);
+}
+
+/// Review round 2, item 1: an unlisted class reads `model` plus every key its row's listed
+/// constructors read. On the `google.generativeai` row the listed constructor reads
+/// `model_name`, so `model` must be read too.
+#[test]
+fn review_round2_unlisted_class_reads_model_and_listed_constructor_keys() {
+    let model = "from google.generativeai import AcmeModel\n\
+model = AcmeModel(model=\"acme-model-key\")\n";
+    unlisted_constructor(
+        "app/model.py",
+        model,
+        "AcmeModel",
+        "google.generativeai",
+        "acme-model-key",
+    );
+
+    let name = "from google.generativeai import AcmeModel\n\
+model = AcmeModel(model_name=\"acme-name-key\")\n";
+    unlisted_constructor(
+        "app/name.py",
+        name,
+        "AcmeModel",
+        "google.generativeai",
+        "acme-name-key",
+    );
+
+    let twin = "from google.generativeai import AcmeModel\n\
+model = AcmeModel(temperature=0)\n";
+    none("app/twin.py", twin);
+}
+
+/// Review round 2, item 2: a dotted Python import above a listed module reaches the unlisted
+/// constructor branch (`import google.genai` binds `google`).
+#[test]
+fn review_round2_dotted_python_import_constructs_an_unlisted_class() {
+    let dotted = "import google.genai\n\
+model = google.genai.AcmeFuture(model=\"acme-dotted\")\n";
+    unlisted_constructor(
+        "app/dotted.py",
+        dotted,
+        "AcmeFuture",
+        "google.genai",
+        "acme-dotted",
+    );
+
+    let twin = "import google.genai\n\
+model = google.genai.AcmeFuture(temperature=0)\n";
+    none("app/dotted_twin.py", twin);
+}
+
+/// Review round 2, item 2: a JavaScript namespace import constructs an unlisted class.
+#[test]
+fn review_round2_javascript_namespace_constructs_an_unlisted_class() {
+    let namespace = "import * as lc from \"@langchain/openai\";\n\
+export const llm = new lc.ChatAcmeNext({ model: \"acme-namespace\" });\n";
+    unlisted_constructor(
+        "src/namespace.ts",
+        namespace,
+        "ChatAcmeNext",
+        "@langchain/openai",
+        "acme-namespace",
+    );
+
+    let twin = "import * as lc from \"@langchain/openai\";\n\
+export const llm = new lc.ChatAcmeNext({ temperature: 0 });\n";
+    none("src/namespace_twin.ts", twin);
+}
+
+/// Review round 2, item 2: a `require` constructs an unlisted class, destructured or whole.
+#[test]
+fn review_round2_require_constructs_an_unlisted_class() {
+    let named = "const { ChatAcmeNext } = require(\"@langchain/openai\");\n\
+const llm = new ChatAcmeNext({ model: \"acme-required\" });\n";
+    unlisted_constructor(
+        "src/required.js",
+        named,
+        "ChatAcmeNext",
+        "@langchain/openai",
+        "acme-required",
+    );
+
+    let whole = "const lc = require(\"@langchain/openai\");\n\
+const llm = new lc.ChatAcmeNext({ model: \"acme-required-whole\" });\n";
+    unlisted_constructor(
+        "src/required_whole.js",
+        whole,
+        "ChatAcmeNext",
+        "@langchain/openai",
+        "acme-required-whole",
+    );
+
+    let twin = "const { ChatAcmeNext } = require(\"@langchain/openai\");\n\
+const llm = new ChatAcmeNext({ temperature: 0 });\n";
+    none("src/required_twin.js", twin);
 }
