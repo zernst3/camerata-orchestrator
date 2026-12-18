@@ -172,6 +172,18 @@ change agentleaf; echo '// x' >> crates/a/src/lib.rs; commit agentleaf
 agent_scope light
 want_light "a b c e" "a b c" "a dispatch with scope=light on an agent branch"
 grep -q 'a b c e' "$log" || fail "the agent light run does not print the crate list: $(cat "$log")"
+grep -qx 'count=4' "$out" || fail "the agent light run does not write count=4: $(cat "$out")"
+grep -qx 'Crate count: 4' "$log" || fail "the agent light run does not print the crate count: $(cat "$log")"
+# an empty answer on an agent ref is full, never light with no crate (#1448); a cloud branch keeps its old answer
+change agentdoc; echo more >> docs/G.md; commit agentdoc
+agent_scope light
+want_full "an agent dispatch whose change reaches no crate"
+grep -qx 'count=0' "$out" || fail "a full answer does not write count=0: $(cat "$out")"
+push_scope
+want_light "" "" "a cloud push whose change reaches no crate is still light"
+grep -qx 'count=0' "$out" || fail "a light answer with no crate does not write count=0: $(cat "$out")"
+git checkout -q -B claude/agentleaf-again feat/audit-report-export; echo '// x' >> crates/a/src/lib.rs; commit leaf-again
+git checkout -q -B agent/story-1 claude/agentleaf-again
 agent_scope light refs/heads/agent/story-1 "Fix the thing [full ci]"
 want_light "a b c e" "a b c" "[full ci] on an agent branch is ignored"
 agent_scope light refs/heads/agent/story-1 "Fix the thing
@@ -243,8 +255,14 @@ for j in rehearsal export-scale strict-frontier; do
   done
 done
 govern="$(job_block govern)"
-printf '%s\n' "$govern" | grep -q 'HEAVY:' || fail "govern does not know whether the heavy jobs were meant to run"
-printf '%s\n' "$govern" | grep -q 'refs/heads/agent/' || fail "govern does not treat an agent dispatch as the light set"
-printf '%s\n' "$govern" | grep -q 'workflow_dispatch' || fail "govern does not name the dispatch event"
+# the crate count reaches the review gate through a step name of the light job (a job's steps are in the jobs API)
+printf '%s\n' "$scope_job" | grep -q 'count: ${{ steps.scope.outputs.count }}' || fail "the scope job does not output the crate count"
+job_block changed-crates | grep -qF -- 'name: "Light set crates: ${{ needs.scope.outputs.count }}"' || fail "the changed-crates job has no step named with the crate count"
+# the decision is scripts/ci-govern.sh (tested with fixtures by scripts/test-ci-govern.sh); the step only feeds it
+printf '%s\n' "$govern" | grep -q './scripts/ci-govern.sh' || fail "govern does not run scripts/ci-govern.sh"
+for v in 'RESULTS: ${{ toJSON(needs) }}' 'MODE: ${{ needs.scope.outputs.mode }}' 'EVENT: ${{ github.event_name }}' 'REF: ${{ github.ref }}'; do
+  printf '%s\n' "$govern" | grep -qF "$v" || fail "govern does not pass $v to ci-govern.sh"
+done
+printf '%s\n' "$govern" | grep -q 'HEAVY' && fail "govern still decides the heavy jobs in the workflow"
 
 echo "ci-scope tests passed in $base"

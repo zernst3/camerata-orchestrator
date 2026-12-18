@@ -192,6 +192,7 @@ jobs:
       mode: ${{ steps.scope.outputs.mode }}
       crates: ${{ steps.scope.outputs.crates }}
       doc_crates: ${{ steps.scope.outputs.doc_crates }}
+      count: ${{ steps.scope.outputs.count }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -230,6 +231,9 @@ jobs:
       DOC_CRATES: ${{ needs.scope.outputs.doc_crates }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # The count is in this step's NAME so the review gate can read it from the jobs API (#1448).
+      - name: "Light set crates: ${{ needs.scope.outputs.count }}"
+        run: echo "Crates in the light set: ${{ needs.scope.outputs.count }}"
       - name: The crates this push reaches
         run: |
           {
@@ -724,36 +728,9 @@ jobs:
           MODE: ${{ needs.scope.outputs.mode }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          # Whether the heavy informational jobs (rehearsal, export-scale) were meant to run (#1448).
-          HEAVY: ${{ (startsWith(github.ref, 'refs/heads/feat/gate-') || github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
-        run: |
-          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          light=false
-          if [ "$MODE" = light ] && [ "$EVENT" = push ]; then
-            case "$REF" in refs/heads/claude/?* | refs/heads/cloud/?*) light=true ;; esac
-          fi
-          if [ "$MODE" = light ] && [ "$EVENT" = workflow_dispatch ]; then
-            case "$REF" in refs/heads/agent/?*) light=true ;; esac
-          fi
-          if [ "$light" = true ]; then
-            echo "Light set (#1047): paths, ignores, fmt, clippy, scope and changed-crates are blocking."
-            blocking='["paths","ignores","fmt","clippy","scope","changed-crates"]'
-          else
-            echo "Full suite: every job but scope and changed-crates is blocking."
-            blocking="$(echo "$RESULTS" | jq -c '[keys[] | select(. != "scope" and . != "changed-crates")]')"
-            if [ "$HEAVY" != true ]; then
-              echo "Not at the gate: rehearsal and export-scale are skipped by design, not blocking here."
-              blocking="$(echo "$blocking" | jq -c '[.[] | select(. != "rehearsal" and . != "export-scale")]')"
-            fi
-          fi
-          failed="$(echo "$RESULTS" | jq -r --argjson blocking "$blocking" '[to_entries[]
-            | select(if (.key as $k | $blocking | index($k)) then .value.result != "success"
-                     else (.value.result != "success" and .value.result != "skipped") end)
-            | .key] | join(", ")')"
-          if [ -n "$failed" ]; then
-            echo "::error title=Blocking gates not green::${failed}"
-            exit 1
-          fi
+        # The decision (light set or full suite, and the heavy informational jobs, #1448) is
+        # scripts/ci-govern.sh, tested with fixtures by scripts/test-ci-govern.sh.
+        run: ./scripts/ci-govern.sh
 
   # Supply chain: known advisories (vulnerable, unsound, unmaintained or yanked crates),
   # dependency licenses and dependency sources, all checked against deny.toml. Blocking. An

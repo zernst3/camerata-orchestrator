@@ -4,11 +4,12 @@
 #
 # Usage: scripts/ci-scope.sh [output-file]
 #
-# Appends four lines to the output file ($GITHUB_OUTPUT in CI; stdout when none is given):
+# Appends five lines to the output file ($GITHUB_OUTPUT in CI; stdout when none is given):
 #   mode=light|full
 #   crates=<package names, space separated>      the light set's crates; empty for full
 #   doc_crates=<the ones with a library target>  for `cargo test --doc`; empty for full
 #   reason=<one sentence>
+#   count=<the number of crates in the light set; 0 for full> (#1448: the review gate reads it from a step name)
 # and prints what it found (the changed files and the crate list) for the job log.
 #
 # Inputs, from the environment:
@@ -51,12 +52,15 @@ workflow=".github/workflows/ci.yml"
 emit() { # mode crates doc_crates reason
   local reason
   reason="$(printf '%s' "$4" | tr '\r\n' '  ')"
+  local count=0
+  [ -z "$2" ] || count="$(printf '%s\n' $2 | wc -l | tr -d ' ')"
   echo "CI scope: $1. $reason"
   if [ "$1" = light ]; then
     echo "Crates to build and test: ${2:-(none)}"
     echo "Crates with doctests: ${3:-(none)}"
+    echo "Crate count: $count"
   fi
-  printf 'mode=%s\ncrates=%s\ndoc_crates=%s\nreason=%s\n' "$1" "$2" "$3" "$reason" >> "$out"
+  printf 'mode=%s\ncrates=%s\ndoc_crates=%s\nreason=%s\ncount=%s\n' "$1" "$2" "$3" "$reason" "$count" >> "$out"
 }
 full() { emit full "" "" "Full suite: $1"; exit 0; }
 
@@ -185,6 +189,9 @@ for path in "${changed[@]}"; do
 done
 
 if [ "${#direct[@]}" -eq 0 ]; then
+  # An agent round that reaches no crate tested nothing: the review cannot tell it from a real light
+  # run, so it gets the full suite (#1448). A cloud branch keeps its old answer.
+  [ "$agent_light" != yes ] || full "no crate has a changed file or names one, so a light set would test nothing on an agent branch."
   emit light "" "" "Light set: no crate has a changed file or names one, so no crate tests run."
   exit 0
 fi

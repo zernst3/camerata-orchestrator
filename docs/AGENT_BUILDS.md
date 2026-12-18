@@ -219,8 +219,13 @@ agent branch.
 would let a builder pick its own cost. On `claude/**` and `cloud/**` it still asks for the full suite.
 On an agent branch the full suite comes only from a hand-started run. Every fail-closed case of
 `scripts/ci-scope.sh` (no merge base, a CI or root Cargo file changed, a script error) still gives the
-full suite on an agent branch. Nothing merges on a light run alone: the gate branch runs the full
-suite before feat moves.
+full suite on an agent branch. So is a change that reaches no crate at all: a light set would test
+nothing, so an agent dispatch gets the full suite there. The scope summary prints `Crate count: <n>`
+and the light job has a step named `Light set crates: <n>` so the review gate can read the count.
+Nothing merges on a light run alone: the gate branch runs the full suite before feat moves.
+
+The `govern` job's decision (which jobs block, and the heavy jobs) is `scripts/ci-govern.sh`, tested with
+fixtures by `scripts/test-ci-govern.sh`.
 
 ## Tests
 
