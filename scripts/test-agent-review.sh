@@ -615,6 +615,19 @@ grep -q 'comment by mallory left out' "$er" || fail "a left-out earlier comment 
 grep -q 'PRE-REVIEW-TEXT' "$er" && fail "a pre-review comment was given to the paid reviewer as an earlier verdict"
 grep -q 'no earlier reviews' "$er" && fail "earlier reviews exist but the empty note was written"
 grep -q 'PR #90' "$er" || fail "the earlier PR is not named"
+grep -q 'PR #95' "$er" && fail "the PR under review is listed among its own earlier PRs: $(cat "$er")"
+# a mention by a plain issue, by another repository's PR and by a stranger's PR is not an earlier PR
+for k in 96 97 98; do set_comments "$k" "$(jq -n -c --arg k "$k" '[{id:1,user:{login:"github-actions[bot]"},created_at:"2026-12-16T10:00:00Z",body:("Automated review (opus, API)\n\nNOT-EARLIER-" + $k + "\nVERDICT: CHANGES 1")}]')"; done
+xref_raw 195 96 no o/r 'github-actions[bot]'
+xref_raw 195 97 yes other/r 'github-actions[bot]'
+xref_raw 195 98 yes o/r mallory
+run_gate 95 || fail "test setup: PR 95 with odd mentions refused: $(cat "$base/out")"
+for k in 96 97 98; do
+  grep -q "NOT-EARLIER-${k}" "$er" && fail "a mention that is not an earlier PR of this repository reached the reviewer: ${k}"
+  grep -q "PR #${k}" "$er" && fail "a mention that is not an earlier PR is named in earlier-reviews.md: ${k}"
+done
+grep -q 'EARLIER-MUSTFIX-ALPHA' "$er" || fail "the filter dropped a real earlier PR"
+xref 195 90 91 95
 mv "$STUB_DIR/repos_o_r_issues_91_comments.json" "$base/c91.gone"
 if run_gate 95; then fail "a failed fetch of an earlier PR's comments did not refuse"; fi
 grep -q 'earlier' "$base/out" || fail "a failed earlier fetch: no reason printed: $(cat "$base/out")"
