@@ -406,6 +406,21 @@ pub fn shell_entries() -> Vec<PaletteEntry> {
     out
 }
 
+/// [`shell_entries`] for the run whose lane counts are `lanes` (`None` while the shell loads):
+/// the line to a lane that cannot show for the run is left out, so **Go to AI** is there only for
+/// a run with AI use (#759).
+pub fn shell_entries_for(
+    lanes: Option<&camerata_api_types::review_view::LaneCounts>,
+) -> Vec<PaletteEntry> {
+    shell_entries()
+        .into_iter()
+        .filter(|e| match e.action {
+            PaletteAction::GoLane(lane) => crate::tree::shell::lane_can_show(lane, lanes),
+            _ => true,
+        })
+        .collect()
+}
+
 /// The words each lane's line also answers to.
 fn lane_keywords(lane: Lane) -> &'static str {
     match lane {
@@ -414,6 +429,7 @@ fn lane_keywords(lane: Lane) -> &'static str {
         Lane::EngineCheck => "qc quality verdict yes no cards",
         Lane::Flat => "queue table rows all",
         Lane::Settings => "rate floor formula models sample",
+        Lane::Ai => "ai model call sites inventory llm",
     }
 }
 
@@ -513,6 +529,33 @@ impl PaletteState {
 #[cfg(test)]
 mod shell_tests {
     use super::*;
+
+    #[test]
+    fn go_to_ai_is_a_line_only_for_a_run_with_ai_use() {
+        let go_ai = |entries: &[PaletteEntry]| {
+            entries
+                .iter()
+                .filter(|e| e.action == PaletteAction::GoLane(Lane::Ai))
+                .map(|e| (e.label.clone(), e.hint.clone()))
+                .collect::<Vec<_>>()
+        };
+        let without = camerata_api_types::review_view::LaneCounts::default();
+        let with = camerata_api_types::review_view::LaneCounts {
+            ai: true,
+            ..without
+        };
+        assert!(go_ai(&shell_entries_for(Some(&without))).is_empty());
+        assert!(go_ai(&shell_entries_for(None)).is_empty());
+        assert_eq!(
+            go_ai(&shell_entries_for(Some(&with))),
+            vec![("Go to AI".to_string(), "6".to_string())]
+        );
+        // Every other line is there either way.
+        assert_eq!(
+            shell_entries_for(Some(&without)).len() + 1,
+            shell_entries_for(Some(&with)).len()
+        );
+    }
 
     #[test]
     fn the_shell_palette_has_a_line_for_each_lane_and_needed_finds_the_decision_filter() {
