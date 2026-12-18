@@ -382,7 +382,7 @@ case "$mode" in
     work="${2:?usage: $0 image-load <work-dir> <archive-dir>}"
     adir="${3:?archive dir}"
     script="${work}/scripts/in-test-image.sh"
-    [ -f "$script" ] || { echo "agent-build-cache-key: ${script} is missing: this base has no test image script" >&2; exit 1; }
+    [ -f "$script" ] || { echo "agent-build-cache-key: ${script} is missing: this base predates the test container; dispatch from feat/audit-report-export and name this branch in a MERGE ROUND brief" >&2; exit 1; }
     if ls "$adir"/camerata-test-image-*.tar > /dev/null 2>&1; then
       warm_id="$(head -c 20 "${adir}/warm-run-id" 2> /dev/null | tr -cd '0-9' || true)"
       if (cd "$work" && CAMERATA_TEST_IMAGE_ARCHIVE_DIR="$adir" ./scripts/in-test-image.sh image); then
