@@ -467,3 +467,66 @@ fn round2_a_provider_factory_with_a_second_branch_is_not_determined() {
         assert!(site.provider.reason().is_some(), "{site:#?}");
     }
 }
+
+/// Every operator in the JavaScript logical fallback arm stores both branches.
+#[test]
+fn round3_javascript_logical_operator_arm_stores_both_branches() {
+    let found = sites(&[("src/a.ts", fixture!("logical_fallbacks.ts"))]);
+    assert_eq!(found.len(), 3, "{found:#?}");
+    for model in [
+        "acme-fallback-coalesce",
+        "acme-fallback-or",
+        "acme-fallback-and",
+    ] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, "openai");
+        assert!(provider_reason(&site).contains("another object"), "{site:#?}");
+    }
+}
+
+/// The Python boolean operator arm stores both branches for `or` and `and`.
+#[test]
+fn round3_python_boolean_operator_arm_stores_both_branches() {
+    let found = sites(&[("app/a.py", fixture!("logical_fallbacks.py"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for model in ["acme-fallback-py-or", "acme-fallback-py-and"] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, "openai");
+        assert!(provider_reason(&site).contains("another object"), "{site:#?}");
+    }
+}
+
+/// A plain `import client` binds the name in the enclosing function, so `nonlocal` refers to it.
+#[test]
+fn round3_python_plain_import_binds_nonlocal_name() {
+    let found = sites(&[("app/a.py", fixture!("nonlocal_plain_imports.py"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    let site = with_model(&found, "acme-plain-import");
+    assert_eq!(site.library, "anthropic");
+    assert_eq!(provider(&site), Some("anthropic"), "{site:#?}");
+    assert_eq!(operation(&site), Some(Operation::Generation));
+}
+
+/// A plain `from myapp import client` binds the name in the enclosing function too.
+#[test]
+fn round3_python_from_import_binds_nonlocal_name() {
+    let found = sites(&[("app/a.py", fixture!("nonlocal_plain_imports.py"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    let site = with_model(&found, "acme-from-import");
+    assert_eq!(site.library, "anthropic");
+    assert_eq!(provider(&site), Some("anthropic"), "{site:#?}");
+    assert_eq!(operation(&site), Some(Operation::Generation));
+}
+
+/// An import inside an `if` or `try` of the enclosing function binds the name there too.
+#[test]
+fn round3_python_nested_block_import_binds_nonlocal_name() {
+    let found = sites(&[("app/a.py", fixture!("nonlocal_nested_import_binding.py"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for model in ["acme-if-import", "acme-try-import"] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, "anthropic");
+        assert_eq!(provider(&site), Some("anthropic"), "{site:#?}");
+        assert_eq!(operation(&site), Some(Operation::Generation));
+    }
+}
