@@ -455,3 +455,15 @@ fn round2_python_conditional_other_branch_keeps_the_provider_open() {
     assert_eq!(site.library, "openai");
     assert!(provider_reason(&site).contains("another object"), "{site:#?}");
 }
+
+/// A provider factory variable that gets a second factory or a non-factory branch is not
+/// determined: the code chooses the provider at runtime.
+#[test]
+fn round2_a_provider_factory_with_a_second_branch_is_not_determined() {
+    let found = sites(&[("src/a.ts", fixture!("factory_branches.ts"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for model in ["acme-two-factories", "acme-non-factory"] {
+        let site = with_model(&found, model);
+        assert!(site.provider.reason().is_some(), "{site:#?}");
+    }
+}

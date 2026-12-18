@@ -243,6 +243,15 @@ pub(crate) fn hosted_client(class: &str) -> Fact<String> {
     ))
 }
 
+/// A provider factory variable assigned in more than one branch or beside another value, so
+/// the code chooses the provider at runtime.
+pub(crate) fn provider_factory_not_determined() -> Fact<String> {
+    provider_not_determined(
+        "the variable may hold providers made by more than one factory or by another value, and \
+         the code chooses which at runtime, so the provider is not determined",
+    )
+}
+
 pub(crate) fn own_base_url() -> Fact<String> {
     provider_not_determined(
         "the client sets its own base URL, so the provider is whichever service that URL points \

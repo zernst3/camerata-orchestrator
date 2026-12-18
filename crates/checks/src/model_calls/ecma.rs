@@ -252,11 +252,15 @@ fn chain<'t>(node: Node<'t>, source: &str) -> (Base<'t>, Vec<String>) {
     }
 }
 
-/// A Vercel AI SDK provider made by a factory (`const acme = createOpenAI({...})`).
+/// A Vercel AI SDK provider made by a factory (`const acme = createOpenAI({...})`) or a
+/// variable that may be made by more than one factory or another value.
 #[derive(Clone, Copy)]
-pub(super) struct FactoryBinding {
-    pub(super) sdk: &'static Sdk,
-    pub(super) base_url: bool,
+pub(super) enum FactoryBinding {
+    Factory {
+        sdk: &'static Sdk,
+        base_url: bool,
+    },
+    NotDetermined,
 }
 
 struct File<'s, 't> {
@@ -326,10 +330,29 @@ impl<'s, 't> File<'s, 't> {
             return;
         };
         if node.kind() == "call_expression" {
-            if let Some(binding) = self.factory_of(node) {
-                self.factories.insert(key, binding);
+            let factory = self.factory_of(node);
+            let sibling_not_factory = conditional_siblings(node, self.source).into_iter().any(|branch| {
+                let branch = unwrap(branch);
+                branch.kind() != "call_expression" || self.factory_of(branch).is_none()
+            });
+            match factory {
+                Some(binding) => {
+                    let state = if self.factories.contains_key(&key) || sibling_not_factory {
+                        FactoryBinding::NotDetermined
+                    } else {
+                        binding
+                    };
+                    self.factories.insert(key, state);
+                }
+                None if self.factories.contains_key(&key) => {
+                    self.factories.insert(key, FactoryBinding::NotDetermined);
+                }
+                None => {}
             }
             return;
+        }
+        if self.factories.contains_key(&key) {
+            self.factories.insert(key.clone(), FactoryBinding::NotDetermined);
         }
         // A class the file defines itself is not stored: it stays open to the shape rule.
         let Some(held) = self.held_of(node) else {
@@ -471,7 +494,7 @@ impl<'s, 't> File<'s, 't> {
                     .iter()
                     .any(|f| names_export(&path, f))
             })
-            .map(|sdk| FactoryBinding {
+            .map(|sdk| FactoryBinding::Factory {
                 sdk,
                 base_url: values::has_option(call, &["baseURL"], self.source),
             })
