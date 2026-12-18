@@ -69,7 +69,7 @@ environments, credentials or keys, and never reach the network.
 - Commit message prose is never a must-fix. Squashes replace the history when a PR merges.
 - A failing aggregate job is not a separate finding from the job it sums. Name the job that failed and count it once.
 - A prose-only slip in the PR body is a non-blocking note unless it is in shipped docs or user-facing text. A fail-open or security bug is never a prose slip.
-- Never ask for a whole-crate run of `camerata-server`, `camerata` or `camerata-ui`. CI runs the tests. `ci.txt` says `CI: light set` or `CI: full suite`. On an agent head CI is normally the light set: only the changed crates and what reaches them were tested (`CI crates` says how many, or unknown), and the full suite runs on the gate branch before anything merges. Judge the change with that in mind; a green light run is not a reason to skip a missing test of a crate it did not reach. You may ask for a missing filtered run or a missing red-first run.
+- Never ask for a whole-crate run of `camerata-server`, `camerata` or `camerata-ui`. CI runs the tests. `ci.txt` says `CI: light set` or `CI: full suite`. On an agent head CI is normally the light set: only the changed crates and what reaches them were tested (`CI crates` says how many or unknown); the full suite runs on the gate branch before anything merges. Judge the change with that in mind; a green light run is not a reason to skip a missing test of a crate it did not reach. You may ask for a missing filtered run or a missing red-first run.
 - Non-blocking notes stay non-blocking: put anything that must change in Must-fix and nothing else.
 
 ## Fix rounds converge
