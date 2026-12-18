@@ -1609,7 +1609,7 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   is decided on its own. The row heading the place is the one the screen shows at its head: once a
   High row is ruled out by name, the promoted row heads the place, and a whole-place ruling made
   from it is checked against it (the package records that row, and the release gate checks the same
-  one). When the row heading the place is held or needs a decision of its own (major, that is Critical or High, or unsure),
+  one). When the row heading the place is held or needs a decision of its own (major or unsure: major is Critical or High),
   **Only this rule here** is written on that row by name, the ruling its hold needs; the plan line
   says so. **Nothing is wrong at this place, for any rule** rules on that held row by name as well,
   alone or beside the place record, so the row does not stay held. A rule you added at the place with **Add a finding** takes part in a decision at that place like any other rule there. If a finding is added at the place after you opened its prompt (in another tab, say), committing is refused with "This place changed since you opened it: 1 row added. Look again and decide." and the screen reads the place again. The refused place record writes nothing. When the row heading the place is held, its own ruling by name is written first and stands: the message says so and Undo takes it back. The plan line names the rules a ruling about one rule leaves "Still open,
