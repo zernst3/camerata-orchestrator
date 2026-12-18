@@ -8,6 +8,9 @@
 # Needs python3 with tomllib (3.11+), as the job does; a python without it fails the test, it
 # never skips. Leaves nothing behind. Kept to bash 3.2 (macOS).
 set -u
+# No byte-code beside the scripts: an untracked __pycache__ dirties the tree and a dirty build
+# refuses client inspections (scripts/test-python-bytecode.sh).
+export PYTHONDONTWRITEBYTECODE=1
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PY="${RED_FIRST_PY:-$HERE/red-first.py}"
 RUNNER="${RED_FIRST_RUN:-$HERE/red-first-run.sh}"
