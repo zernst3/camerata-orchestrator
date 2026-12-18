@@ -364,6 +364,7 @@ jobs:
         with:
           name: review-input
           path: ${{ runner.temp }}/review-input
+        continue-on-error: true
       - name: Comment the reviews, set the labels and comment the usage
         env:
           INPUT_DIR: ${{ runner.temp }}/review-input

@@ -75,16 +75,18 @@ else
     # The head the review read must still be the PR's head (#1417). Unknown counts as moved.
     first_line="Automated review (${MODEL}, API)"
     moved=false
+    # No INPUT_DIR is an unknown head too: fail toward "moved", never toward a counted review.
+    want=""
     if [ -n "${INPUT_DIR:-}" ]; then
       want="$(head -c 40 "${INPUT_DIR}/pr-${n}/head-sha.txt" 2> /dev/null || true)"
-      got="$(gh api "repos/${REPO}/pulls/${n}" 2> /dev/null | jq -r '.head.sha // empty' 2> /dev/null || true)"
-      if [[ ! "$want" =~ ^[0-9a-f]{40}$ ]] || [ "$want" != "$got" ]; then
-        moved=true
-        first_line="${first_line} | HEAD MOVED: this review read ${want:-an unknown head}, the head is now ${got:-unknown}; it is not counted"
-      fi
-      if [ -s "${INPUT_DIR}/allow-red-reason.txt" ]; then
-        first_line="${first_line} | allow_red: $(head -c 300 "${INPUT_DIR}/allow-red-reason.txt" | head -n1 | iconv -c -f UTF-8 -t UTF-8 | sed "s/@/@${zwsp}/g")"
-      fi
+    fi
+    got="$(gh api "repos/${REPO}/pulls/${n}" 2> /dev/null | jq -r '.head.sha // empty' 2> /dev/null || true)"
+    if [[ ! "$want" =~ ^[0-9a-f]{40}$ ]] || [ "$want" != "$got" ]; then
+      moved=true
+      first_line="${first_line} | HEAD MOVED: this review read ${want:-an unknown head}, the head is now ${got:-unknown}; it is not counted"
+    fi
+    if [ -n "${INPUT_DIR:-}" ] && [ -s "${INPUT_DIR}/allow-red-reason.txt" ]; then
+      first_line="${first_line} | allow_red: $(head -c 300 "${INPUT_DIR}/allow-red-reason.txt" | head -n1 | iconv -c -f UTF-8 -t UTF-8 | sed "s/@/@${zwsp}/g")"
     fi
     {
       echo "$first_line"

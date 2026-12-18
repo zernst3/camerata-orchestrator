@@ -41,6 +41,10 @@
 
 set -euo pipefail
 
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=scripts/agent-review-lib.sh
+. "${here}/agent-review-lib.sh"
+
 owner="${OWNER:-zernst3}"
 : "${REPO:?}" "${PRS:?}" "${MODEL:?}" "${GROUP:?}" "${MAX_TURNS:?}" "${MAX_BUDGET_USD:?}"
 : "${ACTOR:?}" "${TRIGGERING_ACTOR:?}" "${OUT_DIR:?}"
@@ -48,8 +52,19 @@ owner="${OWNER:-zernst3}"
 # The setting: which workflows must be green at the head. One list, read here and nowhere else.
 # `Label=file.yml` entries, `;` between them. CI (ci.yml) is always required; the others are required
 # once their file exists on the base branch.
-DEFAULT_REQUIRED_WORKFLOWS="CI=ci.yml;UI checks (Linux)=ui-checks.yml;Script tests=script-tests.yml;Red first=red-first.yml"
+DEFAULT_REQUIRED_WORKFLOWS="CI=ci.yml;UI checks (Linux)=ui-checks.yml;Script tests=script-tests.yml"
 DEFAULT_REQUIRED_STATUSES="agent-precheck"
+# agent-precheck is required of every agent-built PR (head branch agent/**) once this script is on main,
+# the branch the agent-build workflow runs from. It does not depend on what the PR's base tip carries:
+# a first round PR's base never has the status.
+precheck_script="agent-build-precheck.sh"
+agent_branch_re='^agent/'
+# Red first is required only of a story whose linked issue has this label, and is matched by the result
+# artifact of the PR head sha from a completed, successful run of this workflow file (a dispatched run
+# runs at the trusted ref's sha, not at the PR head, so the head sha is in the artifact name).
+check_script_label="check:script"
+red_first_file="red-first.yml"
+red_first_artifact="red-first-result-"
 ALWAYS_REQUIRED_FILE="ci.yml"
 required_workflows="${REQUIRED_WORKFLOWS:-$DEFAULT_REQUIRED_WORKFLOWS}"
 required_statuses="${REQUIRED_STATUSES:-$DEFAULT_REQUIRED_STATUSES}"
@@ -119,6 +134,28 @@ status_state() { # statuses-json context
     | if . == null then "missing"
       elif .state == "success" then "success"
       else "red (" + (.state // "unknown") + ")" end'
+}
+
+# The Red first state of a head sha: success when a non-expired artifact red-first-result-<sha> belongs to
+# a completed, successful run of red-first.yml; missing when there is none; red (...) when its run is not
+# a success. Fails (returns 1) when a query fails or is not the expected shape.
+red_first_state() { # head sha
+  local raw ids id run state="missing"
+  raw="$(gh api "repos/${REPO}/actions/artifacts?name=${red_first_artifact}${1}&per_page=100")" || return 1
+  ids="$(printf '%s' "$raw" | jq -r --arg n "${red_first_artifact}${1}" 'if (.artifacts | type) == "array"
+    then [.artifacts[] | select(.expired != true and .name == $n) | .workflow_run.id | select(. != null)] | unique | .[] | tostring
+    else error("not an artifact list") end')" || return 1
+  for id in $ids; do
+    [[ "$id" =~ ^[0-9]{1,20}$ ]] || return 1
+    run="$(gh api "repos/${REPO}/actions/runs/${id}")" || return 1
+    state="$(printf '%s' "$run" | jq -r --arg f "$red_first_file" '
+      if ((.path // "") | sub("@.*$"; "") | split("/") | last) != $f then "missing"
+      elif .status != "completed" then "running (" + (.status // "unknown") + ")"
+      elif .conclusion == "success" then "success"
+      else "red (" + (.conclusion // "unknown") + ")" end')" || return 1
+    if [ "$state" = success ]; then echo success; return 0; fi
+  done
+  echo "$state"
 }
 
 # The names of the jobs that failed in a run, for the operator to send back to the builder.
@@ -198,6 +235,13 @@ mkdir -p "$OUT_DIR"
 if [ "$allow_red" = true ]; then printf '%s\n' "$allow_red_reason" > "${OUT_DIR}/allow-red-reason.txt"; fi
 alone_seen=""
 
+# The scripts on main: whether agent-precheck is required yet (a failed read refuses).
+main_scripts="$(gh api "repos/${REPO}/contents/scripts?ref=main" \
+  | jq -r 'if type == "array" then .[].name else error("not a file list") end')" \
+  || refuse "could not read the scripts on main"
+precheck_on_main=no
+if grep -qxF "$precheck_script" <<< "$main_scripts"; then precheck_on_main=yes; fi
+
 for n in $prs; do
   pr_json="$(gh api "repos/${REPO}/pulls/${n}")" || refuse "could not read pull request #${n}"
   printf '%s' "$pr_json" | jq -e 'type == "object"' > /dev/null 2>&1 || refuse "pull request #${n} is not readable"
@@ -232,6 +276,7 @@ for n in $prs; do
   # the gate with no message
   issues="$(printf '%s\n%s\n' "$closing" "$from_body" | grep -E '^[0-9]{1,9}$' | awk '!seen[$0]++' | head -n 5 | tr '\n' ' ' || true)"
 
+  check_script=no; check_script_issue=""
   pr_alone=false
   if printf '%s' "$pr_json" | jq -e '[.labels[].name] | index("review-alone") != null' > /dev/null; then pr_alone=true; fi
   [ "$pr_alone" = false ] || alone_seen="${alone_seen} #${n}"
@@ -248,6 +293,7 @@ for n in $prs; do
         "$i" "$issue_author" "$owner" > "${dir}/brief-${i}.md"
       continue
     fi
+    if printf '%s' "$issue_json" | jq -e --arg l "$check_script_label" '[.labels[].name] | index($l) != null' > /dev/null; then check_script=yes; check_script_issue="$i"; fi
     printf '%s' "$issue_json" | jq -r '.body // ""' > "${dir}/brief-${i}.md"
     printf '%s' "$issue_json" | jq -r '"state: " + (.state // "unknown")' >> "${dir}/brief-${i}.state.txt"
     gh api --paginate "repos/${REPO}/issues/${i}/comments" \
@@ -281,7 +327,7 @@ for n in $prs; do
     hs="$(workflow_state "$head_runs" "$file")"; hstate="${hs%%|*}"; hid="${hs#*|}"
     bs="$(workflow_state "$base_runs" "$file")"; base_lines="${base_lines}${label}: ${bs%%|*}"$'\n'
     required=no
-    if [ "$file" = "$ALWAYS_REQUIRED_FILE" ] || printf '%s\n' "$base_files" | grep -qxF "$file"; then required=yes; fi
+    if [ "$file" = "$ALWAYS_REQUIRED_FILE" ] || grep -qxF "$file" <<< "$base_files"; then required=yes; fi
     if [ "$required" = no ]; then
       head_lines="${head_lines}${label}: ${hstate} (not on the base branch, so not required)"$'\n'
       continue
@@ -295,13 +341,34 @@ for n in $prs; do
   for ctx in ${st_contexts[@]+"${st_contexts[@]}"}; do
     hstate="$(status_state "$head_statuses" "$ctx")"; bstate="$(status_state "$base_statuses" "$ctx")"
     base_lines="${base_lines}${ctx}: ${bstate}"$'\n'
-    if [ "$bstate" = missing ]; then
-      head_lines="${head_lines}${ctx}: ${hstate} (the base branch tip has no such status, so not required)"$'\n'
+    # Required of an agent PR once the precheck script is on main; the base tip does not decide it.
+    if [ "$precheck_on_main" != yes ]; then
+      head_lines="${head_lines}${ctx}: ${hstate} (not required: ${precheck_script} is not on main yet)"$'\n'
+      continue
+    fi
+    if ! [[ "$head_ref" =~ $agent_branch_re ]]; then
+      head_lines="${head_lines}${ctx}: ${hstate} (not required: not an agent PR)"$'\n'
       continue
     fi
     head_lines="${head_lines}${ctx}: ${hstate}"$'\n'
     if [ "$hstate" != success ]; then problems="${problems}  - ${ctx}: ${hstate}"$'\n'; fi
   done
+  # Red first: only a check:script story is held to it. Red first does not run on agent/ bases, so a
+  # fix round (base branch agent/...) is matched to the result of the story's first-round head.
+  if [ "$check_script" = yes ]; then
+    rf_sha="$head_sha"
+    if [[ "$base_ref" =~ $agent_branch_re ]]; then
+      first="$(first_round_pr "$check_script_issue" "$owner" "$n")" || refuse "could not find the first round PR of issue #${check_script_issue}"
+      [ -n "$first" ] || refuse "#${n} is a fix round of a check:script story (issue #${check_script_issue}) and no first round PR of this repository, opened by the Actions bot or ${owner}, was found for its Red first result"
+      rf_sha="${first#* }"
+      head_lines="${head_lines}Red first: first round PR #${first%% *} at ${rf_sha}"$'\n'
+    fi
+    rfstate="$(red_first_state "$rf_sha")" || refuse "could not read the Red first result of #${n}"
+    head_lines="${head_lines}Red first: ${rfstate}"$'\n'
+    if [ "$rfstate" != success ]; then problems="${problems}  - Red first: ${rfstate}"$'\n'; fi
+  else
+    head_lines="${head_lines}Red first: not a check:script story"$'\n'
+  fi
   if [ -n "$problems" ] && [ "$allow_red" != true ]; then
     refuse "CI is not green at the head ${head_sha} of #${n}; send it back to its builder with the failing jobs:"$'\n'"${problems%$'\n'}"
   fi
