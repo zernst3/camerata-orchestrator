@@ -181,7 +181,8 @@ pub fn get_json(url: &str) -> Value {
 
 /// GET `url` as JSON, or `None` when it cannot be had in two seconds (no answer, an error status
 /// or a body that is not JSON): for a failure message, which must never panic or hang while it
-/// is being built.
+/// is being built. Only some click-through binaries use it (support.rs is shared).
+#[allow(dead_code)]
 pub fn try_get_json(url: &str) -> Option<Value> {
     runtime().block_on(async {
         let client = reqwest::Client::builder()
@@ -1345,7 +1346,8 @@ impl Stack {
     }
 
     /// [`Self::store`], or `None` when the file is missing or not JSON: for a failure message,
-    /// which must not panic again while it is being built.
+    /// which must not panic again while it is being built. Only some binaries use it.
+    #[allow(dead_code)]
     pub fn try_store(&self, name: &str) -> Option<Value> {
         let text = std::fs::read_to_string(self.store_path(name)).ok()?;
         serde_json::from_str(&text).ok()
