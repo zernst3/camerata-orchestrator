@@ -87,7 +87,7 @@ while IFS= read -r -d '' p; do
   case "$p" in *[!\ -~]*) nonascii="${nonascii}${n} " ;; esac
   lp="$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')"
   case "$lp" in
-    .github/* | .claude | .claude/* | codeowners | docs/codeowners | scripts/agent-build* | scripts/test-agent-build* | scripts/agent-review* | scripts/test-agent-review* | scripts/red-first* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/agent-review/* | ci/test-image/* | .agent-out/*)
+    .github/* | .claude | .claude/* | codeowners | docs/codeowners | scripts/agent-build* | scripts/test-agent-build* | scripts/agent-review* | scripts/test-agent-review* | scripts/red-first* | scripts/agent-autopilot* | scripts/test-agent-autopilot* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/agent-review/* | ci/test-image/* | .agent-out/*)
       bad="${bad}${p} " ;;
   esac
 done < "$names"

@@ -221,12 +221,12 @@ wrote "api -X POST repos/o/r/statuses/$H -f state=success -f context=agent-prech
   && pass "precheck missing, exit 0: success recorded; the precheck ran against the base with no token" || fail "precheck exit 0 did not record success"
 scenario pc3
 echo '[{"context": "agent-precheck", "state": "failure"}]' > "$S/statuses.json"
-ap STUB_PRECHECK_RC=3 STUB_PRECHECK_OUT="$(printf 'check 2 (warning): body: a, b, and c\ncheck 5 (warning): body: no result\n')"
+ap STUB_PRECHECK_RC=3 STUB_PRECHECK_OUT="$(printf 'check 2: body:1: a serial comma in: a, b, and c\ncheck 5: body: no result\n')"
 wrote "-f description=2 warnings, not blocking" && wrote "-f state=success" && pass "precheck exit 3: success with the warning count" || fail "precheck exit 3 was not recorded as success"
 scenario pc1
 echo '[]' > "$S/statuses.json"
-ap STUB_PRECHECK_RC=1 STUB_PRECHECK_OUT="$(printf 'check 1: body:3: an em dash\ncheck 2 (warning): body: maybe a serial comma\n')"
-[ -f "$S/patched.md" ] && grep -q 'check 1: body:3: an em dash' "$S/patched.md" && ! grep -q 'maybe a serial comma' "$S/patched.md" \
+ap STUB_PRECHECK_RC=1 STUB_PRECHECK_OUT="$(printf 'check 7: head does not merge cleanly into base: CONFLICT\ncheck 2: body:1: a serial comma in: maybe a, b, or c\n')"
+[ -f "$S/patched.md" ] && grep -q 'check 7: head does not merge cleanly' "$S/patched.md" && ! grep -q 'maybe a, b, or c' "$S/patched.md" \
   && ! wrote "statuses/" && wrote "$FIX_ROUND" && pass "precheck exit 1: a brief of the blocking hits only and a fix round" || fail "precheck exit 1 did not brief the blocking hits"
 scenario pc2
 echo '[]' > "$S/statuses.json"
@@ -257,6 +257,19 @@ scenario noui
 { run_obj 1 ci.yml completed success "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 5 ui-checks.yml completed action_required "$RECENT" pull_request; } | wrap_runs > "$S/runs.json"
 ap
 wrote "workflow run ui-checks.yml --ref $BR" && ! wrote agent-review.yml && pass "no UI checks run at the head: dispatched, no review" || fail "missing UI checks were not dispatched"
+# UI checks run only after the pre-review of the head approved it (owner, 2026-12-18): with no
+# pre-review yet, missing or red UI checks are not dispatched and the pre-review is
+scenario uiwait
+{ run_obj 1 ci.yml completed success "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
+echo '[]' > "$S/comments.json"
+ap
+wrote "workflow run agent-review.yml --ref main -f prs=1500 -f model=prereview" && ! wrote "ui-checks.yml" \
+  && pass "no pre-review yet: the pre-review is dispatched, UI checks are not" || fail "UI checks ran before the pre-review approved"
+scenario uichanges
+{ run_obj 1 ci.yml completed success "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 7 ui-checks.yml completed failure "$RECENT"; } | wrap_runs > "$S/runs.json"
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"
+ap
+wrote "$FIX_ROUND" && ! wrote "ui-checks.yml" && pass "pre-review CHANGES with a red UI run: a fix round, UI checks not run again" || fail "a red UI run was rerun before the pre-review approved"
 scenario paid
 ap
 wrote "workflow run agent-review.yml --ref main -f prs=1500 -f model=auto" && pass "all green and pre-review APPROVE: paid review (auto) dispatched" || fail "no paid review dispatched"
@@ -320,9 +333,10 @@ ap
 [ ! -f "$S/patched.md" ] && ! wrote agent-build.yml && wrote "labels[]=autopilot-hold" && pass "a hardware string in the brief: no edit, labelled autopilot-hold" || fail "a brief with a hardware string was written"
 scenario leak2
 red_twice
-printf 'T\tS\t2026-12-18T10:00:00.1Z error: see the %s repo\n' "$(printf 'Terrafgnaq' | tr 'a-zA-Z' 'n-za-mN-ZA-M')" > "$S/log.txt"
-ap
-[ ! -f "$S/patched.md" ] && wrote "labels[]=autopilot-hold" && pass "a client name in the brief: no edit, held" || fail "a brief with a client name was written"
+# a name from the AUTOPILOT_LEAK_EXTRA secret (a made-up name here; real ones never appear in this file)
+printf 'T\tS\t2026-12-18T10:00:00.1Z error: see the Zorblax repo\n' > "$S/log.txt"
+ap AUTOPILOT_LEAK_EXTRA='zorblax|quuxcorp'
+[ ! -f "$S/patched.md" ] && wrote "labels[]=autopilot-hold" && pass "a name from AUTOPILOT_LEAK_EXTRA in the brief: no edit, held" || fail "a brief with a name from AUTOPILOT_LEAK_EXTRA was written"
 
 # ---- an unreadable answer does nothing for that PR
 scenario unreadable

@@ -52,6 +52,7 @@ jobs:
       - name: One pass
         env:
           GH_TOKEN: ${{ secrets.AUTOPILOT_TOKEN }}
+          AUTOPILOT_LEAK_EXTRA: ${{ secrets.AUTOPILOT_LEAK_EXTRA }}
           REPO: ${{ github.repository }}
           AUTOPILOT: ${{ vars.AUTOPILOT }}
           AGENT_OPENROUTER_MODEL: ${{ vars.AGENT_OPENROUTER_MODEL }}

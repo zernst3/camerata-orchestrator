@@ -213,4 +213,12 @@ for f in "$tmpd"/run*.sh; do
 done
 [ "$(ls "$tmpd"/run*.sh 2>/dev/null | wc -l)" -ge 5 ] || fail "run-block extraction found too few blocks"
 rm -rf "$tmpd"
+# The short jobs run on x64 so they never wait behind the arm builds (owner, 2026-12-18); the agent
+# job stays on arm, where its build cache lives.
+for job in gate publish report; do
+  awk -v j="  ${job}:" '$0 == j { on = 1; next } on && /^  [a-z_-]+:$/ { on = 0 } on && /runs-on:/ { print; exit }' "$W" \
+    | grep -q 'runs-on: ubuntu-latest' || fail "the $job job does not run on ubuntu-latest (x64)"
+done
+awk '$0 == "  agent:" { on = 1; next } on && /^  [a-z_-]+:$/ { on = 0 } on && /runs-on:/ { print; exit }' "$W" \
+  | grep -q 'runs-on: ubuntu-24.04-arm' || fail "the agent job left the arm runners"
 echo "OK: agent-build workflow text tests passed"

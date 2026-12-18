@@ -300,6 +300,10 @@ not count against a later green one. The required workflows are one setting, `RE
 `ci.yml` is always required; any other entry is required once its file exists on the PR's base
 branch. To change the list, set the repository variable `REVIEW_REQUIRED_WORKFLOWS`.
 
+**Runners (owner, 2026-12-18).** Only the `agent` job of `agent-build.yml` runs on the arm runners,
+where its build cache lives. The `gate`, `publish` and `report` jobs run only git, jq and gh, so they
+run on `ubuntu-latest` (x64) and never wait behind the arm builds.
+
 **UI checks run once, after the pre-review approves (owner, 2026-12-18).** The click-throughs take
 about 80 machine-minutes, and on 2026-12-18 they were 23% of all runner time because every round ran
 them. So the publish step no longer dispatches `ui-checks.yml`. A pre-review (`model=prereview`) of
@@ -489,7 +493,8 @@ the bot's comments with their `Head:` line, the `agent-precheck` status, the iss
 and labels. Per issue it works the newest open `agent/<issue>-...` PR opened by the Actions bot or
 the owner in this repository, one step per pass:
 
-1. A check (`ci.yml`, `script-tests.yml`, `ui-checks.yml`) running at the head: wait. None at all:
+1. A check (`ci.yml` and `script-tests.yml`, and `ui-checks.yml` only once the pre-review of the head
+   approved it) running at the head: wait. None at all:
    dispatch it (CI with `scope=light`, the full suite when that input is refused). Red once: dispatch
    it again. Red twice: a fix brief from the failing jobs and error lines and a fix round. A red whose
    every error line is the package mirror or the network is run again instead, at most three runs.
@@ -497,7 +502,8 @@ the owner in this repository, one step per pass:
    PR's base, with no token in its environment. Exit 0 or 3 (warnings only) records success; exit 1
    writes a fix brief of the blocking hits and dispatches a fix round.
 3. No bot pre-review of the head: dispatch `model=prereview`. CHANGES: a fix round (the review run
-   wrote the fixes block). APPROVE: one paid review (`model=auto`) per head. A paid CHANGES writes a
+   wrote the fixes block). APPROVE: UI checks (step 1), then one paid review (`model=auto`) per head.
+   A fix round pushes onto the same branch, so the story keeps one PR (see "One PR per story"). A paid CHANGES writes a
    brief from its Must-fix section; a paid APPROVE waits for the owner's gate.
 4. Issues labeled `queue:night`, `refined` and `agent-build` with no open agent PR get a first round on
    `feat/audit-report-export`, lowest `rank:<n>` label first, then by issue number.
@@ -511,7 +517,8 @@ the pre-review fixes block is. A fix round is
 **What stops it.** An issue labeled `needs-po`, `prereview-stuck` or `autopilot-hold` is skipped. So
 is an issue with a build queued or running. The pass labels an issue `autopilot-hold` (for the
 owner) instead of a third attempt at the same step for the same head, when a brief would carry a
-leak or hardware string, when a review run ends with no comment, when a verdict cannot be read and
+leak or hardware string (names that must never appear in this public repository come only from the
+optional secret `AUTOPILOT_LEAK_EXTRA`, one extended regex), when a review run ends with no comment, when a verdict cannot be read and
 after 3 paid reviews of one PR without an approval. Any answer from GitHub that fails or does not
 parse skips that PR for the pass; the lists the whole pass needs fail the run.
 

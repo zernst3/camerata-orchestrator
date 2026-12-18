@@ -87,7 +87,7 @@ concurrency:
 jobs:
   gate:
     name: Gate (author, label, actor)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest # x64: a short job that only runs git, jq and gh; the arm pool is for builds (owner, 2026-12-18)
     timeout-minutes: 5
     permissions:
       contents: read
@@ -455,7 +455,7 @@ jobs:
     needs: [gate, agent]
     # Runs after a failed agent too: the usage comment is always posted.
     if: ${{ always() && needs.gate.result == 'success' }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest # x64: a short job that only runs git, jq and gh; the arm pool is for builds (owner, 2026-12-18)
     timeout-minutes: 15
     # No environment and no model key. This job never runs agent code: it reads a bundle with git.
     permissions:
@@ -536,7 +536,7 @@ jobs:
     name: Report (failed run)
     needs: [gate, agent, publish]
     if: ${{ failure() && !inputs.smoke && needs.gate.result == 'success' }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest # x64: a short job that only runs git, jq and gh; the arm pool is for builds (owner, 2026-12-18)
     timeout-minutes: 10
     permissions:
       actions: read

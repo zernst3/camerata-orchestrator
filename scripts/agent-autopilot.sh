@@ -176,14 +176,14 @@ sanitize() {
   awk '/<!--[[:space:]]*prereview-fixes:/ { next } /^[[:space:]]*#/ { print "\\" $0; next } { print }' \
     | sed "s/@/@${zwsp}/g; s/\`\`\`/'''/g"
 }
-# The leak and hardware strings no brief may carry (the repository is public). The client names are
-# kept ROT13 so this public file does not spell them.
+# The leak and hardware strings no brief may carry (the repository is public). Names that must never
+# appear in this public file (clients, prospects) come only from the optional secret
+# AUTOPILOT_LEAK_EXTRA (one extended regex, matched case-insensitively), never from the script.
 leak_found() { # file
-  local client
-  client="$(printf '%s' 'gerrgenpxre|terrafgnaq' | tr 'a-z' 'n-za-m')"
-  grep -i -E "${client}|docs/plans/|camerata-internal|/Use""rs/zach" "$1" > /dev/null && return 0
+  grep -i -E "docs/pl""ans/|camerata-int""ernal|/Use""rs/zach" "$1" > /dev/null && return 0
   grep -E 'Apple M[0-9]|MacBook|\bM[1-4]( Pro| Max| Ultra)?\b' "$1" > /dev/null && return 0
   grep -i -E 'Metal Renderer|ANGLE \(Apple' "$1" > /dev/null && return 0
+  if [ -n "${AUTOPILOT_LEAK_EXTRA:-}" ]; then grep -i -E -- "$AUTOPILOT_LEAK_EXTRA" "$1" > /dev/null && return 0; fi
   return 1
 }
 # The error lines of a failed run (the extraction brief_writer.sh used on the Mac).
@@ -214,7 +214,7 @@ run_precheck() { # base branch head bodyfile
 }
 # Only the blocking hits: a warning line (exit 3 of the precheck, or a warning printed beside hits)
 # is not a fix.
-blocking_hits() { grep -E '^check [0-9]+' "$pw/pc.out" | grep -v -i 'warn' || true; }
+blocking_hits() { grep -E '^check [367]:' "$pw/pc.out" || true; }
 verdict_of() { # comment id in $pw/bot.json: APPROVE, CHANGES or empty (none, or more than one verdict line)
   jq -r --argjson id "$1" '.[] | select(.id == $id) | .body' "$pw/bot.json" \
     | grep -E '^[[:space:]]*VERDICT: (APPROVE|CHANGES( [0-9]+)?)[[:space:]]*$' > "$pw/v.txt" || true
@@ -295,7 +295,7 @@ write_brief() { # issue pr head branch
 # One PR, one step. Every `return` ends this PR's pass.
 process_pr() { # issue pr branch head base
   local i="$1" pr="$2" branch="$3" head="$4" base="$5" labels head_date wf st succ pend red rid
-  local waiting="" missing="" rerun="" red2="" rv paid_after npaid pre pre_v paid_id paid_v
+  local waiting="" missing="" rerun="" red2="" rv paid_after npaid pre pre_v paid_id paid_v checks
   pw="$work/pr-$pr"; mkdir -p "$pw"; k=0; : > "$pw/items.md"; pc_rc=""
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { say "PR $pr: head sha unreadable; skipped"; return; }
   [[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$ ]] || { say "PR $pr: base unreadable; skipped"; return; }
@@ -307,9 +307,22 @@ process_pr() { # issue pr branch head base
   head_date="$(jq -r '.commit.committer.date // ""' "$pw/commit.json")"
   [[ "$head_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || { say "PR $pr: head date unreadable; skipped"; return; }
 
-  # a. CI, Script tests and UI checks at the head.
+  # The bot's comments as {id, at, first, body}; the usage comment ("Automated review run:") is not a
+  # review. Read first, because UI checks run only once the pre-review of this head approved it
+  # (owner, 2026-12-18): a round runs CI (light set) and Script tests, the full UI suite runs once.
+  api_list "repos/$REPO/issues/$pr/comments?per_page=100" "$pw/comments.json" || { say "PR $pr: comments unreadable; skipped"; return; }
+  jq --arg bot "$BOT" '[.[] | select(.user.login == $bot) | {id, at: .created_at, body: (.body // ""), first: ((.body // "") | split("\n")[0])}]' \
+    "$pw/comments.json" > "$pw/bot.json" || { say "PR $pr: comments unreadable; skipped"; return; }
+  pre="$(jq -r --arg h "Head: $head" '[.[] | select((.first | startswith("Pre-review (")) and ((.first | contains("HEAD MOVED")) | not)
+    and (.body | split("\n") | map(sub("\r$"; "")) | any(.[]; . == $h)))] | sort_by(.at) | last | .id // empty' "$pw/bot.json")"
+  pre_v=""
+  [ -z "$pre" ] || pre_v="$(verdict_of "$pre")"
+  checks="ci.yml script-tests.yml"
+  [ "$pre_v" != APPROVE ] || checks="$checks ui-checks.yml"
+
+  # a. CI and Script tests at the head, and UI checks once the pre-review approved it.
   api_runs "repos/$REPO/actions/runs?head_sha=$head&per_page=100" "$pw/runs.json" || { say "PR $pr: runs at the head unreadable; skipped"; return; }
-  for wf in ci.yml script-tests.yml ui-checks.yml; do
+  for wf in $checks; do
     st="$(jq -r --arg f "$wf" '[.[] | select((.path // "" | split("/") | last | split("@") | first) == $f)] as $r
       | [($r | map(select(.status == "completed" and .conclusion == "success")) | length),
          ($r | map(select(.status != "completed" and .status != "waiting" and .status != "action_required")) | length),
@@ -388,12 +401,6 @@ process_pr() { # issue pr branch head base
   # c. The pre-review of this head.
   rv="$(reviews_of "$pr")" || { say "PR $pr: review runs unreadable; skipped"; return; }
   if printf '%s' "$rv" | jq -e 'any(.[]; .status != "completed")' > /dev/null; then say "PR $pr (#$i): a review run is queued or running; waits"; return; fi
-  api_list "repos/$REPO/issues/$pr/comments?per_page=100" "$pw/comments.json" || { say "PR $pr: comments unreadable; skipped"; return; }
-  # The bot's comments as {id, at, first, body}; the usage comment ("Automated review run:") is not a review.
-  jq --arg bot "$BOT" '[.[] | select(.user.login == $bot) | {id, at: .created_at, body: (.body // ""), first: ((.body // "") | split("\n")[0])}]' \
-    "$pw/comments.json" > "$pw/bot.json" || { say "PR $pr: comments unreadable; skipped"; return; }
-  pre="$(jq -r --arg h "Head: $head" '[.[] | select((.first | startswith("Pre-review (")) and ((.first | contains("HEAD MOVED")) | not)
-    and (.body | split("\n") | map(sub("\r$"; "")) | any(.[]; . == $h)))] | sort_by(.at) | last | .id // empty' "$pw/bot.json")"
   if [ -z "$pre" ]; then
     if [ "$(printf '%s' "$rv" | jq --arg s "$head_date" '[.[] | select(.m == "prereview" and .created_at >= $s)] | length')" -ge 2 ]; then
       hold "$i" "two pre-review runs for PR $pr ended with no pre-review of ${head:0:9}"
@@ -402,7 +409,6 @@ process_pr() { # issue pr branch head base
     dispatch "pre-review of PR $pr (#$i)" agent-review.yml --ref main -f prs="$pr" -f model=prereview
     return
   fi
-  pre_v="$(verdict_of "$pre")"
   case "$pre_v" in
     CHANGES) fix_round "$i" "$branch" "$head_date" "pre-review CHANGES at ${head:0:9}"; return ;;
     APPROVE) ;;
