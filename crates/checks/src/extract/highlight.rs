@@ -153,6 +153,8 @@ pub fn highlight_with_budget(
     source: &str,
     budget: Duration,
 ) -> Highlighted {
+    #[cfg(test)]
+    LAST_BUDGET.with(|b| b.set(Some(budget)));
     let ranges = line_ranges(source);
     let plain = |status| Highlighted {
         lines: vec![Vec::new(); ranges.len()],
@@ -368,6 +370,10 @@ thread_local! {
     /// watchdog's flag was set, as opposed to the event loop's own clock check (#994): the
     /// watchdog test's proof that the flag did the stopping, with no wall time.
     static STOPPED_BY_THE_FLAG: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The budget [`highlight_with_budget`] was last asked for on this thread (#1021): the tests
+    /// read spans within a long test budget, so this is what holds [`highlight`] to
+    /// [`DEFAULT_BUDGET`], with no wall time.
+    static LAST_BUDGET: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
 fn tree_sitter_spans(lang: SourceLang, source: &str, budget: Duration) -> Result<Spans, Abandon> {
@@ -732,6 +738,18 @@ mod tests {
         out
     }
 
+    /// The budget the tests that read spans highlight within (#1021). Their subject is what the
+    /// highlighter marks, not how fast it marks it: at the 250 ms [`DEFAULT_BUDGET`] a loaded
+    /// runner can turn the result `Skipped` with no bug. The budget itself is held by
+    /// `a_zero_budget_is_skipped_not_slow` and the watchdog test below. The same 600 s as
+    /// `onboard::source_file`'s `TEST_HIGHLIGHT_BUDGET`.
+    const TEST_HIGHLIGHT_BUDGET: Duration = Duration::from_secs(600);
+
+    /// [`highlight`] within [`TEST_HIGHLIGHT_BUDGET`].
+    fn highlighted(lang: Option<HighlightLang>, source: &str) -> Highlighted {
+        highlight_with_budget(lang, source, TEST_HIGHLIGHT_BUDGET)
+    }
+
     /// One fixture per language: at least one keyword, string and comment span.
     fn fixture(path: &str) -> &'static str {
         match path {
@@ -749,7 +767,7 @@ mod tests {
     fn every_language_yields_keyword_string_and_comment_spans() {
         for path in ["a.rs", "a.ts", "a.tsx", "a.js", "a.py", "a.sql"] {
             let src = fixture(path);
-            let h = highlight(highlight_lang_for_path(path), src);
+            let h = highlighted(highlight_lang_for_path(path), src);
             assert_eq!(h.status, HighlightStatus::Highlighted, "{path}");
             assert_eq!(h.lines.len(), src.lines().count(), "{path}");
             for class in [TokenClass::Keyword, TokenClass::String, TokenClass::Comment] {
@@ -761,7 +779,7 @@ mod tests {
     #[test]
     fn spans_cover_the_right_text() {
         let src = fixture("a.rs");
-        let h = highlight(highlight_lang_for_path("a.rs"), src);
+        let h = highlighted(highlight_lang_for_path("a.rs"), src);
         assert!(text_of(src, &h, TokenClass::Keyword).contains(&"fn"));
         assert!(text_of(src, &h, TokenClass::String).contains(&"\"hi\""));
         assert!(text_of(src, &h, TokenClass::Comment)
@@ -773,7 +791,7 @@ mod tests {
     #[test]
     fn sql_spans_cover_the_right_text() {
         let src = fixture("a.sql");
-        let h = highlight(highlight_lang_for_path("a.sql"), src);
+        let h = highlighted(highlight_lang_for_path("a.sql"), src);
         let keywords = text_of(src, &h, TokenClass::Keyword);
         for k in ["create", "policy", "select", "using"] {
             assert!(keywords.contains(&k), "{k} in {keywords:?}");
@@ -785,7 +803,7 @@ mod tests {
     #[test]
     fn a_multiline_construct_is_cut_at_line_boundaries() {
         let src = "/* one\n two */ select 1;\n$$ body\nmore $$;\n";
-        let h = highlight(Some(HighlightLang::Sql), src);
+        let h = highlighted(Some(HighlightLang::Sql), src);
         assert_eq!(h.lines.len(), 4);
         assert!(h.lines[0].iter().any(|(c, _)| *c == TokenClass::Comment));
         assert!(h.lines[1].iter().any(|(c, _)| *c == TokenClass::Comment));
@@ -803,7 +821,7 @@ mod tests {
     #[test]
     fn dollar_params_and_escaped_quotes_do_not_open_strings() {
         let src = "select $1, 'it''s' from t;\n";
-        let h = highlight(Some(HighlightLang::Sql), src);
+        let h = highlighted(Some(HighlightLang::Sql), src);
         assert_eq!(text_of(src, &h, TokenClass::String), vec!["'it''s'"]);
     }
 
@@ -838,6 +856,18 @@ mod tests {
         let h = highlight(highlight_lang_for_path("Makefile"), "all:\n\techo hi\n");
         assert_eq!(h.status, HighlightStatus::Plain);
         assert_eq!(h.lines, vec![Vec::new(), Vec::new()]);
+    }
+
+    #[test]
+    fn highlight_asks_for_the_default_budget() {
+        assert_eq!(
+            DEFAULT_BUDGET,
+            Duration::from_millis(250),
+            "the module docs say 250 ms"
+        );
+        LAST_BUDGET.with(|b| b.set(None));
+        highlight(Some(HighlightLang::Source(SourceLang::Rust)), "fn a() {}\n");
+        assert_eq!(LAST_BUDGET.with(std::cell::Cell::get), Some(DEFAULT_BUDGET));
     }
 
     #[test]
@@ -939,11 +969,7 @@ mod tests {
         let before = parses_started();
         // The subject is the guards, not the budget: read within a budget no loaded runner
         // reaches (#994), as the 900 nested brackets are the heaviest highlight in this file.
-        let h = highlight_with_budget(
-            highlight_lang_for_path("a.js"),
-            &src,
-            Duration::from_secs(600),
-        );
+        let h = highlighted(highlight_lang_for_path("a.js"), &src);
         assert_eq!(h.status, HighlightStatus::Highlighted);
         // The count the two skip tests above rely on counts a real parse.
         assert_eq!(parses_started(), before + 1);

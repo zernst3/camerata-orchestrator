@@ -5,6 +5,14 @@
 //! signal (130 for Ctrl+C, 143 for SIGTERM) even while the pipeline's own thread is blocked.
 //!
 //! The child is this test binary, run again with an environment variable naming the role it plays.
+//!
+//! The window tests prove by order, not by a wall time held to the window (#1021): the exit code
+//! says the listener ended the process, and the exit came no sooner than [`STOP_EXIT_WINDOW`]
+//! after the signal was sent, so it was the window's end and not a crash or an early exit (a lower
+//! bound a busy machine cannot break). That the window's end is never later than
+//! [`STOP_EXIT_WINDOW`] is proved on a paused clock in `operator_stop/listener_tests.rs`
+//! (`with_no_run_to_reach_one_signal_ends_the_process_at_the_windows_end`). The child's pipeline
+//! thread sleeps 60 seconds; the 45 second watchdog only stops a hang before that.
 //! "At once" holds because the child hands no run to the listener: with a run attached, a second
 //! Ctrl+C first cancels its live batches within the window (#697, `operator_stop/listener.rs`).
 
@@ -12,7 +20,31 @@ use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use camerata::inspect_cmd::operator_stop::STOP_EXIT_WINDOW;
+
 const CHILD: &str = "CAMERATA_STOP_SIGNAL_CHILD";
+
+/// A hang stop for the window tests, far past the window and short of the child's own 60 seconds.
+const WATCHDOG: Duration = Duration::from_secs(45);
+
+/// One signal to a child whose pipeline is blocked ended it with `code`, at the window's end:
+/// no sooner than [`STOP_EXIT_WINDOW`] after the signal was sent.
+fn ends_at_the_windows_end(which: &str, code: i32) {
+    let mut c = child("blocked");
+    let sent = Instant::now();
+    signal(&c, which);
+    let status = exit_within(&mut c, WATCHDOG);
+    let took = sent.elapsed();
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(code),
+        "one {which} ended the process with {code}: {status:?} after {took:?}"
+    );
+    assert!(
+        took >= STOP_EXIT_WINDOW,
+        "the process ended {took:?} after the signal, before its {STOP_EXIT_WINDOW:?} window ended"
+    );
+}
 
 /// The child's half: set the listener up, say so, then block the thread as a stuck pipeline would
 /// (`blocked`), or wait for the first signal and exit 3 (`once`).
@@ -142,20 +174,7 @@ fn one_ctrl_c_exits_130_within_ten_seconds_even_while_the_pipeline_is_blocked() 
     if std::env::var_os(CHILD).is_some() {
         return;
     }
-    let mut c = child("blocked");
-    let sent = Instant::now();
-    sigint(&c);
-    let status = exit_within(&mut c, Duration::from_secs(15));
-    let took = sent.elapsed();
-    assert_eq!(
-        status.and_then(|s| s.code()),
-        Some(130),
-        "one Ctrl+C ended the process with 130: {status:?} after {took:?}"
-    );
-    assert!(
-        took <= Duration::from_millis(10_500),
-        "the stop took {took:?}, past its 10 second window"
-    );
+    ends_at_the_windows_end("-INT", 130);
 }
 
 /// SIGTERM is the same stop, and exits 143, the shell's code for a process ended by SIGTERM.
@@ -165,20 +184,7 @@ fn one_sigterm_exits_143_within_ten_seconds_even_while_the_pipeline_is_blocked()
     if std::env::var_os(CHILD).is_some() {
         return;
     }
-    let mut c = child("blocked");
-    let sent = Instant::now();
-    signal(&c, "-TERM");
-    let status = exit_within(&mut c, Duration::from_secs(15));
-    let took = sent.elapsed();
-    assert_eq!(
-        status.and_then(|s| s.code()),
-        Some(143),
-        "one SIGTERM ended the process with 143: {status:?} after {took:?}"
-    );
-    assert!(
-        took <= Duration::from_millis(10_500),
-        "the stop took {took:?}, past its 10 second window"
-    );
+    ends_at_the_windows_end("-TERM", 143);
 }
 
 /// #851: closing the terminal sends SIGHUP, and SIGHUP is the same stop as SIGTERM: the first one
@@ -208,18 +214,5 @@ fn one_sighup_exits_129_within_ten_seconds_even_while_the_pipeline_is_blocked() 
     if std::env::var_os(CHILD).is_some() {
         return;
     }
-    let mut c = child("blocked");
-    let sent = Instant::now();
-    signal(&c, "-HUP");
-    let status = exit_within(&mut c, Duration::from_secs(15));
-    let took = sent.elapsed();
-    assert_eq!(
-        status.and_then(|s| s.code()),
-        Some(129),
-        "one SIGHUP ended the process with 129: {status:?} after {took:?}"
-    );
-    assert!(
-        took <= Duration::from_millis(10_500),
-        "the stop took {took:?}, past its 10 second window"
-    );
+    ends_at_the_windows_end("-HUP", 129);
 }
