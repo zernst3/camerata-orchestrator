@@ -479,6 +479,53 @@ that damage. The model key is prepaid credit, as for builds.
 **Not yet verified.** The workflow has not been run. Whether `--tools "Read,Glob,Grep"` is accepted
 at the pinned Claude Code version, and the two model ids, are the first things the first run shows. Make that run a single small PR with `max_turns` 20. Also check in that run that `--settings` is honoured with `--bare` and that a Read outside the input folder is refused (the Claude Code docs say so; it has not been run).
 
+## Autopilot (GitHub)
+
+`.github/workflows/agent-autopilot.yml` drives the loop above with no machine of the owner's on. Every
+15 minutes (and by hand, with `dry` to print the plan and change nothing) it runs one pass of
+`scripts/agent-autopilot.sh` from `main`. The pass makes no model call; it dispatches `agent-build.yml`,
+`agent-review.yml` and the three check workflows. Its state is only what GitHub holds: runs at a head,
+the bot's comments with their `Head:` line, the `agent-precheck` status, the issue body's first line
+and labels. Per issue it works the newest open `agent/<issue>-...` PR opened by the Actions bot or
+the owner in this repository, one step per pass:
+
+1. A check (`ci.yml`, `script-tests.yml`, `ui-checks.yml`) running at the head: wait. None at all:
+   dispatch it (CI with `scope=light`, the full suite when that input is refused). Red once: dispatch
+   it again. Red twice: a fix brief from the failing jobs and error lines and a fix round. A red whose
+   every error line is the package mirror or the network is run again instead, at most three runs.
+2. `agent-precheck` missing or not success: the precheck runs from the `main` checkout against the
+   PR's base, with no token in its environment. Exit 0 or 3 (warnings only) records success; exit 1
+   writes a fix brief of the blocking hits and dispatches a fix round.
+3. No bot pre-review of the head: dispatch `model=prereview`. CHANGES: a fix round (the review run
+   wrote the fixes block). APPROVE: one paid review (`model=auto`) per head. A paid CHANGES writes a
+   brief from its Must-fix section; a paid APPROVE waits for the owner's gate.
+4. Issues labeled `queue:night`, `refined` and `agent-build` with no open agent PR get a first round on
+   `feat/audit-report-export`, lowest `rank:<n>` label first, then by issue number.
+
+A fix brief goes at the top of the issue as `## ROUND <N> FIXES for PR <pr> (autopilot, head <sha9>)`,
+written once per PR and head, only on issues the owner opened. Model and log text in it is escaped as
+the pre-review fixes block is. A fix round is
+`agent-build.yml` with `provider=openrouter`, the `AGENT_OPENROUTER_MODEL` slug, `max_turns=150`,
+`max_budget_usd=50` and `base` set to the PR's branch.
+
+**What stops it.** An issue labeled `needs-po`, `prereview-stuck` or `autopilot-hold` is skipped. So
+is an issue with a build queued or running. The pass labels an issue `autopilot-hold` (for the
+owner) instead of a third attempt at the same step for the same head, when a brief would carry a
+leak or hardware string, when a review run ends with no comment, when a verdict cannot be read and
+after 3 paid reviews of one PR without an approval. Any answer from GitHub that fails or does not
+parse skips that PR for the pass; the lists the whole pass needs fail the run.
+
+**Settings.** The repository variable `AUTOPILOT` is the kill switch: the job runs only while it is
+exactly `on` (`gh variable set AUTOPILOT --body off` stops it). `AUTOPILOT_MAX_BUILDS` (default 4)
+holds new builds while that many agent builds are queued or running. `AUTOPILOT_PAID_CAP` (default 25)
+holds paid reviews once that many were started in the last 24 hours.
+
+**The token.** The job holds `contents: read` only. Both gates require the owner as the actor, so the
+pass dispatches and writes with the secret `AUTOPILOT_TOKEN`: a fine-grained token of the owner for
+this repository only, with Actions read and write, Issues read and write, Pull requests read,
+Contents read and Commit statuses read and write. An empty secret fails the run. Tested by
+`scripts/test-agent-autopilot.sh`.
+
 ## Precheck
 
 `scripts/agent-build-precheck.sh <base-ref> <head-ref> <body-file>` finds mechanical slips before
