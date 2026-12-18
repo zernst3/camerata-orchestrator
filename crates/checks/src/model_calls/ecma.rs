@@ -14,7 +14,7 @@ use super::ecma_values::{self as values, Names};
 use super::receiver::{self, ClientBinding, Held, UnlistedClass};
 use super::resolve;
 use super::scoped::{Scoped, EVERYWHERE};
-use super::table::{self, Client, ModelArg, Sdk, SdkLang, Shape};
+use super::table::{self, Client, Sdk, SdkLang, Shape};
 use super::Recognized;
 use crate::ai_app::inventory::{Fact, Operation, Reason};
 use crate::extract::ecma_walk::{
@@ -593,14 +593,11 @@ impl<'s, 't> File<'s, 't> {
         }
         if class {
             let keys = table::unlisted_class_model_keys(sdk);
-            let position = values::model_key_position(node, keys, self.source)?;
-            let model = ModelArg {
-                keys,
-                position: Some(position),
-            };
+            let position = values::model_key_position(node, &keys, self.source)?;
             let operation = resolve::unlisted_constructor(name, module);
             let provider = resolve::unlisted_constructor_provider(name, module);
-            let mut found = self.bound_with(node, sdk, model, operation, Some(provider));
+            let mut found =
+                self.bound_with(node, sdk, &keys, Some(position), operation, Some(provider));
             found.library = module.to_string();
             return Some(found);
         }
@@ -630,23 +627,38 @@ impl<'s, 't> File<'s, 't> {
         shape: &'static Shape,
         provider: Option<Fact<String>>,
     ) -> Recognized {
-        self.bound_with(node, sdk, shape.model, resolve::operation(shape), provider)
+        self.bound_with(
+            node,
+            sdk,
+            shape.model.keys,
+            shape.model.position,
+            resolve::operation(shape),
+            provider,
+        )
     }
 
-    /// A recognized call of `sdk` whose model sits at `model`, with `operation` as the call's
-    /// kind. The provider is the SDK's own (or, for the Vercel AI SDK, the one the model value
-    /// names) unless `provider` overrides it.
+    /// A recognized call of `sdk` whose model sits at `position` under one of `keys`, with
+    /// `operation` as the call's kind. The provider is the SDK's own (or, for the Vercel AI SDK,
+    /// the one the model value names) unless `provider` overrides it.
     fn bound_with(
         &self,
         node: Node<'t>,
         sdk: &'static Sdk,
-        model: ModelArg,
+        keys: &[&str],
+        position: Option<usize>,
         operation: Fact<Operation>,
         provider: Option<Fact<String>>,
     ) -> Recognized {
         let args = node.child_by_field_name("arguments");
-        let resolved =
-            values::model_of_call(args, model, sdk, &self.names, &self.factories, self.source);
+        let resolved = values::model_of_call(
+            args,
+            keys,
+            position,
+            sdk,
+            &self.names,
+            &self.factories,
+            self.source,
+        );
         let provider = provider.unwrap_or_else(|| match (sdk.provider, resolved.provider) {
             (Some(p), _) => resolve::provider(p),
             (None, Some(from_call)) => from_call,
@@ -676,7 +688,8 @@ impl<'s, 't> File<'s, 't> {
         let args = node.child_by_field_name("arguments");
         let resolved = values::model_of_call(
             args,
-            first_shape.model,
+            first_shape.model.keys,
+            first_shape.model.position,
             first_sdk,
             &self.names,
             &self.factories,
