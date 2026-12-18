@@ -75,7 +75,7 @@ environments, credentials or keys, and never reach the network.
 ## Fix rounds converge
 
 In a fix round (`earlier-reviews.md` holds an earlier verdict that asked for changes), first list each earlier must-fix as fixed or not fixed.
-New must-fixes are allowed only for: an earlier must-fix not fixed, something the round's own diff introduced, or a fail-open or security bug anywhere in the PR.
+New must-fixes are allowed only for: an earlier must-fix not fixed, something the round's own diff introduced or a fail-open or security bug anywhere in the PR.
 Anything else you find in a fix round is a non-blocking note.
 
 An old PR (`older than 10 days: yes` in `meta.txt`) also gets one line: `STILL RELEVANT: yes`,

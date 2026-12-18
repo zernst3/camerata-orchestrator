@@ -20,7 +20,6 @@
 set -uo pipefail
 
 : "${REPO:?}" "${PRS:?}" "${MODEL:?}" "${MODEL_ID:?}" "${RUN_ID:?}"
-here="$(cd "$(dirname "$0")" && pwd)"
 footer='🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 case "$MODEL" in opus | fable | sonnet | prereview) ;; *) echo "agent-review-publish: bad model" >&2; exit 2 ;; esac
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -95,7 +94,7 @@ handle_prereview() { # pr section-file
     old="$(printf '%s' "$issue_json" | jq -r '.body // ""')"
     stripped="$(printf '%s\n' "$old" | awk -v s="$start_marker" -v e="$end_marker" 'index($0, s) { skip = 1 } !skip { print } index($0, e) { skip = 0 }' | sed '/./,$!d')"
     if [ "$verdict" = APPROVE ]; then
-      if ! printf '%s\n' "$old" | grep -qF "$start_marker"; then continue; fi
+      if ! grep -qF "$start_marker" <<< "$old"; then continue; fi
       newbody="$stripped"
     else
       fixes="$(awk '/^Must-fix:/ { p = 1; next } /^(Non-blocking notes:|VERDICT:)/ { p = 0 } p' "$sec" | sed "s/@/@${zwsp}/g")"
@@ -141,17 +140,18 @@ else
     first_line="Automated review (${MODEL}, API)"
     if [ "$MODEL" = prereview ]; then first_line="Pre-review (${MODEL_ID}, OpenRouter)"; fi
     moved=false
+    # No INPUT_DIR is an unknown head too: fail toward "moved", never toward a counted review.
     want=""
     if [ -n "${INPUT_DIR:-}" ]; then
       want="$(head -c 40 "${INPUT_DIR}/pr-${n}/head-sha.txt" 2> /dev/null || true)"
-      got="$(gh api "repos/${REPO}/pulls/${n}" 2> /dev/null | jq -r '.head.sha // empty' 2> /dev/null || true)"
-      if [[ ! "$want" =~ ^[0-9a-f]{40}$ ]] || [ "$want" != "$got" ]; then
-        moved=true
-        first_line="${first_line} | HEAD MOVED: this review read ${want:-an unknown head}, the head is now ${got:-unknown}; it is not counted"
-      fi
-      if [ -s "${INPUT_DIR}/allow-red-reason.txt" ]; then
-        first_line="${first_line} | allow_red: $(head -c 300 "${INPUT_DIR}/allow-red-reason.txt" | head -n1 | iconv -c -f UTF-8 -t UTF-8 | sed "s/@/@${zwsp}/g")"
-      fi
+    fi
+    got="$(gh api "repos/${REPO}/pulls/${n}" 2> /dev/null | jq -r '.head.sha // empty' 2> /dev/null || true)"
+    if [[ ! "$want" =~ ^[0-9a-f]{40}$ ]] || [ "$want" != "$got" ]; then
+      moved=true
+      first_line="${first_line} | HEAD MOVED: this review read ${want:-an unknown head}, the head is now ${got:-unknown}; it is not counted"
+    fi
+    if [ -n "${INPUT_DIR:-}" ] && [ -s "${INPUT_DIR}/allow-red-reason.txt" ]; then
+      first_line="${first_line} | allow_red: $(head -c 300 "${INPUT_DIR}/allow-red-reason.txt" | head -n1 | iconv -c -f UTF-8 -t UTF-8 | sed "s/@/@${zwsp}/g")"
     fi
     # A sonnet approval of a story that needs a Fable final (#1422) is not yet an approval: the comment
     # says "needs fable final" and the label needs-fable-final stands until a Fable review approves.
