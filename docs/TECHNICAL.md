@@ -14244,7 +14244,10 @@ when the next inspection replaced it (`earlier_export::AsOf`). The cutoff is the
 the next newer entry. A decision or edit stamped after it is left out; one revoked or discarded after
 it counts as in force. The standards rulings and the Engine Check verdicts are keyed per run already.
 A stamp that is not a date fails the export with a 422 `{ gate: "as_then" }` sentence, never a
-guess. The package is recorded on the entry exported (`InspectionStore::set_package_of`), a
+guess. The stamps are checked when the cutoff is read and again when the export filters the
+decisions, edits and added findings: a record written with an unreadable stamp between those two
+reads refuses the export too, instead of being dropped from the overlay as an empty one. The package
+is recorded on the entry exported (`InspectionStore::set_package_of`), a
 record already there moves to `earlier_packages`. The export options still come from today's
 project (client name, repositories): a project that gained a repository since refuses the export of
 an earlier inspection with the repositories sentence. Every other write to an earlier inspection is
