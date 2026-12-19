@@ -411,6 +411,10 @@ pub struct DraftDisposition {
     pub reason: String,
     #[serde(default)]
     pub bucket: String,
+    /// When the reviewer decided (RFC3339), when the draft kept it. Blank when it did not: the
+    /// migration then cannot say when the decision was made (#559).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decided_at: String,
 }
 
 /// `POST /api/projects/:id/decisions` with the dispositions the UI draft held, once, on the first
@@ -770,6 +774,7 @@ mod tests {
                 state: "Ignored".into(),
                 reason: "r".into(),
                 bucket: "Later".into(),
+                decided_at: String::new(),
             },
         );
         assert_eq!(

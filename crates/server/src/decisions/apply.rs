@@ -172,7 +172,11 @@ fn blank(key: &str) -> SiteStanding {
 /// row is decided when a decision applies to its site key. The gate does not read this yet.
 #[derive(Debug, Clone)]
 pub struct StoreDecisions {
-    decided: HashSet<String>,
+    /// Each decided key with the time its effective record was made.
+    decided: BTreeMap<String, String>,
+    /// The keys whose effective record is a migrated one with no kept time: made when the
+    /// migration ran, not when the reviewer decided.
+    undated: std::collections::BTreeSet<String>,
 }
 
 impl StoreDecisions {
@@ -185,16 +189,26 @@ impl StoreDecisions {
     /// finding decides nothing; a merge does.
     pub fn from_records(records: &[Decision]) -> Self {
         let decided = effective_by_key(records)
-            .keys()
-            .map(|k| (*k).to_string())
+            .iter()
+            .map(|(k, d)| ((*k).to_string(), d.decided_at.clone()))
             .collect();
-        Self { decided }
+        let undated = effective_by_key(records)
+            .iter()
+            .filter(|(_, d)| d.decided_by == super::MIGRATED_BY)
+            .map(|(k, _)| (*k).to_string())
+            .collect();
+        Self { decided, undated }
     }
 }
 
 impl ReviewerDecisions for StoreDecisions {
     fn has_decision(&self, finding: &Finding) -> bool {
-        self.decided.contains(&finding_key(finding))
+        self.decided.contains_key(&finding_key(finding))
+    }
+
+    fn has_decision_since(&self, finding: &Finding, since: &str) -> bool {
+        let key = finding_key(finding);
+        !self.undated.contains(&key) && self.decided.get(&key).is_some_and(|at| at.as_str() > since)
     }
 }
 

@@ -236,7 +236,8 @@ enum Action {
         ids: Vec<String>,
         unreadable: Option<String>,
     },
-    /// A decision, edit or engine-check file (after the memory copies are forgotten).
+    /// A decision, edit, engine-check or re-check hold file (after the memory copies are
+    /// forgotten).
     StoreFile(PathBuf),
     /// A saved run folder: removed like [`Action::AfterSessions`], and only under the run's lock,
     /// taken before anything was removed (#815).
@@ -838,9 +839,10 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
         );
     }
 
-    // The per-project stores (and their stray temp and corrupt files). Decisions, edits and
-    // the Engine Check go with the memory step; the inspection files wait for everything else.
-    let stores: [(&str, Option<PathBuf>, bool); 4] = [
+    // The per-project stores (and their stray temp and corrupt files). Decisions, edits, the
+    // Engine Check and the re-check holds go with the memory step; the inspection files wait for
+    // everything else.
+    let stores: [(&str, Option<PathBuf>, bool); 5] = [
         (
             "inspection store",
             state.inspections.file_for(&project.id),
@@ -855,6 +857,11 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
         (
             "engine check store",
             state.engine_check.file_for(&project.id),
+            false,
+        ),
+        (
+            "re-check hold store",
+            state.recheck_holds.file_for(&project.id),
             false,
         ),
     ];
@@ -1124,12 +1131,13 @@ fn failed(file: &Path, e: &std::io::Error) -> PurgeOutcome {
     }
 }
 
-/// Forget the in-memory copies of the decision, edit and Engine Check stores, the scan
-/// transcripts, finished jobs and last scans of the project. (Inspections wait for the end.)
+/// Forget the in-memory copies of the decision, edit, Engine Check and re-check hold stores, the
+/// scan transcripts, finished jobs and last scans of the project. (Inspections wait for the end.)
 fn forget_console_memory(state: &AppState, project: &Project, repos: &[String]) {
     state.decisions.forget_project(&project.id);
     state.edits.forget_project(&project.id);
     state.engine_check.forget_project(&project.id);
+    state.recheck_holds.forget_project(&project.id);
     state.transcripts.clear(crate::SCAN_AUDIT_KEY);
     state.jobs.remove_finished_for_project(&project.id);
     state.forget_project_scans(&project.id, repos);

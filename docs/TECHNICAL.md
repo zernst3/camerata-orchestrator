@@ -5347,7 +5347,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 4 | row parity | the PDF's rows and `json/inspection.json`'s rows are the same set (needs the in memory rows, so `release-gate <zip>` cannot run it) |
 | 5 | severity and kind counts | the PDF's rows and cover summary, the workbook's rows and Index summaries and the CSV agree with `json/all-findings.json` by severity and kind, and every printed number holds to an independent recount of the files in the package (single counts), the Key terms diagram's counts on the PDF page and the Glossary sheet among them |
 | 6 | finding content | no model invented row is junk: a placeholder title or rule id, no evidence, an explanation that says to discard it (D1); also the claim about missing preview tools agrees with the ledger |
-| 7 | reviewer decision on unverified evidence | every row whose quoted evidence was not found carries a reviewer decision (M5) |
+| 7 | reviewer decision on unverified evidence | every row whose quoted evidence was not found carries a reviewer decision (M5); a row the client export's re-check held carries a decision made after the hold was first recorded (section 6d, "The export re-check") |
 | 8 | decision records behind merged rows | every merged row has a merge decision with a reason, and every group decision has one per site record for each site it covers |
 | 9 | reviewer decision on restored findings | a finding the engine threw out and the reviewer put back is decided before it ships (A12 item 2) |
 | 10 | reviewer decision on split-out problems | a problem split out of one the reviewer ruled out has a decision of its own |
@@ -5625,6 +5625,40 @@ deterministic rows only). A file that was not among the scanned files (over the 
 unchanged on an incremental run) is opened from disk up to 8 MiB. An absorbed site (`also_locations`) is
 checked too, and a failing one marks its row. A collapse never launders the mark: the survivor takes it
 (section 6l). The counts go to the ledger (`record_evidence_check`).
+
+### The export re-check (`export_recheck.rs`, #559)
+
+The evidence check above runs at scan time and on a reviewer's edit; the release gate reads the
+`evidence_unverified` mark the scan stored. A report written by an older build, or one whose scan
+did not hold a file a model cited, would otherwise reach a client with whatever that scan decided.
+So every client export runs the check again, over the rows as the reviewer's overlay leaves them,
+from the stored rows, the stored ledger and the clone of each inspected repository.
+
+The re-check reads git objects at the inspected commit (`git ls-tree`), never the working tree, so
+a clone that is dirty now does not change the answer, and it never uses the scan mirror, which can
+be gone (#1227). It makes no model call, so an inspection with no API key gets it too. The clone is
+a precondition, never a skip: a repository with no recorded commit, whose inspected tree had
+uncommitted changes at scan time, with no local clone, or whose clone is at another commit refuses
+the export with a named reason. An internal export (the operator's own review) is not re-checked.
+
+A row whose cited file (or an absorbed place's file) is not a regular file at the commit is held:
+it gets the same `evidence_unverified` mark the scan gives, so the gate refuses the export until a
+reviewer decides the row. A finding that is itself about a missing file is held too, with a reason
+that says so. A model-written row on a file the agent finder left not reviewed, or of a repository
+whose report holds no finder coverage at all, is held with an approximation reason: the admitted
+file list is not stored, only the not-reviewed list. A row is never dropped and its line, quote and
+text are never changed; the only thing added is the hold mark.
+
+A hold outlives the export that found it. It is recorded in the `recheck-holds` store beside the
+decisions, with the time it was first found, so the review screens, the export panel and the batch
+exclusion see it without a clone. A hold is released only by a reviewer decision made on that row
+by name after that time: an older decision was made without knowing the file is not in the code,
+and a request's own dispositions, a migrated decision with no kept time and a place-wide answer
+never release it. An export attempt that records a new hold refuses, so the reviewer sees it,
+decides the row and exports again. The command line's `camerata inspect` client export runs the
+same re-check, and the export a `--recheck-saved` recheck produces runs it like any other client
+export; the re-check of a saved inspection itself stays zero-call and uses every saved model
+result as is.
 
 ### Batch mode and stage checkpoints
 

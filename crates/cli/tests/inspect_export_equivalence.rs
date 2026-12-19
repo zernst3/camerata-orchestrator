@@ -88,7 +88,7 @@ fn finding(rule_id: &str, repo: &str, path: &str, line: usize, severity: &str) -
 /// constructor via struct mutation, the same pattern several HTTP handlers in
 /// `crates/server/src/lib.rs` already use (`let mut r = ScanReport::gated(&repos); r.gated =
 /// false; ...`).
-fn fixture_report() -> ScanReport {
+fn fixture_report(sha: &str) -> ScanReport {
     let repos = vec!["fixture/inspect-equivalence".to_string()];
     let mut report = ScanReport::gated(&repos);
     report.gated = false;
@@ -113,7 +113,7 @@ fn fixture_report() -> ScanReport {
     report.provenance = ScanProvenance {
         audited_refs: vec![AuditedRef {
             repo: repos[0].clone(),
-            sha: Some("abc1234567890abc1234567890abc1234567890".to_string()),
+            sha: Some(sha.to_string()),
             branch: Some("main".to_string()),
             dirty: false,
             ..AuditedRef::default()
@@ -127,7 +127,34 @@ fn fixture_report() -> ScanReport {
         finished_at: "2026-01-01T00:05:00Z".to_string(),
         ..Default::default()
     };
+    // The two rules are the engine's own (deterministic), so the client export's evidence
+    // re-check does not read these rows as the model's.
+    for rule in ["SEC-NO-HARDCODED-SECRETS-1", "ARCH-NO-SECRETS-IN-URL-1"] {
+        report.ledger.record_rule(
+            &repos[0],
+            rule,
+            camerata_server::scan_ledger::RuleTier::Deterministic,
+            true,
+            None,
+            1,
+            1,
+        );
+    }
     report
+}
+
+/// A real clone at a real commit holding the files the fixture's rows cite, so the CLI's client
+/// export can re-check them. Returns the folder and the commit.
+fn fixture_clone() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let sha = camerata_server::test_git::init_repo(
+        dir.path(),
+        &[
+            ("src/config.rs", "let secret = \"literal\";\n"),
+            ("src/client.rs", "let secret = \"literal\";\n"),
+        ],
+    );
+    (dir, sha)
 }
 
 /// The server path: `export_product`'s HTTP handler body (`crates/server/src/lib.rs`) is
@@ -289,12 +316,22 @@ async fn cli_export_assembly_matches_the_server_product_export_path_byte_for_byt
         return;
     }
 
-    let report = fixture_report();
+    let (clone, sha) = fixture_clone();
+    let report = fixture_report(&sha);
+    let clones = camerata_server::export_recheck::RepoClones::from_sources([(
+        "fixture/inspect-equivalence".to_string(),
+        clone.path().to_path_buf(),
+    )]);
 
-    let (cli_stem, cli_zip) =
-        build_product_export_bytes(&report.clone().seal(), None, &Default::default(), CLIENT)
-            .await
-            .expect("the CLI's export assembly must succeed");
+    let (cli_stem, cli_zip) = build_product_export_bytes(
+        &report.clone().seal(),
+        None,
+        &Default::default(),
+        CLIENT,
+        &clones,
+    )
+    .await
+    .expect("the CLI's export assembly must succeed");
     let (server_stem, server_zip) = server_path_export(&report).await;
 
     assert_eq!(
@@ -416,7 +453,12 @@ async fn a_saved_and_reloaded_report_exports_the_package_the_report_in_memory_ex
         eprintln!("skipping a_saved_and_reloaded_report_exports_the_package: typst not on PATH");
         return;
     }
-    let mut report = fixture_report();
+    let (clone, sha) = fixture_clone();
+    let clones = camerata_server::export_recheck::RepoClones::from_sources([(
+        "fixture/inspect-equivalence".to_string(),
+        clone.path().to_path_buf(),
+    )]);
+    let mut report = fixture_report(&sha);
     report.findings[0].fix_specific = Some(
         "Read the key with `std::env::var(\"API_KEY\")` and keep it out of `config.rs`.".into(),
     );
@@ -429,11 +471,12 @@ async fn a_saved_and_reloaded_report_exports_the_package_the_report_in_memory_ex
     let saved = serde_json::to_vec(&in_memory).expect("the sealed report serializes");
     let reloaded: ScanReport = serde_json::from_slice(&saved).expect("and reads back");
 
-    let (stem_a, zip_a) = build_product_export_bytes(&in_memory, None, &Default::default(), CLIENT)
-        .await
-        .expect("the report in memory exports");
+    let (stem_a, zip_a) =
+        build_product_export_bytes(&in_memory, None, &Default::default(), CLIENT, &clones)
+            .await
+            .expect("the report in memory exports");
     let (stem_b, zip_b) =
-        build_product_export_bytes(&reloaded.seal(), None, &Default::default(), CLIENT)
+        build_product_export_bytes(&reloaded.seal(), None, &Default::default(), CLIENT, &clones)
             .await
             .expect("the reloaded report exports");
     assert_eq!(stem_a, stem_b);
@@ -475,7 +518,20 @@ async fn the_cli_export_marks_the_escalation_line_again_so_a_held_security_row_i
         eprintln!("skipping the_cli_export_marks_the_escalation_line_again: typst not on PATH");
         return;
     }
-    let mut report = fixture_report();
+    let (clone, sha) = fixture_clone();
+    let clones = camerata_server::export_recheck::RepoClones::from_sources([(
+        "fixture/inspect-equivalence".to_string(),
+        clone.path().to_path_buf(),
+    )]);
+    let mut report = fixture_report(&sha);
+    // The finder reviewed every file: the row, now model-written, is in the admitted set.
+    report.ledger.record_finder_coverage(
+        "fixture/inspect-equivalence",
+        [camerata_server::scan_ledger::FinderPieceCoverage {
+            piece: "p1".to_string(),
+            ..Default::default()
+        }],
+    );
     // An AI finding no rule grounds: a confidence, and a rule id the corpus does not hold.
     report.findings[0].rule_id = "AI-UNGROUNDED-DEFECT-1".to_string();
     report.findings[0].confidence = Some("high".to_string());
@@ -524,10 +580,15 @@ async fn the_cli_export_marks_the_escalation_line_again_so_a_held_security_row_i
         escalation_floor: 0,
         ..Default::default()
     };
-    let (_stem, zip) =
-        build_product_export_bytes(&report.clone().seal(), Some(&corpus), &review, CLIENT)
-            .await
-            .expect("the export assembles");
+    let (_stem, zip) = build_product_export_bytes(
+        &report.clone().seal(),
+        Some(&corpus),
+        &review,
+        CLIENT,
+        &clones,
+    )
+    .await
+    .expect("the export assembles");
     assert_eq!(
         escalated_rows(&zip),
         1,
