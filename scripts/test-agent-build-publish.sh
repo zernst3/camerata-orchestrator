@@ -544,6 +544,8 @@ fix_setup; pulls_answer 'github-actions[bot]' evil/r "$BASE"; not_fix "a PR from
 fix_setup; pulls_answer 'github-actions[bot]' o/r agent/8-333; not_fix "a PR whose base is another story's agent branch"
 fix_setup; pulls_answer 'github-actions[bot]' o/r agent/7-333/x; not_fix "a PR whose base is not a plain agent branch name"
 fix_setup; pulls_answer 'github-actions[bot]' o/r "$FIX"; not_fix "a PR whose base is its own head"
+fix_setup; pulls_answer 'github-actions[bot]' o/r agent/70-333; not_fix "a PR whose base is a prefix-near story's branch"
+fix_setup; pulls_answer 'github-actions[bot]' o/r agent/7-abc; not_fix "a PR whose base has a non-numeric round"
 fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE" agent/7-999; not_fix "a PR whose head is another branch"
 fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE"
 sed 's/^\[\(.*\)\]$/[\1,\1]/' "$base/pulls.json" > "$base/pulls2.json"; mv "$base/pulls2.json" "$base/pulls.json"

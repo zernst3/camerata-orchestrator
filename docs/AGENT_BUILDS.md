@@ -145,7 +145,7 @@ story's existing branch, `agent/<issue>-<old_run_id>`. It no longer opens a seco
 build as a fix round when `base` is `agent/<issue>-<n>` for the SAME issue and the open-PR lookup
 (`gh api repos/<repo>/pulls?head=<owner>:<base>&state=open`) answers exactly one PR whose head is that
 branch in this repository (not a fork), opened by `github-actions[bot]`, whose base is not an `agent/`
-branch or is an earlier round of the SAME story (`agent/<issue>-<m>`, not `base` itself). The second
+branch or is another round of the SAME story (`agent/<issue>-<m>`, digits only, not `base` itself). The second
 case covers stories built before one PR per story, which are chains of PRs, each on the previous
 round's branch: a round onto the newest link updates that PR instead of adding another link (the merge
 gate squashes the whole chain and closes the older links). Another story's agent branch is never
