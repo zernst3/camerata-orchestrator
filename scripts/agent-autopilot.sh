@@ -323,6 +323,12 @@ write_brief() { # issue pr head branch
 # queued, and none within 15 minutes of the last one (a PR the gate refused is not dispatched for again
 # at every pass). Read once per pass.
 gate_state=""
+# The id of the latest merge gate marker for a head ("Merge gate: <result>", `Head:` at line 3),
+# optionally only one created at or after a time; empty when there is none.
+gate_mark() { # head result [since]
+  jq -r --arg h "Head: $1" --arg f "Merge gate: $2" --arg s "${3:-}" '[.[] | select(.first == $f and .at >= $s
+    and (.body | split("\n") | map(sub("\r$"; "")) | .[2] // "") == $h)] | sort_by(.at) | last | .id // empty' "$pw/bot.json"
+}
 start_gate() { # pr issue
   if [ "${GATE:-}" != on ]; then say "PR $1 (#$2): paid review APPROVE for the head; waits for the merge gate (GATE is not on)"; return; fi
   if [ -z "$gate_state" ]; then
@@ -374,7 +380,7 @@ process_pr() { # issue pr branch head base
   jq --arg bot "$BOT" '[.[] | select(.user.login == $bot) | {id, at: .created_at, body: (.body // ""), first: ((.body // "") | split("\n")[0])}]' \
     "$pw/comments.json" > "$pw/bot.json" || { say "PR $pr: comments unreadable; skipped"; return; }
   pre="$(jq -r --arg h "Head: $head" '[.[] | select((.first | startswith("Pre-review (")) and ((.first | contains("HEAD MOVED")) | not)
-    and (.body | split("\n") | map(sub("\r$"; "")) | any(.[]; . == $h)))] | sort_by(.at) | last | .id // empty' "$pw/bot.json")"
+    and (.body | split("\n") | map(sub("\r$"; "")) | .[2] // "") == $h)] | sort_by(.at) | last | .id // empty' "$pw/bot.json")"
   pre_v=""
   [ -z "$pre" ] || pre_v="$(verdict_of "$pre")"
   checks="ci.yml script-tests.yml"
@@ -478,11 +484,12 @@ process_pr() { # issue pr branch head base
 
   # d. The paid review, after an approving pre-review.
   npaid="$(jq '[.[] | select(.first | startswith("Automated review ("))] | length' "$pw/bot.json")"
-  # A paid review names the head it read (`Head:`); one for this head wins (#1480). An older one without
-  # the line is matched by time, as before.
+  # A paid review names the head it read (`Head:`, line 3, where the publisher writes it; the same line
+  # in the reviewer's text does not count); one for this head wins (#1480). An older one without the
+  # line is matched by time, as before.
   local paid_for_head=""
   paid_for_head="$(jq -r --arg h "Head: $head" '[.[] | select((.first | startswith("Automated review (")) and ((.first | contains("HEAD MOVED")) | not)
-    and (.body | split("\n") | map(sub("\r$"; "")) | any(.[]; . == $h)))] | sort_by(.at) | last | .id // empty' "$pw/bot.json")"
+    and (.body | split("\n") | map(sub("\r$"; "")) | .[2] // "") == $h)] | sort_by(.at) | last | .id // empty' "$pw/bot.json")"
   paid_id="$(jq -r --arg s "$head_date" '[.[] | select((.first | startswith("Automated review (")) and ((.first | contains("HEAD MOVED")) | not)
     and .at > $s)] | sort_by(.at) | last | .id // empty' "$pw/bot.json")"
   [ -z "$paid_for_head" ] || paid_id="$paid_for_head"
@@ -494,6 +501,13 @@ process_pr() { # issue pr branch head base
           say "PR $pr (#$i): paid review APPROVE with no Head: line for ${head:0:9}; waits for the owner's gate"
         elif jq -r --argjson id "$paid_id" '.[] | select(.id == $id) | .body' "$pw/bot.json" | tr -d '\r' | grep -qxF "needs fable final"; then
           say "PR $pr (#$i): paid review APPROVE needs a Fable final review; waits for the owner"
+        elif [ -n "$(gate_mark "$head" "not ready")" ]; then
+          # The gate refused this head (a label, a check, a hold): another run would refuse it again.
+          say "PR $pr (#$i): the merge gate found this head not ready; waits for a new head or the owner"
+        elif [ -n "$(gate_mark "$head" timeout "$(iso_ago 3600)")" ]; then
+          # The checks of this head ran out of time in the last hour: let the runner queue drain first.
+          # The gate itself holds a head after GATE_MAX_TIMEOUTS timeouts.
+          say "PR $pr (#$i): the merge gate timed out on this head in the last hour; next pass"
         else
           start_gate "$pr" "$i"
         fi ;;

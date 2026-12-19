@@ -7,10 +7,16 @@
 # Covers: the kill switch, a missing token, another actor and an empty name pattern fail closed; the
 # workflow's trigger, concurrency, permissions and checkout; a ready PR lands (gate branch, three
 # dispatches, fast-forward, one commit per PR, closed with a comment, older rounds superseded); every
-# readiness rule refuses (Head line, HEAD MOVED, fable final, verdict, labels, precheck, Red first,
-# author, fork, base); the batch cap; a conflict sets the precheck status; a name hit holds and never
-# prints the name; red in a batch, red alone, a second red, a timeout (not counted, runs cancelled),
-# the light set; feat moving and a head moving start over, at most twice; DRY pushes nothing. Leaves
+# readiness rule refuses (Head line, only at line 3, HEAD MOVED, fable final, verdict, labels,
+# precheck, Red first, author, fork, base, a forged review by another user); the batch cap; a conflict
+# sets the precheck status; the name check (the diff, the title, a trailer, a file name, a line that
+# starts with "++ ") holds and never prints the name; the squash authored by the bot; red in a batch,
+# red alone, a second red; timeouts (a marker, runs cancelled, two at one head hold it); the light
+# set; only runs of the gate branch and sha count, the latest run of each check wins, a missing check
+# never lands; feat moving and a head moving start over, at most twice; a push refused for another
+# reason stops; every rule read again before the fast-forward (labels, a later CHANGES); disabling the
+# workflow stops a run in flight; the gate branch deleted on every exit, and by the cleanup step; the
+# not-ready marker once per head; superseded rounds of the same story only; DRY pushes nothing. Leaves
 # the temp folder.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -34,6 +40,7 @@ case " $args " in
     for a in "$@"; do case "$a" in body=@*) { echo "== $args"; cat "${a#body=@}"; } >> "$STUB_DIR/bodies.md" ;; esac; done
     case "$args" in
       *"/dispatches"*)
+        case "$args" in *"workflows/${STUB_FAIL_DISPATCH:-none}/dispatches"*) exit 1 ;; esac
         for a in "$@"; do case "$a" in ref=*) echo "${a#ref=}" > "$STUB_DIR/gate_ref" ;; esac; done
         # A hook the test sets runs once, at the first dispatch (e.g. moves feat).
         if [ -f "$STUB_DIR/on_dispatch.sh" ]; then sh "$STUB_DIR/on_dispatch.sh"; rm -f "$STUB_DIR/on_dispatch.sh"; fi ;;
@@ -42,17 +49,26 @@ case " $args " in
 esac
 case "$args" in
   *"actions/runs?head_sha="*)
-    # The runs at the gate branch: one per check, conclusions from checks.state ("file status conclusion").
+    # Like the API: only runs at the sha asked for. The gate branch's runs, one per checks.state line
+    # ("file status conclusion"), later lines created later; plus extra-runs.json (runs the test puts
+    # on other branches or shas), filtered the same way. Listed newest first, as the API does.
+    want="${args#*head_sha=}"; want="${want%%&*}"
     br="$(cat "$STUB_DIR/gate_ref" 2> /dev/null)"
-    [ -n "$br" ] || { echo '{"workflow_runs": []}'; exit 0; }
+    sha=""; [ -z "$br" ] || sha="$(git --git-dir="$STUB_DIR/origin.git" rev-parse -q --verify "refs/heads/$br" 2> /dev/null || cat "$STUB_DIR/gate_sha" 2> /dev/null)"
+    [ -z "$sha" ] || echo "$sha" > "$STUB_DIR/gate_sha"
     id=500
-    { while read -r f st co; do
-        [ -n "$f" ] || continue
-        id=$((id + 1))
-        jq -n --arg f "$f" --arg st "$st" --arg co "$co" --arg br "$br" --argjson id "$id" \
-          '{id: $id, path: (".github/workflows/" + $f), head_branch: $br, status: $st, conclusion: (if $co == "-" then null else $co end),
-            created_at: "2026-12-19T10:00:00Z", html_url: ("https://example.invalid/runs/" + ($id | tostring))}'
-      done < "$STUB_DIR/checks.state"; } | jq -s '{workflow_runs: .}'
+    { if [ -n "$br" ] && [ "$want" = "$sha" ]; then
+        while read -r f st co; do
+          [ -n "$f" ] || continue
+          id=$((id + 1))
+          jq -n --arg f "$f" --arg st "$st" --arg co "$co" --arg br "$br" --arg sha "$sha" --argjson id "$id" \
+            '{id: $id, path: (".github/workflows/" + $f), head_branch: $br, head_sha: $sha, status: $st, conclusion: (if $co == "-" then null else $co end),
+              created_at: ("2026-12-19T10:" + ((($id - 500) | tostring) | if length == 1 then "0" + . else . end) + ":00Z"), html_url: ("https://example.invalid/runs/" + ($id | tostring))}'
+        done < "$STUB_DIR/checks.state"
+      fi
+      [ ! -f "$STUB_DIR/extra-runs.json" ] || jq -c --arg w "$want" --arg br "$br" '.[] | select((.head_sha == "GATE" and $w != "") or .head_sha == $w or .stray == true)
+        | if .head_sha == "GATE" then .head_sha = $w else . end | if .head_branch == "GATE" then .head_branch = $br else . end' "$STUB_DIR/extra-runs.json"
+    } | jq -s '{workflow_runs: (. | reverse)}'
     exit 0 ;;
 esac
 tab="$(printf '\t')"
@@ -100,6 +116,18 @@ make_origin() {
   echo "a line naming Globex Ltd" > "$seed/s704.txt"
   gitq -C "$seed" add . && gitq -C "$seed" commit -m "story 704"
   gitq -C "$seed" push "$S/origin.git" agent/704-1
+  # 70 is a prefix-near story of 700; 705 carries a listed name in a trailer only, 706 in a file name
+  # only, 707 in a line of the file that itself starts with "++ ".
+  for i in 70 705 706 707; do
+    gitq -C "$seed" checkout -q -B "agent/$i-1" main
+    case "$i" in
+      705) echo "story 705" > "$seed/s705.txt"; gitq -C "$seed" add . && gitq -C "$seed" commit -m "story 705" -m "Co-Authored-By: Globex Helper <h@example.invalid>" ;;
+      706) echo "story 706" > "$seed/globex-notes.txt"; gitq -C "$seed" add . && gitq -C "$seed" commit -m "story 706" ;;
+      707) printf 'story 707\n++ Globex in a line that starts with two plus signs\n' > "$seed/s707.txt"; gitq -C "$seed" add . && gitq -C "$seed" commit -m "story 707" ;;
+      *) echo "story $i" > "$seed/s$i.txt"; gitq -C "$seed" add . && gitq -C "$seed" commit -m "story $i" ;;
+    esac
+    gitq -C "$seed" push "$S/origin.git" "agent/$i-1"
+  done
   # feat moves on past main so 703 conflicts.
   gitq -C "$seed" checkout -q -B f main
   printf 'one\nOURS\n' > "$seed/base.txt"
@@ -136,14 +164,16 @@ scenario() {
   make_origin
   printf 'ci.yml completed success\nui-checks.yml completed success\nscript-tests.yml completed success\n' > "$S/checks.state"
   echo '[{"context": "agent-precheck", "state": "success"}]' > "$S/statuses.json"
+  echo '{"state": "active"}' > "$S/wf.json"
   echo '{"jobs": [{"name": "Format gate", "conclusion": "success"}, {"name": "Changed crate tests (light set)", "conclusion": "skipped"}]}' > "$S/jobs.json"
-  for i in 700 701 702 703 704; do issue_obj "$i" > "$S/issue-$i.json"; done
+  for i in 70 700 701 702 703 704 705 706 707; do issue_obj "$i" > "$S/issue-$i.json"; done
   cat > "$S/routes" <<ROUTES
 *repos/o/r/pulls?state=open*	pulls.json
 *repos/o/r/commits/*/statuses*	statuses.json
 *repos/o/r/actions/runs/*/jobs*	jobs.json
+api repos/o/r/actions/workflows/agent-merge-gate.yml	wf.json
 ROUTES
-  for i in 700 701 702 703 704; do printf 'api repos/o/r/issues/%s\tissue-%s.json\n' "$i" "$i" >> "$S/routes"; done
+  for i in 70 700 701 702 703 704 705 706 707; do printf 'api repos/o/r/issues/%s\tissue-%s.json\n' "$i" "$i" >> "$S/routes"; done
 }
 # set_pr number branch base: adds the PR, an approving paid review for its head and its routes.
 set_pr() {
@@ -311,7 +341,7 @@ printf 'ci.yml completed failure\nui-checks.yml in_progress -\nscript-tests.yml 
 echo '{"jobs": [{"name": "Test partition 2", "conclusion": "failure"}]}' > "$S/jobs.json"
 before="$(feat_tip)"; gate
 [ "$(rc)" = 1 ] && [ "$(feat_tip)" = "$before" ] && [ "$(grep -c '^Merge gate: red-batch' "$S/bodies.md")" = 2 ] && grep -q "failing jobs: Test partition 2" "$S/bodies.md" \
-  && wrote "actions/runs/502/cancel" \
+  && wrote "actions/runs/502/cancel" && [ -z "$(gate_branches)" ] \
   && ! grep -q "autopilot-hold" "$S/writes.log" && pass "red in a batch: each PR told (with the failing jobs) it goes alone next; nothing lands; the UI run still going is cancelled" || { fail "red in a batch"; cat "$S/out.txt" >&2; }
 scenario alone; set_pr 1500 agent/700-1 "$FEAT"; set_pr 1501 agent/701-1 "$FEAT"; done_prs
 { paid 1 "$(sha_of agent/701-1)"; gate_mark 2 "$(sha_of agent/701-1)" red-batch; } | jq -s . > "$S/comments-1501.json"
@@ -329,14 +359,25 @@ before="$(feat_tip)"; gate
 [ "$(feat_tip)" = "$before" ] && wrote "issues/701/labels -f labels[]=autopilot-hold" && ! wrote dispatches && pass "two gate tries at one head: held, not tried a third time" || fail "a third try"
 scenario timeout; set_pr 1501 agent/701-1 "$FEAT"; done_prs
 printf 'ci.yml completed success\nui-checks.yml queued -\nscript-tests.yml completed success\n' > "$S/checks.state"
-before="$(feat_tip)"; gate GATE_WAIT_MINUTES=0
-[ "$(rc)" = 1 ] && [ "$(feat_tip)" = "$before" ] && [ ! -s "$S/bodies.md" ] && wrote "actions/runs/502/cancel" && ! wrote "runs/501/cancel" \
-  && pass "the checks not done in time: nothing lands, no comment (the queue, not the PR), the unfinished run cancelled" || { fail "timeout"; cat "$S/out.txt" >&2; }
-scenario timeout2; set_pr 1501 agent/701-1 "$FEAT"; set_pr 1500 agent/700-1 "$FEAT"; done_prs
-for k in 2 3; do gate_mark "$k" "$(sha_of agent/701-1)" timeout; done | jq -s --slurpfile p "$S/comments-1501.json" '$p[0] + .' > "$S/x" && mv "$S/x" "$S/comments-1501.json"
+before="$(feat_tip)"; gate GATE_WAIT_MINUTES=0 GATE_BRANCHES_FILE="$S/branches.txt"
+[ "$(rc)" = 1 ] && [ "$(feat_tip)" = "$before" ] && grep -q "^Merge gate: timeout" "$S/bodies.md" && wrote "actions/runs/502/cancel" && ! wrote "runs/501/cancel" \
+  && ! wrote "labels[]=autopilot-hold" && [ -z "$(gate_branches)" ] && grep -q "^feat/gate-" "$S/branches.txt" \
+  && pass "a timeout: nothing lands, a timeout marker, the unfinished run cancelled, the gate branch deleted, not held the first time" || { fail "timeout"; cat "$S/out.txt" >&2; }
+scenario timeout2; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'ci.yml completed success\nui-checks.yml queued -\nscript-tests.yml completed success\n' > "$S/checks.state"
+{ paid 1 "$(sha_of agent/701-1)"; gate_mark 2 "$(sha_of agent/701-1)" timeout; } | jq -s . > "$S/comments-1501.json"
+gate GATE_WAIT_MINUTES=0
+wrote "issues/701/labels -f labels[]=autopilot-hold" && pass "a second timeout at one head holds the story" || { fail "a second timeout did not hold"; cat "$S/out.txt" >&2; }
+scenario timeout3; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+{ paid 1 "$(sha_of agent/701-1)"; gate_mark 2 "$(sha_of agent/701-1)" timeout; gate_mark 3 "$(sha_of agent/701-1)" timeout; } | jq -s . > "$S/comments-1501.json"
 before="$(feat_tip)"; gate
-[ "$(git --git-dir="$S/origin.git" rev-list --count "$before..$(feat_tip)")" = 2 ] && ! wrote "labels[]=autopilot-hold" \
-  && pass "earlier timeouts are not held against a PR" || { fail "a timeout counted against the PR"; cat "$S/out.txt" >&2; }
+[ "$(feat_tip)" = "$before" ] && ! wrote dispatches && wrote "issues/701/labels -f labels[]=autopilot-hold" \
+  && pass "two timeouts at this head already: held, not tried again" || { fail "a third timeout try"; cat "$S/out.txt" >&2; }
+scenario timeout4; set_pr 1501 agent/701-1 "$FEAT"; set_pr 1500 agent/700-1 "$FEAT"; done_prs
+{ paid 1 "$(sha_of agent/701-1)"; gate_mark 2 "$(sha_of agent/701-1)" timeout; } | jq -s . > "$S/comments-1501.json"
+before="$(feat_tip)"; gate
+[ "$(git --git-dir="$S/origin.git" rev-list --count "$before..$(feat_tip)")" = 2 ] \
+  && pass "one earlier timeout does not send a PR alone" || { fail "a timeout counted as a red try"; cat "$S/out.txt" >&2; }
 scenario light; set_pr 1501 agent/701-1 "$FEAT"; done_prs
 echo '{"jobs": [{"name": "Changed crate tests (light set)", "conclusion": "success"}]}' > "$S/jobs.json"
 before="$(feat_tip)"; gate
@@ -353,13 +394,149 @@ echo other > "$S/mover/other.txt"; gitq -C "$S/mover" add . && gitq -C "$S/mover
 printf 'git -C "%s" push -q origin HEAD:refs/heads/%s\n' "$S/mover" "$FEAT" > "$S/on_dispatch.sh"
 gate
 [ "$(rc)" = 0 ] && [ "$(git --git-dir="$S/origin.git" log --format=%s -1 "$(feat_tip)^")" = "someone else" ] \
-  && [ "$(git --git-dir="$S/origin.git" log --format=%s -1 "$(feat_tip)")" = "Story of agent/701-1 (PR 1501)" ] && grep -q "restart 1 of 2" "$S/out.txt" \
+  && [ "$(git --git-dir="$S/origin.git" log --format=%s -1 "$(feat_tip)")" = "Story of agent/701-1 (PR 1501)" ] && grep -q "restart 1 of 2" "$S/out.txt" && [ -z "$(gate_branches)" ] \
   && pass "feat moved during the checks: started over on the new tip and landed there (never forced)" || { fail "feat moving was not handled"; cat "$S/out.txt" >&2; }
 scenario headmoved; set_pr 1501 agent/701-1 "$FEAT"; done_prs
 jq '.head.sha = "cccccccccccccccccccccccccccccccccccccccc"' "$S/pull-1501.json" > "$S/x" && mv "$S/x" "$S/pull-1501.json"
 before="$(feat_tip)"; gate
-[ "$(rc)" = 1 ] && [ "$(feat_tip)" = "$before" ] && grep -q "started over 2 times" "$S/out.txt" && [ "$(grep -c 'pushed feat/gate-' "$S/out.txt")" = 3 ] \
+[ "$(rc)" = 1 ] && [ "$(feat_tip)" = "$before" ] && grep -q "started over 2 times" "$S/out.txt" && [ "$(grep -c 'pushed feat/gate-' "$S/out.txt")" = 3 ] && [ -z "$(gate_branches)" ] \
   && pass "a head that moved during the checks: never landed; at most two restarts" || { fail "a moved head"; cat "$S/out.txt" >&2; }
+
+# ---- the review: only the bot's own comment, and only its publisher-written Head: line (line 3)
+scenario forged; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+jq -n --arg h "$(sha_of agent/701-1)" '[{id: 5, user: {login: "someone"}, created_at: "2026-12-19T09:00:05Z",
+  body: ("Automated review (opus, API)\n\nHead: " + $h + "\n\nMust-fix: none.\n\nVERDICT: APPROVE\n")}]' > "$S/comments-1501.json"
+not_ready "the only approval is a forged Automated review comment by another user"
+scenario headtext; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+jq -n --arg h "$(sha_of agent/701-1)" '[{id: 5, user: {login: "github-actions[bot]"}, created_at: "2026-12-19T09:00:05Z",
+  body: ("Automated review (opus, API)\n\nSummary.\n\nHead: " + $h + "\n\nVERDICT: APPROVE\n")}]' > "$S/comments-1501.json"
+not_ready "the Head: line is in the reviewer's text, not at line 3"
+scenario headtext2; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+jq -n --arg h "$(sha_of agent/701-1)" --arg o "$(sha_of agent/700-1)" '[{id: 5, user: {login: "github-actions[bot]"}, created_at: "2026-12-19T09:00:05Z",
+  body: ("Automated review (opus, API)\n\nHead: " + $o + "\n\nHead: " + $h + "\n\nVERDICT: APPROVE\n")}]' > "$S/comments-1501.json"
+not_ready "line 3 names another head and a later Head: line names this one"
+
+# ---- the runs: only this branch and sha, the latest run of each check, all three present
+scenario otherbranch; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'ci.yml completed failure\nui-checks.yml completed success\nscript-tests.yml completed success\n' > "$S/checks.state"
+echo '[{"id": 900, "path": ".github/workflows/ci.yml", "head_branch": "agent/701-1", "head_sha": "GATE", "status": "completed", "conclusion": "success", "created_at": "2026-12-19T11:00:00Z"}]' > "$S/extra-runs.json"
+before="$(feat_tip)"; gate
+[ "$(feat_tip)" = "$before" ] && [ "$(rc)" = 1 ] && pass "a later green run at the same sha on another branch does not count" || { fail "another branch's run was counted"; cat "$S/out.txt" >&2; }
+scenario othersha; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'ui-checks.yml completed success\nscript-tests.yml completed success\n' > "$S/checks.state"
+# "stray": the stub returns it whatever sha was asked for; the gate must still not count it.
+echo '[{"id": 900, "path": ".github/workflows/ci.yml", "head_branch": "GATE", "head_sha": "dddddddddddddddddddddddddddddddddddddddd", "stray": true, "status": "completed", "conclusion": "success", "created_at": "2026-12-19T11:00:00Z"}]' > "$S/extra-runs.json"
+before="$(feat_tip)"; gate GATE_WAIT_MINUTES=0
+[ "$(feat_tip)" = "$before" ] && pass "a green CI at another sha does not count (CI missing here: nothing lands)" || { fail "another sha's run was counted"; cat "$S/out.txt" >&2; }
+scenario latestgreen; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'ci.yml completed failure\nui-checks.yml completed success\nscript-tests.yml completed success\nci.yml completed success\n' > "$S/checks.state"
+before="$(feat_tip)"; gate
+[ "$(feat_tip)" != "$before" ] && pass "the latest run of a check wins: a red then a green CI lands" || { fail "an older red run outweighed the latest green"; cat "$S/out.txt" >&2; }
+scenario latestred; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'ci.yml completed success\nui-checks.yml completed success\nscript-tests.yml completed success\nci.yml completed failure\n' > "$S/checks.state"
+before="$(feat_tip)"; gate
+[ "$(feat_tip)" = "$before" ] && [ "$(rc)" = 1 ] && pass "the latest run of a check wins: a green then a red CI does not land" || { fail "an older green run outweighed the latest red"; cat "$S/out.txt" >&2; }
+scenario onemissing; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'ci.yml completed success\nui-checks.yml completed success\n' > "$S/checks.state"
+before="$(feat_tip)"; gate GATE_WAIT_MINUTES=0
+[ "$(feat_tip)" = "$before" ] && grep -q "script-tests.yml: missing" "$S/bodies.md" && pass "one check with no run: nothing lands" || { fail "a missing check landed"; cat "$S/out.txt" >&2; }
+
+# ---- superseded: only the same story, never a prefix-near one
+scenario nearstory; set_pr 1500 agent/70-1 "$FEAT"; pr_obj 1400 agent/700-1 "$FEAT" github-actions[bot] review:none >> "$S/pulls.lines"; done_prs
+paid 1 "$(sha_of agent/700-1)" CHANGES | jq -s . > "$S/comments-1400.json"; printf '*repos/o/r/issues/1400/comments*\tcomments-1400.json\n' >> "$S/routes"
+gate
+[ "$(rc)" = 0 ] && wrote "pulls/1500 -f state=closed" && ! wrote "pulls/1400 -f state=closed" \
+  && pass "landing story 70 leaves the older open PR of story 700 open" || { fail "a prefix-near story was closed"; cat "$S/out.txt" >&2; }
+
+# ---- the name check: the title, a trailer, a file name, a line that starts with "++ "
+leak_case() { # name branch pr issue
+  local leaked=""
+  before="$(feat_tip)"; gate
+  for f in "$S/out.txt" "$S/bodies.md" "$S/writes.log" "$S/summary.md"; do grep -qi globex "$f" 2> /dev/null && leaked=1; done
+  if [ "$(feat_tip)" = "$before" ] && [ -z "$(gate_branches)" ] && ! wrote dispatches && wrote "issues/$4/labels -f labels[]=autopilot-hold" && [ -z "$leaked" ]; then
+    pass "the name check: $1 holds the PR, nothing pushed, the name printed nowhere"
+  else
+    fail "the name check missed $1"; cat "$S/out.txt" >&2
+  fi
+}
+scenario ltitle; set_pr 1501 agent/701-1 "$FEAT"; jq -c '.title = "Globex rollout"' "$S/pulls.lines" > "$S/x" && mv "$S/x" "$S/pulls.lines"; done_prs
+leak_case "the PR title (the commit message)" agent/701-1 1501 701
+scenario ltrailer; set_pr 1505 agent/705-1 "$FEAT"; done_prs
+leak_case "a trailer of a commit" agent/705-1 1505 705
+scenario lpath; set_pr 1506 agent/706-1 "$FEAT"; done_prs
+leak_case "a file name" agent/706-1 1506 706
+scenario lplus; set_pr 1507 agent/707-1 "$FEAT"; done_prs
+leak_case "a line of the file that starts with ++" agent/707-1 1507 707
+scenario author; set_pr 1501 agent/701-1 "$FEAT"; done_prs; gate
+[ "$(git --git-dir="$S/origin.git" log -1 --format='%an <%ae>' "$(feat_tip)")" = "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>" ] \
+  && pass "the squash is authored by the Actions bot, not by a name the agent chose" || fail "the squash author is not the bot"
+
+# ---- before the fast-forward: every PR is read again whole; the workflow state is the in-flight stop
+during_wait() { # name: a hook run at the first dispatch changes a fixture
+  before="$(feat_tip)"; gate
+  if [ "$(feat_tip)" = "$before" ] && [ -z "$(gate_branches)" ] && grep -q "no longer ready" "$S/out.txt"; then pass "during the wait: $1 stops the landing"
+  else fail "landed although $1 during the wait"; cat "$S/out.txt" >&2; fi
+}
+scenario w1; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'jq %s "%s" > "%s/x" && mv "%s/x" "%s"\n' "'.labels += [{name: \"autopilot-hold\"}]'" "$S/pull-1501.json" "$S" "$S" "$S/pull-1501.json" > "$S/on_dispatch.sh"
+during_wait "a hold label on the PR"
+scenario w2; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'jq %s "%s" > "%s/x" && mv "%s/x" "%s"\n' "'.labels += [{name: \"needs-po\"}]'" "$S/issue-701.json" "$S" "$S" "$S/issue-701.json" > "$S/on_dispatch.sh"
+during_wait "a hold label on the issue"
+scenario w3; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+paid 9 "$(sha_of agent/701-1)" "CHANGES 1" | jq -s --slurpfile p "$S/comments-1501.json" '$p[0] + .' > "$S/later.json"
+printf 'cp "%s" "%s"\n' "$S/later.json" "$S/comments-1501.json" > "$S/on_dispatch.sh"
+during_wait "a later paid CHANGES on the same head"
+scenario w4; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'echo %s > "%s"\n' "'{\"state\": \"disabled_manually\"}'" "$S/wf.json" > "$S/on_dispatch.sh"
+before="$(feat_tip)"; gate
+[ "$(feat_tip)" = "$before" ] && [ -z "$(gate_branches)" ] && grep -q "stopped before the fast-forward" "$S/out.txt" \
+  && pass "the workflow disabled during the wait: nothing lands, the gate branch deleted" || { fail "a disabled workflow landed"; cat "$S/out.txt" >&2; }
+scenario w5; set_pr 1501 agent/701-1 "$FEAT"; done_prs; echo '{"state": "disabled_manually"}' > "$S/wf.json"
+before="$(feat_tip)"; gate
+[ "$(feat_tip)" = "$before" ] && [ ! -f "$S/gate_ref" ] && ! wrote dispatches && grep -q "stopped before the gate push" "$S/out.txt" \
+  && pass "the workflow disabled before the gate push: nothing pushed" || { fail "a disabled workflow pushed"; cat "$S/out.txt" >&2; }
+scenario w6; set_pr 1501 agent/701-1 "$FEAT"; done_prs; sed -i.bak '/agent-merge-gate.yml/s/wf.json/FAIL/' "$S/routes"
+before="$(feat_tip)"; gate
+[ "$(feat_tip)" = "$before" ] && ! wrote dispatches && pass "the workflow state unreadable: stopped" || { fail "an unreadable workflow state went on"; cat "$S/out.txt" >&2; }
+
+# ---- a push to feat refused for another reason: no restart, the gate branch deleted
+scenario refused; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+mkdir -p "$S/origin.git/hooks"
+printf '#!/bin/sh\nwhile read -r old new ref; do [ "$ref" != "refs/heads/%s" ] || { echo "protected" >&2; exit 1; }; done\nexit 0\n' "$FEAT" > "$S/origin.git/hooks/pre-receive"
+chmod +x "$S/origin.git/hooks/pre-receive"
+before="$(feat_tip)"; gate
+[ "$(rc)" = 1 ] && [ "$(feat_tip)" = "$before" ] && [ "$(grep -c 'pushed feat/gate-' "$S/out.txt")" = 1 ] && grep -q "did not move" "$S/out.txt" && [ -z "$(gate_branches)" ] \
+  && pass "a push to feat refused although feat did not move: no restart, nothing landed, the gate branch deleted" || { fail "a refused push"; cat "$S/out.txt" >&2; }
+
+# ---- a refused dispatch, a red run and a restart leave no gate branch
+scenario nodispatch; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+before="$(feat_tip)"; gate STUB_FAIL_DISPATCH=ui-checks.yml
+[ "$(rc)" = 1 ] && [ "$(feat_tip)" = "$before" ] && [ -z "$(gate_branches)" ] && grep -q "deleted feat/gate-" "$S/out.txt" \
+  && pass "a refused dispatch: nothing lands, the gate branch deleted" || { fail "a refused dispatch left a gate branch"; cat "$S/out.txt" >&2; }
+
+# ---- the not-ready marker: once per head, only for a head with a paid review
+scenario marker; set_pr 1501 agent/701-1 "$FEAT"; pr_obj 1501 agent/701-1 "$FEAT" github-actions[bot] review:none > "$S/pulls.lines"; done_prs
+gate
+[ "$(grep -c '^Merge gate: not ready' "$S/bodies.md")" = 1 ] && grep -q "^Head: $(sha_of agent/701-1)" "$S/bodies.md" \
+  && pass "a head with a paid review the gate refuses gets one not-ready marker" || { fail "no not-ready marker"; cat "$S/out.txt" >&2; }
+{ jq '.[0]' "$S/comments-1501.json"; jq -n --arg h "$(sha_of agent/701-1)" '{id: 7, user: {login: "github-actions[bot]"}, created_at: "2026-12-19T09:40:00Z", body: ("Merge gate: not ready\n\nHead: " + $h + "\n\nx\n")}'; } | jq -s . > "$S/x" && mv "$S/x" "$S/comments-1501.json"
+: > "$S/bodies.md"; gate
+[ ! -s "$S/bodies.md" ] && pass "the not-ready marker is written once per head" || fail "the not-ready marker was written again"
+scenario nomarker; set_pr 1501 agent/701-1 "$FEAT"; done_prs; paid 1 "$(sha_of agent/700-1)" | jq -s . > "$S/comments-1501.json"
+gate
+[ ! -s "$S/bodies.md" ] && pass "a head with no paid review of its own gets no marker" || fail "a marker on a head the autopilot would not start the gate for"
+scenario wait1; set_pr 1501 agent/701-1 "$FEAT"; done_prs; echo '[{"context": "agent-precheck", "state": "pending"}]' > "$S/statuses.json"
+gate
+[ ! -s "$S/bodies.md" ] && pass "a precheck status not yet success leaves no marker (the autopilot reruns the precheck)" || fail "a marker for a precheck status"
+
+# ---- the cleanup step: drops every recorded gate branch and cancels its runs
+scenario cleanup; gitq -C "$S/clone" push -q origin "$(sha_of agent/701-1):refs/heads/feat/gate-aaaaaaaaaaaa"
+echo "feat/gate-aaaaaaaaaaaa $(sha_of agent/701-1)" > "$S/branches.txt"
+echo "feat/gate-aaaaaaaaaaaa" > "$S/gate_ref"; printf 'ci.yml in_progress -\n' > "$S/checks.state"
+gate GATE_CLEANUP=true GATE_BRANCHES_FILE="$S/branches.txt" GATE=off ACTOR= AUTOPILOT_LEAK_EXTRA=
+[ "$(rc)" = 0 ] && [ -z "$(gate_branches)" ] && wrote "actions/runs/501/cancel" \
+  && pass "cleanup: a recorded gate branch is deleted and its runs cancelled (after a cancel or a job timeout)" || { fail "cleanup"; cat "$S/out.txt" >&2; }
 
 # ---- an unreadable PR list
 scenario nolist; set_pr 1501 agent/701-1 "$FEAT"; done_prs; sed -i.bak '/pulls?state/s/pulls.json/FAIL/' "$S/routes"
@@ -378,6 +555,10 @@ if [ -f "$WF" ]; then
     && grep -q "AUTOPILOT_LEAK_EXTRA: \${{ secrets.AUTOPILOT_LEAK_EXTRA }}" "$WF" && grep -q "TRIGGERING_ACTOR: \${{ github.triggering_actor }}" "$WF" \
     && pass "workflow: kill switch, the script from main, no stored credentials, the name pattern and the actors passed" || fail "workflow: wiring"
   ! grep -E "uses: [^ ]+@" "$WF" | grep -vqE "@[0-9a-f]{40}( |$)" && pass "workflow: every action pinned to a full sha" || fail "workflow: an action not pinned"
+  awk '/name: Drop the gate branches/ { p = 1 } p' "$WF" > "$base/cleanup-step.txt"
+  grep -q "if: always()" "$base/cleanup-step.txt" && grep -q "GATE_CLEANUP: 'true'" "$base/cleanup-step.txt" && grep -q "GATE_BRANCHES_FILE" "$WF" \
+    && [ "$(grep -c 'GATE_BRANCHES_FILE: ${{ runner.temp }}/gate-branches.txt' "$WF")" = 2 ] \
+    && pass "workflow: a last step drops the recorded gate branches even after a cancel or a timeout" || fail "workflow: no cleanup step"
 else
   fail "no workflow file"
 fi

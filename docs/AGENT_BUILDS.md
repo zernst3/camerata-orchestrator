@@ -510,7 +510,10 @@ the owner in this repository, one step per pass:
    brief from its Must-fix section. A paid APPROVE whose `Head:` line is the current head starts the
    merge gate (below) while the repository variable `GATE` is `on`: at most one gate run queued, none
    within 15 minutes of the last one. An approval with no `Head:` line for the head (one written before
-   paid reviews carried it) or one that needs a Fable final waits for the owner.
+   paid reviews carried it) or one that needs a Fable final waits for the owner. The `Head:` line counts
+   only as the comment's third line, where the publisher writes it. A head the gate marked
+   `Merge gate: not ready` is not sent to it again, and one it marked `Merge gate: timeout` waits an
+   hour.
 4. Issues labeled `queue:night`, `refined` and `agent-build` with no open agent PR get a first round on
    `feat/audit-report-export`, lowest `rank:<n>` label first, then by issue number.
 
@@ -554,53 +557,77 @@ stacked PRs from before one PR per story), and:
 
 - no `autopilot-hold`, `needs-po`, `prereview-stuck`, `needs-fable-final` or `review:changes` label on the
   PR, the label `review:approve` on it, and no hold label on its issue (an issue the owner opened);
-- the latest paid review (`Automated review (` by the Actions bot) has a `Head:` line equal to the
-  current head, no `HEAD MOVED`, no `needs fable final` line and exactly one `VERDICT: APPROVE`;
+- the latest paid review (`Automated review (` by the Actions bot) has `Head: <current head>` as its
+  third line, where the publisher writes it (the same line in the reviewer's own text does not count),
+  no `HEAD MOVED`, no `needs fable final` line and exactly one `VERDICT: APPROVE`;
 - the latest `agent-precheck` status at the head is success;
 - Red first is success when the issue is labeled `check:script`, by the review gate's own rule
   (`red_first_state` in `scripts/agent-review-lib.sh`; a stacked round uses its first round's head).
 
 The newest PR per issue is taken, oldest issue first, up to `GATE_MAX_BATCH` (repository variable,
-default 4, at most 8).
+default 4, at most 8). A PR with a paid review of its current head that is not ready gets one
+`Merge gate: not ready` comment for that head (with `Head:` on its third line), and the autopilot does
+not start the gate for that head again; a new head or the owner clears it. A precheck that is not yet
+success leaves no such comment, since the autopilot runs the precheck itself.
 
 **What one run does.**
 
 1. Squashes each ready PR onto the integration branch tip, one commit each: the PR title and number,
    the source head and the trailers of its commits. The squashes happen in a worktree of their own.
+   The Actions bot is the author and the committer of each squash; the agent's commits keep theirs on
+   the agent branch.
 2. A PR that does not apply is never resolved by the gate. When it does not apply on the bare tip
    either, the gate comments `Merge gate: conflict` and sets the PR's `agent-precheck` status to
    failure, so the autopilot runs the precheck again (check 7, merge-tree) and sends the PR back for a
    round. One that only conflicts with an earlier PR of the batch waits for the next batch.
-3. The name check: the added lines and the commit message of each squash are matched against the
-   secret `AUTOPILOT_LEAK_EXTRA` (one extended regex, case-insensitive). A hit drops the PR, holds its
+3. The name check: the file paths (old and new names), the added lines and the commit message with its
+   trailers of each squash are matched against the secret `AUTOPILOT_LEAK_EXTRA` (one extended regex,
+   case-insensitive). The diff headers are dropped by their position in the diff, so an added line
+   that itself starts with `++ ` is still checked. A hit drops the PR, holds its
    issue and comments without the matched text; the text is printed nowhere. An empty or broken
    pattern refuses the whole run. Personal paths, `#[ignore]` on bug tests and fmt are not checked
    again here: the full CI at the gate sha runs those gates (`paths`, `ignores`, `fmt`).
-4. Pushes the batch tip to a new branch `feat/gate-<12 hex>` (never forced, never reused), dispatches
+4. Reads its own workflow's state (the in-flight stop below), writes the branch name down for the
+   cleanup step, then pushes the batch tip to a new branch `feat/gate-<12 hex>` (never forced, never
+   reused), dispatches
    `ci.yml` (no scope input: the full suite), `ui-checks.yml` and `script-tests.yml` on it and waits for
    all three (`GATE_WAIT_MINUTES`, default 240, polled every minute). A green CI run counts only when
    it is the full suite (its light set job did not run green); jobs that cannot be read are asked
    again, never read as green.
-5. Green: reads each PR again (open, same head) and fast-forwards the integration branch to that exact
-   sha with a plain push. If the branch moved (a push is rejected) or a head moved, it starts over on
-   the new tip, at most twice. Each PR is then closed with a `Merge gate: landed` comment that names
-   its commit and lists the three runs, older open rounds of the same story are closed as superseded,
-   and the gate branch is deleted. The issue stays open for the owner.
+5. Green: reads each PR again whole (the PR, its labels, its issue, its comments) and runs every rule of
+   "What is ready" again, so a hold label or a later paid `CHANGES` that came during the wait stops it.
+   Then it reads the workflow's state again and fast-forwards the integration branch to that exact sha
+   with a plain push. If the branch moved (a push is rejected and the tip changed), a head moved or a
+   PR is no longer ready, it starts over on the new tip, at most twice. A push refused while the branch
+   did not move (protection, a hook, a lost token) stops the run, red. Each PR is then closed with a
+   `Merge gate: landed` comment that names its commit and lists the three runs, older open rounds of
+   the same story (the same issue number, exactly: `agent/70-1` is not a round of story 700) are
+   closed as superseded, and the gate branch is deleted. The issue stays open for the owner.
 6. Red: each PR gets a comment with the failing workflows, jobs and run links. In a batch the comment
    is `Merge gate: red-batch` and that PR goes alone next time (with no batch to blame, one PR at a
    time is the cheap way to find the cause). Alone, it is `Merge gate: red-alone` and the issue is
    held. A second red-batch at the same head holds it too.
-7. Timed out: no comment and nothing counted against the PRs (on 2026-12-16 to 12-18 the gate CI took
-   55 to 251 minutes, most of it waiting for x64 runners, up to 105 minutes in the queue). The next
-   run tries again.
+7. Timed out: each PR gets a `Merge gate: timeout` comment for its head. A timeout is mostly the queue
+   (on 2026-12-16 to 12-18 the gate CI took 55 to 251 minutes, most of it waiting for x64 runners, up
+   to 105 minutes in the queue), so it does not send a PR alone; but the autopilot waits an hour after
+   a timeout before it starts the gate for that head again, and the gate holds the issue after
+   `GATE_MAX_TIMEOUTS` (2) timeouts at one head, so a head cannot loop forever.
 8. Red or timed out: the gate's own runs still going at that sha are cancelled, so a red CI does not
    leave a 95 minute UI run behind it. The run is red; nothing reaches the integration branch.
+9. The gate branch is deleted on every exit after its push: landed, red, timed out, a restart, a
+   dispatch or a push refused. The workflow's last step (`if: always()`) deletes every branch the run
+   wrote down and cancels its runs, which covers a cancelled run and a step or job timeout.
 
 Every GitHub answer that fails or does not parse refuses that PR; the open PR list unreadable ends the
 run. The gate never pushes a sha whose three checks it did not see green.
 
 **Settings.** The repository variable `GATE` is the kill switch: a real run happens only while it is
-exactly `on` (`gh variable set GATE --body off`). A dry run (`dry`) squashes locally, prints the plan
+exactly `on` (`gh variable set GATE --body off`). It is read when a run starts, and the job token cannot
+read repository variables, so to stop a run in flight disable the workflow
+(`gh workflow disable agent-merge-gate.yml`, later `gh workflow enable`): the gate reads its workflow's
+state right before the gate push and again right before the fast-forward and stops unless it is
+`active` (an unreadable state stops it too). Cancelling the run also works; its last step then deletes
+the gate branch. A dry run (`dry`) squashes locally, prints the plan
 and pushes, dispatches and writes nothing, whatever `GATE` says. `GATE_MAX_BATCH` caps a batch and
 `GATE_WAIT_MINUTES` the wait for the checks (both repository variables).
 Only the owner may start a run: the script refuses unless the actor and the triggering actor are the

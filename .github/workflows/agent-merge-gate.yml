@@ -10,7 +10,11 @@ name: Agent merge gate
 # current head, or by hand from the Actions tab (`dry` prints the plan and changes nothing).
 #
 # Kill switch: a real run happens only while the repository variable GATE is exactly `on`
-# (gh variable set GATE --body off stops it). A dry run changes nothing and runs regardless.
+# (gh variable set GATE --body off stops the next run). A dry run changes nothing and runs regardless.
+# GATE is read when a run starts, and the job token cannot read variables, so a run in flight is
+# stopped by disabling this workflow (gh workflow disable agent-merge-gate.yml): the script reads the
+# workflow's state right before its gate push and again right before the fast-forward. It stops
+# unless that is `active`. Cancelling the run stops it too; the last step then deletes its gate branch.
 #
 # Trust: the job token does every write (push, dispatch, comment, label, status). The integration
 # branch has no branch protection and no ruleset, so the job token may push it; the pushes are never
@@ -43,7 +47,8 @@ jobs:
     if: vars.GATE == 'on' || inputs.dry
     runs-on: ubuntu-latest
     # The checks wait up to GATE_WAIT_MINUTES (240), and a moved branch starts them over at most
-    # twice; the script starts no attempt that could outrun GATE_BUDGET_MINUTES (330).
+    # twice; the script starts no attempt that could outrun GATE_BUDGET_MINUTES (330). The gate step
+    # stops at 340 minutes so the cleanup step still has time inside the job's 350.
     timeout-minutes: 350
     permissions:
       contents: write
@@ -59,6 +64,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Merge gate
+        timeout-minutes: 340
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -70,4 +76,19 @@ jobs:
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DRY: ${{ inputs.dry && 'true' || 'false' }}
+          # Each gate branch is written here before it is pushed, for the cleanup step.
+          GATE_BRANCHES_FILE: ${{ runner.temp }}/gate-branches.txt
+        run: bash scripts/agent-merge-gate.sh
+      # Drop the gate branches: the script deletes its gate branch on every exit it reaches, and this
+      # step covers the ones it does not (a cancelled run, a step or job timeout, a crash). It cancels
+      # the branch's runs that are still going and deletes the branch; a branch already gone is fine.
+      # It reads no PR and writes nothing else.
+      - name: Drop the gate branches
+        if: always()
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GATE_CLEANUP: 'true'
+          GATE_BRANCHES_FILE: ${{ runner.temp }}/gate-branches.txt
         run: bash scripts/agent-merge-gate.sh
