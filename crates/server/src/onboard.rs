@@ -4899,11 +4899,8 @@ async fn settle_dirty(
         return;
     }
     async fn run(dir: &std::path::Path, args: &[&str]) -> Option<std::process::Output> {
-        let mut cmd = tokio::process::Command::new("git");
-        cmd.args(crate::workspace::GIT_NO_REPO_COMMANDS)
-            .args(args)
-            .current_dir(dir)
-            .kill_on_drop(true);
+        let mut cmd = crate::workspace::git_command(Some(dir), crate::workspace::GitEnv::Isolated);
+        cmd.args(args);
         cmd.output().await.ok().filter(|o| o.status.success())
     }
     // Any failure to ask leaves the tree dirty: the safe answer.
