@@ -185,12 +185,16 @@ fn open_saved_queue() -> Stack {
     let stack = Stack::open_app(QUEUE_CONTROLS);
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
+    let before = stack.mark();
     // The saved draft asks whether to carry on with it.
     stack.click("button", "Continue where you left off");
     stack.wait_for(
         "the saved inspection's Queue tab",
         "T.all('.kind-tab').some(e => e.textContent.includes('Queue'))",
     );
+    // A group decision reads the release gate first (#615): wait for that read to land, so a
+    // click on the header cannot race the gate and be refused with nothing decided.
+    stack.settle(before, &["/review/export-gate"]);
     stack.click(".kind-tab", "Queue");
     stack.wait_for(
         "the deviation rule's header",
