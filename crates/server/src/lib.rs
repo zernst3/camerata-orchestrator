@@ -2223,7 +2223,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/uow/:story_id/pr", get(uow_pr_get))
         .route(
             "/api/uow/:story_id/pr/comment",
-            post(uow_pr_comment).layer(delivery_gate),
+            // The route-table test counts this exact clone on every guarded route.
+            #[allow(clippy::redundant_clone)]
+            post(uow_pr_comment).layer(delivery_gate.clone()),
         )
         .route("/api/uow/:story_id/pr/resolve", post(uow_pr_resolve))
         .route(
