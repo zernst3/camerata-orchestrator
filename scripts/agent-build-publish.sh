@@ -58,6 +58,10 @@ decide_round() {
   [[ "$BASE" =~ ^agent/${ISSUE}-[0-9]{1,20}$ ]] || return 0
   # The same trust rule as the review scripts (scripts/agent-review-lib.sh), narrowed to the Actions
   # bot: only a PR this workflow opened from this repository is ever pushed onto.
+  # Its base is a non-agent branch, or an earlier round of this same story: stories built before one
+  # PR per story (2026-12-18) are chains of PRs, each on the previous round's branch, and a round onto
+  # the newest link must update that PR instead of opening yet another one. Another story's agent
+  # branch is never accepted.
   if ! pulls="$(gh api "repos/${REPO}/pulls?head=${REPO%%/*}:${BASE}&state=open")" \
     || ! printf '%s' "$pulls" | jq -e 'type == "array"' > /dev/null 2>&1; then
     return 1
@@ -71,15 +75,17 @@ decide_round() {
     add_note "${count} open pull requests are on ${BASE}, so this is not a fix round onto an existing pull request: a new draft pull request is opened."
     return 0
   fi
-  if ! printf '%s' "$pulls" | jq -e --arg repo "$REPO" --arg base "$BASE" '.[0]
+  if ! printf '%s' "$pulls" | jq -e --arg repo "$REPO" --arg base "$BASE" --arg issue "$ISSUE" '.[0]
       | (.state // "") == "open"
         and (.head.ref // "") == $base
         and (.head.repo.full_name // "") == $repo
         and (.user.login // "") == "github-actions[bot]"
         and ((.base.ref // "") | test("^[A-Za-z0-9._/-]{1,200}$"))
-        and ((.base.ref // "") | startswith("agent/") | not)
+        and ((.base.ref // "") as $b
+          | ($b | startswith("agent/") | not)
+            or (($b | test("^agent/" + $issue + "-[0-9]{1,20}$")) and $b != $base))
         and ((.number // "") | tostring | test("^[0-9]{1,9}$"))' > /dev/null 2>&1; then
-    add_note "The open pull request on ${BASE} was not opened by this workflow from this repository onto a non-agent base, so this is not a fix round onto an existing pull request: a new draft pull request is opened."
+    add_note "The open pull request on ${BASE} was not opened by this workflow from this repository onto a non-agent base or an earlier round of this story, so this is not a fix round onto an existing pull request: a new draft pull request is opened."
     return 0
   fi
   fix_pr="$(printf '%s' "$pulls" | jq -r '.[0].number | tostring')" || return 1

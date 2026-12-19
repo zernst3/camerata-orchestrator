@@ -482,6 +482,20 @@ grep -qF 'Built by the agent-build workflow, run 555' "$base/precheck-body.txt" 
 grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "fix round: no usage comment"
 grep -qF 'pull request 42' "$base/comments.log" || fail "fix round: the usage comment does not name the existing PR"
 
+# (a2) a story from before one PR per story: the open PR on FIX is the newest link of a chain, its base
+# an earlier round of the same story (agent/7-333). The round still updates that PR: a fast-forward
+# onto FIX, no new PR, a comment on PR 42, the precheck against the PR's own base, Red first on feat.
+fix_setup; git push -q origin "$START:refs/heads/agent/7-333"; git fetch -q origin
+pulls_answer 'github-actions[bot]' o/r agent/7-333
+fix_publish || fail "chained fix round: publish failed: $(cat "$base/out")"
+[ "$(origin_ref "$FIX")" = "$FIX_TIP" ] || fail "chained fix round: $FIX was not moved to the new tip"
+[ "$(origin_ref agent/7-555)" = none ] || fail "chained fix round: a new branch agent/7-555 was pushed"
+grep -q '\[pr\] \[create\]' "$base/gh.log" && fail "chained fix round: a second PR was opened"
+grep -qF '[pr] [comment] [42] [--repo] [o/r] [--body-file]' "$base/gh.log" || fail "chained fix round: no comment on the existing PR"
+[ "$(cat "$base/precheck-base.txt")" = "origin/agent/7-333" ] || fail "chained fix round: the precheck base is $(cat "$base/precheck-base.txt"), not the PR's base origin/agent/7-333"
+grep -qF "[workflow] [run] [red-first.yml] [--repo] [o/r] [--ref] [feat/audit-report-export] [-f] [pr=42] [-f] [head=$FIX_TIP]" "$base/gh.log" || fail "chained fix round: red-first.yml was not dispatched on feat for PR 42"
+reset_origin
+
 # (b) FIX moved since the build started: the fast-forward push is rejected, nothing else is pushed,
 # no PR, no comment on the PR, no dispatch, a note, a red run. Once with a stale clone (the push is the
 # only guard) and once with the move fetched.
@@ -539,7 +553,11 @@ not_fix() { # <label>: a first round, FIX untouched, a new PR
 fix_setup; pulls_answer zernst3 o/r "$BASE"; not_fix "a PR by the owner, not the bot"
 fix_setup; pulls_answer someone o/r "$BASE"; not_fix "a PR by a stranger"
 fix_setup; pulls_answer 'github-actions[bot]' evil/r "$BASE"; not_fix "a PR from a fork"
-fix_setup; pulls_answer 'github-actions[bot]' o/r agent/7-333; not_fix "a PR whose base is an agent branch"
+fix_setup; pulls_answer 'github-actions[bot]' o/r agent/8-333; not_fix "a PR whose base is another story's agent branch"
+fix_setup; pulls_answer 'github-actions[bot]' o/r agent/7-333/x; not_fix "a PR whose base is not a plain agent branch name"
+fix_setup; pulls_answer 'github-actions[bot]' o/r "$FIX"; not_fix "a PR whose base is its own head"
+fix_setup; pulls_answer 'github-actions[bot]' o/r agent/70-333; not_fix "a PR whose base is a prefix-near story's branch"
+fix_setup; pulls_answer 'github-actions[bot]' o/r agent/7-abc; not_fix "a PR whose base has a non-numeric round"
 fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE" agent/7-999; not_fix "a PR whose head is another branch"
 fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE"
 sed 's/^\[\(.*\)\]$/[\1,\1]/' "$base/pulls.json" > "$base/pulls2.json"; mv "$base/pulls2.json" "$base/pulls.json"
