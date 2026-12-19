@@ -11,8 +11,10 @@
 //! holds for every way out of the body, the ones added later included, and for a panic (the
 //! panic guard's own `fail` is held the same way).
 //!
-//! The cockpit's Stop is not one of these ends: [`JobStore::cancel`] marks the job cancelled at
-//! the click, while the body is still on its way out.
+//! The cockpit's Stop is held the same way (#947): [`JobStore::cancel`] marks a job whose body is
+//! running "stopping" at the click, while the body is still on its way out (it cancels each live
+//! batch at the provider with the run's lock held), and [`JobStore::release_end`] switches it to
+//! "cancelled" once the lock is free.
 
 #[cfg(test)]
 use std::sync::Arc;
@@ -71,7 +73,8 @@ impl JobStore {
     }
 
     /// The body of job `id` has ended and let go of what it held: stop holding its end and apply
-    /// the end it asked for, if any.
+    /// the end it asked for, if any. A job the cockpit's Stop left reading "stopping" reads
+    /// "cancelled" from here (#947): the run's lock is free now, so "Run what remains" can start.
     pub(crate) fn release_end(&self, id: &str) {
         let held = self
             .job_meta
@@ -86,6 +89,12 @@ impl JobStore {
             Some(HeldEnd::Finish(report)) => self.finish(id, *report),
             Some(HeldEnd::Fail(message)) => self.fail(id, message),
             None => {}
+        }
+        // A stop asked while the body ran: the end it asked for was not applied (a stopping job
+        // keeps no report and no failure), and the job reads its end now.
+        if self.stopping_to_cancelled(id) {
+            self.release_preview_corpus(id);
+            self.ended(id);
         }
     }
 
@@ -206,18 +215,87 @@ mod tests {
         assert_eq!(store.get(&id).unwrap().status, "done");
     }
 
-    /// The cockpit's Stop marks the job cancelled at the click, held end or not, and an end the
-    /// body asks for afterwards never takes it back.
+    /// #947: the cockpit's Stop on a job whose body runs reads "stopping" until the body has let
+    /// go (its end released), then "cancelled"; an end the body asks for meanwhile never takes
+    /// the stop back, and the job reads its end (the hook) only at the release.
     #[test]
-    fn a_cancel_is_not_held_and_stays_cancelled() {
+    fn a_stop_reads_stopping_until_the_end_is_released_then_cancelled() {
+        let store = JobStore::new();
+        let id = store.create("scan", None);
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let _hook = {
+            let seen = seen.clone();
+            store.on_end_for_tests(Arc::new(move |_, job| {
+                seen.lock().unwrap().push(job.status.clone());
+            }))
+        };
+        store.hold_end(&id);
+        store.cancel(&id);
+        assert!(store.is_cancel_requested(&id));
+        assert_eq!(store.get(&id).unwrap().status, "stopping");
+        // A second click changes nothing.
+        store.cancel(&id);
+        assert_eq!(store.get(&id).unwrap().status, "stopping");
+        store.finish(&id, report());
+        let job = store.get(&id).unwrap();
+        assert_eq!(job.status, "stopping");
+        assert!(job.report.is_none());
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "a stopping job has not ended"
+        );
+        store.release_end(&id);
+        let job = store.get(&id).unwrap();
+        assert_eq!(job.status, "cancelled");
+        assert!(job.report.is_none(), "no report written onto a stopped job");
+        assert_eq!(*seen.lock().unwrap(), vec!["cancelled".to_string()]);
+    }
+
+    /// A body that ends on the stop without asking for any end still switches the job to
+    /// "cancelled" at the release, and a failure it asks for leaves no message.
+    #[test]
+    fn a_stopped_body_with_no_end_or_a_failure_reads_cancelled_at_the_release() {
+        let store = JobStore::new();
+        let quiet = store.create("scan", None);
+        store.hold_end(&quiet);
+        store.cancel(&quiet);
+        store.release_end(&quiet);
+        assert_eq!(store.get(&quiet).unwrap().status, "cancelled");
+
+        let failing = store.create("scan", None);
+        store.hold_end(&failing);
+        store.cancel(&failing);
+        store.fail(&failing, "the provider could not be reached");
+        store.release_end(&failing);
+        let job = store.get(&failing).unwrap();
+        assert_eq!(job.status, "cancelled");
+        assert!(job.message.is_none());
+    }
+
+    /// A Stop that lands after the body let go reads "cancelled" at once: nothing holds the run.
+    #[test]
+    fn a_stop_after_the_release_reads_cancelled_at_once() {
         let store = JobStore::new();
         let id = store.create("scan", None);
         store.hold_end(&id);
+        store.release_end(&id);
         store.cancel(&id);
         assert_eq!(store.get(&id).unwrap().status, "cancelled");
-        store.finish(&id, report());
+    }
+
+    /// A stopping job still counts as running for its project: its body holds the checkout until
+    /// the stop is over, so deleting the source is refused and the job is not dropped as finished.
+    #[test]
+    fn a_stopping_job_is_live_for_its_project() {
+        let store = JobStore::new();
+        let id = store.create("scan", Some("proj-a".to_string()));
+        store.hold_end(&id);
+        store.cancel(&id);
+        assert!(store.has_running_for_project("proj-a"));
+        assert_eq!(store.remove_finished_for_project("proj-a"), 0);
         store.release_end(&id);
-        assert_eq!(store.get(&id).unwrap().status, "cancelled");
+        assert!(!store.has_running_for_project("proj-a"));
+        assert_eq!(store.remove_finished_for_project("proj-a"), 1);
     }
 
     /// The hook sees the job at the instant it reads its end, and only then.

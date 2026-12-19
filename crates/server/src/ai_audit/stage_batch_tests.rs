@@ -616,6 +616,7 @@ fn settings() -> StageSettings {
         rate_limit_pause: Duration::from_secs(30),
         max_body_bytes: 192_000_000,
         per_item_usd: None,
+        cancel_timeout: crate::operator_stop::CANCEL_TIMEOUT,
     }
 }
 
