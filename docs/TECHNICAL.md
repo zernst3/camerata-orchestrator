@@ -13182,7 +13182,7 @@ by group, then by one line, and naming a source id gets the best keyword matches
 content cannot reach the prompt from anywhere else; a client-material piece is refused when the chat
 may not send it), `parse_router_reply`, `keyword_pick` (the deterministic fallback), `choose_model`
 (the chat header's pick always wins), `parse_followup` (`[[fetch: id, id]]`, `FOLLOWUP_FETCH_CAP` = 1)
-and `assemble` (never over the budget; a piece that does not fit is dropped and named). The follow-up
+and `assemble` (never over the budget; a piece that does not fit is dropped and the note names as many of the dropped ids as fit its reserve and then counts the rest with `named_within`, and a piece cut to fit counts the cut marker in its room). The follow-up
 cap counts pieces, not ids: `routed_turn` expands the named ids (a group id into its pieces, a source
 id into its best matches) and keeps at most `FOLLOWUP_MAX_PIECES` = 3 of them, then the client rule
 and the budget apply as for any piece.

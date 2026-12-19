@@ -275,3 +275,86 @@ fn a_piece_header_is_project_free_only_for_a_known_source() {
         assert!(!is_project_free_piece_header(refused), "{refused}");
     }
 }
+
+#[test]
+fn the_note_naming_dropped_pieces_cannot_push_the_prompt_past_the_budget() {
+    // Many pieces with long ids that do not fit: the note that names them is part of the prompt,
+    // so it is kept inside the reserve (it names the first few and counts the rest).
+    let mut r = Registry::new();
+    let pieces = split_markdown("big", "BIG.md", &doc(60), MAX_PIECE_TOKENS);
+    r.add_source(Source::new("big", "Big", true, false, pieces))
+        .unwrap();
+    let ids: Vec<String> = r
+        .sources()
+        .iter()
+        .flat_map(|s| s.pieces().iter().map(|p| p.id().to_string()))
+        .collect();
+    let got = r.fetch(&ids, true);
+    let budget = 1_500;
+    let out = assemble(
+        &r.directory_for_budget(true, budget),
+        "fixed",
+        got.pieces(),
+        budget,
+    );
+    assert!(out.dropped.len() > 40, "most pieces are dropped");
+    assert!(
+        estimate_tokens(&out.system) <= budget,
+        "the prompt is {} tokens over a budget of {budget}",
+        estimate_tokens(&out.system)
+    );
+    assert!(out.system.contains("more"), "the rest are counted");
+    let note = out
+        .system
+        .lines()
+        .find(|l| l.starts_with("NOTE:"))
+        .expect("the note names the dropped pieces");
+    assert!(
+        note.contains(", big:"),
+        "the named ids are separated by commas: {note}"
+    );
+}
+
+#[test]
+fn the_note_names_every_dropped_id_while_they_fit_its_reserve() {
+    let mut r = Registry::new();
+    let piece = |id: &str| PieceSpec::new(id, id, &"word ".repeat(200));
+    r.add_source(Source::new(
+        "s",
+        "Small",
+        true,
+        false,
+        vec![piece("s:a"), piece("s:b"), piece("s:c")],
+    ))
+    .unwrap();
+    let ids: Vec<String> = r.sources()[0]
+        .pieces()
+        .iter()
+        .map(|p| p.id().to_string())
+        .collect();
+    let got = r.fetch(&ids, true);
+    let out = assemble(
+        &r.directory_for_budget(true, 300),
+        "fixed",
+        got.pieces(),
+        300,
+    );
+    assert!(!out.dropped.is_empty(), "some pieces are dropped");
+    let note = out
+        .system
+        .lines()
+        .find(|l| l.starts_with("NOTE:"))
+        .expect("the note names the dropped pieces");
+    for id in &out.dropped {
+        assert!(note.contains(id), "the note names {id}: {note}");
+    }
+    assert!(
+        !note.contains("more"),
+        "all names fit, so none are counted: {note}"
+    );
+    assert!(
+        estimate_tokens(&out.system) <= 300,
+        "{}",
+        estimate_tokens(&out.system)
+    );
+}
