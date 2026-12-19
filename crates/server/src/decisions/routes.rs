@@ -337,13 +337,65 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             // another tab, say) was decided against a screen that is out of date.
             let held_now = crate::release_gate::holds::hold_set_with(&reviewed, Some(&corpus))
                 .awaiting_a_ruling;
+            // A held head's own ruling by name is posted before the place record by the same
+            // commit (#1200, #1207): a direct site decision with the same state, reason, run and
+            // decider on the place's head, which the place request leaves out. The hold it clears
+            // is this commit's own doing, not a change another tab made; any other hold change,
+            // and a head write by another tab, is still a stale screen and is refused.
+            let active = state.decisions.active(id);
+            let live = camerata_api_types::decisions::live_by_key(&active);
+            let decided_by = super::decider(&req.decided_by);
+            let run_id = if req.run_id.trim().is_empty() {
+                latest.id.clone()
+            } else {
+                req.run_id.trim().to_string()
+            };
+            let reason = req.reason.trim();
+            let place = if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
+                tree.place(node_id)
+            } else {
+                None
+            };
+            let head_ruled_by_this_commit = |key: &str| -> bool {
+                let Some(place) = place else {
+                    return false;
+                };
+                if !req.except.iter().any(|k| k == key) {
+                    return false;
+                }
+                let Some(latest_record) = live.get(key).and_then(|list| list.last()) else {
+                    return false;
+                };
+                let is_this_commit = matches!(&latest_record.scope, Scope::Site)
+                    && latest_record.inherited_from.is_none()
+                    && latest_record.state == req.state
+                    && latest_record.reason == reason
+                    && latest_record.run_id == run_id
+                    && latest_record.decided_by == decided_by;
+                if !is_this_commit {
+                    return false;
+                }
+                // The row was the place's head before that write: once the write closes it, the
+                // head moves on to the next open row.
+                let closed_before = |member: &str| {
+                    let records: &[&Decision] = live.get(member).map(Vec::as_slice).unwrap_or(&[]);
+                    let before = if member == key {
+                        records.len().checked_sub(2).and_then(|at| records.get(at))
+                    } else {
+                        records.last()
+                    };
+                    before.is_some_and(|d| d.state.is_closing())
+                };
+                place.head(&closed_before) == key
+            };
             let hold_changed = members
                 .iter()
                 .filter(|m| {
+                    let key = m.as_str();
                     let held = *seen
-                        .get(m.as_str())
+                        .get(key)
                         .expect("every member is in the seen list after the added check");
-                    held != held_now.contains(m.as_str())
+                    held != held_now.contains(key) && !(held && head_ruled_by_this_commit(key))
                 })
                 .count();
             if hold_changed > 0 {
@@ -384,11 +436,8 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             // them and they must not be rewritten unseen. While the stored carrier heads the
             // place the prompt draws every member and plans to write them, so they are written.
             if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
-                let active = state.decisions.active(id);
-                let closed = camerata_api_types::decisions::live_by_key(&active);
                 let is_closed = |m: &str| {
-                    closed
-                        .get(m)
+                    live.get(m)
                         .and_then(|list| list.last())
                         .is_some_and(|d| d.state.is_closing())
                 };

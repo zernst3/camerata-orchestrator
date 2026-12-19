@@ -392,6 +392,319 @@ async fn unchanged_holds_write() {
     );
 }
 
+/// A held head's own ruling by name is posted by the same commit before the place record (#1200,
+/// #1207), so the hold it clears is not a change another tab made. The place record carries the
+/// plan's pre-commit seen list, with the head still shown held, and writes.
+#[tokio::test]
+async fn a_head_ruled_by_name_in_the_same_commit_is_not_a_hold_change() {
+    let (state, app, pid, entry, place) = place_project(place_rows_rated("critical", "low"));
+    let head = key_of_rule(&entry, "SEC-1");
+    let carried = key_of_rule(&entry, "SEC-2");
+    let seen = reviewed_seen_members(&state, &pid, &place);
+    assert!(
+        seen.iter().any(|m| m.key == head && m.held),
+        "the head is held on the screen: {seen:?}"
+    );
+
+    // The app posts the head's ruling by name first, with the state, reason and run the
+    // reviewer chose, then the place record with the screen's pre-commit seen list.
+    let mut head_req = req(&head, DecisionState::Confirmed, "reviewed the place");
+    head_req.run_id = "run-from-the-screen".to_string();
+    let (status, value) = post_decision_raw(&app, &pid, head_req).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+
+    let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
+    body.run_id = "run-from-the-screen".to_string();
+    body.except = vec![head.clone()];
+    body.seen_members = Some(seen);
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    assert_eq!(done.decision.applies_to, vec![carried]);
+    assert_eq!(done.decision.except, vec![head]);
+}
+
+/// The same-commit acceptance also holds when the ruled head was promoted after the stored
+/// carrier was closed earlier: the head before the commit's own write is the promoted row.
+#[tokio::test]
+async fn a_promoted_head_ruled_by_name_in_the_same_commit_is_not_a_hold_change() {
+    let (state, app, pid, entry, place) = place_project(held_head_held_member_and_open_rule());
+    let carrier = key_of_rule(&entry, "SEC-1");
+    let head = key_of_rule(&entry, "SEC-2");
+    let open = key_of_rule(&entry, "SEC-3");
+    // An earlier ruling closes the stored carrier, so SEC-2 is the promoted head.
+    let (status, value) = post_decision_raw(
+        &app,
+        &pid,
+        req(&carrier, DecisionState::FalsePositive, "test fixture code"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let seen = reviewed_seen_members(&state, &pid, &place);
+    assert!(
+        seen.iter().any(|m| m.key == head && m.held),
+        "the promoted head is held on the screen: {seen:?}"
+    );
+
+    let (status, value) = post_decision_raw(
+        &app,
+        &pid,
+        req(&head, DecisionState::Confirmed, "reviewed the place"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
+    body.except = vec![head.clone()];
+    body.seen_members = Some(seen);
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    assert_eq!(done.decision.applies_to, vec![open]);
+    assert!(done.decision.except.contains(&head), "{done:?}");
+    assert!(done.decision.except.contains(&carrier), "{done:?}");
+}
+
+/// The same-commit acceptance holds for a whole-place closing ruling (#1207), whose head write
+/// closes the head before the place record arrives.
+#[tokio::test]
+async fn a_whole_place_closing_ruling_on_a_held_head_is_not_a_hold_change() {
+    let mut rows = place_rows_rated("medium", "low");
+    rows[0].captures.insert(
+        crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE.to_string(),
+        "not found near the cited line".to_string(),
+    );
+    let (state, app, pid, entry, place) = place_project(rows);
+    let head = key_of_rule(&entry, "SEC-1");
+    let carried = key_of_rule(&entry, "SEC-2");
+    let seen = reviewed_seen_members(&state, &pid, &place);
+    assert!(
+        seen.iter().any(|m| m.key == head && m.held),
+        "the head is held on the screen: {seen:?}"
+    );
+
+    // The app posts the head's ruling by name first (a this_rule site decision), then the
+    // whole-place record with the screen's pre-commit seen list.
+    let mut head_req = req(&head, DecisionState::FalsePositive, "test fixture code");
+    head_req.run_id = entry.id.clone();
+    let (status, value) = post_decision_raw(&app, &pid, head_req).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+
+    let mut body = node_req(&place, DecisionState::FalsePositive, "test fixture code");
+    body.run_id = entry.id.clone();
+    body.ruling_scope = Some(RulingScope::WholePlace);
+    body.except = vec![head.clone()];
+    body.seen_members = Some(seen);
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
+    assert_eq!(done.decision.applies_to, vec![carried]);
+    assert_eq!(done.decision.except, vec![head]);
+    assert_eq!(done.decision.ruling_scope, Some(RulingScope::WholePlace));
+}
+
+/// A head's ruling by name does not excuse the head's cleared hold when the place record does not
+/// leave the head out: the place record would cover a row the screen showed held.
+#[tokio::test]
+async fn a_head_ruling_by_name_does_not_excuse_the_head_when_the_place_record_covers_it() {
+    let (state, app, pid, entry, place) = place_project(place_rows_rated("critical", "low"));
+    let head = key_of_rule(&entry, "SEC-1");
+    let seen = reviewed_seen_members(&state, &pid, &place);
+    let (status, value) = post_decision_raw(
+        &app,
+        &pid,
+        req(&head, DecisionState::Confirmed, "reviewed the place"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let written = state.decisions.active(&pid).len();
+
+    let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
+    body.seen_members = Some(seen);
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{value}");
+    assert_eq!(value["code"], "members_changed", "{value}");
+    assert_eq!(
+        state.decisions.active(&pid).len(),
+        written,
+        "the refused place decision wrote nothing"
+    );
+}
+
+/// A place of three rules: a held Critical head (SEC-1), a held Critical member beside it
+/// (SEC-2) and an open Low rule (SEC-3) the place record writes.
+fn held_head_held_member_and_open_rule() -> Vec<Finding> {
+    let mut head = row("SEC-1", "src/place.rs", 9, "db.query(input)");
+    head.severity = "critical".to_string();
+    let mut other = row("SEC-2", "src/place.rs", 9, "db.query(input)");
+    other.severity = "critical".to_string();
+    other.detail = format!(
+        "Another title{}Another reading of the same line.",
+        crate::ai_audit::HEADLINE_SEP
+    );
+    let mut open = row("SEC-3", "src/place.rs", 9, "db.query(input)");
+    open.severity = "low".to_string();
+    open.detail = format!(
+        "Third title{}Third reading of the same line.",
+        crate::ai_audit::HEADLINE_SEP
+    );
+    vec![head, other, open]
+}
+
+/// The twin of the same-commit acceptance: another tab's hold change on a member beside the
+/// held head is still refused, even though the commit's own head-by-name write clears the head.
+#[tokio::test]
+async fn another_tabs_hold_change_beside_the_commits_own_head_write_is_still_refused() {
+    let (state, app, pid, entry, place) = place_project(held_head_held_member_and_open_rule());
+    let head = key_of_rule(&entry, "SEC-1");
+    let other = key_of_rule(&entry, "SEC-2");
+    let open = key_of_rule(&entry, "SEC-3");
+    let seen = reviewed_seen_members(&state, &pid, &place);
+    assert_eq!(
+        seen.iter().filter(|m| m.held).count(),
+        2,
+        "the head and the other critical row are held: {seen:?}"
+    );
+
+    // Another tab rules on the second held row by name, so it is no longer held.
+    let (status, value) = post_decision_raw(
+        &app,
+        &pid,
+        req(&other, DecisionState::Confirmed, "the query is real"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    // The commit writes its own head's ruling by name with the reviewer's reason.
+    let (status, value) = post_decision_raw(
+        &app,
+        &pid,
+        req(&head, DecisionState::Confirmed, "reviewed the place"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let written = state.decisions.active(&pid).len();
+
+    let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
+    body.except = vec![head, other];
+    body.seen_members = Some(seen);
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{value}");
+    assert_eq!(value["code"], "members_changed", "{value}");
+    let message = value["message"].as_str().unwrap_or_default();
+    assert!(
+        message
+            .contains("This place changed since you opened it: the held state of 1 row changed."),
+        "{message}"
+    );
+    assert_eq!(
+        state.decisions.active(&pid).len(),
+        written,
+        "the refused place decision wrote nothing"
+    );
+    assert!(
+        state.decisions.active(&pid).iter().all(|d| d.key != open),
+        "the open rule was not written"
+    );
+}
+
+/// Another tab's ruling on a non-head member is refused even when it carries the same state and
+/// reason as the commit: only the place's head can be the commit's own by-name write.
+#[tokio::test]
+async fn another_tabs_same_reason_ruling_on_a_non_head_member_is_still_refused() {
+    let (state, app, pid, entry, place) = place_project(held_head_held_member_and_open_rule());
+    let head = key_of_rule(&entry, "SEC-1");
+    let other = key_of_rule(&entry, "SEC-2");
+    let seen = reviewed_seen_members(&state, &pid, &place);
+    let (status, value) = post_decision_raw(
+        &app,
+        &pid,
+        req(&other, DecisionState::Confirmed, "reviewed the place"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let (status, value) = post_decision_raw(
+        &app,
+        &pid,
+        req(&head, DecisionState::Confirmed, "reviewed the place"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let written = state.decisions.active(&pid).len();
+
+    let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
+    body.except = vec![head, other];
+    body.seen_members = Some(seen);
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{value}");
+    assert_eq!(value["code"], "members_changed", "{value}");
+    let message = value["message"].as_str().unwrap_or_default();
+    assert!(
+        message
+            .contains("This place changed since you opened it: the held state of 1 row changed."),
+        "{message}"
+    );
+    assert_eq!(
+        state.decisions.active(&pid).len(),
+        written,
+        "the refused place decision wrote nothing"
+    );
+}
+
+/// A hold cleared by another tab's severity edit, with no decision on the row, is still refused:
+/// only a direct site decision written by this commit explains a cleared hold.
+#[tokio::test]
+async fn a_hold_change_by_an_edit_between_read_and_commit_is_refused() {
+    let (state, app, pid, entry, place) = place_project(place_rows_rated("critical", "low"));
+    let seen = reviewed_seen_members(&state, &pid, &place);
+    let held_key = seen
+        .iter()
+        .find(|m| m.held)
+        .expect("the critical row is held")
+        .key
+        .clone();
+    let finding = entry
+        .report
+        .findings
+        .iter()
+        .find(|f| f.site_key == held_key)
+        .expect("the held row");
+    state
+        .edits
+        .record_edit(
+            &pid,
+            crate::edits::EditDraft {
+                key: held_key,
+                field: crate::edits::EditField::Severity,
+                old: finding.severity.clone(),
+                new: "low".to_string(),
+                reason: "the reach was misread".to_string(),
+                by: "auditor".to_string(),
+                run_id: String::new(),
+                fingerprint: camerata_api_types::fingerprint::fingerprint(
+                    &finding.rule_id,
+                    &finding.snippet,
+                ),
+            },
+            crate::edits::EditCtx {
+                run_id: &entry.id,
+                now: NOW,
+            },
+        )
+        .expect("the severity edit is recorded");
+
+    let mut body = node_req(&place, DecisionState::Confirmed, "reviewed the place");
+    body.seen_members = Some(seen);
+    let (status, value) = post_decision_raw(&app, &pid, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{value}");
+    assert_eq!(value["code"], "members_changed", "{value}");
+    let message = value["message"].as_str().unwrap_or_default();
+    assert!(
+        message
+            .contains("This place changed since you opened it: the held state of 1 row changed."),
+        "{message}"
+    );
+    assert!(state.decisions.active(&pid).is_empty());
+}
+
 /// Two rows whose holds changed since the read are both counted in the refusal message.
 #[tokio::test]
 async fn a_two_row_hold_change_is_refused_naming_both() {
