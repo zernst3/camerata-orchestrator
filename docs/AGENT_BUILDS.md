@@ -566,7 +566,7 @@ default 4, at most 8).
 **What one run does.**
 
 1. Squashes each ready PR onto the integration branch tip, one commit each: the PR title and number,
-   the source head, and the trailers of its commits. The squashes happen in a worktree of their own.
+   the source head and the trailers of its commits. The squashes happen in a worktree of their own.
 2. A PR that does not apply is never resolved by the gate. When it does not apply on the bare tip
    either, the gate comments `Merge gate: conflict` and sets the PR's `agent-precheck` status to
    failure, so the autopilot runs the precheck again (check 7, merge-tree) and sends the PR back for a
