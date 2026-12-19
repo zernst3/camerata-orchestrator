@@ -230,7 +230,11 @@ save or copy is waited on through the platform's call log (`Stack::wait_for_plat
 that fails on a refusal while it waits for a save reads only error toasts (`.toast.error`),
 never every toast (#1230): the boot warning or an info toast from an earlier step can still be up,
 and the success toast shows as soon as the save is done. Never
-widen `PATIENCE` to get a test through: a wait that runs out is a bug to find.
+widen `PATIENCE` to get a test through: a wait that runs out is a bug to find. A wait whose page
+text cannot say why it ran out (a run that may be live, failed or never started) can carry a
+failure report: `Stack::wait_for_reporting` takes a closure that runs once, only on the failing
+path, and its text is appended to the panic (`clickthrough_det_only_no_key.rs` prints the server's
+run statuses this way).
 
 **Build the click-throughs from a clean tree.** `crates/server/build.rs` records
 `CAMERATA_GIT_DIRTY=1` when `git status --porcelain` is not empty (untracked files count), and a
