@@ -91,4 +91,37 @@ mod tests {
             );
         }
     }
+
+    /// Pre-review fix 1: the run-mode list matches the Run mode select on feat and does not name
+    /// the retired Background job or old Batch labels.
+    #[test]
+    fn the_guide_run_mode_options_match_the_inspection_screen() {
+        for retired in [
+            "**scan mode**",
+            "Background job (walk away)",
+            "Batch (50% off, async, API key required)",
+        ] {
+            assert!(
+                !DOCS_USER_GUIDE.contains(retired),
+                "USER_GUIDE.md still names the retired scan-mode text {retired:?}"
+            );
+        }
+        for current in [
+            "**Run mode**",
+            "**Default (batch on the API backend, else parallel)**",
+            "**Parallel (real time)**",
+            "**Sequential (real time, slower, gentlest)**",
+            "**Large inspection (same as Default)**",
+            "**Batch (half price, API key required)**",
+            "**This run**",
+            "**2. Inspect**",
+            "✓ picked for this inspection's size",
+            "The Agent finder always inspects every file.",
+        ] {
+            assert!(
+                DOCS_USER_GUIDE.contains(current),
+                "USER_GUIDE.md must name the current Run mode label {current:?}"
+            );
+        }
+    }
 }

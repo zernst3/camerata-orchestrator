@@ -925,21 +925,21 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repository's source from disk and the connected repository's branches, commits and pushes.
    Without git, deleting a source is refused and nothing is removed.
 
-   Pick the **model** and the **scan mode** (the select's exact options are in §3c; Camerata
-   auto-selects a recommended one by the codebase's size):
-   - **Parallel**: runs rule-batches concurrently; fastest. Wall-clock is the slowest
+   Pick the **Run mode** (Engine finder only; the select's exact options are in §3c; Camerata
+   picks a recommended one for the inspection's size):
+   - **Default (batch on the API backend, else parallel)**: on the API backend the inspection
+     runs as a Message Batch at half price; on the CLI backend it runs in real time.
+   - **Parallel (real time)**: runs rule batches concurrently; fastest. Wall-clock is the slowest
      batch, not the sum of every call.
-   - **Sequential (slower, gentlest)**: one chunk at a time, all rules together; slower but gentlest
-     on rate limits (a fallback when Parallel hits throttling).
-   - **Background job (walk away)**: the Parallel scan, but it runs server-side and detached: the operator gets
-     a progress view and can walk away while findings stream in. Best for huge / multi-repo scans
-     where a foreground scan would tie up the page. (Parallel and Sequential run in the foreground and
-     block until they finish; Background job is the same work, just detached.)
-   - **Batch (50% off, async, API key required)**: submits all passes as a single **Anthropic
-     Message Batch**, for a flat **50% discount on all scan tokens**. Requires this project's backend
-     to be set to **API** with an Anthropic API key configured; results arrive asynchronously
-     (seconds to minutes, up to 24h on very large scans). Best when latency is acceptable in
-     exchange for cost.
+   - **Sequential (real time, slower, gentlest)**: one chunk at a time, all rules together; slower
+     but gentlest on rate limits (a fallback when Parallel hits throttling).
+   - **Large inspection (same as Default)**: the same as Default. The screen picks it for more
+     than one repo or more than 150 files, and marks its pick "✓ picked for this inspection's size".
+   - **Batch (half price, API key required)**: submits all passes as a single **Anthropic Message
+     Batch**, for a flat **50% discount on all tokens**. Requires this project's backend to be set
+     to **API** with an Anthropic API key configured; results arrive asynchronously (seconds to
+     minutes, up to 24h on very large inspections). Best when latency is acceptable in exchange
+     for cost.
 
    **Release note: Batch is now the default on the API backend.** When the operator does not pick a mode, a scan
    on the API backend runs as a Message Batch (half price); on the CLI (subscription) backend it still
