@@ -164,6 +164,22 @@ pub struct Detected {
     /// Repository-relative, forward slashes, in path order, each once. The scan names each in the
     /// report's not-read list ([`crate::scan_ledger::ScanLedger::record_too_deep_read`]).
     pub too_deep: Vec<String>,
+    /// Framework declarations read from a lockfile that are checked although nothing showed they
+    /// are direct dependencies, because a project file beside the lockfile could not be read
+    /// (#1114). Each is also in [`Self::declarations`], unchanged. Coverage names them.
+    pub unsure_direct: Vec<UnsureDirect>,
+}
+
+/// A framework declaration whose direct-dependency status is unknown because a project file
+/// beside its lockfile is there but could not be read or parsed (#1114). Nobody read that file,
+/// so it cannot show the framework is not direct: the declaration is checked (fail closed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsureDirect {
+    /// The declaration as read from the lockfile; its version is checked.
+    pub declaration: Declaration,
+    /// Each project file that could not be read, with what was wrong, in words a reader can use
+    /// (`pyproject.toml is not valid TOML`). Never empty, each once, in the order looked at.
+    pub unread: Vec<String>,
 }
 
 /// The version files [`reader_for`] reads as TOML. A text nested past the depth limit is refused
@@ -1076,63 +1092,156 @@ struct SiblingReader<'a> {
 }
 
 impl SiblingReader<'_> {
-    /// The text of `dir/name`, unless the list names it (then nothing is read).
-    fn beside(&self, dir: &Path, name: &str) -> Option<String> {
+    /// The text of `dir/name`. Absent when it is not there, the list names it (then nothing is
+    /// read) or it is a link; unreadable when it is there and its text cannot be read (#1114).
+    fn beside(&self, dir: &Path, name: &str) -> Beside<String> {
         let path = dir.join(name);
         // A path that cannot be made relative to the root cannot be judged: not read.
-        let rel = path.strip_prefix(self.root).ok()?;
+        let Ok(rel) = path.strip_prefix(self.root) else {
+            return Beside::Absent;
+        };
         let rel = rel.to_string_lossy().replace('\\', "/");
         if self.scope.excludes(&rel) {
-            return None;
+            return Beside::Absent;
         }
         // A sibling that is a symbolic link, or sits behind one, is not read: it can point at a
         // file outside the repository. Local twin of `onboard::files::is_regular_file_inside`.
         if !crate::scan_mirror::is_regular_file_inside(self.root, &rel) {
-            return None;
+            return Beside::Absent;
         }
         // Never through a link: the sibling may point outside the repository.
         if !crate::onboard::files::is_regular_file_inside(self.root, &path) {
-            return None;
+            return Beside::Absent;
         }
-        std::fs::read_to_string(path).ok()
-    }
-
-    /// `dir/name` parsed as TOML, behind the depth check (#990). A file nested too deep is not
-    /// parsed: it reads as [`TomlBeside::TooDeep`], never as absent, and is named in
-    /// [`Detected::too_deep`].
-    fn toml_beside(&self, dir: &Path, name: &str) -> TomlBeside {
-        let Some(text) = self.beside(dir, name) else {
-            return TomlBeside::Absent;
-        };
-        match camerata_ai_detect::toml_guard::parse_table(&text) {
-            Ok(doc) => TomlBeside::Parsed(doc),
-            Err(refused) if refused.is_too_deep() => {
-                if let Ok(rel) = dir.join(name).strip_prefix(self.root) {
-                    self.too_deep
-                        .borrow_mut()
-                        .push(rel.to_string_lossy().replace('\\', "/"));
-                }
-                TomlBeside::TooDeep
+        match std::fs::read_to_string(path) {
+            Ok(text) => Beside::Read(text),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                Beside::Unreadable(format!("{rel} is not UTF-8 text"))
             }
-            Err(_) => TomlBeside::Absent,
+            Err(_) => Beside::Unreadable(format!("{rel} could not be read")),
         }
     }
 
-    fn json_beside(&self, dir: &Path, name: &str) -> Option<serde_json::Value> {
-        self.beside(dir, name)
-            .and_then(|t| serde_json::from_str(&t).ok())
+    /// `dir/name` parsed as TOML, behind the depth check (#990). A file that is there but not
+    /// valid TOML is unreadable, never absent (#1114). A file nested too deep is not parsed: it
+    /// reads as [`Beside::TooDeep`], never as absent, and is named in [`Detected::too_deep`].
+    fn toml_beside(&self, dir: &Path, name: &str) -> Beside<toml::Table> {
+        match self.beside(dir, name) {
+            Beside::Read(text) => match camerata_ai_detect::toml_guard::parse_table(&text) {
+                Ok(doc) => Beside::Read(doc),
+                Err(refused) if refused.is_too_deep() => {
+                    if let Ok(rel) = dir.join(name).strip_prefix(self.root) {
+                        self.too_deep
+                            .borrow_mut()
+                            .push(rel.to_string_lossy().replace('\\', "/"));
+                    }
+                    Beside::TooDeep
+                }
+                Err(_) => Beside::Unreadable(format!(
+                    "{} is not valid TOML",
+                    relative_name(self.root, dir, name)
+                )),
+            },
+            Beside::Absent => Beside::Absent,
+            Beside::Unreadable(why) => Beside::Unreadable(why),
+            Beside::TooDeep => Beside::TooDeep,
+        }
+    }
+
+    /// `dir/name` parsed as JSON. A file that is there but not valid JSON is unreadable, never
+    /// absent (#1114).
+    fn json_beside(&self, dir: &Path, name: &str) -> Beside<serde_json::Value> {
+        self.parsed_beside(dir, name, "JSON", |t| serde_json::from_str(t).ok())
+    }
+
+    fn parsed_beside<T>(
+        &self,
+        dir: &Path,
+        name: &str,
+        format: &str,
+        parse: impl FnOnce(&str) -> Option<T>,
+    ) -> Beside<T> {
+        match self.beside(dir, name) {
+            Beside::Read(text) => match parse(&text) {
+                Some(doc) => Beside::Read(doc),
+                None => Beside::Unreadable(format!(
+                    "{} is not valid {format}",
+                    relative_name(self.root, dir, name)
+                )),
+            },
+            Beside::Absent => Beside::Absent,
+            Beside::Unreadable(why) => Beside::Unreadable(why),
+            Beside::TooDeep => Beside::TooDeep,
+        }
     }
 }
 
-/// A TOML sibling as [`SiblingReader::toml_beside`] found it. A file refused for its depth is
-/// kept apart from an absent or unparsable one: nobody read it, so it cannot show that a
-/// framework is not a direct dependency (#990).
-enum TomlBeside {
-    Parsed(toml::Table),
-    /// Present but nested past `MAX_TOML_NESTING`: not read, named as not read.
-    TooDeep,
-    /// Not there, excluded by agreement, behind a link, or not valid TOML.
+/// `dir/name` relative to `root`, with forward slashes (the name alone if it is not under it).
+fn relative_name(root: &Path, dir: &Path, name: &str) -> String {
+    let path = dir.join(name);
+    path.strip_prefix(root).map_or_else(
+        |_| name.to_string(),
+        |rel| rel.to_string_lossy().replace('\\', "/"),
+    )
+}
+
+/// A project file beside a framework lockfile, as [`SiblingReader`] found it.
+enum Beside<T> {
+    /// Read, and parsed for a structured file.
+    Read(T),
+    /// Not there, excluded by agreement or a link (never followed). It shows nothing, so a
+    /// framework it would have to list is not shown to be direct.
     Absent,
+    /// There, but it could not be read or parsed (#1114): the file and what was wrong, in words a
+    /// reader can use. Nobody read it, so it cannot show a framework is not direct.
+    Unreadable(String),
+    /// A TOML file nested past `MAX_TOML_NESTING` (#990): not read, named in
+    /// [`Detected::too_deep`]. Nobody read it, so it cannot show a framework is not direct.
+    TooDeep,
+}
+
+impl<T> Beside<T> {
+    /// The read value, if there is one. An unreadable file's reason goes to `unread`; a file
+    /// refused for its depth was already named in [`Detected::too_deep`].
+    fn read_into(self, unread: &mut Vec<String>) -> Option<T> {
+        match self {
+            Beside::Read(value) => Some(value),
+            Beside::Absent | Beside::TooDeep => None,
+            Beside::Unreadable(why) => {
+                if !unread.contains(&why) {
+                    unread.push(why);
+                }
+                None
+            }
+        }
+    }
+}
+
+/// What the project files beside a lockfile show about one framework in it.
+#[derive(Debug, PartialEq, Eq)]
+enum Directness {
+    /// A project file lists it as a direct, non-dev dependency: checked.
+    Direct,
+    /// Every project file that could list it was read (or is absent) and none lists it directly:
+    /// not checked, for this reason.
+    NotDirect(&'static str),
+    /// No readable file lists it directly, and at least one that could is unreadable (#1114): the
+    /// reasons. Checked, and named under Coverage.
+    Unknown(Vec<String>),
+}
+
+impl Directness {
+    /// Direct when a readable file lists it; otherwise unknown when a file could not be read, and
+    /// not direct (for `otherwise`) only when every file was read or is absent.
+    fn of(listed: bool, unread: Vec<String>, otherwise: &'static str) -> Self {
+        if listed {
+            Directness::Direct
+        } else if unread.is_empty() {
+            Directness::NotDirect(otherwise)
+        } else {
+            Directness::Unknown(unread)
+        }
+    }
 }
 
 /// How a package.json lists a package, strongest first. Only `Direct` is shipped code.
@@ -1163,9 +1272,11 @@ fn npm_listing(manifest: &serde_json::Value, name: &str) -> NpmListing {
 
 /// The package patterns a workspace root lists: `workspaces` in its `package.json` (an array, or
 /// an object with a `packages` array) and `packages` in `pnpm-workspace.yaml`.
-fn workspace_patterns(rd: SiblingReader, dir: &Path) -> Vec<String> {
+/// A root `package.json` or `pnpm-workspace.yaml` that cannot be read could name more packages, so
+/// its reason goes to `unread` (#1114).
+fn workspace_patterns(rd: SiblingReader, dir: &Path, unread: &mut Vec<String>) -> Vec<String> {
     let mut patterns: Vec<String> = Vec::new();
-    if let Some(manifest) = rd.json_beside(dir, "package.json") {
+    if let Some(manifest) = rd.json_beside(dir, "package.json").read_into(unread) {
         let list = manifest
             .get("workspaces")
             .and_then(|w| w.get("packages").or(Some(w)))
@@ -1176,7 +1287,7 @@ fn workspace_patterns(rd: SiblingReader, dir: &Path) -> Vec<String> {
                 .filter_map(|p| p.as_str().map(str::to_string)),
         );
     }
-    if let Some(yaml) = rd.beside(dir, "pnpm-workspace.yaml") {
+    if let Some(yaml) = rd.beside(dir, "pnpm-workspace.yaml").read_into(unread) {
         let mut in_packages = false;
         for line in yaml.lines() {
             let code = line.split(" #").next().unwrap_or("").trim_end();
@@ -1250,10 +1361,10 @@ fn expand_workspace(base: &Path, segments: &[&str], depth: usize, out: &mut Vec<
 }
 
 /// The folders a workspace root's patterns name, less the ones its `!` patterns remove.
-fn workspace_dirs(rd: SiblingReader, root: &Path) -> Vec<PathBuf> {
+fn workspace_dirs(rd: SiblingReader, root: &Path, unread: &mut Vec<String>) -> Vec<PathBuf> {
     let mut included: Vec<PathBuf> = Vec::new();
     let mut removed: Vec<PathBuf> = Vec::new();
-    for pattern in workspace_patterns(rd, root) {
+    for pattern in workspace_patterns(rd, root, unread) {
         let (negated, pattern) = match pattern.strip_prefix('!') {
             Some(rest) => (true, rest.to_string()),
             None => (false, pattern),
@@ -1273,50 +1384,57 @@ fn workspace_dirs(rd: SiblingReader, root: &Path) -> Vec<PathBuf> {
 }
 
 /// How the package.json files of a project list `name`: the one beside the lockfile and, for a
-/// workspace root, those of its workspace packages. The strongest listing wins.
-fn npm_project_listing(rd: SiblingReader, dir: &Path, name: &str) -> NpmListing {
+/// workspace root, those of its workspace packages. The strongest listing wins. Any of those files
+/// (or `pnpm-workspace.yaml`) that is there but cannot be read is named in the second list
+/// (#1114): it could list `name` directly.
+fn npm_project_listing(rd: SiblingReader, dir: &Path, name: &str) -> (NpmListing, Vec<String>) {
+    let mut unread: Vec<String> = Vec::new();
     let own = rd
         .json_beside(dir, "package.json")
+        .read_into(&mut unread)
         .map_or(NpmListing::Absent, |m| npm_listing(&m, name));
     if own == NpmListing::Direct {
-        return own;
+        return (own, unread);
     }
-    workspace_dirs(rd, dir)
-        .iter()
-        .filter_map(|d| rd.json_beside(d, "package.json"))
-        .map(|m| npm_listing(&m, name))
-        .fold(own, NpmListing::min)
+    let mut listing = own;
+    for d in workspace_dirs(rd, dir, &mut unread) {
+        if let Some(m) = rd.json_beside(&d, "package.json").read_into(&mut unread) {
+            listing = listing.min(npm_listing(&m, name));
+        }
+    }
+    (listing, unread)
 }
 
-/// Why `product`, found in a lockfile in `dir`, is not checked, or `None` when the manifest in the
-/// same folder lists it as a direct, non-dev dependency. Anything only transitive, only a dev
-/// dependency, or with no manifest beside the lockfile to show otherwise is not. A Python
-/// project file beside the lockfile that is too deeply nested to read is not taken as showing
-/// otherwise: Django stays checked (#990, see [`python_project_lists_django`]).
-fn exclusion_reason(rd: SiblingReader, dir: &Path, product: Product) -> Option<&'static str> {
+/// What the project files in `dir` show about `product`, found in a lockfile in the same folder.
+/// Checked only when a project file lists it as a direct, non-dev dependency. Anything only
+/// transitive, only a dev dependency or with no project file beside the lockfile to show
+/// otherwise is not. A project file that is there but cannot be read or parsed shows neither
+/// way (#1114): when no readable file lists the framework directly, the answer is
+/// [`Directness::Unknown`] and the framework stays checked (fail closed). A Python project file
+/// refused for its TOML depth counts as listing Django (#990, see
+/// [`python_project_lists_django`]).
+fn directness(rd: SiblingReader, dir: &Path, product: Product) -> Directness {
     if let Product::Next | Product::React | Product::Express = product {
         let name = match product {
             Product::Next => "next",
             Product::React => "react",
             _ => "express",
         };
-        return match npm_project_listing(rd, dir, name) {
-            NpmListing::Direct => None,
-            NpmListing::Optional => Some(OPTIONAL_DEPENDENCY),
-            NpmListing::Peer => Some(PEER_DEPENDENCY),
-            NpmListing::Absent => Some(NOT_DIRECT),
+        let (listing, unread) = npm_project_listing(rd, dir, name);
+        return match listing {
+            NpmListing::Direct => Directness::Direct,
+            // A file that could not be read could list it directly.
+            _ if !unread.is_empty() => Directness::Unknown(unread),
+            NpmListing::Optional => Directness::NotDirect(OPTIONAL_DEPENDENCY),
+            NpmListing::Peer => Directness::NotDirect(PEER_DEPENDENCY),
+            NpmListing::Absent => Directness::NotDirect(NOT_DIRECT),
         };
     }
-    (!is_direct_dependency(rd, dir, product)).then_some(NOT_DIRECT)
-}
-
-/// Whether `product` is a direct, non-dev dependency declared by the manifest in `dir`, for the
-/// ecosystems that have no optional or peer kind to report.
-fn is_direct_dependency(rd: SiblingReader, dir: &Path, product: Product) -> bool {
-    match product {
+    let mut unread: Vec<String> = Vec::new();
+    let listed = match product {
         Product::Laravel => rd
-            .beside(dir, "composer.json")
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .json_beside(dir, "composer.json")
+            .read_into(&mut unread)
             .is_some_and(|v| {
                 v.get("require")
                     .and_then(|d| d.get("laravel/framework"))
@@ -1324,14 +1442,17 @@ fn is_direct_dependency(rd: SiblingReader, dir: &Path, product: Product) -> bool
             }),
         Product::Rails => rd
             .beside(dir, "Gemfile")
+            .read_into(&mut unread)
             .is_some_and(|t| gemfile_lists_directly(&t, "rails")),
-        Product::Django => python_project_lists_django(rd, dir),
+        Product::Django => python_project_lists_django(rd, dir, &mut unread),
+        // Both build files are always looked at, so each unreadable one is named.
         Product::SpringBoot => ["build.gradle", "build.gradle.kts"]
             .iter()
-            .filter_map(|f| rd.beside(dir, f))
-            .any(|t| gradle_applies_spring_boot(&t)),
+            .filter_map(|f| rd.beside(dir, f).read_into(&mut unread))
+            .fold(false, |any, t| any | gradle_applies_spring_boot(&t)),
         _ => true,
-    }
+    };
+    Directness::of(listed, unread, NOT_DIRECT)
 }
 
 /// A Gradle build file with its comments removed and its line breaks kept. A comment marker inside
@@ -1473,46 +1594,42 @@ fn requirement_name(requirement: &str) -> String {
         .replace(['_', '.'], "-")
 }
 
-/// Whether the project file beside a Python lockfile lists Django as a direct, non-dev
+/// Whether a project file beside a Python lockfile lists Django as a direct, non-dev
 /// dependency: `project.dependencies` or `tool.poetry.dependencies` in `pyproject.toml`, or
-/// `[packages]` in a `Pipfile`. A `pyproject.toml` or `Pipfile` refused for its TOML depth
-/// counts as listing it (fail closed, #990): the file was not read, so it cannot show that
-/// Django is not direct, and the framework stays checked from the lockfile's version. Both
-/// files are always looked at, so each one refused is named as not read.
-fn python_project_lists_django(rd: SiblingReader, dir: &Path) -> bool {
+/// `[packages]` in a `Pipfile`. Both files are always looked at, so each one that is there but
+/// cannot be read or is not valid TOML is named in `unread` (#1114): it cannot show that Django
+/// is not direct. A `pyproject.toml` or `Pipfile` refused for its TOML depth counts as listing
+/// Django (fail closed, #990): the file was not read, so it cannot show that Django is not
+/// direct, and both files are always looked at so each one refused is named as not read.
+fn python_project_lists_django(rd: SiblingReader, dir: &Path, unread: &mut Vec<String>) -> bool {
     let pyproject = rd.toml_beside(dir, "pyproject.toml");
     let pipfile = rd.toml_beside(dir, "Pipfile");
-    if matches!(pyproject, TomlBeside::TooDeep) || matches!(pipfile, TomlBeside::TooDeep) {
+    if matches!(&pyproject, Beside::TooDeep) || matches!(&pipfile, Beside::TooDeep) {
         return true;
     }
-    let in_pyproject = match &pyproject {
-        TomlBeside::Parsed(doc) => {
-            let pep621 = doc
-                .get("project")
-                .and_then(|p| p.get("dependencies"))
-                .and_then(|d| d.as_array())
-                .is_some_and(|deps| {
-                    deps.iter()
-                        .filter_map(|d| d.as_str())
-                        .any(|d| requirement_name(d) == "django")
-                });
-            let poetry = doc
-                .get("tool")
-                .and_then(|t| t.get("poetry"))
-                .and_then(|p| p.get("dependencies"))
-                .and_then(|d| d.as_table())
-                .is_some_and(|deps| deps.keys().any(|k| requirement_name(k) == "django"));
-            pep621 || poetry
-        }
-        TomlBeside::TooDeep | TomlBeside::Absent => false,
-    };
-    let in_pipfile = match &pipfile {
-        TomlBeside::Parsed(doc) => doc
-            .get("packages")
+    let in_pyproject = pyproject.read_into(unread).is_some_and(|doc| {
+        let pep621 = doc
+            .get("project")
+            .and_then(|p| p.get("dependencies"))
+            .and_then(|d| d.as_array())
+            .is_some_and(|deps| {
+                deps.iter()
+                    .filter_map(|d| d.as_str())
+                    .any(|d| requirement_name(d) == "django")
+            });
+        let poetry = doc
+            .get("tool")
+            .and_then(|t| t.get("poetry"))
+            .and_then(|p| p.get("dependencies"))
+            .and_then(|d| d.as_table())
+            .is_some_and(|deps| deps.keys().any(|k| requirement_name(k) == "django"));
+        pep621 || poetry
+    });
+    let in_pipfile = pipfile.read_into(unread).is_some_and(|doc| {
+        doc.get("packages")
             .and_then(|p| p.as_table())
-            .is_some_and(|pkgs| pkgs.keys().any(|k| requirement_name(k) == "django")),
-        TomlBeside::TooDeep | TomlBeside::Absent => false,
-    };
+            .is_some_and(|pkgs| pkgs.keys().any(|k| requirement_name(k) == "django"))
+    });
     in_pyproject || in_pipfile
 }
 
@@ -1632,8 +1749,14 @@ fn walk(root: &Path, dir: &Path, scope: &RepoScope, visited: &mut usize, out: &m
                 too_deep: &too_deep,
             };
             for d in &mut found {
-                if let Some(why) = exclusion_reason(siblings, folder, d.product) {
-                    d.version = Version::Excluded(why.to_string());
+                match directness(siblings, folder, d.product) {
+                    Directness::Direct => {}
+                    Directness::NotDirect(why) => d.version = Version::Excluded(why.to_string()),
+                    // Checked as read; Coverage says why it is unsure (#1114).
+                    Directness::Unknown(unread) => out.unsure_direct.push(UnsureDirect {
+                        declaration: d.clone(),
+                        unread,
+                    }),
                 }
             }
             out.too_deep.extend(too_deep.into_inner());

@@ -3483,11 +3483,12 @@ not admit them. Each is still named when it is too deep, by two channels:
   `ScanLedger::record_too_deep_read`, which names a file once (a file already named keeps its
   row) and moves a file named as versions-only to the too-deep reason.
 
-A refused sibling is never read as absent. `SiblingReader::toml_beside` returns `TomlBeside`
-(`Parsed`, `TooDeep` or `Absent`), and `python_project_lists_django` counts a `pyproject.toml` or
-`Pipfile` refused for its depth as listing Django: the file was not read, so it cannot show that
-Django is not a direct dependency, and the framework beside it stays checked (fail closed; #990
-review round 2). Both siblings are always looked at, so each refused one is named.
+A refused sibling is never read as absent. `SiblingReader::toml_beside` returns `Beside`
+(`Read`, `TooDeep`, `Unreadable` or `Absent`; #1114, described below), and
+`python_project_lists_django` counts a `pyproject.toml` or `Pipfile` refused for its depth as
+listing Django: the file was not read, so it cannot show that Django is not a direct dependency,
+and the framework beside it stays checked (fail closed; #990 review round 2). Both siblings are
+always looked at, so each refused one is named.
 `runtime_audit::tests::a_pipfile_too_deep_to_read_keeps_django_checked` and
 `a_pyproject_too_deep_to_read_keeps_django_checked` hold it, with
 `a_readable_pipfile_without_django_still_excludes_it` as the control.
@@ -4899,7 +4900,21 @@ or a `pnpm-workspace.yaml` does; `composer.json` `require`; a Gemfile `gem` outs
 test groups; `pyproject.toml` or a Pipfile; a Gradle build file with an `implementation`, `api`,
 `compile` or `runtimeOnly` dependency on `org.springframework.boot`, or that plugin applied, comments
 and test configurations ignored); anything else is `Excluded` too. A JavaScript framework listed
-only under `optionalDependencies` or only under `peerDependencies` is excluded with that reason. Folders named `test`, `tests`, `__tests__`, `examples`,
+only under `optionalDependencies` or only under `peerDependencies` is excluded with that reason.
+A project file that is there but cannot be read or parsed (`detect::Beside::Unreadable`: not UTF-8
+text, a read error or not valid TOML or JSON) never shows that a framework is not direct (#1114,
+fail closed). `detect::directness` returns `Directness::Unknown` when no readable file lists the
+framework directly and at least one file that could is unreadable: the `package.json` beside the
+lockfile, a workspace `package.json`, `pnpm-workspace.yaml`, `composer.json`, the Gemfile,
+`pyproject.toml`, the Pipfile or either Gradle build file. Every file is looked at, so each
+unreadable one is named. The declaration keeps its version and is checked, and it is recorded in
+`Detected::unsure_direct`; the pass writes one Coverage note for them, "Checked, because a project
+file beside the lockfile could not be read, so it is not known whether the framework is a direct
+dependency", naming each declaration and each file with what was wrong. An absent file, one
+excluded by agreement and a symbolic link (never followed) still show nothing, as before. A
+Python project file refused for its TOML depth is `Beside::TooDeep`: it counts as listing Django
+(#990), so Django stays checked, and the pass names it in the report's not-read list through
+`Detected::too_deep`. Folders named `test`, `tests`, `__tests__`, `examples`,
 `samples`, `docs`, `e2e`, `fixtures` and `testdata` are not read. Rust is not read at all: Rust
 supports only its newest release, so every pinned toolchain would be a finding. Each declaration records
 its file and line. A declaration is exact (three or more numeric parts), a release line (`18`,
