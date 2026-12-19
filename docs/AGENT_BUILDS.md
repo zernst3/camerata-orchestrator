@@ -145,7 +145,11 @@ story's existing branch, `agent/<issue>-<old_run_id>`. It no longer opens a seco
 build as a fix round when `base` is `agent/<issue>-<n>` for the SAME issue and the open-PR lookup
 (`gh api repos/<repo>/pulls?head=<owner>:<base>&state=open`) answers exactly one PR whose head is that
 branch in this repository (not a fork), opened by `github-actions[bot]`, whose base is not an `agent/`
-branch. Then it pushes the checked tip onto `base` as a plain fast-forward (one explicit refspec, never
+branch or is an earlier round of the SAME story (`agent/<issue>-<m>`, not `base` itself). The second
+case covers stories built before one PR per story, which are chains of PRs, each on the previous
+round's branch: a round onto the newest link updates that PR instead of adding another link (the merge
+gate squashes the whole chain and closes the older links). Another story's agent branch is never
+accepted. Then it pushes the checked tip onto `base` as a plain fast-forward (one explicit refspec, never
 forced), opens no PR and comments on the existing PR with the run, the new head sha and the round's
 summary (by `--body-file`). It records `agent-precheck` on the new head against the existing PR's body
 and dispatches `ci.yml` (light, with the same full-suite fallback) and `script-tests.yml` on `base`,
@@ -155,8 +159,8 @@ the new head. The usage comment names the PR. Fail closed:
   left as it was, the usage comment says so and the run is red; dispatch the round again;
 - the lookup cannot be read (refused or not a list): nothing is pushed or opened, the usage comment
   says so and the run is red; it never falls back to a second PR;
-- no open PR, more than one or one that fails the trust rule (another author, a fork, an `agent/`
-  base, another head): a first round as below (a new branch and a new draft PR); the usage comment
+- no open PR, more than one or one that fails the trust rule (another author, a fork, another
+  story's `agent/` base, another head): a first round as below (a new branch and a new draft PR); the usage comment
   says why it was not a fix round.
 
 A first round (a `feat/` or `main` base, another issue's agent branch) and a merge round (dispatched
