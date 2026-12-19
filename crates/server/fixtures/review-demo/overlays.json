@@ -92,7 +92,11 @@
       { "site": "thrown-01", "reason": "restored_without_decision" },
       { "site": "sql-11", "reason": "engine_check_no_without_correction" },
       { "site": "sec-01", "reason": "critical_without_decision" },
-      { "site": "sec-02", "reason": "critical_without_decision" }
+      { "site": "sec-02", "reason": "critical_without_decision" },
+      { "site": "sql-04", "reason": "high_without_decision" },
+      { "site": "sql-08", "reason": "high_without_decision" },
+      { "site": "auth-04", "reason": "high_without_decision" },
+      { "site": "sec-03", "reason": "high_without_decision" }
     ],
     "moved": [
       { "site": "sql-02", "reason": "evidence_unverified" },
@@ -101,9 +105,19 @@
       { "site": "thrown-01", "reason": "restored_without_decision" },
       { "site": "sql-11", "reason": "engine_check_no_without_correction" },
       { "site": "sec-01", "reason": "critical_without_decision" },
-      { "site": "sec-02", "reason": "critical_without_decision" }
+      { "site": "sec-02", "reason": "critical_without_decision" },
+      { "site": "sql-03", "reason": "high_without_decision" },
+      { "site": "sql-04", "reason": "high_without_decision" },
+      { "site": "sql-08", "reason": "high_without_decision" },
+      { "site": "auth-04", "reason": "high_without_decision" },
+      { "site": "sec-03", "reason": "high_without_decision" },
+      { "site": "html-07", "reason": "high_without_decision" }
     ],
     "clean": [],
-    "moved_clean": []
+    "moved_clean": [
+      { "site": "sql-03", "reason": "high_without_decision" },
+      { "site": "sql-04", "reason": "high_without_decision" },
+      { "site": "html-07", "reason": "high_without_decision" }
+    ]
   }
 }

@@ -392,12 +392,11 @@ pub(super) fn recount(
     c.other.rules_checked = report.counts.other.rules_checked;
     // Found in the client's repository at scan time; no row in the package can recount it.
     c.other.client_suppressions_found = report.counts.other.client_suppressions_found;
-    // The review budget is a setting of the run and whether every critical and unsure row was
+    // The review budget is a setting of the run and whether every major and unsure row was
     // decided is the gate's own check ([`super::needs_decision`]): neither can be recounted from
     // the archive, so the recount takes the object's figures and the check compares the rest.
     c.review.review_budget = report.counts.review.review_budget;
-    c.review.every_critical_and_unsure_decided =
-        report.counts.review.every_critical_and_unsure_decided;
+    c.review.every_major_and_unsure_decided = report.counts.review.every_major_and_unsure_decided;
     // A row fitted to a library rule names it in `fitted_rule_id` and counts under it (#696).
     c.other.rules_with_problems = problem_rows
         .iter()

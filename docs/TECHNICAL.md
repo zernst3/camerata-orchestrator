@@ -2643,7 +2643,7 @@ sites because it needs the corpus) names the corpus domains of the rules that ra
 through `category_display_label`. A repo where none ran says "Rules applied: none ran on this
 repository."; an export without the rule library says the line is not stated rather than guess.
 It is a statement, not a gap: `CoverageGapsJson::is_empty` ignores it, the PDF prints it as
-plain lines under "Checked against:" above the "Coverage, not reviewed this scan" card (which it
+plain lines under "Checked against:" above the "Coverage, not reviewed in this inspection" card (which it
 never opens), and the workbook writes it as a row of Rules checked (Area "Rules applied", the repo,
 the areas), never on Not checked, so a clean run keeps "Everything in scope was checked.". A run
 with no rule rows says "No rules were recorded as checked for this inspection." above its Rules
@@ -3781,6 +3781,129 @@ from the new section and the one "Model stages" Key term (the PDF's Key terms pa
 rows and the Glossary's row count on Start here). To regenerate the fixture, run that function over
 the saved runs on the base build (last made on `feat/audit-report-export` at 6982894a).
 
+#### Reviewed, never "signed off" (#1107)
+
+In a security report "signed off" reads to a client or an investor as an attestation that the code
+is secure, which the report does not make. What is true is that the preparer reviewed the report
+and its findings and issues it as of a date, so every text a client reads says "reviewed". The PO
+ruled the sentences on #1107 (issue body, then comment 7644926187, which wins over the body):
+
+- **The PDF's closing block** (`templates/audit_report.typ`, gated on the same `is_draft` as the draft
+  banner). A reviewed run: "Prepared and reviewed by: <name>", then the dated line unchanged (the
+  version's sealed date, `cover.version_dated`). An unreviewed draft: "Prepared by: <name>
+  (unreviewed draft)".
+- **The next steps** (`counts_prose::next_steps`, the PDF and `methodology.next_steps` in the data).
+  Client text says "inspection", never "scan": the retest "re-inspects the repo" (or "the repos") and
+  "writes a short addendum showing which items are closed", and ongoing coverage is "a monthly
+  inspection of what changed". The release gate rebuilds a released client package's next steps
+  from the counts (`release_gate/counts_check.rs`), so `camerata release-gate` refuses a released
+  package an older build made with the old words.
+- **The Fix tier's evidence comment on a pull request** (`evidence::render_pr_markdown`). The status
+  line is ":x: **Review blocked:** a critical security finding must be resolved first.",
+  ":white_check_mark: **Reviewed** by <name> at <time> (run <id>)" with ". Note: <note>" after it when
+  the reviewer left one, or ":hourglass: **Waiting for review** by the architect." The scoped
+  summary line ends ", **including CRITICAL findings that block review**". None has a dash. The
+  `Controls satisfied: <codes>` line is gone: naming compliance controls as "satisfied" is a framework
+  claim, and the claim rules allow none until the mappings are verified. The evidence record keeps
+  its control mapping (`EvidenceSignOff::controls`, part of the content hash); only the line goes.
+
+Internal identifiers (`sign_off`, `SignOff`, `is_sign_off_blocked`, the `sign_off` event kind and the
+`/api/runs/:id/sign-off` route) are unchanged. The operator's own labels in the app ("Sign off this
+run", "Needs sign-off") change in a later story (#1108). Tests: `report_export/reviewed_wording_tests.rs`
+(the template as source and as rendered PDF text, both states and the next steps for one repo and
+for several), `evidence_pr_comment_tests.rs` (every status line, the note, the removed line and
+no "sign off" in any state) and `release_gate/reviewed_wording_package_tests.rs` (a real draft and a
+real reviewed package, released through the gate with a compiled PDF: no member, read as the client
+reads it, holds the old words).
+
+#### "Inspection", never "scan", in client text (#1129)
+
+The report calls the work an inspection, so no fixed sentence a client reads says "scan", "rescan"
+or "scanned". Sentences built at export: the zero-row summary (`counts_prose`, "The inspection found
+no problems to review in this run."), both disclaimers (`marking.rs`, "at the time of the
+inspection"), `NO_PREVIEW_TOOL_LINE` and the static-analysis line in the summary's failed passes,
+the dependency-audit and file-limit lines (`coverage_gaps.rs`), the cover's count label
+(`P_FILES_SCANNED`, now "Files inspected"; the constant and the `files_scanned` JSON key keep their
+names) and the template's fixed text (the dependency card, the dirty-tree note and the "Coverage, not
+reviewed in this inspection" card). Sentences written during the inspection and saved with the run:
+the preview tool's row detail (`scan_tools::parsers::preview_finding`), the observed-convention
+row (`conventions.rs` and `ai_audit/routing.rs`, "Zero violations were observed in this inspection.")
+and the two runtime feed notes (`runtime_audit.rs`). The Supabase RLS checker's note on a
+platform-managed table (`camerata-checks` `supabase/rls_checker.rs`, "This inspection cannot confirm
+the live RLS state ...") becomes the row's detail word for word, so it says "inspection" too (PR 1123
+round 5). The reasons a rule did not run, which the
+workbook's rules sheet, the not-checked CSV and JSON and the not-assessed rows print, say
+"inspection" too (#1129 round 4): the router's notes (`ai_audit::no_files_note`, "this inspection's
+file set"), the clone judgment's rows and reasons (`onboard/clone_advisory.rs`, with
+`DETERMINISTIC_ONLY_REASON`), its two ledger notes (`ADVISORY_UNAVAILABLE_NOTE`,
+`ADVISORY_PARTIAL_NOTE`), the deselected reason (`DETERMINISTIC_DESELECTED_REASON`), the tool that
+was never invoked (`routes/scan_jobs.rs`) and the placeholder for a rule that recorded no reason
+(`NOT_RUN_PLACEHOLDER`, written at export). The ledger and the integrity gate match some of these by
+text in saved runs, so this is the expand half of an expand-then-contract change: the readers take
+today's words and the words a saved run carries (`ADVISORY_*_NOTE_BEFORE_1129`,
+`is_advisory_note`, `is_out_of_scope_skip`) and a saved run classifies as it did
+(`scan_ledger/saved_words_tests.rs`). The old words are dropped from the readers once no saved run
+carries them. A saved run keeps its old words, but its export prints today's (PR 1123 round 5:
+exporting an earlier inspection is a bar step, A10). `saved_words::BEFORE_THIS_BUILD` lists each
+saved sentence or phrase word for word with today's words, and `saved_words::put_report_in_todays_words`
+applies it to a copy of the report: every finding's detail, a not-assessed row's reason and snippet
+(its site key is fixed first, so the row keeps its decisions), the coverage notes, the run's
+messages and the ledger's skip reasons, coverage notes and reader notes
+(`ScanLedger::put_saved_texts_in_todays_words`). `build_product_package_with_stem` reads every
+member from that copy (`ReviewedReport::in_todays_words` and `SealedReport::in_todays_words`) and
+`report_export::sanitize_report_findings` applies it as well. The saved data's shape is unchanged
+and the stored run is never rewritten. `release_gate/reviewed_wording_package_tests.rs`
+(`an_inspection_saved_before_this_build_exports_in_todays_words`) releases a saved run that carries
+each old sentence and refuses any "scan" word in the package; its guard report also carries the
+RLS checker's real row (`audit_architectural` over a `storage.objects` policy), so a detector
+message that says "scan" fails it. The ledger's coverage notes for the operator (`CONFIG_GATED_NOTE`,
+`INCOMPLETE_SCAN_NOTE`) are not client text and keep their words. Tests: `report_export/inspection_wording_tests.rs` (every sentence built
+at export, and the printed template refuses the words through `scan_words`), the producer tests
+beside each saved sentence, and `release_gate/reviewed_wording_package_tests.rs`, which refuses the
+words in every member of a released draft and reviewed package (JSON by values, so key names such
+as `files_scanned` are not client text).
+
+#### Every major problem is shown and decided (#1133)
+
+A "major problem" is one rated critical or high. The report promises that a person was shown every
+major problem and every unsure one and decided it, so the review, the gate and the report all read
+the same two tiers:
+
+- **The review budget** (`EscalationReason::may_exceed_budget` in `api-types/src/review.rs`, used by
+  `review_tree.rs` and `scan_ledger.rs`). A high row goes past the budget for every reason a critical
+  row does (the allowed set, `unauthenticated_reach` included). Unverified evidence still goes past at
+  any severity, and a doubt reason (`needs_more_code`, for one) never does, at critical or at high.
+  The ledger's escalation sentence says "at high or critical" for every reason but unverified
+  evidence.
+- **The release gate** (`release_gate/needs_decision.rs`). Check 12 refuses a row shown at critical
+  or at high (`Why::of_severity` over the row's stored severity, or the tier the exports show it at,
+  `xlsx_export::shown_major_site_ids_of`) and a row the finder was unsure of, with no reviewer
+  decision. The #611 exception is unchanged: a decision on a Fix or a rule group covers the rows it
+  lists, a rule, area or place decision does not, and a severity edit on the row counts as its
+  decision whichever way it moved. The check's label is "reviewer decision on major and unsure
+  findings"; its id (`CriticalOrUnsureWithoutDecision`) and function name are unchanged.
+- **The flag** (`ReportCounts::every_major_and_unsure_decided`, renamed through the code from
+  `every_critical_and_unsure_decided`). It is computed at export and nothing stores it, but a
+  released package's counts file carries it, so the field keeps `#[serde(alias =
+  "every_critical_and_unsure_decided")]` and an older package still reads.
+- **The app** (`HoldReason::HighWithoutDecision`, "high, no decision"). The held list, the export
+  panel's count and the tree's left-out rows count highs with criticals and unsure rows
+  (`HoldReason::needs_own_decision`). A row another check already holds, a merge with no decision
+  record included, is listed once, under that check's reason.
+- **The report.** The PDF methodology says "Every major problem (each one rated critical or high)
+  and every problem the review marked unsure was shown to me and decided, on its own or together
+  with the other problems of its fix." The workbook's review sentence and the Review budget glossary
+  entry say "Every place with a major problem and every place the review marked unsure". The
+  Glossary has a key term "Major problem: a problem rated critical or high." The fix order, the one
+  line per task sheet and the severity labels still name the tiers.
+
+Tests: `release_gate/major_decision_tests.rs` (an undecided high refused and named, decided by a
+decision, a severity edit or a Fix or rule group decision, the export panel, the shown tier and the
+flag), `report_export/major_wording_tests.rs` (the exact sentences and the key term),
+`ui-core/src/major_problem_tests.rs` (the app's words and the bulk action) and the rank tests in
+`review_tree/rank_tests.rs`. The review-demo seed holds its undecided highs in the base variant and
+decides them in the clean one.
+
 ### The report seal
 
 `ScanReport::seal()` returns a `SealedReport` - a `Deref`-only newtype over
@@ -4917,8 +5040,8 @@ fetch seam (`FeedFetcher`), per-item cache and `MAX_CACHE_AGE_DAYS` as KEV and E
 runtimes)` lines. NVD's anonymous rate limit is respected (`NvdPolicy`: requests six seconds apart,
 back-off on 403, 429 and 503 honouring `Retry-After`, one shared 75 s budget) and exhausting it is an
 ordinary failed fetch, never a failed scan. A feed that cannot be fetched produces the Coverage
-lines "Runtime end-of-life data unavailable in this scan" and "Runtime vulnerability data
-unavailable in this scan", and a clean runtime produces no finding and no claim. The two rules are
+lines "Runtime end-of-life data unavailable in this inspection" and "Runtime vulnerability data
+unavailable in this inspection", and a clean runtime produces no finding and no claim. The two rules are
 emit-only (`inspectable = false`): they never enter the AI pass or the scan ledger, so they can
 never be listed as verified clean. The pass runs before `enrich_dependency_findings` at each of the
 two scan call sites (`start_audit_job` and `camerata inspect`). Tests use the recorded fixtures under `crates/server/tests/fixtures/runtime_audit/` and no network.
@@ -5352,7 +5475,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 9 | reviewer decision on restored findings | a finding the engine threw out and the reviewer put back is decided before it ships (A12 item 2) |
 | 10 | reviewer decision on split-out problems | a problem split out of one the reviewer ruled out has a decision of its own |
 | 11 | reviewer correction on flagged findings | a site the Engine Check said No to carries a correction, a decision or a later edit. An Engine Check file that cannot be read refuses too. (The README's label does not say Engine Check: it never appears in a client output.) |
-| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the critical and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A critical or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin, hold no rule or come from a corpus that did not load in full when the inspection started (#628, the refusal names the file) are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
+| 12 | reviewer decision on major and unsure findings | every finding shown at critical or high severity (a major problem, #1133) and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical or high at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the major and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A major or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin, hold no rule or come from a corpus that did not load in full when the inspection started (#628, the refusal names the file) are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
 | 13 | confidentiality marking | every workbook sheet's footer carries the confidentiality line naming the client, and it is the PDF's line |
 | 14 | manifest | every manifest hash equals the archive member's hash and every member is listed. A client package whose manifest records an incomplete run is refused. |
 | 15 | provenance | an internal package's README provenance lines equal the manifest's. A client package's README carries none of them. |
@@ -5367,7 +5490,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 warn tier (`GateReport::is_clean`). An internal package released with `release_internal`
 (`allow_incomplete` in `gate_report`) skips the checks that wait on a reviewer or on client facing
 text: reviewer decision on unverified evidence (7), on restored findings (9), on split-out problems
-(10), on flagged findings (11), on critical and unsure findings (12), on split rules (17), the junk
+(10), on flagged findings (11), on major and unsure findings (12), on split rules (17), the junk
 content part of finding content (6), client text style (19), and the incomplete run refusal inside the
 manifest check (14). It still applies secrets, dataset set, dataset parity, row parity, counts, the
 tool claim part of finding content, decision records behind merged rows (8), confidentiality marking,
@@ -5389,8 +5512,8 @@ never client data. The fix is the corpus and a new inspection: the rules that di
 ran. An internal export is refused the same way. Section 14 has the read side.
 
 **The headless export.** `camerata inspect` has no reviewer, so its package carries no decisions
-(`json/decisions.json` holds none). A client export with any critical, unsure, unverified, restored,
-split-out or split-rule row is therefore refused by the gate and `inspect` exits 3 by design: those rows
+(`json/decisions.json` holds none). A client export with any major (critical or high), unsure,
+unverified, restored, split-out or split-rule row is therefore refused by the gate and `inspect` exits 3 by design: those rows
 need a decision that only the review screen can record. An internal run (`--internal`) is released with
 `release_internal` and skips those checks.
 
@@ -6714,6 +6837,10 @@ environment is never a source.
   the app share this code, so their exports agree (#568). Tests:
   `inspect_resume_e2e.rs` (`with_no_calibration_pick_the_export_names_the_default_model_calibration_ran_on`)
   and `inspect_model_source.rs` (no call, no model named).
+  Each model's `role` in the manifest's `models` is client text: "the inspection",
+  "calibration" or "the clone judge" (`ManifestProvenance::with_models_from`), and the README's
+  line reads "Model (the inspection): ..." (#1129 round 4; runs exported before said "the scan").
+  The field names and the data shape are unchanged.
 * On a resume, the group review model is kept at what the run started on (`hold_group_review_model`).
   An explicit different one is refused: "this run's group review is on X, and this resume asks for
   Y. The stored group review replies came from X, so resume it with the same model, or start a new
@@ -6935,9 +7062,9 @@ candidates and makes no model call.
 **Reasons that may exceed the budget** (`over_budget_reasons`, the "May exceed the budget"
 checkboxes): the default set is `unauthenticated_reach`, `secret_exposure`, `data_loss`,
 `cross_tenant`, `authorization_bypass`, `injection` and `evidence_unverified`. A candidate goes over
-only if its reason is in the set and its severity is critical, or high for the reasons of
-`is_severe_at_high` (all of them except unauthenticated reach). `evidence_unverified` always goes
-over, at any severity, whatever the stored set says.
+only if its reason is in the set and it is a major problem: its severity is critical or high, for
+every reason in the set (#1133; before it, unauthenticated reach went over only at critical).
+`evidence_unverified` always goes over, at any severity, whatever the stored set says.
 
 **A serious held row always rises** (`EscalationCandidate::rises_when_held`). A candidate whose row
 is held for a decision, at high or critical ordering severity, with one of the six security reasons
@@ -8546,9 +8673,10 @@ which includes a run left running by a killed recheck of it (below). The rules:
   `commit_recheck` does for the command's own export. A later recheck of a held version then makes
   the next number. It records on the run named by the exported report (`report.run_id`), not the
   newest inspection entry. The PDF-only route records no release: the released package is the zip.
-- **The sign-off date.** The sign-off block prints `cover.version_dated`, the same field as the cover's
-  "dated" line and the manifest's `report_version_dated`, on every version. The reviewer's sign-off is
-  not recorded separately with a date of its own, so there is no other date to print.
+- **The closing block's date.** The closing block ("Prepared and reviewed by", #1107) prints
+  `cover.version_dated`, the same field as the cover's "dated" line and the manifest's
+  `report_version_dated`, on every version. The review is not recorded separately with a date of
+  its own, so there is no other date to print.
 - **An orphan export after a kill.** A kill after the `hard_link` and before `report.json` is saved
   leaves a complete package at the `--export` path that passed the release gate, while the run does not
   record it: the run still reads complete with the released report, no `report-<seal>.json` was
@@ -8816,6 +8944,19 @@ on purpose, because a check that calls the code it checks proves nothing.
   text holding a digit and every Fix order or class word from the PDF data, `json/inspection.json`
   and the workbook, and holds them to `tests/fixtures/count_surfaces/before.json`, written on the
   commit before #285.
+- **The sample inspection** (`tests/generate_sample_report.rs`). Its reviewer's decisions are
+  recorded through `DecisionStore::record_site`, the record the app's decide action writes
+  (`POST /api/projects/:id/decisions`), and it is exported through `apply_overlay` as the export
+  route does when the store holds decisions; no disposition is set by hand. Tests that run in
+  every gate: the release gate passes the sample because of the open storage bucket's decision
+  and refuses it, naming that place, without it; the exported sample counts that high as a major
+  problem (two critical and three high) and lists it in `json/inspection.json`, the PDF and the
+  workbook; and the saved copy (`tests/fixtures/count_surfaces/sample_inspection.json`, which the
+  count drift test and the package wording guard read) is the generator's report and the
+  store's dispositions (`decisions::wire_dispositions`). To write the saved copy again from the
+  generator, run `the_saved_copy_is_the_generators_sample` with
+  `CAMERATA_WRITE_SAMPLE_INSPECTION=1` (refused in CI). `regenerate_sample_report` (ignored)
+  writes the files under `sample-report/` on demand.
 
 ### Rulings at a place (#333)
 
