@@ -128,3 +128,39 @@ red_first_state() { # head sha
   done <<< "$arts"
   echo "$state"
 }
+
+# A merge gate `Merge gate: not ready` marker (scripts/agent-merge-gate.sh) stops the autopilot starting
+# the gate again for that head. Many of the gate's reasons clear with no new head, so a marker only
+# holds while nothing that could change the gate's answer has happened since it was written:
+#   - a label added to or removed from the PR or its issue, or the PR's base changed (an owner lifts a
+#     hold, review:approve lands after the review comment);
+#   - a newer paid review comment by the bot;
+#   - a newer Red first result for the head (a Red first run that was run again);
+#   - GATE_MARKER_HOURS (24) passed: the backstop for a reason no event shows (a stacked round's Red
+#     first, which is read at its first round's head). At most one gate run a day for such a head.
+# The gate and the autopilot both use this, so the gate writes a new marker exactly when the autopilot
+# would start it again, and the two never loop. Prints `fresh` or `stale: <why>`; non-zero when an
+# answer cannot be read (the caller then does not start the gate, or writes no marker).
+gate_marker_state() { # pr issue head marker-created-at bot-comments-json ({first, at} per comment)
+  local pr="$1" issue="$2" head="$3" at="$4" bot="$5" hours="${GATE_MARKER_HOURS:-24}" raw n rc
+  [[ "$pr" =~ ^[0-9]{1,9}$ ]] && [[ "$issue" =~ ^[0-9]{1,9}$ ]] && [[ "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+  [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] && [[ "$hours" =~ ^[0-9]{1,4}$ ]] || return 1
+  if jq -e -n --arg a "$at" --argjson h "$hours" '($a | fromdateiso8601) + ($h * 3600) <= now' > /dev/null 2>&1; then
+    echo "stale: written more than $hours hours ago"; return 0
+  fi
+  jq -e --arg a "$at" 'any(.[]; ((.first // "") | startswith("Automated review (")) and (.at // "") > $a)' "$bot" > /dev/null 2>&1
+  case $? in 0) echo "stale: a newer paid review"; return 0 ;; 1) ;; *) return 1 ;; esac
+  for n in "$pr" "$issue"; do
+    raw="$(gh api --paginate "repos/${REPO}/issues/${n}/events?per_page=100")" || return 1
+    printf '%s' "$raw" | jq -s -e --arg a "$at" 'if length > 0 and all(.[]; type == "array")
+      then any(.[][]; (.event == "labeled" or .event == "unlabeled" or .event == "base_ref_changed") and (.created_at // "") > $a)
+      else error("not an event list") end' > /dev/null 2>&1
+    rc=$?
+    case $rc in 0) echo "stale: a label or base change on #$n"; return 0 ;; 1) ;; *) return 1 ;; esac
+  done
+  raw="$(gh api "repos/${REPO}/actions/artifacts?name=red-first-result-${head}&per_page=100")" || return 1
+  printf '%s' "$raw" | jq -e --arg a "$at" 'if (.artifacts | type) == "array"
+    then any(.artifacts[]; (.created_at // "") > $a) else error("not an artifact list") end' > /dev/null 2>&1
+  case $? in 0) echo "stale: a newer Red first result"; return 0 ;; 1) ;; *) return 1 ;; esac
+  echo fresh
+}

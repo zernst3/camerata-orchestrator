@@ -36,6 +36,9 @@ cat > "$base/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 args="$*"
 printf '%s\n' "$args" >> "$STUB_DIR/gh.log"
+# STUB_REFUSE_WORKFLOW=<file>: a dispatch of that workflow is refused, as GitHub refuses a disabled one.
+case "$args" in *"workflow run ${STUB_REFUSE_WORKFLOW:-none} "* | *"workflows/${STUB_REFUSE_WORKFLOW:-none}/dispatches"*)
+  echo "HTTP 422: Workflow is disabled" >&2; exit 1 ;; esac
 if [ "$1" = workflow ]; then
   printf '%s\n' "$args" >> "$STUB_DIR/writes.log"
   case "$args" in *scope=light*) [ -z "${STUB_REFUSE_LIGHT:-}" ] || exit 1 ;; esac
@@ -69,7 +72,7 @@ exit 0
 STUB
 cat > "$base/precheck" <<'STUB'
 #!/usr/bin/env bash
-printf 'precheck %s token=%s\n' "$*" "${GH_TOKEN:-none}" >> "$STUB_DIR/gh.log"
+printf 'precheck %s token=%s merge=%s\n' "$*" "${GH_TOKEN:-none}" "${PRECHECK_MERGE_BASE:-none}" >> "$STUB_DIR/gh.log"
 printf '%s' "${STUB_PRECHECK_OUT:-}"
 exit "${STUB_PRECHECK_RC:-0}"
 STUB
@@ -126,7 +129,10 @@ api repos/o/r/commits/$H	commit.json
 *repos/o/r/issues?state=open&labels=queue*	night.json
 *repos/o/r/actions/runs/9002/jobs*	jobs.json
 run view 9002 *	log.txt
+*repos/o/r/issues/*/events*	events.json
+*actions/artifacts?name=red-first-result-*	artifacts.json
 ROUTES
+  echo '[]' > "$S/events.json"; echo '{"artifacts": []}' > "$S/artifacts.json"
 }
 route_first() { # pattern file: put a route ahead of the defaults
   { printf '%s\t%s\n' "$1" "$2"; cat "$S/routes"; } > "$S/routes.new" && mv "$S/routes.new" "$S/routes"
@@ -391,6 +397,65 @@ paid_head "$H"
 { jq '.[]' "$S/comments.json"; gate_marker 13 "not ready" "$RECENT"; } | jq -s . > "$S/c2" && mv "$S/c2" "$S/comments.json"; gate_routes '{"workflow_runs": []}'
 ap GATE=on
 no_writes && grep -q "found this head not ready" "$S/out.txt" && pass "a head the gate marked not ready: not sent to the gate again" || { fail "the gate restarted for a not-ready head"; cat "$S/out.txt" >&2; }
+scenario gatenrlabel
+paid_head "$H"
+{ jq '.[]' "$S/comments.json"; gate_marker 13 "not ready" "$RECENT"; } | jq -s . > "$S/c2" && mv "$S/c2" "$S/comments.json"; gate_routes '{"workflow_runs": []}'
+jq -n --arg at "$(iso_ago 60)" '[{event: "labeled", label: {name: "review:approve"}, created_at: $at}]' > "$S/ev.json"; route_first "*repos/o/r/issues/1500/events*" ev.json
+ap GATE=on
+wrote "agent-merge-gate.yml" && grep -q "label or base change on #1500" "$S/out.txt" \
+  && pass "a not-ready marker older than a label change on the PR: the gate runs again" || { fail "a stale marker (label on the PR) kept the gate off"; cat "$S/out.txt" >&2; }
+scenario gatenrissue
+paid_head "$H"
+{ jq '.[]' "$S/comments.json"; gate_marker 13 "not ready" "$RECENT"; } | jq -s . > "$S/c2" && mv "$S/c2" "$S/comments.json"; gate_routes '{"workflow_runs": []}'
+jq -n --arg at "$(iso_ago 60)" '[{event: "unlabeled", label: {name: "autopilot-hold"}, created_at: $at}]' > "$S/ev.json"; route_first "*repos/o/r/issues/700/events*" ev.json
+ap GATE=on
+wrote "agent-merge-gate.yml" && pass "a not-ready marker older than a hold lifted on the issue: the gate runs again" || { fail "a stale marker (issue label) kept the gate off"; cat "$S/out.txt" >&2; }
+scenario gatenrrf
+paid_head "$H"
+{ jq '.[]' "$S/comments.json"; gate_marker 13 "not ready" "$RECENT"; } | jq -s . > "$S/c2" && mv "$S/c2" "$S/comments.json"; gate_routes '{"workflow_runs": []}'
+jq -n --arg at "$(iso_ago 60)" '{artifacts: [{name: "x", created_at: $at}]}' > "$S/artifacts.json"
+ap GATE=on
+wrote "agent-merge-gate.yml" && pass "a not-ready marker older than a new Red first result: the gate runs again" || { fail "a stale marker (Red first) kept the gate off"; cat "$S/out.txt" >&2; }
+scenario gatenrold
+paid_head "$H"
+# The paid review older still, so only the age can make the marker stale.
+{ jq --arg at "$(iso_ago 100000)" '.[] | if .id == 12 then .created_at = $at else . end' "$S/comments.json"; gate_marker 13 "not ready" "$(iso_ago 90000)"; } | jq -s . > "$S/c2" && mv "$S/c2" "$S/comments.json"; gate_routes '{"workflow_runs": []}'
+ap GATE=on
+wrote "agent-merge-gate.yml" && pass "a not-ready marker over 24 hours old: the gate runs again" || { fail "an old marker kept the gate off"; cat "$S/out.txt" >&2; }
+scenario gatenrunread
+paid_head "$H"
+{ jq '.[]' "$S/comments.json"; gate_marker 13 "not ready" "$RECENT"; } | jq -s . > "$S/c2" && mv "$S/c2" "$S/comments.json"; gate_routes '{"workflow_runs": []}'
+route_first "*repos/o/r/issues/1500/events*" FAIL
+ap GATE=on
+no_writes && grep -q "could not be read; waits" "$S/out.txt" && pass "whether a marker is stale cannot be read: the gate is not started" || { fail "the gate started on an unreadable answer about its marker"; cat "$S/out.txt" >&2; }
+
+# ---- a refused dispatch (the workflow disabled) is not counted and not repeated
+scenario gaterefused
+paid_head "$H"; gate_routes '{"workflow_runs": []}'
+jq --arg h "$H" '. + [{number: 1501, head: {ref: "agent/701-111", sha: $h, repo: {full_name: "o/r"}}, base: {ref: "feat/audit-report-export"}, user: {login: "github-actions[bot]"}, body: "PR body"}]' \
+  "$S/pulls.json" > "$S/p2" && mv "$S/p2" "$S/pulls.json"
+printf 'api repos/o/r/issues/701\tissue.json\n*repos/o/r/issues/1501/comments*\tcomments.json\n' >> "$S/routes"
+ap GATE=on STUB_REFUSE_WORKFLOW=agent-merge-gate.yml
+[ "$(grep -c 'workflow run agent-merge-gate.yml' "$S/gh.log")" = 1 ] && ! wrote "autopilot-hold" && grep -q "dispatch was refused in this pass" "$S/out.txt" \
+  && pass "the gate workflow disabled: one refused dispatch in a pass, nothing held" || { fail "a refused gate dispatch was repeated or held"; cat "$S/out.txt" >&2; }
+scenario cirefused
+{ run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
+ap STUB_REFUSE_WORKFLOW=ci.yml; ap STUB_REFUSE_WORKFLOW=ci.yml; ap STUB_REFUSE_WORKFLOW=ci.yml
+! wrote "autopilot-hold" && ! wrote "agent-build.yml" && grep -q "FAILED to dispatch" "$S/out.txt" \
+  && pass "CI disabled: three passes of refused dispatches hold nothing and start no fix round" || { fail "refused dispatches were counted"; cat "$S/out.txt" >&2; }
+
+# ---- the precheck's merge check: a chained round is checked against the integration branch
+scenario prechain
+jq '.[0].base.ref = "agent/700-100"' "$S/pulls.json" > "$S/p2" && mv "$S/p2" "$S/pulls.json"
+echo '[]' > "$S/statuses.json"
+ap
+grep -q "^precheck origin/agent/700-100 $H .* merge=origin/$FEAT$" "$S/gh.log" && grep -q "refs/heads/$FEAT:refs/remotes/origin/$FEAT" "$S/gh.log" \
+  && pass "a chained round: the precheck's merge check runs against $FEAT, where the gate lands it" || { fail "a chained round's merge check ran against its agent base"; grep precheck "$S/gh.log" >&2; }
+scenario prefeat
+echo '[]' > "$S/statuses.json"
+ap
+grep -q "^precheck origin/$FEAT $H .* merge=none$" "$S/gh.log" && pass "a first round: the merge check runs against its own base" || { fail "a first round got another merge base"; grep precheck "$S/gh.log" >&2; }
+
 scenario gatenotreadyother
 paid_head "$H"
 { jq '.[]' "$S/comments.json"; comment 13 "Merge gate: not ready" "Head: $OLD

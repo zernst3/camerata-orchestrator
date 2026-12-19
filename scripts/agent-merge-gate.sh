@@ -10,8 +10,10 @@
 #      line 3 (where the publisher writes it; the line anywhere else does not count), no HEAD MOVED, no `needs fable final`, exactly one `VERDICT: APPROVE`, the PR
 #      labeled review:approve, the agent-precheck status success at the head, and Red first success
 #      when the issue is labeled check:script (the review gate's rule, scripts/agent-review-lib.sh).
-#      A PR with a paid review of its current head that is not ready gets one `Merge gate: not ready`
-#      comment for that head, so the autopilot does not start the gate for it again.
+#      A PR with a paid review of its current head that is not ready gets a `Merge gate: not ready`
+#      comment for that head, so the autopilot does not start the gate for it again while nothing
+#      that could change the answer happened (gate_marker_state in agent-review-lib.sh); a new marker
+#      is written only when there is none for the head or the latest one is stale.
 #   2. Batches up to GATE_MAX_BATCH of them (oldest first, one PR per issue). A PR that was in a red
 #      batch once at this head goes alone; twice, or red alone, holds its issue (autopilot-hold).
 #   3. Squashes each onto the integration branch tip, one commit each. A PR that does not apply is
@@ -29,13 +31,14 @@
 #      240: most of a gate's wall time is the runner queue). A green CI run must be the full suite,
 #      never the light set.
 #   6. Green: runs every readiness rule of step 1 again on a fresh read of each PR (its labels, its
-#      issue, its comments, its head: a hold label or a later paid CHANGES during the wait stops it),
+#      issue, its comments, its head: a hold label or a later paid CHANGES during the wait stops it; an
+#      unreadable answer is read once more after GATE_RETRY_SECONDS before it counts as moved),
 #      reads the workflow's state again and fast-forwards the integration branch to that exact sha with
 #      a plain push. If the branch or a head moved or a PR is no longer ready, it starts over on the
 #      new tip, at most twice. A push refused while the branch did not move stops the run. Each PR is
 #      then closed with a comment naming its commit, and older open rounds of the same story (the
 #      same issue number exactly) are closed as superseded. Red: a comment on each PR (with the failing
-#      jobs). Red or timed out: the gate's runs still going are cancelled, the run is red, nothing
+#      jobs). Red or timed out: the gate branch's runs still going are cancelled, the run is red, nothing
 #      reaches the integration branch. A timeout leaves a `Merge gate: timeout` comment per PR; the
 #      autopilot waits an hour before it starts the gate for that head again, and the gate holds a head
 #      after GATE_MAX_TIMEOUTS (2) timeouts.
@@ -55,7 +58,7 @@
 # Environment: GATE (must be `on`, unless DRY), GH_TOKEN (the job's token: contents, actions,
 # pull-requests, issues and statuses write), REPO, ACTOR and TRIGGERING_ACTOR (both must be OWNER),
 # AUTOPILOT_LEAK_EXTRA, GATE_MAX_BATCH (4), GATE_WAIT_MINUTES (240), GATE_POLL_SECONDS (60),
-# GATE_MAX_TIMEOUTS (2), GATE_BRANCHES_FILE, GATE_CLEANUP,
+# GATE_MAX_TIMEOUTS (2), GATE_RETRY_SECONDS (20), GATE_MARKER_HOURS (24), GATE_BRANCHES_FILE, GATE_CLEANUP,
 # GATE_BUDGET_MINUTES (330: no attempt starts that could outrun the job), RUN_URL, DRY, OWNER
 # (zernst3), FEAT (feat/audit-report-export). Runs in a checkout whose `origin` is this repository.
 # Tested by scripts/test-agent-merge-gate.sh (gh stubbed, git real against a local origin). Bash 3.2.
@@ -74,6 +77,7 @@ POLL="${GATE_POLL_SECONDS:-60}"
 BUDGET_MINUTES="${GATE_BUDGET_MINUTES:-330}"
 MAX_RESTARTS=2
 MAX_TIMEOUTS="${GATE_MAX_TIMEOUTS:-2}"
+RETRY_PAUSE="${GATE_RETRY_SECONDS:-20}"
 # Every gate branch this run pushes is written here ("<branch> <sha>"), so the workflow's last step
 # can delete it and cancel its runs even when the job is cancelled or timed out.
 BRANCHES_FILE="${GATE_BRANCHES_FILE:-}"
@@ -108,6 +112,7 @@ fi
 [[ "$POLL" =~ ^[0-9]{1,4}$ ]] || die "GATE_POLL_SECONDS must be a whole number"
 [[ "$BUDGET_MINUTES" =~ ^[0-9]{1,4}$ ]] || die "GATE_BUDGET_MINUTES must be a whole number"
 [[ "$MAX_TIMEOUTS" =~ ^[1-9]$ ]] || die "GATE_MAX_TIMEOUTS must be 1 to 9"
+[[ "$RETRY_PAUSE" =~ ^[0-9]{1,3}$ ]] || die "GATE_RETRY_SECONDS must be a whole number"
 [ "$cleanup_mode" = 1 ] || [ -n "${AUTOPILOT_LEAK_EXTRA:-}" ] || die "the secret AUTOPILOT_LEAK_EXTRA is empty, so the name check cannot run; nothing landed"
 # A bad pattern is exit 2: refuse now rather than read every diff as a hit.
 printf 'x\n' | grep -i -E -- "${AUTOPILOT_LEAK_EXTRA:-x}" > /dev/null 2>&1
@@ -169,10 +174,13 @@ fetch_ref() { # branch: into refs/remotes/origin/<branch>
   git fetch --no-tags -q origin "+refs/heads/$1:refs/remotes/origin/$1" > /dev/null 2>&1
 }
 # The gate's own runs still going at a sha it gives up on are cancelled: they would only spend runners.
-cancel_rest() { # sha
+# Only runs of the gate branch: after a landing the same sha is the integration branch's tip, and a run
+# started there (a Red first run, a push run) is not the gate's to cancel.
+cancel_rest() { # sha gate-branch
   local id
+  [[ "${2:-}" =~ ^feat/gate-[0-9a-f]{12}$ ]] || return 0
   api_runs "repos/$REPO/actions/runs?head_sha=$1&per_page=100" "$work/left.json" || return 0
-  for id in $(jq -r '.[] | select(.status != "completed") | .id' "$work/left.json"); do
+  for id in $(jq -r --arg br "$2" '.[] | select(.status != "completed" and .head_branch == $br) | .id' "$work/left.json"); do
     [[ "$id" =~ ^[0-9]{1,20}$ ]] || continue
     write_api "cancel run $id at ${1:0:9}" -X POST "repos/$REPO/actions/runs/$id/cancel" || true
   done
@@ -181,7 +189,7 @@ cancel_rest() { # sha
 # deleted (after a landing its runs are done and its commits are on the integration branch).
 drop_branch() { # branch sha
   [[ "$1" =~ ^feat/gate-[0-9a-f]{12}$ ]] || return 0
-  [[ "$2" =~ ^[0-9a-f]{40}$ ]] && cancel_rest "$2"
+  [[ "$2" =~ ^[0-9a-f]{40}$ ]] && cancel_rest "$2" "$1"
   if git_push ":refs/heads/$1"; then say "deleted $1"; else say "the gate branch $1 could not be deleted (or was gone already)"; fi
 }
 # The in-flight stop. GATE is read when the run starts; the job token cannot read repository
@@ -297,6 +305,17 @@ ready_pr() { # pr-number [pr-json-file: a fresh copy of the PR; default: the ope
   echo "ready $tries"
 }
 
+# Whether PR n needs a new `Merge gate: not ready` marker for its head: none yet, or the latest one is
+# stale. An answer that cannot be read writes none (the marker is only a comment; the next run tries).
+marker_needed() { # pr issue head
+  local at st
+  at="$(jq -r --arg h "Head: $3" "[.[] | select(.first == \"Merge gate: not ready\" and $HEAD3 == \$h)] | last | .at // \"\"" "$work/p-$1.bot")" || return 1
+  [ -n "$at" ] || return 0
+  st="$(gate_marker_state "$1" "$2" "$3" "$at" "$work/p-$1.bot")" || { say "PR $1: whether its not-ready marker is stale could not be read; no new marker"; return 1; }
+  case "$st" in stale*) say "PR $1: its not-ready marker is ${st#stale: }"; return 0 ;; esac
+  return 1
+}
+
 # --- one attempt: build the batch on the current tip; sets batch, tip, gate_sha ---
 build_batch() {
   local n verdict issue ref head picked=0 commits title range
@@ -326,8 +345,9 @@ build_batch() {
       not\ *)
         say "PR $n: not ready: ${verdict#not }"
         # The autopilot starts the gate for a paid review of the head; a marker for this head stops it
-        # starting a gate run that would refuse again. Written once per head.
-        if [ -f "$work/p-$n.paidhead" ] && ! jq -e --arg h "Head: $head" "any(.[]; .first == \"Merge gate: not ready\" and $HEAD3 == \$h)" "$work/p-$n.bot" > /dev/null 2>&1; then
+        # starting a gate run that would refuse again. A new one is written only when there is none for
+        # this head or the latest has gone stale (gate_marker_state, the autopilot's own rule).
+        if [ -f "$work/p-$n.paidhead" ] && marker_needed "$n" "$issue" "$head"; then
           printf 'The merge gate does not take this head: %s.\n\nThe autopilot does not start the gate for this head again. A new head does, and so does a hand run of the gate once the owner has fixed it.\n' "${verdict#not }" > "$work/nr.md"
           gate_comment "$n" "$head" "not ready" "$work/nr.md"
         fi ;;
@@ -495,11 +515,15 @@ while :; do
     # Every PR of the batch is read again, whole: the same head and still ready by every rule above (a
     # hold label, a later paid CHANGES or a moved head in the hours of the wait stops it landing).
     moved=""
+    # A read that fails (a `wait` answer: unreadable comments, issue or statuses) is tried once more
+    # after a short pause before it costs a whole restart; a second failure still counts as moved.
     while read -r n head commit issue; do
-      if ! api_get "repos/$REPO/pulls/$n" "$work/now-$n.json" || [ "$(jq -r '.head.sha // ""' "$work/now-$n.json")" != "$head" ]; then
-        moved="$moved $n"; continue
-      fi
-      verdict="$(ready_pr "$n" "$work/now-$n.json")"
+      for try in 1 2; do
+        if ! api_get "repos/$REPO/pulls/$n" "$work/now-$n.json"; then verdict="wait the PR is unreadable"
+        elif [ "$(jq -r '.head.sha // ""' "$work/now-$n.json")" != "$head" ]; then verdict="not its head moved"
+        else verdict="$(ready_pr "$n" "$work/now-$n.json")"; fi
+        case "$verdict" in wait\ *) [ "$try" = 2 ] || { say "PR $n: ${verdict#wait }; reading it again"; sleep "$RETRY_PAUSE"; } ;; *) break ;; esac
+      done
       case "$verdict" in ready\ *) ;; *) moved="$moved $n"; say "PR $n is no longer ready: $verdict" ;; esac
     done < "$work/batch.txt"
     if [ -n "$moved" ]; then

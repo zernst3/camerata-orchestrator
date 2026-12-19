@@ -360,6 +360,14 @@ mkdir -p "$T/shimbin"
 printf '#!/usr/bin/env bash\nif [ "${1:-}" = merge-tree ]; then echo "shim: merge-tree refused" >&2; exit 128; fi\nexec %s "$@"\n' "$(command -v git)" > "$T/shimbin/git"
 chmod +x "$T/shimbin/git"
 PATH="$T/shimbin:$PATH" run m2; want_error "a failed git merge-tree is an error, not a clean merge"
+# PRECHECK_MERGE_BASE: a later round (mc2) whose base is an earlier round (m1) merges cleanly into that
+# round, but the story lands on main, where m1 conflicts. Only check 7 changes base.
+git checkout -q -f m1; git checkout -q -B mc2; write docs/round2.md "Round two."; commit "Round two"
+n=$((n + 1)); "$PRE" m1 mc2 "$T/body-default.md" > "$out" 2>&1; rc=$?; want_no_hit "a later round merges cleanly into its earlier round" 7
+n=$((n + 1)); PRECHECK_MERGE_BASE=main "$PRE" m1 mc2 "$T/body-default.md" > "$out" 2>&1; rc=$?; want_hit "PRECHECK_MERGE_BASE: the later round's conflict with main" 7
+ok; grep -q "^check 7: mc2 does not merge cleanly into main" "$out" || fail "PRECHECK_MERGE_BASE: check 7 does not name main"
+n=$((n + 1)); PRECHECK_MERGE_BASE=no-such-ref "$PRE" m1 mc2 "$T/body-default.md" > "$out" 2>&1; rc=$?; want_error "an unreadable PRECHECK_MERGE_BASE"
+git checkout -q -f main
 git update-ref refs/heads/unrelated "$(git commit-tree -m unrelated "$(git hash-object -t tree /dev/null)")"
 run unrelated; want_error "a head with no common history is an error, not a pass"
 

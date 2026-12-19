@@ -22,7 +22,10 @@
 #      same block, by a pasted result line (`test result:` for cargo, PASS or FAIL otherwise).
 # Diff checks:
 #   6. every #[test] function the diff removes is named in the body.
-#   7. `git merge-tree --write-tree <base> <head>` is clean.
+#   7. `git merge-tree --write-tree <base> <head>` is clean. With PRECHECK_MERGE_BASE set (a ref), check
+#      7 merges into that ref instead, and only check 7: the autopilot sets it to the integration
+#      branch for a later round whose base is an earlier round of the same story, because the merge
+#      gate squashes the story onto the integration branch, not onto that round.
 # Tested by scripts/test-agent-build-precheck.sh. Bash 3.2.
 
 set -uo pipefail
@@ -34,6 +37,8 @@ base="$1"; head="$2"; body="$3"
 [ -f "$body" ] && [ -r "$body" ] || die "the body file is missing or unreadable: $body"
 git rev-parse --verify --quiet "${base}^{commit}" > /dev/null || die "the base ref is unreadable: $base"
 git rev-parse --verify --quiet "${head}^{commit}" > /dev/null || die "the head ref is unreadable: $head"
+merge_base="${PRECHECK_MERGE_BASE:-$base}"
+git rev-parse --verify --quiet "${merge_base}^{commit}" > /dev/null || die "the merge base ref is unreadable: $merge_base"
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/agent-precheck.XXXXXX")" || die "no temp folder"
 trap 'rm -rf "$tmp"' EXIT
@@ -198,10 +203,10 @@ while IFS="$(printf '\t')" read -r f nm; do
   fi
 done < "$tmp/removed"
 
-# --- 7: the merge with the base is clean ---
-git merge-tree --write-tree "$base" "$head" > "$tmp/merge" 2> "$tmp/merge.err"; rc=$?
+# --- 7: the merge with the base (or PRECHECK_MERGE_BASE) is clean ---
+git merge-tree --write-tree "$merge_base" "$head" > "$tmp/merge" 2> "$tmp/merge.err"; rc=$?
 if [ "$rc" -eq 1 ]; then
-  echo "check 7: ${head} does not merge cleanly into ${base}: $(grep '^CONFLICT' "$tmp/merge" | head -n 3 | tr '\n' ' ')" >> "$hits"
+  echo "check 7: ${head} does not merge cleanly into ${merge_base}: $(grep '^CONFLICT' "$tmp/merge" | head -n 3 | tr '\n' ' ')" >> "$hits"
 elif [ "$rc" -ne 0 ]; then
   die "git merge-tree failed (exit $rc): $(head -n 1 "$tmp/merge.err")"
 fi

@@ -503,7 +503,11 @@ the owner in this repository, one step per pass:
    every error line is the package mirror or the network is run again instead, at most three runs.
 2. `agent-precheck` missing or not success: the precheck runs from the `main` checkout against the
    PR's base, with no token in its environment. Exit 0 or 3 (warnings only) records success; exit 1
-   writes a fix brief of the blocking hits and dispatches a fix round.
+   writes a fix brief of the blocking hits and dispatches a fix round. A later round whose base is an
+   earlier agent round has its merge check (check 7) run against `feat/audit-report-export`
+   (`PRECHECK_MERGE_BASE`), where the merge gate lands the story: a conflict the gate found there is
+   found again here and goes to a fix round. Against the earlier round it would merge cleanly, record
+   success and send the PR back to the gate to conflict again, every pass.
 3. No bot pre-review of the head: dispatch `model=prereview`. CHANGES: a fix round (the review run
    wrote the fixes block). APPROVE: UI checks (step 1), then one paid review (`model=auto`) per head.
    A fix round pushes onto the same branch, so the story keeps one PR (see "One PR per story"). A paid CHANGES writes a
@@ -512,8 +516,10 @@ the owner in this repository, one step per pass:
    within 15 minutes of the last one. An approval with no `Head:` line for the head (one written before
    paid reviews carried it) or one that needs a Fable final waits for the owner. The `Head:` line counts
    only as the comment's third line, where the publisher writes it. A head the gate marked
-   `Merge gate: not ready` is not sent to it again, and one it marked `Merge gate: timeout` waits an
-   hour.
+   `Merge gate: not ready` is not sent to it again until something that could change the answer
+   happened after the marker (below), and one it marked `Merge gate: timeout` waits an hour. A gate
+   dispatch GitHub refuses (the workflow disabled) is not tried again in that pass. It leaves no run
+   and no comment, so nothing counts it toward a hold. The same goes for a refused check dispatch.
 4. Issues labeled `queue:night`, `refined` and `agent-build` with no open agent PR get a first round on
    `feat/audit-report-export`, lowest `rank:<n>` label first, then by issue number.
 
@@ -565,10 +571,24 @@ stacked PRs from before one PR per story), and:
   (`red_first_state` in `scripts/agent-review-lib.sh`; a stacked round uses its first round's head).
 
 The newest PR per issue is taken, oldest issue first, up to `GATE_MAX_BATCH` (repository variable,
-default 4, at most 8). A PR with a paid review of its current head that is not ready gets one
+default 4, at most 8). A PR with a paid review of its current head that is not ready gets a
 `Merge gate: not ready` comment for that head (with `Head:` on its third line), and the autopilot does
-not start the gate for that head again; a new head or the owner clears it. A precheck that is not yet
-success leaves no such comment, since the autopilot runs the precheck itself.
+not start the gate for that head again while the marker holds. Most reasons clear without a new head,
+so a marker goes stale (`gate_marker_state` in `scripts/agent-review-lib.sh`, one rule for the gate and
+the autopilot) once any of these happened after it:
+
+- a label added to or removed from the PR or its issue, or the PR's base changed (a hold lifted, a
+  `review:approve` that landed just after the review comment);
+- a newer paid review comment by the bot;
+- a newer Red first result for the head (a Red first run that was run again);
+- 24 hours (`GATE_MARKER_HOURS`): the backstop for a reason no event shows, such as a stacked round
+  whose Red first is read at its first round's head. At most one gate run a day for such a head.
+
+A stale marker lets the gate run again; if the gate still refuses, it writes a new marker, which
+holds. The gate writes a marker only when there is none for the head or the latest is stale, so the
+two never loop. When the events or artifacts cannot be read, the autopilot does not start the gate
+and the gate writes no marker. A precheck that is not yet success leaves no marker, since the
+autopilot runs the precheck itself.
 
 **What one run does.**
 
@@ -596,6 +616,8 @@ success leaves no such comment, since the autopilot runs the precheck itself.
    again, never read as green.
 5. Green: reads each PR again whole (the PR, its labels, its issue, its comments) and runs every rule of
    "What is ready" again, so a hold label or a later paid `CHANGES` that came during the wait stops it.
+   An answer that cannot be read is read once more after a short pause (`GATE_RETRY_SECONDS`, 20)
+   before it counts as moved; still unreadable, it counts as moved (fail closed).
    Then it reads the workflow's state again and fast-forwards the integration branch to that exact sha
    with a plain push. If the branch moved (a push is rejected and the tip changed), a head moved or a
    PR is no longer ready, it starts over on the new tip, at most twice. A push refused while the branch
@@ -613,7 +635,9 @@ success leaves no such comment, since the autopilot runs the precheck itself.
    a timeout before it starts the gate for that head again, and the gate holds the issue after
    `GATE_MAX_TIMEOUTS` (2) timeouts at one head, so a head cannot loop forever.
 8. Red or timed out: the gate's own runs still going at that sha are cancelled, so a red CI does not
-   leave a 95 minute UI run behind it. The run is red; nothing reaches the integration branch.
+   leave a 95 minute UI run behind it. Only runs of the gate branch are cancelled: after a landing the
+   same sha is the integration branch's tip, and a run started there (a Red first run) is not the
+   gate's. The run is red; nothing reaches the integration branch.
 9. The gate branch is deleted on every exit after its push: landed, red, timed out, a restart, a
    dispatch or a push refused. The workflow's last step (`if: always()`) deletes every branch the run
    wrote down and cancels its runs, which covers a cancelled run and a step or job timeout.
@@ -674,7 +698,9 @@ defined in `AGENTS.md` or `CONVENTIONS.md` on the base (`RUSTSEC-`, `CVE-` and `
 are not rules and are skipped); (4) the body has a `Smoke test:` line and `Self-check`
 and `Not done` headings; (5) each cargo or script test command under the `How it was tested` heading
 is followed in the same block by a pasted result line; (6) every `#[test]` function the diff removes
-is named in the body; (7) `git merge-tree` against the base is clean. Checks 1, 2, 4 and 5 (prose
+is named in the body; (7) `git merge-tree` against the base is clean (against `PRECHECK_MERGE_BASE`
+instead, when that is set: the autopilot sets it to the integration branch for a later round based on
+an earlier one). Checks 1, 2, 4 and 5 (prose
 and proof format) are warnings, never blocking (owner, 2026-12-18: on that day about 80 of 90 hits
 in the script-written fix briefs were prose, and each cost a full round of build, CI and UI checks).
 They are still listed and fixed later as debt. It exits 0 when clean, 1 when at least one blocking

@@ -26,8 +26,11 @@
 #      review (model=auto) once per head, inside the 24 hour cap; a paid CHANGES writes a ROUND brief
 #      from its Must-fix section and dispatches a fix round; a paid APPROVE for the current head (its
 #      `Head:` line) starts the merge gate (agent-merge-gate.yml) while GATE is `on`, at most one
-#      queued gate run at a time; an approval with no `Head:` line for the head, or one that needs a
-#      Fable final, waits for the owner.
+#      queued gate run at a time, none for a head the gate marked not ready while that marker holds
+#      (gate_marker_state, agent-review-lib.sh), none within an hour of a gate timeout at the head; an
+#      approval with no `Head:` line for the head, or one that needs a Fable final, waits for the owner.
+#      A later round based on an earlier agent round has its precheck merge check run against
+#      FIRST_BASE, where the gate lands it.
 # Then (g): issues labelled queue:night, refined and agent-build with no open agent PR and no running
 # build are dispatched as first rounds, lowest rank:<n> label first, then by issue number.
 # A step already done twice for the same head (counted from runs and comments) labels the issue
@@ -45,6 +48,8 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=scripts/agent-review-lib.sh
+. "$here/agent-review-lib.sh"
 OWNER="${OWNER:-zernst3}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 MAX_BUILDS="${MAX_BUILDS:-4}"
@@ -227,13 +232,20 @@ all_infra() { # errfile
 }
 
 # The precheck, once per PR: fetches the PR's base and head, runs the main checkout's script with no
-# token in its environment. Sets pc_rc (99 when it could not be run) and writes $pw/pc.out.
+# token in its environment. Sets pc_rc (99 when it could not be run) and writes $pw/pc.out. A later
+# round whose base is an earlier agent round lands, through the merge gate, squashed onto FIRST_BASE:
+# its merge check (check 7) runs against FIRST_BASE, so a conflict the gate found there is found here
+# too and goes to a fix round, instead of a green precheck sending it back to the gate again.
 run_precheck() { # base branch head bodyfile
   [ -n "${pc_rc:-}" ] && return 0
   pc_rc=99
-  git fetch --no-tags -q origin "+refs/heads/$1:refs/remotes/origin/$1" "+refs/heads/$2:refs/remotes/origin/$2" > /dev/null 2>&1 || return 1
+  local mb=""
+  case "$1" in agent/*) [ "$1" = "$FIRST_BASE" ] || mb="$FIRST_BASE" ;; esac
+  git fetch --no-tags -q origin "+refs/heads/$1:refs/remotes/origin/$1" "+refs/heads/$2:refs/remotes/origin/$2" \
+    ${mb:+"+refs/heads/$mb:refs/remotes/origin/$mb"} > /dev/null 2>&1 || return 1
   git cat-file -e "$3^{commit}" 2> /dev/null || return 1
-  env -u GH_TOKEN -u GITHUB_TOKEN -u AUTOPILOT_LEAK_EXTRA bash "$PRECHECK" "origin/$1" "$3" "$4" > "$pw/pc.out" 2> "$pw/pc.err"
+  env -u GH_TOKEN -u GITHUB_TOKEN -u AUTOPILOT_LEAK_EXTRA ${mb:+PRECHECK_MERGE_BASE="origin/$mb"} \
+    bash "$PRECHECK" "origin/$1" "$3" "$4" > "$pw/pc.out" 2> "$pw/pc.err"
   pc_rc=$?
 }
 # Only the blocking hits: a warning line (exit 3 of the precheck, or a warning printed beside hits)
@@ -323,11 +335,28 @@ write_brief() { # issue pr head branch
 # queued, and none within 15 minutes of the last one (a PR the gate refused is not dispatched for again
 # at every pass). Read once per pass.
 gate_state=""
-# The id of the latest merge gate marker for a head ("Merge gate: <result>", `Head:` at line 3),
-# optionally only one created at or after a time; empty when there is none.
+# The creation time of the latest merge gate marker for a head ("Merge gate: <result>", `Head:` at
+# line 3), optionally only one created at or after a time; empty when there is none.
 gate_mark() { # head result [since]
   jq -r --arg h "Head: $1" --arg f "Merge gate: $2" --arg s "${3:-}" '[.[] | select(.first == $f and .at >= $s
-    and (.body | split("\n") | map(sub("\r$"; "")) | .[2] // "") == $h)] | sort_by(.at) | last | .id // empty' "$pw/bot.json"
+    and (.body | split("\n") | map(sub("\r$"; "")) | .[2] // "") == $h)] | sort_by(.at) | last | .at // empty' "$pw/bot.json"
+}
+# Whether the gate's `not ready` marker for this head still holds (exit 0, and says why it waits): it
+# does while nothing that could change the gate's answer happened since (gate_marker_state, shared with
+# the gate), and when that cannot be read. A stale one lets the gate run again; the gate then writes a
+# fresh marker if it still refuses, so this never loops.
+not_ready_holds() { # pr issue head
+  local at st
+  at="$(gate_mark "$3" "not ready")"
+  [ -n "$at" ] || return 1
+  if ! st="$(gate_marker_state "$1" "$2" "$3" "$at" "$pw/bot.json")"; then
+    say "PR $1 (#$2): the merge gate found this head not ready, and whether anything changed since could not be read; waits"
+    return 0
+  fi
+  case "$st" in
+    fresh) say "PR $1 (#$2): the merge gate found this head not ready; waits for a change (a label, a review, Red first) or a new head"; return 0 ;;
+    *) say "PR $1 (#$2): the merge gate's not-ready marker is ${st#stale: }; the gate runs again"; return 1 ;;
+  esac
 }
 start_gate() { # pr issue
   if [ "${GATE:-}" != on ]; then say "PR $1 (#$2): paid review APPROVE for the head; waits for the merge gate (GATE is not on)"; return; fi
@@ -346,7 +375,10 @@ start_gate() { # pr issue
   case "$gate_state" in
     queued) say "PR $1 (#$2): paid review APPROVE; a merge gate run is queued and takes it" ;;
     recent) say "PR $1 (#$2): paid review APPROVE; the merge gate ran in the last 15 minutes, next pass" ;;
-    free) dispatch "merge gate (PR $1 is approved)" agent-merge-gate.yml --ref main -f dry=false && gate_state=queued ;;
+    # A refused dispatch (the workflow disabled, the in-flight stop) leaves no run and no comment, so
+    # nothing counts it toward a hold; it is not tried again in this pass.
+    free) if dispatch "merge gate (PR $1 is approved)" agent-merge-gate.yml --ref main -f dry=false; then gate_state=queued; else gate_state=refused; fi ;;
+    refused) say "PR $1 (#$2): paid review APPROVE; the merge gate dispatch was refused in this pass (disabled?), next pass" ;;
     *) say "PR $1 (#$2): paid review APPROVE; the merge gate was not started ($gate_state)" ;;
   esac
 }
@@ -501,9 +533,8 @@ process_pr() { # issue pr branch head base
           say "PR $pr (#$i): paid review APPROVE with no Head: line for ${head:0:9}; waits for the owner's gate"
         elif jq -r --argjson id "$paid_id" '.[] | select(.id == $id) | .body' "$pw/bot.json" | tr -d '\r' | grep -qxF "needs fable final"; then
           say "PR $pr (#$i): paid review APPROVE needs a Fable final review; waits for the owner"
-        elif [ -n "$(gate_mark "$head" "not ready")" ]; then
-          # The gate refused this head (a label, a check, a hold): another run would refuse it again.
-          say "PR $pr (#$i): the merge gate found this head not ready; waits for a new head or the owner"
+        elif not_ready_holds "$pr" "$i" "$head"; then
+          : # The gate refused this head and nothing changed since: another run would refuse it again.
         elif [ -n "$(gate_mark "$head" timeout "$(iso_ago 3600)")" ]; then
           # The checks of this head ran out of time in the last hour: let the runner queue drain first.
           # The gate itself holds a head after GATE_MAX_TIMEOUTS timeouts.
