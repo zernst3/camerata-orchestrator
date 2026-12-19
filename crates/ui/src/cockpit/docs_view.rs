@@ -57,3 +57,71 @@ pub(super) fn DocsView() -> Element {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::DOCS_USER_GUIDE;
+
+    /// #1121: the guide names the current inspection controls and none of the retired checkboxes.
+    #[test]
+    fn the_guide_names_current_inspection_controls_and_no_retired_checkbox() {
+        for retired in [
+            "What to scan",
+            "AI architectural review",
+            "Deterministic scans",
+            "Full scan",
+            "Re-scan every file",
+        ] {
+            assert!(
+                !DOCS_USER_GUIDE.contains(retired),
+                "USER_GUIDE.md still names the retired control {retired:?}"
+            );
+        }
+        for current in [
+            "**Checks to run**",
+            "**All checks**",
+            "**AI review only**",
+            "**Deterministic checks only**",
+            "**Full inspection**",
+            "**Inspect every file**",
+        ] {
+            assert!(
+                DOCS_USER_GUIDE.contains(current),
+                "USER_GUIDE.md must name the current control {current:?}"
+            );
+        }
+    }
+
+    /// Pre-review fix 1: the run-mode list matches the Run mode select on feat and does not name
+    /// the retired Background job or old Batch labels.
+    #[test]
+    fn the_guide_run_mode_options_match_the_inspection_screen() {
+        for retired in [
+            "**scan mode**",
+            "Background job (walk away)",
+            "Batch (50% off, async, API key required)",
+        ] {
+            assert!(
+                !DOCS_USER_GUIDE.contains(retired),
+                "USER_GUIDE.md still names the retired scan-mode text {retired:?}"
+            );
+        }
+        for current in [
+            "**Run mode**",
+            "**Default (batch on the API backend, else parallel)**",
+            "**Parallel (real time)**",
+            "**Sequential (real time, slower, gentlest)**",
+            "**Large inspection (same as Default)**",
+            "**Batch (half price, API key required)**",
+            "**This run**",
+            "**2. Inspect**",
+            "✓ picked for this inspection's size",
+            "The Agent finder always inspects every file.",
+        ] {
+            assert!(
+                DOCS_USER_GUIDE.contains(current),
+                "USER_GUIDE.md must name the current Run mode label {current:?}"
+            );
+        }
+    }
+}
