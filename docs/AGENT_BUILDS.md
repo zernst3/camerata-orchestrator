@@ -485,8 +485,10 @@ at the pinned Claude Code version, and the two model ids, are the first things t
 
 ## Autopilot (GitHub)
 
-`.github/workflows/agent-autopilot.yml` drives the loop above with no machine of the owner's on. Every
-15 minutes (and by hand, with `dry` to print the plan and change nothing) it runs one pass of
+`.github/workflows/agent-autopilot.yml` drives the loop above with no machine of the owner's on. Each
+pass starts the next one at least 8 minutes after it began (GitHub's timer is best effort: on
+2026-12-18 it started 2 of about 36 passes), with the timer every
+15 minutes as the restart if the chain breaks (and by hand, with `dry` to print the plan and change nothing) it runs one pass of
 `scripts/agent-autopilot.sh` from `main`. The pass makes no model call; it dispatches `agent-build.yml`,
 `agent-review.yml` and the three check workflows. Its state is only what GitHub holds: runs at a head,
 the bot's comments with their `Head:` line, the `agent-precheck` status, the issue body's first line
@@ -495,7 +497,8 @@ the owner in this repository, one step per pass:
 
 1. A check (`ci.yml` and `script-tests.yml`, and `ui-checks.yml` only once the pre-review of the head
    approved it) running at the head: wait. None at all:
-   dispatch it (CI with `scope=light`, the full suite when that input is refused). Red once: dispatch
+   dispatch it through the REST endpoint by file name (the CLI finds a workflow only on `main`, and
+   these live on the integration branch) (CI with `scope=light`, the full suite when that input is refused). Red once: dispatch
    it again. Red twice: a fix brief from the failing jobs and error lines and a fix round. A red whose
    every error line is the package mirror or the network is run again instead, at most three runs.
 2. `agent-precheck` missing or not success: the precheck runs from the `main` checkout against the
