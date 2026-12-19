@@ -273,6 +273,7 @@ fn the_binary_exits_zero_with_figures_makes_no_connection_and_refuses_under_a_sm
         .arg(out.path().join("inspect.zip"))
         .args(extra)
         .env("CAMERATA_STATE_DIR", state.path())
+        .env("CAMERATA_DATA_DIR", state.path().join("data"))
         .env("CAMERATA_NO_KEYCHAIN", "1")
         .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
         // A plan never downloads; offline it could not even try (#587).
