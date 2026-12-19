@@ -170,7 +170,7 @@ fn a_claim_waits_for_a_held_lock_and_reads_again() {
     busy_history(&path);
     let mut holder = held_lock(&path);
     let contender = {
-        let (dir, path) = (dir.clone(), path.clone());
+        let (dir, path) = (dir, path.clone());
         std::thread::spawn(move || claim_lines(&dir, &path, &[claim_of("2026-12")]))
     };
     assert!(
@@ -201,7 +201,7 @@ fn an_append_waits_for_a_held_lock() {
     let (first, rest) = held.split_at(held.len() / 2);
     holder.write_all(first.as_bytes()).unwrap();
     let appender = {
-        let (dir, path) = (dir.clone(), path.clone());
+        let (dir, path) = (dir, path.clone());
         std::thread::spawn(move || {
             let l = line("2026-11", Event::Outcome(Outcome::Released));
             append_text(&dir, &path, text_of(&[l])).unwrap();

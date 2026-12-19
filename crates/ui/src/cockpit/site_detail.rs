@@ -442,7 +442,7 @@ pub(crate) fn SiteDetailView(
                         class: "btn-edit-sm site-detail-goto-carrier",
                         title: "Open the row that carries this rule",
                         onclick: {
-                            let (key, rule, node) = (by.site_key.clone(), by.rule_id.clone(), by.node_id.clone());
+                            let (key, rule, node) = (by.site_key.clone(), by.rule_id.clone(), by.node_id);
                             move |_| on_event.call(DetailEvent::GoTo(key.clone(), rule.clone(), node.clone()))
                         },
                         "Go to carrier"
@@ -496,7 +496,7 @@ pub(crate) fn SiteDetailView(
                             }
                         }
                     }
-                    if let Some(was) = gone.stale_decision.clone() {
+                    if let Some(was) = gone.stale_decision {
                         span { class: "site-detail-decision-now pane-kept", aria_hidden: "true",
                             span { class: "dec-stale", "data-label": "{was}" }
                             for action in [LineAction::Reapply, LineAction::Discard] {
@@ -542,7 +542,7 @@ pub(crate) fn SiteDetailView(
                 }
             }
             if let DetailMode::Add(draft) = mode.clone() {
-                AddForm { draft: *draft, ctx: ctx.clone(), on_event }
+                AddForm { draft: *draft, ctx: ctx, on_event }
             }
             if let DetailMode::ThrowOut(draft) = mode.clone() {
                 ThrowOutForm { draft, on_event }
@@ -601,7 +601,7 @@ pub(crate) fn SiteDetailView(
             // Under the buttons, so their arrival after a round trip moves nothing a pointer is
             // on (#799): what just happened or what is wrong, and what this decision replaced
             // (#798), the earlier reason in full.
-            if let Some(notice) = panel.notice.clone() {
+            if let Some(notice) = panel.notice {
                 p {
                     class: if notice.warn { "site-detail-notice warn" } else { "site-detail-notice" },
                     role: if notice.warn { "alert" } else { "status" },
@@ -840,7 +840,7 @@ fn EditFormFor(
                 on_commit: move |()| on_event.call(DetailEvent::Commit),
                 on_cancel: move |()| on_event.call(DetailEvent::Cancel),
             }
-            FormFooter { error: draft.error.clone(), commit_label: "Commit", on_event }
+            FormFooter { error: draft.error, commit_label: "Commit", on_event }
         }
     }
 }
@@ -1058,7 +1058,7 @@ fn MergeForm(
                         role: "option",
                         "aria-selected": "{picked.as_deref() == Some(c.key.as_str())}",
                         onclick: {
-                            let key = c.key.clone();
+                            let key = c.key;
                             move |_| on_event.call(DetailEvent::Form(DetailAction::Pick(key.clone())))
                         },
                         span { class: "site-pane-code", "{c.label}" }
@@ -1118,7 +1118,7 @@ fn SplitForm(
                         on_event.call(DetailEvent::Cancel);
                     }
                 },
-                for (i, label) in ctx.subgroups.clone().into_iter().enumerate() {
+                for (i, label) in ctx.subgroups.into_iter().enumerate() {
                     option { key: "{i}", value: "{i}", selected: i.to_string() == current, "{label}" }
                 }
                 option { value: "{SPLIT_NEW_VALUE}", selected: is_new, "New rule group" }
@@ -1148,7 +1148,7 @@ fn SplitForm(
                 on_commit: move |()| on_event.call(DetailEvent::Commit),
                 on_cancel: move |()| on_event.call(DetailEvent::Cancel),
             }
-            FormFooter { error: draft.error.clone(), commit_label: "Move", on_event }
+            FormFooter { error: draft.error, commit_label: "Move", on_event }
         }
     }
 }
@@ -1251,7 +1251,7 @@ fn AddForm(draft: AddDraft, ctx: DetailContext, on_event: Callback<DetailEvent>)
                         class: "btn-edit-sm site-detail-pick-path",
                         title: "Choose the file in a file dialog. It fills the File field.",
                         onclick: {
-                            let repo = draft.repo.clone();
+                            let repo = draft.repo;
                             move |_| {
                                 let repo = repo.clone();
                                 spawn(async move {
@@ -1280,7 +1280,7 @@ fn AddForm(draft: AddDraft, ctx: DetailContext, on_event: Callback<DetailEvent>)
                 label { "Rule" }
                 input { class: "addressee-input", r#type: "text", list: "site-detail-add-rules", value: "{draft.rule_id}", oninput: text(AddField::RuleId) }
                 datalist { id: "site-detail-add-rules",
-                    for id in ctx.rule_ids.clone() {
+                    for id in ctx.rule_ids {
                         option { key: "{id}", value: "{id}" }
                     }
                 }
@@ -1305,14 +1305,14 @@ fn AddForm(draft: AddDraft, ctx: DetailContext, on_event: Callback<DetailEvent>)
             {snippet}
             label { class: "rule-modal-label", "Why you are adding it (required)" }
             ReasonInput {
-                value: draft.reason.clone(),
+                value: draft.reason,
                 placeholder: "why (recorded with the finding)",
                 focus: false,
                 on_text: move |t: String| on_event.call(DetailEvent::Form(DetailAction::Reason(t))),
                 on_commit: move |()| on_event.call(DetailEvent::Commit),
                 on_cancel: move |()| on_event.call(DetailEvent::Cancel),
             }
-            FormFooter { error: draft.error.clone(), commit_label: "Add", on_event }
+            FormFooter { error: draft.error, commit_label: "Add", on_event }
         }
     }
 }

@@ -176,10 +176,7 @@ fn a_fresh_app_inspection_under_its_projection_pauses_before_the_first_piece() {
             "no piece is sent under the projection: {:?}",
             rig.agent.seen()
         );
-        let pause = job
-            .cost_checkpoint
-            .clone()
-            .expect("the job shows the checkpoint");
+        let pause = job.cost_checkpoint.expect("the job shows the checkpoint");
         assert!(pause.stopped, "{pause:?}");
         assert_eq!((pause.pieces_done, pause.pieces_left), (0, 3), "{pause:?}");
         assert!(pause.projected_usd > 5.0, "{pause:?}");
@@ -365,7 +362,7 @@ fn a_job_whose_plan_cannot_be_built_fails_before_anything_is_saved_or_called() {
         std::fs::remove_dir_all(&repo).expect("the rig's repository folder is removed");
         let job = finished(&rig.state, &job_id).await;
         assert_eq!(job.status, "failed", "{:?}", job.message);
-        let message = job.message.clone().unwrap_or_default();
+        let message = job.message.unwrap_or_default();
         assert!(
             message.starts_with("This inspection did not start: "),
             "{message}"

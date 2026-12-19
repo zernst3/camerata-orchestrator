@@ -74,7 +74,7 @@ async fn a_blank_group_review_model_clears_the_setting_and_the_run_resolves_the_
     );
     let controls = camerata_server::cost_cap::RunControls {
         scope: Default::default(),
-        review: after.review.clone(),
+        review: after.review,
         ..camerata_server::cost_cap::RunControls::default()
     };
     assert_eq!(

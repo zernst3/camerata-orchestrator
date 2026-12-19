@@ -107,7 +107,7 @@ fn walk(
         out.objects.extend(object_at(view, arg.start));
         return;
     }
-    if is_shown_literal(view, arg.clone()) {
+    if is_shown_literal(view, arg) {
         return;
     }
     let Some(name) = bound_name(code) else {

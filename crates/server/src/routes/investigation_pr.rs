@@ -105,9 +105,9 @@ pub(crate) async fn uow_accept_review_finding(
         label,
         // A finding recorded without a scenario still gives the decision a question.
         if accepted.scenario.trim().is_empty() {
-            accepted.title.clone()
+            accepted.title
         } else {
-            accepted.scenario.clone()
+            accepted.scenario
         },
         reason.to_string(),
         Vec::new(),

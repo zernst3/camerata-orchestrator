@@ -334,7 +334,7 @@ async fn the_real_seam_fills_the_live_tail_while_the_command_runs() {
 fn the_live_tail_keeps_the_last_bytes() {
     let live = LiveTail::new(5);
     live.push(b"abc");
-    live.clone().push(b"defg");
+    live.push(b"defg");
     assert_eq!(live.text(), "cdefg");
 }
 

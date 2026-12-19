@@ -265,7 +265,7 @@ fn an_earlier_version_run_resumes_when_no_file_is_flagged() {
 
     let (_, _, clean_v1, _) = git_tree_state(&dir);
     let digest_v2 = tree_state(&dir).digest_v2;
-    let sources = vec![("acme/api".to_string(), dir.clone())];
+    let sources = vec![("acme/api".to_string(), dir)];
     for (what, digest) in [("version 1", clean_v1), ("version 2", digest_v2)] {
         as_the_base_wrote_it(&id, &digest);
         open_for_resume(

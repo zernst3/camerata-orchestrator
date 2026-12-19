@@ -188,7 +188,7 @@ pub(super) fn SettingsView(global_only: bool) -> Element {
                         for project_id in [p_owned.id.clone()] {
                             inspection_settings::InspectionSettingsHost {
                                 key: "{project_id}",
-                                project_id: project_id.clone(),
+                                project_id: project_id,
                                 run_in_flight: try_use_context::<Signal<Option<String>>>()
                                     .is_some_and(|job| job.read().is_some()),
                             }
@@ -219,7 +219,7 @@ pub(super) fn SettingsView(global_only: bool) -> Element {
                         for project_id in [p_owned.id.clone()] {
                             settings::limits::LimitsSection {
                                 key: "{project_id}",
-                                project_id: project_id.clone(),
+                                project_id: project_id,
                             }
                         }
 
@@ -233,7 +233,7 @@ pub(super) fn SettingsView(global_only: bool) -> Element {
                         ProductBriefEditor { project: p_owned.clone(), refresh }
                         OperatingPrinciplesEditor { project: p_owned.clone(), refresh }
                         HierarchySchemaEditor { project: p_owned.clone(), refresh }
-                        MemoryEditor { project: p_owned.clone(), refresh }
+                        MemoryEditor { project: p_owned, refresh }
                     }
                 }
             }}

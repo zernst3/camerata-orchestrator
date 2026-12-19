@@ -106,7 +106,7 @@ pub(in crate::cockpit) fn UowUpdateBranchControl(
                             }
                         }
                     }
-                    ModelSelect { models: models.clone(), selected: model }
+                    ModelSelect { models: models, selected: model }
                     div { class: "delivery-control",
                     button {
                         class: "btn-run",
@@ -201,7 +201,7 @@ pub(in crate::cockpit) fn UowPrControl(
 
     // The base-branch picker reuses the mergeable-branches endpoint (local + origin).
     let branches_res = {
-        let sid = story_id.clone();
+        let sid = story_id;
         use_resource(move || {
             let sid = sid.clone();
             let _dep = uow_refresh();
@@ -397,7 +397,7 @@ pub(in crate::cockpit) fn UowPrControl(
 
             // ── Resolve PR feedback with a gated agent ─────────────────────────
             div { class: "run-control-row",
-                ModelSelect { models: models.clone(), selected: resolve_model }
+                ModelSelect { models: models, selected: resolve_model }
                 div { class: "delivery-control",
                 button {
                     class: "btn-run",

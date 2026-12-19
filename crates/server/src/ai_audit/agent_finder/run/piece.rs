@@ -468,7 +468,7 @@ pub(super) fn interpret(
             .partition(|u| is_known_output(&u.file));
     // A checklist file that is unusable now may have had a good version in an earlier step.
     let joined = merged_checklist(runs);
-    let file = joined.clone().or_else(|| output.checklist.clone());
+    let file = joined.or_else(|| output.checklist.clone());
     output.checklist = file.clone();
     // A step that did not end `Finished` reviewed nothing: its reads are not evidence.
     let trace: Vec<super::super::ToolEvent> = runs
@@ -482,7 +482,7 @@ pub(super) fn interpret(
         .flat_map(|r| r.shown_in_full.iter().cloned())
         .collect();
     let outcome = checklist.check_with_shown(
-        &file.clone().unwrap_or_default(),
+        &file.unwrap_or_default(),
         &output.problems,
         &trace,
         &room.piece_line_counts(),

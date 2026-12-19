@@ -76,7 +76,7 @@ fn Harness(props: Case) -> Element {
             position: "7 of 12",
             panel: props.panel.clone(),
             ticked: props.ticked,
-            unticked: props.unticked.clone(),
+            unticked: props.unticked,
         }
     }
 }
@@ -135,7 +135,7 @@ fn a_carrier_lists_the_rules_it_carries_each_with_a_tick_and_a_decide_alone_cont
     let mut held = carried_rule(2, "medium");
     held.held = Some(HoldReason::EvidenceUnverified);
     row.carries = vec![carried_rule(1, "high"), held, carried_rule(3, "low")];
-    let html = page_unticked(row.clone(), &["carried-key-3"]);
+    let html = page_unticked(row, &["carried-key-3"]);
     clean(&html);
     assert!(html.contains("Also matches at this place"), "{html}");
     for id in ["SEC-CARRIED-1", "SEC-CARRIED-2", "SEC-CARRIED-3"] {
@@ -445,7 +445,7 @@ fn client_ack_only_on_ignored_rows() {
         note: String::new(),
         error: None,
     }));
-    let html = page(ignored, form.clone());
+    let html = page(ignored, form);
     assert!(html.contains("site-detail-ack-form"), "{html}");
     assert!(html.contains("Who at the client acknowledged"));
     // A form left open on a row that cannot be acknowledged still draws nothing for it: the

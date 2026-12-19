@@ -2138,7 +2138,6 @@ pub(in crate::cockpit) fn FindingsTable(
                     group_slug: super::rule_options::group_slug(&key),
                     row_count: ctx.row_count,
                     on_open_hub: Callback::new({
-                        let rule_id = rule_id.clone();
                         move |()| {
                             on_open_hub.call(RuleHubRequest {
                                 repo: repo.clone(),
@@ -2151,7 +2150,7 @@ pub(in crate::cockpit) fn FindingsTable(
                         let group_of = group_of.clone();
                         move |()| {
                             if let Some((i, g)) = group_of() {
-                                open_stack.call((g.label.clone(), StackOrigin::BulkBar(i), None));
+                                open_stack.call((g.label, StackOrigin::BulkBar(i), None));
                             }
                         }
                     }),
@@ -2161,7 +2160,7 @@ pub(in crate::cockpit) fn FindingsTable(
                         let group_of = group_of.clone();
                         move |()| {
                             if let Some((_, g)) = group_of() {
-                                apply_rows.call((g.rows.clone(), TriageState::Confirmed, String::new()));
+                                apply_rows.call((g.rows, TriageState::Confirmed, String::new()));
                             }
                         }
                     }),
@@ -2169,7 +2168,6 @@ pub(in crate::cockpit) fn FindingsTable(
                     // this group's rows and its advertised count. The require-reason invariant
                     // is still `TriageModel::dispose_with_undo`'s refusal, enforced at commit.
                     on_false_positive_all: Callback::new({
-                        let group_of = group_of.clone();
                         move |()| {
                             if let Some((_, g)) = group_of() {
                                 toolbar_reason.set(shared_prefill(
@@ -2180,7 +2178,7 @@ pub(in crate::cockpit) fn FindingsTable(
                                 ));
                                 toolbar_prompt.set(Some(ToolbarReasonPrompt {
                                     state: TriageState::FalsePositive,
-                                    rows: g.rows.clone(),
+                                    rows: g.rows,
                                 }));
                             }
                         }

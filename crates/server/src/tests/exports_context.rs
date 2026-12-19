@@ -15,7 +15,7 @@ fn last_scan_set_get_round_trip() {
         "get_last_scan must return None before any set"
     );
 
-    state.set_last_scan("proj-1".to_string(), report.clone());
+    state.set_last_scan("proj-1".to_string(), report);
 
     let got = state.get_last_scan("proj-1");
     assert!(got.is_some(), "get_last_scan must return Some after set");
@@ -337,7 +337,7 @@ fn product_export_readme_names_the_product_and_never_says_audit() {
     let report = make_scan_report("SEC-NO-HARDCODED-SECRETS-1");
     let json = crate::report_export::build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(
-            &report.clone().seal(),
+            &report.seal(),
             &std::collections::HashMap::new(),
         ),
         None,
@@ -957,7 +957,7 @@ fn the_projects_fix_model_reaches_the_audit_runs_controls() {
         let fix_model = controls
             .fix_model_for(Some("scan-model"), Some("calibration-model"))
             .map(str::to_string);
-        (controls.fix_model.clone(), fix_model)
+        (controls.fix_model, fix_model)
     };
 
     // New project: no fix model, so the switch decides (Haiku by default).
@@ -1037,8 +1037,7 @@ fn manifest_lists_and_hashes_every_file_except_itself() {
     .expect("zip assembles");
 
     // Pull manifest.json out of the archive.
-    let mut archive =
-        zip::ZipArchive::new(std::io::Cursor::new(zip_bytes.clone())).expect("valid zip");
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).expect("valid zip");
     let mut manifest_str = String::new();
     {
         use std::io::Read;

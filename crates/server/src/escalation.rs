@@ -21,6 +21,8 @@
 //! `camerata_app_core::escalation`; this module owns the `EscalationStore`
 //! (Arc<Mutex> + fs persistence), `LlmTranslator` (the production driver), and
 //! `raise_if_blocked`.
+// held for #288: keep the routine clones until that refactor lands.
+#![allow(clippy::redundant_clone)]
 
 pub use camerata_app_core::escalation::{
     blocked_run_escalation_req, chat_system_prompt, chat_user_prompt, parse_resume_payload,

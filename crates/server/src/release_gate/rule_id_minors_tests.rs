@@ -315,7 +315,7 @@ fn a_fitted_place_lives_in_its_library_rules_area() {
         r
     });
     let with_own = {
-        let mut r = base.clone();
+        let mut r = base;
         r.findings.push(row(
             RULE,
             "src/list.rs",

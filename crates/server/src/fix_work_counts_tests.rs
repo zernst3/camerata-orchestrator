@@ -1490,7 +1490,7 @@ fn the_identity_is_a_returned_error_in_every_build() {
         blocked("The counted findings come to 31, not 30.")
     );
 
-    let mut bad = good.clone();
+    let mut bad = good;
     bad.fixes.merged_not_verified += 2;
     let err = finish(bad).unwrap_err();
     assert_eq!(
@@ -1858,7 +1858,7 @@ fn each_new_check_names_what_is_off() {
         blocked("The row of Fix fx01 is wrong: it holds fewer findings than are counted under it.")
     );
 
-    let mut bad = good.clone();
+    let mut bad = good;
     if let FindingOutcome::InFix { fixed, .. } = &mut bad.per_finding[0].outcome {
         *fixed = true;
     }

@@ -324,7 +324,7 @@ fn a_line_that_does_not_follow_the_one_before_is_found() {
         line(&nov, outcome(Outcome::Failed), 3, Some("r"), "failed"),
     ];
     assert_eq!(first_refusal(&good, &nov), None);
-    let mut bad = good.clone();
+    let mut bad = good;
     bad.push(line(
         &nov,
         outcome(Outcome::Released),

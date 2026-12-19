@@ -415,7 +415,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     for project_id in [p.id.clone()] {
                         super::super::inspection_settings::InspectionSettingsHost {
                             key: "{project_id}",
-                            project_id: project_id.clone(),
+                            project_id: project_id,
                             run_in_flight,
                             on_changed: move |changed: ProjectView| live_project.set(Some(changed)),
                         }
@@ -453,15 +453,15 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 // A saved inspection to finish comes before starting another.
                 if scan().is_none() {
                     super::saved_inspections::SavedInspectionsPanel {
-                        saved: saved.clone(),
+                        saved: saved,
                         plan: saved_plan(),
                         busy: saved_busy(),
                         error: saved_error(),
                         on_plan: Some(on_saved_plan),
                         on_resume: Some(on_saved_resume),
                         on_restart: Some(on_saved_restart),
-                        state_folder: state_folder.clone(),
-                        project_id: saved_project.clone(),
+                        state_folder: state_folder,
+                        project_id: saved_project,
                     }
                 }
                 div { class: "onboard-repo-block",
@@ -512,9 +512,9 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     }
                     p { class: "scan-section-sub", "Only the currently checked-out branch of each repo is read. Switch branches first if you want a different branch." }
                     ScanReposButton {
-                        repos: scan_scope.clone(),
+                        repos: scan_scope,
                         scanning: scanning(),
-                        blocked: scan_blocked.clone(),
+                        blocked: scan_blocked,
                         on_scan: move |repos: Vec<String>| {
                             scanning.set(true);
                             spawn(async move {
@@ -535,7 +535,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     gf_selected_ids,
                     gf_scaffolding,
                     gf_result,
-                    corpus_rules: corpus_rules.clone(),
+                    corpus_rules: corpus_rules,
                     toasts,
                 }
             }
@@ -633,7 +633,7 @@ pub(super) fn ScanReposButton(
             class: "onboard-cta",
             disabled: repos.is_empty() || scanning || blocked.is_some(),
             onclick: {
-                let repos = repos.clone();
+                let repos = repos;
                 move |_| {
                     if repos.is_empty() {
                         return;
@@ -711,7 +711,7 @@ pub(in crate::cockpit) fn GreenfieldForm(
                                 let parent = folder.to_string_lossy().to_string();
                                 let name = gf_name.peek().trim().to_string();
                                 let dest = if name.is_empty() {
-                                    parent.clone()
+                                    parent
                                 } else {
                                     format!("{}/{}", parent.trim_end_matches('/'), name)
                                 };

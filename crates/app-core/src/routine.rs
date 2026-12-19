@@ -6,6 +6,8 @@
 //! adapter crate `camerata-server` via its trimmed `routine` module.
 //!
 //! The `RoutineStore` (Arc<Mutex> + fs persistence + run engine) stays in `camerata-server`.
+// held for #288: keep the routine clones until that refactor lands.
+#![allow(clippy::redundant_clone)]
 
 use camerata_core::RuleId;
 use serde::{Deserialize, Deserializer, Serialize};

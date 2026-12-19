@@ -60,6 +60,10 @@ unsafe_code = "forbid"
 # The remaining frontier (pedantic, expect_used, panic) is tracked in the strict-frontier
 # CI job but is not yet denied here.
 unwrap_used = "deny"
+# redundant_clone is denied workspace-wide (#1277): a redundant clone is dead work with no
+# behavior to preserve. A justified exception carries a one-line reason on its allow; the
+# routine files are held under an allow for #288.
+redundant_clone = "deny"
 
 [workspace.package]
 edition = "2021"

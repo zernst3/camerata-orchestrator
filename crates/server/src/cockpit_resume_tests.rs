@@ -1567,7 +1567,7 @@ async fn scan_rig_hooked(
     }
     assert_eq!(job.status, "done", "{:?}", job.message);
     let first = state.get_last_scan(&project_id).unwrap();
-    let run_id = first.run_id.clone().expect("the scan was saved as a run");
+    let run_id = first.run_id.expect("the scan was saved as a run");
     assert_eq!(
         crate::run_store::read_record(&run_id).unwrap().status,
         crate::run_store::RunStatus::Incomplete
@@ -1648,7 +1648,7 @@ async fn a_cockpit_resume_is_refused_when_the_kept_group_review_model_is_not_all
         "a client engagement must not send client code to the kept model: {:?}",
         job.message
     );
-    let why = job.message.clone().unwrap_or_default();
+    let why = job.message.unwrap_or_default();
     assert!(why.contains("client engagement"), "{why}");
     assert!(why.contains("vendor/x"), "{why}");
     // #885: a model refusal still carries the app's model fix, once, at the end.
@@ -1780,7 +1780,7 @@ async fn a_cockpit_resume_of_a_client_run_is_refused_while_the_test_clock_is_set
         "a client run must not resume on a test clock: {:?}",
         job.message
     );
-    let why = job.message.clone().unwrap_or_default();
+    let why = job.message.unwrap_or_default();
     assert!(why.contains("CAMERATA_TEST_CLOCK is set"), "{why}");
     assert_eq!(
         std::fs::read(&record_path).unwrap(),
@@ -1883,7 +1883,7 @@ async fn a_cockpit_resume_with_a_different_group_review_pick_is_refused() {
     let calls_before = stage_calls(&rig.log).len();
     let job = resume_job(&rig).await;
     assert_eq!(job.status, "failed", "{:?}", job.message);
-    let why = job.message.clone().unwrap_or_default();
+    let why = job.message.unwrap_or_default();
     assert!(
         why.contains("claude-fable-5-1") && why.contains("claude-fable-5-2"),
         "{why}"
@@ -1931,7 +1931,7 @@ async fn a_cockpit_resume_on_a_kept_model_needing_a_newer_claude_code_is_refused
     let calls_before = stage_calls(&rig.log).len();
     let job = resume_job(&rig).await;
     assert_eq!(job.status, "failed", "{:?}", job.message);
-    let why = job.message.clone().unwrap_or_default();
+    let why = job.message.unwrap_or_default();
     assert!(why.contains("2.1.285") && why.contains("2.1.290"), "{why}");
     assert_eq!(stage_calls(&rig.log).len(), calls_before, "no model call");
 }
@@ -2211,7 +2211,7 @@ async fn a_server_scan_on_an_agent_project_runs_the_agent_finder() {
     let message = job.message.clone().unwrap_or_default();
     assert!(!message.contains("needs a finder setup"), "{message}");
     if let Some(report) = rig.state.get_last_scan(&rig.project_id) {
-        let err = report.ai_error.clone().unwrap_or_default();
+        let err = report.ai_error.unwrap_or_default();
         assert!(!err.contains("needs a finder setup"), "{err}");
     }
     let rooms = crate::run_store::runs_dir()
@@ -2651,7 +2651,7 @@ async fn a_client_inspection_does_not_start_on_a_dirty_build_but_an_internal_one
     let job_id = start_audit_job(&rig.state, audit_request(), AuditJobOptions::default()).await;
     let job = finished(&rig.state, &job_id).await;
     assert_eq!(job.status, "failed", "{:?}", job.message);
-    let why = job.message.clone().unwrap_or_default();
+    let why = job.message.unwrap_or_default();
     assert!(
         why.contains("cannot start an inspection for a client"),
         "{why}"

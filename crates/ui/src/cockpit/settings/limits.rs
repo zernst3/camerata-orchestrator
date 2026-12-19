@@ -195,7 +195,7 @@ pub(crate) fn LimitsSection(project_id: String) -> Element {
             crate::toast::push_toast(list, kind, text.to_string());
         }
     };
-    let pid_save = project_id.clone();
+    let pid_save = project_id;
     let send = move |req: SaveLimitsReq, done: &'static str| {
         let pid = pid_save.clone();
         saving.set(true);
@@ -237,8 +237,8 @@ pub(crate) fn LimitsSection(project_id: String) -> Element {
                     p { class: "limits-refused", "data-control": MARK_REFUSED, "{sentence}" }
                 }
                 match panel() {
-                    LimitsPanel::Run => rsx! { RunLimitsPanel { view: v.clone(), draft } },
-                    LimitsPanel::Effort => rsx! { EffortPanel { view: v.clone(), draft } },
+                    LimitsPanel::Run => rsx! { RunLimitsPanel { view: v, draft } },
+                    LimitsPanel::Effort => rsx! { EffortPanel { view: v, draft } },
                     LimitsPanel::Context => rsx! {
                         p { class: "section-hint limits-later",
                             "Context limits per agent role are not set here yet."
@@ -370,7 +370,7 @@ fn RunLimitsPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Eleme
                                 span { class: "limit-default", "{spec.default_text()}" }
                             }
                             p { class: "limit-help", "{row.help}" }
-                            if let Some(line) = row.takes_effect.clone() {
+                            if let Some(line) = row.takes_effect {
                                 p {
                                     class: "limit-help limit-takes-effect",
                                     "data-control": "limit-takes-effect-{key.id()}",

@@ -1012,7 +1012,7 @@ mod tests {
     fn import_or_overwrite_overwrites_in_place_keeping_same_id() {
         let store = ProjectStore::new();
         let original = store.create("Gamma", vec!["me/old".into()]).unwrap();
-        let original_id = original.id.clone();
+        let original_id = original.id;
         // Overwrite with new data.
         let outcome = store
             .import_or_overwrite(
@@ -1262,7 +1262,7 @@ mod tests {
         };
 
         // Fresh store from the SAME file: the change must have been written through.
-        let reloaded = ProjectStore::load_or_new(path.clone());
+        let reloaded = ProjectStore::load_or_new(path);
         let p = reloaded.get(&id).expect("project survived reload");
         assert_eq!(
             p.model_for_step(StepKind::Escalation),
@@ -1465,7 +1465,7 @@ mod tests {
         };
 
         // Fresh store from the SAME file: the change must have been written through.
-        let reloaded = ProjectStore::load_or_new(path.clone());
+        let reloaded = ProjectStore::load_or_new(path);
         let p = reloaded.get(&id).expect("project survived reload");
         assert_eq!(
             p.backend,

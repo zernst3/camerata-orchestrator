@@ -182,7 +182,7 @@ fn lines_that_leave_on_a_reload_keep_their_room_until_the_pane_moves_on() {
     }
 
     // The reload after a decision: the row is decided, nothing is held or stale.
-    let mut decided = row.clone();
+    let mut decided = row;
     decided.held = None;
     decided.edits.clear();
     decided.stale_decision = None;

@@ -307,9 +307,9 @@ pub(crate) fn QueueScreen(
                     QueueSide {
                         ctx: view.as_ref().map(|v| detail_context(v, &row)).unwrap_or_default(),
                         row,
-                        prompt: prompt.clone(),
-                        detail: detail.clone(),
-                        unticked: unticked.clone(),
+                        prompt: prompt,
+                        detail: detail,
+                        unticked: unticked,
                         on_detail,
                         on_needed_me,
                         on_open_site,
@@ -749,7 +749,7 @@ fn QueueSide(
             unticked,
             panel: detail,
             ctx,
-            row: row.site.clone(),
+            row: row.site,
             on_event: on_detail,
             if let Some(p) = here_prompt {
                 QueuePromptView {
@@ -1442,7 +1442,7 @@ pub(crate) fn QueueHost(
     });
 
     let on_undo = use_callback({
-        let api = api.clone();
+        let api = api;
         move |()| {
             let Some(entry) = undo.peek().clone() else {
                 return;

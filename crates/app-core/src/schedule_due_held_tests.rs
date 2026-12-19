@@ -71,7 +71,7 @@ fn an_earlier_scheduled_slot_holds_or_frees_the_next_by_its_outcome() {
             waiting.clone(),
             waiting.clone(),
         ),
-        (Event::Outcome(SignedOff), waiting.clone(), waiting.clone()),
+        (Event::Outcome(SignedOff), waiting.clone(), waiting),
         (Event::Outcome(Released), due.clone(), due.clone()),
         (Event::Outcome(NothingChanged), due.clone(), due.clone()),
         (Event::Outcome(NotRun), due.clone(), due.clone()),
@@ -95,14 +95,10 @@ fn an_earlier_scheduled_slot_holds_or_frees_the_next_by_its_outcome() {
             unfinished.clone(),
             unfinished.clone(),
         ),
-        (
-            Event::Outcome(Interrupted),
-            unfinished.clone(),
-            unfinished.clone(),
-        ),
+        (Event::Outcome(Interrupted), unfinished.clone(), unfinished),
         (Event::Outcome(Missed), due.clone(), due.clone()),
         (Event::Outcome(Skipped), due.clone(), due.clone()),
-        (Event::Outcome(Dismissed), due.clone(), due.clone()),
+        (Event::Outcome(Dismissed), due.clone(), due),
     ];
     assert_eq!(
         table.len(),

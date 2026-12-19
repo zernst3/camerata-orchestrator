@@ -679,7 +679,7 @@ fn a_program_running_from_a_translocated_copy_is_refused_before_anything_is_writ
     let host = SchedulerHost::with_parts(HostParts {
         mac: true,
         home: Some(home.clone()),
-        program: Some(program.clone()),
+        program: Some(program),
         launchd: launchd.clone(),
         probe: Arc::new(Probe::default()),
     });

@@ -1296,7 +1296,7 @@ async fn worktree_for_branch(clone: &Path, branch: &str) -> Option<PathBuf> {
             current_path = Some(PathBuf::from(p.trim()));
         } else if let Some(b) = line.strip_prefix("branch ") {
             if b.trim() == want {
-                return current_path.clone();
+                return current_path;
             }
         } else if line.trim().is_empty() {
             current_path = None;

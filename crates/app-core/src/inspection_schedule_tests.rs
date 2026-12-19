@@ -288,7 +288,7 @@ fn well_formed_rejects_each_broken_shape() {
     }
     let monthly_with_pattern = ScheduleRecord {
         release_tag_pattern: Some("v*".to_string()),
-        ..good.clone()
+        ..good
     };
     assert!(!monthly_with_pattern.is_well_formed());
     let release_without_pattern = ScheduleRecord {
@@ -299,7 +299,7 @@ fn well_formed_rejects_each_broken_shape() {
     let release_blank_pattern = ScheduleRecord {
         kind: RunKind::Both,
         release_tag_pattern: Some("  ".to_string()),
-        ..good.clone()
+        ..good
     };
     assert!(!release_blank_pattern.is_well_formed());
     let release_with_pattern = ScheduleRecord {

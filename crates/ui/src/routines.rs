@@ -3,6 +3,8 @@
 //! permission scope, enabled state, and last-run summary, plus enable/disable,
 //! run-now, and a create form. Run-now executes a governed run (real gate verdicts)
 //! and records the summary. The auto-fire scheduler is the remaining wiring.
+// held for #288: keep the routine clones until that refactor lands.
+#![allow(clippy::redundant_clone)]
 
 use dioxus::prelude::*;
 

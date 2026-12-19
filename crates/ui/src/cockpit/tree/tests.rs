@@ -419,7 +419,7 @@ fn ScreenHarness(props: ScreenProps) -> Element {
             status: TreeStatus::Ready,
             group_reviewed: true,
             focus: props.focus,
-            prompt: props.prompt.clone(),
+            prompt: props.prompt,
             undo: None,
         }
     }
@@ -565,7 +565,7 @@ fn a_thrown_out_node_takes_no_batch() {
 #[test]
 fn a_stale_summary_edit_is_shown_beside_the_models_summary() {
     let ds = dataset_base();
-    let mut tree = ds.tree.clone();
+    let mut tree = ds.tree;
     let node = tree
         .nodes
         .iter_mut()

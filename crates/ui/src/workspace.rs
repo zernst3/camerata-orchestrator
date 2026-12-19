@@ -644,7 +644,6 @@ pub fn WorkspaceView() -> Element {
                                     button {
                                         class: "btn-run",
                                         onclick: {
-                                            let parent = parent.clone();
                                             move |_| {
                                                 let parent = parent.clone();
                                                 spawn(async move {
@@ -815,10 +814,10 @@ pub fn WorkspaceView() -> Element {
                                         {rsx! {
                                             RepoCard {
                                                 key: "{active_repo}",
-                                                repo: active_repo.clone(),
+                                                repo: active_repo,
                                                 project_id,
                                                 status,
-                                                inspected_at: inspected_at.clone(),
+                                                inspected_at: inspected_at,
                                                 refresh: Some(refresh),
                                                 on_linked: move |_| { refresh += 1; },
                                             }
@@ -951,9 +950,9 @@ fn RepoCard(
                     RefetchFlow {
                         project_id: project_id.clone(),
                         repo: repo.clone(),
-                        destination: deleted_path.clone(),
-                        inspected_sha: deleted_sha.clone(),
-                        inspected_at: inspected_at.clone(),
+                        destination: deleted_path,
+                        inspected_sha: deleted_sha,
+                        inspected_at: inspected_at,
                         on_done: {
                             let repo = repo.clone();
                             move |done: RefetchDone| {
@@ -973,13 +972,13 @@ fn RepoCard(
                     }
                     DeletionRecordLink {
                         project_id: project_id.clone(),
-                        record_id: record_id.clone(),
+                        record_id: record_id,
                     }
                 }
                 if sessions_left {
                     FinishDeleting {
-                        project_id: project_id.clone(),
-                        repo: repo.clone(),
+                        project_id: project_id,
+                        repo: repo,
                         on_done: move |line: String| {
                             msg.set(line);
                             on_linked.call(());
@@ -1043,7 +1042,7 @@ fn RepoCard(
                             "data-control": crate::delivery_notice::CTRL_SHIP,
                             disabled: working(),
                             onclick: {
-                                let (pid, rp) = (project_id.clone(), repo.clone());
+                                let (pid, rp) = (project_id, repo);
                                 move |_| {
                                     let (pid, rp, br, ti) = (pid.clone(), rp.clone(), branch(), title());
                                     working.set(true);
@@ -1107,7 +1106,7 @@ fn RepoCard(
                         disabled: linking(),
                         title: "Point this repo at an existing local clone (validates the clone's origin)",
                         onclick: {
-                            let (pid, rp) = (project_id.clone(), repo.clone());
+                            let (pid, rp) = (project_id, repo);
                             move |_| {
                                 let (pid, rp) = (pid.clone(), rp.clone());
                                 link_err.set(String::new());
@@ -1368,9 +1367,9 @@ fn GitPanel(
                                     },
                                     // Click to switch branches
                                     onclick: {
-                                        let pid = pid_sw.clone();
-                                        let rp = rp_sw.clone();
-                                        let br2 = br_name.clone();
+                                        let pid = pid_sw;
+                                        let rp = rp_sw;
+                                        let br2 = br_name;
                                         move |_| {
                                             if is_current { return; }
                                             if branch_working() { return; }
@@ -1521,7 +1520,7 @@ fn GitPanel(
                             onclick: {
                                 let pid = project_id.clone();
                                 let rp = repo.clone();
-                                let br = current_branch.clone();
+                                let br = current_branch;
                                 move |_| {
                                     let pid = pid.clone();
                                     let rp = rp.clone();
@@ -1555,8 +1554,8 @@ fn GitPanel(
                         disabled: net_working(),
                         title: "Fetch every branch from origin (no merge, no checkout)",
                         onclick: {
-                            let pid = project_id.clone();
-                            let rp = repo.clone();
+                            let pid = project_id;
+                            let rp = repo;
                             move |_| {
                                 let pid = pid.clone();
                                 let rp = rp.clone();
@@ -1611,7 +1610,7 @@ fn GitPanel(
                                     // Draggable: stash SHA on drag start so drop targets can read it
                                     draggable: "true",
                                     ondragstart: {
-                                        let sha_d = sha_drag.clone();
+                                        let sha_d = sha_drag;
                                         move |_| { dragged_sha.set(sha_d.clone()); }
                                     },
                                     div { class: "git-commit-meta",
@@ -1627,9 +1626,9 @@ fn GitPanel(
                                         disabled: cherry_working(),
                                         title: "Cherry-pick {short} onto current branch",
                                         onclick: {
-                                            let pid = pid_cp.clone();
-                                            let rp = rp_cp.clone();
-                                            let sha = sha_btn.clone();
+                                            let pid = pid_cp;
+                                            let rp = rp_cp;
+                                            let sha = sha_btn;
                                             move |_| {
                                                 if cherry_working() { return; }
                                                 let pid = pid.clone();

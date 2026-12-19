@@ -308,7 +308,7 @@ pub async fn leftovers_target(
         ));
     };
     Ok(GuardedTarget {
-        project_id: project.id.clone(),
+        project_id: project.id,
         repo,
         path: PathBuf::from(standing_path),
         origin_url: None,

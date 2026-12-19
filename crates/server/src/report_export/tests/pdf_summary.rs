@@ -754,7 +754,7 @@ fn each_escalated_place_prints_its_own_fix() {
 fn the_most_serious_problems_say_for_review_until_they_are_reviewed() {
     let mut f = finding("SEC-A-1", "src/a.rs", 1, "critical");
     f.review.escalation_state = EscalationState::Escalated;
-    let report = report_with(vec![f.clone()], vec!["SEC-A-1"]).seal();
+    let report = report_with(vec![f], vec!["SEC-A-1"]).seal();
     let raw = build_report_json(&apply_overlay(&report, &[], &[], &[]), None, &options());
     assert!(raw
         .escalations
@@ -826,7 +826,7 @@ fn every_sheet_the_pdf_names_is_a_workbook_tab() {
         ),
         words.details_intro.clone(),
         words.skipped_files_more.clone(),
-        words.failed_passes_more.clone(),
+        words.failed_passes_more,
     ];
     if let Some(b) = fixture_sized() {
         strings.push(b.data.clone());

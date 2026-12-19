@@ -4149,7 +4149,7 @@ mod tests {
             &self,
             req: crate::llm::LlmRequest,
         ) -> anyhow::Result<crate::llm::LlmResponse> {
-            self.prompts.lock().unwrap().push(req.prompt.clone());
+            self.prompts.lock().unwrap().push(req.prompt);
             let next = {
                 let mut q = self.replies.lock().unwrap();
                 if q.len() > 1 {
