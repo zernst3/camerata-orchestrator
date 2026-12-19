@@ -4379,6 +4379,12 @@ against a runaway bill, not a saving, so it fails loudly:
   agree (`verify_readme_provenance`). No cost number is exported;
   `tests/stage_telemetry_not_exported.rs` pins that the efficiency set and the cap
   record change nothing in `report.json` or `json/inspection.json`.
+  That test scans the export for the telemetry's figures and names. The export also carries
+  the build's commit hash (`engine_commit`), which a build chooses and no test controls, and a
+  hash can hold a probe's digits by chance (`4321`, #1067). The scan removes that one exact
+  hash before it looks, and nothing else, so every term is still searched for in the rest of
+  the export; two tests in the same file pin that a hash full of probe digits is not a leak
+  and that a real leak beside it is still found.
 - **Desktop app.** The scan settings have a "Spend limit (USD)" field (blank = none),
   sent as `max_cost_usd` on the audit request. A value that is not a positive number
   stops the scan from starting and says why. The results screen shows an
