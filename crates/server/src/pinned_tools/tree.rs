@@ -4,7 +4,7 @@
 //! An install records every entry under its folder in [`TREE_MANIFEST`] when it is made: the
 //! folder itself and each folder under it by its permission bits, each file by its permission
 //! bits and the SHA-256 of its bytes, each symbolic link by the SHA-256 of its target (a link is
-//! never followed), and anything else (a pipe, a socket) by its kind alone. An install with an
+//! never followed) and anything else (a pipe, a socket) by its kind alone. An install with an
 //! entry that cannot be read gets no record ([`write_tree_manifest`] fails), so it is never read
 //! as installed. Before the tool is used, the folder is walked again and compared with that
 //! record. An entry that is missing, added or changed (contents, permission bits, link target or

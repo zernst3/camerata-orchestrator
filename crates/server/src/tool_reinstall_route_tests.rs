@@ -113,3 +113,24 @@ async fn the_route_refuses_a_name_that_is_not_a_pinned_tool() {
         .unwrap()
         .starts_with("there is no pinned tool named acme-lint"));
 }
+
+#[tokio::test]
+async fn a_reinstall_whose_fresh_fetch_fails_answers_502_with_the_kept_path() {
+    let tools = FakeTools::new();
+    changed_ruff(&tools).await;
+    tools.source.fail_everything("the network is down");
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new())).with_tool_env(tools.env.clone());
+
+    let (status, body) = post(&state, "ruff").await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    let kept = kept_copies(tools.tooling());
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(
+        body["error"],
+        format!(
+            "ruff could not be installed again: downloading ruff failed: the network is down. \
+             The changed copy is kept at changed/{}.",
+            kept[0]
+        )
+    );
+}

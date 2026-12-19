@@ -238,3 +238,57 @@ fn every_tool_a_refusal_can_name_is_one_a_reinstall_accepts() {
         assert_eq!(component.name(), tool);
     }
 }
+
+#[tokio::test]
+async fn a_reinstall_of_a_tool_that_is_not_installed_installs_it_with_no_kept_copy() {
+    let tools = FakeTools::new();
+    let done = reinstall_tool(&tools.env, "ruff")
+        .await
+        .expect("reinstalled");
+    assert_eq!(done.kept_at, None, "there was no install to move aside");
+    assert_eq!(done.sentence(), "ruff was installed again.");
+    assert!(kept_copies(tools.tooling()).is_empty());
+    tools
+        .env
+        .ensure_ruff()
+        .await
+        .expect("the fresh install is used");
+}
+
+#[tokio::test]
+async fn a_reinstall_whose_fresh_fetch_fails_after_the_move_names_the_kept_copy() {
+    let tools = FakeTools::new();
+    let dir = changed_ruff(&tools).await;
+    let before = snapshot(&dir);
+    tools.source.fail_everything("the network is down");
+
+    let err = reinstall_tool(&tools.env, "ruff")
+        .await
+        .expect_err("the fresh fetch fails");
+    let copies = kept_copies(tools.tooling());
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    let kept_at = format!("{CHANGED_DIR}/{}", copies[0]);
+    assert!(
+        matches!(
+            &err,
+            ReinstallError::InstallFailed {
+                tool: "ruff",
+                kept_at: kept,
+                source: ProvisionError::DownloadFailed { .. },
+            } if kept == &kept_at
+        ),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.sentence(),
+        format!(
+            "ruff could not be installed again: downloading ruff failed: the network is down. \
+             The changed copy is kept at {kept_at}."
+        )
+    );
+    assert_eq!(
+        snapshot(&tools.tooling().join(&kept_at)),
+        before,
+        "the changed copy stays whole where the sentence says"
+    );
+}

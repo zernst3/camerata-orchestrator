@@ -3,7 +3,7 @@
 //! that writes the sentences and the app that offers the "Reinstall <tool>" button.
 //!
 //! The refusal reaches the app as text in three places: the message of an inspection that did not
-//! start, the reason of a failed tools part, and the message of a refused PDF export. Each holds
+//! start, the reason of a failed tools part and the message of a refused PDF export. Each holds
 //! one sentence built by [`missing_sentence`], [`added_sentence`] or [`changed_sentence`], and
 //! [`refused_tool`] reads the tool back out of it. Building and reading live side by side here so
 //! they cannot drift apart.
