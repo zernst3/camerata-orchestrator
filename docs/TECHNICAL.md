@@ -4916,11 +4916,11 @@ two scan call sites (`start_audit_job` and `camerata inspect`). Tests use the re
 FIRST EPSS, endoflife.date, the NVD) goes through `vuln_intel::HttpFetcher::get`, which refuses
 before it opens any connection when the process is a cargo test binary or `CAMERATA_OFFLINE` is set
 (`vuln_intel::feed_fetch_refusal`). The refusal is a failed fetch: the feed falls back to a fresh
-cache or is stamped not checked, with its usual Coverage line, and the operator log names the
+cache or is stamped not checked with its usual Coverage line; the operator log names the
 cause. osv-scanner asks OSV.dev about every dependency it reads, so under the offline switch the
 dependency audit does not start it for a scan (provisioning still checks the installed copy): the
-repository gets the fixed "dependency audit (osv-scanner) did not run on this repo" note, never a
-clean result, and the operator log says Camerata was offline. Before this,
+repository gets the fixed "dependency audit (osv-scanner) did not run on this repo" note and never
+a clean result; the operator log says Camerata was offline. Before this,
 `crates/cli/tests/inspect_provisions_tools.rs` (the test
 `a_python_repo_gets_ruff_provisioned_before_the_first_model_call_and_the_pass_runs`, which runs the
 inspection in its own test process over a fake osv-scanner) asked for `www.cisa.gov`, and a spawned
@@ -7926,8 +7926,8 @@ test opens, the `vuln-intel` cache included, lives under `<temp>/camerata-test-d
 This guard covers the default folder only: a `CAMERATA_DATA_DIR` override is checked by the
 override tripwire above, which refuses an override inside the real app data folder (#1134). A
 test that wants its own folder sets the variable to a temp folder through
-`camerata_test_env::EnvGuard`. The rule is one pure function (`data_dir::data_guard`: off, redirect
-or refuse), and
+`camerata_test_env::EnvGuard`. The rule is one pure function (`data_dir::data_guard`: off;
+redirect; refuse) and
 `app_dirs::tests::a_cargo_test_binary_without_the_variable_resolves_under_the_temp_dir` proves the
 redirect in process. `crates/cli/tests/spawned_binary_refuses_the_real_data_dir.rs` plays
 both triggers on a made-up home whose app data folder holds a schedule history, and the case done
