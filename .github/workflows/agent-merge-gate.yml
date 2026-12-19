@@ -1,0 +1,73 @@
+name: Agent merge gate
+# Lands approved agent PRs on the integration branch with no Mac step (docs/AGENT_BUILDS.md, "Merge
+# gate (GitHub)"). One run of scripts/agent-merge-gate.sh: it takes the ready PRs (paid review APPROVE
+# for the current head, agent-precheck success, Red first where the story needs it, no hold label),
+# squashes up to GATE_MAX_BATCH of them onto feat/audit-report-export, pushes that to a new branch
+# feat/gate-<sha>, dispatches the full CI, UI checks and Script tests on it, waits for all three and
+# only then fast-forwards the integration branch to that exact sha. It makes no model call.
+#
+# Started by the autopilot (scripts/agent-autopilot.sh) when it sees a paid APPROVE for a PR's
+# current head, or by hand from the Actions tab (`dry` prints the plan and changes nothing).
+#
+# Kill switch: a real run happens only while the repository variable GATE is exactly `on`
+# (gh variable set GATE --body off stops it). A dry run changes nothing and runs regardless.
+#
+# Trust: the job token does every write (push, dispatch, comment, label, status). The integration
+# branch has no branch protection and no ruleset, so the job token may push it; the pushes are never
+# forced. Agent PRs cannot change `.github/` (the build's publish refuses it), which the job token
+# could not push. The owner's AUTOPILOT_TOKEN is not used here. Only the owner may start a run (the
+# script checks the actor and the triggering actor). The script and this file come from main; the
+# PRs' code is only merged with git and never run here (the checks run it, in their own jobs).
+#
+# Every action is pinned to a full commit SHA, the version in the trailing comment.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: "true: squash locally and print the plan; push, dispatch and write nothing"
+        type: boolean
+        default: false
+
+# Nothing is granted by default; the job names what it needs.
+permissions: {}
+
+# One gate at a time; a run that starts while one runs waits, it never cancels it.
+concurrency:
+  group: agent-merge-gate
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Merge gate
+    if: vars.GATE == 'on' || inputs.dry
+    runs-on: ubuntu-latest
+    # The checks wait up to GATE_WAIT_MINUTES (240), and a moved branch starts them over at most
+    # twice; the script starts no attempt that could outrun GATE_BUDGET_MINUTES (330).
+    timeout-minutes: 350
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: write
+      issues: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          # The squashes need the integration branch's history and the agent branches.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GATE: ${{ vars.GATE }}
+          GATE_MAX_BATCH: ${{ vars.GATE_MAX_BATCH }}
+          GATE_WAIT_MINUTES: ${{ vars.GATE_WAIT_MINUTES }}
+          AUTOPILOT_LEAK_EXTRA: ${{ secrets.AUTOPILOT_LEAK_EXTRA }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DRY: ${{ inputs.dry && 'true' || 'false' }}
+        run: bash scripts/agent-merge-gate.sh

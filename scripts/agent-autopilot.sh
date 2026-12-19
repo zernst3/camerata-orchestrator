@@ -24,7 +24,10 @@
 #      queued or running).
 #   d. Pre-review CHANGES: a fix round (the review run already wrote the fixes block). APPROVE: a paid
 #      review (model=auto) once per head, inside the 24 hour cap; a paid CHANGES writes a ROUND brief
-#      from its Must-fix section and dispatches a fix round; a paid APPROVE waits for the owner's gate.
+#      from its Must-fix section and dispatches a fix round; a paid APPROVE for the current head (its
+#      `Head:` line) starts the merge gate (agent-merge-gate.yml) while GATE is `on`, at most one
+#      queued gate run at a time; an approval with no `Head:` line for the head, or one that needs a
+#      Fable final, waits for the owner.
 # Then (g): issues labelled queue:night, refined and agent-build with no open agent PR and no running
 # build are dispatched as first rounds, lowest rank:<n> label first, then by issue number.
 # A step already done twice for the same head (counted from runs and comments) labels the issue
@@ -33,6 +36,7 @@
 #
 # Environment: AUTOPILOT (must be `on`), GH_TOKEN (the owner's fine-grained token; empty fails
 # closed), REPO (default GITHUB_REPOSITORY), AGENT_OPENROUTER_MODEL (the deepseek/ slug for builds),
+# GATE (the merge gate's kill switch: `on` lets a pass start it),
 # MAX_BUILDS (4: no new build while this many agent builds are queued or running), NIGHT_PAID_CAP (25:
 # no paid review once this many were started in the last 24 hours), DRY (true: print, change nothing),
 # OWNER (zernst3), FIRST_BASE (feat/audit-report-export), PRECHECK (the precheck script path).
@@ -314,6 +318,33 @@ write_brief() { # issue pr head branch
   write_api "ROUND $n brief for PR $2 at the top of #$1 ($k items)" -X PATCH "repos/$REPO/issues/$1" -F "body=@$pw/new.md"
 }
 
+# The merge gate: started for an approved head while GATE is `on`. At most one gate run waits in its
+# concurrency group: a queued one takes every ready PR when it starts, so a pass adds none while one is
+# queued, and none within 15 minutes of the last one (a PR the gate refused is not dispatched for again
+# at every pass). Read once per pass.
+gate_state=""
+start_gate() { # pr issue
+  if [ "${GATE:-}" != on ]; then say "PR $1 (#$2): paid review APPROVE for the head; waits for the merge gate (GATE is not on)"; return; fi
+  if [ -z "$gate_state" ]; then
+    if ! api_runs "repos/$REPO/actions/workflows/agent-merge-gate.yml/runs?per_page=20" "$work/gate.json"; then
+      say "PR $1 (#$2): the merge gate runs could not be read; not started"; return
+    fi
+    if jq -e 'any(.[]; .status == "queued" or .status == "pending" or .status == "waiting" or .status == "requested")' "$work/gate.json" > /dev/null; then
+      gate_state=queued
+    elif jq -e --arg s "$(iso_ago 900)" 'any(.[]; .status == "completed" and .created_at >= $s)' "$work/gate.json" > /dev/null; then
+      gate_state=recent
+    else
+      gate_state=free
+    fi
+  fi
+  case "$gate_state" in
+    queued) say "PR $1 (#$2): paid review APPROVE; a merge gate run is queued and takes it" ;;
+    recent) say "PR $1 (#$2): paid review APPROVE; the merge gate ran in the last 15 minutes, next pass" ;;
+    free) dispatch "merge gate (PR $1 is approved)" agent-merge-gate.yml --ref main -f dry=false && gate_state=queued ;;
+    *) say "PR $1 (#$2): paid review APPROVE; the merge gate was not started ($gate_state)" ;;
+  esac
+}
+
 # One PR, one step. Every `return` ends this PR's pass.
 process_pr() { # issue pr branch head base
   local i="$1" pr="$2" branch="$3" head="$4" base="$5" labels head_date wf st succ pend red rid
@@ -447,12 +478,25 @@ process_pr() { # issue pr branch head base
 
   # d. The paid review, after an approving pre-review.
   npaid="$(jq '[.[] | select(.first | startswith("Automated review ("))] | length' "$pw/bot.json")"
+  # A paid review names the head it read (`Head:`); one for this head wins (#1480). An older one without
+  # the line is matched by time, as before.
+  local paid_for_head=""
+  paid_for_head="$(jq -r --arg h "Head: $head" '[.[] | select((.first | startswith("Automated review (")) and ((.first | contains("HEAD MOVED")) | not)
+    and (.body | split("\n") | map(sub("\r$"; "")) | any(.[]; . == $h)))] | sort_by(.at) | last | .id // empty' "$pw/bot.json")"
   paid_id="$(jq -r --arg s "$head_date" '[.[] | select((.first | startswith("Automated review (")) and ((.first | contains("HEAD MOVED")) | not)
     and .at > $s)] | sort_by(.at) | last | .id // empty' "$pw/bot.json")"
+  [ -z "$paid_for_head" ] || paid_id="$paid_for_head"
   if [ -n "$paid_id" ]; then
     paid_v="$(verdict_of "$paid_id")"
     case "$paid_v" in
-      APPROVE) say "PR $pr (#$i): paid review APPROVE; waits for the owner's gate" ;;
+      APPROVE)
+        if [ -z "$paid_for_head" ]; then
+          say "PR $pr (#$i): paid review APPROVE with no Head: line for ${head:0:9}; waits for the owner's gate"
+        elif jq -r --argjson id "$paid_id" '.[] | select(.id == $id) | .body' "$pw/bot.json" | tr -d '\r' | grep -qxF "needs fable final"; then
+          say "PR $pr (#$i): paid review APPROVE needs a Fable final review; waits for the owner"
+        else
+          start_gate "$pr" "$i"
+        fi ;;
       CHANGES)
         if [ "$npaid" -ge 3 ]; then hold "$i" "3 paid reviews of PR $pr used and not approved"; return; fi
         jq -r --argjson id "$paid_id" '.[] | select(.id == $id) | .body' "$pw/bot.json" > "$pw/paid.md"

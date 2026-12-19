@@ -441,7 +441,7 @@ anything else is a non-blocking note. Non-blocking notes stay non-blocking, so w
 goes in Must-fix. The prompt lines are pinned by `scripts/test-agent-review.sh`.
 
 **What the comment holds.** Each PR gets one comment that starts with `Automated review (<model>,
-API)`, holds that PR's section (what it does, numbered must-fixes as file:line, scenario and fix,
+API)`, then `Head: <sha>` (the head the review read, left out when that is unknown; #1480), holds that PR's section (what it does, numbered must-fixes as file:line, scenario and fix,
 non-blocking notes) and ends with exactly one `VERDICT: APPROVE` or `VERDICT: CHANGES <n>`, then the
 Claude Code footer. The label `review:approve` or `review:changes` is set and the other removed. A
 PR whose section is missing, empty or without exactly one valid verdict gets no comment and no label
@@ -507,7 +507,10 @@ the owner in this repository, one step per pass:
 3. No bot pre-review of the head: dispatch `model=prereview`. CHANGES: a fix round (the review run
    wrote the fixes block). APPROVE: UI checks (step 1), then one paid review (`model=auto`) per head.
    A fix round pushes onto the same branch, so the story keeps one PR (see "One PR per story"). A paid CHANGES writes a
-   brief from its Must-fix section; a paid APPROVE waits for the owner's gate.
+   brief from its Must-fix section. A paid APPROVE whose `Head:` line is the current head starts the
+   merge gate (below) while the repository variable `GATE` is `on`: at most one gate run queued, none
+   within 15 minutes of the last one. An approval with no `Head:` line for the head (one written before
+   paid reviews carried it) or one that needs a Fable final waits for the owner.
 4. Issues labeled `queue:night`, `refined` and `agent-build` with no open agent PR get a first round on
    `feat/audit-report-export`, lowest `rank:<n>` label first, then by issue number.
 
@@ -538,6 +541,100 @@ pass dispatches and writes with the secret `AUTOPILOT_TOKEN`: a fine-grained tok
 this repository only, with Actions read and write, Issues read and write, Pull requests read,
 Contents read and Commit statuses read and write. An empty secret fails the run. Tested by
 `scripts/test-agent-autopilot.sh`.
+
+## Merge gate (GitHub)
+
+`.github/workflows/agent-merge-gate.yml` lands approved agent PRs on `feat/audit-report-export` with no
+Mac step. It runs `scripts/agent-merge-gate.sh` from `main` and makes no model call. The autopilot
+starts it (step 3 above); the owner can also run it from the Actions tab, with `dry` to see the plan.
+
+**What is ready.** A PR whose head is `agent/<issue>-...` in this repository, opened by the Actions bot,
+whose base is the integration branch or an older round of the same story (`agent/<issue>-...`, the
+stacked PRs from before one PR per story), and:
+
+- no `autopilot-hold`, `needs-po`, `prereview-stuck`, `needs-fable-final` or `review:changes` label on the
+  PR, the label `review:approve` on it, and no hold label on its issue (an issue the owner opened);
+- the latest paid review (`Automated review (` by the Actions bot) has a `Head:` line equal to the
+  current head, no `HEAD MOVED`, no `needs fable final` line and exactly one `VERDICT: APPROVE`;
+- the latest `agent-precheck` status at the head is success;
+- Red first is success when the issue is labeled `check:script`, by the review gate's own rule
+  (`red_first_state` in `scripts/agent-review-lib.sh`; a stacked round uses its first round's head).
+
+The newest PR per issue is taken, oldest issue first, up to `GATE_MAX_BATCH` (repository variable,
+default 4, at most 8).
+
+**What one run does.**
+
+1. Squashes each ready PR onto the integration branch tip, one commit each: the PR title and number,
+   the source head, and the trailers of its commits. The squashes happen in a worktree of their own.
+2. A PR that does not apply is never resolved by the gate. When it does not apply on the bare tip
+   either, the gate comments `Merge gate: conflict` and sets the PR's `agent-precheck` status to
+   failure, so the autopilot runs the precheck again (check 7, merge-tree) and sends the PR back for a
+   round. One that only conflicts with an earlier PR of the batch waits for the next batch.
+3. The name check: the added lines and the commit message of each squash are matched against the
+   secret `AUTOPILOT_LEAK_EXTRA` (one extended regex, case-insensitive). A hit drops the PR, holds its
+   issue and comments without the matched text; the text is printed nowhere. An empty or broken
+   pattern refuses the whole run. Personal paths, `#[ignore]` on bug tests and fmt are not checked
+   again here: the full CI at the gate sha runs those gates (`paths`, `ignores`, `fmt`).
+4. Pushes the batch tip to a new branch `feat/gate-<12 hex>` (never forced, never reused), dispatches
+   `ci.yml` (no scope input: the full suite), `ui-checks.yml` and `script-tests.yml` on it and waits for
+   all three (`GATE_WAIT_MINUTES`, default 240, polled every minute). A green CI run counts only when
+   it is the full suite (its light set job did not run green); jobs that cannot be read are asked
+   again, never read as green.
+5. Green: reads each PR again (open, same head) and fast-forwards the integration branch to that exact
+   sha with a plain push. If the branch moved (a push is rejected) or a head moved, it starts over on
+   the new tip, at most twice. Each PR is then closed with a `Merge gate: landed` comment that names
+   its commit and lists the three runs, older open rounds of the same story are closed as superseded,
+   and the gate branch is deleted. The issue stays open for the owner.
+6. Red: each PR gets a comment with the failing workflows, jobs and run links. In a batch the comment
+   is `Merge gate: red-batch` and that PR goes alone next time (with no batch to blame, one PR at a
+   time is the cheap way to find the cause). Alone, it is `Merge gate: red-alone` and the issue is
+   held. A second red-batch at the same head holds it too.
+7. Timed out: no comment and nothing counted against the PRs (on 2026-12-16 to 12-18 the gate CI took
+   55 to 251 minutes, most of it waiting for x64 runners, up to 105 minutes in the queue). The next
+   run tries again.
+8. Red or timed out: the gate's own runs still going at that sha are cancelled, so a red CI does not
+   leave a 95 minute UI run behind it. The run is red; nothing reaches the integration branch.
+
+Every GitHub answer that fails or does not parse refuses that PR; the open PR list unreadable ends the
+run. The gate never pushes a sha whose three checks it did not see green.
+
+**Settings.** The repository variable `GATE` is the kill switch: a real run happens only while it is
+exactly `on` (`gh variable set GATE --body off`). A dry run (`dry`) squashes locally, prints the plan
+and pushes, dispatches and writes nothing, whatever `GATE` says. `GATE_MAX_BATCH` caps a batch and
+`GATE_WAIT_MINUTES` the wait for the checks (both repository variables).
+Only the owner may start a run: the script refuses unless the actor and the triggering actor are the
+owner (the autopilot dispatches with the owner's token). One gate runs at a time (concurrency group
+`agent-merge-gate`, never cancelled); the job's limit is 350 minutes and no attempt starts that could
+outrun 330.
+
+**The token.** The job token does every write: `contents: write` (the gate branch and the
+fast-forward), `actions: write` (the dispatches and the cancels), `pull-requests: write` and
+`issues: write` (comments, closing, labels) and `statuses: write` (the conflict status). The
+integration branch has no branch protection and no ruleset (checked 2026-12-19:
+`rules/branches/feat/audit-report-export` answers `[]`, the branch is not protected and the repository
+has no rulesets), so the job token may push it; the publish job of agent builds already pushes agent
+branches the same way. Pushes made with the job token start no `push` workflows, which is why the gate
+dispatches the three checks, and why the fast-forward does not run the whole suite a second time on
+the integration branch. The one thing the job token can never do is push a change to
+`.github/workflows/` (GitHub gives it no workflows permission). Agent PRs cannot carry one: the build's
+publish refuses `.github/`. The owner's `AUTOPILOT_TOKEN` is not used by the gate and needs no new
+permission. If branch protection or a ruleset is ever added to the integration branch, the gate's push
+is refused and the run is red (fail closed); the protection would then need to allow the Actions bot.
+
+**Trust.** The gate adds one thing to the trust model: after the checks above it pushes the
+integration branch. Who may trigger builds and reviews is unchanged. The PRs' code is only merged
+with git in the gate job (no hook or filter is configured, so nothing in a PR runs there); the checks
+run it in their own jobs.
+
+**What moved to release time.** The private Mac script's per-merge steps that need a Mac (the
+full-size rehearsal on the owner's machine, macOS signing and the `.dmg`, keychain and launchd checks,
+the native click-throughs and the native visual check) are no longer part of landing a PR. They run at
+release time, on the release candidate. The Linux click-throughs and visual check in the pinned test
+container (UI checks) and the full-size rehearsals in CI (`feat/gate-*` runs them) stay on every merge.
+The Mac script is not in this repository and is not changed here.
+
+Tested by `scripts/test-agent-merge-gate.sh` (gh stubbed, git real against a local bare repository).
 
 ## Precheck
 
@@ -909,7 +1006,8 @@ the warm run now saves the image it built the tree in and the agent job loads th
 `scripts/test-agent-build-progress.sh` (a hand-written sample stream, made-up data),
 `scripts/test-agent-build-failure-report.sh`, `scripts/test-agent-build-workflow.sh` and
 `scripts/test-agent-review.sh` (header `# script-test-runner: linux`; it stubs `gh` and covers the review
-gate, the splitter, the label choice, the masking and the usage sum) are run by hand
+gate, the splitter, the label choice, the masking and the usage sum), `scripts/test-agent-autopilot.sh`
+and `scripts/test-agent-merge-gate.sh` are run by hand
 (`bash scripts/test-agent-build-progress.sh`). At this commit no CI job runs them: there is no
 `scripts/ci-script-tests.sh` and no Script tests workflow in the tree, so a new test is not picked up
 by any glob. The publish test builds its bundle with
