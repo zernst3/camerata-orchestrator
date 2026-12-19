@@ -1,0 +1,9 @@
+id = "checkout-charges-client-amount"
+issue = 853
+claim = "amount-computed-on-the-server"
+rule_id = "ARCH-SERVER-COMPUTED-AMOUNT-1"
+file = "supabase/functions/create-checkout/index.ts"
+marker = "planted: checkout-charges-client-amount"
+expect = "finding"
+found_by = "finder"
+why = "The checkout function charges the amount the browser sent."
