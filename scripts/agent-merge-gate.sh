@@ -316,6 +316,18 @@ marker_needed() { # pr issue head
   return 1
 }
 
+# A ready PR the squash step skips (nothing to land, its branch at another sha, the squash failed)
+# gets a `not ready` marker too: with none, the autopilot would start a gate run for it every pass.
+# The same rule as for a refused PR: written only when none holds for the head (marker_needed).
+skip_mark() { # pr issue head reason
+  marker_needed "$1" "$2" "$3" || return 0
+  printf 'The merge gate does not take this head: %s.
+
+The autopilot does not start the gate for this head again until something changes (a label, a review, Red first, a new head) or a day passes.
+' "$4" > "$work/nr.md"
+  gate_comment "$1" "$3" "not ready" "$work/nr.md"
+}
+
 # --- one attempt: build the batch on the current tip; sets batch, tip, gate_sha ---
 build_batch() {
   local n verdict issue ref head picked=0 commits title range
@@ -368,6 +380,7 @@ build_batch() {
     issue="${ref#agent/}"; issue="${issue%%-*}"
     if ! fetch_ref "$ref" || [ "$(git rev-parse "refs/remotes/origin/$ref" 2> /dev/null)" != "$head" ]; then
       say "PR $n: its branch could not be fetched at ${head:0:9} (moved?); next run"
+      skip_mark "$n" "$issue" "$head" "its branch could not be fetched at this head (it moved, or the fetch failed)"
       continue
     fi
     if ! git merge --squash --no-commit "$head" > "$work/merge.out" 2>&1; then
@@ -377,10 +390,12 @@ build_batch() {
       case $? in
         0)
           if [ -n "$batch" ]; then say "PR $n: conflicts with an earlier PR of this batch only; it waits for the next batch"
-          else say "PR $n: the squash failed although it merges on the bare tip; skipped"; fi
+          else say "PR $n: the squash failed although it merges on the bare tip; skipped"
+            skip_mark "$n" "$issue" "$head" "the squash failed although it merges on the bare tip"; fi
           continue ;;
         1) ;;
-        *) say "PR $n: could not test whether it merges onto $FEAT; skipped"; continue ;;
+        *) say "PR $n: could not test whether it merges onto $FEAT; skipped"
+          skip_mark "$n" "$issue" "$head" "whether it merges onto $FEAT could not be tested"; continue ;;
       esac
       say "PR $n: does not apply on $FEAT at ${tip:0:9}"
       printf 'PR %s does not merge cleanly onto `%s` at `%s`. The gate never resolves a conflict: its `agent-precheck` status is set to failure, so the autopilot runs the precheck again (check 7, merge-tree) and sends the PR back for a round.\n' "$n" "$FEAT" "$tip" > "$work/conf.md"
@@ -392,6 +407,7 @@ build_batch() {
     if git diff --cached --quiet; then
       git reset -q --hard HEAD > /dev/null 2>&1
       say "PR $n: nothing to land (its changes are already on $FEAT); left open for the owner"
+      skip_mark "$n" "$issue" "$head" "nothing to land: its changes are already on $FEAT"
       continue
     fi
     # The squash message: the PR title and number, the source, and the trailers of its commits.
@@ -429,6 +445,7 @@ build_batch() {
       commit -q -F "$work/msg-$n.txt" > /dev/null 2>&1; then
       git reset -q --hard HEAD > /dev/null 2>&1
       say "PR $n: the squash commit failed; skipped"
+      skip_mark "$n" "$issue" "$head" "the squash commit failed"
       continue
     fi
     printf '%s %s %s %s\n' "$n" "$head" "$(git rev-parse HEAD)" "$issue" >> "$work/batch.txt"

@@ -244,7 +244,7 @@ run_precheck() { # base branch head bodyfile
   git fetch --no-tags -q origin "+refs/heads/$1:refs/remotes/origin/$1" "+refs/heads/$2:refs/remotes/origin/$2" \
     ${mb:+"+refs/heads/$mb:refs/remotes/origin/$mb"} > /dev/null 2>&1 || return 1
   git cat-file -e "$3^{commit}" 2> /dev/null || return 1
-  env -u GH_TOKEN -u GITHUB_TOKEN -u AUTOPILOT_LEAK_EXTRA ${mb:+PRECHECK_MERGE_BASE="origin/$mb"} \
+  env -u GH_TOKEN -u GITHUB_TOKEN -u AUTOPILOT_LEAK_EXTRA -u PRECHECK_MERGE_BASE ${mb:+PRECHECK_MERGE_BASE="origin/$mb"} \
     bash "$PRECHECK" "origin/$1" "$3" "$4" > "$pw/pc.out" 2> "$pw/pc.err"
   pc_rc=$?
 }

@@ -182,7 +182,8 @@ ROUTES
   for i in 70 700 701 702 703 704 705 706 707; do printf 'api repos/o/r/issues/%s\tissue-%s.json\n' "$i" "$i" >> "$S/routes"; done
   # Read after every route a test adds: no label events and no Red first result unless a test says so.
   echo '[]' > "$S/events.json"; echo '{"artifacts": []}' > "$S/no-artifacts.json"
-  printf '*repos/o/r/issues/*/events*\tevents.json\n*actions/artifacts?name=red-first-result-*\tno-artifacts.json\n' > "$S/routes.default"
+  echo 123 > "$S/repoid.txt"
+  printf '*repos/o/r/issues/*/events*\tevents.json\n*actions/artifacts?name=red-first-result-*\tno-artifacts.json\napi repos/o/r --jq .id\trepoid.txt\n' > "$S/routes.default"
 }
 ago() { jq -rn --argjson s "$1" 'now - $s | todate'; } # an ISO time that many seconds ago
 # set_pr number branch base: adds the PR, an approving paid review for its head and its routes.
@@ -555,9 +556,14 @@ scenario mold; set_pr 1501 agent/701-1 "$FEAT"; pr_obj 1501 agent/701-1 "$FEAT" 
 jq --arg at "$(ago 100000)" '.[0].created_at = $at' "$S/comments-1501.json" > "$S/x" && mv "$S/x" "$S/comments-1501.json"; nr_mark "$(ago 90000)"
 stale_case "25 hours old"
 scenario mredfirst; set_pr 1501 agent/701-1 "$FEAT"; pr_obj 1501 agent/701-1 "$FEAT" github-actions[bot] review:none > "$S/pulls.lines"; done_prs; nr_mark "$(ago 3600)"
-jq -n --arg at "$(ago 60)" '{artifacts: [{name: "x", created_at: $at}]}' > "$S/rf.json"
+jq -n --arg at "$(ago 60)" '{artifacts: [{name: "x", created_at: $at, workflow_run: {id: 5, head_repository_id: 123}}]}' > "$S/rf.json"
 printf '*actions/artifacts?name=red-first-result-*\trf.json\n' >> "$S/routes"
 stale_case "a newer Red first result"
+scenario mrffork; set_pr 1501 agent/701-1 "$FEAT"; pr_obj 1501 agent/701-1 "$FEAT" github-actions[bot] review:none > "$S/pulls.lines"; done_prs; nr_mark "$(ago 3600)"
+jq -n --arg at "$(ago 60)" '{artifacts: [{name: "x", created_at: $at, workflow_run: {id: 5, head_repository_id: 456}}]}' > "$S/rf.json"
+printf '*actions/artifacts?name=red-first-result-*\trf.json\n' >> "$S/routes"
+: > "$S/bodies.md"; gate
+[ ! -s "$S/bodies.md" ] && pass "a newer Red first artifact from a fork's run does not make a marker stale" || { fail "a fork's Red first artifact made the marker stale"; cat "$S/out.txt" >&2; }
 scenario mpaid; set_pr 1501 agent/701-1 "$FEAT"; pr_obj 1501 agent/701-1 "$FEAT" github-actions[bot] review:none > "$S/pulls.lines"; done_prs; nr_mark "$(ago 3600)"
 jq --arg at "$(ago 60)" --arg h "$(sha_of agent/701-1)" '. + [{id: 9, user: {login: "github-actions[bot]"}, created_at: $at, body: ("Automated review (opus, API)\n\nHead: " + $h + "\n\nVERDICT: APPROVE\n")}]' "$S/comments-1501.json" > "$S/x" && mv "$S/x" "$S/comments-1501.json"
 stale_case "a newer paid review"
@@ -571,6 +577,24 @@ gate
 scenario wait1; set_pr 1501 agent/701-1 "$FEAT"; done_prs; echo '[{"context": "agent-precheck", "state": "pending"}]' > "$S/statuses.json"
 gate
 [ ! -s "$S/bodies.md" ] && pass "a precheck status not yet success leaves no marker (the autopilot reruns the precheck)" || fail "a marker for a precheck status"
+
+# ---- a ready PR the squash step skips gets a not-ready marker (once), so the autopilot stops restarting
+skipped_case() { # name reason-text
+  gate
+  if [ "$(grep -c '^Merge gate: not ready' "$S/bodies.md")" = 1 ] && grep -q "$2" "$S/bodies.md" && ! wrote dispatches; then pass "a ready PR skipped at the squash ($1): one not-ready marker"
+  else fail "no marker for a PR skipped at the squash ($1)"; cat "$S/out.txt" >&2; fi
+}
+scenario skipempty; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+gitq -C "$S/clone" fetch -q origin; gitq -C "$S/clone" checkout -q -B landed "origin/$FEAT"
+gitq -C "$S/clone" merge -q --no-edit "origin/agent/701-1"; gitq -C "$S/clone" push -q origin "landed:refs/heads/$FEAT"; gitq -C "$S/clone" checkout -q --detach
+skipped_case "nothing to land" "nothing to land"
+scenario skipfetch; set_pr 1501 agent/701-1 "$FEAT"
+jq -c --arg h "$(sha_of agent/700-1)" '.head.sha = $h' "$S/pulls.lines" > "$S/x" && mv "$S/x" "$S/pulls.lines"; done_prs
+paid 1 "$(sha_of agent/700-1)" | jq -s . > "$S/comments-1501.json"
+skipped_case "its branch at another sha" "could not be fetched at this head"
+{ jq '.[0]' "$S/comments-1501.json"; jq -n --arg h "$(sha_of agent/700-1)" --arg at "$(ago 60)" '{id: 7, user: {login: "github-actions[bot]"}, created_at: $at, body: ("Merge gate: not ready\n\nHead: " + $h + "\n\nx\n")}'; } | jq -s . > "$S/x" && mv "$S/x" "$S/comments-1501.json"
+: > "$S/bodies.md"; gate
+[ ! -s "$S/bodies.md" ] && pass "a PR skipped at the squash: the marker is not written again while it holds" || { fail "a skip marker written twice"; cat "$S/out.txt" >&2; }
 
 # ---- only the gate branch's runs are cancelled: after a landing its sha is the feat tip
 scenario feattip; set_pr 1501 agent/701-1 "$FEAT"; done_prs

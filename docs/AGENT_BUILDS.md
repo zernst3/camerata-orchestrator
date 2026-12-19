@@ -507,7 +507,9 @@ the owner in this repository, one step per pass:
    earlier agent round has its merge check (check 7) run against `feat/audit-report-export`
    (`PRECHECK_MERGE_BASE`), where the merge gate lands the story: a conflict the gate found there is
    found again here and goes to a fix round. Against the earlier round it would merge cleanly, record
-   success and send the PR back to the gate to conflict again, every pass.
+   success and send the PR back to the gate to conflict again, every pass. The publish step does the
+   same for the first status of such a round, and both clear an inherited `PRECHECK_MERGE_BASE` for
+   any other base.
 3. No bot pre-review of the head: dispatch `model=prereview`. CHANGES: a fix round (the review run
    wrote the fixes block). APPROVE: UI checks (step 1), then one paid review (`model=auto`) per head.
    A fix round pushes onto the same branch, so the story keeps one PR (see "One PR per story"). A paid CHANGES writes a
@@ -580,12 +582,15 @@ the autopilot) once any of these happened after it:
 - a label added to or removed from the PR or its issue, or the PR's base changed (a hold lifted, a
   `review:approve` that landed just after the review comment);
 - a newer paid review comment by the bot;
-- a newer Red first result for the head (a Red first run that was run again);
+- a newer Red first result for the head (a Red first run that was run again), from a run in this
+  repository (a fork's run can upload an artifact with the same name);
 - 24 hours (`GATE_MARKER_HOURS`): the backstop for a reason no event shows, such as a stacked round
   whose Red first is read at its first round's head. At most one gate run a day for such a head.
 
-A stale marker lets the gate run again; if the gate still refuses, it writes a new marker, which
-holds. The gate writes a marker only when there is none for the head or the latest is stale, so the
+A ready PR that the squash step skips (nothing to land, its branch fetched at another sha, the
+squash failed, the merge test failed) gets the same marker, so the autopilot does not start a gate run
+for it every pass. A stale marker lets the gate run again; if the gate still refuses, it writes a new
+marker, which holds. The gate writes a marker only when there is none for the head or the latest is stale, so the
 two never loop. When the events or artifacts cannot be read, the autopilot does not start the gate
 and the gate writes no marker. A precheck that is not yet success leaves no marker, since the
 autopilot runs the precheck itself.

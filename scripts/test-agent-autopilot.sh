@@ -131,7 +131,9 @@ api repos/o/r/commits/$H	commit.json
 run view 9002 *	log.txt
 *repos/o/r/issues/*/events*	events.json
 *actions/artifacts?name=red-first-result-*	artifacts.json
+api repos/o/r --jq .id	repoid.txt
 ROUTES
+  echo 123 > "$S/repoid.txt"
   echo '[]' > "$S/events.json"; echo '{"artifacts": []}' > "$S/artifacts.json"
 }
 route_first() { # pattern file: put a route ahead of the defaults
@@ -413,9 +415,15 @@ wrote "agent-merge-gate.yml" && pass "a not-ready marker older than a hold lifte
 scenario gatenrrf
 paid_head "$H"
 { jq '.[]' "$S/comments.json"; gate_marker 13 "not ready" "$RECENT"; } | jq -s . > "$S/c2" && mv "$S/c2" "$S/comments.json"; gate_routes '{"workflow_runs": []}'
-jq -n --arg at "$(iso_ago 60)" '{artifacts: [{name: "x", created_at: $at}]}' > "$S/artifacts.json"
+jq -n --arg at "$(iso_ago 60)" '{artifacts: [{name: "x", created_at: $at, workflow_run: {id: 5, head_repository_id: 123}}]}' > "$S/artifacts.json"
 ap GATE=on
 wrote "agent-merge-gate.yml" && pass "a not-ready marker older than a new Red first result: the gate runs again" || { fail "a stale marker (Red first) kept the gate off"; cat "$S/out.txt" >&2; }
+scenario gatenrfork
+paid_head "$H"
+{ jq '.[]' "$S/comments.json"; gate_marker 13 "not ready" "$RECENT"; } | jq -s . > "$S/c2" && mv "$S/c2" "$S/comments.json"; gate_routes '{"workflow_runs": []}'
+jq -n --arg at "$(iso_ago 60)" '{artifacts: [{name: "x", created_at: $at, workflow_run: {id: 5, head_repository_id: 456}}]}' > "$S/artifacts.json"
+ap GATE=on
+no_writes && pass "a Red first artifact from a fork's run: the marker still holds" || { fail "a fork's Red first artifact restarted the gate"; cat "$S/out.txt" >&2; }
 scenario gatenrold
 paid_head "$H"
 # The paid review older still, so only the age can make the marker stale.
@@ -455,6 +463,10 @@ scenario prefeat
 echo '[]' > "$S/statuses.json"
 ap
 grep -q "^precheck origin/$FEAT $H .* merge=none$" "$S/gh.log" && pass "a first round: the merge check runs against its own base" || { fail "a first round got another merge base"; grep precheck "$S/gh.log" >&2; }
+scenario preinherit
+echo '[]' > "$S/statuses.json"
+ap PRECHECK_MERGE_BASE=origin/main
+grep -q "^precheck origin/$FEAT $H .* merge=none$" "$S/gh.log" && pass "an inherited PRECHECK_MERGE_BASE never reaches a first round's precheck" || { fail "an inherited PRECHECK_MERGE_BASE reached the precheck"; grep precheck "$S/gh.log" >&2; }
 
 scenario gatenotreadyother
 paid_head "$H"
