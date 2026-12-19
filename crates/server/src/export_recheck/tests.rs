@@ -959,6 +959,76 @@ async fn assert_exported_or_stopped_at_typst(resp: axum::response::Response) {
 }
 
 #[tokio::test]
+async fn a_hold_the_recheck_drops_no_longer_refuses_the_next_export() {
+    let (dir, sha) = fixture();
+    let rows = || vec![model_row("src/gone.ts", 4, "db.query(sql)")];
+    let (state, id) = route_state(stored_report(rows(), &sha), Some(dir.path()));
+    // First attempt: the hold is new, so the attempt is refused and the hold is recorded.
+    let resp = crate::export_product(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(id.clone()),
+        axum::extract::Query(Default::default()),
+        request(HashMap::new()),
+    )
+    .await;
+    let (status, body) = body_json(resp).await;
+    assert_eq!(status, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["gate"], "evidence_recheck_hold", "{body}");
+    assert_eq!(state.recheck_holds().get(&id).len(), 1);
+
+    // A newer inspection whose commit holds the cited file: the re-check finds no hold, so the
+    // store drops the old one and the same export attempt succeeds on its first try.
+    crate::test_git::write_file(dir.path(), "src/gone.ts", "export const gone = 1;\n");
+    let newer = crate::test_git::commit_all(dir.path(), "add the cited file");
+    state.set_last_scan(id.clone(), stored_report(rows(), &newer));
+    crate::export_rules::test_support::attach_bundled_rules(&state, &id);
+    let resp = crate::export_product(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(id.clone()),
+        axum::extract::Query(Default::default()),
+        request(HashMap::new()),
+    )
+    .await;
+    assert_exported_or_stopped_at_typst(resp).await;
+    assert!(
+        state.recheck_holds().get(&id).is_empty(),
+        "the dropped hold is gone"
+    );
+}
+
+#[tokio::test]
+async fn a_hold_that_cannot_be_recorded_answers_500_and_keeps_no_hold() {
+    let (dir, sha) = fixture();
+    let rows = || vec![model_row("src/gone.ts", 4, "db.query(sql)")];
+    let (mut state, id) = route_state(stored_report(rows(), &sha), Some(dir.path()));
+    // A regular file where the holds folder would go: creating the folder fails.
+    let blocker = dir.path().join("holds-blocked");
+    std::fs::write(&blocker, "not a folder").expect("write blocker");
+    state.recheck_holds = RecheckHoldStore::at(blocker);
+    let resp = crate::export_product(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(id.clone()),
+        axum::extract::Query(Default::default()),
+        request(HashMap::new()),
+    )
+    .await;
+    let (status, body) = body_json(resp).await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        "{body}"
+    );
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("could not record the evidence re-check holds"),
+        "{body}"
+    );
+    assert!(state.recheck_holds().get(&id).is_empty());
+}
+
+#[tokio::test]
 async fn the_pdf_route_refuses_when_the_project_has_no_clone() {
     let (_dir, sha) = fixture();
     let (state, id) = route_state(
@@ -1300,10 +1370,14 @@ fn a_group_decision_made_before_the_hold_does_not_release_it() {
 }
 
 #[test]
-fn a_group_decision_made_after_the_hold_releases_it() {
+fn a_group_decision_made_after_the_hold_does_not_release_it() {
     let (sealed, key, holds) = held_sealed();
     let reviewed = reviewed_with(&sealed, &group_decisions(&key, AFTER), &holds);
-    assert_eq!(undecided_count(&reviewed), 0);
+    assert_eq!(
+        undecided_count(&reviewed),
+        1,
+        "a place-wide answer never releases a hold; only a decision on the row by name does"
+    );
 }
 
 #[test]
@@ -1436,6 +1510,25 @@ fn recorded_holds_survive_a_restart() {
     let reopened = RecheckHoldStore::at(dir.path().join("holds"));
     assert_eq!(reopened.get("proj-1")["k1"].since, HOLD_TIME);
     assert!(reopened.get("other").is_empty());
+}
+
+#[test]
+fn a_hold_file_that_does_not_parse_is_moved_aside_and_its_holds_dropped() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let holds = dir.path().join("holds");
+    std::fs::create_dir_all(&holds).expect("holds dir");
+    let file = holds.join("proj-1.json");
+    std::fs::write(&file, "{ not json").expect("write unparseable holds file");
+    let store = RecheckHoldStore::at(holds.clone());
+    assert!(
+        store.get("proj-1").is_empty(),
+        "a corrupt file records no holds"
+    );
+    assert!(!file.exists(), "the unparseable file is moved aside");
+    assert!(
+        holds.join("proj-1.json.corrupt").exists(),
+        "it is kept as .json.corrupt"
+    );
 }
 
 // ── Rows added by the reviewer are re-checked ────────────────────────────────────────────
