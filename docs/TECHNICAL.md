@@ -2027,9 +2027,10 @@ client's quoted code (`snippet`, `Code seen`), in an id field (`is_identifier_fi
 `parent`, `group_path`, a key ending `_id` or `_ids`, a header ending "id" or "ids"), inside a
 whole occurrence of a rule id of the bundled corpus (`rule_id_ranges`: matched exactly, neither
 neighbour a letter, digit, `-` or `_`; the ids come from the `CORPUS_LOCK.toml` compiled into the
-rules crate, `bundled_rule_ids`, so `ORCH-CONFORMANCE-1` is excused and `ORCH-CONFORMANCE-12` is
-not; a tickets.csv label that is such an id in lower case is excused too, every other label is
-read), or inside a whole occurrence of one of the client's own names (`OWNED_KEYS` in
+rules crate, `bundled_rule_ids`, so `ORCH-CONFORMANCE-1` is excused and a longer token that only
+contains it is not; a tickets.csv label that is such an id in lower case is excused too, every
+other label is read) or inside a whole occurrence of one of the client's own names
+(`OWNED_KEYS` in
 `json/inspection.json`, compared with white space removed so a wrapped path still matches). A
 name that holds a contract word and more (`acme/compliance-service`, "Compliance Partners Ltd")
 is excused wherever it stands. A name that is only a contract word (a repository called
@@ -5394,7 +5395,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 17 | reviewer decision on split rules | every rule that is split between options with no convention, in a repo, carries the reviewer's ruling for that repo (an option accepted, or the rule left to the client) before a client package leaves (`release_gate/split_rules.rs`). A split rule is decided for a rule in a repo, never for a row. |
 | 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each (a ticket is one Task and names the Fixes it covers), the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
 | 19 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
-| 20 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, refuses the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids, and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form). A registry that does not parse refuses. Skipped for an internal package. |
+| 20 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, refuses the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form). A registry that does not parse refuses. Skipped for an internal package. |
 | 21 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
 | 22 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
 
@@ -5403,8 +5404,9 @@ warn tier (`GateReport::is_clean`). An internal package released with `release_i
 (`allow_incomplete` in `gate_report`) skips the checks that wait on a reviewer or on client facing
 text: reviewer decision on unverified evidence (7), on restored findings (9), on split-out problems
 (10), on flagged findings (11), on critical and unsure findings (12), on split rules (17), the junk
-content part of finding content (6), client text style (19), framework claim words (20), and the incomplete run refusal inside the
-manifest check (14). It still applies secrets, dataset set, dataset parity, row parity, counts, the
+content part of finding content (6), client text style (19), framework claim words (20) and the
+incomplete run refusal inside the manifest check (14). It still applies secrets, dataset set,
+dataset parity, row parity, counts, the
 tool claim part of finding content, decision records behind merged rows (8), confidentiality marking,
 the rest of the manifest check, provenance (with the rule that an internal README carries the
 provenance lines), unsynced reviewer changes (16), one fix per row, internal notes kept out and
