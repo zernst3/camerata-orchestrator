@@ -37,6 +37,13 @@ name: CI
 # requests into main and runs asked for by hand) skips `scope` and `changed-crates` and runs
 # every job it ran before. The full suite on a cloud branch on demand: put `[full ci]` in the
 # pushed commit's message, or run this workflow by hand on the branch (workflow_dispatch).
+#
+# Agent branches (#1448). A dispatch on `agent/**` with the input `scope=light` (publish asks for it)
+# gets the same light set; `scope=light` on any other ref is ignored and the run is full. `[full ci]`
+# is ignored on `agent/**` (builders write the messages); there the full suite comes only from a
+# run started by hand, whose default is full. The heavy informational jobs (rehearsal, export-scale,
+# strict-frontier) run only on `feat/gate-*`, main, pull requests into main and hand runs. The
+# review gate tells a light run from a full one by the run's jobs, never by an input or a title.
 
 on:
   push:
@@ -52,6 +59,16 @@ on:
   # The full suite on demand, on any branch: Actions tab, CI, "Run workflow", pick the branch. A
   # run asked for by hand is never the light set (#1047).
   workflow_dispatch:
+    inputs:
+      # `light` is honoured only on an agent/** branch (publish asks for it there); on any other
+      # ref it is ignored and the run is full (#1448). A hand run keeps the default, full.
+      scope:
+        description: "CI set: full (default) or light (agent/** branches only)"
+        type: choice
+        default: full
+        options:
+          - full
+          - light
 
 # One run per branch: a new push cancels the branch's older run, which tested a commit nobody
 # will merge. Gate branches, the integration line and main keep every run, because the push gate
@@ -169,12 +186,13 @@ jobs:
   # history is fetched so the merge base with feat/audit-report-export can be found.
   scope:
     name: CI scope (light set or full suite)
-    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/claude/') || startsWith(github.ref, 'refs/heads/cloud/'))
+    if: (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/claude/') || startsWith(github.ref, 'refs/heads/cloud/'))) || (github.event_name == 'workflow_dispatch' && inputs.scope == 'light' && startsWith(github.ref, 'refs/heads/agent/'))
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
       crates: ${{ steps.scope.outputs.crates }}
       doc_crates: ${{ steps.scope.outputs.doc_crates }}
+      count: ${{ steps.scope.outputs.count }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -194,6 +212,7 @@ jobs:
           CI_SCOPE_EVENT: ${{ github.event_name }}
           CI_SCOPE_REF: ${{ github.ref }}
           CI_SCOPE_MESSAGE: ${{ github.event.head_commit.message }}
+          CI_SCOPE_INPUT: ${{ inputs.scope }}
           CI_SCOPE_BASE: origin/feat/audit-report-export
         run: ./scripts/ci-scope.sh "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -212,6 +231,12 @@ jobs:
       DOC_CRATES: ${{ needs.scope.outputs.doc_crates }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # The count is in this step's NAME so the review gate can read it from the jobs API (#1448).
+      - name: "Light set crates: ${{ needs.scope.outputs.count }}"
+        env:
+          COUNT: ${{ needs.scope.outputs.count }}
+        run: |
+          echo "Crates in the light set: ${COUNT}"
       - name: The crates this push reaches
         run: |
           {
@@ -520,7 +545,9 @@ jobs:
     # Runs exactly when `build` passed, as before #1047. Spelled out because the default condition
     # also looks past `build` at `scope`, which is skipped on every branch but claude/** and
     # cloud/**, and would skip this job there.
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    # Heavy informational job (#1448): only at the gate (feat/gate-*, main, a pull request into main or
+    # a run asked for by hand). A push to feat itself and every other branch skip it.
+    if: ${{ !cancelled() && needs.build.result == 'success' && (startsWith(github.ref, 'refs/heads/feat/gate-') || github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     env:
       CAMERATA_NO_KEYCHAIN: "1"
@@ -551,9 +578,10 @@ jobs:
   # workflow and no local gate ran it, so the ignored test never ran.
   export-scale:
     name: 30000-row export
-    # Full suite only: off in the light set (#1047), on wherever `scope` did not answer light.
+    # Full suite at the gate only (#1047, #1448): off in the light set, and on only for feat/gate-*,
+    # main, a pull request into main or a run asked for by hand.
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.mode != 'light' }}
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'light' && (startsWith(github.ref, 'refs/heads/feat/gate-') || github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     env:
       CAMERATA_NO_KEYCHAIN: "1"
@@ -703,27 +731,9 @@ jobs:
           MODE: ${{ needs.scope.outputs.mode }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
-        run: |
-          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          light=false
-          if [ "$MODE" = light ] && [ "$EVENT" = push ]; then
-            case "$REF" in refs/heads/claude/?* | refs/heads/cloud/?*) light=true ;; esac
-          fi
-          if [ "$light" = true ]; then
-            echo "Light set (#1047): paths, ignores, fmt, clippy, scope and changed-crates are blocking."
-            blocking='["paths","ignores","fmt","clippy","scope","changed-crates"]'
-          else
-            echo "Full suite: every job but scope and changed-crates is blocking."
-            blocking="$(echo "$RESULTS" | jq -c '[keys[] | select(. != "scope" and . != "changed-crates")]')"
-          fi
-          failed="$(echo "$RESULTS" | jq -r --argjson blocking "$blocking" '[to_entries[]
-            | select(if (.key as $k | $blocking | index($k)) then .value.result != "success"
-                     else (.value.result != "success" and .value.result != "skipped") end)
-            | .key] | join(", ")')"
-          if [ -n "$failed" ]; then
-            echo "::error title=Blocking gates not green::${failed}"
-            exit 1
-          fi
+        # The decision (light set or full suite, and the heavy informational jobs, #1448) is
+        # scripts/ci-govern.sh, tested with fixtures by scripts/test-ci-govern.sh.
+        run: ./scripts/ci-govern.sh
 
   # Supply chain: known advisories (vulnerable, unsound, unmaintained or yanked crates),
   # dependency licenses and dependency sources, all checked against deny.toml. Blocking. An
@@ -753,9 +763,10 @@ jobs:
   # gate via [workspace.lints.clippy] unwrap_used = "deny" in Cargo.toml.
   strict-frontier:
     name: Strict frontier (informational, non-blocking)
-    # Full suite only: off in the light set (#1047), on wherever `scope` did not answer light.
+    # Full suite at the gate only (#1047, #1448): off in the light set, and on only for feat/gate-*,
+    # main, a pull request into main or a run asked for by hand.
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.mode != 'light' }}
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'light' && (startsWith(github.ref, 'refs/heads/feat/gate-') || github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     continue-on-error: true
     env:

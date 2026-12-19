@@ -53,8 +53,31 @@ const BLOCKING_BEFORE: [&str; 13] = [
 
 const NOT_LIGHT: &str = "${{ !cancelled() && needs.scope.outputs.mode != 'light' }}";
 const BUILD_PASSED: &str = "${{ !cancelled() && needs.build.result == 'success' }}";
-const CLOUD_PUSH: &str = "github.event_name == 'push' && (startsWith(github.ref, \
-     'refs/heads/claude/') || startsWith(github.ref, 'refs/heads/cloud/'))";
+/// `scope` runs for a push to a cloud builder branch, or (#1448) for a workflow_dispatch on an
+/// `agent/**` branch that asked for `scope=light`. Nothing else.
+const SCOPE_IF: &str = "(github.event_name == 'push' && (startsWith(github.ref, \
+     'refs/heads/claude/') || startsWith(github.ref, 'refs/heads/cloud/'))) || \
+     (github.event_name == 'workflow_dispatch' && inputs.scope == 'light' && \
+     startsWith(github.ref, 'refs/heads/agent/'))";
+/// The heavy informational jobs (#1448): they run only at the gate (feat/gate-*, main, a pull
+/// request into main or a run asked for by hand), and never in the light set.
+const HEAVY_JOBS: [&str; 3] = ["rehearsal", "export-scale", "strict-frontier"];
+const HEAVY_TERMS: &str = "(startsWith(github.ref, 'refs/heads/feat/gate-') || \
+     github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || \
+     github.event_name == 'workflow_dispatch')";
+
+/// The `if:` a job must carry: its own condition, and for a heavy job the gate-only terms too.
+fn expected_if(id: &str, base: &str) -> String {
+    let inner = base
+        .strip_prefix("${{ ")
+        .and_then(|b| b.strip_suffix(" }}"))
+        .expect("a condition in ${{ }}");
+    if HEAVY_JOBS.contains(&id) {
+        format!("${{{{ {inner} && {HEAVY_TERMS} }}}}")
+    } else {
+        base.to_string()
+    }
+}
 
 fn workflow() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml");
@@ -138,9 +161,9 @@ fn every_job_is_in_the_light_set_or_runs_unless_scope_answered_light() {
         assert_eq!(job_key(lines, "needs").as_deref(), Some("scope"), "`{id}`");
         assert_eq!(
             job_key(lines, "if").as_deref(),
-            Some(NOT_LIGHT),
+            Some(expected_if(id, NOT_LIGHT).as_str()),
             "`{id}` must run unless scope answered light, so a skipped or failed scope gives \
-             the full suite"
+             the full suite (a heavy job only at the gate)"
         );
     }
     for id in AFTER_BUILD {
@@ -148,7 +171,7 @@ fn every_job_is_in_the_light_set_or_runs_unless_scope_answered_light() {
         assert_eq!(job_key(lines, "needs").as_deref(), Some("build"), "`{id}`");
         assert_eq!(
             job_key(lines, "if").as_deref(),
-            Some(BUILD_PASSED),
+            Some(expected_if(id, BUILD_PASSED).as_str()),
             "`{id}`"
         );
     }
@@ -160,8 +183,9 @@ fn every_job_is_in_the_light_set_or_runs_unless_scope_answered_light() {
     assert_eq!(job_key(scope, "needs"), None);
     assert_eq!(
         job_key(scope, "if").as_deref(),
-        Some(CLOUD_PUSH),
-        "scope may run only for a push to a cloud builder branch"
+        Some(SCOPE_IF),
+        "scope may run only for a push to a cloud builder branch or a scope=light dispatch on \
+         an agent branch"
     );
     assert!(
         scope.iter().any(|l| l.trim() == "fetch-depth: 0"),
@@ -190,14 +214,34 @@ fn govern_still_needs_every_gate_and_trusts_light_only_on_a_cloud_branch_push() 
     for id in BLOCKING_BEFORE.iter().chain(&["scope", "changed-crates"]) {
         assert!(needs.contains(id), "govern no longer needs `{id}`");
     }
+    // The decision moved into scripts/ci-govern.sh (#1448): the job runs it and hands it the
+    // results, the scope answer, the event and the ref, each through env.
     let body = govern.join("\n");
     for wanted in [
-        r#"if [ "$MODE" = light ] && [ "$EVENT" = push ]; then"#,
-        "case \"$REF\" in refs/heads/claude/?* | refs/heads/cloud/?*) light=true ;; esac",
+        "run: ./scripts/ci-govern.sh",
+        "RESULTS: ${{ toJSON(needs) }}",
+        "MODE: ${{ needs.scope.outputs.mode }}",
+        "EVENT: ${{ github.event_name }}",
+        "REF: ${{ github.ref }}",
+    ] {
+        assert!(body.contains(wanted), "govern's step lost: {wanted}");
+    }
+    let script_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ci-govern.sh");
+    let script = fs::read_to_string(&script_path)
+        .unwrap_or_else(|e| panic!("{} unreadable: {e}", script_path.display()));
+    for wanted in [
+        // light is trusted only on a cloud branch push or an agent branch dispatch
+        r#"if [ "$mode" = light ] && [ "$event" = push ]; then"#,
+        "case \"$ref\" in refs/heads/claude/?* | refs/heads/cloud/?*) light=true ;; esac",
+        r#"if [ "$mode" = light ] && [ "$event" = workflow_dispatch ]; then"#,
+        "case \"$ref\" in refs/heads/agent/?*) light=true ;; esac",
         r#"blocking='["paths","ignores","fmt","clippy","scope","changed-crates"]'"#,
         r#"select(. != "scope" and . != "changed-crates")"#,
     ] {
-        assert!(body.contains(wanted), "govern's check lost: {wanted}");
+        assert!(
+            script.contains(wanted),
+            "ci-govern.sh's check lost: {wanted}"
+        );
     }
 }
 
@@ -247,7 +291,31 @@ fn no_commit_message_or_scope_output_is_pasted_into_a_command() {
         if starts_run {
             run_indent = Some(indent + (line.trim_start().len() - key.len()));
         }
+        // A step NAME is not a command, but the review gate reads the crate count from it
+        // (#1448): the one expression a name may hold is that count, which `ci-scope.sh` writes
+        // as digits only (pinned below). Any other expression in a name is refused.
+        if key.starts_with("name:") && line.contains("${{") {
+            let rest = line.replace("${{ needs.scope.outputs.count }}", "");
+            for unsafe_text in ["head_commit", "needs.scope.outputs", "github.event."] {
+                assert!(
+                    !(rest.contains("${{") && rest.contains(unsafe_text)),
+                    "ci.yml:{}: a step name holds `{unsafe_text}` (only the crate count may be there)",
+                    n + 1
+                );
+            }
+        }
     }
+    let scope_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ci-scope.sh");
+    let scope = fs::read_to_string(&scope_path)
+        .unwrap_or_else(|e| panic!("{} unreadable: {e}", scope_path.display()));
+    assert!(
+        scope.contains(r#"count="$(printf '%s\n' $2 | wc -l | tr -d ' ')""#),
+        "the crate count in a step name must stay digits only (wc -l with the spaces removed)"
+    );
+    assert!(
+        text.contains("COUNT: ${{ needs.scope.outputs.count }}"),
+        "the count step passes the crate count to its command through env"
+    );
     assert!(
         text.contains("CI_SCOPE_MESSAGE: ${{ github.event.head_commit.message }}"),
         "the scope step reads the commit message from its environment"
