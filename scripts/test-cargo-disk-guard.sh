@@ -8,11 +8,11 @@
 # every process of the user, and still_idle calls it again before each removal. This test runs the
 # guard about a dozen times, so with the real lsof its run time grew with whatever else was
 # running on the machine and it hit the Script tests job's 15 minute limit. The test points the
-# guard's CARGO_GUARD_LSOF hook at a small wrapper in its temp folder. The wrapper calls the real
-# lsof with the guard's flags, with -p <the stand-in build PIDs> in place of -u <user>, and prints
-# no lines of its own, so the running cargo, rustc args and test binary cases still exercise real
-# lsof and ps detection. CARGO_GUARD_LSOF is for tests only: the launchd plist and the installer
-# never set it (nor CARGO_GUARD_PS), and this test asserts that.
+# guard's CARGO_GUARD_LSOF hook at a small wrapper in its temp folder. The wrapper runs the real
+# lsof with the guard's flags and with -p <the stand-in build PIDs> in place of -u <user>; it
+# prints no lines of its own, so the running cargo, rustc args and test binary cases still
+# exercise real lsof and ps detection. CARGO_GUARD_LSOF is for tests only: the launchd plist and
+# the installer never set it (nor CARGO_GUARD_PS), and this test asserts that.
 #
 # Load proof: CARGO_GUARD_TEST_LOADS=300 starts that many unrelated sleep processes, so a run of
 # this test with it shows the run time no longer grows with the machine's process table. The EXIT
