@@ -43,6 +43,7 @@ if [ "$1" = workflow ]; then
 fi
 case " $args " in
   *" -X "*)
+    case "$args" in *"inputs[scope]=light"*) [ -z "${STUB_REFUSE_LIGHT:-}" ] || exit 1 ;; esac
     case " $args " in *" -X DELETE "*) [ -z "${STUB_FAIL_DELETE:-}" ] || exit 1 ;; esac
     printf '%s\n' "$args" >> "$STUB_DIR/writes.log"
     for a in "$@"; do case "$a" in body=@*) cp "${a#body=@}" "$STUB_DIR/patched.md" ;; esac; done
@@ -158,7 +159,7 @@ grep -qE '^[[:space:]]+[a-z-]+: write' "$WF" && fail "workflow: a permission is 
 sed -n '/^    permissions:/,/^    steps:/p' "$WF" | grep -q '^      contents: read$' || fail "workflow: the job does not hold contents: read"
 [ "$(sed -n '/^    permissions:/,/^    steps:/p' "$WF" | grep -c ': ')" = 1 ] || fail "workflow: the job holds more than contents: read"
 grep -q '^    runs-on: ubuntu-latest$' "$WF" && ! grep -q 'arm' "$WF" || fail "workflow: not ubuntu-latest x64"
-grep -q '^    timeout-minutes: 12$' "$WF" || fail "workflow: timeout is not 12 minutes"
+grep -q '^    timeout-minutes: 20$' "$WF" || fail "workflow: timeout is not 20 minutes (a pass plus the wait before the next)"
 grep -q "cron: '\*/15 \* \* \* \*'" "$WF" || fail "workflow: no 15 minute schedule"
 grep -q 'persist-credentials: false' "$WF" || fail "workflow: the checkout keeps credentials"
 grep -q 'uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0' "$WF" || fail "workflow: checkout is not the pinned sha"
@@ -176,11 +177,11 @@ no_writes && grep -q "waits for ci.yml" "$S/out.txt" && pass "CI running at the 
 scenario redonce
 { run_obj 9001 ci.yml completed failure "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
 ap
-wrote "workflow run ci.yml --ref $BR -f scope=light" && ! wrote agent-build.yml && [ ! -f "$S/patched.md" ] && pass "CI red once: dispatched again (light)" || fail "CI red once was not dispatched again"
+wrote "X POST repos/o/r/actions/workflows/ci.yml/dispatches -f ref=$BR -f inputs[scope]=light" && ! wrote agent-build.yml && [ ! -f "$S/patched.md" ] && pass "CI red once: dispatched again (light)" || fail "CI red once was not dispatched again"
 scenario redonce2
 { run_obj 9001 ci.yml completed failure "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
 ap STUB_REFUSE_LIGHT=1
-wrote "workflow run ci.yml --ref $BR --repo o/r" && pass "the light input refused: CI dispatched with no input" || fail "no fallback dispatch when the light input is refused"
+grep -qxF -- "api -X POST repos/o/r/actions/workflows/ci.yml/dispatches -f ref=$BR" "$S/writes.log" && pass "the light input refused: CI dispatched with no input" || fail "no fallback dispatch when the light input is refused"
 
 # ---- red twice: a ROUND brief and a fix round
 scenario redtwice
@@ -205,7 +206,7 @@ scenario infra
 red_twice
 printf 'T\tS\t2026-12-18T10:00:00.1Z E: Failed to fetch http://snapshot.ubuntu.com/x 503 Service Unavailable\n' > "$S/log.txt"
 ap
-[ ! -f "$S/patched.md" ] && ! wrote agent-build.yml && wrote "workflow run ci.yml --ref $BR -f scope=light" && pass "red twice, only mirror errors: run again, no brief" || fail "an outage red got a brief"
+[ ! -f "$S/patched.md" ] && ! wrote agent-build.yml && wrote "actions/workflows/ci.yml/dispatches -f ref=$BR -f inputs[scope]=light" && pass "red twice, only mirror errors: run again, no brief" || fail "an outage red got a brief"
 scenario infra3
 { run_obj 9000 ci.yml completed failure "$RECENT"; run_obj 9001 ci.yml completed failure "$RECENT"; run_obj 9002 ci.yml completed failure "$RECENT"
   run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
@@ -253,11 +254,19 @@ pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"
 ap
 wrote "$FIX_ROUND" && [ ! -f "$S/patched.md" ] && pass "pre-review CHANGES: a fix round, the issue body untouched" || fail "pre-review CHANGES did not dispatch a fix round"
 
+# ---- Script tests missing at the head: dispatched by file name through the REST endpoint (the CLI
+# cannot find a workflow that is not on the default branch)
+scenario nost
+{ run_obj 1 ci.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
+ap
+grep -qxF -- "api -X POST repos/o/r/actions/workflows/script-tests.yml/dispatches -f ref=$BR" "$S/writes.log" && ! wrote "workflow run script-tests" \
+  && pass "no Script tests at the head: dispatched through the REST endpoint" || fail "Script tests were not dispatched through the REST endpoint"
+
 # ---- UI checks and the paid review
 scenario noui
 { run_obj 1 ci.yml completed success "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 5 ui-checks.yml completed action_required "$RECENT" pull_request; } | wrap_runs > "$S/runs.json"
 ap
-wrote "workflow run ui-checks.yml --ref $BR" && ! wrote agent-review.yml && pass "no UI checks run at the head: dispatched, no review" || fail "missing UI checks were not dispatched"
+wrote "actions/workflows/ui-checks.yml/dispatches -f ref=$BR" && ! wrote agent-review.yml && pass "no UI checks run at the head: dispatched, no review" || fail "missing UI checks were not dispatched"
 # UI checks run only after the pre-review of the head approved it (owner, 2026-12-18): with no
 # pre-review yet, missing or red UI checks are not dispatched and the pre-review is
 scenario uiwait
@@ -422,6 +431,14 @@ scenario cancelled2
   run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
 ap
 wrote "labels[]=autopilot-hold" && ! wrote agent-build.yml && pass "red twice with only cancelled runs: held" || fail "cancelled-only reds were not held"
+
+# ---- the workflow chains passes: each starts the next, never on a dry run, and the timer stays as
+# the restart (GitHub's timer started 2 of about 36 passes on 2026-12-18)
+WF="$here/../.github/workflows/agent-autopilot.yml"
+grep -qF 'actions/workflows/agent-autopilot.yml/dispatches" -f ref=main' "$WF" \
+  && grep -qF "if: \${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.dry) }}" "$WF" \
+  && grep -q "PASS_START + 480" "$WF" && grep -q "cron: '\*/15 \* \* \* \*'" "$WF" && grep -q "cancel-in-progress: false" "$WF" \
+  && pass "workflow: each pass starts the next after 8 minutes, not on a dry run; the timer stays" || fail "the workflow does not chain its passes as required"
 
 # ---- the summary goes to the step summary
 scenario summary

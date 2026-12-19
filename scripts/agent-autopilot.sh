@@ -122,14 +122,30 @@ hold() { # issue reason
   gh api -X POST "repos/$REPO/labels" -f "name=$HOLD" -f color=b60205 > /dev/null 2>&1 || true
   write_api "label #$1 $HOLD: $2" -X POST "repos/$REPO/issues/$1/labels" -f "labels[]=$HOLD"
 }
+# A check is dispatched through the REST endpoint by file name, never with `gh workflow run`: the CLI
+# finds a workflow by name only on the default branch, and script-tests.yml and ui-checks.yml live
+# on the integration branch, not on main (every such dispatch failed on 2026-12-19).
+dispatch_api() { # description file ref [scope]
+  local what="$1" file="$2" ref="$3" scope="${4:-}"
+  if [ "$dry" = 1 ]; then say "DRY would dispatch: $what"; return 0; fi
+  if [ -n "$scope" ]; then
+    gh api -X POST "repos/$REPO/actions/workflows/$file/dispatches" -f "ref=$ref" -f "inputs[scope]=$scope" > /dev/null 2> "$work/err"
+  else
+    gh api -X POST "repos/$REPO/actions/workflows/$file/dispatches" -f "ref=$ref" > /dev/null 2> "$work/err"
+  fi
+  if [ $? -eq 0 ]; then say "dispatched: $what"; return 0; fi
+  say "FAILED to dispatch: $what ($(head -c 200 "$work/err" | tr '\n' ' '))"
+  return 1
+}
 dispatch_check() { # workflow-file branch: CI asks for the light set, and falls back to no input
   if [ "$1" = ci.yml ]; then
-    if [ "$dry" = 1 ]; then dispatch "ci.yml (light) on $2" ci.yml --ref "$2" -f scope=light; return; fi
-    gh workflow run ci.yml --ref "$2" -f scope=light --repo "$REPO" > /dev/null 2>&1 && { say "dispatched: ci.yml (light) on $2"; return 0; }
-    dispatch "ci.yml (full suite, the light input was refused) on $2" ci.yml --ref "$2"
+    if [ "$dry" = 1 ]; then dispatch_api "ci.yml (light) on $2" ci.yml "$2" light; return; fi
+    gh api -X POST "repos/$REPO/actions/workflows/ci.yml/dispatches" -f "ref=$2" -f "inputs[scope]=light" > /dev/null 2>&1 \
+      && { say "dispatched: ci.yml (light) on $2"; return 0; }
+    dispatch_api "ci.yml (full suite, the light input was refused) on $2" ci.yml "$2"
     return
   fi
-  dispatch "$1 on $2" "$1" --ref "$2"
+  dispatch_api "$1 on $2" "$1" "$2"
 }
 
 # --- the lists every PR needs; any of them unreadable ends the pass ---

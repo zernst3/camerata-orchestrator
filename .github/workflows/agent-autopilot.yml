@@ -39,10 +39,12 @@ jobs:
     name: One autopilot pass
     if: vars.AUTOPILOT == 'on'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
+      - name: Note the start
+        run: echo "PASS_START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
@@ -60,3 +62,18 @@ jobs:
           NIGHT_PAID_CAP: ${{ vars.AUTOPILOT_PAID_CAP }}
           DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry && 'true' || 'false' }}
         run: bash scripts/agent-autopilot.sh
+      # GitHub's timer is best effort: on 2026-12-18 it started 2 of about 36 passes while the account's
+      # runners were busy. So each pass starts the next one, at least 8 minutes after it began (about
+      # 7 passes an hour, well under the token's API limit). The timer above stays as the restart if a
+      # chain breaks; the concurrency group keeps at most one pass running and one waiting, so chains
+      # never pile up. A dry run starts nothing, and the kill switch (AUTOPILOT not `on`) skips the next
+      # pass's job, which ends the chain.
+      - name: Start the next pass
+        if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.dry) }}
+        env:
+          GH_TOKEN: ${{ secrets.AUTOPILOT_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          wait=$(( PASS_START + 480 - $(date +%s) ))
+          if [ "$wait" -gt 0 ]; then sleep "$wait"; fi
+          gh api -X POST "repos/${REPO}/actions/workflows/agent-autopilot.yml/dispatches" -f ref=main -f "inputs[dry]=false"
