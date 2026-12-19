@@ -420,6 +420,65 @@ async fn a_seeded_project_carries_the_escalation_block_in_its_ledger() {
     }
 }
 
+/// The export evidence re-check (#559) reads the ledger's rule tiers and the model birth marks
+/// (#546) to tell a deterministic row from a model-written one. A seeded report must carry both,
+/// as a real scan does, and the clean seed must have no hold for the re-check to find.
+#[tokio::test]
+async fn the_seeded_report_carries_the_tiers_and_birth_marks_the_export_recheck_reads() {
+    let (_dir, seeded) = seed(Variant::Clean).await;
+    let (state, _app) = reopen(&seeded);
+    let entry = state.inspections().latest(&seeded.project_id).unwrap();
+    let report = entry.report.clone();
+    let tier = |rule: &str| {
+        report
+            .ledger
+            .rules()
+            .find(|e| e.rule_id == rule)
+            .map(|e| e.tier)
+    };
+    assert_eq!(
+        tier("SEC-NO-RAW-SQL-CONCAT-1"),
+        Some(crate::scan_ledger::RuleTier::Deterministic),
+        "a floor rule is recorded as deterministic"
+    );
+    assert_eq!(
+        tier("SEC-AUTHZ-4"),
+        Some(crate::scan_ledger::RuleTier::Semantic),
+        "a model-written rule is recorded as semantic"
+    );
+    let row = |rule: &str| {
+        report
+            .findings
+            .iter()
+            .find(|f| f.rule_id == rule)
+            .unwrap_or_else(|| panic!("no {rule} row"))
+    };
+    assert!(
+        !row("SEC-NO-RAW-SQL-CONCAT-1")
+            .captures
+            .contains_key(crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE),
+        "a deterministic row carries no model birth mark"
+    );
+    assert!(
+        row("SEC-AUTHZ-4")
+            .captures
+            .contains_key(crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE),
+        "a model-written row carries its birth mark"
+    );
+    let sealed = report.seal();
+    let clones = crate::export_recheck::RepoClones::from_sources([(
+        "acme/portal".to_string(),
+        seeded.clone_dir.clone(),
+    )]);
+    let holds = crate::export_recheck::find_holds(&sealed, &sealed.findings, &clones)
+        .await
+        .expect("the clone is at the inspected commit");
+    assert!(
+        holds.is_empty(),
+        "the clean seed has no export re-check hold: {holds:?}"
+    );
+}
+
 /// Spec U3: a merged row is always left out of a node batch, whoever sends the request. The
 /// click-through's screen sends its own `except`; this sends none, so only the server's own hold
 /// list stands between the batch and the row the engine merged with no merge decision behind it.
