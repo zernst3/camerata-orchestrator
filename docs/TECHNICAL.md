@@ -8076,24 +8076,24 @@ loudly: a run that stops early is incomplete, and says so everywhere.
   (`UsageMeter::batch_refusal_reason`) takes the larger of the batch's own projection (its exact
   input tokens at the batch price, or the shared estimator) and what remains of the run's pre-flight
   estimate (`RunControls::estimate_hint_usd`, the estimate less everything spent, stored replies
-  included), and refuses with "batch NOT submitted: spent $X plus a projected $Y would pass the $Z
+  included). It refuses with "batch NOT submitted: spent $X plus a projected $Y would pass the $Z
   limit, ...". Every run hands it the same estimate (#926): a new run its own pre-flight figure (the
   command line's `controls.estimate_hint_usd = pf.estimate_usd`, the app's scan job the figure
-  `preflight::new_run_preflight` gives, the one it saves as `RunRecord.estimate_usd`), and a resume
-  what the run already spent plus the resume estimate of the work that remains
+  `preflight::new_run_preflight` gives, the one it saves as `RunRecord.estimate_usd`). A resume
+  hands it what the run already spent plus the resume estimate of the work that remains
   (`RunStore::resume_batch_hint`, one function for `camerata inspect --resume` and **Run what
-  remains**; the estimate is `resume_cost::estimate_remaining`, the figure shown before the resume
-  starts, made from the saved figure: for the engine finder the saved figure less the spend, for
-  the agent finder, whose saved figure covers its finder stage only, the finder pieces still to run
-  at the cost of the stored ones). Before #926 the app handed the gate no estimate on either
-  path, and a resume on neither, so a batch the remaining estimate pushed over the limit was
-  submitted on the strength of its own small projection. A resume that will submit batches under a
-  limit fails closed when the saved estimate is missing (a run saved before #852, or one whose
-  pre-flight could not price it) or cannot be read (not a finite figure of zero or more): it is
-  refused before any model call with "This inspection was not resumed: it sends its model calls as
-  Message Batches under a $X spend limit, and the estimate saved with it is missing, ...". With no
-  limit, or a real-time resume, nothing is refused. Where an app batch is submitted or refused is
-  therefore where the command line's is.
+  remains**). For the engine finder the resume estimate is the saved figure less the spend. For
+  the agent finder the resume estimate shown before the resume starts prices the finder's pieces
+  still to run and the later stages still open from the plan (#891); the gate counts the finder's
+  pieces still to run at the cost of the stored ones. Before #926 the app handed the gate no
+  estimate on either path, and a resume on neither, so a batch the remaining estimate pushed over
+  the limit was submitted on the strength of its own small projection. A resume that will submit
+  batches under a limit fails closed when the saved estimate is missing (a run saved before #852,
+  or one whose pre-flight could not price it) or cannot be read (not a finite figure of zero or
+  more): it is refused before any model call with "This inspection was not resumed: it sends its
+  model calls as Message Batches under a $X spend limit, and the estimate saved with it is
+  missing, ...". With no limit, or a real-time resume, nothing is refused. Where an app batch is
+  submitted or refused is therefore where the command line's is.
 * Every model the run will call must have a list price in the registry, or the run is refused
   before anything runs, naming each unpriced model: "The spend limit cannot be enforced: ... has no
   price in the model registry". If a call's cost becomes unknowable mid run, the run stops and says
@@ -8155,8 +8155,8 @@ spend limit has no checkpoint.
   estimate (`preflight::new_run_preflight`, #852), built by `wording::build` or
   `wording::build_agent_finder` from the inputs `--plan-only` and `POST /api/onboard/plan` use (no
   exact token count), and the job saves it as `RunRecord.estimate_usd`, as the command line saves
-  its own. The job also hands it to the batch gate (`RunControls::estimate_hint_usd`, #926), and
-  a resume hands the gate its resume estimate, made from the saved figure
+  its own. The job also hands it to the batch gate (`RunControls::estimate_hint_usd`, #926). A
+  resume hands the gate its resume estimate, made from the saved figure
   (`RunStore::resume_batch_hint`). An engine finder run's resume prices the stages that had not
   finished from it (`run_store::resume_cost`); an agent finder run's resume prices part by part
   from the plan instead (the finder's pieces still to run and the later stages still open) and

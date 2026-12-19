@@ -440,6 +440,18 @@ fn part_finished(record: &RunRecord, kind: PartKind, repo: &str) -> bool {
 
 /// What a resume of `record` would cost, from the stored files of `dir`.
 pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstimate {
+    estimate_remaining_with_finder_pieces(dir, record).0
+}
+
+/// [`estimate_remaining`] beside the agent finder's pieces still to run at the cost of the
+/// stored ones, in US dollars (`None` when the run is not an agent finder run or kept no plan).
+/// The batch gate counts this part of the estimate for an agent finder resume (#926): the
+/// stages after the finder are held by their own stage checks, and a later stage's pre-flight
+/// figure must not refuse the finder's batches.
+fn estimate_remaining_with_finder_pieces(
+    dir: &Path,
+    record: &RunRecord,
+) -> (ResumeEstimate, Option<f64>) {
     let mut stored = 0usize;
     let mut again = 0usize;
     let mut stored_calls_usd = 0.0f64;
@@ -550,10 +562,13 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     };
 
     if open.is_empty() && again == 0 {
-        return estimate(
-            0.0,
-            Vec::new(),
-            "no work that calls a model remains".to_string(),
+        return (
+            estimate(
+                0.0,
+                Vec::new(),
+                "no work that calls a model remains".to_string(),
+            ),
+            None,
         );
     }
     let average = (priced_calls > 0).then(|| stored_calls_usd / priced_calls as f64);
@@ -570,19 +585,22 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     if let Some(full) = record.estimate_usd.filter(|_| !agent_finder) {
         let left = full - spend.usd;
         if left >= NOTHING_USD {
-            return estimate(
-                left.max(again_usd),
-                Vec::new(),
-                format!(
-                    "projected at API prices from the run's own pre-flight estimate of \
-                     ${full:.2}, {}; {} stage(s) had not finished",
-                    if spend.usd < NOTHING_USD && spend.unpriced.is_empty() {
-                        "nothing of it spent yet".to_string()
-                    } else {
-                        format!("less the ${:.2} already spent", spend.usd)
-                    },
-                    open.len()
+            return (
+                estimate(
+                    left.max(again_usd),
+                    Vec::new(),
+                    format!(
+                        "projected at API prices from the run's own pre-flight estimate of \
+                         ${full:.2}, {}; {} stage(s) had not finished",
+                        if spend.usd < NOTHING_USD && spend.unpriced.is_empty() {
+                            "nothing of it spent yet".to_string()
+                        } else {
+                            format!("less the ${:.2} already spent", spend.usd)
+                        },
+                        open.len()
+                    ),
                 ),
+                None,
             );
         }
     }
@@ -653,6 +671,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         ));
     }
     let mut finder_priced = false;
+    let mut finder_pieces_usd: Option<f64> = None;
     if agent_finder && scan_open {
         let per_piece = if finder.pieces > 0.0 {
             Some((finder.pieces_usd / finder.pieces, "of the stored ones"))
@@ -663,7 +682,9 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         match (finder_pieces_to_run, per_piece) {
             (Some(pieces), Some((each, whence))) => {
                 let joints = plan.as_ref().map_or(0.0, |p| p.joints_usd);
-                usd += pieces * each + joints;
+                let pieces_usd = pieces * each;
+                finder_pieces_usd = Some(pieces_usd);
+                usd += pieces_usd + joints;
                 basis.push(format!(
                     "{} finder piece(s) at ${each:.4} each, {whence}, and the joints call(s) at \
                      ${joints:.2}",
@@ -675,6 +696,9 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
                 "the finder's pieces still to run (the run kept no plan of its pieces)".to_string(),
             ),
         }
+    }
+    if agent_finder && !scan_open {
+        finder_pieces_usd = Some(0.0);
     }
     // A part with no call owed again (it never started, or it failed before it stored one) has
     // nothing to average; only a pre-flight figure prices it, and none is left.
@@ -717,19 +741,23 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     if basis.is_empty() {
         basis.push("nothing the run stored or recorded prices it".to_string());
     }
-    estimate(usd, not_priced, basis.join("; "))
+    (
+        estimate(usd, not_priced, basis.join("; ")),
+        finder_pieces_usd,
+    )
 }
 
 /// The estimate a resume hands the batch gate (#926): what the run already spent (the stored
 /// replies, as the spend limit counts them) plus the resume's estimate of the work that remains
-/// ([`ResumeEstimate::usd`], the figure shown before the resume starts). The gate subtracts
-/// everything spent ([`crate::ai_audit::UsageMeter::batch_refusal_reason`]), so at the start of the
-/// resume it counts exactly that remaining estimate, and less as the resume spends. The remaining
-/// estimate comes from the run's saved pre-flight estimate ([`super::RunRecord::estimate_usd`],
-/// #852): for the engine finder that figure less everything spent; for the agent finder, whose
-/// saved figure covers its finder stage only, the finder's pieces still to run at the cost of the
-/// stored ones. A new run hands the gate its own pre-flight figure, on the command line and in the
-/// app.
+/// ([`ResumeEstimate::usd`]). The gate subtracts everything spent
+/// ([`crate::ai_audit::UsageMeter::batch_refusal_reason`]), so at the start of the resume it
+/// counts exactly that remaining estimate, and less as the resume spends. The remaining estimate
+/// comes from the run's saved pre-flight estimate ([`super::RunRecord::estimate_usd`], #852):
+/// for the engine finder that figure less everything spent. For the agent finder,
+/// [`super::RunStore::resume_batch_hint`] passes the finder's pieces still to run at the cost of
+/// the stored ones, so the later stages' pre-flight figures do not refuse the finder's batches;
+/// those stages have their own stage checks. A new run hands the gate its own pre-flight figure,
+/// on the command line and in the app.
 ///
 /// `batch` says the resume will submit Message Batches (its scan mode is Batch and it calls a
 /// model). Under a spend limit such a resume FAILS CLOSED when the saved estimate is missing (a run
@@ -763,13 +791,22 @@ pub fn batch_hint(
 impl super::RunStore {
     /// [`batch_hint`] for this run: the estimate its resume hands the batch gate, or the refusal.
     /// The one function the command line's `--resume` and the app's **Run what remains** call.
+    /// For the agent finder it counts the finder's pieces still to run at the cost of the stored
+    /// ones (#926), not the later stages' pre-flight figures.
     pub fn resume_batch_hint(
         &self,
         max_cost_usd: Option<f64>,
         batch: bool,
     ) -> Result<Option<f64>, String> {
         let record = self.record();
-        let remaining = estimate_remaining(self.dir(), &record);
+        let (mut remaining, finder_pieces_usd) =
+            estimate_remaining_with_finder_pieces(self.dir(), &record);
+        // For the agent finder the gate counts the finder's pieces still to run at the cost of
+        // the stored ones, not the later stages' pre-flight figures (#926). The stages after the
+        // finder have their own stage checks.
+        if let Some(usd) = finder_pieces_usd {
+            remaining.usd = usd;
+        }
         batch_hint(record.estimate_usd, &remaining, max_cost_usd, batch)
     }
 }
