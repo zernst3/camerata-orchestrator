@@ -1303,6 +1303,12 @@ grep -q 'issues/32/labels -f labels\[\]=review:changes' "$base/gh.log" || fail "
 grep -q 'DELETE repos/o/r/issues/32/labels/review%3Aapprove' "$base/gh.log" || fail "approve not removed from PR 32"
 grep -q 'DELETE repos/o/r/issues/31/labels/review%3Achanges' "$base/gh.log" || fail "changes not removed from PR 31"
 pass "publish: comments, labels and the usage comment"
+# A paid review records the head it read, as a pre-review does (#1480): the autopilot and the merge
+# gate match a paid APPROVE to the PR's current head by this line, never by time.
+for n in 31 32 33; do
+  grep -qx "Head: $(sha_of "$n")" "$STUB_DIR/posted-$n.md" || fail "the paid review comment of PR $n does not record the head it read"
+done
+pass "publish: a paid review comment carries Head: <the sha it read>"
 
 zw="$(printf '\342\200\213')"
 grep -q "@${zw}zernst3" "$STUB_DIR/posted-31.md" || fail "an @ in model text was not masked"

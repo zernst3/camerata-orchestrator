@@ -162,44 +162,8 @@ status_state() { # statuses-json context
       else "red (" + (.state // "unknown") + ")" end'
 }
 
-# The Red first state of a head sha: success when a non-expired artifact red-first-result-<sha> belongs to
-# a completed, successful run of red-first.yml; missing when there is none; red (...) when its run is not
-# a success. Fails (returns 1) when a query fails or is not the expected shape.
-red_first_state() { # head sha
-  local raw arts art id run state="missing"
-  raw="$(gh api "repos/${REPO}/actions/artifacts?name=${red_first_artifact}${1}&per_page=100")" || return 1
-  arts="$(printf '%s' "$raw" | jq -c --arg n "${red_first_artifact}${1}" 'if (.artifacts | type) == "array"
-    then .artifacts[] | select(.expired != true and .name == $n) | (.workflow_run // {}) | select(.id != null)
-    else error("not an artifact list") end')" || return 1
-  [ -n "$arts" ] || { echo missing; return 0; }
-  while IFS= read -r art; do
-    id="$(printf '%s' "$art" | jq -r '.id | tostring')" || return 1
-    [[ "$id" =~ ^[0-9]{1,20}$ ]] || return 1
-    run="$(gh api "repos/${REPO}/actions/runs/${id}")" || return 1
-    # Trust comes from the run's own metadata, never from the artifact's name or the result file: the
-    # run must be this repository's own red-first.yml, dispatched (not a pull_request run, which uses the
-    # PR's own copy of the workflow) from a trusted branch, on the commit and repository the artifact says.
-    state="$(printf '%s' "$run" | jq -r --arg f "$red_first_file" --arg repo "$REPO" --arg trusted "$red_first_trusted_refs" \
-      --arg id "$id" --argjson a "$art" '
-      ((.path // "") | sub("@.*$"; "") | split("/") | last) as $file
-      | (.head_branch // "") as $br
-      | if (.id | tostring) != $id then "untrusted (the run is not the one the artifact names)"
-        elif $file != $f then "missing"
-        elif (.repository.full_name // "") != $repo then "untrusted (run of another repository)"
-        elif (.head_repository.full_name // "") != $repo then "untrusted (run from a fork)"
-        elif ($a.head_repository_id == null) or ((.head_repository.id | tostring) != ($a.head_repository_id | tostring))
-          then "untrusted (head repository differs from the artifact)"
-        elif ((.head_sha // "") | test("^[0-9a-f]{40}$") | not) or (.head_sha != $a.head_sha)
-          then "untrusted (head sha differs from the artifact)"
-        elif .event != "workflow_dispatch" then "untrusted (event " + (.event // "unknown") + ", not workflow_dispatch)"
-        elif $br == "" or (($trusted | split(",")) | index($br)) == null then "untrusted (branch " + $br + " is not trusted)"
-        elif .status != "completed" then "running (" + (.status // "unknown") + ")"
-        elif .conclusion == "success" then "success"
-        else "red (" + (.conclusion // "unknown") + ")" end')" || return 1
-    if [ "$state" = success ]; then echo success; return 0; fi
-  done <<< "$arts"
-  echo "$state"
-}
+# red_first_state (the Red first state of a head sha) is in scripts/agent-review-lib.sh, shared with
+# the merge gate.
 
 # The names of the jobs that failed in a run, for the operator to send back to the builder.
 failing_jobs() { # run-id

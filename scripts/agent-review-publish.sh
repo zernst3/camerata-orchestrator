@@ -175,8 +175,9 @@ else
     {
       echo "$first_line"
       echo
-      # A pre-review records the head it read: the paid review's gate matches it to the PR's head.
-      if [ "$MODEL" = prereview ] && [[ "$want" =~ ^[0-9a-f]{40}$ ]]; then echo "Head: ${want}"; echo; fi
+      # Every review records the head it read: the paid review's gate matches a pre-review to the PR's
+      # head, and the autopilot and the merge gate match a paid review to it (#1480).
+      if [[ "$want" =~ ^[0-9a-f]{40}$ ]]; then echo "Head: ${want}"; echo; fi
       head -c 60000 "$work/sections/pr-${n}.md" | iconv -c -f UTF-8 -t UTF-8 | grep -vxF "$footer" | sed "s/@/@${zwsp}/g" || true
       echo
       if [ "$needs_final" = true ]; then

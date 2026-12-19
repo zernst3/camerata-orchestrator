@@ -12,7 +12,7 @@
 # Leaves the temp folder.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
-AP="$here/agent-autopilot.sh"
+AP="${AUTOPILOT_UNDER_TEST:-$here/agent-autopilot.sh}"
 WF="$here/../.github/workflows/agent-autopilot.yml"
 base="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/agent-autopilot-test.XXXXXX")" && pwd -P)"
 failures=0
@@ -317,7 +317,105 @@ scenario paidapprove
 
 VERDICT: APPROVE" "$RECENT"; } | jq -s . > "$S/comments.json"
 ap
-no_writes && grep -q "waits for the owner's gate" "$S/out.txt" && pass "paid APPROVE: nothing (the owner's gate merges)" || fail "paid APPROVE acted"
+no_writes && grep -q "waits for the owner's gate" "$S/out.txt" && pass "paid APPROVE with no Head: line: nothing (the owner's gate merges)" || fail "paid APPROVE acted"
+
+# ---- the merge gate: a paid APPROVE for the current head starts it (GATE on, none queued, none recent)
+paid_head() { # head [extra line]
+  { pre_comment 11 "$H" APPROVE; comment 12 "Automated review (opus, API) | CI: light set" "Head: $1
+
+Must-fix: none.
+${2:-}
+VERDICT: APPROVE" "$RECENT"; } | jq -s . > "$S/comments.json"
+}
+gate_routes() { # runs-json
+  printf '%s' "$1" > "$S/gate.json"
+  route_first "*actions/workflows/agent-merge-gate.yml/runs*" gate.json
+}
+scenario gate
+paid_head "$H"; gate_routes '{"workflow_runs": []}'
+ap GATE=on
+wrote "workflow run agent-merge-gate.yml --ref main -f dry=false" && [ "$(grep -c agent-merge-gate "$S/writes.log")" = 1 ] \
+  && pass "paid APPROVE for the head and GATE on: the merge gate is dispatched once" || { fail "the merge gate was not dispatched"; cat "$S/out.txt" >&2; }
+scenario gatetwo
+paid_head "$H"; gate_routes '{"workflow_runs": []}'
+jq --arg h "$H" '. + [{number: 1501, head: {ref: "agent/701-111", sha: $h, repo: {full_name: "o/r"}}, base: {ref: "feat/audit-report-export"}, user: {login: "github-actions[bot]"}, body: "PR body"}]' \
+  "$S/pulls.json" > "$S/p2" && mv "$S/p2" "$S/pulls.json"
+printf 'api repos/o/r/issues/701\tissue.json\n*repos/o/r/issues/1501/comments*\tcomments.json\n' >> "$S/routes"
+ap GATE=on
+[ "$(grep -c agent-merge-gate "$S/writes.log")" = 1 ] && grep -q "PR 1501 (#701): paid review APPROVE; a merge gate run is queued" "$S/out.txt" \
+  && pass "two approved PRs in one pass: one gate run, which takes both" || { fail "two approved PRs started two gate runs"; cat "$S/out.txt" >&2; }
+scenario gateoff
+paid_head "$H"; gate_routes '{"workflow_runs": []}'
+ap GATE=off
+no_writes && grep -q "waits for the merge gate (GATE is not on)" "$S/out.txt" && pass "GATE not on: the gate is not started" || fail "the gate started with GATE off"
+scenario gatequeued
+paid_head "$H"; gate_routes "$(title_run "Agent merge gate" queued "$RECENT" | wrap_runs)"
+ap GATE=on
+no_writes && grep -q "a merge gate run is queued" "$S/out.txt" && pass "a gate run queued: no second one" || fail "a second gate run was queued"
+scenario gaterecent
+paid_head "$H"; gate_routes "$(title_run "Agent merge gate" completed "$(iso_ago 300)" | wrap_runs)"
+ap GATE=on
+no_writes && grep -q "ran in the last 15 minutes" "$S/out.txt" && pass "a gate run in the last 15 minutes: none now" || fail "the gate was dispatched right after a run"
+scenario gaterunning
+paid_head "$H"; gate_routes "$(title_run "Agent merge gate" in_progress "$(iso_ago 300)" | wrap_runs)"
+ap GATE=on
+wrote "agent-merge-gate.yml" && pass "a gate run in progress: one more is queued behind it" || fail "no gate queued behind a running one"
+scenario gateunread
+paid_head "$H"; gate_routes "x"; route_first "*actions/workflows/agent-merge-gate.yml/runs*" FAIL
+ap GATE=on
+no_writes && grep -q "merge gate runs could not be read" "$S/out.txt" && pass "the gate runs unreadable: not started" || fail "the gate started on an unreadable answer"
+scenario gatefable
+paid_head "$H" "needs fable final"; gate_routes '{"workflow_runs": []}'
+ap GATE=on
+no_writes && grep -q "needs a Fable final" "$S/out.txt" && pass "an approval that needs a Fable final: the gate is not started" || fail "the gate started for a fable final"
+scenario gateother
+paid_head "$OLD"; gate_routes '{"workflow_runs": []}'
+ap GATE=on
+no_writes && grep -q "no Head: line for" "$S/out.txt" && pass "a paid APPROVE that names another head: the gate is not started" || fail "the gate started for another head's approval"
+
+scenario gatelate
+{ pre_comment 11 "$H" APPROVE; comment 12 "Automated review (opus, API) | CI: light set" "Summary.
+
+Head: $H
+
+VERDICT: APPROVE" "$RECENT"; } | jq -s . > "$S/comments.json"; gate_routes '{"workflow_runs": []}'
+ap GATE=on
+no_writes && grep -q "no Head: line for" "$S/out.txt" && pass "a Head: line only in the reviewer's text (not line 3): the gate is not started" || { fail "a late Head: line started the gate"; cat "$S/out.txt" >&2; }
+gate_marker() { # id result created
+  comment "$1" "Merge gate: $2" "Head: $H
+
+text" "$3"
+}
+scenario gatenotready
+paid_head "$H"
+{ jq '.[]' "$S/comments.json"; gate_marker 13 "not ready" "$RECENT"; } | jq -s . > "$S/c2" && mv "$S/c2" "$S/comments.json"; gate_routes '{"workflow_runs": []}'
+ap GATE=on
+no_writes && grep -q "found this head not ready" "$S/out.txt" && pass "a head the gate marked not ready: not sent to the gate again" || { fail "the gate restarted for a not-ready head"; cat "$S/out.txt" >&2; }
+scenario gatenotreadyother
+paid_head "$H"
+{ jq '.[]' "$S/comments.json"; comment 13 "Merge gate: not ready" "Head: $OLD
+
+text" "$RECENT"; } | jq -s . > "$S/c2" && mv "$S/c2" "$S/comments.json"; gate_routes '{"workflow_runs": []}'
+ap GATE=on
+wrote "agent-merge-gate.yml" && pass "a not-ready mark for an older head does not stop this head" || { fail "an old head's mark stopped the gate"; cat "$S/out.txt" >&2; }
+scenario gatetimeout
+paid_head "$H"
+{ jq '.[]' "$S/comments.json"; gate_marker 13 timeout "$(iso_ago 1200)"; } | jq -s . > "$S/c2" && mv "$S/c2" "$S/comments.json"; gate_routes '{"workflow_runs": []}'
+ap GATE=on
+no_writes && grep -q "timed out on this head in the last hour" "$S/out.txt" && pass "a gate timeout for this head in the last hour: not started" || { fail "the gate restarted right after a timeout"; cat "$S/out.txt" >&2; }
+scenario gatetimeoutold
+paid_head "$H"
+{ jq '.[]' "$S/comments.json"; gate_marker 13 timeout "$(iso_ago 4000)"; } | jq -s . > "$S/c2" && mv "$S/c2" "$S/comments.json"; gate_routes '{"workflow_runs": []}'
+ap GATE=on
+wrote "agent-merge-gate.yml" && pass "a gate timeout more than an hour ago: started again" || { fail "an old timeout stopped the gate"; cat "$S/out.txt" >&2; }
+scenario prelate
+{ comment 11 "Pre-review (deepseek/x, OpenRouter) | CI: light set" "Summary.
+
+Head: $H
+
+VERDICT: APPROVE" "$RECENT"; } | jq -s . > "$S/comments.json"
+ap
+wrote "model=prereview" && pass "a pre-review whose Head: line is not line 3 does not count for the head" || { fail "a late Head: line counted as the pre-review"; cat "$S/out.txt" >&2; }
 
 # ---- MAX_BUILDS
 scenario maxbuilds

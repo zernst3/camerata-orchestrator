@@ -1,8 +1,8 @@
 name: Agent autopilot
 # Drives the agent PR loop unattended (docs/AGENT_BUILDS.md, "Autopilot (GitHub)"): every 15 minutes
 # one pass of scripts/agent-autopilot.sh moves each open agent PR one step (rerun a red check, record
-# the precheck status, dispatch a pre-review, a paid review or a fix round) and starts the night
-# queue's first rounds. It makes no model call itself.
+# the precheck status, dispatch a pre-review, a paid review, a fix round or the merge gate) and starts
+# the night queue's first rounds. It makes no model call itself.
 #
 # Kill switch: the job runs only while the repository variable AUTOPILOT is exactly `on`; any other
 # value (or none) skips it. Turn it off with: gh variable set AUTOPILOT --body off
@@ -57,6 +57,7 @@ jobs:
           AUTOPILOT_LEAK_EXTRA: ${{ secrets.AUTOPILOT_LEAK_EXTRA }}
           REPO: ${{ github.repository }}
           AUTOPILOT: ${{ vars.AUTOPILOT }}
+          GATE: ${{ vars.GATE }}
           AGENT_OPENROUTER_MODEL: ${{ vars.AGENT_OPENROUTER_MODEL }}
           MAX_BUILDS: ${{ vars.AUTOPILOT_MAX_BUILDS }}
           NIGHT_PAID_CAP: ${{ vars.AUTOPILOT_PAID_CAP }}
