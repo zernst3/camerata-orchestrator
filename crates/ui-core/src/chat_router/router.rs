@@ -257,40 +257,6 @@ pub fn strip_followup(answer: &str) -> String {
 /// Tokens kept free for the "not included" note and the cut marker.
 const NOTE_RESERVE_TOKENS: u64 = 120;
 
-/// What ends a piece cut to fit the budget.
-const CUT_MARKER: &str = "\n[cut here: too long for the budget]\n";
-
-/// The note naming the dropped pieces, fitted to `room` tokens: as many ids as fit, then "and N
-/// more" (only the count when not even one id fits). A long dropped list therefore never pushes
-/// the prompt over the budget; the reserve keeps room for the note itself.
-fn dropped_note(dropped: &[String], room: u64) -> String {
-    let render = |shown: usize| {
-        let rest = dropped.len() - shown;
-        let list = if shown == 0 {
-            format!("{rest} pieces")
-        } else if rest == 0 {
-            dropped.join(", ")
-        } else {
-            format!("{} and {rest} more", dropped[..shown].join(", "))
-        };
-        format!(
-            "NOTE: these pieces were not included because the chat context budget is full: \
-             {list}. Say so if the answer needs them.\n"
-        )
-    };
-    // The note grows with the number shown, so the largest count that fits is found by halving.
-    let (mut fits, mut over) = (0usize, dropped.len() + 1);
-    while over - fits > 1 {
-        let mid = fits + (over - fits) / 2;
-        if estimate_tokens(&render(mid)) <= room {
-            fits = mid;
-        } else {
-            over = mid;
-        }
-    }
-    render(fits)
-}
-
 /// The result of assembling the system prompt.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Assembled {
@@ -315,10 +281,9 @@ pub fn assemble(directory: &str, fixed: &str, pieces: &[FetchedPiece], budget: u
             included.push(p.id().to_string());
             continue;
         }
-        // The cut marker is counted too, so a cut piece never pushes the prompt over the budget.
         let room = budget
             .saturating_sub(NOTE_RESERVE_TOKENS)
-            .saturating_sub(used + estimate_tokens(&head) + estimate_tokens(CUT_MARKER));
+            .saturating_sub(used + estimate_tokens(&head));
         if included.is_empty() && room > 200 {
             let max_bytes = usize::try_from(room * 4)
                 .unwrap_or(usize::MAX)
@@ -327,15 +292,21 @@ pub fn assemble(directory: &str, fixed: &str, pieces: &[FetchedPiece], budget: u
             while !p.text().is_char_boundary(cut) {
                 cut -= 1;
             }
-            system.push_str(&format!("{head}{}{CUT_MARKER}", &p.text()[..cut]));
+            system.push_str(&format!(
+                "{head}{}\n[cut here: too long for the budget]\n",
+                &p.text()[..cut]
+            ));
             included.push(p.id().to_string());
         } else {
             dropped.push(p.id().to_string());
         }
     }
     if !dropped.is_empty() {
-        let room = budget.saturating_sub(estimate_tokens(&system));
-        system.push_str(&dropped_note(&dropped, room));
+        system.push_str(&format!(
+            "NOTE: these pieces were not included because the chat context budget is full: {}. \
+             Say so if the answer needs them.\n",
+            dropped.join(", ")
+        ));
     }
     Assembled {
         system,
