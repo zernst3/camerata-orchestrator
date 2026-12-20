@@ -127,6 +127,9 @@ pub struct RuleIndexAnswers {
     pub not_applicable: usize,
     /// Of those, the ones given without a whole read of the rule's file.
     pub not_applicable_from_index: usize,
+    /// Of those, the rules whose text was not given to the agent (no whole read of the rule's
+    /// file), whatever their answer.
+    pub rules_text_not_given: usize,
 }
 
 impl RuleIndexAnswers {
@@ -138,6 +141,7 @@ impl RuleIndexAnswers {
             rules_asked: self.rules_asked,
             not_applicable: self.not_applicable,
             not_applicable_from_index: self.not_applicable_from_index,
+            rules_text_not_given: self.rules_text_not_given,
         }
     }
 }
@@ -1293,6 +1297,7 @@ pub async fn find_repo(
             answers.rules_asked += r.checklist_rules.len();
             answers.not_applicable += r.not_applicable.len();
             answers.not_applicable_from_index += r.not_applicable_from_index.len();
+            answers.rules_text_not_given += r.rules_text_not_given.len();
         }
         extras.rule_index_answers = Some(answers);
     }
