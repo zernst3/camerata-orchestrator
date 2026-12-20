@@ -11,6 +11,9 @@ use camerata_server::onboard::{Finding, ScanReport};
 use camerata_server::{router, AppState};
 use tower::ServiceExt;
 
+#[path = "common/seen_members.rs"]
+mod seen_members;
+
 /// The bundled rule library, kept as the rules the project's current inspection ran with: the
 /// decision routes and the release gate read an inspection's own rules (#560).
 fn keep_bundled_rules(state: &AppState, project: &str) {
@@ -55,6 +58,7 @@ fn advisory(coord: &str, id: &str) -> Finding {
 }
 
 async fn post(app: &axum::Router, uri: &str, body: serde_json::Value) -> StatusCode {
+    let body = seen_members::with_seen_members(app, uri, body).await;
     app.clone()
         .oneshot(
             Request::builder()
@@ -122,6 +126,8 @@ async fn a_decision_on_a_dependency_fix_covers_its_advisories_and_no_other_upgra
         .expect("the qs upgrade is a Fix");
     assert_eq!(fix.members.len(), 1, "one upgrade, one Fix");
     let fix_node = fix.node_id();
+    // A Fix is not one of the tree's own nodes (no page of sites): the list is the tree's.
+    let seen = tree.batch_members(&fix_node);
     state.inspections().append(entry).unwrap();
     keep_bundled_rules(&state, &project.id);
     let app = router(state.clone());
@@ -129,6 +135,7 @@ async fn a_decision_on_a_dependency_fix_covers_its_advisories_and_no_other_upgra
         &app,
         &format!("/api/projects/{}/decisions", project.id),
         serde_json::to_value(NewDecisionReq {
+            seen_members: Some(seen),
             replaces: None,
             ruling_scope: None,
             scope: Scope::Node(fix_node),

@@ -63,6 +63,7 @@ fn clone_of_the_repository() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a clone folder");
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dir.path())
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")

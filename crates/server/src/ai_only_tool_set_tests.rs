@@ -26,6 +26,7 @@ fn ai_only_offline_with_no_typst() -> Fixture {
     std::fs::write(repo.join("src/app.py"), "import os\nq = os.environ['Q']\n").unwrap();
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(&repo)
             .args(args)
             .output()

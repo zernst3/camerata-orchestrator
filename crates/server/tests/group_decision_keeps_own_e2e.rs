@@ -14,6 +14,9 @@ use camerata_server::onboard::{Finding, ScanReport};
 use camerata_server::{router, AppState};
 use tower::ServiceExt;
 
+#[path = "common/seen_members.rs"]
+mod seen_members;
+
 /// The bundled rule library, kept as the rules the project's current inspection ran with: the
 /// decision routes and the release gate read an inspection's own rules (#560).
 fn keep_bundled_rules(state: &AppState, project: &str) {
@@ -57,6 +60,10 @@ async fn call(
     uri: &str,
     body: Option<serde_json::Value>,
 ) -> (StatusCode, serde_json::Value) {
+    let body = match body {
+        Some(b) if method == "POST" => Some(seen_members::with_seen_members(app, uri, b).await),
+        other => other,
+    };
     let mut req = Request::builder().method(method).uri(uri);
     let body = match body {
         Some(b) => {
@@ -77,6 +84,7 @@ async fn call(
 
 fn decision(scope: Scope, key: &str, state: DecisionState, reason: &str) -> serde_json::Value {
     serde_json::to_value(NewDecisionReq {
+        seen_members: None,
         replaces: None,
         ruling_scope: None,
         scope,
@@ -158,11 +166,14 @@ async fn a_fix_decision_keeps_a_row_decided_alone_until_the_reviewer_applies_it(
         &app,
         "POST",
         &decisions,
-        Some(decision(
-            Scope::Node(fix),
-            "",
-            DecisionState::Confirmed,
-            "the group is real",
+        Some(seen_members::with_list(
+            decision(
+                Scope::Node(fix.clone()),
+                "",
+                DecisionState::Confirmed,
+                "the group is real",
+            ),
+            entry.report.tree.as_ref().unwrap().batch_members(&fix),
         )),
     )
     .await;
@@ -377,11 +388,19 @@ impl World {
             &self.app,
             "POST",
             &self.uri(),
-            Some(decision(
-                Scope::Node(node),
-                "",
-                DecisionState::Confirmed,
-                "the group",
+            Some(seen_members::with_list(
+                decision(
+                    Scope::Node(node.clone()),
+                    "",
+                    DecisionState::Confirmed,
+                    "the group",
+                ),
+                self.entry
+                    .report
+                    .tree
+                    .as_ref()
+                    .unwrap()
+                    .batch_members(&node),
             )),
         )
         .await;
