@@ -608,19 +608,19 @@ impl JobStore {
         let report = *report;
         let now_ms = now_epoch_ms();
         self.with(id, |j| {
-            if j.status == "cancelled" {
-                return;
+            if j.status != "cancelled" {
+                j.status = "done".to_string();
+                j.report = Some(report);
+                j.batch_id = None; // batch completed — id no longer informative
+                j.stage_progress = None;
+                // ROUTES-5: stamp completion time so latest_deep_report can pick the newest
+                // deep report within a project deterministically (not by HashMap order).
+                j.completed_at_ms = Some(now_ms);
             }
-            j.status = "done".to_string();
-            j.report = Some(report);
-            j.batch_id = None; // batch completed — id no longer informative
-            j.stage_progress = None;
-            // ROUTES-5: stamp completion time so latest_deep_report can pick the newest
-            // deep report within a project deterministically (not by HashMap order).
-            j.completed_at_ms = Some(now_ms);
+            // Under the same lock as the change, so no reader sees the end before the hooks did.
+            self.ended(id, j);
         });
         self.release_preview_corpus(id);
-        self.ended(id);
     }
 
     /// Fail the job with a reason.
@@ -634,14 +634,14 @@ impl JobStore {
             return;
         };
         self.with(id, |j| {
-            if j.status == "cancelled" {
-                return;
+            if j.status != "cancelled" {
+                j.status = "failed".to_string();
+                j.message = Some(message);
             }
-            j.status = "failed".to_string();
-            j.message = Some(message);
+            // Under the same lock as the change, so no reader sees the end before the hooks did.
+            self.ended(id, j);
         });
         self.release_preview_corpus(id);
-        self.ended(id);
     }
 
     /// Fail the job because its start was refused on a rule library that did not load in full

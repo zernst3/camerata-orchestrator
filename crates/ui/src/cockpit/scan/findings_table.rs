@@ -1264,7 +1264,7 @@ pub(in crate::cockpit) fn FindingsTable(
             };
             // The rows the release gate says need a decision of their own, as the server lists
             // them (export-time severity bounds included, decided or not), plus the rows it holds
-            // for a missing decision on a critical or unsure row.
+            // for a missing decision on a major (critical or high) or unsure row.
             let mut needs_decision = std::collections::HashSet::new();
             if group {
                 let gate_read = held_ctx.is_some_and(|h| *h.loaded.peek());
@@ -1296,13 +1296,7 @@ pub(in crate::cockpit) fn FindingsTable(
                 needs_decision.extend(
                     gate.held
                         .iter()
-                        .filter(|r| {
-                            matches!(
-                                r.reason,
-                                camerata_api_types::review_view::HoldReason::CriticalWithoutDecision
-                                    | camerata_api_types::review_view::HoldReason::UnsureWithoutDecision
-                            )
-                        })
+                        .filter(|r| r.reason.needs_own_decision())
                         .map(|r| r.key.clone()),
                 );
                 if rows
@@ -1312,9 +1306,7 @@ pub(in crate::cockpit) fn FindingsTable(
                     crate::toast::push_toast(
                         toasts,
                         crate::toast::ToastKind::Warning,
-                        "Each of these findings needs a decision of its own (it is critical or \
-                         marked unsure). Open one and decide it, or decide its Fix. Nothing was \
-                         decided.",
+                        camerata_ui_core::triage::GROUP_ALL_NEED_OWN_DECISION,
                     );
                     return false;
                 }

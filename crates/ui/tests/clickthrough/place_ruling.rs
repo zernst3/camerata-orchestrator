@@ -239,6 +239,68 @@ fn the_whole_place_pick_closes_every_rule_at_a_medium_place() {
     stack.assert_no_model_calls();
 }
 
+/// #1207: a held Medium head, ruled False positive for the whole place. The carried rule closes
+/// in the place record and the head is ruled on by name too, so nothing is held and Export is no
+/// longer blocked by that row.
+#[test]
+fn false_positive_for_the_whole_place_on_a_held_head_rules_on_the_head_by_name() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::HeldMediumCarrier);
+    let (carrier, carried, place) = the_place(&model);
+    assert_eq!(stack.strip().held, 1, "the Medium head is held");
+    let head_key = key_of_row(
+        &stack.api,
+        carrier["rule_id"].as_str().unwrap(),
+        carrier["path"].as_str().unwrap(),
+        carrier["line"].as_u64().unwrap(),
+    );
+    let base = live_records(&stack, "false_positive").len();
+
+    start_a_false_positive_on_the_carrier(&stack, &carrier, &place);
+    stack.click("[data-test=ruling-whole-place]", "");
+    stack.wait_for(
+        "the whole-place plan with the head by name",
+        "T.has('.batch-sentence', 'by name')",
+    );
+    let sentence = stack.text(".batch-sentence");
+    assert!(
+        sentence.contains(carried["rule_id"].as_str().unwrap())
+            && sentence.contains(&format!(
+                "also writes a ruling on {} (medium, defect) by name",
+                carrier["rule_id"].as_str().unwrap()
+            )),
+        "{sentence}"
+    );
+    let typed = "the whole handler is test scaffolding";
+    stack.type_into(".queue-reason-prompt .queue-reason-input", "", typed);
+    stack.click(".queue-reason-prompt .queue-prompt-commit", "");
+
+    stack.wait_for(
+        "the export button",
+        "T.count('.export-clear .btn-run') === 1",
+    );
+    stack.wait_for(
+        "the held count to clear",
+        "!/Held [1-9]/.test(T.text('.review-strip'))",
+    );
+    assert_eq!(stack.strip().held, 0, "{:?}", stack.strip());
+    assert!(stack.gate_held().is_empty());
+
+    let node = last_place_record(&stack);
+    assert_eq!(node["ruling_scope"], "whole_place", "{node}");
+    let head: Vec<Value> = live_records(&stack, "false_positive")
+        .into_iter()
+        .filter(|d| d["key"] == head_key.as_str())
+        .collect();
+    assert_eq!(head.len(), 1, "{head:?}");
+    assert_eq!(head[0]["scope"], "site", "{}", head[0]);
+    assert_eq!(head[0]["ruling_scope"], "this_rule", "{}", head[0]);
+    assert_eq!(head[0]["reason"], typed, "{}", head[0]);
+    // The head's site record, the carried rule's site record and the place record.
+    assert_eq!(live_records(&stack, "false_positive").len(), base + 3);
+    stack.assert_no_model_calls();
+}
+
 /// A JSON file of the export zip.
 fn zip_json(zip_bytes: &[u8], name: &str) -> Value {
     use std::io::Read;

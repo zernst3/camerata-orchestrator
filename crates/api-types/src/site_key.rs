@@ -18,6 +18,31 @@ use std::collections::BTreeMap;
 
 use crate::fingerprint::fingerprint;
 
+#[cfg(feature = "scale-counters")]
+thread_local! {
+    static SCALE_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Count one row the site key helper visits. Enabled only by the `scale-counters` feature, which
+/// `camerata-server`'s dev-dependencies turn on for the review tree scale test (#1174).
+#[cfg(feature = "scale-counters")]
+fn tick_scale_count() {
+    SCALE_COUNT.with(|c| c.set(c.get() + 1));
+}
+
+/// Set the keying work count on this thread to zero. Enabled by the `scale-counters` feature.
+#[cfg(feature = "scale-counters")]
+pub fn reset_scale_count() {
+    SCALE_COUNT.with(|c| c.set(0));
+}
+
+/// The keying work counted on this thread since the last reset. Enabled by the
+/// `scale-counters` feature.
+#[cfg(feature = "scale-counters")]
+pub fn scale_count() -> u64 {
+    SCALE_COUNT.with(std::cell::Cell::get)
+}
+
 /// The key of one site. `ordinal` is 0 unless the same (repo, path, fingerprint) occurs more
 /// than once in a run; see [`assign_ordinals`].
 pub fn site_key(repo: &str, path: &str, rule_id: &str, snippet: &str, ordinal: usize) -> String {
@@ -47,6 +72,8 @@ pub struct SiteKeyRow<'a> {
 pub fn assign_ordinals(rows: &[SiteKeyRow<'_>]) -> Vec<usize> {
     let mut groups: BTreeMap<(&str, &str, String), Vec<usize>> = BTreeMap::new();
     for (i, r) in rows.iter().enumerate() {
+        #[cfg(feature = "scale-counters")]
+        tick_scale_count();
         groups
             .entry((r.repo, r.path, fingerprint(r.rule_id, r.snippet)))
             .or_default()
@@ -57,6 +84,8 @@ pub fn assign_ordinals(rows: &[SiteKeyRow<'_>]) -> Vec<usize> {
         // `sort_by_key` is stable, so rows tied on line and advisory keep their arrival order.
         members.sort_by_key(|&i| (rows[i].line, rows[i].advisory));
         for (ordinal, &i) in members.iter().enumerate() {
+            #[cfg(feature = "scale-counters")]
+            tick_scale_count();
             ordinals[i] = ordinal;
         }
     }
@@ -68,7 +97,11 @@ pub fn site_keys(rows: &[SiteKeyRow<'_>]) -> Vec<String> {
     assign_ordinals(rows)
         .into_iter()
         .zip(rows)
-        .map(|(ordinal, r)| site_key(r.repo, r.path, r.rule_id, r.snippet, ordinal))
+        .map(|(ordinal, r)| {
+            #[cfg(feature = "scale-counters")]
+            tick_scale_count();
+            site_key(r.repo, r.path, r.rule_id, r.snippet, ordinal)
+        })
         .collect()
 }
 

@@ -19,6 +19,8 @@ mod mapping;
 mod places;
 mod types;
 mod unfold;
+#[cfg(test)]
+pub(crate) mod work_count;
 
 pub use build::{
     build_tree, engine_outlier_reasons, is_thrown_out_id, kind_of, resolve_rule_categories,
