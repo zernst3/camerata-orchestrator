@@ -15,7 +15,9 @@
 #   - pushes and pull requests never use an `auto` lane, dispatches never a `people` lane (lane-small
 #     is shared), so a burst of pushes cannot stall the gate's checks behind it;
 #   - with RUNNER_LANES unset or anything but `on` (the default) every job gets a group of its own
-#     (the run id, the job and its matrix index): no shared bound, the behaviour before #1569;
+#     (the run id, the job's name written out and its matrix value): no shared bound, the behaviour
+#     before #1569. `github.job` and `strategy.job-index` are empty there (so a group built from
+#     them made every job of a run wait for the one before), so the evaluator does not offer them;
 #   - the test suite is split into 2 partitions (NEXTEST_PARTITIONS equals the matrix).
 #
 # The groups are evaluated, not grepped: a small evaluator for the expression forms the workflows use
@@ -169,8 +171,10 @@ wf.each do |f, doc|
       EVENTS.each do |ev|
         [['on', 'lane'], ['ON', 'lane'], ['', 'off'], ['off', 'off'], ['true', 'off']].each do |val, mode|
           [101, 202].each do |run_id|
-            ctx = { 'github.event_name' => ev, 'github.run_id' => run_id, 'github.job' => jid,
-                    'vars.RUNNER_LANES' => val, 'strategy.job-index' => idx }
+            # Only what GitHub sets when it evaluates a job's concurrency group. `github.job` and
+            # `strategy.job-index` are not among them: on the first runs of #1569 a group built from
+            # them was the same for every job of a run, which then ran one job at a time.
+            ctx = { 'github.event_name' => ev, 'github.run_id' => run_id, 'vars.RUNNER_LANES' => val }
             entry.each { |k, v| ctx["matrix.#{k}"] = v }
             begin
               g = interp(c['group'], ctx)
