@@ -19,6 +19,12 @@ pub(in crate::cockpit) const PREFLIGHT_REFUSAL_ID: &str = "preflight-rule-librar
 pub(in crate::cockpit) const CTRL_PREFLIGHT_START: &str = "preflight-start";
 pub(in crate::cockpit) const PREFLIGHT_START_ID: &str = "preflight-start";
 pub(in crate::cockpit) const PREFLIGHT_BACK_ID: &str = "preflight-back";
+/// The html id of the link from the pre-flight's missing-key sentence to the key's row in Settings
+/// (#1185), and its `data-control` mark.
+pub(in crate::cockpit) const PREFLIGHT_KEY_LINK_ID: &str = "preflight-key-link";
+pub(in crate::cockpit) const CTRL_PREFLIGHT_KEY_LINK: &str = "preflight-key-link";
+/// The html id of the sentence that names the missing key.
+pub(in crate::cockpit) const PREFLIGHT_KEY_MISSING_ID: &str = "preflight-key-missing";
 
 /// The inspection the operator asked for, held while its pre-flight is on screen.
 #[derive(Clone, PartialEq)]
@@ -71,12 +77,11 @@ pub(in crate::cockpit) struct RepoAdmissionView {
     pub left_out: Vec<LeftOutView>,
 }
 
-/// The full-scan estimate's suggested spend limit.
-#[derive(Clone, PartialEq, Debug, Default, serde::Deserialize)]
-pub(in crate::cockpit) struct FullScanView {
-    #[serde(default)]
-    pub limit: f64,
-}
+/// What the suggested spend limit is, said under it so a suggestion beside a different projected
+/// figure is not a puzzle (#1202).
+const SUGGESTED_LIMIT_NOTE: &str = "The suggested limit is half again as much as the larger of \
+     the projected cost and the lowest limit this check accepts, rounded up to the cent and never \
+     under one cent.";
 
 /// The plan, as the server sends it.
 #[derive(Clone, PartialEq, Debug, Default, serde::Deserialize)]
@@ -89,8 +94,13 @@ pub(in crate::cockpit) struct PlanView {
     pub total_lines: usize,
     #[serde(default)]
     pub projected_usd: Option<f64>,
+    /// The limit the pre-flight suggests, which its own check accepts (#1202). `None` from a
+    /// server that did not send one: the panel says so and does not guess a figure.
     #[serde(default)]
-    pub full_scan: FullScanView,
+    pub suggested_limit_usd: Option<f64>,
+    /// Why the server suggests none, when it knows (a model with no list price).
+    #[serde(default)]
+    pub suggested_limit_none_reason: Option<String>,
     #[serde(default)]
     pub limit_usd: Option<f64>,
     #[serde(default)]
@@ -99,14 +109,30 @@ pub(in crate::cockpit) struct PlanView {
     pub text: String,
 }
 
+/// A credential the inspection needs and the app does not hold (#1185): which one, how to say it
+/// and the server's sentence. Start is off while one is missing.
+#[derive(Clone, PartialEq, Debug, Default, serde::Deserialize)]
+pub(in crate::cockpit) struct MissingCredentialView {
+    /// The credential's name in the keychain, `anthropic_api_key`.
+    #[serde(default)]
+    pub name: String,
+    /// What the Settings row calls it.
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub message: String,
+}
+
 /// Where the pre-flight stands.
 #[derive(Clone, PartialEq, Debug)]
 pub(in crate::cockpit) enum PreflightState {
     Loading,
-    /// The plan, and what Start would say when it would refuse.
+    /// The plan, what Start would say when it would refuse and the credential the inspection
+    /// needs but the app does not hold.
     Ready {
         plan: Box<PlanView>,
         start_refusal: Option<String>,
+        missing_credential: Option<MissingCredentialView>,
     },
     /// The plan could not be made; the reason.
     Failed(String),
@@ -125,7 +151,11 @@ impl PreflightState {
     pub(in crate::cockpit) fn start_allowed(&self) -> bool {
         match self {
             Self::Loading => false,
-            Self::Ready { start_refusal, .. } => start_refusal.is_none(),
+            Self::Ready {
+                start_refusal,
+                missing_credential,
+                ..
+            } => start_refusal.is_none() && missing_credential.is_none(),
             Self::Failed(_) => true,
             Self::Refused { .. } => false,
         }
@@ -167,6 +197,9 @@ pub(in crate::cockpit) async fn fetch_plan(pending: &PendingStart) -> PreflightS
         Ok(plan) => PreflightState::Ready {
             plan: Box::new(plan),
             start_refusal: value["start_refusal"].as_str().map(str::to_string),
+            missing_credential: serde_json::from_value(value["missing_credential"].clone())
+                .ok()
+                .filter(|m: &MissingCredentialView| !m.name.is_empty()),
         },
         Err(_) => PreflightState::Failed("the server's plan could not be read".to_string()),
     }
@@ -202,9 +235,20 @@ pub(in crate::cockpit) fn PreflightPanel(
     on_back: EventHandler<()>,
 ) -> Element {
     let allowed = state.start_allowed();
+    let nav = try_consume_context::<Signal<CockpitView>>();
+    let credential_focus = try_consume_context::<crate::credentials::CredentialFocus>();
     let refusal_text_id = format!("{PREFLIGHT_REFUSAL_ID}-text");
     let refusal_text = match &state {
         PreflightState::Refused { message, .. } => Some(message.clone()),
+        _ => None,
+    };
+    // The missing key's sentence is Start's hover text and description too (#1185), so a person
+    // who reaches the switched-off button is told why, not only the panel above it.
+    let key_text = match &state {
+        PreflightState::Ready {
+            missing_credential: Some(m),
+            ..
+        } => Some(m.message.clone()),
         _ => None,
     };
     rsx! {
@@ -230,7 +274,7 @@ pub(in crate::cockpit) fn PreflightPanel(
                         rule_file: rule_file.clone(),
                     }
                 },
-                PreflightState::Ready { plan, start_refusal } => rsx! {
+                PreflightState::Ready { plan, start_refusal, missing_credential } => rsx! {
                     ul { class: "preflight-figures",
                         li { "Lines: {count(plan.total_lines)}" }
                         li { "Files admitted: {count(plan.total_files)}" }
@@ -251,7 +295,20 @@ pub(in crate::cockpit) fn PreflightPanel(
                                 None => rsx! { "Projected cost: not available (a model has no list price)" },
                             }
                         }
-                        li { "Suggested spend limit: ${plan.full_scan.limit:.2}" }
+                        match plan.suggested_limit_usd {
+                            Some(usd) => rsx! {
+                                li { "Suggested spend limit: ${usd:.2}" }
+                                li { class: "preflight-note", "{SUGGESTED_LIMIT_NOTE}" }
+                            },
+                            None => rsx! {
+                                li { class: "preflight-note",
+                                    match &plan.suggested_limit_none_reason {
+                                        Some(why) => rsx! { "Suggested spend limit: none, because {why}" },
+                                        None => rsx! { "Suggested spend limit: not available (the server sent none)" },
+                                    }
+                                }
+                            },
+                        }
                         li {
                             match plan.limit_usd {
                                 Some(usd) => rsx! { "Spend limit: ${usd:.2}" },
@@ -268,6 +325,30 @@ pub(in crate::cockpit) fn PreflightPanel(
                                 for (i, w) in plan.warnings.iter().enumerate() {
                                     li { key: "{i}", "{w}" }
                                 }
+                            }
+                        }
+                    }
+                    if let Some(missing) = missing_credential {
+                        // The key the inspection needs and the app does not hold: the sentence
+                        // names it, and the link opens Settings with its row in view and focused.
+                        div { id: "{PREFLIGHT_KEY_MISSING_ID}", class: "preflight-refusal", role: "alert",
+                            p { "{missing.message}" }
+                            button {
+                                id: "{PREFLIGHT_KEY_LINK_ID}",
+                                class: "btn-secondary",
+                                "data-control": CTRL_PREFLIGHT_KEY_LINK,
+                                onclick: {
+                                    let name = missing.name.clone();
+                                    move |_| {
+                                        if let Some(crate::credentials::CredentialFocus(mut wanted)) = credential_focus {
+                                            wanted.set(Some(name.clone()));
+                                        }
+                                        if let Some(mut nav) = nav {
+                                            nav.set(CockpitView::Credentials);
+                                        }
+                                    }
+                                },
+                                "Go to the {missing.label}"
                             }
                         }
                     }
@@ -290,8 +371,12 @@ pub(in crate::cockpit) fn PreflightPanel(
                     "data-control": CTRL_PREFLIGHT_START,
                     disabled: !allowed && refusal_text.is_none(),
                     "aria-disabled": if refusal_text.is_some() { "true" },
-                    "aria-describedby": if refusal_text.is_some() { refusal_text_id },
-                    title: refusal_text.clone().unwrap_or_default(),
+                    "aria-describedby": if refusal_text.is_some() {
+                        refusal_text_id
+                    } else if key_text.is_some() {
+                        PREFLIGHT_KEY_MISSING_ID.to_string()
+                    },
+                    title: refusal_text.clone().or(key_text).unwrap_or_default(),
                     onclick: move |_| {
                         if allowed {
                             on_start.call(());
@@ -321,5 +406,142 @@ mod failed_line_tests {
             "The pre-flight could not be made: the server could not be reached. Start makes its own checks and says why if it does not start."
         );
         assert!(failed_line("a reason.").contains("a reason. Start makes"));
+    }
+}
+
+/// #1185: a pre-flight that names a missing Anthropic API key turns Start off and links to the
+/// key's row in Settings.
+#[cfg(test)]
+mod missing_key_tests {
+    use super::*;
+    use crate::credentials::CredentialFocus;
+    use crate::delivery_notice::click_support::{escaped, Mounted};
+
+    const SENTENCE: &str = "This inspection needs an Anthropic API key and none is saved. Add the Anthropic API key in Settings, then start again. Nothing was sent to a model.";
+
+    fn missing() -> MissingCredentialView {
+        MissingCredentialView {
+            name: "anthropic_api_key".to_string(),
+            label: "Anthropic API key".to_string(),
+            message: SENTENCE.to_string(),
+        }
+    }
+
+    fn ready(missing_credential: Option<MissingCredentialView>) -> PreflightState {
+        PreflightState::Ready {
+            plan: Box::default(),
+            start_refusal: None,
+            missing_credential,
+        }
+    }
+
+    #[test]
+    fn start_is_off_while_a_credential_is_missing_and_on_once_it_is_not() {
+        assert!(!ready(Some(missing())).start_allowed());
+        assert!(ready(None).start_allowed());
+    }
+
+    /// The cockpit's view signal and the credential focus, as the cockpit provides them, around
+    /// the real panel. The screen name stands where the Settings screen would be.
+    #[component]
+    fn Cockpit() -> Element {
+        let view = use_signal(|| CockpitView::Onboard);
+        use_context_provider(|| view);
+        let focus = CredentialFocus(use_signal(|| Option::<String>::None));
+        use_context_provider(|| focus);
+        let wanted = focus.0().unwrap_or_else(|| "nothing".to_string());
+        rsx! {
+            if view() == CockpitView::Credentials {
+                p { id: "settings-screen", "Settings, wanted: {wanted}" }
+            } else {
+                PreflightPanel {
+                    state: ready(Some(missing())),
+                    on_start: move |()| {},
+                    on_back: move |()| {},
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn the_link_opens_settings_and_asks_for_the_keys_row() {
+        let server = wiremock::MockServer::start().await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut page = Mounted::mount(Cockpit);
+        let html = page
+            .until("the missing-key sentence with its link", |h| {
+                h.contains(PREFLIGHT_KEY_LINK_ID)
+            })
+            .await;
+        assert!(html.contains(&escaped(SENTENCE)), "{html}");
+        assert!(html.contains("Go to the Anthropic API key"), "{html}");
+        assert!(
+            html.contains(" disabled"),
+            "Start is off while the key is missing: {html}"
+        );
+        assert!(
+            html.contains(&format!("title=\"{}\"", escaped(SENTENCE))),
+            "its hover text is the sentence: {html}"
+        );
+        assert!(
+            html.contains(&format!("aria-describedby=\"{PREFLIGHT_KEY_MISSING_ID}\"")),
+            "its description is the sentence: {html}"
+        );
+
+        page.click(CTRL_PREFLIGHT_KEY_LINK);
+        let html = page
+            .until("Settings with the key asked for", |h| {
+                h.contains("settings-screen")
+            })
+            .await;
+        assert!(
+            html.contains("wanted: anthropic_api_key"),
+            "the link asks for the key's row: {html}"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn fetch_plan_reads_the_missing_credential_the_server_names() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/onboard/plan"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "ok": true,
+                "client_engagement": false,
+                "plan": { "repos": [], "text": "" },
+                "start_refusal": null,
+                "missing_credential": {
+                    "name": "anthropic_api_key",
+                    "label": "Anthropic API key",
+                    "message": SENTENCE,
+                },
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let pending = PendingStart {
+            repos: vec!["acme/app".to_string()],
+            rules: Vec::new(),
+            exec_mode: "auto".to_string(),
+            incremental: false,
+            deep: false,
+            run_ai_review: true,
+            run_deterministic: true,
+            max_cost_usd: None,
+        };
+        match fetch_plan(&pending).await {
+            PreflightState::Ready {
+                missing_credential: Some(m),
+                start_refusal: None,
+                ..
+            } => assert_eq!(m, missing()),
+            other => panic!("the plan read as {other:?}"),
+        }
     }
 }

@@ -308,7 +308,7 @@ fn executive_summary_default_narrative_when_no_override() {
     assert!(!json.executive_summary.is_override);
     assert_eq!(
         json.executive_summary.narrative,
-        "The scan surfaced no problems to review in this run."
+        "The inspection found no problems to review in this run."
     );
 }
 
@@ -2057,7 +2057,7 @@ fn matrix_and_curated_site_bucket_fields_agree_and_a_hedged_finding_is_never_an_
 
 // ── The summary's claim about preview tools matches the ledger ─────────────────────────────
 
-const NO_PREVIEW_TOOL_CLAIM: &str = "had no scan-time preview tool available";
+const NO_PREVIEW_TOOL_CLAIM: &str = "had no preview tool available in this inspection";
 
 fn failed_pass_lines(report: &ScanReport) -> Vec<String> {
     build_report_json(
