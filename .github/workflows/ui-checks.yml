@@ -74,7 +74,7 @@ jobs:
     # own architecture, so nothing runs under emulation.
     runs-on: ubuntu-24.04-arm
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) || format('lane-{0}-ui', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-ui-checks', github.run_id) || format('lane-{0}-ui', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
       queue: max
     # The job's wall time is measured and posted on #1105; this only stops a hang.
     timeout-minutes: 120

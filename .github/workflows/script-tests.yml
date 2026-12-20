@@ -48,7 +48,7 @@ jobs:
     name: Script tests (scripts/test-*.sh)
     runs-on: macos-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) || 'lane-small' }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-script-tests', github.run_id) || 'lane-small' }}
       queue: max
     # The tests take seconds; a hung test is stopped long before the six hour default.
     timeout-minutes: 15

@@ -64,7 +64,7 @@ jobs:
     name: Find the check:script spec
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) || 'lane-small' }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-resolve', github.run_id) || 'lane-small' }}
       queue: max
     permissions:
       contents: read
@@ -107,7 +107,7 @@ jobs:
     if: ${{ needs.resolve.outputs.applies == 'true' }}
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) || 'lane-small' }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-red-first', github.run_id) || 'lane-small' }}
       queue: max
     timeout-minutes: 120
     permissions:
