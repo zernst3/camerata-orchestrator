@@ -77,6 +77,10 @@ fn released(
 /// is Medium, and it closes nothing rated High or Critical), so the package must record that head
 /// as the ruling's carrier and the gate must release it. Before round 3 the package named the
 /// stored High carrier and the gate refused a package the server had accepted.
+///
+/// A High row is a major problem (#1133): it needs a decision of its own, so a place ruling leaves
+/// it out and the app writes "Only this rule here" on the row by name. The test rules it out the
+/// same way.
 #[tokio::test]
 async fn a_whole_place_ruling_from_the_promoted_row_is_accepted_by_the_route_and_the_gate() {
     let (state, app, pid, entry, place) = place_project(three_rule_place());
@@ -100,7 +104,8 @@ async fn a_whole_place_ruling_from_the_promoted_row_is_accepted_by_the_route_and
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{value}");
-    // ...and the High rule is ruled out by name.
+    // ...a ruling on the High rule alone, made at the place, leaves it out for a decision of its
+    // own and so writes nothing...
     let (status, value) = post_decision(
         &state,
         &app,
@@ -110,6 +115,16 @@ async fn a_whole_place_ruling_from_the_promoted_row_is_accepted_by_the_route_and
             RulingScope::ThisRule,
             vec![medium.clone(), low.clone()],
         ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{value}");
+    assert_eq!(value["code"], "empty_node", "{value}");
+    // ...and the High rule is ruled out by name, on its own row.
+    let (status, value) = post_decision(
+        &state,
+        &app,
+        &pid,
+        req(&high, DecisionState::FalsePositive, "test fixture code"),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
@@ -146,18 +161,21 @@ async fn a_whole_place_ruling_from_the_promoted_row_is_accepted_by_the_route_and
         .iter()
         .filter(|r| r["scope"] == "node")
         .collect();
-    assert_eq!(place_records.len(), 2, "{place_records:#?}");
-    assert_eq!(place_records[0]["ruling_scope"], "this_rule");
+    assert_eq!(place_records.len(), 1, "{place_records:#?}");
+    assert_eq!(place_records[0]["ruling_scope"], "whole_place");
     assert_eq!(
         place_records[0]["carrier"],
-        crate::report_export::site_id(&high),
-        "the ruling by name was made at the High row"
-    );
-    assert_eq!(place_records[1]["ruling_scope"], "whole_place");
-    assert_eq!(
-        place_records[1]["carrier"],
         crate::report_export::site_id(&medium),
         "the whole-place ruling was made at the promoted Medium row"
+    );
+    let high_id = crate::report_export::site_id(&high);
+    assert!(
+        file["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["scope"] != "node" && r["site_id"] == high_id.as_str()),
+        "the High row carries its own ruling: {file:#}"
     );
 }
 
@@ -183,7 +201,9 @@ async fn the_whole_place_refusal_names_the_high_or_critical_rule() {
     assert!(message.contains("Decide each rule"), "{message}");
 
     // A carried rule is High; the head is Medium (a security rule ranks ahead of a hygiene rule
-    // whatever their severities, so the Medium one heads the place).
+    // whatever their severities, so the Medium one heads the place). A High row is a major
+    // problem (#1133): the ruling leaves it out for a decision of its own, as it leaves out a
+    // carried Critical, so the ruling closes nothing rated High and the route accepts it.
     let mut rows = three_rule_place();
     rows[0].severity = "medium".to_string();
     rows[1].rule_id = "ARCH-API-VERSIONING-1".to_string();
@@ -194,6 +214,7 @@ async fn the_whole_place_refusal_names_the_high_or_critical_rule() {
         key_of_rule(&entry, "SEC-1"),
         "the Medium security rule heads the place"
     );
+    let carried_high = key_of_rule(&entry, "ARCH-API-VERSIONING-1");
     let (status, value) = post_decision(
         &state,
         &app,
@@ -201,52 +222,58 @@ async fn the_whole_place_refusal_names_the_high_or_critical_rule() {
         closing_place_req(&place, RulingScope::WholePlace, Vec::new()),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{value}");
-    let message = value["message"].as_str().unwrap_or_default();
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let done: DecisionRecorded = serde_json::from_value(value).unwrap();
     assert!(
-        message.contains("ARCH-API-VERSIONING-1 (High)"),
-        "{message}"
+        !done.decision.applies_to.contains(&carried_high),
+        "the carried High rule is left for its own decision: {:?}",
+        done.decision.applies_to
     );
-    assert!(!message.contains("SEC-1"), "{message}");
-    assert!(message.contains("Decide each rule"), "{message}");
+    assert!(
+        done.decision.except.contains(&carried_high),
+        "the record names it as left out: {:?}",
+        done.decision.except
+    );
 }
 
 /// Review round 2, item 2: "apply to kept" applies a group decision to the rows the reviewer had
 /// decided on their own. A closing ruling at a place is about the rules it names, so it is never
 /// applied that way: a ruling on SEC-1 by name must not close SEC-2 under SEC-1's ruling, and a
-/// ruling on the whole place must not close a High rule. Refused, nothing written, and the tree
-/// offers no such apply.
+/// ruling on the whole place must not close a rule the reviewer decided on its own. Refused,
+/// nothing written, and the tree offers no such apply. The rule decided on its own row is Medium:
+/// a High row is a major problem (#1133), which a place ruling always leaves out for its own
+/// decision, so it is never among the rows kept with their own decision.
 #[tokio::test]
 async fn apply_to_kept_is_refused_for_a_closing_place_ruling() {
     for scope in [RulingScope::ThisRule, RulingScope::WholePlace] {
         let mut rows = three_rule_place();
         rows[0].severity = "medium".to_string();
         rows[1].rule_id = "ARCH-API-VERSIONING-1".to_string();
-        rows[1].severity = "high".to_string();
+        rows[1].severity = "medium".to_string();
         let (state, app, pid, entry, place) = place_project(rows);
-        let (carrier, high, low) = (
+        let (carrier, own, low) = (
             key_of_rule(&entry, "SEC-1"),
             key_of_rule(&entry, "ARCH-API-VERSIONING-1"),
             key_of_rule(&entry, "SEC-3"),
         );
-        // The High rule is decided on its own row first.
+        // The Medium rule is decided on its own row first.
         let (status, value) = post_decision(
             &state,
             &app,
             &pid,
-            req(&high, DecisionState::Confirmed, "the reach is real"),
+            req(&own, DecisionState::Confirmed, "the reach is real"),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{value}");
         let except = match scope {
-            RulingScope::ThisRule => vec![high.clone(), low.clone()],
+            RulingScope::ThisRule => vec![own.clone(), low.clone()],
             RulingScope::WholePlace => Vec::new(),
         };
         let (status, value) =
             post_decision(&state, &app, &pid, closing_place_req(&place, scope, except)).await;
         assert_eq!(status, StatusCode::OK, "{scope:?}: {value}");
         let done: DecisionRecorded = serde_json::from_value(value).unwrap();
-        assert_eq!(done.decision.kept_own, vec![high.clone()], "{scope:?}");
+        assert_eq!(done.decision.kept_own, vec![own.clone()], "{scope:?}");
         assert!(done.decision.applies_to.contains(&carrier));
 
         // The tree offers no apply for it.
@@ -278,12 +305,12 @@ async fn apply_to_kept_is_refused_for_a_closing_place_ruling() {
         assert_eq!(status, StatusCode::CONFLICT, "{scope:?}: {value}");
         assert_eq!(value["code"], "closing_place_ruling", "{value}");
         let live = camerata_api_types::decisions::effective_by_key(&state.decisions.active(&pid))
-            .get(high.as_str())
+            .get(own.as_str())
             .map(|d| d.state.clone());
         assert_eq!(
             live,
             Some(DecisionState::Confirmed),
-            "{scope:?}: the High rule keeps its own decision"
+            "{scope:?}: the rule keeps its own decision"
         );
     }
 }

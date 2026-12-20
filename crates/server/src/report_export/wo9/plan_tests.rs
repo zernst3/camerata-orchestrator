@@ -16,13 +16,20 @@ fn workbook(entries: &std::collections::BTreeMap<String, Vec<u8>>) -> Vec<u8> {
 }
 
 /// The mixed report with the primary SQL row's own fix, a site ignored and a site a false
-/// positive.
+/// positive. The SQL rows are high, so the plan's Severity reads High; a high is a major problem
+/// (#1133), so each one the records leave open carries a site decision and the package clears
+/// the gate.
 fn reviewed_for_plan() -> (
     crate::report_export::ReviewedReport,
     crate::onboard::SealedReport,
 ) {
     let mut report = mixed_sealed().into_inner();
     report.findings[0].fix_specific = Some("Bind the parameters with the driver.".to_string());
+    for f in &mut report.findings {
+        if f.rule_id == "SEC-NO-RAW-SQL-CONCAT-1" {
+            f.severity = "high".to_string();
+        }
+    }
     let sealed = report.seal();
     let records = vec![
         decision(
@@ -38,6 +45,7 @@ fn reviewed_for_plan() -> (
             "the layer is allowed here",
         ),
     ];
+    let records = with_major_and_unsure_decided(&sealed, &records);
     (apply_overlay(&sealed, &records, &[], &[]), sealed)
 }
 

@@ -138,33 +138,56 @@ impl FixMergeBlock {
         let mut folded: Vec<(String, String)> = Vec::new();
         let mut seen_split: BTreeSet<&str> = BTreeSet::new();
         for fx in fixes {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             if fx.split_from.is_empty() {
-                folded.extend(
-                    fx.members
-                        .iter()
-                        .skip(1)
-                        .map(|m| (m.clone(), fx.id.clone())),
-                );
+                folded.extend(fx.members.iter().skip(1).map(|m| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    (m.clone(), fx.id.clone())
+                }));
             } else if seen_split.insert(fx.split_from.as_str()) {
                 let union: BTreeSet<&String> = fixes
                     .iter()
-                    .filter(|o| o.split_from == fx.split_from)
-                    .flat_map(|o| o.members.iter())
+                    .filter(|o| {
+                        #[cfg(test)]
+                        super::work_count::tick(super::work_count::Site::TreeAssembly);
+                        o.split_from == fx.split_from
+                    })
+                    .flat_map(|o| {
+                        #[cfg(test)]
+                        super::work_count::tick(super::work_count::Site::TreeAssembly);
+                        o.members.iter()
+                    })
                     .collect();
                 // Each folded sub-group is recorded against the first part that holds it.
                 for m in union.into_iter().skip(1) {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
                     let holder = fixes
                         .iter()
-                        .find(|o| o.split_from == fx.split_from && o.members.contains(m))
+                        .find(|o| {
+                            #[cfg(test)]
+                            super::work_count::tick(super::work_count::Site::TreeAssembly);
+                            o.split_from == fx.split_from && o.members.contains(m)
+                        })
                         .map_or(fx.id.as_str(), |o| o.id.as_str());
                     folded.push((m.clone(), holder.to_string()));
                 }
             }
         }
-        let split = fixes.iter().filter(|fx| fx.is_split());
+        let split = fixes.iter().filter(|fx| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            fx.is_split()
+        });
         let split_extra = split.clone().count()
             - split
-                .map(|fx| fx.split_from.as_str())
+                .map(|fx| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    fx.split_from.as_str()
+                })
                 .collect::<BTreeSet<_>>()
                 .len();
         Self {
@@ -180,7 +203,14 @@ impl FixMergeBlock {
 /// The id of a Fix of `members` (sub-group ids, in any order).
 pub fn fix_id_of(members: &[String]) -> String {
     use sha2::{Digest, Sha256};
-    let mut sorted: Vec<&str> = members.iter().map(String::as_str).collect();
+    let mut sorted: Vec<&str> = members
+        .iter()
+        .map(|m| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            m.as_str()
+        })
+        .collect();
     sorted.sort_unstable();
     Sha256::digest(sorted.join("\n").as_bytes())
         .iter()
@@ -209,6 +239,8 @@ impl Candidate {
         // low lint group also flags keeps its own Fix.
         self.worst <= other.worst
             && other.places.iter().all(|p| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
                 self.places.contains(p)
                     || (p.line > 0 && self.whole_files.contains(&(p.repo.clone(), p.path.clone())))
             })
@@ -249,6 +281,8 @@ fn place_of(f: &Finding) -> FixPlace {
 pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
     let mut rows_of: HashMap<&str, Vec<&Finding>> = HashMap::new();
     for f in findings {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         if let Some(sub) = f.group_path.get(2) {
             rows_of.entry(sub.as_str()).or_default().push(f);
         }
@@ -258,39 +292,79 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
     let mut subs: Vec<&str> = tree
         .nodes
         .iter()
-        .filter(|n| n.level == NodeLevel::Subgroup && !is_thrown_out_id(&n.id))
+        .filter(|n| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            n.level == NodeLevel::Subgroup && !is_thrown_out_id(&n.id)
+        })
         .map(|n| n.id.as_str())
         .collect();
     subs.sort_unstable();
     subs.dedup();
     for id in subs {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let rows = rows_of.get(id).map(Vec::as_slice).unwrap_or_default();
-        let is_dependency = rows
+        let is_dependency = rows.iter().any(|f| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID
+        });
+        let problems: Vec<&&Finding> = rows
             .iter()
-            .any(|f| f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID);
-        let problems: Vec<&&Finding> = rows.iter().filter(|f| is_problem(f)).collect();
-        let places: BTreeSet<FixPlace> = problems.iter().map(|f| place_of(f)).collect();
+            .filter(|f| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                is_problem(f)
+            })
+            .collect();
+        let places: BTreeSet<FixPlace> = problems
+            .iter()
+            .map(|f| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                place_of(f)
+            })
+            .collect();
         all_places.insert(
             id.to_string(),
-            rows.iter().map(|f| place_of(f)).collect::<BTreeSet<_>>(),
+            rows.iter()
+                .map(|f| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    place_of(f)
+                })
+                .collect::<BTreeSet<_>>(),
         );
         candidates.push(Candidate {
             whole_files: places
                 .iter()
-                .filter(|p| p.line == 0)
+                .filter(|p| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    p.line == 0
+                })
                 .map(|p| (p.repo.clone(), p.path.clone()))
                 .collect(),
             id: id.to_string(),
             worst: problems
                 .iter()
-                .map(|f| severity_rank(&f.severity))
+                .map(|f| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    severity_rank(&f.severity)
+                })
                 .min()
                 .unwrap_or(3),
             mergeable: !is_dependency && !places.is_empty(),
             places,
             rules: rows
                 .iter()
-                .map(|f| crate::rule_fit::grouping_rule_id(f).to_string())
+                .map(|f| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    crate::rule_fit::grouping_rule_id(f).to_string()
+                })
                 .collect(),
         });
     }
@@ -300,6 +374,8 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
     let mut classes: Vec<Vec<usize>> = Vec::new();
     let mut by_places: BTreeMap<&BTreeSet<FixPlace>, usize> = BTreeMap::new();
     for (i, c) in candidates.iter().enumerate() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         if !c.mergeable {
             class_of[i] = classes.len();
             classes.push(vec![i]);
@@ -320,7 +396,11 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
             places: first.places.clone(),
             worst: classes[class]
                 .iter()
-                .map(|&i| candidates[i].worst)
+                .map(|&i| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    candidates[i].worst
+                })
                 .min()
                 .unwrap_or(3),
             mergeable: first.mergeable,
@@ -328,17 +408,31 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
             whole_files: first.whole_files.clone(),
         }
     };
-    let reps: Vec<Candidate> = (0..classes.len()).map(stand_in).collect();
+    let reps: Vec<Candidate> = (0..classes.len())
+        .map(|class| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            stand_in(class)
+        })
+        .collect();
 
     // Each class folds into the smallest class that contains it, when there is exactly one. A
     // container must hold the class's first place or the whole file of it, so only those are asked.
     let mut holding: HashMap<&FixPlace, Vec<usize>> = HashMap::new();
     let mut whole_of: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
-    for (i, rep) in reps.iter().enumerate().filter(|(_, r)| r.mergeable) {
+    for (i, rep) in reps.iter().enumerate().filter(|(_, r)| {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
+        r.mergeable
+    }) {
         for p in &rep.places {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             holding.entry(p).or_default().push(i);
         }
         for (repo, path) in &rep.whole_files {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             whole_of
                 .entry((repo.as_str(), path.as_str()))
                 .or_default()
@@ -347,6 +441,8 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
     }
     let mut parent: Vec<Option<usize>> = vec![None; classes.len()];
     for s in 0..classes.len() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         if !reps[s].mergeable {
             continue;
         }
@@ -366,15 +462,23 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
         }
         let containers: Vec<usize> = asked
             .into_iter()
-            .filter(|&t| t != s && reps[t].covers(&reps[s]) && !reps[s].covers(&reps[t]))
+            .filter(|&t| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                t != s && reps[t].covers(&reps[s]) && !reps[s].covers(&reps[t])
+            })
             .collect();
         let minimal: Vec<usize> = containers
             .iter()
             .copied()
             .filter(|&t| {
-                !containers
-                    .iter()
-                    .any(|&u| u != t && reps[t].covers(&reps[u]) && !reps[u].covers(&reps[t]))
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                !containers.iter().any(|&u| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    u != t && reps[t].covers(&reps[u]) && !reps[u].covers(&reps[t])
+                })
             })
             .collect();
         if let [only] = minimal.as_slice() {
@@ -388,7 +492,15 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
             let by_whole_file: Vec<usize> = minimal
                 .iter()
                 .copied()
-                .filter(|&t| reps[s].places.iter().any(|p| !reps[t].places.contains(p)))
+                .filter(|&t| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    reps[s].places.iter().any(|p| {
+                        #[cfg(test)]
+                        super::work_count::tick(super::work_count::Site::TreeAssembly);
+                        !reps[t].places.contains(p)
+                    })
+                })
                 .collect();
             if let [only] = by_whole_file.as_slice() {
                 parent[s] = Some(*only);
@@ -399,6 +511,8 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
         let mut at = start;
         let mut seen = BTreeSet::new();
         while let Some(next) = parent[at] {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             if !seen.insert(at) {
                 break;
             }
@@ -409,24 +523,48 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
 
     let mut by_root: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for class in 0..classes.len() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         by_root.entry(root_of(class)).or_default().push(class);
     }
     let mut fixes: Vec<FixNode> = by_root
         .into_values()
         .map(|group| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             let mut members: Vec<String> = group
                 .iter()
-                .flat_map(|&class| classes[class].iter().map(|&i| candidates[i].id.clone()))
+                .flat_map(|&class| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    classes[class].iter().map(|&i| {
+                        #[cfg(test)]
+                        super::work_count::tick(super::work_count::Site::TreeAssembly);
+                        candidates[i].id.clone()
+                    })
+                })
                 .collect();
             members.sort();
             let places: BTreeSet<FixPlace> = members
                 .iter()
-                .flat_map(|m| all_places.get(m).into_iter().flatten().cloned())
+                .flat_map(|m| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    all_places.get(m).into_iter().flatten().cloned()
+                })
                 .collect();
             let rules: BTreeSet<String> = group
                 .iter()
-                .flat_map(|&class| classes[class].iter())
-                .flat_map(|&i| candidates[i].rules.iter().cloned())
+                .flat_map(|&class| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    classes[class].iter()
+                })
+                .flat_map(|&i| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    candidates[i].rules.iter().cloned()
+                })
                 .collect();
             FixNode {
                 id: fix_id_of(&members),
@@ -444,14 +582,24 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
     // Fixes that list one place between them and do not contain each other say so, both ways.
     let mut at_place: BTreeMap<&FixPlace, Vec<usize>> = BTreeMap::new();
     for (i, fx) in fixes.iter().enumerate() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         for p in &fx.places {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             at_place.entry(p).or_default().push(i);
         }
     }
     let mut shared: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     for list in at_place.values() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         for (n, &a) in list.iter().enumerate() {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             for &b in &list[n + 1..] {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
                 *shared.entry((a, b)).or_default() += 1;
             }
         }
@@ -462,31 +610,55 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
     type LinesIn<'a> = HashMap<(&'a str, &'a str), Vec<(usize, Vec<usize>)>>;
     let mut lines_in: LinesIn = HashMap::new();
     for (i, fx) in fixes.iter().enumerate() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let mut per_file: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
-        for p in fx.places.iter().filter(|p| p.line > 0) {
+        for p in fx.places.iter().filter(|p| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            p.line > 0
+        }) {
             per_file
                 .entry((p.repo.as_str(), p.path.as_str()))
                 .or_default()
                 .push(p.line);
         }
         for (file, lines) in per_file {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             lines_in.entry(file).or_default().push((i, lines));
         }
     }
     for (a, fx) in fixes.iter().enumerate() {
-        for p in fx.places.iter().filter(|p| p.line == 0) {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
+        for p in fx.places.iter().filter(|p| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            p.line == 0
+        }) {
             for (b, lines) in lines_in
                 .get(&(p.repo.as_str(), p.path.as_str()))
                 .into_iter()
                 .flatten()
-                .filter(|(b, _)| *b != a)
+                .filter(|(b, _)| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    *b != a
+                })
             {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
                 let n = lines
                     .iter()
                     .filter(|line| {
-                        !fx.places
-                            .iter()
-                            .any(|q| q.repo == p.repo && q.path == p.path && q.line == **line)
+                        #[cfg(test)]
+                        super::work_count::tick(super::work_count::Site::TreeAssembly);
+                        !fx.places.iter().any(|q| {
+                            #[cfg(test)]
+                            super::work_count::tick(super::work_count::Site::TreeAssembly);
+                            q.repo == p.repo && q.path == p.path && q.line == **line
+                        })
                     })
                     .count();
                 if n > 0 {
@@ -496,6 +668,8 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
         }
     }
     for ((a, b), places) in shared {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let (ida, idb) = (fixes[a].id.clone(), fixes[b].id.clone());
         fixes[a].shares.push(FixShare { fix: idb, places });
         fixes[b].shares.push(FixShare { fix: ida, places });
@@ -508,9 +682,15 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
 fn split_by_repo(fixes: Vec<FixNode>, rows_of: &HashMap<&str, Vec<&Finding>>) -> Vec<FixNode> {
     let mut out: Vec<FixNode> = Vec::with_capacity(fixes.len());
     for fx in fixes {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let mut by_repo: BTreeMap<&str, Vec<(&str, &Finding)>> = BTreeMap::new();
         for m in &fx.members {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             for f in rows_of.get(m.as_str()).into_iter().flatten() {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
                 by_repo.entry(f.repo.as_str()).or_default().push((m, f));
             }
         }
@@ -520,23 +700,46 @@ fn split_by_repo(fixes: Vec<FixNode>, rows_of: &HashMap<&str, Vec<&Finding>>) ->
         }
         let mut parts: Vec<FixNode> = Vec::new();
         for (repo, rows) in &by_repo {
-            let members: BTreeSet<String> = rows.iter().map(|(m, _)| (*m).to_string()).collect();
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            let members: BTreeSet<String> = rows
+                .iter()
+                .map(|(m, _)| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    (*m).to_string()
+                })
+                .collect();
             let members: Vec<String> = members.into_iter().collect();
             let mut keyed = members.clone();
             keyed.push(format!("repo:{repo}"));
-            let site_keys: BTreeSet<String> =
-                rows.iter().map(|(_, f)| f.site_key.clone()).collect();
+            let site_keys: BTreeSet<String> = rows
+                .iter()
+                .map(|(_, f)| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    f.site_key.clone()
+                })
+                .collect();
             parts.push(FixNode {
                 id: fix_id_of(&keyed),
                 places: rows
                     .iter()
-                    .map(|(_, f)| place_of(f))
+                    .map(|(_, f)| {
+                        #[cfg(test)]
+                        super::work_count::tick(super::work_count::Site::TreeAssembly);
+                        place_of(f)
+                    })
                     .collect::<BTreeSet<_>>()
                     .into_iter()
                     .collect(),
                 rules: rows
                     .iter()
-                    .map(|(_, f)| crate::rule_fit::grouping_rule_id(f).to_string())
+                    .map(|(_, f)| {
+                        #[cfg(test)]
+                        super::work_count::tick(super::work_count::Site::TreeAssembly);
+                        crate::rule_fit::grouping_rule_id(f).to_string()
+                    })
                     .collect::<BTreeSet<_>>()
                     .into_iter()
                     .collect(),
@@ -550,7 +753,17 @@ fn split_by_repo(fixes: Vec<FixNode>, rows_of: &HashMap<&str, Vec<&Finding>>) ->
         }
         let ids: Vec<String> = parts.iter().map(|p| p.id.clone()).collect();
         for part in &mut parts {
-            part.siblings = ids.iter().filter(|i| **i != part.id).cloned().collect();
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            part.siblings = ids
+                .iter()
+                .filter(|i| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    **i != part.id
+                })
+                .cloned()
+                .collect();
             part.siblings.sort();
         }
         out.extend(parts);
@@ -571,7 +784,11 @@ impl ReviewTree {
         let sub_groups = self
             .nodes
             .iter()
-            .filter(|n| n.level == NodeLevel::Subgroup && !is_thrown_out_id(&n.id))
+            .filter(|n| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                n.level == NodeLevel::Subgroup && !is_thrown_out_id(&n.id)
+            })
             .count();
         FixMergeBlock::of(&self.fixes, sub_groups)
     }
@@ -579,16 +796,28 @@ impl ReviewTree {
     /// The first Fix a sub-group is in. A sub-group with rows in several repositories is in one
     /// Fix for each of them: [`Self::fixes_of`] lists all, [`Self::fix_of_row`] picks by repository.
     pub fn fix_of(&self, subgroup_id: &str) -> Option<&FixNode> {
-        self.fixes
-            .iter()
-            .find(|f| f.members.iter().any(|m| m == subgroup_id))
+        self.fixes.iter().find(|f| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            f.members.iter().any(|m| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                m == subgroup_id
+            })
+        })
     }
 
     /// Every Fix a sub-group is in (more than one only for a sub-group split by repository).
     pub fn fixes_of<'a>(&'a self, subgroup_id: &'a str) -> impl Iterator<Item = &'a FixNode> + 'a {
-        self.fixes
-            .iter()
-            .filter(move |f| f.members.iter().any(|m| m == subgroup_id))
+        self.fixes.iter().filter(move |f| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            f.members.iter().any(|m| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                m == subgroup_id
+            })
+        })
     }
 
     /// The Fix of a row of `subgroup_id` in `repo`.
@@ -597,8 +826,20 @@ impl ReviewTree {
         // of its own); a Fix that was never split holds every row of its members.
         self.fixes
             .iter()
-            .filter(|f| f.members.iter().any(|m| m == subgroup_id))
-            .find(|f| !f.is_split() || f.repo == repo)
+            .filter(|f| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                f.members.iter().any(|m| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    m == subgroup_id
+                })
+            })
+            .find(|f| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                !f.is_split() || f.repo == repo
+            })
     }
 
     /// The ids a decision on the Fix `node_id` may be recorded under: its own, and the id of the
@@ -623,9 +864,15 @@ impl ReviewTree {
     /// split by repository (#612). Work the Fixes out again ([`Self::refresh_fixes`]).
     pub fn fixes_span_repos(&self) -> bool {
         self.fixes.iter().any(|fx| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             fx.places
                 .iter()
-                .map(|p| p.repo.as_str())
+                .map(|p| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    p.repo.as_str()
+                })
                 .collect::<BTreeSet<_>>()
                 .len()
                 > 1
@@ -668,8 +915,16 @@ impl FixIndex {
         let covers_all = tree
             .nodes
             .iter()
-            .filter(|n| n.level == NodeLevel::Subgroup && !is_thrown_out_id(&n.id))
-            .all(|n| tree.fix_of(&n.id).is_some());
+            .filter(|n| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                n.level == NodeLevel::Subgroup && !is_thrown_out_id(&n.id)
+            })
+            .all(|n| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                tree.fix_of(&n.id).is_some()
+            });
         // A Fix stored before the split by repository (#612) can list places in two repositories:
         // it is worked out again here, so every export splits it the same way a fresh tree does.
         let one_repo_each = !tree.fixes_span_repos();
@@ -680,7 +935,11 @@ impl FixIndex {
         };
         let mut by_subgroup: HashMap<String, Vec<(Option<String>, String)>> = HashMap::new();
         for fx in &fixes {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             for m in &fx.members {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
                 by_subgroup
                     .entry(m.clone())
                     .or_default()

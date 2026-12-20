@@ -1119,8 +1119,8 @@ pub(crate) fn severity_scale_note_for(finder: FinderRan) -> String {
 }
 
 /// What a person read, in the first person of the signed report, from the review store's counts.
-/// The clause about every critical and unsure finding is printed only when the release gate
-/// guarantees it ([`ReviewCounts::every_critical_and_unsure_decided`]).
+/// The clause about every major and unsure finding is printed only when the release gate
+/// guarantees it ([`ReviewCounts::every_major_and_unsure_decided`]).
 fn read_in_person_sentence(review: &ReviewCounts) -> String {
     use crate::xlsx_export::vocabulary as v;
     let n = review.reviewed_in_person;
@@ -1129,9 +1129,10 @@ fn read_in_person_sentence(review: &ReviewCounts) -> String {
                 against the code."
             .to_string();
     }
-    let clause = if review.every_critical_and_unsure_decided {
-        " Every critical problem and every problem the review marked unsure was shown to me and \
-         decided, on its own or together with the other problems of its fix."
+    let clause = if review.every_major_and_unsure_decided {
+        " Every major problem (each one rated critical or high) and every problem the review \
+         marked unsure was shown to me and decided, on its own or together with the other \
+         problems of its fix."
     } else {
         ""
     };

@@ -378,6 +378,10 @@ pub fn CockpitApp() -> Element {
     // it and switches to Rules, which shows the file and its problem.
     let rule_file_focus = RuleFileFocus(use_signal(|| Option::<RuleFileProblemView>::None));
     use_context_provider(|| rule_file_focus);
+    // The credential Settings brings into view when the pre-flight's link opens it (#1185).
+    let credential_focus =
+        crate::credentials::CredentialFocus(use_signal(|| Option::<String>::None));
+    use_context_provider(|| credential_focus);
 
     // Governed-Development sub-view selection lifted to app scope so it SURVIVES leaving the
     // Stories tab and returning: navigating to Settings/Rules and back lands you on the same

@@ -14,9 +14,11 @@
 #
 # The base image: the digest below is the multi-platform index of ubuntu:24.04 (checked against
 # Docker Hub on 2026-12-14: the same digest, listing a linux/arm64 manifest), so the arm64 image
-# is selected by --platform. In-test-image.sh refuses to build while it is the all-zero
+# is selected by --platform. It is fetched from Google's Docker Hub mirror (mirror.gcr.io) because
+# Docker Hub throttles anonymous pulls from GitHub's runners; the digest pins the bytes, so the
+# mirror cannot change them. In-test-image.sh refuses to build while it is the all-zero
 # placeholder, and prints the digest the tag resolves to so it can be reviewed and pinned.
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+FROM mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ARG IMAGE_VERSION
 # The package archive as it was at this moment: apt reads Ubuntu's snapshot service, not the live
@@ -42,6 +44,24 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources \
     > /etc/apt/sources.list.d/snapshot.sources \
  && ln -snf /usr/share/zoneinfo/UTC /etc/localtime \
  && echo UTC > /etc/timezone
+
+# apt retries a failed fetch (#1384). On 2026-12-17 the snapshot service answered 500, 502, 503 and
+# timeouts for single .deb files, and three agent builds ended on one failed fetch. Five tries is
+# apt's own default (3) plus two, which rides out a short outage without hiding a long one;
+# `Acquire::Retries::Delay` makes apt wait longer between tries (apt's configure-index: "whether to
+# backoff between retries"); the timeout ends a stalled fetch so it counts as a failure and is
+# retried. The https timeout is set too: the snapshot service redirects to https. One conf file,
+# written before the first apt call, so every later `apt-get` inherits it. Fail closed: when the
+# tries run out the step fails, and no other mirror is ever tried (that would break the pinned
+# snapshot date). scripts/ci-apt-deps.sh defaults to the same two numbers (a test checks it).
+ARG APT_RETRIES=5
+ARG APT_HTTP_TIMEOUT_SECONDS=30
+RUN printf '%s\n' \
+      "Acquire::Retries \"${APT_RETRIES}\";" \
+      "Acquire::Retries::Delay \"true\";" \
+      "Acquire::http::Timeout \"${APT_HTTP_TIMEOUT_SECONDS}\";" \
+      "Acquire::https::Timeout \"${APT_HTTP_TIMEOUT_SECONDS}\";" \
+    > /etc/apt/apt.conf.d/80-retries
 
 COPY ci-apt-deps.sh ci-install-chrome.sh ci-install-typst.sh rust-toolchain.toml /opt/image-build/
 
