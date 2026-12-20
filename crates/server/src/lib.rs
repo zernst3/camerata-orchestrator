@@ -4473,7 +4473,7 @@ async fn gated_release(
 /// - the 422 `{ ok: false, gate: "evidence_recheck", message, reasons }` when a repository could
 ///   not be read (no clone, another commit, a dirty inspected tree, no recorded commit);
 /// - the 422 `{ ok: false, gate: "evidence_recheck_hold", message, holds }` when this attempt
-///   recorded a NEW hold: the reviewer sees it, decides, and exports again;
+///   recorded a NEW hold: the reviewer sees it, decides and exports again;
 /// - a 500 when the hold could not be recorded;
 /// - the reviewed report otherwise (the release gate then refuses an undecided hold).
 ///
@@ -4571,17 +4571,16 @@ async fn recheck_reviewed(
         )
             .into_response());
     }
-    // A hold the store dropped (its row is gone or fixed) was marked on `reviewed`; build it
-    // again from the store as it stands.
-    if outcome.released > 0 {
-        return Ok(reviewed_for_export(
-            state,
-            project_id,
-            sealed,
-            &req.dispositions,
-        ));
-    }
-    Ok(reviewed)
+    // Build the report again from the store as it stands. Another export may have recorded a
+    // hold since `reviewed` was built (its `sync` then reports nothing new and nothing released),
+    // and a hold the store dropped is no longer marked on `reviewed`; the gate reads only what
+    // this returns, so it must carry every hold the store holds now.
+    Ok(reviewed_for_export(
+        state,
+        project_id,
+        sealed,
+        &req.dispositions,
+    ))
 }
 
 /// The reviewer's overlay over a sealed report, for an export: the decisions and edits of the

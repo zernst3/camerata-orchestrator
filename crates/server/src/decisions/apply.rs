@@ -221,9 +221,21 @@ impl ReviewerDecisions for StoreDecisions {
 
     fn has_decision_since(&self, finding: &Finding, since: &str) -> bool {
         let key = finding_key(finding);
-        !self.undated.contains(&key)
-            && !self.inherited.contains(&key)
-            && self.decided.get(&key).is_some_and(|at| at.as_str() > since)
+        if self.undated.contains(&key) || self.inherited.contains(&key) {
+            return false;
+        }
+        let Some(at) = self.decided.get(&key) else {
+            return false;
+        };
+        // Compare instants, not the text: a decision time sent with an offset parses to the
+        // instant it names. An unreadable time on either side never releases a hold.
+        match (
+            chrono::DateTime::parse_from_rfc3339(at),
+            chrono::DateTime::parse_from_rfc3339(since),
+        ) {
+            (Ok(decided), Ok(held)) => decided > held,
+            _ => false,
+        }
     }
 }
 

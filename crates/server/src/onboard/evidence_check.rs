@@ -62,7 +62,7 @@ const PLACE_FILE_REASON: &str =
      another repository and could not be checked";
 
 /// Whether `reason`, a scan mark's value on a row cited at `path`, is one of the scan's own
-/// file reasons: the file is missing, was not admitted, or an absorbed place's file was the cause.
+/// file reasons: the file is missing, was not admitted or an absorbed place's file was the cause.
 /// The export re-check (#559) adds no second hold on a row whose mark already says so.
 pub(crate) fn is_file_reason(reason: &str, path: &str) -> bool {
     reason == missing_file_text(path)

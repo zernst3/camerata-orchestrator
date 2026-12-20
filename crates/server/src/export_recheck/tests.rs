@@ -1149,6 +1149,44 @@ async fn a_client_export_is_rechecked_and_a_state_with_the_check_off_is_not() {
 }
 
 #[tokio::test]
+async fn a_hold_recorded_by_a_concurrent_export_is_marked_on_the_report_this_one_returns() {
+    let (dir, sha) = fixture();
+    let sealed = sealed_with(
+        vec![model_row("src/gone.ts", 4, "db.query(sql)")],
+        Some(&sha),
+        false,
+    );
+    let (state, id) = route_state(sealed.as_scan_report().clone(), Some(dir.path()));
+    // Export B builds its overlay while the hold store is still empty.
+    let reviewed = reviewed_of(&state, &id, &sealed);
+    assert!(!row(reviewed.report(), "src/gone.ts", "AI-RAW-SQL")
+        .captures
+        .contains_key(EVIDENCE_UNVERIFIED_CAPTURE));
+    // Export A records the hold first.
+    let found = find_holds(&sealed, &reviewed.report().findings, &clones(dir.path()))
+        .await
+        .expect("the clone is at the commit");
+    let first = state
+        .recheck_holds()
+        .sync(&id, &found, HOLD_TIME)
+        .expect("recorded");
+    assert_eq!(first.newly_held.len(), 1);
+    // Export B syncs the same hold: nothing new and nothing released, yet its report must carry
+    // the hold the store now holds.
+    let out = crate::recheck_reviewed(&state, &id, &sealed, reviewed, &audit_req(false))
+        .await
+        .expect("no new hold refuses this attempt");
+    let held = row(out.report(), "src/gone.ts", "AI-RAW-SQL");
+    assert_eq!(held.captures[RECHECK_SINCE_CAPTURE], HOLD_TIME);
+    assert!(held.captures.contains_key(EVIDENCE_UNVERIFIED_CAPTURE));
+    assert_eq!(
+        undecided_count(&out),
+        1,
+        "the gate refuses the undecided hold"
+    );
+}
+
+#[tokio::test]
 async fn a_semantic_row_under_a_floor_rule_id_is_model_written_for_the_not_reviewed_check() {
     let (dir, sha) = fixture();
     // The ledger records DET_RULE as Deterministic, but this row says the model produced it.
@@ -1313,6 +1351,39 @@ fn a_decision_made_before_the_hold_does_not_release_it() {
     assert!(message.contains("re-check at export"), "{message}");
     assert!(message.contains(HOLD_TIME), "{message}");
     assert!(!message.contains("quoted evidence"), "{message}");
+}
+
+#[test]
+fn an_offset_time_decision_before_the_hold_does_not_release_it() {
+    let (sealed, key, holds) = held_sealed();
+    // 10:00 at +10:00 is 00:00 UTC, nine hours before HOLD_TIME, but sorts after it as a string.
+    let early = decision(
+        &key,
+        "2026-11-26T10:00:00+10:00",
+        camerata_api_types::decisions::Scope::Site,
+        None,
+        Vec::new(),
+    );
+    assert_eq!(
+        undecided_count(&reviewed_with(&sealed, &[early], &holds)),
+        1
+    );
+}
+
+#[test]
+fn a_decision_with_an_unreadable_time_does_not_release_a_hold() {
+    let (sealed, key, holds) = held_sealed();
+    let malformed = decision(
+        &key,
+        "not a time",
+        camerata_api_types::decisions::Scope::Site,
+        None,
+        Vec::new(),
+    );
+    assert_eq!(
+        undecided_count(&reviewed_with(&sealed, &[malformed], &holds)),
+        1
+    );
 }
 
 #[test]

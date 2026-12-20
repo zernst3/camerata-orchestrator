@@ -17,7 +17,7 @@
 //!   this is an approximation: the admitted file list is not stored, only the not-reviewed list
 //!   is. A deterministic row on the same file keeps today's behavior.
 //! * The clone is a precondition, never a skip. A repository with no recorded commit, whose
-//!   inspected tree had uncommitted changes, with no clone on this machine, or whose clone is at a
+//!   inspected tree had uncommitted changes, with no clone on this machine or whose clone is at a
 //!   different commit than the one inspected, refuses the export with a named reason.
 //!
 //! A row is never dropped and its line, quote and text are never changed: the only thing added is
@@ -33,7 +33,7 @@
 //! the reviewer sees the hold without a clone. A hold is released only by a reviewer decision made
 //! AFTER that time ([`crate::release_gate::evidence`]): a decision made earlier was made without
 //! knowing the file is not in the code. An export attempt that records a NEW hold refuses, so the
-//! reviewer sees it, decides, and exports again.
+//! reviewer sees it, decides and exports again.
 //!
 //! # Model-written rows
 //!

@@ -5638,7 +5638,7 @@ The re-check reads git objects at the inspected commit (`git ls-tree`), never th
 a clone that is dirty now does not change the answer, and it never uses the scan mirror, which can
 be gone (#1227). It makes no model call, so an inspection with no API key gets it too. The clone is
 a precondition, never a skip: a repository with no recorded commit, whose inspected tree had
-uncommitted changes at scan time, with no local clone, or whose clone is at another commit refuses
+uncommitted changes at scan time, with no local clone or whose clone is at another commit refuses
 the export with a named reason. An internal export (the operator's own review) is not re-checked.
 
 A row whose cited file (or an absorbed place's file) is not a regular file at the commit is held:
