@@ -1128,8 +1128,28 @@ impl Stack {
     /// `scrollIntoView` calls made on a focused row, and the pane is pressed only once one has run
     /// since the click. The detail also draws its decision buttons first and the rest of the pane
     /// (what the place carries, what it duplicates) after, so the page is then let to settle.
+    ///
+    /// The tree's key hint under the list is two lines tall while the tree holds the focus and one
+    /// line once it does not, and the page draws that change after a round trip to the server:
+    /// pressing a button on the pane takes the focus off the tree and the pane then moves under
+    /// the press (#1550, an app bug). So the focus is taken off the tree first, by a press on a
+    /// part of the pane that does nothing, and the hint is waited on until it has changed. The
+    /// bug itself is held by `pane_holds_still`, which opens a row with
+    /// [`Self::open_site_detail_holding_the_tree_focus`].
     #[allow(dead_code)]
     pub fn open_site_detail(&self, place: &str) {
+        self.open_site_detail_holding_the_tree_focus(place);
+        self.click(".site-detail .site-detail-where", "");
+        self.wait_for(
+            "the tree's key hint to say the keys are off",
+            "T.count('.tree-keys') === 0 || T.has('.tree-keys', 'Keys are off')",
+        );
+    }
+
+    /// [`Self::open_site_detail`] without the step that takes the focus off the tree: the tree
+    /// still holds it when this returns.
+    #[allow(dead_code)]
+    pub fn open_site_detail_holding_the_tree_focus(&self, place: &str) {
         self.install_follow_probe();
         self.install_layout_probe();
         let before_follow = self.js("window.__followed").as_u64().unwrap_or(0);
@@ -1959,7 +1979,7 @@ if (!window.__layoutProbe) {
   // change in one of these moves the pane with no scroll at all.
   const above = (el) => {
     const out = [];
-    for (let a = el; a && a.id !== 'cockpit-scroll'; a = a.parentElement) {
+    for (let a = el; a && !(a.classList && a.classList.contains('cockpit-scroll')); a = a.parentElement) {
       let sum = 0;
       for (let p = a.previousElementSibling; p; p = p.previousElementSibling) sum += p.getBoundingClientRect().height;
       if (sum) out.push((a.id || String(a.className).split(' ')[0] || a.tagName) + ':' + Math.round(sum));
