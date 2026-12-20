@@ -43,8 +43,9 @@ pub enum CheckId {
     /// out. Its operator-facing name says "Engine Check"; the label the README prints does not,
     /// because the Engine Check never appears in a client output.
     EngineCheckNoWithoutCorrection,
-    /// Every finding shown at critical severity, and every finding the finder was unsure of,
-    /// carries a reviewer's decision before a client package leaves. Runs over the in-memory
+    /// Every major finding (shown at critical or high severity, #1133), and every finding the
+    /// finder was unsure of, carries a reviewer's decision before a client package leaves. The id
+    /// keeps the word it had before the highs came in. Runs over the in-memory
     /// rows, like the evidence check.
     CriticalOrUnsureWithoutDecision,
     /// Every workbook sheet's footer carries the confidentiality line, naming the client, and
@@ -136,7 +137,7 @@ impl CheckId {
             CheckId::SplitOutWithoutDecision => "reviewer decision on split-out problems",
             CheckId::EngineCheckNoWithoutCorrection => "reviewer correction on flagged findings",
             CheckId::CriticalOrUnsureWithoutDecision => {
-                "reviewer decision on critical and unsure findings"
+                "reviewer decision on major and unsure findings"
             }
             CheckId::Marking => "confidentiality marking",
             CheckId::Manifest => "manifest",
