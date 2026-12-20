@@ -23,9 +23,13 @@ environments, credentials or keys, and never reach the network.
 - That folder has one `pr-<n>` folder per PR: `meta.txt` (base branch, head sha, age, linked
   issues), `title.txt`, `body.md` (the PR body), `brief-<issue>.md` (each linked issue's body: that
   is the brief the PR must do; a one-line note instead when the issue was left out),
-  `issue-<issue>-comments.md` and `comments.md` (round history and earlier reviews; a line
+  `round-kind.txt` (`first round`, `fix round N` or `merge round`) and, in a fix or merge round,
+  `round-diff.patch` (the new head against the previous round's head: review this first),
+  `earlier-reviews.md` (the review comments of the issue's earlier PRs), `issue-<issue>-comments.md`
+  and `comments.md` (round history and earlier reviews; a line
   `comment by <login> left out` stands for a comment from anyone but the owner or the Actions bot),
-  `ci.txt` (the checks at the head sha), `diff.patch` (the whole change against the base),
+  `ci.txt` (the workflow results, statuses and checks at the head sha), `base-ci.txt` (the same
+  workflows and statuses at the base branch tip, with its sha), `diff.patch` (the whole change against the base),
   `log.txt` (the commits), `merge-tree.txt` (`clean`, or `CONFLICT` and the conflicting files),
   `changed-files.txt` and `files/<path>` (each changed file in full, as it is at the head).
 - Read `repo-rules/AGENTS.md` and `repo-rules/CONVENTIONS.md` first. Both apply to what you review.
@@ -42,16 +46,37 @@ environments, credentials or keys, and never reach the network.
    would have failed without the fix by reading what it exercises.
 3. The docs match: the doc that describes the behavior changed in the same PR, and it is true.
 4. The PR body claims only what was checked: every result it states has its output shown, and what
-   was not run is listed under "Not done". A claim with no evidence is a must-fix.
+   was not run is listed under "Not done". A claim with no evidence is a must-fix. "Full suite not run" is never a must-fix (CI runs it); a missing red-first run or a missing filter for a changed module still is.
 5. No em dashes and no serial commas in any text the PR adds (code comments, docs, messages, the PR
    body). No client or prospect names, no pricing and no absolute path from a person's home folder
    in anything public.
-6. A round-N PR closes every must-fix from the earlier rounds: read `comments.md` and the issue
-   comments for the earlier verdicts and check each numbered must-fix against the diff, one by one.
+6. A round-N PR closes every must-fix from the earlier rounds. Each round is a new PR, so the earlier
+   verdicts are in `earlier-reviews.md` (the review comments of the issue's earlier PRs; a one-line
+   `no earlier reviews` when there are none), with the issue comments and `comments.md` as more
+   history.
+   In a fix round, check each earlier must-fix first and say for each whether it is fixed.
+   Check each numbered must-fix against the diff, one by one.
 7. The PR merges cleanly: read `merge-tree.txt`. If it reports a conflict, name the conflicting
    files.
-8. Look at `ci.txt`: a red check is a finding unless you can say why it is unrelated.
+8. Look at `ci.txt` and `base-ci.txt`. The review runs only once CI is green at the head, unless the
+   owner allowed a red (a line `allow_red` in `ci.txt` gives the reason). A red check that
+   `base-ci.txt` shows red on the base branch tip too is not a finding against this PR. A red the PR
+   caused is a finding.
 9. Rules from AGENTS.md and CONVENTIONS.md: cite the rule ID for any breach.
+
+## What is not a must-fix
+
+- Commit message prose is never a must-fix. Squashes replace the history when a PR merges.
+- A failing aggregate job is not a separate finding from the job it sums. Name the job that failed and count it once.
+- A prose-only slip in the PR body is a non-blocking note unless it is in shipped docs or user-facing text. A fail-open or security bug is never a prose slip.
+- Never ask for a whole-crate run of `camerata-server`, `camerata` or `camerata-ui`. CI runs the tests. `ci.txt` says `CI: light set` or `CI: full suite`. On an agent head CI is normally the light set: only the changed crates and what reaches them were tested (`CI crates` says how many or unknown); the full suite runs on the gate branch before anything merges. Judge the change with that in mind; a green light run is not a reason to skip a missing test of a crate it did not reach. You may ask for a missing filtered run or a missing red-first run.
+- Non-blocking notes stay non-blocking: put anything that must change in Must-fix and nothing else.
+
+## Fix rounds converge
+
+In a fix round (`earlier-reviews.md` holds an earlier verdict that asked for changes), first list each earlier must-fix as fixed or not fixed.
+New must-fixes are allowed only for: an earlier must-fix not fixed, something the round's own diff introduced or a fail-open or security bug anywhere in the PR.
+Anything else you find in a fix round is a non-blocking note.
 
 An old PR (`older than 10 days: yes` in `meta.txt`) also gets one line: `STILL RELEVANT: yes`,
 `STILL RELEVANT: no` or `STILL RELEVANT: unsure`, with why (for example its issue is already closed,
@@ -85,6 +110,9 @@ VERDICT: APPROVE
 - Every must-fix has a file and line, a concrete scenario and a fix. Leave out praise and padding.
   Be strict: a must-fix is something that makes the PR wrong, unsafe, untested or untrue, not a
   matter of taste.
+- If the PR needs a decision that only the owner can make (a product choice, a question the brief
+  leaves open), write one line `OWNER QUESTION: <the question>` in that PR's section, before
+  `Must-fix:`. It stops the pre-review loop until the owner rules. Use it for nothing else.
 - When you review several PRs together, review each against its own brief and say so when two PRs
   touch the same file.
 - Write no em dashes and no serial commas in your own text. Do not write `@name` mentions.

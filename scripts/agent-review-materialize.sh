@@ -37,6 +37,16 @@ for n in $PRS; do
   g rev-parse --verify --quiet "${h}^{commit}" > /dev/null || { echo "agent-review-materialize: no head for #${n}" >&2; exit 1; }
 
   g diff --no-ext-diff --no-textconv --no-color "${b}...${h}" > "${dir}/diff.patch"
+  # A fix round or merge round: the new head against the previous round's head (the gate wrote
+  # prev-head-sha.txt; the workflow fetched that PR's head as refs/review/prev-<n>). A ref that is
+  # missing or is not that sha refuses.
+  if [ -f "${dir}/prev-head-sha.txt" ]; then
+    want_prev="$(head -c 40 "${dir}/prev-head-sha.txt")"
+    [[ "$want_prev" =~ ^[0-9a-f]{40}$ ]] || { echo "agent-review-materialize: bad previous head for #${n}" >&2; exit 1; }
+    got_prev="$(g rev-parse --verify --quiet "refs/review/prev-${n}^{commit}")" || { echo "agent-review-materialize: no previous head for #${n}" >&2; exit 1; }
+    [ "$got_prev" = "$want_prev" ] || { echo "agent-review-materialize: the previous head of #${n} moved" >&2; exit 1; }
+    g diff --no-ext-diff --no-textconv --no-color "${got_prev}" "${h}" > "${dir}/round-diff.patch"
+  fi
   g log --no-color --format='commit %H%nauthor: %an%ndate: %aI%nsubject: %s%n%n%b%n---' "${b}..${h}" > "${dir}/log.txt"
 
   # merge-tree: exit 0 clean, 1 conflicts (the names follow the tree id), anything else an error.

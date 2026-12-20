@@ -17,6 +17,11 @@ case "$*" in
   "api repos/o/r/issues/7") cat "$STUB_ISSUE_JSON" ;;
   "api repos/o/r/git/ref/heads/feat/audit-report-export") echo '{"ref":"refs/heads/feat/audit-report-export"}' ;;
   "api repos/o/r/git/ref/heads/main") echo '{"ref":"refs/heads/main"}' ;;
+  "api repos/o/r/git/ref/heads/claude/old-pr") echo '{"ref":"refs/heads/claude/old-pr"}' ;;
+  "api repos/o/r/git/ref/heads/claude/old-base") echo '{"ref":"refs/heads/claude/old-base"}' ;;
+  # the base's test image script: present unless the test says this base predates it (#1449)
+  "api repos/o/r/contents/scripts/in-test-image.sh?ref=claude/old-base") echo "Not Found" >&2; exit 1 ;;
+  "api repos/o/r/contents/scripts/in-test-image.sh?ref="*) echo '{"type":"file"}' ;;
   "api repos/o/r/git/ref/heads/"*) echo "Not Found" >&2; exit 1 ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 9 ;;
 esac
@@ -28,8 +33,8 @@ export STUB_GH_LOG="$base/gh.log"
 issue() { # author labels-json state [pr]
   local extra=''
   [ "${4:-}" = pr ] && extra=',"pull_request":{"url":"x"}'
-  printf '{"number":7,"state":"%s","user":{"login":"%s"},"labels":%s,"body":"Build the thing.\\nSecond line."%s}\n' \
-    "$3" "$1" "$2" "$extra" > "$base/issue.json"
+  printf '{"number":7,"state":"%s","user":{"login":"%s"},"labels":%s,"body":"%s"%s}\n' \
+    "$3" "$1" "$2" "${BRIEF:-Build the thing.\nSecond line.}" "$extra" > "$base/issue.json"
   export STUB_ISSUE_JSON="$base/issue.json"
 }
 run_gate() { # leaves exit status in $?; output in $base/out
@@ -139,6 +144,45 @@ PROVIDER=openrouter OR_MODEL=$'deepseek/x\nfoo' run_gate && fail "multi-line ope
 PROVIDER=openrouter OR_MODEL="deepseek/$(printf 'a%.0s' $(seq 1 82))" run_gate && fail "overlong openrouter slug accepted"
 PROVIDER=openrouter OR_MODEL=DeepSeek/V4 run_gate && fail "uppercase slug accepted"
 PROVIDER=openrouter OR_MODEL=deepseek/deepseek-v4 MODEL=claude-opus-9 run_gate && fail "openrouter with a bad model input accepted"
+
+# a base that predates the test container (no scripts/in-test-image.sh) is refused before anything runs,
+# with the way out in the message; a smoke run builds no image, so it is not asked
+issue zernst3 "$LABELS" open
+BASE=claude/old-base run_gate && fail "a base with no in-test-image.sh was accepted"
+grep -q 'predates the test container' "$base/out" || fail "an old base: the message does not say it predates the test container: $(cat "$base/out")"
+grep -q 'dispatch from feat/audit-report-export' "$base/out" || fail "an old base: the message does not say to dispatch from feat"
+grep -q 'MERGE ROUND' "$base/out" || fail "an old base: the message does not name the MERGE ROUND brief"
+[ ! -e "$base/outdir/brief.md" ] || fail "an old base: the brief was written"
+SMOKE=true BASE=claude/old-base run_gate || fail "a smoke run on an old base was refused: $(cat "$base/out")"
+run_gate || fail "a base with the script was refused: $(cat "$base/out")"
+
+# a MERGE ROUND brief must name the branch to merge, as the prompt reads it: the first line, a heading
+merge_ok() { # brief-first-line
+  BRIEF="$1\nThe rest of the brief." issue zernst3 "$LABELS" open
+  run_gate || fail "a merge round brief was refused: '$1': $(cat "$base/out")"
+}
+merge_bad() { # label first-line
+  BRIEF="$2\nThe rest of the brief." issue zernst3 "$LABELS" open
+  run_gate && fail "a merge round brief was accepted: $1 ('$2')"
+  grep -q 'MERGE ROUND' "$base/out" || fail "$1: the message does not mention MERGE ROUND: $(cat "$base/out")"
+  [ ! -e "$base/outdir/brief.md" ] || fail "$1: the brief was written"
+}
+merge_ok '# MERGE ROUND claude/old-pr'
+merge_ok 'MERGE ROUND: origin/claude/old-pr'
+merge_ok '## MERGE ROUND (`claude/old-pr`)'
+merge_ok 'merge round claude/old-pr.'
+merge_bad "no branch at all" '# MERGE ROUND'
+merge_bad "only the PR number" '# MERGE ROUND #1133'
+merge_bad "words, no branch" '# MERGE ROUND of the old PR'
+merge_bad "a branch that does not exist" '# MERGE ROUND claude/not-there'
+merge_bad "the base itself" '# MERGE ROUND feat/audit-report-export'
+# only the FIRST line is read: a later mention is an ordinary brief, as the prompt says
+BRIEF='Build the thing.\nMERGE ROUND later in the text' issue zernst3 "$LABELS" open
+run_gate || fail "a brief that mentions MERGE ROUND on a later line was refused: $(cat "$base/out")"
+# an ordinary brief that merely starts with the word merge is not a merge round
+BRIEF='Merge the two tables.\nDetails.' issue zernst3 "$LABELS" open
+run_gate || fail "an ordinary brief starting with Merge was refused: $(cat "$base/out")"
+issue zernst3 "$LABELS" open
 
 # an empty body is refused (no brief)
 printf '{"number":7,"state":"open","user":{"login":"zernst3"},"labels":%s,"body":null}\n' "$LABELS" > "$base/issue.json"

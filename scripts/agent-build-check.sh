@@ -17,6 +17,10 @@
 #
 # On success it fetches the tip into refs/agent-bundle/tip and prints the tip sha as the last
 # line. Tested by scripts/test-agent-build-publish.sh. Kept to bash 3.2.
+#
+# The bundle's ref name is the agent's local branch, in every round. In a fix round (one PR per story)
+# publish pushes the tip onto <base-ref>'s branch instead of a new one; that push is a plain
+# fast-forward, so it also refuses a base that moved past <start-sha> during the build.
 
 set -euo pipefail
 export LC_ALL=C
@@ -83,7 +87,7 @@ while IFS= read -r -d '' p; do
   case "$p" in *[!\ -~]*) nonascii="${nonascii}${n} " ;; esac
   lp="$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')"
   case "$lp" in
-    .github/* | .claude | .claude/* | codeowners | docs/codeowners | scripts/agent-build* | scripts/test-agent-build* | scripts/agent-review* | scripts/test-agent-review* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/agent-review/* | ci/test-image/* | .agent-out/*)
+    .github/* | .claude | .claude/* | codeowners | docs/codeowners | scripts/agent-build* | scripts/test-agent-build* | scripts/agent-review* | scripts/test-agent-review* | scripts/red-first* | scripts/agent-autopilot* | scripts/test-agent-autopilot* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/agent-review/* | ci/test-image/* | .agent-out/*)
       bad="${bad}${p} " ;;
   esac
 done < "$names"
@@ -93,6 +97,43 @@ fi
 
 if [ -n "$nonascii" ]; then
   refuse "a path name has a character outside plain ASCII (changed path number(s): ${nonascii% })"
+fi
+
+# Attribution (#1399). The publish script sets EXPECTED_PROVIDER and EXPECTED_TRAILER (the line from
+# scripts/agent-build-trailer.sh). Every commit must END with exactly that line, and on a run that is
+# not Anthropic no commit message may carry the Anthropic address. Both unset skips this check (the
+# plain path check); only one set refuses.
+if [ -n "${EXPECTED_PROVIDER:-}" ] || [ -n "${EXPECTED_TRAILER:-}" ]; then
+  [ -n "${EXPECTED_PROVIDER:-}" ] || refuse "EXPECTED_PROVIDER is missing, so the commit trailer cannot be checked"
+  [ -n "${EXPECTED_TRAILER:-}" ] || refuse "EXPECTED_TRAILER is missing, so the commit trailer cannot be checked"
+  want_email=""
+  if [ "$EXPECTED_PROVIDER" != anthropic ]; then
+    here="$(cd "$(dirname "$0")" && pwd)"
+    want_email="$("$here/agent-build-trailer.sh" author-email "$EXPECTED_PROVIDER" placeholder-model)" \
+      || refuse "the expected author address for provider ${EXPECTED_PROVIDER} could not be built"
+    [ -n "$want_email" ] || refuse "the expected author address is empty"
+  fi
+  for c in $(git rev-list "${start}..${tip}"); do
+    msg="$(git log -1 --format=%B "$c")"
+    if [ "$EXPECTED_PROVIDER" != anthropic ]; then
+      # No pipe here: under pipefail a `printf | grep -q` of a large message reads as no match.
+      lmsg="$(printf '%s' "$msg" | tr '[:upper:]' '[:lower:]')"
+      case "$lmsg" in *noreply@anthropic.com*) refuse "commit ${c} carries noreply@anthropic.com on a run that is not Anthropic" ;; esac
+      # No Co-Authored-By at all on a run that is not Anthropic (#1431): any address, any place in
+      # the message. The expected last line is a Model: line, never a Co-Authored-By one.
+      case "$lmsg" in *co-authored-by*) refuse "commit ${c} carries a Co-Authored-By trailer on a run that is not Anthropic" ;; esac
+      ae="$(git log -1 --format=%ae "$c")"
+      ce="$(git log -1 --format=%ce "$c")"
+      case "$(printf '%s' "$ae" | tr '[:upper:]' '[:lower:]')" in *anthropic.com*) refuse "commit ${c} has an Anthropic author email on a run that is not Anthropic" ;; esac
+      case "$(printf '%s' "$ce" | tr '[:upper:]' '[:lower:]')" in *anthropic.com*) refuse "commit ${c} has an Anthropic committer email on a run that is not Anthropic" ;; esac
+      # Any other address is refused too (#1399 ruling 6): author and committer must be exactly the
+      # one value the trailer script holds. The model id is only a placeholder for that lookup.
+      [ "$ae" = "$want_email" ] || refuse "commit ${c} has an author email that is not ${want_email} on a run that is not Anthropic"
+      [ "$ce" = "$want_email" ] || refuse "commit ${c} has a committer email that is not ${want_email} on a run that is not Anthropic"
+    fi
+    last="${msg##*$'\n'}"
+    [ "$last" = "$EXPECTED_TRAILER" ] || refuse "commit ${c} does not end with the expected trailer line"
+  done
 fi
 
 echo "agent-build-check: ok, ${count} commit(s) after ${start}" >&2

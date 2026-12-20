@@ -1,0 +1,80 @@
+name: Agent autopilot
+# Drives the agent PR loop unattended (docs/AGENT_BUILDS.md, "Autopilot (GitHub)"): every 15 minutes
+# one pass of scripts/agent-autopilot.sh moves each open agent PR one step (rerun a red check, record
+# the precheck status, dispatch a pre-review, a paid review, a fix round or the merge gate) and starts
+# the night queue's first rounds. It makes no model call itself.
+#
+# Kill switch: the job runs only while the repository variable AUTOPILOT is exactly `on`; any other
+# value (or none) skips it. Turn it off with: gh variable set AUTOPILOT --body off
+#
+# Trust: the job holds `contents: read` only. Every write (a dispatch, a status, an issue body, a
+# label) goes through the AUTOPILOT_TOKEN secret, a fine-grained token of the owner for this
+# repository: the build and review gates require the owner as the actor, so the workflow token cannot
+# dispatch them. An empty secret fails the run closed. The checkout keeps no credentials; the
+# precheck fetches the public branches anonymously and runs with no token in its environment.
+# The script and this file come from main, never from an agent branch.
+#
+# Every action is pinned to a full commit SHA, the version in the trailing comment.
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: "true: print what the pass would do and change nothing"
+        type: boolean
+        default: false
+
+# Nothing is granted by default; the job names what it needs.
+permissions: {}
+
+# One pass at a time; a pass that starts while one runs waits, it does not cancel it.
+concurrency:
+  group: agent-autopilot
+  cancel-in-progress: false
+
+jobs:
+  pass:
+    name: One autopilot pass
+    if: vars.AUTOPILOT == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Note the start
+        run: echo "PASS_START=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          # The precheck diffs and merges each PR against its base, so it needs the history.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: One pass
+        env:
+          GH_TOKEN: ${{ secrets.AUTOPILOT_TOKEN }}
+          AUTOPILOT_LEAK_EXTRA: ${{ secrets.AUTOPILOT_LEAK_EXTRA }}
+          REPO: ${{ github.repository }}
+          AUTOPILOT: ${{ vars.AUTOPILOT }}
+          GATE: ${{ vars.GATE }}
+          AGENT_OPENROUTER_MODEL: ${{ vars.AGENT_OPENROUTER_MODEL }}
+          MAX_BUILDS: ${{ vars.AUTOPILOT_MAX_BUILDS }}
+          NIGHT_PAID_CAP: ${{ vars.AUTOPILOT_PAID_CAP }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry && 'true' || 'false' }}
+        run: bash scripts/agent-autopilot.sh
+      # GitHub's timer is best effort: on 2026-12-18 it started 2 of about 36 passes while the account's
+      # runners were busy. So each pass starts the next one, at least 8 minutes after it began (about
+      # 7 passes an hour, well under the token's API limit). The timer above stays as the restart if a
+      # chain breaks; the concurrency group keeps at most one pass running and one waiting, so chains
+      # never pile up. A dry run starts nothing, and the kill switch (AUTOPILOT not `on`) skips the next
+      # pass's job, which ends the chain.
+      - name: Start the next pass
+        if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.dry) }}
+        env:
+          GH_TOKEN: ${{ secrets.AUTOPILOT_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          wait=$(( PASS_START + 480 - $(date +%s) ))
+          if [ "$wait" -gt 0 ]; then sleep "$wait"; fi
+          gh api -X POST "repos/${REPO}/actions/workflows/agent-autopilot.yml/dispatches" -f ref=main -f "inputs[dry]=false"

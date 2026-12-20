@@ -14,9 +14,10 @@ fail() { echo "FAIL: $1" >&2; exit 1; }
 # says so); there is no skip.
 img="$(awk '/- name: Build or load the test image/{f=1;next} f&&/- name:/{exit} f' "$W")"
 [ -n "$img" ] || fail "no image step"
-printf '%s\n' "$img" | grep -q 'scripts/in-test-image.sh image' || fail "image step does not run the script"
+printf '%s\n' "$img" | grep -q 'agent-build-cache-key.sh" image-load' || fail "image step does not run the image-load mode (#1449), which runs the base's in-test-image.sh"
 printf '%s\n' "$img" | grep -Eq '\[ -[fx] |test -[fx] |else' && fail "image step still skips an old base"
-printf '%s\n' "$img" | grep -q 'trusted/' && fail "image step runs the trusted copy against the work tree"
+printf '%s\n' "$img" | grep -q 'trusted/scripts/in-test-image' && fail "image step runs the trusted copy of in-test-image.sh against the work tree"
+grep -q '"\${work}/scripts/in-test-image.sh"\|\./scripts/in-test-image.sh image' "$here/agent-build-cache-key.sh" || fail "image-load does not run the base's own in-test-image.sh"
 grep -q 'the image is built on first use' "$W" && fail "the old-base skip is still logged"
 grep -q 'merge .*origin/feat/audit-report-export.* first' "$P" && fail "the prompt still tells the agent to merge feat first"
 # The one merge exception: a MERGE ROUND heading names the only branch the agent may merge.
@@ -26,6 +27,47 @@ grep -Eq 'Never a plain merge commit|never a plain merge commit' "$P" || fail "t
 grep -q 'fetch-depth: 0' "$W" || fail "the work checkout does not fetch every branch"
 grep -q 'Merge rounds squash-merge' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not say merge rounds squash-merge"
 grep -q 'merge round whose PR branch itself changes protected paths is refused' "$here/../docs/AGENT_BUILDS.md" || fail "docs lack the protected-path merge round sentence"
+
+# The precheck line (#1416) and the branch self-check (#1418): each paragraph is pinned by a phrase,
+# so a later edit cannot drop one silently. The prompt is wrapped, so its lines are joined first.
+PN="$(tr '\n' ' ' < "$P" | tr -s ' ')"
+while IFS= read -r phrase; do
+  printf '%s' "$PN" | grep -qF -- "$phrase" || fail "the prompt lost: $phrase"
+done <<'PHRASES'
+bash .agent-out/agent-build-precheck.sh <start-commit> HEAD .agent-out/pr-summary.md
+After your last commit, with the summary written
+run again until it exits 0 or 3
+Exit 3 means warnings only
+they never block the PR and are fixed later as debt
+by amending your own last commit with `git commit --amend`
+Never rewrite the start commit or anything before it
+commit, write the summary, then the mutant proofs of the branch table, then the precheck last
+they run only if time is left and never past the stop line
+the stop line does not skip it: run it even after the stop line has passed
+Exit 1 means a blocking hit
+If a hit is a real false hit, quote it under `Not done` with why
+is "met" only when a pasted output line shows it
+write "not met"
+Branches: list every new `match` arm, `if` or `else` branch, early return and fallback
+run the test by filter, paste the failing line and then restore the code
+run `git diff` on that file and confirm it matches what it was before the mutant
+A mutant left in place is the worst outcome, worse than a missing proof
+A branch with no test that fails this way is not done
+Prove at most 8 branches by mutant per build
+error, refusal and fallback branches first
+marked "test named, mutant not run"
+Fix round: change only what the round lists
+gets the same branch line and mutant
+an answer with neither counts as "not checked"
+PHRASES
+# The publish job records the commit status, so it needs statuses: write. The agent job copies the
+# trusted precheck into .agent-out, because the base it builds on may not have the script.
+pub="$(awk '/^  publish:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$W")"
+[ -n "$pub" ] || fail "no publish job"
+printf '%s\n' "$pub" | grep -q '^      statuses: write' || fail "the publish job lacks statuses: write"
+grep -q 'cp "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-precheck.sh" .agent-out/agent-build-precheck.sh' "$W" || fail "the agent job does not copy the trusted precheck into .agent-out"
+grep -q 'agent-precheck' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not describe the agent-precheck status"
+grep -q 'branch table' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not describe the branch table"
 
 # The report job.
 job="$(awk '/^  report:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$W")"
@@ -51,11 +93,24 @@ pub="$(awk '/^  publish:/{f=1;print;next} f&&/^  [a-z]/{exit} f' "$W")"
 printf '%s\n' "$pub" | grep -q '^      actions: write$' || fail "publish job lacks actions: write"
 [ "$(grep -c 'actions: write' "$W")" -eq 1 ] || fail "actions: write appears outside the publish job (or twice)"
 PUB="$here/agent-build-publish.sh"
-grep -q 'for wf in ci.yml ui-checks.yml script-tests.yml' "$PUB" || fail "publish script does not dispatch the three workflows"
+grep -q 'for wf in ci.yml script-tests.yml; do' "$PUB" || fail "publish script does not dispatch CI and Script tests"
+# UI checks run after the pre-review approves (owner, 2026-12-18), so publish never names them in a dispatch
+if grep -q 'for wf in .*ui-checks.yml' "$PUB"; then fail "publish script dispatches ui-checks.yml (it runs after the pre-review approves)"; fi
 grep -q 'gh workflow run "\$wf" --repo "\$REPO" --ref "\$branch"' "$PUB" || fail "publish script does not dispatch on the agent branch"
 dispatch="$(grep -n 'gh workflow run' "$PUB" | head -1 | cut -d: -f1)"
 created="$(grep -n 'gh pr create' "$PUB" | head -1 | cut -d: -f1)"
 [ "$dispatch" -gt "$created" ] || fail "the dispatch is not after the PR creation"
+# Red first (#1395): dispatched on a trusted grader ref (main or feat, by a fixed rule, never the base input), with the PR number and the head sha, as a separate
+# non-fatal dispatch. scripts/red-first* is a protected path, in the check and in the builder's prompt.
+grep -q 'gh workflow run red-first.yml --repo "\$REPO" --ref "\$grader_ref" -f "pr=' "$PUB" || fail "publish script does not dispatch red-first.yml on the trusted grader ref with pr"
+grep -q 'gh workflow run red-first.yml.*--ref "\$BASE"' "$PUB" && fail "red-first.yml is dispatched on the build's base input"
+grep -q 'grader_ref=feat/audit-report-export' "$PUB" || fail "the trusted grader ref rule does not name feat/audit-report-export"
+grep -q -- '-f "head=' "$PUB" || fail "publish script does not pass head to red-first.yml"
+grep -A6 'gh workflow run red-first.yml' "$PUB" | grep -q '::warning::' || fail "a failed red-first dispatch does not log a warning"
+grep -A6 'gh workflow run red-first.yml' "$PUB" | grep -q 'status=1' && fail "a failed red-first dispatch fails the publish"
+grep -q 'scripts/red-first\*' "$here/agent-build-check.sh" || fail "agent-build-check.sh does not protect scripts/red-first*"
+grep -q 'scripts/red-first\*' "$here/../ci/agent-build/prompt.md" || fail "the builder prompt does not list scripts/red-first* as off limits"
+grep -q 'red-first.yml' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not mention the red-first dispatch"
 grep -A8 'gh workflow run' "$PUB" | grep -q '::warning::' || fail "a failed dispatch does not log a warning"
 grep -A6 'gh workflow run' "$PUB" | grep -q 'status=1' && fail "a failed dispatch fails the publish"
 grep -q 'ci.yml' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not mention the CI dispatch"
@@ -64,6 +119,82 @@ awk '/^on:/{f=1;next} f&&/^[a-z]/{exit} f' "$CI" | grep -Eq '^  workflow_dispatc
 grep -q 'workflow_dispatch' "$here/../docs/NEXTEST_GATE.md" || fail "NEXTEST_GATE.md does not mention the dispatch trigger"
 # No ci.yml job may skip on the event name: a dispatch run must run the full set.
 grep -Eq "github\.event_name" "$CI" && fail "ci.yml branches on the event name, so a dispatch run could skip jobs"
+
+# Test scope and a real deadline (#1407). The limit is one named value in the run step; the timeout
+# and the deadline the agent sees both come from it, and the deadline goes through env -i.
+D="$here/../docs/AGENT_BUILDS.md"
+R="$here/../ci/agent-review/prompt.md"
+runstep="$(awk '/- name: Run the agent/{f=1;next} f&&/^      - name:/{exit} f' "$W")"
+[ -n "$runstep" ] || fail "no run step"
+printf '%s\n' "$runstep" | grep -q 'AGENT_LIMIT_MINUTES: *"*150"*$' || fail "the run step has no AGENT_LIMIT_MINUTES value of 150"
+printf '%s\n' "$runstep" | grep -q 'timeout --signal=INT --kill-after=60 "\${AGENT_LIMIT_MINUTES}m"' || fail "timeout does not read AGENT_LIMIT_MINUTES"
+[ "$(printf '%s\n' "$runstep" | grep -v '^ *#' | grep -c '150')" -eq 1 ] || fail "150 appears more than once in the run step (one source only)"
+[ "$(grep -v '^ *#' "$W" | grep -c '150m')" -eq 0 ] || fail "a literal 150m is left in the workflow"
+printf '%s\n' "$runstep" | grep -q 'AGENT_DEADLINE_EPOCH=' || fail "the deadline is not passed through env -i"
+envi="$(printf '%s\n' "$runstep" | awk '/env -i/{f=1} f&&/claude --bare/{exit} f')"
+printf '%s\n' "$envi" | grep -q 'AGENT_DEADLINE_EPOCH="\$AGENT_DEADLINE_EPOCH"' || fail "AGENT_DEADLINE_EPOCH is not in the env -i list"
+printf '%s\n' "$runstep" | grep -q 'the deadline could not be computed' || fail "no refusal when the deadline is missing"
+dl_line="$(printf '%s\n' "$runstep" | grep -n 'the deadline could not be computed' | head -1 | cut -d: -f1)"
+claude_line="$(printf '%s\n' "$runstep" | grep -n 'claude --bare' | head -1 | cut -d: -f1)"
+[ "$dl_line" -lt "$claude_line" ] || fail "the deadline refusal is not before the agent starts"
+# Each refusal message is followed (within three lines) by the failed status and an exit, so the
+# agent never starts after it.
+for msg in 'the deadline could not be computed' 'the commit trailer could not be built'; do
+  after="$(printf '%s\n' "$runstep" | grep -A3 "$msg")"
+  printf '%s\n' "$after" | grep -q 'echo 1 > "\$STATUS_FILE"' || fail "the refusal '$msg' does not write a failed status"
+  printf '%s\n' "$after" | grep -Eq 'exit 0' || fail "the refusal '$msg' does not stop the step"
+done
+# The prompt: order of work, the stop line, the scope.
+grep -q 'AGENT_DEADLINE_EPOCH' "$P" || fail "the prompt does not name AGENT_DEADLINE_EPOCH"
+grep -q 'fewer than 40 minutes remain' "$P" || fail "the prompt has no 40 minute stop line"
+grep -q 'start no new test run' "$P" || fail "the prompt does not say to start no new test run"
+grep -q 'Order of work' "$P" || fail "the prompt has no order of work"
+for crate in camerata-server camerata camerata-ui; do
+  grep -qE "Never a whole-crate run of .*\`$crate\`" "$P" || fail "the prompt does not forbid a whole-crate run of $crate"
+done
+grep -q 'cargo test --locked -p <crate> <module path or test name>' "$P" || fail "the prompt lacks the filter form"
+grep -q 'No filter named means no click-through' "$P" || fail "the prompt lacks the click-through filter rule"
+grep -q 'clippy with `-D warnings`' "$P" || fail "the prompt lacks the clippy rule"
+grep -q 'Full suite left to CI\.' "$P" || fail "the prompt lacks the line 'Full suite left to CI.'"
+grep -q 'never says "all tests pass"' "$P" || fail "the prompt allows an all-tests-pass claim"
+grep -q 'A CI red is fixed in the next round' "$P" || fail "the prompt does not say a CI red is fixed in the next round"
+# The merge round: the red-first tests and the filtered tests for the files the conflicts touched.
+grep -q 'run the red-first tests of the story and the filtered tests for the files the conflicts touched' "$P" || fail "the merge round scope is missing"
+grep -q 'run the tests and commit the' "$P" && fail "the merge round still says only 'run the tests'"
+# The review prompt and the docs.
+grep -q 'Full suite not run' "$R" || fail "the review prompt does not mention the full suite"
+grep -q 'a missing red-first run or a missing filter for a changed module still is' "$R" || fail "the review prompt does not keep the red-first and filter findings"
+# The OpenRouter section no longer describes a co-author trailer (#1399): it points to the attribution section.
+grep -q 'co-author trailer names the model' "$D" && fail "docs still say the co-author trailer names the model"
+grep -q '^## Test scope and time limit' "$D" || fail "docs lack the Test scope and time limit section"
+for want in AGENT_DEADLINE_EPOCH 'AGENT_LIMIT_MINUTES' '150 minutes' '40 minutes' 'Full suite left to CI' 'camerata-server' 'No filter named means no click-through'; do
+  grep -qF "$want" "$D" || fail "docs lack '$want'"
+done
+
+# Attribution (#1399): the workflow builds the trailer, the builder copies it, the publish check refuses
+# anything else.
+printf '%s\n' "$runstep" | grep -q 'agent-build-trailer.sh" commit' || fail "the run step does not build the trailer with agent-build-trailer.sh"
+printf '%s\n' "$runstep" | grep -q 'the commit trailer could not be built' || fail "no refusal when the trailer cannot be built"
+printf '%s\n' "$envi" | grep -q 'AGENT_COMMIT_TRAILER="\$AGENT_COMMIT_TRAILER"' || fail "AGENT_COMMIT_TRAILER is not in the env -i list"
+printf '%s\n' "$runstep" | grep -q 'end every commit with exactly this line' || fail "the head line does not hand over the exact trailer"
+printf '%s\n' "$runstep" | grep -q 'use it in the Co-Authored-By trailer' && fail "the head line still tells the builder to write its own Co-Authored-By"
+grep -q 'AGENT_COMMIT_TRAILER' "$P" || fail "the prompt does not name AGENT_COMMIT_TRAILER"
+grep -q 'never write an address of your own' "$P" || fail "the prompt allows an address of the builder's own"
+grep -q 'noreply@anthropic.com' "$P" && fail "the prompt still shows an Anthropic address as an example"
+grep -q 'EXPECTED_TRAILER' "$PUB" || fail "publish does not pass the expected trailer to the check"
+grep -q 'EXPECTED_PROVIDER' "$PUB" || fail "publish does not pass the provider to the check"
+grep -q 'agent-build-trailer.sh' "$PUB" || fail "publish does not build the lines with agent-build-trailer.sh"
+[ "$(grep -c 'git config user.email "' "$W")" -eq 2 ] || fail "expected exactly two git config user.email lines in the workflow"
+grep 'git config user.email "' "$W" | grep -qv 'agent-build-trailer.sh" author-email' && fail "a git config user.email line does not use the script"
+[ "$(grep -c 'git config user.name "' "$W")" -eq 2 ] || fail "expected exactly two git config user.name lines in the workflow"
+grep 'git config user.name "' "$W" | grep -qv 'agent-build-trailer.sh" author-name' && fail "a git config user.name line does not use the script"
+grep -q 'user.email "noreply@anthropic.com"' "$W" && fail "the workflow still hard-codes the Anthropic author address"
+grep -q 'agent-build@camerata.invalid' "$D" || fail "docs lack the non-Anthropic author address"
+grep -q 'camerata-agent@users.noreply.github.com' "$D" && fail "docs still name the old users.noreply author address"
+grep -q 'RFC 2606' "$D" || fail "docs do not say why the author address ends in .invalid"
+grep -q '^## Commit attribution' "$D" || fail "docs lack the Commit attribution section"
+grep -qF 'Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter' "$D" || fail "docs lack the openrouter example"
+grep -qF 'Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>' "$D" || fail "docs lack the Anthropic example"
 
 # Every run: block parses as bash.
 tmpd="$(mktemp -d)"
@@ -82,4 +213,12 @@ for f in "$tmpd"/run*.sh; do
 done
 [ "$(ls "$tmpd"/run*.sh 2>/dev/null | wc -l)" -ge 5 ] || fail "run-block extraction found too few blocks"
 rm -rf "$tmpd"
+# The short jobs run on x64 so they never wait behind the arm builds (owner, 2026-12-18); the agent
+# job stays on arm, where its build cache lives.
+for job in gate publish report; do
+  awk -v j="  ${job}:" '$0 == j { on = 1; next } on && /^  [a-z_-]+:$/ { on = 0 } on && /runs-on:/ { print; exit }' "$W" \
+    | grep -q 'runs-on: ubuntu-latest' || fail "the $job job does not run on ubuntu-latest (x64)"
+done
+awk '$0 == "  agent:" { on = 1; next } on && /^  [a-z_-]+:$/ { on = 0 } on && /runs-on:/ { print; exit }' "$W" \
+  | grep -q 'runs-on: ubuntu-24.04-arm' || fail "the agent job left the arm runners"
 echo "OK: agent-build workflow text tests passed"
