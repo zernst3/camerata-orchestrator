@@ -14,7 +14,7 @@
 //! (see [`Site`]). Nothing else in the review tree is: not the rest of `group_semantic`, not
 //! `write_links` (its same-line pair loop is skipped for a line with `SAME_LINE_PAIR_CAP` rows or
 //! more, so a constant bounds it), not the tree assembly and not the keying. A quadratic loop in
-//! any of those is guarded only by the 600 s watchdog on each pass in the scale test.
+//! any of those is guarded only by the 120 s watchdog in the scale test.
 //!
 //! The grouping and the collapse run on the calling thread, so a test reads exactly the work its
 //! own call made, whatever else the test binary runs in parallel.

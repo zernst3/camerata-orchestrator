@@ -4,8 +4,11 @@
 //! What the check covers: the comparisons the collapse makes between a row and its followers, and
 //! the pairs the grouping offers to the same-cause test (`work_count`), at three sizes. What it
 //! does not cover: the rest of `group_semantic`, `write_links`, the tree assembly and the keying
-//! make no counted comparison. A quadratic loop added there meets only the 600 s watchdog on
-//! each pass, which stops a hang and is no speed check.
+//! make no counted comparison. A quadratic loop added there meets only the 120 s watchdog at the
+//! end of the test, which stops a hang and is no speed check.
+
+//! Since #1021 each pass runs on its own thread under a 600 s watchdog that replaces that 120 s
+//! bound and only stops a hang.
 
 use std::time::Instant;
 
@@ -14,6 +17,12 @@ use super::*;
 use crate::onboard::Finding;
 
 const ROWS: usize = 30_000;
+
+/// A loose watchdog over each pass: it only stops a pass that would otherwise run on, never a
+/// speed bound (#1021); the speed check is the counted work. A pass takes about 5 s (15,000
+/// rows) and 10 s (30,000) in a debug build when quiet, and one took 204 s under 16 busy loops on
+/// 4 cores, so the old 120 s line failed with no bug; 600 s is the test budgets' value.
+const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// 30,000 rows over 1,400 ordinary files (about 20 each), plus one 2,000-row generated file (the
 /// large-file path), over 40 rules (a quarter of them model-named), with captured objects shared
@@ -73,18 +82,12 @@ fn synthetic_report(n: usize) -> Vec<Finding> {
     rows
 }
 
-/// A loose watchdog over each pass: it only stops a pass that would otherwise run on, never a
-/// speed bound (#1021); the speed check is the comparison counts. A pass takes about 5 s (15,000
-/// rows) and 10 s (30,000) in a debug build when quiet, and one took 204 s under 16 busy loops on
-/// 4 cores, so the old 120 s line failed with no bug; 600 s is the test budgets' value.
-const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(600);
-
-/// One pass of the pipeline over `n` rows on its own thread under [`WATCHDOG`]. The rows are
-/// built on the test thread; the work and the count run on the worker thread (the count is per
-/// thread). Returns the pass's wall time (for the log only, never asserted) and the counts.
 fn run(n: usize) -> (std::time::Duration, [u64; 2]) {
     let rows = synthetic_report(n);
     assert_eq!(rows.len(), n);
+    // One pass of the pipeline over `n` rows on its own thread under `WATCHDOG`. The rows are
+    // built on the test thread; the work and the count run on the worker thread (the count is per
+    // thread). Returns the pass's wall time (for the log only, never asserted) and the counts.
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let tools = ToolMap::builtin();
@@ -228,12 +231,15 @@ fn assert_linear(site: &str, [smallest, middle, largest]: [u64; 3]) {
 fn thirty_thousand_rows_collapse_group_and_build_a_tree_in_linear_work() {
     let (_, quarter) = run(ROWS / 4);
     let (_, half) = run(ROWS / 2);
-    let (_, full) = run(ROWS);
+    let (full_time, full) = run(ROWS);
     for (k, site) in SITES.iter().enumerate() {
         assert_linear(site, [quarter[k], half[k], full[k]]);
     }
-    // The growth is proved by the counts above, never by a clock, so a loaded machine cannot
-    // fail it; each pass runs under the loose 600 s watchdog that only stops a hang.
+    // Not a speed check: a watchdog far above the time it takes (about 15 s in a debug build),
+    // which only stops a run that hangs. The growth is proved by the counts above, never by a
+    // clock, so a loaded machine cannot fail it.
+    // The pass time is logged by `run`; the 600 s watchdog is the only time bound (#1021).
+    let _ = full_time;
 }
 
 /// The counts of a made-up cost `cost(rows)` at the three sizes the scale test runs.

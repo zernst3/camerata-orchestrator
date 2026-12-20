@@ -8667,8 +8667,11 @@ overshoot is 123 for the collapse and 1,167 for the grouping), and the second do
 count does not depend on the load of the machine. Scope: only those two loops are counted. The rest
 of `group_semantic`, `write_links` (its same-line pair loop is skipped for a line with
 `SAME_LINE_PAIR_CAP` (64) rows or more, so a constant bounds it), the tree assembly and the keying
-are not, and a quadratic loop added there is guarded only by the test's 600 s watchdog, which stops
+are not, and a quadratic loop added there is guarded only by the test's 120 s watchdog, which stops
 a hang and is never a speed check. A count over the whole pipeline is a separate follow-up.
+
+Since #1021 each pass of the scale test runs on its own thread under a 600 s watchdog that
+replaces that 120 s bound and only stops a hang.
 
 The rows connected by those pairs form components. Inside one rule node, a component of two or more
 rows becomes a rule group (`sub:<rule>/<n>`, ordinals handed out by `SubgroupAllocator`, so ids are
@@ -13691,7 +13694,7 @@ same patterns; none keeps a wall time, and each new check fails on the regressio
   pid must be gone afterwards (the kill). The four tries are proven by the retry waits; 1 to 4 pids
   are accepted, since a try's shell may not reach its `echo` inside its 1 s window under load.
 - `review_tree/scale_tests.rs` (30,000 rows within 3.5 times the wall time of 15,000): the
-  counted bound of #1174 (the comparison counts at 7,500, 15,000 and 30,000 rows, see section
+  counted bound of #1174 (the work counts at 7,500, 15,000 and 30,000 rows, see section
   6l), which replaced the wall-time ratio. The old 120 s line checked the time after the pass and
   failed with no bug under load (one 15,000 row pass took 204 s), so each pass now runs on its own
   thread under a 600 s watchdog that only stops a hang.
