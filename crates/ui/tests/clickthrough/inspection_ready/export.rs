@@ -6,10 +6,12 @@
 //!   in it.
 //!
 //! The rows are found from what the inspection produced (the gate lists them), never from fixture
-//! ids typed here. Clearing the gate by hand, in the tree, is the next file's click-through.
+//! ids typed here. The gate is cleared in the tree ([`clear_the_gate_in_the_tree`], which
+//! `export_after_run` proves on its own).
 
 use std::io::Read;
 
+use super::export_after_run::clear_the_gate_in_the_tree;
 use crate::full_app::INSPECTION;
 use crate::support::{get_json, js_str, Seed, Stack};
 use crate::{finish_export, start_export, workbook_text, zip_names};
@@ -98,28 +100,15 @@ fn the_cost_reads_the_same_in_the_nav_meter_actual_cost_and_spent() {
     stack.assert_no_model_calls();
 }
 
-/// Run the inspection on the clean seed under the spend limit, then settle every row the gate
-/// holds with a decision posted to the server, as the setup of an export check: how the operator
-/// rules on those rows in the tree is the next file's click-through.
+/// Run the inspection on the clean seed under the spend limit, then decide every row the gate
+/// holds in the tree, as the operator does ([`clear_the_gate_in_the_tree`]).
 fn run_and_clear_the_gate(stack: &Stack) {
     stack.open_project("Acme Portal", &INSPECTION);
     stack.propose_rules();
     stack.press_inspect();
     stack.inspect_with_limit(LIMIT);
     stack.start_and_finish();
-    for row in stack.gate_held() {
-        let (status, body) = crate::support::post_json(
-            &format!("{}/api/projects/{}/decisions", stack.server, stack.project),
-            &serde_json::json!({
-                "scope": "site",
-                "key": row["key"],
-                "state": "confirmed",
-                "reason": "the credential literal is a real one and is rotated",
-            }),
-        );
-        assert_eq!(status, 200, "the decision was refused: {body}");
-    }
-    assert!(stack.gate_held().is_empty(), "the gate is clear");
+    clear_the_gate_in_the_tree(stack);
 }
 
 #[test]

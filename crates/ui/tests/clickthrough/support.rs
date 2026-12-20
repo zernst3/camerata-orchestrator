@@ -1100,32 +1100,21 @@ impl Stack {
     }
 
     /// Type `value` into the first field matching `selector`, replacing what it held, and wait
-    /// until the field has held it for a moment: the key presses reach the page after the call
-    /// returns, and the liveview round trip of each key can briefly put an earlier value back, so
-    /// a press or a read made at once would see a half-typed or empty field (#1193).
+    /// until the page shows the field holding it: the key presses reach the page after the call
+    /// returns, so a press or a read made at once would see a half-typed or empty field (#1193).
+    /// A caller that needs the page to have acted on the value waits for that effect (a button
+    /// switched on, a line shown), not for a pause.
     #[allow(dead_code)]
     pub fn enter(&self, selector: &str, value: &str) {
         self.type_into(selector, "", value);
-        let read = format!("document.querySelector({}).value", js_str(selector));
-        let start = Instant::now();
-        let mut held_since: Option<Instant> = None;
-        loop {
-            if self.js_string(&read) == value {
-                let since = *held_since.get_or_insert_with(Instant::now);
-                if since.elapsed() >= Duration::from_millis(400) {
-                    return;
-                }
-            } else {
-                held_since = None;
-            }
-            if start.elapsed() > PATIENCE {
-                panic!(
-                    "timed out waiting for {selector} to hold {value:?}; it holds {:?}",
-                    self.js_string(&read)
-                );
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        self.wait_for(
+            &format!("{selector} to hold {value:?}"),
+            &format!(
+                "document.querySelector({}).value === {}",
+                js_str(selector),
+                js_str(value)
+            ),
+        );
     }
 
     /// Clear the first field matching `selector` as a person does: focusing selects what it

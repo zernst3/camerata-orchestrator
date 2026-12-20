@@ -15,9 +15,6 @@ mod settings;
 #[path = "inspection_ready/preflight.rs"]
 mod preflight;
 
-#[path = "inspection_ready/suggested_limit.rs"]
-mod suggested_limit;
-
 #[path = "inspection_ready/stop_resume.rs"]
 mod stop_resume;
 

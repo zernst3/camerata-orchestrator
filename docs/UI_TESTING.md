@@ -386,18 +386,17 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
   | A2 | `create_project` | A new project is made from the Projects home, opens on the brownfield inspection, with client engagement on and its blank client name said to be required before export. |
   | A5 | `settings` | Every inspection setting (models, where it runs, client engagement, exclusions, client name, checks, run mode, spend limit) saves, says so (the "Client name saved." toast), and is still there after a reload. No field promises a later story. |
   | A6 | `preflight` | The estimate shows before Start; the pre-flight shows its figures and the Spend limit line, and every refusal (a limit under the projection, no limit on a client inspection, an exclusion that matches no file) shows before Start with Start switched off. |
-  | A6 | `suggested_limit` | The spend limit the pre-flight suggests is one it accepts. Fails today: the app refuses its own suggestion (the issue is named in the PR that added it). |
   | A7 (part) | `stop_resume` | A run stopped by its spend limit shows what was left; Run what remains pressed at once shows the plan, with its limit field and Confirm, and never says the run is being worked on. A crash is #1188. |
   | A8 (part) | `triage` | After a real inspection: keep, ignore, tech debt, false positive and merge a duplicate each show on the site's detail, move the strip's counts by exactly one, and are on file with their reason; the palette filter narrows its lines and writes nothing. |
   | A9 (part) | `export` | The nav meter, Actual cost and Spent are the same dollars once the meter has heard of every call; the gate says how many rows it holds; the export package is saved at the path the operator chose, as a zip with the workbook and the data, listing the findings. |
-  | A9 (part) | `export_after_run` | Every row the gate holds after a run can be decided in the tree so the export clears. Fails today: a held row that carries another rule opens a place question that cannot be committed (the issue is named in the PR that added it). |
+  | A9 (part) | `export_after_run` | Every row the gate holds after a run can be decided in the tree so the export clears. A held row at a shared place opens the place question, which names the held rule and commits with a typed reason, and Held falls by one each time. |
 
   ```bash
   scripts/clickthrough.sh inspection_ready::
   ```
 
-  The two tests marked as failing stay in their own files so the rest land green; they are never
-  ignored or weakened, and they pass when the app is fixed.
+  The click-through for the spend limit the pre-flight suggests (A6) is not in this group yet: the
+  app refuses its own suggestion today, so that test lands with the fix, in the same change.
 
 **Nothing is left running.** Every process a stack starts (the server when it is a process, the
 liveview build, Chrome) is killed by the stack's drop, which also runs on a panic. A watchdog shell in

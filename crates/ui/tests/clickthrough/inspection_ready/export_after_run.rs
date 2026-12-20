@@ -2,10 +2,10 @@
 //! could not clear alone, and the operator rules on each in the tree until the gate is clear and
 //! **Export product** shows.
 //!
-//! This click-through fails today (the issue named in the PR): a held row that carries another
-//! rule opens a place question that writes no record and cannot be committed, and the held row
-//! can be decided nowhere else in the tree, so the export stays blocked. It lives in its own file,
-//! and its own commit, so the other click-throughs of the step land green.
+//! A held row that shares its place with another rule opens the place question when it is
+//! Confirmed (#1200, fixed by PR 1209). The question names the held rule, takes a typed reason and
+//! commits, and the gate shrinks by that row. [`clear_the_gate_in_the_tree`] is that loop; the
+//! export click-through reuses it to get to a clear gate the way the operator does.
 
 use serde_json::Value;
 
@@ -43,47 +43,46 @@ fn open_to(stack: &Stack, nodes: &[Value], node: &str) {
     }
 }
 
-#[test]
-fn every_row_the_gate_holds_after_a_run_can_be_decided_in_the_tree_so_the_export_clears() {
-    let stack = Stack::open_app(CLEAN_INSPECT);
-    stack.open_project("Acme Portal", &INSPECTION);
-    stack.propose_rules();
-    stack.press_inspect();
-    stack.inspect_with_limit("50");
-    stack.start_and_finish();
-    let held = stack.gate_held();
-    assert!(
-        !held.is_empty(),
-        "the run leaves rows for the operator to decide"
-    );
-    stack.click("#review-open", "Review");
-    stack.wait_text(".triage-tab", "Tree");
-    stack.wait_for(
-        "the review to load",
-        "!T.has('.review-shell', 'Loading the')",
-    );
+/// What the Export panel says it holds: the number in "N held rows need a decision", 0 once the
+/// panel is not blocked.
+const BANNER_HELD: &str =
+    r"(m => m ? +m[1] : 0)(/(\d+) held rows? needs? a decision/.exec(T.text('.export-blocked')))";
 
-    // The operator rules on each held row in the tree, by name, and the gate clears.
+/// Open Review and decide every row the release gate holds, in the tree, as the operator does:
+/// find the row, open its detail, press Confirmed, answer the place question when its place is
+/// shared (it names the held rule and takes a typed reason) and wait for the Export panel to say
+/// one row fewer is held. The loop ends when the gate is clear and **Export product** shows.
+///
+/// The run must have finished and left rows held.
+pub fn clear_the_gate_in_the_tree(stack: &Stack) {
     stack.click("#review-open", "Review");
     stack.wait_text(".triage-tab", "Tree");
     stack.wait_for(
         "the review to load",
         "!T.has('.review-shell', 'Loading the')",
     );
+    stack.wait_for(
+        "the Export panel to say what it holds",
+        &format!("{BANNER_HELD} > 0"),
+    );
+    let mut remaining = stack.js(BANNER_HELD).as_u64().expect("a held count");
+    let held_at_first = remaining;
     // A row that shares its place with another rule asks one question first (what the ruling
-    // covers); a held rule is left out of it and is decided alone on its own row. So the loop
-    // takes the first row the gate still holds each time, and the gate must shrink each time.
-    let mut remaining = held.len();
-    let mut guard = 0;
+    // covers). The loop takes the first row the gate still holds each time, and the panel's count
+    // must fall each time.
+    let mut guard = 0u64;
     while let Some(row) = stack.gate_held().first().cloned() {
         guard += 1;
-        assert!(guard <= held.len() * 2, "the gate is not clearing: {row}");
+        assert!(
+            guard <= held_at_first * 2,
+            "the gate is not clearing: {row}"
+        );
         let tree = get_json(&format!("{}/review/tree", stack.api));
         let nodes = tree["nodes"].as_array().expect("nodes").clone();
         let node = row["node_id"]
             .as_str()
             .expect("the held row names its node");
-        open_to(&stack, &nodes, node);
+        open_to(stack, &nodes, node);
         let place = format!("{}:{}", row["path"].as_str().unwrap(), row["line"]);
         stack.wait_for("the sub-group's sites", "T.count('.site-row') > 0");
         stack.click(".site-row .col-loc", &place);
@@ -101,30 +100,40 @@ fn every_row_the_gate_holds_after_a_run_can_be_decided_in_the_tree_so_the_export
                 "the place question",
                 "T.count('.queue-reason-prompt') === 1",
             );
+            let question = stack.text(".queue-reason-prompt");
             assert!(
-                !stack.js_bool("document.querySelector('.queue-prompt-commit').disabled"),
-                "the place question for {place} cannot be committed, so the row stays held: {}",
-                stack.text(".queue-reason-prompt")
+                !question.contains("writes no rule records"),
+                "the place question for {place} writes nothing: {question}"
+            );
+            assert!(
+                question.contains(
+                    row["rule_id"]
+                        .as_str()
+                        .expect("the held row names its rule")
+                ),
+                "the place question for {place} does not name the held rule: {question}"
             );
             stack.enter(
                 ".queue-reason-prompt .queue-reason-input",
                 "the credential literal is a real one and is rotated",
             );
+            stack.wait_for(
+                "the question to be committable",
+                "!document.querySelector('.queue-prompt-commit').disabled",
+            );
             stack.click(".queue-reason-prompt .queue-prompt-commit", "");
         }
-        let start = std::time::Instant::now();
-        while stack.gate_held().len() >= remaining {
-            assert!(
-                start.elapsed() < std::time::Duration::from_secs(20),
-                "deciding {place} did not release a row; the gate still holds {}",
-                stack.gate_held().len()
-            );
-            std::thread::sleep(std::time::Duration::from_millis(100));
+        stack.wait_for_reporting(
+            &format!("deciding {place} to release a row"),
+            &format!("{BANNER_HELD} < {remaining}"),
+            |s| format!("\nthe gate still holds {} rows", s.gate_held().len()),
+        );
+        remaining = stack.js(BANNER_HELD).as_u64().expect("a held count");
+        if remaining > 0 {
+            // Shut the sub-group again so the next place is not one of two with the same name.
+            let chevron = format!(".tree-node[data-node=\"{}\"] .tree-chevron", token(node));
+            stack.click(&chevron, "");
         }
-        remaining = stack.gate_held().len();
-        // Shut the sub-group again so the next place is not one of two with the same name.
-        let chevron = format!(".tree-node[data-node=\"{}\"] .tree-chevron", token(node));
-        stack.click(&chevron, "");
     }
     stack.wait_for(
         "the gate to clear",
@@ -134,6 +143,22 @@ fn every_row_the_gate_holds_after_a_run_can_be_decided_in_the_tree_so_the_export
         stack.gate_held().is_empty(),
         "the server agrees the gate is clear"
     );
+}
+
+#[test]
+fn every_row_the_gate_holds_after_a_run_can_be_decided_in_the_tree_so_the_export_clears() {
+    let stack = Stack::open_app(CLEAN_INSPECT);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.propose_rules();
+    stack.press_inspect();
+    stack.inspect_with_limit("50");
+    stack.start_and_finish();
+    assert!(
+        !stack.gate_held().is_empty(),
+        "the run leaves rows for the operator to decide"
+    );
+
+    clear_the_gate_in_the_tree(&stack);
 
     assert!(
         stack.js_bool("T.count('.export-clear .btn-run') === 1"),
