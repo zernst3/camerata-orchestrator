@@ -153,8 +153,143 @@ estimate, not the bill; the Anthropic console has the bill. The comment is poste
 when the agent made no commits, when it failed or timed out (the comment then says so and gives the
 exit code) and when the push or the PR creation failed.
 
+## The red-first job
+
+`.github/workflows/red-first.yml` proves red first for a story labelled `check:script` (#1267, epic
+#1265). The PO writes a `toml check-spec` block in the issue body at refinement; the job reads it,
+never the PR. It runs on a pull request whose linked issue (a closing keyword, or `Issue #N` in
+the PR body) has the label, and stops in seconds on every other pull request. A PR that links two
+`check:script` issues, or an issue with no spec or two specs, makes the job red.
+
+- `red_first = "base"`: the job checks out the merge base, adds only the PR's test files (every
+  changed file under a `tests/` folder, a fixture or snapshot included, and a `.rs` file named
+  `tests.rs`, `*_tests.rs` or `*_test.rs`) and runs
+  `new_tests`. Each must fail. A build error there counts as a failure, since a test of a new API
+  cannot compile on the base. Then it runs them on the head, where each must pass. Tests written
+  inline in a source file cannot be split from the fix, so such a story uses `mutant`.
+- `red_first = "mutant"`: it applies each `{ file, find, replace }` to the head. Each `find` must
+  match exactly once in its file, or the job fails; a mutant may not touch `.git` or `.github`.
+  The new tests must fail with the mutant (a mutant that does not compile is red, because it proves
+  nothing), then pass on the clean head.
+- A test that passes when it must fail turns the job red and the log names it. A test not found in
+  the run is red too.
+- Each test name is `binary::test` for an integration test or its full module path for a lib test.
+  Only letters, digits, `_` and `::` are accepted, because the names reach a nextest filterset. The
+  job tests only the crates that own the test files and the mutant files (`-p`), not the workspace.
+- The result is uploaded as the artifact `red-first-result-<head sha>`: `result.json` (`ok`, the
+  reason, each test's status on the first run and on the head, the mode, the issue and
+  `spec_sha256`), `plan.json` and both logs. `scripts/story-check.sh` (#1266) reads it. The hash
+  is the SHA-256 of the text between the fences with CRLF turned into LF, the last newline
+  included; story-check compares it with the PO's `check-spec sha256:` comment, the job does not.
+- Trust: `pull_request` and `workflow_dispatch`, never `pull_request_target`, no secret anywhere,
+  no `write` permission. The job that runs the PR's
+  code holds `contents: read` only (the `pull-requests` and `issues` read access that `gh` needs is
+  on the resolve job alone), and its checkout keeps no credentials. On a `pull_request` run the
+  helper scripts come from a separate checkout of the PR's base (`grader/`), and on a dispatched
+  run (agent PRs, below) from the trusted branch the run was started on. No `red-first.py`,
+  `red-first-run.sh` or `ci-*.sh` script is run from the PR's own copy, so a PR that edits
+  `scripts/red-first*` changes only the code under test, never the grading code. Two steps keep the
+  grader's folder out of the PR's reach: a step before the grader checkout fails the run when
+  `git ls-files grader` lists anything (a PR may not track a file under `grader/`), and in mutant
+  mode the restore is `git checkout -- . ':(exclude)grader'`, so it cannot put a tracked `grader/`
+  file back. Nothing from the PR's tree runs but the tests the story names and the build they need.
+- Limits that remain, with their controls:
+  - The build the tests need runs the PR's code before the verdict. A `build.rs` in a crate under test
+    runs during that build and could write to any file the job can write, `grader/` included, and so
+    change what the Verdict step runs. Controls: the job holds no secret and only `contents: read`,
+    so the damage is a rigged `result.json`; story-check's `paths` check, which bounds the files a
+    script-checked story may change, and the owner's review of the diff are what stop a PR from
+    carrying such a change; the spot audit of a script-checked story covers the rest.
+  - The PR's own test code runs before the verdict and could tell the first run from the second. A
+    mechanical red-first check cannot stop a test that games the two runs, so the spot audit of
+    the PR's tests is the control against that.
+- The `pull_request` base list includes `ci/**` so a proof PR can be stacked on a branch holding
+  the file.
+
+### How agent PRs get the check (#1395)
+
+GitHub holds a `pull_request` run on a PR the workflow token opened, so on an agent PR the
+`pull_request` copy of this job stays `action_required` and nothing turns it green. The publish
+job in `agent-build.yml` therefore also dispatches this workflow, next to CI, the UI checks and the
+script tests. The `pull_request` trigger stays for PRs a person opens; on an agent PR its
+`action_required` copy is expected, and the EM's readiness check ignores it when a green dispatched
+run of the same workflow exists.
+
+- The dispatch runs on a trusted integration branch, never on the agent branch and never on the
+  build's base input: `main` when the PR's base is `main`, `feat/audit-report-export` otherwise. A
+  round build's base is the previous agent branch, whose copy of `red-first.py` must not grade its
+  own PR. The workflow file and `scripts/red-first.py` come from the trusted branch, so a builder's
+  branch cannot change the check that judges it. The run reads the PR's code only as the code under
+  test, as the `pull_request` run does. `scripts/red-first*` becomes an agent-build protected path
+  with the main side change (the protected-path list lives on `main`, not in this branch's copy of
+  the check). The owner's review of `.github/` stays the control on a PR that edits `red-first.yml`,
+  since a `pull_request` run uses the PR's merge-ref copy of the workflow file.
+- Inputs: `pr` (the PR number) and `head` (the full head sha the publish job just pushed). The
+  resolve job reads the PR from the API and goes red with a plain reason, writing no spec, if the PR
+  head differs from `head`, if the PR is not open or if its base is neither the branch the run is
+  from nor an `agent/` or `claude/` branch. What is graded is the PR's diff against its own base,
+  as before; that base tree is code under test only, never grading code.
+- `result.json` records `grader_ref` (the branch the grading code came from: the dispatch branch, or
+  the PR's base branch on a `pull_request` run), `grader_sha` (its commit) and `grader_trusted`.
+  `scripts/red-first.py verdict` refuses a result whose `grader_ref` is not `main` or
+  `feat/audit-report-export`: `ok` is false, `grader_trusted` is false, the reason says the grading
+  code is not from a trusted ref and the job goes red. So a hand dispatch on another branch, and a
+  PR based on any branch but those two (a proof PR stacked on a `ci/` branch included), gets a red
+  result even when its tests pass; its per-test lines are still in the log. Whether
+  `scripts/story-check.sh` also reads `grader_trusted` is not part of this change.
+- The grading code is a separate checkout (`grader/`) of the dispatch ref, or of the PR's base on
+  `pull_request`. Resolve, prepare, overlay, mutate, verdict, `red-first-run.sh` and the `ci-*.sh`
+  installers all run from it, and the PR head is checked out beside it as the code under test.
+  `scripts/test-red-first.sh` pins that every such call is the `grader/` copy.
+- A PR that is not a `check:script` story ends green in seconds after the resolve job, and the
+  summary says "not a check:script story". A `check:script` story gets the real run; the result
+  artifact is still `red-first-result-<head sha>`.
+- Concurrency: the group key holds the event name and the PR number (the `pr` input on a dispatch),
+  so a dispatched run and a `pull_request` run for one PR never cancel each other.
+- Permissions are unchanged: read-only, no secret, no token in the job that runs the PR's code.
+- The dispatch only works once this file, with the trigger, is on the trusted branch. Until then the
+  publish job's dispatch is refused by GitHub.
+
+`scripts/red-first.py` holds the logic (Python 3.11 or newer, standard library only) and
+`scripts/red-first-run.sh` runs nextest once and keeps the output. `scripts/test-red-first.sh` tests
+both with throwaway git repos and a stub `gh` and `cargo`, and checks the workflow's trust rules
+(no secrets, no `pull_request_target`, no write permission, the run job holding `contents: read`
+only, every action pinned to a SHA), the dispatch inputs and the concurrency key. The resolve
+step's refusals (a head mismatch, a closed PR, another base) each have a scenario there, as do the
+`grader/` guard (a repo that tracks `grader/scripts/red-first.py`), the mutant restore and the
+verdict's refusal of an untrusted grader ref.
+`scripts/test-workflow-dispatch-triggers.sh` pins the `workflow_dispatch` trigger and the two
+required inputs.
+
+## Which CI set a branch gets (#1448)
+
+An agent round used to get the full suite, about 20 jobs. `ci.yml` has a `workflow_dispatch` input
+`scope` with two values: `full` is the default; the other is `light`. The publish step dispatches `scope=light` on the
+agent branch.
+
+| Branch or run | Set |
+|---|---|
+| a dispatch on `agent/**` with `scope=light` | the light set: `scope` and `changed-crates` (the changed crates, their dependents and the crates whose tests use them) plus the cheap gates |
+| a dispatch on `agent/**` with no input or `scope=full` | the full suite |
+| `scope=light` on any other ref or event | ignored: the run is full |
+| a push to `claude/**` or `cloud/**` | the light set, as before (#1047) |
+| `feat/gate-*`, `main`, a pull request into `main`, any hand-started run | the full suite, with the heavy informational jobs |
+| a push to `feat/audit-report-export` itself, and every light run | no heavy informational jobs: the full-size rehearsals, the 30,000-row export and strict frontier |
+
+`[full ci]` in a commit message is ignored on `agent/**`: builders write those messages, so the marker
+would let a builder pick its own cost. On `claude/**` and `cloud/**` it still asks for the full suite.
+On an agent branch the full suite comes only from a hand-started run. Every fail-closed case of
+`scripts/ci-scope.sh` (no merge base, a CI or root Cargo file changed, a script error) still gives the
+full suite on an agent branch. So is a change that reaches no crate at all: a light set would test
+nothing, so an agent dispatch gets the full suite there. The scope summary prints `Crate count: <n>`
+and the light job has a step named `Light set crates: <n>` so the review gate can read the count.
+Nothing merges on a light run alone: the gate branch runs the full suite before feat moves.
+
+The `govern` job's decision (which jobs block, and the heavy jobs) is `scripts/ci-govern.sh`, tested with
+fixtures by `scripts/test-ci-govern.sh`.
+
 ## Tests
 
-`scripts/test-agent-build-gate.sh` and `scripts/test-agent-build-publish.sh` run in the Script tests
-jobs (`scripts/ci-script-tests.sh` finds them by the glob; both declare `# script-test-runner: linux`). The publish test builds its bundle with
+`scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh` and `scripts/test-red-first.sh` run in the Script tests
+jobs (`scripts/ci-script-tests.sh` finds them by the glob; each declares its runner in a `# script-test-runner:` header line). The publish test builds its bundle with
 `scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.

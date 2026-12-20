@@ -34,6 +34,12 @@ cat > "$T/bin/apt-get" <<'EOF'
 # State in $STUB_STATE: `updates` and `installs` count the calls, `log` records each one.
 state="$STUB_STATE"
 count() { cat "$state/$1" 2>/dev/null || echo 0; }
+# Leading `-o Name=value` pairs are apt's configuration options (#1384): record them, then dispatch
+# on the command that follows.
+while [ "${1:-}" = "-o" ]; do
+  echo "$2" >> "$state/opts"
+  shift 2
+done
 case "$1" in
   update)
     n=$(( $(count updates) + 1 )); echo "$n" > "$state/updates"
@@ -159,8 +165,24 @@ SLOW_POLICY_TAIL=1 run slow-policy-listing 1 0
 [ "$updates" -eq 1 ] || fail "$updates updates, want 1"
 unset SLOW_POLICY_TAIL
 
+# 7. Every apt-get call carries the retry count, the timeout and the delay between retries as -o
+#    options (#1384). A healthy run makes one update and one install: both are checked, so the
+#    options reach each call, not only the first.
+run apt-options-on-every-call 1 0
+[ "$status" -eq 0 ] || fail "exit $status, want 0"
+for opt in Acquire::Retries=5 Acquire::http::Timeout=30 Acquire::https::Timeout=30 Acquire::Retries::Delay=true; do
+  seen="$(grep -cx "$opt" "$T/state/opts" 2>/dev/null || true)"
+  [ "${seen:-0}" -eq 2 ] || fail "$opt reached ${seen:-0} of the 2 apt-get calls"
+done
+
+# 8. The two numbers are settings: the environment overrides the defaults.
+APT_RETRIES=7 APT_HTTP_TIMEOUT_SECONDS=45 run apt-options-overridden 1 0
+[ "$status" -eq 0 ] || fail "exit $status, want 0"
+grep -qx 'Acquire::Retries=7' "$T/state/opts" 2>/dev/null || fail "APT_RETRIES=7 did not reach apt-get"
+grep -qx 'Acquire::http::Timeout=45' "$T/state/opts" 2>/dev/null || fail "APT_HTTP_TIMEOUT_SECONDS=45 did not reach apt-get"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
   exit 1
 fi
-echo "ok: 5 scenarios"
+echo "ok: 8 scenarios"

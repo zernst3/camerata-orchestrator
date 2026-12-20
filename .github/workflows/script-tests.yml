@@ -34,7 +34,9 @@ on:
   # The integration branch and main are checked again after each merge.
   push:
     branches: [main, feat/audit-report-export]
-  # Run by hand on any branch: Actions tab, Script tests, "Run workflow" (#1258).
+  # Run by hand on any branch: Actions tab, Script tests, "Run workflow" (#1258). Agent builds also
+  # dispatch it on their branch (#1345): GitHub holds a pull_request run on a PR that the workflow
+  # token opened for approval, but a dispatch always runs.
   workflow_dispatch:
 
 # A new push to a pull request cancels its older run; the integration branch and main keep
