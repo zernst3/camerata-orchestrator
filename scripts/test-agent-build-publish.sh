@@ -592,10 +592,11 @@ tail -n 20 "$base/comments.log" | grep -q 'could not be opened' || fail "PR fail
 AEMAIL=$NAMED CEMAIL=$NAMED TRAILER="Model: $DSM via OpenRouter" make_bundle agent/7-555 ok3
 reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
 MODEL_ID="$DSM" PROV=openrouter COST_JSON="$base/ws-out-cost/cost.json" publish || fail "publish with a cost file failed: $(cat "$base/out")"
-grep -qF 'Cost (OpenRouter prices at run time): $0.17' "$base/comments.log" || fail "the metered cost did not reach the usage comment: $(cat "$base/comments.log")"
+grep -qF 'Cost: metered at OpenRouter prices at run time' "$base/comments.log" || fail "the metered cost line did not reach the usage comment: $(cat "$base/comments.log")"
+grep -q -E '[$€£¥]|USD' "$base/comments.log" && fail "a usage comment for a metered run carries a currency figure: $(cat "$base/comments.log")"
 reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
 MODEL_ID="$DSM" PROV=openrouter publish || fail "publish with no cost file failed: $(cat "$base/out")"
-grep -qF 'OpenRouter prices at run time' "$base/comments.log" && fail "a usage comment shows a metered cost with no cost file"
+grep -qF 'metered at OpenRouter prices' "$base/comments.log" && fail "a usage comment says the cost was metered with no cost file"
 make_bundle agent/7-555 ok   # back to an Anthropic bundle for the tests below
 # a failed dispatch of any one workflow warns, is named in the comment, does not fail the run and
 # does not stop the other three

@@ -219,15 +219,12 @@ pass "an anthropic run is untouched"
 meter "$SAT" "$base/s1104.jsonl" 2
 echo '{"type":"result","subtype":"success","num_turns":218,"total_cost_usd":15.23,"modelUsage":{"m":{"inputTokens":430000,"outputTokens":68000,"cacheReadInputTokens":22800000,"cacheCreationInputTokens":0}}}' > "$base/res.json"
 r="$("$REPORT" "$base/res.json" deepseek/test-model openrouter "$base/m.cost")"
-printf '%s\n' "$r" | grep -q -F -- '- Cost (OpenRouter prices at run time): $0.17' || fail "the report lacks the real cost: $r"
-printf '%s\n' "$r" | grep -q -F -- 'Anthropic-priced' || fail "the client estimate is not labeled as Anthropic-priced: $r"
-first="$(printf '%s\n' "$r" | grep -n -F -- 'OpenRouter prices at run time' | cut -d: -f1)"
-est="$(printf '%s\n' "$r" | grep -n -F -- 'client estimate' | head -1 | cut -d: -f1)"
-[ "$first" -lt "$est" ] || fail "the real cost is not shown before the client estimate"
+printf '%s\n' "$r" | grep -q -F -- '- Cost: metered at OpenRouter prices at run time' || fail "the report does not say the cost was metered: $r"
+printf '%s\n' "$r" | grep -q -F -- 'client estimate' && fail "the wrong client estimate is posted for a metered run: $r"
 old="$("$REPORT" "$base/res.json" deepseek/test-model openrouter)"
-printf '%s\n' "$old" | grep -q -F -- 'OpenRouter prices at run time' && fail "a report with no cost file shows a real cost"
+printf '%s\n' "$old" | grep -q -F -- 'metered at OpenRouter prices' && fail "a report with no cost file says the cost was metered"
 # the real cost is the first line of the list, before the model
-printf '%s\n' "$r" | sed -n '3p' | grep -q -F -- '- Cost (OpenRouter prices at run time)' || fail "the real cost is not the first bullet: $r"
+printf '%s\n' "$r" | sed -n '3p' | grep -q -F -- '- Cost: metered at OpenRouter prices' || fail "the metered cost is not the first bullet: $r"
 # the closing paragraph of a metered run names the metered cost, the cap and the dashboard as the
 # bill, and keeps the old "credit limit" and "may be wrong" text out
 printf '%s\n' "$r" | grep -q -F -- 'metered by this workflow' || fail "a metered run has no closing paragraph naming the meter: $r"
@@ -242,7 +239,7 @@ echo "$victim" > "$base/pid"
 AGENT_STOP_PID_FILE="$base/pid" meter "$SAT" "$base/s1104.jsonl" 0.04
 wait "$victim" 2> /dev/null || true
 rc="$("$REPORT" "$base/nonexistent.json" deepseek/test-model openrouter "$base/m.cost")"
-printf '%s\n' "$rc" | grep -q -F -- 'OpenRouter prices at run time' || fail "a run with no result file lost its metered cost: $rc"
+printf '%s\n' "$rc" | grep -q -F -- 'metered at OpenRouter prices' || fail "a run with no result file lost its metered cost line: $rc"
 printf '%s\n' "$rc" | grep -q -F -- 'Stopped by the real cost cap' || fail "a capped run does not say it was stopped by the cap: $rc"
 # a capped run whose stop was not sent does not say it was stopped
 AGENT_STOP_PID_FILE="$base/nopid" meter "$SAT" "$base/s1104.jsonl" 0.04
@@ -257,7 +254,38 @@ printf '%s\n' "$rf" | grep -q -F -- 'the stop was not sent (failed)' || fail "a 
 echo '{"cost_usd":"$(rm -rf /) <b>","capped":true,"cap_usd":"x","input_tokens":"y"}' > "$base/evil.cost"
 re="$("$REPORT" "$base/res.json" deepseek/test-model openrouter "$base/evil.cost")"
 printf '%s\n' "$re" | grep -q -F -- 'rm -rf' && fail "text from the cost file reached the comment"
-pass "report: the real cost first, the client estimate labeled, a capped run reported, the file untrusted"
+pass "report: the metered cost line first, no client estimate, a capped run reported, the file untrusted"
+
+# ---- owner ruling: nothing the meter posts to GitHub carries a dollar or other currency figure. The
+# cost is still computed, still drives the cap and still goes to the job log (checked above); only the
+# usage comment is held to this. Every comment shape the meter can produce is scanned.
+currency_free() { # label text
+  if printf '%s\n' "$2" | grep -q -E '[$€£¥]|USD|[Dd]ollar|[Cc]ents?([^a-z]|$)|[0-9]\.[0-9]'; then
+    fail "$1: the posted text has a currency figure: $(printf '%s\n' "$2" | grep -E '[$€£¥]|USD|[Dd]ollar|[Cc]ents?([^a-z]|$)|[0-9]\.[0-9]' | head -3)"
+  fi
+  printf '%s\n' "$2" | grep -q -F -- 'Input tokens: 430000' || [ "$3" = notokens ] || fail "$1: the token counts were dropped with the cost: $2"
+}
+meter "$SAT" "$base/s1104.jsonl" 2
+currency_free "under the cap" "$("$REPORT" "$base/res.json" deepseek/test-model openrouter "$base/m.cost")"
+printf '%s\n' "$("$REPORT" "$base/res.json" deepseek/test-model openrouter "$base/m.cost")" | grep -q -E '^- Cost: metered at OpenRouter prices' || fail "the comment does not say where the metered cost is"
+sleep 60 &
+victim=$!
+echo "$victim" > "$base/pid"
+AGENT_STOP_PID_FILE="$base/pid" meter "$SAT" "$base/s1104.jsonl" 0.04
+wait "$victim" 2> /dev/null || true
+currency_free "capped and stopped" "$("$REPORT" "$base/res.json" deepseek/test-model openrouter "$base/m.cost")"
+currency_free "capped, no result file" "$("$REPORT" "$base/nonexistent.json" deepseek/test-model openrouter "$base/m.cost")" notokens
+printf '%s\n' "$("$REPORT" "$base/res.json" deepseek/test-model openrouter "$base/m.cost")" | grep -q -F -- 'Stopped by the real cost cap (passed at message 3)' || fail "a stopped run does not say which message passed the cap"
+AGENT_STOP_PID_FILE="$base/nopid" meter "$SAT" "$base/s1104.jsonl" 0.04
+currency_free "capped, stop not sent" "$("$REPORT" "$base/res.json" deepseek/test-model openrouter "$base/m.cost")"
+AGENT_STOP_PID_FILE="$base/gonepid" meter "$SAT" "$base/s1104.jsonl" 0.04
+currency_free "capped, stop failed" "$("$REPORT" "$base/res.json" deepseek/test-model openrouter "$base/m.cost")"
+echo '{"cost_usd":"$(rm -rf /) <b>","capped":true,"cap_usd":"x","input_tokens":"y","stop_signal":"sent"}' > "$base/evil2.cost"
+currency_free "a tampered cost file" "$("$REPORT" "$base/res.json" deepseek/test-model openrouter "$base/evil2.cost")"
+# the figures still exist where they belong: the cost file (numbers for the cap) and the job log
+[ "$(jq -r '.cost_usd' "$base/m.cost")" = 0.1737 ] || fail "the cost file lost the metered cost"
+grep -q -E 'turn 10, cost \$' "$base/m.out" || fail "the job log lost the cost on its turn line"
+pass "posted text: no currency figure in any usage comment the meter can produce; the cost stays in the cost file and the log"
 
 # ---- the workflow wires the meter: prices before the agent, the stop pid, claude's own cap at 50
 WF="$here/../.github/workflows/agent-build.yml"

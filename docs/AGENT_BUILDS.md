@@ -905,16 +905,19 @@ therefore meters the run itself:
   and prints `turn N, cost $x.xx` every 10 turns. The `done` line shows the metered cost.
 - **Cap.** Input `max_cost_usd` (default 2, at most 10, openrouter only). When the metered cost
   passes it the script sends SIGTERM to the claude run (`timeout` passes it on); the last log line is
-  `done: stopped at the real cost cap ($x.xx of $y)`. The run is red (claude exits non-zero) and the
+  `done: stopped at the real cost cap ($x.xx of $y)` (the job log only; the usage comment shows no amount). The run is red (claude exits non-zero) and the
   commits made so far are still published. If the signal cannot be sent (the process id file is
   missing or the process is gone) the run keeps going: the last log line then reads `done: passed the
   real cost cap ($x.xx of $y), the stop was not sent (no_pid or failed)` and keeps the result's own
-  done line above it, and the usage comment says the run was not stopped by the cap. Claude Code's own `--max-budget-usd` is set to 50 for
+  done line above it, and the usage comment says the run was not stopped by the cap, with no amount. Claude Code's own `--max-budget-usd` is set to 50 for
   openrouter runs, so its wrong estimate never stops them. Anthropic runs are unchanged.
-- **Usage comment.** It leads with `Cost (OpenRouter prices at run time)` as its first bullet, says
-  whether the cap stopped the run and labels Claude Code's figure as Anthropic-priced and wrong for
-  this model. Its closing paragraph names the metered cost, the cap and the OpenRouter dashboard as
-  the bill. The meter
+- **Usage comment.** Public comments carry token counts only, never a dollar or other currency
+  figure (owner ruling). The comment of a metered run leads with a line saying the cost was metered
+  at OpenRouter prices and is in the run log, says whether the cap stopped the run (with the message
+  that passed it, no amount) and leaves Claude Code's own estimate out as wrong for this model. Its
+  closing paragraph names the meter, the cap and the OpenRouter dashboard as the bill. The cost is
+  still computed for the cap and printed in the job log (`turn N, cost $x.xx` and the `done` line);
+  `cost.json` keeps the numbers in the agent-out artifact. The meter
   writes `cost.json` (numbers only) into the agent-out artifact; publish coerces it like the result.
   A run whose output the key scan withheld has no cost line.
 - Not covered: the clock for the price windows is the runner's, read when each event arrives, and the
@@ -940,7 +943,7 @@ After the run, `publish` comments on the issue with the model, the input, output
 cache write tokens, the turns and the cost in USD, read from the JSON result (`modelUsage` summed
 over models so subagents count; `total_cost_usd` for the cost). The cost is Claude Code's own
 estimate, not the bill; the Anthropic console has the bill. For an openrouter run with a cost meter
-the comment leads with the metered cost and labels this estimate wrong for the model (see "DeepSeek
+the comment shows no cost figure at all: the metered cost is in the run log, and this estimate is left out as wrong for the model (see "DeepSeek
 runs: the real cost meter and cap" under "Cost and caps"). The comment is posted on every path:
 when the agent made no commits, when it failed or timed out (the comment then says so and gives the
 exit code) and when the push or the PR creation failed.

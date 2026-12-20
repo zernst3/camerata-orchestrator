@@ -15,13 +15,15 @@
 # (Claude Code prices by its own table) and that the OpenRouter key's credit limit is the money cap.
 #
 # With provider openrouter and a cost file (the meter's output, scripts/agent-build-progress.sh,
-# #1323) the comment leads with "Cost (OpenRouter prices at run time)" as its first bullet, says
+# #1323) the comment says the cost was metered at OpenRouter prices and is in the run log, says
 # whether the real cost cap stopped the run (a cap that was passed with the stop not sent is said
-# so, never reported as a stop) and labels Claude Code's figure as Anthropic-priced and wrong for
-# this model. Its closing paragraph names the metered cost, the cap and the OpenRouter dashboard as
-# the bill, in place of the credit limit text. The cost file is untrusted like the result: only
-# coerced numbers and booleans are used, and the stop signal is shown only as one of three fixed
-# words. A capped run with no result file still reports its cost. Tested by scripts/test-agent-build-publish.sh and
+# so, never reported as a stop) and leaves Claude Code's own cost estimate out, as wrong for this
+# model. NO dollar or other currency figure is posted (owner ruling): public comments carry token
+# counts only; the cost is computed for the cap and printed in the run log, never here. The closing
+# paragraph names the meter, the cap and the OpenRouter dashboard as the bill, in place of the
+# credit limit text. The cost file is untrusted like the result: only coerced numbers and booleans
+# are used, and the stop signal is shown only as one of three fixed words. A capped run with no
+# result file still reports that. Tested by scripts/test-agent-build-publish.sh and
 # scripts/test-agent-build-cost.sh. Bash 3.2.
 
 set -euo pipefail
@@ -44,12 +46,12 @@ cost_lines=""
 if [ "$provider" = openrouter ] && [ -s "$cost_file" ] && jq -e 'type == "object"' "$cost_file" > /dev/null 2>&1; then
   cost_lines="$(jq -r '
     def num: ((tonumber? // 0) | if . < 0 then 0 else . end);
-    def money: (num * 100 | round) as $c | "\($c / 100 | floor).\(($c % 100) | tostring | if length < 2 then "0" + . else . end)";
     (if .stop_signal == "sent" then "sent" elif .stop_signal == "failed" then "failed" else "no_pid" end) as $sig
-    | "\n- Cost (OpenRouter prices at run time): $" + (.cost_usd | money)
+    | (((.stopped_after_message // 0) | num | floor) | tostring) as $msg
+    | "\n- Cost: metered at OpenRouter prices at run time, shown in the run log"
     + (if .capped != true then ""
-       elif $sig == "sent" then "\n- Stopped by the real cost cap of $" + (.cap_usd | money) + " (passed at message " + (((.stopped_after_message // 0) | num | floor) | tostring) + ")"
-       else "\n- Passed the real cost cap of $" + (.cap_usd | money) + " at message " + (((.stopped_after_message // 0) | num | floor) | tostring) + ", but the stop was not sent (" + $sig + "). The run was not stopped by the cap." end)
+       elif $sig == "sent" then "\n- Stopped by the real cost cap (passed at message " + $msg + ")"
+       else "\n- Passed the real cost cap at message " + $msg + ", but the stop was not sent (" + $sig + "). The run was not stopped by the cap." end)
   ' "$cost_file" 2> /dev/null)" || cost_lines=""
 fi
 
@@ -77,10 +79,10 @@ jq -r --arg model "$model_line" --arg provider "$provider" --arg costlines "$cos
     + "\n- Cache read tokens: " + ($cr | tostring)
     + "\n- Cache write tokens: " + ($cw | tostring)
     + "\n- Turns: " + (((.num_turns? // 0) | tok) | tostring)
-    + "\n- Cost (USD, " + (if $costlines != "" then "Anthropic-priced client estimate, wrong for this model" else "client estimate" end) + "): " + (((.total_cost_usd? // 0) | num) | tostring)
+    + (if $costlines != "" then "" else "\n- Cost (USD, client estimate): " + (((.total_cost_usd? // 0) | num) | tostring) end)
     + "\n- Result: " + $sub
     + (if $provider == "openrouter" and $costlines != ""
-       then "\n\nThe first cost is metered by this workflow from each message'"'"'s token counts at the OpenRouter prices in effect at run time, and the real cost cap (input `max_cost_usd`) is checked against it. Claude Code'"'"'s own figure uses an Anthropic price table and is wrong for this model. The OpenRouter dashboard is the source for what was billed."
+       then "\n\nThe cost is metered by this workflow from each message'"'"'s token counts at the OpenRouter prices in effect at run time, and the real cost cap (input `max_cost_usd`) is checked against it; the figure is in the run log, not in this comment. Claude Code'"'"'s own cost estimate is left out because it uses an Anthropic price table and is wrong for this model. The OpenRouter dashboard is the source for what was billed."
        elif $provider == "openrouter"
        then "\n\nThe cost shown may be wrong: Claude Code prices by its own table for Anthropic models, not for this one. The money cap for this run is the OpenRouter key'"'"'s own credit limit, and the OpenRouter dashboard is the source for what was spent."
        else "\n\nThe cost is Claude Code'"'"'s own estimate from a bundled price table, not the bill." end)
