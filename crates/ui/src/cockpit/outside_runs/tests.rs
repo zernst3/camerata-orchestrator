@@ -1,9 +1,9 @@
-//! The Projects home's table of command line runs outside every project (#906, #1135), on the real
-//! components: rendered from the server's rows, and the import control clicked the way a person
-//! does against a mock server (wiremock) that stands in for the app's server. The table's
-//! search, filters, bulk delete and pages are clicked in a real browser in
-//! `crates/ui/tests/clickthrough_outside_runs.rs`; their logic is unit tested in
-//! `camerata_ui_core::outside_runs::view`.
+//! The Projects home's table of runs outside every project (#906, #1135, #1557), on the real
+//! components: rendered from one page of the server's rows, and the import control and "Delete all
+//! matching" clicked the way a person does against a mock server (wiremock) that stands in for the
+//! app's server. The table's search, filters, deletes and pages are clicked in a real browser in
+//! `crates/ui/tests/clickthrough_outside_runs.rs`; the query, counts and plans are unit tested in
+//! `camerata_ui_core::outside_runs::view`, and the filtering itself in the server.
 
 use super::*;
 use dioxus::dioxus_core::{ElementId, Mutation};
@@ -27,7 +27,8 @@ fn row_json(
         "status": status,
         "session_files": { "state": "listed", "listed": sessions, "left": sessions },
         "session_files_line": if sessions > 0 { LISTED } else { NONE_LEFT },
-        "can_delete_source": sessions > 0, "can_import": can_import
+        "can_delete_source": sessions > 0, "can_import": can_import,
+        "can_delete_run": status != "live"
     })
 }
 
@@ -35,36 +36,58 @@ fn row(id: &str, repo: &str, status: &str, sessions: usize, can_import: bool) ->
     serde_json::from_value(row_json(id, repo, status, sessions, can_import)).unwrap()
 }
 
+/// One page as the server answers: `runs`, `matched` runs for the query and `total` in all.
+fn page(runs: Vec<OutsideRun>, matched: usize, total: usize) -> OutsideRuns {
+    OutsideRuns {
+        runs,
+        total,
+        matched,
+        offset: 0,
+        backends: vec!["Claude Code subscription".to_string()],
+    }
+}
+
 thread_local! {
-    static ROWS: std::cell::RefCell<Vec<OutsideRun>> = const { std::cell::RefCell::new(Vec::new()) };
-    static START: std::cell::RefCell<OutsideQuery> = std::cell::RefCell::new(OutsideQuery::default());
+    static PAGE: std::cell::RefCell<(OutsideRuns, OutsideQuery, usize)> =
+        std::cell::RefCell::new((OutsideRuns::default(), OutsideQuery::default(), 0));
 }
 
 fn list_app() -> Element {
-    let runs = ROWS.with(|r| r.borrow().clone());
-    let initial_query = START.with(|q| q.borrow().clone());
+    let (page, query, offset) = PAGE.with(|p| p.borrow().clone());
     rsx! {
         OutsideRunsList {
-            runs,
+            page,
+            query,
+            offset,
             projects: vec![("p1".to_string(), "Acme".to_string())],
             imported: None,
-            initial_query,
+            on_query: move |_| {},
             on_changed: move |_| {},
             on_imported: move |_| {},
         }
     }
 }
 
-fn render_with(runs: Vec<OutsideRun>, query: OutsideQuery) -> String {
-    ROWS.with(|r| *r.borrow_mut() = runs);
-    START.with(|q| *q.borrow_mut() = query);
+fn render_at(page: OutsideRuns, query: OutsideQuery, offset: usize) -> String {
+    PAGE.with(|p| *p.borrow_mut() = (page, query, offset));
     let mut vdom = VirtualDom::new(list_app);
     vdom.rebuild_in_place();
     dioxus_ssr::render(&vdom)
 }
 
-fn render(runs: Vec<OutsideRun>) -> String {
-    render_with(runs, OutsideQuery::default())
+fn render_with(page: OutsideRuns, query: OutsideQuery) -> String {
+    render_at(page, query, 0)
+}
+
+fn render(page: OutsideRuns) -> String {
+    render_with(page, OutsideQuery::default())
+}
+
+fn all_statuses() -> OutsideQuery {
+    OutsideQuery {
+        status: None,
+        ..OutsideQuery::default()
+    }
 }
 
 /// How many table rows the HTML holds.
@@ -72,44 +95,40 @@ fn rows_in(html: &str) -> usize {
     html.matches("outside-run-row").count()
 }
 
-/// Two complete runs and two others: the default view lists the complete ones, newest first, and
-/// says so in the count above the table.
+/// The default view's page (the complete runs the server matched) is drawn with the count above
+/// the table: how many match and how many runs there are in all.
 #[test]
-fn the_default_view_lists_the_complete_runs_with_the_count() {
-    let html = render(vec![
-        row("r1", "acme/widget", "complete", 2, true),
-        row("r2", "acme/portal", "complete", 0, true),
-        row("r3", "acme/acme-app", "incomplete", 0, true),
-        row("r4", ".tmpIo1hw2", "interrupted", 0, true),
-    ]);
-    assert!(
-        html.contains("Command line runs outside every project"),
-        "{html}"
-    );
+fn the_default_view_draws_the_servers_page_with_the_count() {
+    let html = render(page(
+        vec![
+            row("r1", "acme/widget", "complete", 2, true),
+            row("r2", "acme/portal", "complete", 0, true),
+        ],
+        2,
+        4,
+    ));
+    assert!(html.contains("Runs outside every project"), "{html}");
     assert!(html.contains("2 complete runs, 4 in all"), "{html}");
     assert!(
         html.contains("acme/widget") && html.contains("acme/portal"),
         "{html}"
     );
-    assert!(
-        !html.contains("acme/acme-app") && !html.contains(".tmpIo1hw2"),
-        "runs that did not finish are one filter away: {html}"
-    );
     assert_eq!(rows_in(&html), 2, "{html}");
 }
 
-/// Twin: the filter shows the other runs, each with its own status in its row.
+/// Twin: another status's page, each row with its own status, and the count for that status.
 #[test]
-fn the_status_filter_shows_the_runs_that_did_not_finish() {
+fn the_status_filter_draws_the_runs_that_did_not_finish() {
     let query = OutsideQuery {
         status: Some(OutsideStatus::Incomplete),
         ..OutsideQuery::default()
     };
     let html = render_with(
-        vec![
-            row("r1", "acme/widget", "complete", 2, true),
-            row("r3", "acme/acme-app", "incomplete", 0, true),
-        ],
+        page(
+            vec![row("r3", "acme/acme-app", "incomplete", 0, true)],
+            1,
+            2,
+        ),
         query,
     );
     assert!(
@@ -120,17 +139,21 @@ fn the_status_filter_shows_the_runs_that_did_not_finish() {
         html.contains("acme/acme-app") && html.contains("did not finish"),
         "{html}"
     );
-    assert!(!html.contains("acme/widget"), "{html}");
 }
 
 /// The columns, in the issue's order, and the heading and two-sentence intro above them.
 #[test]
 fn the_table_has_the_columns_and_the_two_sentence_intro() {
-    let html = render(vec![row("r1", "acme/widget", "complete", 2, true)]);
+    let html = render(page(
+        vec![row("r1", "acme/widget", "complete", 2, true)],
+        1,
+        1,
+    ));
     let order = [
         "When",
         "Folders or repositories",
         "Status",
+        "Started from",
         "Backend",
         "Session files",
     ];
@@ -152,21 +175,32 @@ fn the_table_has_the_columns_and_the_two_sentence_intro() {
 /// run only: a run that did not finish keeps neither import nor (with no session) delete.
 #[test]
 fn import_is_offered_on_a_complete_row_only_and_delete_where_sessions_are_listed() {
-    let all = OutsideQuery {
-        status: None,
-        ..OutsideQuery::default()
-    };
     let html = render_with(
-        vec![
-            row("r1", "acme/widget", "complete", 2, true),
-            row("r3", "acme/acme-app", "incomplete", 0, true),
-            row("r4", "acme/gadget", "interrupted", 3, true),
-        ],
-        all,
+        page(
+            vec![
+                row("r1", "acme/widget", "complete", 2, true),
+                row("r3", "acme/acme-app", "incomplete", 0, true),
+                row("r4", "acme/gadget", "interrupted", 3, true),
+            ],
+            3,
+            3,
+        ),
+        all_statuses(),
     );
     assert_eq!(rows_in(&html), 3, "{html}");
     assert_eq!(html.matches(">Import into a project<").count(), 1, "{html}");
     assert_eq!(html.matches(">Delete source<").count(), 2, "{html}");
+}
+
+/// #1557: an app run saved without a project is listed here too, said as started from the app.
+#[test]
+fn an_app_run_with_no_project_is_a_row_started_from_the_app() {
+    let mut app_run = row("r5", "acme/app", "incomplete", 0, false);
+    app_run.origin = "cockpit".to_string();
+    let html = render_with(page(vec![app_run], 1, 1), all_statuses());
+    assert_eq!(rows_in(&html), 1, "{html}");
+    assert!(html.contains(">app<"), "{html}");
+    assert!(!html.contains(">Import into a project<"), "{html}");
 }
 
 /// #997 item 1: a run whose record cannot be read shows as "unreadable" with its note, and its
@@ -180,116 +214,116 @@ fn an_unreadable_run_is_a_row_with_the_note_and_delete_source() {
     let unreadable: OutsideRun = serde_json::from_value(serde_json::json!({
         "id": "r7", "status": "unreadable",
         "session_files": { "state": "listed", "listed": 1, "left": 1 },
-        "session_files_line": LISTED, "can_delete_source": true, "can_import": false
+        "session_files_line": LISTED, "can_delete_source": true, "can_import": false,
+        "can_delete_run": true
     }))
     .unwrap();
-    let html = render_with(vec![unreadable], query);
+    let html = render_with(page(vec![unreadable], 1, 1), query);
     assert!(html.contains("1 unreadable run, 1 in all"), "{html}");
     assert!(html.contains("run record could not be read"), "{html}");
     assert!(html.contains(">Delete source<"), "{html}");
     assert!(!html.contains("Import into a project"), "{html}");
 }
 
-/// The scale rule: 120 complete runs are paged at 50, so the table's first page holds 50 rows
-/// (the browser click-through counts them on screen over 500 runs) and the count says all 120.
+/// The scale rule (#1557): the server sends one page of 50 of the 11,323 matches; the table draws
+/// those 50, the line under it says which rows they are, Previous is off on the first page and
+/// Next is on, and "Delete all" names every match, not the page.
 #[test]
-fn a_long_list_is_paged_at_fifty_and_counted() {
-    let runs: Vec<OutsideRun> = (0..120)
+fn one_page_of_many_is_drawn_with_where_it_is_and_the_way_to_the_next() {
+    let runs: Vec<OutsideRun> = (0..PAGE_SIZE)
         .map(|i| {
             row(
                 &format!("r{i:03}"),
-                &format!("acme/leftover-{i:03}"),
-                "complete",
+                &format!(".tmp{i:04}"),
+                "incomplete",
                 0,
-                true,
+                false,
             )
         })
         .collect();
-    let html = render(runs.clone());
-    assert!(html.contains("120 complete runs, 120 in all"), "{html}");
-    let shown = visible(&runs, &OutsideQuery::default());
-    let state = outside_state(&shown);
-    assert_eq!(state.page_size, PAGE_SIZE);
-    assert_eq!(state.rows.len(), 120);
-    assert_eq!(chorale_core::visible_rows(&state).len(), PAGE_SIZE);
-}
-
-/// Every column that shows a value sorts, on the value it shows: ascending then descending, a run
-/// with an unknown value (an unreadable record) last either way is chorale's own rule, so the
-/// check is that the shown order follows the column's own cell values.
-#[test]
-fn every_column_but_the_actions_sorts_on_its_own_values() {
-    use chorale_core::SortAction;
-    let mut unreadable = row("r7", "", "unreadable", 1, false);
-    unreadable.repos.clear();
-    unreadable.started.clear();
-    unreadable.backend_label.clear();
-    let runs = vec![
-        row("r1", "acme/widget", "complete", 2, true),
-        row("r2", "acme/portal", "incomplete", 0, true),
-        unreadable,
-        row("r4", ".tmpIo1hw2", "interrupted", 5, true),
-    ];
-    let all = OutsideQuery {
-        status: None,
+    let query = OutsideQuery {
+        status: Some(OutsideStatus::Incomplete),
         ..OutsideQuery::default()
     };
+    let html = render_with(page(runs.clone(), 11_323, 12_276), query.clone());
+    assert!(
+        html.contains("11323 runs that did not finish, 12276 in all"),
+        "{html}"
+    );
+    // The table draws the rows in view of the 50 it holds (chorale virtualizes the page), never
+    // more than the page.
+    let drawn = rows_in(&html);
+    assert!(drawn > 0 && drawn <= PAGE_SIZE, "{drawn} rows: {html}");
+    assert!(html.contains("Rows 1 to 50 of 11,323"), "{html}");
+    assert!(html.contains(">Delete all 11,323 matching<"), "{html}");
+    let previous = html
+        .split("outside-runs-previous")
+        .nth(1)
+        .and_then(|rest| rest.split('>').next())
+        .unwrap_or_default();
+    assert!(previous.contains("disabled=true"), "{previous}");
+    let next = html
+        .split("outside-runs-next")
+        .nth(1)
+        .and_then(|rest| rest.split('>').next())
+        .unwrap_or_default();
+    assert!(!next.contains("disabled=true"), "{next}");
+
+    // The last page: Next is off.
+    let last = render_at(page(runs[..23].to_vec(), 11_323, 12_276), query, 11_300);
+    assert!(last.contains("Rows 11301 to 11323 of 11,323"), "{last}");
+    let next = last
+        .split("outside-runs-next")
+        .nth(1)
+        .and_then(|rest| rest.split('>').next())
+        .unwrap_or_default();
+    assert!(next.contains("disabled=true"), "{next}");
+}
+
+/// The server orders and pages the rows, so no column sorts: a sort of one page would claim an
+/// order the other pages do not follow.
+#[test]
+fn no_column_sorts_a_page_on_its_own() {
     let columns = outside_columns();
-    assert_eq!(columns.len(), 6);
-    for column in &columns {
-        if column.id.as_str() == "actions" {
-            assert!(
-                !column.sortable,
-                "the actions column holds no value to sort on"
-            );
-            continue;
-        }
-        assert!(column.sortable, "{} sorts", column.id);
-        let mut state = outside_state(&visible(&runs, &all));
-        state = chorale_core::toggle_sort(&state, column.id, SortAction::Replace);
-        let values: Vec<chorale_core::CellValue> = chorale_core::visible_rows(&state)
-            .iter()
-            .map(|r| (column.accessor)(r))
-            .collect();
-        for pair in values.windows(2) {
-            assert_ne!(
-                pair[0].cmp_for_sort(&pair[1]),
-                std::cmp::Ordering::Greater,
-                "{} ascending: {values:?}",
-                column.id
-            );
-        }
-    }
+    assert_eq!(columns.len(), 7);
+    assert!(columns.iter().all(|c| !c.sortable));
+    let state = outside_state(&[row("r1", "acme/widget", "complete", 0, true)]);
+    assert_eq!(state.page_size, PAGE_SIZE);
 }
 
 /// Nothing to list and nothing to say renders nothing.
 #[test]
 fn no_run_renders_nothing() {
-    assert_eq!(render(Vec::new()), "");
+    assert_eq!(render(page(Vec::new(), 0, 0)), "");
 }
 
-/// A list with runs but none complete still shows the table, the count and a way on.
+/// A list with runs but none complete still shows the table, the count and a way on, and offers
+/// no "Delete all".
 #[test]
 fn a_list_with_no_complete_run_says_so_and_keeps_the_filters() {
-    let html = render(vec![row("r3", "acme/acme-app", "incomplete", 0, true)]);
+    let html = render(page(Vec::new(), 0, 1));
     assert!(html.contains("0 complete runs, 1 in all"), "{html}");
     assert!(html.contains("No run matches"), "{html}");
     assert!(html.contains("outside-runs-status"), "{html}");
+    assert!(!html.contains("outside-runs-delete-all"), "{html}");
 }
 
-/// The real panel reads the list from the server and draws the default view.
+/// The real panel asks the server for the default view's first page (complete runs, 50 from the
+/// start) and draws it with the server's counts.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn the_panel_reads_the_servers_list_and_shows_the_default_view() {
+async fn the_panel_asks_the_server_for_the_default_views_first_page() {
+    use wiremock::matchers::query_param;
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api/inspections/outside"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "runs": [
-                row_json("r1", "acme/widget", "complete", 2, true),
-                row_json("r3", "acme/acme-app", "incomplete", 0, true),
-            ]})),
-        )
+        .and(query_param("status", "complete"))
+        .and(query_param("offset", "0"))
+        .and(query_param("limit", "50"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "runs": [row_json("r1", "acme/widget", "complete", 2, true)],
+            "total": 2, "matched": 1, "offset": 0, "backends": ["Claude Code subscription"]
+        })))
         .mount(&server)
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
@@ -305,8 +339,112 @@ async fn the_panel_reads_the_servers_list_and_shows_the_default_view() {
     }
     let html = dioxus_ssr::render(&vdom);
     assert!(html.contains("1 complete run, 2 in all"), "{html}");
+    assert!(html.contains("acme/widget"), "{html}");
+}
+
+/// The body of every "Delete runs" request the mock server received.
+async fn delete_bodies(server: &MockServer) -> Vec<serde_json::Value> {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| {
+            r.method.as_str() == "POST" && r.url.path() == "/api/inspections/outside/delete"
+        })
+        .map(|r| serde_json::from_slice(&r.body).unwrap_or_default())
+        .collect()
+}
+
+/// "Delete all matching" asks first, naming the count, and sends nothing until it is confirmed;
+/// confirmed, it sends the view's filter with the count the owner was shown, and shows the
+/// server's count of what was deleted.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn delete_all_matching_asks_then_sends_the_filter_and_the_confirmed_count() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/inspections/outside/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true, "deleted": 11_323, "refused": []
+        })))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let query = OutsideQuery {
+        status: Some(OutsideStatus::Incomplete),
+        ..OutsideQuery::default()
+    };
+    PAGE.with(|p| {
+        *p.borrow_mut() = (
+            page(
+                vec![row("r3", ".tmpIo1hw2", "incomplete", 0, false)],
+                11_323,
+                12_276,
+            ),
+            query,
+            0,
+        )
+    });
+    // The click listener of "Delete all 11,323 matching": the one whose click shows the
+    // confirmation (no row is selected, so neither bulk button is drawn, and the row has no
+    // action of its own). Each candidate is tried on a fresh build of the same list; asking sends
+    // nothing, so a try that opens the confirmation has sent no request.
+    let built = |vdom: &mut VirtualDom| -> Vec<ElementId> {
+        vdom.rebuild_to_vec()
+            .edits
+            .into_iter()
+            .filter_map(|e| match e {
+                Mutation::NewEventListener { name, id } if name == "click" => Some(id),
+                _ => None,
+            })
+            .collect()
+    };
+    let candidates = built(&mut VirtualDom::new(list_app)).len();
+    let mut found = None;
+    for n in 0..candidates {
+        let mut vdom = VirtualDom::new(list_app);
+        let ids = built(&mut vdom);
+        click(&mut vdom, ids[n]);
+        vdom.render_immediate_to_vec();
+        if dioxus_ssr::render(&vdom).contains("Camerata will delete every run this view matches") {
+            found = Some(n);
+            break;
+        }
+    }
+    let delete_all = found.expect("a click listener opens the Delete all matching confirmation");
     assert!(
-        html.contains("acme/widget") && !html.contains("acme/acme-app"),
+        delete_bodies(&server).await.is_empty(),
+        "finding the button sent nothing"
+    );
+    let mut vdom = VirtualDom::new(list_app);
+    let ids = built(&mut vdom);
+    click(&mut vdom, ids[delete_all]);
+    let asked = listeners_after(&mut vdom, 200).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains("(11323 runs that did not finish)") && html.contains("cannot be undone"),
+        "{html}"
+    );
+    assert!(
+        delete_bodies(&server).await.is_empty(),
+        "asking sends nothing"
+    );
+    // Cancel, then the confirm button.
+    let clicks = named(&asked, "click");
+    click(&mut vdom, clicks[1]);
+    let _ = listeners_after(&mut vdom, 500).await;
+    assert_eq!(
+        delete_bodies(&server).await,
+        vec![serde_json::json!({
+            "matching": { "status": "incomplete" },
+            "expected": 11_323
+        })]
+    );
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains("11,323 runs were deleted from this machine."),
         "{html}"
     );
 }

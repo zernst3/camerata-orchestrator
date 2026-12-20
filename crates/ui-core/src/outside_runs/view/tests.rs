@@ -1,14 +1,15 @@
-//! #1135: the default view, search, filters, count and bulk delete of the runs table.
+//! #1135 and #1557: the query, count, pages and deletes of the runs table. The filtering itself is
+//! the server's (`client_source::outside_runs::OutsideFilter`), tested there.
 
 use super::*;
 use crate::outside_runs::SessionFiles;
 
-fn run(id: &str, started: &str, repo: &str, status: OutsideStatus, backend: &str) -> OutsideRun {
+fn run(id: &str, status: OutsideStatus) -> OutsideRun {
     OutsideRun {
         id: id.to_string(),
-        started: started.to_string(),
-        repos: vec![repo.to_string()],
-        backend_label: backend.to_string(),
+        started: "2026-12-01T10:00:00Z".to_string(),
+        repos: vec!["acme/widget".to_string()],
+        backend_label: "API".to_string(),
         origin: "cli".to_string(),
         status,
         session_files: SessionFiles::Listed {
@@ -18,150 +19,72 @@ fn run(id: &str, started: &str, repo: &str, status: OutsideStatus, backend: &str
         session_files_line: String::new(),
         can_delete_source: true,
         can_import: status == OutsideStatus::Complete,
+        can_delete_run: status != OutsideStatus::Live,
     }
 }
 
-/// Three complete runs (two on one backend), two that did not finish, one interrupted and one
-/// whose record cannot be read.
-fn mixed() -> Vec<OutsideRun> {
-    use OutsideStatus::*;
-    let mut unreadable = run("r-7", "", "", Unreadable, "");
-    unreadable.repos.clear();
-    vec![
-        run(
-            "r-1",
-            "2026-12-01T10:00:00Z",
-            "acme/widget",
-            Complete,
-            "API",
-        ),
-        run(
-            "r-2",
-            "2026-12-03T10:00:00Z",
-            "acme/portal",
-            Complete,
-            "Claude Code subscription",
-        ),
-        run(
-            "r-3",
-            "2026-12-02T10:00:00Z",
-            "acme/acme-app",
-            Incomplete,
-            "API",
-        ),
-        run(
-            "r-4",
-            "2026-12-04T10:00:00Z",
-            "acme/acme-app",
-            Incomplete,
-            "API",
-        ),
-        run(
-            "r-5",
-            "2026-12-05T10:00:00Z",
-            ".tmpIo1hw2",
-            Interrupted,
-            "API",
-        ),
-        run(
-            "r-6",
-            "2026-12-06T10:00:00Z",
-            "acme/widget",
-            Complete,
-            "API",
-        ),
-        unreadable,
-    ]
-}
-
-fn ids(rows: &[&OutsideRun]) -> Vec<String> {
-    rows.iter().map(|r| r.id.clone()).collect()
-}
-
-/// The default view is the complete runs, newest first, and nothing else.
+/// The default view asks the server for the complete runs, first page of fifty; another status,
+/// "all statuses", a backend and a search are sent as the server names them.
 #[test]
-fn the_default_view_is_the_complete_runs_newest_first() {
-    let runs = mixed();
-    let shown = visible(&runs, &OutsideQuery::default());
-    assert_eq!(ids(&shown), vec!["r-6", "r-2", "r-1"]);
-}
-
-/// Twin: every other status is one filter away, and "all statuses" shows them all, a run with no
-/// start date last.
-#[test]
-fn another_status_or_all_statuses_shows_the_other_runs() {
-    let runs = mixed();
-    let q = |status| OutsideQuery {
-        status,
-        ..OutsideQuery::default()
-    };
+fn the_query_names_the_status_backend_search_and_page() {
+    let pairs = query_pairs(&OutsideQuery::default(), 0);
     assert_eq!(
-        ids(&visible(&runs, &q(Some(OutsideStatus::Incomplete)))),
-        vec!["r-4", "r-3"]
+        pairs,
+        vec![
+            ("status", "complete".to_string()),
+            ("offset", "0".to_string()),
+            ("limit", "50".to_string()),
+        ]
     );
-    assert_eq!(
-        ids(&visible(&runs, &q(Some(OutsideStatus::Unreadable)))),
-        vec!["r-7"]
-    );
-    assert_eq!(
-        ids(&visible(&runs, &q(None))),
-        vec!["r-6", "r-5", "r-4", "r-2", "r-3", "r-1", "r-7"]
-    );
-}
-
-/// Search is on repository and folder names, ignoring case, and narrows the chosen status only.
-#[test]
-fn search_finds_a_run_by_its_repository_name_within_the_status() {
-    let runs = mixed();
-    let search = |text: &str, status| OutsideQuery {
-        search: text.to_string(),
-        status,
-        backend: None,
-    };
-    assert_eq!(
-        ids(&visible(
-            &runs,
-            &search("PORTAL", Some(OutsideStatus::Complete))
-        )),
-        vec!["r-2"]
-    );
-    // acme-app runs did not finish, so the default view does not show them ...
-    assert!(visible(&runs, &search("acme-app", Some(OutsideStatus::Complete))).is_empty());
-    // ... and "all statuses" does.
-    assert_eq!(
-        ids(&visible(&runs, &search("acme-app", None))),
-        vec!["r-4", "r-3"]
-    );
-    // A folder name matches like a repository name.
-    assert_eq!(ids(&visible(&runs, &search(".tmpio1", None))), vec!["r-5"]);
-    // Surrounding spaces do not hide a match.
-    assert_eq!(
-        ids(&visible(
-            &runs,
-            &search("  widget ", Some(OutsideStatus::Complete))
-        )),
-        vec!["r-6", "r-1"]
-    );
-}
-
-#[test]
-fn the_backend_filter_narrows_and_its_options_are_the_backends_in_the_list() {
-    let runs = mixed();
     let q = OutsideQuery {
+        search: "  acme-app ".to_string(),
+        status: Some(OutsideStatus::Incomplete),
         backend: Some("Claude Code subscription".to_string()),
+    };
+    assert_eq!(
+        query_pairs(&q, 100),
+        vec![
+            ("status", "incomplete".to_string()),
+            ("backend", "Claude Code subscription".to_string()),
+            ("q", "acme-app".to_string()),
+            ("offset", "100".to_string()),
+            ("limit", "50".to_string()),
+        ]
+    );
+    let all = OutsideQuery {
+        status: None,
         ..OutsideQuery::default()
     };
-    assert_eq!(ids(&visible(&runs, &q)), vec!["r-2"]);
-    // The unreadable run has no backend: it offers none.
+    assert_eq!(all.filter_pairs(), vec![("status", "all".to_string())]);
     assert_eq!(
-        backend_options(&runs),
-        vec!["API".to_string(), "Claude Code subscription".to_string()]
+        q.filter_json(),
+        serde_json::json!({
+            "status": "incomplete",
+            "backend": "Claude Code subscription",
+            "q": "acme-app"
+        })
     );
 }
 
-/// The count says how many the view shows and how many runs there are in all.
+/// Every status key is the server's name for it.
 #[test]
-fn the_count_line_names_what_is_shown_and_the_whole() {
+fn every_status_has_the_servers_key() {
+    let keys: Vec<&str> = OutsideStatus::ALL.iter().map(|s| s.key()).collect();
+    assert_eq!(
+        keys,
+        vec![
+            "complete",
+            "incomplete",
+            "interrupted",
+            "live",
+            "unreadable"
+        ]
+    );
+}
+
+/// The count says how many runs the query matches and how many there are in all.
+#[test]
+fn the_count_line_names_what_matches_and_the_whole() {
     let default = OutsideQuery::default();
     assert_eq!(
         count_line(12, &default, 140),
@@ -196,35 +119,73 @@ fn the_count_line_names_what_is_shown_and_the_whole() {
     );
 }
 
+/// A page is fifty rows; the line under the table says which rows of the matches it holds, and
+/// the previous and next pages exist only where there are rows.
 #[test]
-fn a_page_is_fifty_rows() {
+fn pages_of_fifty_are_counted_and_stepped() {
     assert_eq!(PAGE_SIZE, 50);
+    assert_eq!(page_line(0, 50, 11_323), "Rows 1 to 50 of 11,323");
+    assert_eq!(
+        page_line(11_300, 23, 11_323),
+        "Rows 11301 to 11323 of 11,323"
+    );
+    assert_eq!(page_line(0, 0, 0), "");
+    assert_eq!(previous_offset(0), None);
+    assert_eq!(previous_offset(50), Some(0));
+    assert_eq!(previous_offset(30), Some(0));
+    assert_eq!(next_offset(0, 50, 11_323), Some(50));
+    assert_eq!(next_offset(11_300, 23, 11_323), None);
+    assert_eq!(next_offset(0, 3, 3), None);
+    assert_eq!(next_offset(0, 0, 0), None);
 }
 
-/// A delete reaches only selected rows that are still shown and offer "Delete source".
 #[test]
-fn a_bulk_delete_takes_the_selected_rows_that_are_shown_and_deletable() {
-    let mut runs = mixed();
-    runs[1].can_delete_source = false; // r-2 lists no session
-    let shown = visible(&runs, &OutsideQuery::default()); // r-6, r-2, r-1
+fn thousands_are_grouped() {
+    assert_eq!(thousands(0), "0");
+    assert_eq!(thousands(999), "999");
+    assert_eq!(thousands(1_000), "1,000");
+    assert_eq!(thousands(12_276), "12,276");
+    assert_eq!(thousands(1_234_567), "1,234,567");
+}
+
+/// "Delete source" reaches only selected rows the page holds that offer it.
+#[test]
+fn a_bulk_delete_source_takes_the_selected_rows_that_are_shown_and_deletable() {
+    let mut shown = vec![
+        run("r-6", OutsideStatus::Complete),
+        run("r-2", OutsideStatus::Complete),
+        run("r-1", OutsideStatus::Complete),
+    ];
+    shown[1].can_delete_source = false; // r-2 lists no session
     let selected: Vec<String> = ["r-1", "r-2", "r-4", "r-6", "r-gone"]
         .iter()
         .map(|s| s.to_string())
         .collect();
     let plan = bulk_delete_plan(&selected, &shown);
-    // r-4 is hidden by the filter and r-gone is not a row: neither is deleted. r-2 has nothing
-    // to delete and is counted as skipped. Table order, not selection order.
+    // r-4 and r-gone are not rows of the page: neither is deleted. r-2 has nothing to delete and
+    // is counted as skipped. Table order, not selection order.
     assert_eq!(plan.run_ids, vec!["r-6", "r-1"]);
     assert_eq!(plan.skipped, 1);
+    let none = bulk_delete_plan(&[], &shown);
+    assert!(none.run_ids.is_empty());
+    assert_eq!(none.skipped, 0);
 }
 
+/// "Delete runs" takes the selected rows of the page the server lets it delete: never a running
+/// one, never a row the page does not hold.
 #[test]
-fn an_empty_selection_deletes_nothing() {
-    let runs = mixed();
-    let shown = visible(&runs, &OutsideQuery::default());
-    let plan = bulk_delete_plan(&[], &shown);
-    assert!(plan.run_ids.is_empty());
-    assert_eq!(plan.skipped, 0);
+fn delete_runs_takes_the_selected_rows_the_server_lets_it_delete() {
+    let shown = vec![
+        run("r-3", OutsideStatus::Incomplete),
+        run("r-2", OutsideStatus::Live),
+        run("r-1", OutsideStatus::Interrupted),
+    ];
+    let selected: Vec<String> = ["r-1", "r-2", "r-3", "r-9"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(delete_runs_plan(&selected, &shown), vec!["r-3", "r-1"]);
+    assert!(delete_runs_plan(&[], &shown).is_empty());
 }
 
 /// The confirmation is one row's words with the count, so a single row and a bulk delete ask the
@@ -241,6 +202,34 @@ fn the_confirmation_is_the_same_for_one_row_and_many_with_the_count() {
         "Camerata will remove the Claude Code session files these 3 runs left on this machine. \
          Their prompts hold the client's source. The runs' findings, reports and exports stay."
     );
+}
+
+/// Deleting runs says what goes, how many, and that it cannot be undone; deleting all matching
+/// names the count and the filter.
+#[test]
+fn the_delete_runs_confirmations_name_the_count_and_that_it_cannot_be_undone() {
+    assert_eq!(
+        delete_runs_confirm_line(1),
+        "Camerata will delete this run from this machine: the saved run folder, with its \
+         findings and reports, and the Claude Code session files listed for it. This cannot be \
+         undone."
+    );
+    let many = delete_runs_confirm_line(3);
+    assert!(
+        many.starts_with("Camerata will delete these 3 runs"),
+        "{many}"
+    );
+    assert!(many.ends_with("This cannot be undone."), "{many}");
+    let q = OutsideQuery {
+        status: Some(OutsideStatus::Incomplete),
+        ..OutsideQuery::default()
+    };
+    let all = delete_all_confirm_line(11_323, &q);
+    assert!(
+        all.contains("(11323 runs that did not finish)"),
+        "the count and the filter: {all}"
+    );
+    assert!(all.ends_with("This cannot be undone."), "{all}");
 }
 
 #[test]
@@ -273,13 +262,35 @@ fn the_bulk_result_line_counts_the_removed_and_names_each_refusal() {
 }
 
 #[test]
+fn the_deleted_runs_line_counts_and_names_each_refusal() {
+    assert_eq!(deleted_runs_line(0, &[]), "No run was deleted.");
+    assert_eq!(
+        deleted_runs_line(1, &[]),
+        "1 run was deleted from this machine."
+    );
+    assert_eq!(
+        deleted_runs_line(12_000, &[]),
+        "12,000 runs were deleted from this machine."
+    );
+    assert_eq!(
+        deleted_runs_line(2, &[("r-9".to_string(), "it is running.".to_string())]),
+        "2 runs were deleted from this machine. 1 run was not removed: r-9: it is running."
+    );
+}
+
+#[test]
 fn the_words_have_no_dashes() {
     let q = OutsideQuery::default();
     for text in [
         count_line(2, &q, 9),
+        page_line(0, 50, 900),
         delete_confirm_line(1),
         delete_confirm_line(4),
+        delete_runs_confirm_line(1),
+        delete_runs_confirm_line(4),
+        delete_all_confirm_line(9, &q),
         bulk_result_line(1, &[("a".into(), "b".into())]),
+        deleted_runs_line(1, &[("a".into(), "b".into())]),
     ] {
         assert!(
             !text.contains('\u{2014}') && !text.contains('\u{2013}'),

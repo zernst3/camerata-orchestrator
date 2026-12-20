@@ -167,16 +167,17 @@ async fn an_import_body_that_cannot_be_read_is_refused_and_writes_nothing() {
     assert_eq!(state.inspections.list(&app.project_id).len(), 1);
 }
 
-/// The whole way the app offers the import, on one state. A command line run over a repository
-/// no project holds is in the list of runs outside every project; its import is refused in the
-/// app's words (no `--project`) and writes nothing. Once a project holds exactly the run's
-/// repositories the run leaves that list and is listed on the project's Inspection screen with
-/// "Import into a project"; pressed there, the run is imported, and neither list offers the
-/// import again. The run is on the API backend, so it keeps no list of Claude Code sessions: it
-/// still has its row.
+/// The whole way the app offers the import, on one state (#906, #1557). A command line run that
+/// records no project is in the list of runs outside every project; while no project holds its
+/// repositories its import is refused in the app's words (no `--project`) and writes nothing.
+/// Once a project holds exactly the run's repositories the run is still outside every project
+/// (no project owns it until it is imported, so the project's Inspection screen does not list
+/// it); "Import into a project" on its row imports it, and then the project lists it and the list
+/// outside every project does not. The run is on the API backend, so it keeps no list of Claude
+/// Code sessions: it still has its row.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial(process_env)]
-async fn a_run_outside_every_project_is_imported_from_its_projects_inspection_screen() {
+async fn a_run_outside_every_project_is_imported_from_the_list_outside_every_project() {
     let state_root = tempfile::tempdir().unwrap();
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state_root.path());
     let state_dir = crate::scan_cache::state_dir::dir();
@@ -202,38 +203,40 @@ async fn a_run_outside_every_project_is_imported_from_its_projects_inspection_sc
     let message = refused["message"].as_str().unwrap_or_default();
     assert!(
         message.contains(REPO)
-            && message.contains("Create a project with exactly these repositories, open it")
+            && message.contains("Create a project with exactly these repositories, then press")
             && !message.contains("--project"),
         "the app's words name the repositories and the way on: {message}"
     );
     assert!(state.inspections.find_run(RUN).is_none(), "nothing written");
 
-    // A project with exactly the run's repositories: the run is its, not outside any more.
+    // A project with exactly the run's repositories: the run is still outside every project, and
+    // the project does not list it (#1557: it owns only the runs it started or imported).
     let project = state
         .projects()
         .create("Acme", vec![REPO.to_string()])
         .expect("project");
     let outside = get(&router, "/api/inspections/outside").await;
-    assert!(row_of(&outside["runs"]).is_none(), "{outside}");
+    let listed = row_of(&outside["runs"]).expect("still outside every project");
+    assert_eq!(listed["can_import"], true, "{listed}");
     let listing = format!("/api/inspections?project_id={}", project.id);
     let screen = get(&router, &listing).await;
-    let row = row_of(&screen["inspections"]).expect("the run is on the project's screen");
-    assert_eq!(row["can_import"], true, "{row}");
-    assert_eq!(
-        row["can_delete_source"], false,
-        "an API run keeps no sessions"
-    );
+    assert!(row_of(&screen["inspections"]).is_none(), "{screen}");
 
-    // Imported from its row there.
+    // Imported from its row outside every project.
     let (status, done) = import(&router, serde_json::json!({ "project_id": project.id })).await;
     assert_eq!(status, StatusCode::OK, "{done}");
     assert_eq!(done["code"], "imported");
     assert_eq!(state.inspections.list(&project.id).len(), 1);
 
-    // Neither list offers the import again.
+    // Now the project's: listed on its screen with no import, and gone from the list outside.
     let screen = get(&router, &listing).await;
-    let row = row_of(&screen["inspections"]).expect("still listed");
+    let row =
+        row_of(&screen["inspections"]).expect("listed under the project it was imported into");
     assert_eq!(row["can_import"], false, "{row}");
+    assert_eq!(
+        row["can_delete_source"], false,
+        "an API run keeps no sessions"
+    );
     let outside = get(&router, "/api/inspections/outside").await;
     assert!(row_of(&outside["runs"]).is_none(), "{outside}");
 }

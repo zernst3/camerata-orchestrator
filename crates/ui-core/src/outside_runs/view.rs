@@ -1,15 +1,15 @@
-//! The table of runs outside every project (#1135): what it shows by default, how search and the
-//! two filters narrow it, the count line over it and the bulk "Delete source".
+//! The table of runs outside every project (#1135, #1557): the query the server is asked for, the
+//! count and page lines over it, and the deletes the owner picks from it.
 //!
-//! Pure: no clock, no network, no renderer. The Dioxus layer feeds the rows [`visible`] returns to
-//! the console's table (which sorts and pages them) and sends the deletes [`bulk_delete_plan`]
-//! names.
+//! Pure: no clock, no network, no renderer. The Dioxus layer sends [`query_pairs`] to
+//! `GET /api/inspections/outside`, shows the page of rows the server answers with, and sends the
+//! deletes [`bulk_delete_plan`] and [`delete_runs_plan`] name.
 //!
-//! The list can grow past one screen (a state folder can hold hundreds of command line runs, most
-//! of them test leftovers), so it follows the long-list rule: a count, search, filters and pages
-//! of [`PAGE_SIZE`]. The default view is the complete runs, newest first: the runs worth
-//! importing. A run that did not finish, was interrupted, is still running or cannot be read is
-//! one filter click away, and the count always says how many runs there are in all.
+//! The list can hold thousands of runs (the owner's machine held about 12,000 leftover test runs),
+//! so the server filters, counts and pages it (#1557): the app never holds more than one page.
+//! The default view is the complete runs, newest first: the runs worth importing. A run that did
+//! not finish, was interrupted, is still running or cannot be read is one filter click away, and
+//! the count always says how many runs match and how many there are in all.
 
 use super::{OutsideRun, OutsideStatus};
 
@@ -38,43 +38,41 @@ impl Default for OutsideQuery {
     }
 }
 
-/// The runs `query` shows, newest first. A run with no start (an unreadable record) goes last.
-pub fn visible<'a>(runs: &'a [OutsideRun], query: &OutsideQuery) -> Vec<&'a OutsideRun> {
-    let needle = query.search.trim().to_lowercase();
-    let mut shown: Vec<&OutsideRun> = runs
-        .iter()
-        .filter(|run| query.status.is_none_or(|status| run.status == status))
-        .filter(|run| {
-            query
-                .backend
-                .as_ref()
-                .is_none_or(|backend| &run.backend_label == backend)
-        })
-        .filter(|run| {
-            needle.is_empty()
-                || run
-                    .repos
-                    .iter()
-                    .any(|repo| repo.to_lowercase().contains(&needle))
-        })
-        .collect();
-    // Newest first; an empty start sorts after every date. Ties fall to the id, so the order
-    // never depends on how the server listed them.
-    shown.sort_by(|a, b| {
-        let key = |r: &OutsideRun| (!r.started.is_empty(), r.started.clone(), r.id.clone());
-        key(b).cmp(&key(a))
-    });
-    shown
+impl OutsideQuery {
+    /// The filter alone, as `GET /api/inspections/outside` and "Delete all matching" name it:
+    /// `status` (a status key, or `all`), and `backend` and `q` when they are set.
+    pub fn filter_pairs(&self) -> Vec<(&'static str, String)> {
+        let mut pairs = vec![(
+            "status",
+            self.status.map_or("all", OutsideStatus::key).to_string(),
+        )];
+        if let Some(backend) = &self.backend {
+            pairs.push(("backend", backend.clone()));
+        }
+        let search = self.search.trim();
+        if !search.is_empty() {
+            pairs.push(("q", search.to_string()));
+        }
+        pairs
+    }
+
+    /// The filter as the JSON body of "Delete all matching".
+    pub fn filter_json(&self) -> serde_json::Value {
+        let map: serde_json::Map<String, serde_json::Value> = self
+            .filter_pairs()
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), serde_json::Value::String(v)))
+            .collect();
+        serde_json::Value::Object(map)
+    }
 }
 
-/// The backends the backend filter offers: every distinct label in `runs`, in order.
-pub fn backend_options(runs: &[OutsideRun]) -> Vec<String> {
-    let labels: std::collections::BTreeSet<&str> = runs
-        .iter()
-        .map(|run| run.backend_label.as_str())
-        .filter(|label| !label.is_empty())
-        .collect();
-    labels.into_iter().map(str::to_string).collect()
+/// The query string of one page: the filter, then where the page starts and its size.
+pub fn query_pairs(query: &OutsideQuery, offset: usize) -> Vec<(&'static str, String)> {
+    let mut pairs = query.filter_pairs();
+    pairs.push(("offset", offset.to_string()));
+    pairs.push(("limit", PAGE_SIZE.to_string()));
+    pairs
 }
 
 /// "3 runs", "1 run".
@@ -88,24 +86,62 @@ fn runs_noun(n: usize) -> &'static str {
 
 /// The count line over the table: "12 complete runs, 140 in all". With a search or a backend it
 /// says how many match ("1 complete run matches, 140 in all"); with every status it says "140
-/// runs".
-pub fn count_line(shown: usize, query: &OutsideQuery, total: usize) -> String {
-    let noun = runs_noun(shown);
+/// runs". `matched` is how many runs the server found for the query, not the rows on the page.
+pub fn count_line(matched: usize, query: &OutsideQuery, total: usize) -> String {
+    let noun = runs_noun(matched);
     let phrase = match query.status {
-        None => format!("{shown} {noun}"),
-        Some(OutsideStatus::Complete) => format!("{shown} complete {noun}"),
-        Some(OutsideStatus::Incomplete) => format!("{shown} {noun} that did not finish"),
-        Some(OutsideStatus::Interrupted) => format!("{shown} interrupted {noun}"),
-        Some(OutsideStatus::Live) => format!("{shown} {noun} running now"),
-        Some(OutsideStatus::Unreadable) => format!("{shown} unreadable {noun}"),
+        None => format!("{matched} {noun}"),
+        Some(OutsideStatus::Complete) => format!("{matched} complete {noun}"),
+        Some(OutsideStatus::Incomplete) => format!("{matched} {noun} that did not finish"),
+        Some(OutsideStatus::Interrupted) => format!("{matched} interrupted {noun}"),
+        Some(OutsideStatus::Live) => format!("{matched} {noun} running now"),
+        Some(OutsideStatus::Unreadable) => format!("{matched} unreadable {noun}"),
     };
     let narrowed = !query.search.trim().is_empty() || query.backend.is_some();
-    let verb = match (narrowed, shown) {
+    let verb = match (narrowed, matched) {
         (false, _) => "",
         (true, 1) => " matches",
         (true, _) => " match",
     };
     format!("{phrase}{verb}, {total} in all")
+}
+
+/// The line under the table: which rows of the matches this page holds ("Rows 51 to 100 of
+/// 11,323"). Empty when nothing matches.
+pub fn page_line(offset: usize, shown: usize, matched: usize) -> String {
+    if shown == 0 || matched == 0 {
+        return String::new();
+    }
+    format!(
+        "Rows {} to {} of {}",
+        offset + 1,
+        offset + shown,
+        thousands(matched)
+    )
+}
+
+/// Where the previous page starts, when there is one.
+pub fn previous_offset(offset: usize) -> Option<usize> {
+    (offset > 0).then(|| offset.saturating_sub(PAGE_SIZE))
+}
+
+/// Where the next page starts, when there is one.
+pub fn next_offset(offset: usize, shown: usize, matched: usize) -> Option<usize> {
+    let next = offset + shown;
+    (shown > 0 && next < matched).then_some(next)
+}
+
+/// `n` with a comma between each group of three digits: "11,323".
+pub fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// What a bulk (or single) "Delete source" will do, from the rows selected.
@@ -117,10 +153,10 @@ pub struct DeletePlan {
     pub skipped: usize,
 }
 
-/// The runs a delete removes: of the `selected` ids, only those still in the `shown` rows (a row
-/// the filter now hides is never deleted) that offer "Delete source". A selected row with no
-/// session file listed is counted in `skipped`.
-pub fn bulk_delete_plan(selected: &[String], shown: &[&OutsideRun]) -> DeletePlan {
+/// The runs a "Delete source" removes: of the `selected` ids, only those in the `shown` rows (a
+/// row the page no longer holds is never deleted) that offer "Delete source". A selected row with
+/// no session file listed is counted in `skipped`.
+pub fn bulk_delete_plan(selected: &[String], shown: &[OutsideRun]) -> DeletePlan {
     let mut run_ids = Vec::new();
     let mut skipped = 0;
     for run in shown {
@@ -136,7 +172,18 @@ pub fn bulk_delete_plan(selected: &[String], shown: &[&OutsideRun]) -> DeletePla
     DeletePlan { run_ids, skipped }
 }
 
-/// The confirmation before a delete, for `count` runs: the one a single row shows, with the count.
+/// The runs a "Delete runs" removes: of the `selected` ids, only those in the `shown` rows that
+/// the server says can be deleted (no process is working on them), in table order.
+pub fn delete_runs_plan(selected: &[String], shown: &[OutsideRun]) -> Vec<String> {
+    shown
+        .iter()
+        .filter(|run| selected.contains(&run.id) && run.can_delete_run)
+        .map(|run| run.id.clone())
+        .collect()
+}
+
+/// The confirmation before a "Delete source", for `count` runs: the one a single row shows, with
+/// the count.
 pub fn delete_confirm_line(count: usize) -> String {
     if count == 1 {
         "Camerata will remove the Claude Code session files this run left on this machine. \
@@ -151,7 +198,37 @@ pub fn delete_confirm_line(count: usize) -> String {
     }
 }
 
-/// The line after a bulk delete: how many runs were removed and the refusals (run id, reason).
+/// The confirmation before "Delete runs" for `count` selected runs.
+pub fn delete_runs_confirm_line(count: usize) -> String {
+    if count == 1 {
+        return "Camerata will delete this run from this machine: the saved run folder, with its \
+                findings and reports, and the Claude Code session files listed for it. This \
+                cannot be undone."
+            .to_string();
+    }
+    format!(
+        "Camerata will delete these {count} runs from this machine: each saved run folder, with \
+         its findings and reports, and the Claude Code session files listed for it. This cannot \
+         be undone."
+    )
+}
+
+/// The confirmation before "Delete all matching": the count the server found and the filter, in
+/// words. The delete is refused if the count is no longer the same when it runs.
+pub fn delete_all_confirm_line(matched: usize, query: &OutsideQuery) -> String {
+    let what = count_line(matched, query, matched);
+    let what = what
+        .rsplit_once(", ")
+        .map_or(what.clone(), |(head, _)| head.to_string());
+    format!(
+        "Camerata will delete every run this view matches ({what}) from this machine: each saved \
+         run folder, with its findings and reports, and the Claude Code session files listed for \
+         it. This cannot be undone."
+    )
+}
+
+/// The line after a bulk "Delete source": how many runs were removed and the refusals (run id,
+/// reason).
 pub fn bulk_result_line(removed: usize, refused: &[(String, String)]) -> String {
     let mut line = if removed == 0 {
         "No run was removed.".to_string()
@@ -165,20 +242,37 @@ pub fn bulk_result_line(removed: usize, refused: &[(String, String)]) -> String 
              Their findings, reports and any checkout stay."
         )
     };
-    if !refused.is_empty() {
-        let n = refused.len();
-        let was = if n == 1 { "was" } else { "were" };
-        let why: Vec<String> = refused
-            .iter()
-            .map(|(id, why)| format!("{id}: {why}"))
-            .collect();
-        line.push_str(&format!(
-            " {n} {} {was} not removed: {}",
-            runs_noun(n),
-            why.join(" ")
-        ));
-    }
+    push_refusals(&mut line, refused);
     line
+}
+
+/// The line after "Delete runs" or "Delete all matching": how many runs were deleted and the
+/// refusals (run id, reason).
+pub fn deleted_runs_line(deleted: usize, refused: &[(String, String)]) -> String {
+    let mut line = match deleted {
+        0 => "No run was deleted.".to_string(),
+        1 => "1 run was deleted from this machine.".to_string(),
+        n => format!("{} runs were deleted from this machine.", thousands(n)),
+    };
+    push_refusals(&mut line, refused);
+    line
+}
+
+fn push_refusals(line: &mut String, refused: &[(String, String)]) {
+    if refused.is_empty() {
+        return;
+    }
+    let n = refused.len();
+    let was = if n == 1 { "was" } else { "were" };
+    let why: Vec<String> = refused
+        .iter()
+        .map(|(id, why)| format!("{id}: {why}"))
+        .collect();
+    line.push_str(&format!(
+        " {n} {} {was} not removed: {}",
+        runs_noun(n),
+        why.join(" ")
+    ));
 }
 
 #[cfg(test)]

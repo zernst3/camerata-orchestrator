@@ -271,7 +271,11 @@ pub(super) fn SavedInspectionsPanel(
     // The open project, the one "Import into a project" imports into (#906). Without it no
     // import is offered.
     #[props(default)] project_id: Option<String>,
+    // How many saved inspections the project owns in all (#1557): more than `saved` holds when
+    // the server listed only the newest of them. 0 when unknown.
+    #[props(default)] total: usize,
 ) -> Element {
+    let more = camerata_ui_core::saved_inspections::more_line(saved.len(), total);
     let offer = camerata_ui_core::saved_inspections::offer(saved);
     if offer.offered.is_none()
         && offer.others.is_empty()
@@ -354,6 +358,9 @@ pub(super) fn SavedInspectionsPanel(
                         }
                     }
                 }
+            }
+            if let Some(line) = more {
+                p { class: "onboard-gate-hint saved-inspection-more", "{line}" }
             }
             if !offer.others.is_empty() {
                 div { class: "saved-inspection-others",

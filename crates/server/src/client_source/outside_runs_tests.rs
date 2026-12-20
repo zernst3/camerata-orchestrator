@@ -93,10 +93,10 @@ async fn a_command_line_run_over_a_folder_in_no_project_is_listed_with_its_backe
     assert!(got.can_delete_source && got.can_import);
 }
 
-/// Only runs no project shows are listed: not a command line run a project holds every
-/// repository of (it is listed under that project), not a run that records its project, not an
-/// imported run and not an app run. A repeatability pass is listed under no project, so it is
-/// listed here even over a project's repository, with no import (it saved no report).
+/// Every run no project owns is listed, and only those (#1557): a command line run over a
+/// project's own repository and an app run that records no project are listed here (no project
+/// lists them any more), as is a repeatability pass, with no import (it saved no report). A run
+/// that records its project and an imported run are not.
 #[tokio::test]
 async fn only_runs_no_project_lists_are_listed() {
     let fx = fixture();
@@ -127,7 +127,24 @@ async fn only_runs_no_project_lists_are_listed() {
 
     let runs = list_outside_runs(&fx.state);
 
-    assert_eq!(ids(&runs), vec!["run-bbbbbbbbbbb6", "run-bbbbbbbbbbb5"]);
+    assert_eq!(
+        ids(&runs),
+        vec![
+            "run-bbbbbbbbbbb6",
+            "run-bbbbbbbbbbb5",
+            "run-bbbbbbbbbbb4",
+            "run-bbbbbbbbbbb1"
+        ]
+    );
+    let over_its_repo = row(&runs, "run-bbbbbbbbbbb1");
+    assert!(
+        over_its_repo.can_import,
+        "a command line run over a project's repository is imported from here"
+    );
+    let app_run = row(&runs, "run-bbbbbbbbbbb4");
+    assert_eq!(app_run.origin, Some(RunOrigin::Cockpit));
+    assert!(!app_run.can_import, "only a command line run is imported");
+    assert!(app_run.can_delete_run);
     let pass = row(&runs, "run-bbbbbbbbbbb5");
     assert_eq!(pass.origin, Some(RunOrigin::Repeatability));
     assert!(
@@ -292,7 +309,7 @@ async fn the_command_line_text_lists_each_run_and_the_commands() {
     let fx = fixture();
     assert_eq!(
         render_text(&list_outside_runs(&fx.state)),
-        "No saved command line run sits outside every project.\n"
+        "No saved run sits outside every project.\n"
     );
     let stray = stray_folder(&fx, "widget");
     let run = put_outside(&fx, "run-ffffffffff01", "acme/widget", &stray, "cli", "cli");
@@ -322,7 +339,7 @@ async fn the_command_line_text_lists_each_run_and_the_commands() {
     }
 }
 
-async fn call(
+pub(super) async fn call(
     app: &axum::Router,
     method: &str,
     uri: &str,

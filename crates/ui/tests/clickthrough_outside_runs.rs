@@ -1,29 +1,31 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! #906 and #1135, clicked through on the whole-app harness (#757): the Projects home lists the
-//! saved command line runs that sit outside every project in one table, and **Delete source**
-//! removes a run's Claude Code session files.
+//! #906, #1135 and #1557, clicked through on the whole-app harness (#757): the Projects home
+//! lists the saved runs that sit outside every project in one table, a page at a time, and
+//! **Delete source** removes a run's Claude Code session files.
 //!
 //! The table at scale (#1135): a seeded state folder holds 500 outside runs of mixed status. The
-//! default view shows the complete runs only, with the count; search finds one run by its
-//! repository name; the status filter shows the runs that did not finish and the one whose record
-//! cannot be read (#997); and a bulk Delete source removes the session files of 3 runs after the
-//! confirmation, with the count. Run it with `scripts/clickthrough.sh outside`.
+//! default view shows the complete runs only, with the count, 50 rows a page (the server pages
+//! them, #1557); search finds one run by its repository name; the status filter shows the runs
+//! that did not finish and the one whose record cannot be read (#997); and a bulk Delete source
+//! removes the session files of 3 runs after the confirmation, with the count.
 //!
-//! One row (#906): the server in this process gets a Claude Code session folder of its own (an environment
-//! variable of this binary, so no other lane changes). The seed saves a command line run over a
-//! folder the seeded project does not hold (so no project lists it), with a list of two sessions
-//! and a session file for each. The test reads the run's row on the Projects home, clicks
-//! **Delete source**, reads the confirmation, clicks **Delete source code**, reads the result
-//! line, checks the files on disk and reads the row again. Run it with `scripts/clickthrough.sh
-//! outside`.
+//! One row (#906): the server in this process gets a Claude Code session folder of its own (an
+//! environment variable of this binary, so no other lane changes). The seed saves a command line
+//! run over a folder the seeded project does not hold, with a list of two sessions and a session
+//! file for each. The test reads the run's row on the Projects home, clicks **Delete source**,
+//! reads the confirmation, clicks **Delete source code**, reads the result line, checks the files
+//! on disk and reads the row again.
 //!
-//! Then the import's way in from a project (#906 round 1): a command line run over the seeded
-//! project's repository, on the API backend (so no Claude Code sessions) and left unfinished, has
-//! a row on the project's Inspection screen with **Import into a project**. The test clicks it,
-//! reads what it will do, clicks **Import** and reads the real server's answer on the row: the run
-//! is not complete, so it is refused with the way on. A whole import of a complete run, from the
-//! list outside every project to this row, is the server's test
-//! `a_run_outside_every_project_is_imported_from_its_projects_inspection_screen`.
+//! Who owns a run (#1557): a command line run over the seeded project's own repository that
+//! records no project is not on the project's Inspection screen; it is in the table outside every
+//! project. And at the owner's scale, 12,000 leftover app runs with no project: the table and the
+//! project's Inspection screen each open within a fixed budget, measured to the event that shows
+//! the list; the project lists none of them; **Delete runs** removes the 50 rows ticked and
+//! **Delete all matching** the 100 runs a search matches, each only after its confirmation. The
+//! whole import of a complete run from the table is the server's test
+//! `a_run_outside_every_project_is_imported_from_the_list_outside_every_project`.
+//!
+//! Run it with `scripts/clickthrough.sh outside`.
 
 // The shared harness: this binary uses part of it, the other lanes use the rest.
 #[allow(dead_code)]
@@ -163,7 +165,7 @@ fn the_projects_home_lists_a_run_outside_every_project_and_deletes_its_session_f
     // The row in the table, under its heading on the Projects home, with both actions.
     stack.wait_text(
         ".outside-runs .outside-runs-title",
-        "Command line runs outside every project",
+        "Runs outside every project",
     );
     stack.wait_text(".outside-runs-count", "1 complete run, 1 in all");
     let row = stack.text(".outside-run-row");
@@ -342,7 +344,7 @@ fn five_hundred_runs_outside_every_project_are_one_searchable_filtered_table() {
     );
     assert_eq!(
         stack.text(".outside-runs-lede").trim(),
-        "Runs made on the command line over folders no project holds. Import a complete run into a project with the same repositories."
+        "Saved runs that belong to no project, from the command line or the app. Import a complete command line run into a project with the same repositories."
     );
     let rows = stack.js_string(
         "JSON.stringify([...document.querySelectorAll('.outside-run-row')].map(r => r.innerText))",
@@ -375,12 +377,17 @@ fn five_hundred_runs_outside_every_project_are_one_searchable_filtered_table() {
         "a page draws at most 50 rows, not the {COMPLETE} complete runs: {}",
         rows.len()
     );
-    // The table's own footer pages the 140 complete runs at 50: three pages.
-    let footer = stack.text(".outside-runs-table");
+    // The server pages the 140 complete runs at 50 (#1557): the line under the table says which
+    // rows the page holds, and Next reads the next page.
+    stack.wait_text(".outside-runs-page", "Rows 1 to 50 of 140");
+    stack.click(".outside-runs-next", "Next");
+    stack.wait_text(".outside-runs-page", "Rows 51 to 100 of 140");
     assert!(
-        footer.contains("140 rows") && footer.contains("1 of 3"),
-        "pagination at 50: {footer}"
+        !stack.text(".outside-run-row").contains("acme/bulk-c"),
+        "the second page holds older runs"
     );
+    stack.click(".outside-runs-previous", "Previous");
+    stack.wait_text(".outside-runs-page", "Rows 1 to 50 of 140");
 
     // Search finds one run by its repository name; the count says one matches.
     set_field(&stack, ".outside-runs-search", "input", "needle");
@@ -516,76 +523,222 @@ fn plant_a_run_of_the_project(project: &SeededProject) {
     drop(store);
 }
 
+/// #1557: a command line run over the seeded project's repository that records no project and was
+/// never imported belongs to no project. It is not on the project's Inspection screen (before, it
+/// had a row there with **Import into a project**); it is in the table of runs outside every
+/// project on the Projects home, one status filter away (it did not finish).
 #[test]
 #[serial_test::serial(process_env)]
-fn import_into_a_project_is_offered_on_the_runs_row_on_the_projects_inspection_screen() {
+fn a_command_line_run_over_the_projects_repository_is_listed_outside_not_on_the_project() {
     let claude = tempfile::tempdir().unwrap();
     let _env = camerata_test_env::EnvGuard::set(app_server::CLAUDE_DIR_ENV, claude.path());
     let stack = Stack::open_app(Seed::Base.then(plant_a_run_of_the_project));
+
+    // On the Projects home: listed outside every project, as interrupted.
+    stack.wait_text(".outside-runs-count", "0 complete runs, 1 in all");
+    set_field(&stack, ".outside-runs-status", "change", "interrupted");
+    stack.wait_text(".outside-runs-count", "1 interrupted run, 1 in all");
+    let row = stack.text(".outside-run-row");
+    assert!(
+        row.contains("acme/portal") && row.contains("interrupted"),
+        "{row}"
+    );
+
+    // On the project's Inspection screen: no row for it, and no heading of runs to import.
     stack.open_project("Acme Portal", &INSPECTION);
-
-    // The run's row, under its own heading, with the action and no "Delete source" (no sessions).
-    stack.wait_text(
-        ".saved-inspection-imports .scan-section-sub",
-        "Command line runs to import into this project",
-    );
-    let line = stack.text(".saved-inspection-import-row");
-    assert!(line.contains("on acme/portal: interrupted"), "{line}");
+    let page = stack.page_text();
     assert!(
-        !stack.js_bool(
-            "!!document.querySelector('.saved-inspection-import-row .saved-run-delete-button')"
-        ),
-        "an API run keeps no sessions to delete"
+        !page.contains("Command line runs to import into this project"),
+        "{page}"
+    );
+    assert!(
+        !stack.js_bool("!!document.querySelector('.saved-inspection-import-row')"),
+        "no import row on the project's screen"
+    );
+}
+
+/// How many leftover app runs the scale seed plants, and how many of them carry the name the
+/// "Delete all matching" search finds.
+const LEFTOVERS: usize = 12_000;
+const NEEDLES: usize = 100;
+
+/// How long the Inspection screen and the table outside every project may take to open over
+/// 12,000 runs: from the click (or the page load) to the event that says the screen has its list.
+const OPEN_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// 12,000 small leftover app runs with no project, as the owner's machine held (#1557): on another
+/// build, over the seeded project's own repository `acme/portal` (so before #1557 every one was
+/// listed under the project with "Start again on this build"), each its own run folder. The
+/// oldest 100 are named `acme/needle-NNNNN` for the search (so the newest page, which "Delete
+/// runs" takes, holds none of them). One real run is made and its record copied with
+/// a new id; nothing else of a run is needed to list it.
+fn plant_12000_leftovers(project: &SeededProject) {
+    let store = create_run(project.clone, "acme/portal", "cli");
+    let template_dir = store.dir().to_path_buf();
+    drop(store);
+    let runs = template_dir.parent().unwrap().to_path_buf();
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(template_dir.join("run.json")).unwrap()).unwrap();
+    std::fs::remove_dir_all(&template_dir).unwrap();
+    record["origin"] = serde_json::json!("cockpit");
+    record["project_id"] = serde_json::Value::Null;
+    record["status"] = serde_json::json!("incomplete");
+    record["pin"]["build"]["commit"] = serde_json::json!("b".repeat(40));
+    for i in 0..LEFTOVERS {
+        let id = format!("20261202T{:06}Z-left{i:05}", i % 240_000);
+        let mut one = record.clone();
+        one["run_id"] = serde_json::json!(id);
+        one["created_at"] = serde_json::json!(format!(
+            "2026-12-02T{:02}:{:02}:{:02}Z",
+            (i / 3600) % 24,
+            (i / 60) % 60,
+            i % 60
+        ));
+        if i < NEEDLES {
+            one["repos"][0]["name"] = serde_json::json!(format!("acme/needle-{i:05}"));
+        }
+        let dir = runs.join(&id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("run.json"), serde_json::to_vec(&one).unwrap()).unwrap();
+    }
+}
+
+/// The run folders left of the leftovers, in the runs folder the seed planted them in (this
+/// process's state folder, which the in-process server reads too).
+fn leftover_folders() -> usize {
+    std::fs::read_dir(camerata_server::run_store::runs_dir())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().contains("-left"))
+        .count()
+}
+
+/// #1557 at the owner's scale: 12,000 leftover runs with no project. The table outside every
+/// project opens within the budget with the count of all of them, a page of 50 at a time; the
+/// project's Inspection screen opens within the budget and lists none of them (no "did not
+/// finish", no "Start again on this build"); "Delete runs" removes the rows selected, and "Delete
+/// all matching" removes every run a search matches, each only after its confirmation.
+#[test]
+#[serial_test::serial(process_env)]
+fn twelve_thousand_leftover_runs_open_within_the_budget_and_are_deleted_only_as_chosen() {
+    let claude = tempfile::tempdir().unwrap();
+    let _env = camerata_test_env::EnvGuard::set(app_server::CLAUDE_DIR_ENV, claude.path());
+    let stack = Stack::open_app(Seed::Base.then(plant_12000_leftovers));
+    assert_eq!(leftover_folders(), LEFTOVERS);
+
+    // The Projects home, loaded again: the table's count is the event that it has its page.
+    let opened = std::time::Instant::now();
+    stack.reload();
+    stack.wait_text(
+        ".outside-runs-count",
+        &format!("0 complete runs, {LEFTOVERS} in all"),
+    );
+    let took = opened.elapsed();
+    assert!(took < OPEN_BUDGET, "the table took {took:?} to open");
+
+    // The project's Inspection screen: its list is read (a boot read the open waits for) within
+    // the budget, and holds none of the leftovers.
+    let opened = std::time::Instant::now();
+    stack.open_project("Acme Portal", &INSPECTION);
+    let took = opened.elapsed();
+    assert!(
+        took < OPEN_BUDGET,
+        "the Inspection screen took {took:?} to open"
+    );
+    let page = stack.page_text();
+    for leftover in [
+        "This inspection did not finish",
+        "Other saved inspections of this project",
+        "Start again on this build",
+    ] {
+        assert!(
+            !page.contains(leftover),
+            "{leftover:?} on the project: {page}"
+        );
+    }
+
+    // Back on the Projects home (the app opens there): the leftovers are one filter away, 50 to
+    // a page.
+    stack.reload();
+    stack.wait_text(
+        ".outside-runs-count",
+        &format!("0 complete runs, {LEFTOVERS} in all"),
+    );
+    set_field(&stack, ".outside-runs-status", "change", "did not finish");
+    stack.wait_text(
+        ".outside-runs-count",
+        &format!("{LEFTOVERS} runs that did not finish, {LEFTOVERS} in all"),
+    );
+    stack.wait_text(".outside-runs-page", "Rows 1 to 50 of 12,000");
+    let drawn = stack.js("document.querySelectorAll('.outside-run-row').length");
+    let drawn = drawn.as_u64().unwrap_or(0);
+    assert!(
+        drawn > 0 && drawn <= 50,
+        "the table draws the rows in view of one page of 50, never all 12,000: {drawn}"
     );
 
-    // The first click says what it will do; nothing is sent.
+    // "Delete runs" on the page's rows: asked first, then the 50 run folders go.
+    stack.click(".outside-runs-table thead input[type=checkbox]", "");
+    stack.wait_text(".outside-runs-delete-runs", "Delete runs (50)");
     let before = stack.mark();
-    stack.click(
-        ".saved-inspection-import-row .outside-run-import-button",
-        "Import into a project",
-    );
+    stack.click(".outside-runs-delete-runs", "Delete runs (50)");
     stack.wait_text(
-        ".saved-inspection-import-row .outside-run-import-into",
-        "Camerata will import this run",
+        ".outside-runs-confirm .saved-run-delete-confirm",
+        "Camerata will delete these 50 runs from this machine",
     );
     assert!(
-        !stack.js_bool(
-            "!!document.querySelector('.saved-inspection-import-row .outside-run-import-project')"
-        ),
-        "the import goes into the open project: there is no choice"
-    );
-    assert!(
-        stack
-            .requests_since(before)
-            .into_iter()
-            .all(|r| r.method != "POST"),
+        posts_since(&stack, before).is_empty(),
         "asking sends nothing"
     );
-
-    // Import: the real server answers on the row. The run did not finish, so it is refused with
-    // the way on, and the action stays.
+    assert_eq!(leftover_folders(), LEFTOVERS);
     stack.click(
-        ".saved-inspection-import-row .outside-run-import-confirm",
-        "Import",
+        ".outside-runs-confirm .saved-run-delete-confirm-button",
+        "Delete runs",
     );
     stack.wait_text(
-        ".saved-inspection-import-row .outside-run-import-refusal",
-        "is not complete",
+        ".saved-run-delete-result",
+        "50 runs were deleted from this machine.",
     );
-    let said = stack.text(".saved-inspection-import-row .outside-run-import-refusal");
-    assert!(
-        said.contains("so it cannot be imported") && said.contains("camerata inspect --resume"),
-        "{said}"
+    assert_eq!(leftover_folders(), LEFTOVERS - 50);
+    stack.wait_text(
+        ".outside-runs-count",
+        &format!(
+            "{} runs that did not finish, {} in all",
+            LEFTOVERS - 50,
+            LEFTOVERS - 50
+        ),
     );
-    let posts: Vec<String> = stack
-        .requests_since(before)
-        .into_iter()
-        .filter(|r| r.method == "POST")
-        .map(|r| r.path().to_string())
-        .collect();
-    assert_eq!(posts.len(), 1, "{posts:?}");
-    assert!(
-        posts[0].starts_with("/api/inspections/") && posts[0].ends_with("/import"),
-        "{posts:?}"
+
+    // "Delete all matching" on a search: the 100 needles, asked first with the count.
+    set_field(&stack, ".outside-runs-search", "input", "needle");
+    stack.wait_text(
+        ".outside-runs-count",
+        &format!(
+            "{NEEDLES} runs that did not finish match, {} in all",
+            LEFTOVERS - 50
+        ),
+    );
+    stack.click(".outside-runs-delete-all", "Delete all 100 matching");
+    stack.wait_text(
+        ".outside-runs-confirm .saved-run-delete-confirm",
+        "(100 runs that did not finish match)",
+    );
+    stack.click(
+        ".outside-runs-confirm .saved-run-delete-confirm-button",
+        "Delete all matching",
+    );
+    stack.wait_text(
+        ".saved-run-delete-result",
+        "100 runs were deleted from this machine.",
+    );
+    assert_eq!(leftover_folders(), LEFTOVERS - 50 - NEEDLES);
+    let posts = posts_since(&stack, before);
+    assert_eq!(
+        posts,
+        vec![
+            "/api/inspections/outside/delete".to_string(),
+            "/api/inspections/outside/delete".to_string()
+        ],
+        "one request per confirmed delete"
     );
 }

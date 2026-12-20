@@ -21,13 +21,13 @@
 //! the folder in use first, so every run it lists is one the run-level delete finds. A session
 //! list that cannot be read is never read as empty: the row says so.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use super::purge::is_session_id;
-use super::Refusal;
+use super::{PurgeOutcome, Refusal};
 use crate::run_import::{ImportRefusal, Imported};
 use crate::run_store::{InspectionStatus, RunOrigin, RunRecord};
 use crate::AppState;
@@ -98,6 +98,10 @@ pub struct OutsideRun {
     /// on (a repeatability pass saves no report, so there is nothing to import). The import
     /// itself still refuses, with the reason, a run that is not complete.
     pub can_import: bool,
+    /// Whether "Delete runs" may take it (#1557): no process is working on it. The delete itself
+    /// still refuses, with the reason, a run a project owns or one a process took since.
+    #[serde(default)]
+    pub can_delete_run: bool,
 }
 
 /// The backend a run recorded, in plain words.
@@ -214,33 +218,36 @@ fn session_files_of(present: Option<&BTreeSet<String>>, run_dir: &Path) -> Sessi
     }
 }
 
-/// Whether `record` is a command line run that no project owns or lists.
-fn is_outside(sets: &[crate::routes::ProjectRepoSet], record: &RunRecord) -> bool {
-    matches!(record.origin, RunOrigin::Cli | RunOrigin::Repeatability)
-        && record.project_id.is_none()
-        && !sets
-            .iter()
-            .any(|set| crate::routes::run_belongs_to_project(sets, &set.id, record))
+/// Which project's inspections hold a report of each saved run: run id to project id
+/// ([`crate::inspections::InspectionStore::run_owners`]), read once per list.
+type RunOwners = HashMap<String, String>;
+
+/// Whether `record` is a run no project owns (#1557): it records no project, and no project's
+/// inspections hold a report of it (an imported run's sessions are reached through its project).
+/// Whatever it inspected and wherever it was started: the inspections list shows a project only
+/// the runs it owns, so every other run is listed here and nowhere else.
+fn is_outside(owners: &RunOwners, record: &RunRecord) -> bool {
+    record.project_id.is_none() && !owners.contains_key(&record.run_id)
+}
+
+/// Whether the run folder `dir` keeps a list of Claude Code sessions (readable or not).
+fn keeps_list(dir: &Path) -> bool {
+    std::fs::symlink_metadata(crate::session_lists::run_list_path(dir)).is_ok()
 }
 
 /// The row of the run folder `dir` whose record cannot be read, when it keeps a list of Claude
 /// Code sessions (#997): its id is the folder's name, it has no start, repositories, backend or
-/// origin, and it offers "Delete source" (not while a process holds it) and no import. `None` when
-/// it keeps no list (nothing to find or delete), when the folder's name is not a run id, or when a
-/// project holds it as an imported run (that project's delete reaches its sessions). Blocking.
-fn unreadable_row(
-    state: &AppState,
-    dir: &Path,
-    present: Option<&BTreeSet<String>>,
-) -> Option<OutsideRun> {
+/// origin, and it offers "Delete source" and "Delete runs" (not while a process holds it) and no
+/// import. `None` when it keeps no list (nothing to find or delete), when the folder's name is not
+/// a run id, or when a project holds it as an imported run (that project's delete reaches its
+/// sessions). Its session files are read only if its row is shown ([`with_session_files`]).
+/// Blocking.
+fn unreadable_row(owners: &RunOwners, dir: &Path) -> Option<OutsideRun> {
     let id = dir.file_name()?.to_str()?.to_string();
     crate::run_import::run_dir_in(dir.parent()?, &id).ok()?;
-    let list = crate::session_lists::run_list_path(dir);
-    std::fs::symlink_metadata(&list).ok()?;
-    if state.inspections.find_run(&id).is_some() {
+    if !keeps_list(dir) || owners.contains_key(&id) {
         return None;
     }
-    let session_files = session_files_of(present, dir);
     let live = crate::run_store::liveness_of(dir) == crate::run_store::Liveness::Live;
     Some(OutsideRun {
         id,
@@ -250,25 +257,22 @@ fn unreadable_row(
         backend_label: String::new(),
         origin: None,
         status: OutsideStatus::Unreadable,
-        session_files_line: session_files.line(),
+        session_files: SessionFiles::None,
+        session_files_line: String::new(),
         can_delete_source: !live,
         can_import: false,
-        session_files,
+        can_delete_run: !live,
     })
 }
 
-/// Every saved command line run outside every project, newest first, then the runs whose record
-/// cannot be read but that keep a list of sessions (#997). Blocking.
-pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
-    let sets = crate::routes::project_repo_sets(state);
-    // The Claude Code folder is read once for the whole list (AGENTS.md SPIRIT-OPTIMIZE-1).
-    let present = state
-        .storage_roots
-        .claude_projects_dir
-        .as_deref()
-        .and_then(present_session_ids);
+/// Every run outside every project with its folder, newest first, then the runs whose record
+/// cannot be read but that keep a list of sessions (#997). Each row's session files are not read
+/// yet ([`with_session_files`] reads them for the rows shown): a store of thousands of runs costs
+/// one record read each, not a session list each. Blocking.
+fn outside_rows(state: &AppState) -> Vec<(OutsideRun, PathBuf)> {
+    let owners = state.inspections.run_owners();
     let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut out: Vec<OutsideRun> = Vec::new();
+    let mut out: Vec<(OutsideRun, PathBuf)> = Vec::new();
     for state_dir in state.storage_roots.state_dirs() {
         let Ok(entries) = std::fs::read_dir(state_dir.join("runs")) else {
             continue;
@@ -279,9 +283,9 @@ pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
             let Ok(record) = crate::run_store::read_record_in(&dir) else {
                 // A record that cannot be read but a list of sessions that exists (#997): the
                 // run is listed so its sessions can be found and deleted.
-                if let Some(row) = unreadable_row(state, &dir, present.as_ref()) {
+                if let Some(row) = unreadable_row(&owners, &dir) {
                     if seen.insert(row.id.clone()) {
-                        out.push(row);
+                        out.push((row, dir));
                     }
                 }
                 continue;
@@ -291,13 +295,12 @@ pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
             if !seen.insert(record.run_id.clone()) {
                 continue;
             }
-            if !is_outside(&sets, &record) || state.inspections.find_run(&record.run_id).is_some() {
+            if !is_outside(&owners, &record) {
                 continue;
             }
             let status = InspectionStatus::from(record.state(crate::run_store::liveness_of(&dir)));
-            let session_files = session_files_of(present.as_ref(), &dir);
             let live = status == InspectionStatus::Live;
-            out.push(OutsideRun {
+            let row = OutsideRun {
                 id: record.run_id.clone(),
                 started: record.created_at.clone(),
                 repos: record.repos.iter().map(|r| r.name.clone()).collect(),
@@ -305,15 +308,17 @@ pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
                 backend_label: backend_label(&record.models.backend),
                 origin: Some(record.origin),
                 status: status.into(),
-                session_files_line: session_files.line(),
-                can_delete_source: !live && session_files != SessionFiles::None,
+                session_files: SessionFiles::None,
+                session_files_line: String::new(),
+                can_delete_source: !live && keeps_list(&dir),
                 can_import: !live && record.origin == RunOrigin::Cli,
-                session_files,
-            });
+                can_delete_run: !live,
+            };
+            out.push((row, dir));
         }
     }
     // Newest first; a run with no start (an unreadable record) after every dated run.
-    out.sort_by(|a, b| {
+    out.sort_by(|(a, _), (b, _)| {
         let dated = |r: &OutsideRun| !r.started.is_empty();
         dated(b)
             .cmp(&dated(a))
@@ -323,10 +328,293 @@ pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
     out
 }
 
+/// `row` with what its list says about its session files, counted against `present` (the session
+/// ids that have a file on this machine, [`present_session_ids`]). Blocking.
+fn with_session_files(
+    mut row: OutsideRun,
+    dir: &Path,
+    present: Option<&BTreeSet<String>>,
+) -> OutsideRun {
+    row.session_files = session_files_of(present, dir);
+    row.session_files_line = row.session_files.line();
+    row
+}
+
+/// The session ids that have a file on this machine, read once for a whole list (AGENTS.md
+/// SPIRIT-OPTIMIZE-1). `None` when there is no Claude Code folder.
+fn present_sessions(state: &AppState) -> Option<BTreeSet<String>> {
+    state
+        .storage_roots
+        .claude_projects_dir
+        .as_deref()
+        .and_then(present_session_ids)
+}
+
+/// Every saved run outside every project, newest first, then the runs whose record cannot be read
+/// but that keep a list of sessions (#997), each with its session files. The command line's list;
+/// the app asks for one page at a time ([`outside_page`]). Blocking.
+pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
+    let rows = outside_rows(state);
+    let present = present_sessions(state);
+    rows.into_iter()
+        .map(|(row, dir)| with_session_files(row, &dir, present.as_ref()))
+        .collect()
+}
+
+/// Which runs outside every project a view shows (#1135, #1557): one status (or every status), one
+/// backend (or every backend) and a search on the repository names. The app's table and "Delete
+/// all matching" send it; the server applies it, so the app never holds more than one page.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutsideFilter {
+    /// A status key (`complete`, `incomplete`, `interrupted`, `live`, `unreadable`) or `all`;
+    /// absent is `all`.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// The backend in plain words, as a row's `backend_label` says it; absent is every backend.
+    #[serde(default)]
+    pub backend: Option<String>,
+    /// Text a repository name must contain, ignoring case and the spaces around it.
+    #[serde(default)]
+    pub q: Option<String>,
+}
+
+impl OutsideStatus {
+    /// The status as a query names it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Incomplete => "incomplete",
+            Self::Interrupted => "interrupted",
+            Self::Live => "live",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+impl OutsideFilter {
+    /// The one status the filter keeps, `None` for every status. A status it does not know is
+    /// refused with the reason, never read as every status: "Delete all matching" must never
+    /// widen to every run because of a misspelt word.
+    pub fn status(&self) -> Result<Option<OutsideStatus>, String> {
+        let Some(key) = self.status.as_deref().map(str::trim) else {
+            return Ok(None);
+        };
+        if key.is_empty() || key == "all" {
+            return Ok(None);
+        }
+        [
+            OutsideStatus::Complete,
+            OutsideStatus::Incomplete,
+            OutsideStatus::Interrupted,
+            OutsideStatus::Live,
+            OutsideStatus::Unreadable,
+        ]
+        .into_iter()
+        .find(|s| s.key() == key)
+        .map(Some)
+        .ok_or_else(|| {
+            format!(
+                "The status {key:?} is not one of complete, incomplete, interrupted, live, \
+                 unreadable or all."
+            )
+        })
+    }
+
+    /// The rows of `rows` the filter keeps, in their order. Refused as [`Self::status`] is.
+    pub fn apply<'a, T>(
+        &self,
+        rows: &'a [(OutsideRun, T)],
+    ) -> Result<Vec<&'a (OutsideRun, T)>, String> {
+        let status = self.status()?;
+        let backend = self
+            .backend
+            .as_deref()
+            .map(str::trim)
+            .filter(|b| !b.is_empty());
+        let needle = self
+            .q
+            .as_deref()
+            .map(|q| q.trim().to_lowercase())
+            .unwrap_or_default();
+        Ok(rows
+            .iter()
+            .filter(|(run, _)| status.is_none_or(|s| run.status == s))
+            .filter(|(run, _)| backend.is_none_or(|b| run.backend_label == b))
+            .filter(|(run, _)| {
+                needle.is_empty()
+                    || run
+                        .repos
+                        .iter()
+                        .any(|repo| repo.to_lowercase().contains(&needle))
+            })
+            .collect())
+    }
+}
+
+/// One page of the runs outside every project, as `GET /api/inspections/outside` answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct OutsidePage {
+    /// The page: the matches from `offset`, at most `limit` of them, newest first, each with its
+    /// session files.
+    pub runs: Vec<OutsideRun>,
+    /// Every run outside every project.
+    pub total: usize,
+    /// The runs the filter matches.
+    pub matched: usize,
+    /// Where the page starts among the matches.
+    pub offset: usize,
+    /// Every backend among all the runs, in plain words, for the backend filter.
+    pub backends: Vec<String>,
+}
+
+/// The page of the runs outside every project that `filter` matches, from `offset`, at most
+/// `limit` (every match when `None`). Only the page's rows have their session files read.
+/// Blocking.
+pub fn outside_page(
+    state: &AppState,
+    filter: &OutsideFilter,
+    offset: usize,
+    limit: Option<usize>,
+) -> Result<OutsidePage, String> {
+    let rows = outside_rows(state);
+    let matched = filter.apply(&rows)?;
+    let backends: BTreeSet<&str> = rows
+        .iter()
+        .map(|(run, _)| run.backend_label.as_str())
+        .filter(|label| !label.is_empty())
+        .collect();
+    let page: Vec<&(OutsideRun, PathBuf)> = matched
+        .iter()
+        .skip(offset)
+        .take(limit.unwrap_or(usize::MAX))
+        .copied()
+        .collect();
+    let present = if page.is_empty() {
+        None
+    } else {
+        present_sessions(state)
+    };
+    Ok(OutsidePage {
+        runs: page
+            .into_iter()
+            .map(|(row, dir)| with_session_files(row.clone(), dir, present.as_ref()))
+            .collect(),
+        total: rows.len(),
+        matched: matched.len(),
+        offset,
+        backends: backends.into_iter().map(str::to_string).collect(),
+    })
+}
+
+// ── Deleting runs outside every project (#1557) ──────────────────────────────────────────────
+
+/// Delete the saved run `run_id`, which must be outside every project: its Claude Code session
+/// files (the ones its list names), then its folder, under its lock, the way a project delete
+/// removes a saved run ([`super::purge::remove_saved_run`]). Refused, with the reason and nothing
+/// removed, for a run a project owns (it records the project, or a project imported it), a run a
+/// process works on, and a run whose session files could not all be removed.
+pub async fn delete_outside_run(
+    state: &AppState,
+    owners: &RunOwners,
+    run_id: &str,
+) -> Result<(), String> {
+    let dir = super::run_sessions::find_run_dir(state, run_id)
+        .map_err(|refusal| refusal.message)?
+        .ok_or_else(|| format!("No saved run {run_id} was found."))?;
+    match crate::run_store::read_record_in(&dir) {
+        Ok(record) if record.project_id.is_some() => {
+            return Err(format!(
+                "Run {run_id} belongs to a project. Delete it from the project instead."
+            ));
+        }
+        Ok(_) => {}
+        // Listed as unreadable (#997) only when it keeps a list of sessions.
+        Err(_) if keeps_list(&dir) => {}
+        Err(e) => {
+            return Err(format!(
+                "Run {run_id} could not be read ({e}), so it was kept."
+            ))
+        }
+    }
+    if owners.contains_key(run_id) {
+        return Err(format!(
+            "Run {run_id} was imported into a project. Delete it from that project instead."
+        ));
+    }
+    let mut held = super::purge::HeldRuns::take([dir.clone()]).map_err(|live| {
+        format!(
+            "Run {run_id} is being worked on right now ({}). Wait for it to finish or stop it, \
+             then delete it again.",
+            live.join(", ")
+        )
+    })?;
+    let claude = state.storage_roots.claude_projects_dir.clone();
+    let ids = if keeps_list(&dir) {
+        let (claude_dir, run_dir) = (claude.clone(), dir.clone());
+        tokio::task::spawn_blocking(move || {
+            super::run_sessions::remove_listed_session_ids(claude_dir.as_deref(), &run_dir)
+        })
+        .await
+        .unwrap_or_else(|e| Err(format!("the removal task failed ({e})")))
+        .map(|(_, ids)| ids)
+        .map_err(|why| {
+            format!(
+                "Run {run_id} was kept: its Claude Code session files could not be removed \
+                 ({why})."
+            )
+        })?
+    } else {
+        Vec::new()
+    };
+    match super::purge::remove_saved_run(&mut held, claude, dir, ids, None).await {
+        PurgeOutcome::Removed | PurgeOutcome::AlreadyAbsent => Ok(()),
+        PurgeOutcome::Failed { error } => Err(format!("Run {run_id} was kept: {error}")),
+        other => Err(format!("Run {run_id} was kept: {other:?}")),
+    }
+}
+
+/// What a delete of runs outside every project did.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct RunsDeleted {
+    /// How many runs were deleted.
+    pub deleted: usize,
+    /// The runs that were kept, each with the reason.
+    pub refused: Vec<RunRefused>,
+}
+
+/// One run a delete kept, and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunRefused {
+    pub run_id: String,
+    pub message: String,
+}
+
+/// Delete each of `run_ids` that is outside every project ([`delete_outside_run`]), one at a time
+/// (one run's lock held at a time, whatever the count). Duplicates are deleted once.
+pub async fn delete_outside_runs(state: &AppState, run_ids: &[String]) -> RunsDeleted {
+    let owners = state.inspections.run_owners();
+    let mut done = RunsDeleted::default();
+    let mut seen = BTreeSet::new();
+    for run_id in run_ids {
+        if !seen.insert(run_id.as_str()) {
+            continue;
+        }
+        match delete_outside_run(state, &owners, run_id).await {
+            Ok(()) => done.deleted += 1,
+            Err(message) => done.refused.push(RunRefused {
+                run_id: run_id.clone(),
+                message,
+            }),
+        }
+    }
+    done
+}
+
 /// The list as the command line prints it: one block per run, then the two commands.
 pub fn render_text(runs: &[OutsideRun]) -> String {
     if runs.is_empty() {
-        return "No saved command line run sits outside every project.\n".to_string();
+        return "No saved run sits outside every project.\n".to_string();
     }
     let mut out = String::new();
     for run in runs {
@@ -442,14 +730,168 @@ pub fn imported_in_app_message(done: &Imported) -> String {
 
 // ── The routes ───────────────────────────────────────────────────────────────────────────────
 
-/// `GET /api/inspections/outside`: every saved command line run outside every project.
+/// The query of `GET /api/inspections/outside` (#1557): the filter ([`OutsideFilter`]) and the
+/// page. A field it does not know is refused, so a misspelt filter never shows every run.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OutsideQuery {
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    backend: Option<String>,
+    #[serde(default)]
+    q: Option<String>,
+    /// Where the page starts among the matches; 0 when absent.
+    #[serde(default)]
+    offset: Option<usize>,
+    /// The most rows on the page; every match when absent (at most [`OUTSIDE_PAGE_MAX`]).
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// The most rows one page of `GET /api/inspections/outside` holds when the caller asks for more.
+pub(crate) const OUTSIDE_PAGE_MAX: usize = 500;
+
+fn bad_request(message: String) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (
+        axum::http::StatusCode::BAD_REQUEST,
+        axum::Json(serde_json::json!({ "ok": false, "code": "bad_request", "message": message })),
+    )
+        .into_response()
+}
+
+/// `GET /api/inspections/outside`: one page of the saved runs outside every project that the
+/// filter matches (`status`, `backend`, `q`), from `offset`, at most `limit`, newest first, with
+/// `total` (every run outside every project), `matched` and the backends there are (#1557). With
+/// no `limit` every match is listed, up to [`OUTSIDE_PAGE_MAX`].
 pub(crate) async fn list_route(
     axum::extract::State(state): axum::extract::State<AppState>,
-) -> axum::Json<serde_json::Value> {
-    let runs = tokio::task::spawn_blocking(move || list_outside_runs(&state))
+    query: Result<axum::extract::Query<OutsideQuery>, axum::extract::rejection::QueryRejection>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let axum::extract::Query(query) = match query {
+        Ok(query) => query,
+        Err(e) => return bad_request(format!("The list query could not be read ({e}).")),
+    };
+    let filter = OutsideFilter {
+        status: query.status,
+        backend: query.backend,
+        q: query.q,
+    };
+    let offset = query.offset.unwrap_or(0);
+    let limit = Some(
+        query
+            .limit
+            .unwrap_or(OUTSIDE_PAGE_MAX)
+            .min(OUTSIDE_PAGE_MAX),
+    );
+    let page = tokio::task::spawn_blocking(move || outside_page(&state, &filter, offset, limit))
         .await
-        .unwrap_or_default();
-    axum::Json(serde_json::json!({ "runs": runs }))
+        .unwrap_or_else(|e| Err(format!("the list task failed ({e})")));
+    match page {
+        Ok(page) => axum::Json(page).into_response(),
+        Err(message) => bad_request(message),
+    }
+}
+
+/// The body of `POST /api/inspections/outside/delete` (#1557): either the runs the owner selected
+/// (`run_ids`), or every run a filter matches (`matching`) with the count he was shown and
+/// confirmed (`expected`). A field it does not know is refused.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeleteRunsBody {
+    #[serde(default)]
+    run_ids: Option<Vec<String>>,
+    #[serde(default)]
+    matching: Option<OutsideFilter>,
+    #[serde(default)]
+    expected: Option<usize>,
+}
+
+/// `POST /api/inspections/outside/delete`: delete saved runs outside every project, never
+/// automatically and never by a guessed pattern (#1557). The app sends it only after the owner
+/// confirmed what it names.
+///
+/// - `{"run_ids": [...]}` deletes those runs.
+/// - `{"matching": {"status": ..., "backend": ..., "q": ...}, "expected": N}` deletes every run the
+///   filter matches now, only when that is still `N` runs; otherwise nothing is deleted and the
+///   answer (409, `list_changed`) says how many match now.
+///
+/// Each run is deleted as [`delete_outside_run`] does; a run a project owns, a live one and one
+/// whose session files could not be removed are kept and named in `refused` with the reason. The
+/// answer is `{"ok": true, "deleted": n, "refused": [{"run_id", "message"}]}`.
+pub(crate) async fn delete_route(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    body: axum::body::Bytes,
+) -> axum::response::Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    let body: DeleteRunsBody = match serde_json::from_slice(&body) {
+        Ok(body) => body,
+        Err(e) => {
+            return bad_request(format!(
+                "The delete request could not be read ({e}). Send {{\"run_ids\": [...]}} or \
+                 {{\"matching\": {{...}}, \"expected\": <count>}}."
+            ))
+        }
+    };
+    let run_ids: Vec<String> = match (body.run_ids, body.matching, body.expected) {
+        (Some(ids), None, None) => ids,
+        (None, Some(filter), Some(expected)) => {
+            let reader = state.clone();
+            let matched = tokio::task::spawn_blocking(move || {
+                let rows = outside_rows(&reader);
+                filter.apply(&rows).map(|rows| {
+                    rows.into_iter()
+                        .map(|(run, _)| run.id.clone())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("the list task failed ({e})")));
+            let ids = match matched {
+                Ok(ids) => ids,
+                Err(message) => return bad_request(message),
+            };
+            if ids.len() != expected {
+                return (
+                    StatusCode::CONFLICT,
+                    axum::Json(serde_json::json!({
+                        "ok": false,
+                        "code": "list_changed",
+                        "matched": ids.len(),
+                        "message": format!(
+                            "The list changed since you looked: {} runs match now, not \
+                             {expected}. Nothing was deleted. Look at the list again and confirm \
+                             the new count.",
+                            ids.len()
+                        ),
+                    })),
+                )
+                    .into_response();
+            }
+            ids
+        }
+        (None, Some(_), None) => {
+            return bad_request(
+                "A delete of every matching run needs \"expected\": the count you confirmed."
+                    .to_string(),
+            )
+        }
+        _ => {
+            return bad_request(
+                "Send either \"run_ids\", or \"matching\" with \"expected\", not both.".to_string(),
+            )
+        }
+    };
+    let done = delete_outside_runs(&state, &run_ids).await;
+    axum::Json(serde_json::json!({
+        "ok": true,
+        "deleted": done.deleted,
+        "refused": done.refused,
+    }))
+    .into_response()
 }
 
 /// The body of `POST /api/inspections/:id/import`. A field it does not know is refused, so a
@@ -483,8 +925,8 @@ pub fn refusal_in_app_message(refusal: &ImportRefusal) -> String {
     match refusal {
         ImportRefusal::NoProject { run_id, repos } => format!(
             "No project in the app holds exactly the repositories of run {run_id} ({}). Create a \
-             project with exactly these repositories, open it and press Import into a project \
-             on this run's row on its Inspection screen.",
+             project with exactly these repositories, then press Import into a project on this \
+             run's row again.",
             crate::run_import::plain_list(repos)
         ),
         ImportRefusal::ProjectAmbiguous {

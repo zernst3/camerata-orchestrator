@@ -1,11 +1,12 @@
-//! The saved command line runs that sit outside every project (#906, #1135), as the Projects home
-//! lists them (`GET /api/inspections/outside`).
+//! The saved runs that sit outside every project (#906, #1135, #1557), as the Projects home lists
+//! them (`GET /api/inspections/outside`).
 //!
-//! A run of `camerata inspect` over folders no project holds, or a pass of `camerata
-//! repeatability`, has no row under any project. The Projects home lists them in one table: when
-//! each started, its repositories, its status, its backend and its session files, with "Delete
-//! source" (the run's own) and "Import into a project" on each row. [`view`] holds the table's
-//! default view, search, filters, count and bulk delete.
+//! A run no project owns (it records no project and no project imported it) has no row under any
+//! project: a run of `camerata inspect`, a pass of `camerata repeatability`, or an app run saved
+//! without a project (the leftovers of test runs among them). The Projects home lists them in one
+//! table, one page at a time: when each started, its repositories, its status, its backend and its
+//! session files, with "Delete source" (the run's own), "Import into a project" and the selection
+//! for "Delete runs" on each row. [`view`] holds the table's query, count, pages and deletes.
 //!
 //! Pure: the wire shape and the words. No clock, no network. The sentence about the session files
 //! is the server's, so the app and `camerata run outside` say the same thing.
@@ -40,6 +41,17 @@ impl OutsideStatus {
         Self::Live,
         Self::Unreadable,
     ];
+
+    /// The status as the server names it in a query (`status=incomplete`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Incomplete => "incomplete",
+            Self::Interrupted => "interrupted",
+            Self::Live => "live",
+            Self::Unreadable => "unreadable",
+        }
+    }
 
     /// The status in plain words, as the table's cell and the filter show it.
     pub fn label(self) -> &'static str {
@@ -89,7 +101,8 @@ pub struct OutsideRun {
     /// The backend in plain words ("Claude Code subscription", "API").
     #[serde(default)]
     pub backend_label: String,
-    /// `cli` (`camerata inspect`) or `repeatability`.
+    /// `cli` (`camerata inspect`), `repeatability`, or `cockpit` (an app run saved without a
+    /// project).
     #[serde(default)]
     pub origin: String,
     pub status: OutsideStatus,
@@ -105,21 +118,38 @@ pub struct OutsideRun {
     /// Whether "Import into a project" is offered: a `camerata inspect` run that is not running.
     #[serde(default)]
     pub can_import: bool,
+    /// Whether "Delete runs" may take it (the server's flag): no process is working on it.
+    #[serde(default)]
+    pub can_delete_run: bool,
 }
 
-/// The body of `GET /api/inspections/outside`.
+/// The body of `GET /api/inspections/outside`: one page of the runs the query matches, newest
+/// first, with the counts the table shows.
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
 pub struct OutsideRuns {
+    /// The page.
     #[serde(default)]
     pub runs: Vec<OutsideRun>,
+    /// Every run outside every project.
+    #[serde(default)]
+    pub total: usize,
+    /// The runs the query matches (the page is part of them).
+    #[serde(default)]
+    pub matched: usize,
+    /// Where the page starts among the matches.
+    #[serde(default)]
+    pub offset: usize,
+    /// Every backend among all the runs, in plain words, for the backend filter.
+    #[serde(default)]
+    pub backends: Vec<String>,
 }
 
 /// The heading over the list.
-pub const HEADING: &str = "Command line runs outside every project";
+pub const HEADING: &str = "Runs outside every project";
 
 /// What the list is, under the heading: two short sentences.
-pub const LEDE: &str = "Runs made on the command line over folders no project holds. Import a \
-    complete run into a project with the same repositories.";
+pub const LEDE: &str = "Saved runs that belong to no project, from the command line or the app. \
+    Import a complete command line run into a project with the same repositories.";
 
 /// What "Import into a project" does on a project's Inspection screen, before it is confirmed.
 pub const INTO_THIS_PROJECT: &str = "Camerata will import this run's findings into this project \
@@ -153,6 +183,7 @@ impl OutsideRun {
     pub fn origin_label(&self) -> &'static str {
         match self.origin.as_str() {
             "repeatability" => "repeatability command",
+            "cockpit" => "app",
             _ => "command line",
         }
     }

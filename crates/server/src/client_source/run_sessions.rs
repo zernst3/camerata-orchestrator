@@ -109,7 +109,7 @@ fn keeps_session_list(dir: &std::path::Path) -> bool {
 /// The folder of the saved run `run_id` in the first state folder that has it: one with a record,
 /// or one whose record is gone or unreadable but that keeps a list of sessions (#997), so the
 /// sessions of a run the app cannot read can still be deleted.
-fn find_run_dir(state: &AppState, run_id: &str) -> Result<Option<PathBuf>, Refusal> {
+pub(super) fn find_run_dir(state: &AppState, run_id: &str) -> Result<Option<PathBuf>, Refusal> {
     let invalid = |_| {
         Refusal::bad_request(
             "invalid_run_id",

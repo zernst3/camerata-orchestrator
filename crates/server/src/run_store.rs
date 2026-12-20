@@ -2549,51 +2549,129 @@ pub fn list_inspections_in(
         .filter_map(|e| {
             let dir = e.path();
             let record = load_record(&dir).ok()?;
-            if !belongs(&record) {
-                return None;
-            }
-            let status = InspectionStatus::from(record.state(liveness_of(&dir)));
-            let unfinished = matches!(
-                status,
-                InspectionStatus::Interrupted | InspectionStatus::Incomplete
-            );
-            let remaining_parts = if status == InspectionStatus::Complete {
-                0
-            } else {
-                record.remaining_parts().len()
-            };
-            let estimate_usd = if unfinished {
-                journal::estimate_remaining(&dir, &record).usd
-            } else {
-                0.0
-            };
-            let build_refusal = unfinished
-                .then(|| engine_pin::other_build_refusal(record.pin.as_ref(), &now))
-                .flatten();
-            let other_build = build_refusal.is_some();
-            Some(InspectionSummary {
-                id: record.run_id.clone(),
-                started: record.created_at.clone(),
-                repos: record.repos.iter().map(|r| r.name.clone()).collect(),
-                status,
-                origin: record.origin,
-                remaining_parts,
-                estimate_usd,
-                resumable_here: unfinished && record.origin == RunOrigin::Cockpit && !other_build,
-                reasons: record.incomplete_reasons.clone(),
-                started_on_build: record.pin.as_ref().and_then(|p| p.build.short_commit()),
-                built_from: record.pin.as_ref().and_then(|p| p.build.built_from.clone()),
-                other_build,
-                build_refusal,
-                can_delete_source: record.project_id.is_none()
-                    && status != InspectionStatus::Live
-                    && crate::session_lists::run_list_path(&dir).is_file(),
-                can_import: record.origin == RunOrigin::Cli && status != InspectionStatus::Live,
-            })
+            belongs(&record).then(|| inspection_summary(&dir, &record, &now))
         })
         .collect();
     out.sort_by(|a, b| b.id.cmp(&a.id));
     out
+}
+
+/// What decides which project owns a saved run, read without the rest of `run.json` (#1557): a
+/// listing reads this much of every run in the store and the whole record only of the runs it
+/// shows.
+#[derive(Deserialize)]
+struct OwnerHead {
+    schema: u32,
+    run_id: String,
+    #[serde(default)]
+    origin: RunOrigin,
+    #[serde(default)]
+    project_id: Option<String>,
+}
+
+/// One project's saved inspections, as `GET /api/inspections` lists them (#1557).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ProjectInspections {
+    /// The newest `limit` of them, newest first.
+    pub inspections: Vec<InspectionSummary>,
+    /// How many the project owns in all.
+    pub total: usize,
+}
+
+/// The saved inspections under `root` that the project `project_id` owns, newest first: the runs
+/// that record its id, and the runs no project id names whose report the project's inspections
+/// hold (`imported`, an import). Nothing is placed by its repositories: a run that records no
+/// project and was never imported belongs to no project (it is listed with the runs outside every
+/// project), so a store of thousands of leftover test runs over a project's repositories lists
+/// none of them there. A repeatability pass belongs to no project (#907).
+///
+/// Every run's ownership is read from the head of its record ([`OwnerHead`]); only the newest
+/// `limit` owned runs are read whole and summed up, so the cost of the store's other runs is one
+/// small read each. Runs that cannot be read (another layout version) are left out and not
+/// counted.
+pub fn list_project_inspections_in(
+    root: &Path,
+    project_id: &str,
+    imported: &std::collections::HashSet<String>,
+    limit: usize,
+) -> ProjectInspections {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return ProjectInspections::default();
+    };
+    let mut owned: Vec<(String, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let dir = e.path();
+            let bytes = std::fs::read(dir.join("run.json")).ok()?;
+            let head: OwnerHead = serde_json::from_slice(&bytes).ok()?;
+            let owns = head.schema == STORE_SCHEMA_VERSION
+                && head.origin != RunOrigin::Repeatability
+                && match head.project_id.as_deref() {
+                    Some(owner) => owner == project_id,
+                    None => imported.contains(&head.run_id),
+                };
+            owns.then_some((head.run_id, dir))
+        })
+        .collect();
+    owned.sort_by(|a, b| b.0.cmp(&a.0));
+    let total = owned.len();
+    let now = engine_pin::BuildId::current();
+    let inspections = owned
+        .into_iter()
+        .take(limit)
+        .filter_map(|(_, dir)| {
+            let record = load_record(&dir).ok()?;
+            Some(inspection_summary(&dir, &record, &now))
+        })
+        .collect();
+    ProjectInspections { inspections, total }
+}
+
+/// The listing row of the saved run `record` in the folder `dir`, judged against the running
+/// build `now`.
+fn inspection_summary(
+    dir: &Path,
+    record: &RunRecord,
+    now: &engine_pin::BuildId,
+) -> InspectionSummary {
+    let status = InspectionStatus::from(record.state(liveness_of(dir)));
+    let unfinished = matches!(
+        status,
+        InspectionStatus::Interrupted | InspectionStatus::Incomplete
+    );
+    let remaining_parts = if status == InspectionStatus::Complete {
+        0
+    } else {
+        record.remaining_parts().len()
+    };
+    let estimate_usd = if unfinished {
+        journal::estimate_remaining(dir, record).usd
+    } else {
+        0.0
+    };
+    let build_refusal = unfinished
+        .then(|| engine_pin::other_build_refusal(record.pin.as_ref(), now))
+        .flatten();
+    let other_build = build_refusal.is_some();
+    InspectionSummary {
+        id: record.run_id.clone(),
+        started: record.created_at.clone(),
+        repos: record.repos.iter().map(|r| r.name.clone()).collect(),
+        status,
+        origin: record.origin,
+        remaining_parts,
+        estimate_usd,
+        resumable_here: unfinished && record.origin == RunOrigin::Cockpit && !other_build,
+        reasons: record.incomplete_reasons.clone(),
+        started_on_build: record.pin.as_ref().and_then(|p| p.build.short_commit()),
+        built_from: record.pin.as_ref().and_then(|p| p.build.built_from.clone()),
+        other_build,
+        build_refusal,
+        can_delete_source: record.project_id.is_none()
+            && status != InspectionStatus::Live
+            && crate::session_lists::run_list_path(dir).is_file(),
+        can_import: record.origin == RunOrigin::Cli && status != InspectionStatus::Live,
+    }
 }
 
 /// Load the record of the saved run in folder `dir` without taking its lock.

@@ -1590,7 +1590,10 @@ pub(crate) fn project_repo_sets(state: &AppState) -> Vec<ProjectRepoSet> {
         .collect()
 }
 
-/// Whether the saved run `record` belongs to the project `project_id`.
+/// Whether the saved run `record` may be resumed (or previewed for resuming) from the project
+/// `project_id`. This is the resume's rule only: the inspections list shows a project only the
+/// runs it owns ([`crate::run_store::list_project_inspections_in`], #1557), so the scan screen
+/// never offers a run this rule places by its repositories.
 ///
 /// A cockpit run belongs to the project it was started in and to no other, whatever repos two
 /// projects share: a consultant's second client must never be offered (or resume) the first
@@ -1661,13 +1664,31 @@ pub(crate) struct InspectionsQuery {
     /// The project to list for; the open (active) project when absent.
     #[serde(default)]
     pub(crate) project_id: Option<String>,
+    /// The most inspections to list, newest first; [`INSPECTIONS_LIMIT`] when absent, and never
+    /// more than [`INSPECTIONS_LIMIT_MAX`]. The answer's `total` counts them all.
+    #[serde(default)]
+    pub(crate) limit: Option<usize>,
 }
+
+/// How many saved inspections `GET /api/inspections` lists when the caller does not say (#1557).
+/// A project holds a handful; the cap keeps a store gone wrong from flooding the screen.
+pub(crate) const INSPECTIONS_LIMIT: usize = 200;
+
+/// The most `GET /api/inspections` lists for any caller.
+pub(crate) const INSPECTIONS_LIMIT_MAX: usize = 1000;
 
 /// `GET /api/inspections`: the saved inspections of the open project, newest first, each with its
 /// id, when it started, its repos, where it stands (complete, incomplete, interrupted or live),
-/// how many parts remain and what finishing it should cost. The cockpit offers the newest
-/// unfinished one on the scan screen ("This inspection was interrupted"). A run belongs to the
-/// project when every repo it inspected is one of the project's repos (by name or by folder).
+/// how many parts remain and what finishing it should cost, with `total`, how many the project
+/// owns in all. The cockpit offers the newest unfinished one on the scan screen ("This inspection
+/// was interrupted").
+///
+/// Only the runs the project owns are listed (#1557): the runs that record its id, and the runs
+/// whose report its inspections hold (an import). A run that records no project belongs to no
+/// project, whatever repositories it inspected; it is listed with the runs outside every project
+/// (`GET /api/inspections/outside`), never here. Before, such a run was placed under the one
+/// project holding all its repositories, and about 12,000 leftover test runs over `acme/app` were
+/// listed under the owner's real project, each with "Start again on this build".
 pub(crate) async fn list_saved_inspections(
     State(state): State<AppState>,
     axum::extract::Query(query): axum::extract::Query<InspectionsQuery>,
@@ -1682,28 +1703,42 @@ pub(crate) async fn list_saved_inspections(
         .unwrap_or_else(|_| serde_json::json!({ "runs_moved": 0, "runs_in_both": [] }));
     let Some(project) = project else {
         return Json(serde_json::json!({
-            "project_id": null, "inspections": [], "state_folder": state_folder
+            "project_id": null, "inspections": [], "total": 0, "state_folder": state_folder
         }));
     };
-    let sets = project_repo_sets(&state);
     let project_id = project.id.clone();
+    // The runs the project's inspections hold a report of: read once, not once per run.
+    let imported: std::collections::HashSet<String> = state
+        .inspections
+        .run_owners()
+        .into_iter()
+        .filter(|(_, owner)| *owner == project_id)
+        .map(|(run_id, _)| run_id)
+        .collect();
+    let limit = query
+        .limit
+        .unwrap_or(INSPECTIONS_LIMIT)
+        .min(INSPECTIONS_LIMIT_MAX);
     let listed_for = project_id.clone();
+    let imported_ids = imported.clone();
     let listed = tokio::task::spawn_blocking(move || {
-        crate::run_store::list_inspections_in(&crate::run_store::runs_dir(), |record| {
-            run_belongs_to_project(&sets, &listed_for, record)
-        })
+        crate::run_store::list_project_inspections_in(
+            &crate::run_store::runs_dir(),
+            &listed_for,
+            &imported_ids,
+            limit,
+        )
     })
     .await
     .unwrap_or_default();
     // A run imported into a project has its sessions on that project's inspection: the project's
     // own "Delete source" reaches them, so the run offers no action of its own (#889), and there
     // is nothing left to import (#906).
-    let listed: Vec<_> = listed
+    let inspections: Vec<_> = listed
+        .inspections
         .into_iter()
         .map(|mut row| {
-            if (row.can_delete_source || row.can_import)
-                && state.inspections.find_run(&row.id).is_some()
-            {
+            if imported.contains(&row.id) {
                 row.can_delete_source = false;
                 row.can_import = false;
             }
@@ -1711,7 +1746,10 @@ pub(crate) async fn list_saved_inspections(
         })
         .collect();
     Json(serde_json::json!({
-        "project_id": project_id, "inspections": listed, "state_folder": state_folder
+        "project_id": project_id,
+        "inspections": inspections,
+        "total": listed.total,
+        "state_folder": state_folder
     }))
 }
 
