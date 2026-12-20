@@ -25,8 +25,9 @@
 //! - **TS/TSX/JS**: relative (`./`, `../`, `/`) specifiers always attempt resolution.
 //!   Non-relative (bare) specifiers only resolve via a `tsconfig.json` `compilerOptions.paths`
 //!   alias, when one is present in the file set; otherwise treated as an external package.
-//!   The alias comes from the importer's NEAREST ancestor `tsconfig.json`, with `baseUrl` and
-//!   `paths` relative to that file's directory. Matching follows TypeScript: a pattern with no
+//!   The alias comes from the importer's NEAREST ancestor `tsconfig.json`, with its `extends`
+//!   chain followed as `tsc` reads it (#1066, [`TsConfigs`]): `baseUrl` relative to the config
+//!   that sets it, `paths` relative to `baseUrl` or to the config that sets them. Matching follows TypeScript: a pattern with no
 //!   `*` is an exact match, a `*` pattern must match its prefix AND suffix, and the best match
 //!   wins (exact, then longest prefix, then pattern text), never map iteration order.
 //! - **Python**: leading-dot relative imports (`.`, `..pkg`) resolve against the importing
@@ -199,6 +200,8 @@ mod jsonc;
 mod npm_packages;
 mod ts_extends;
 #[cfg(test)]
+mod tsconfig_extends_graph_tests;
+#[cfg(test)]
 mod tsconfig_jsonc_tests;
 mod workspace;
 
@@ -338,8 +341,8 @@ struct TsConfigFile {
     #[serde(rename = "compilerOptions", default)]
     compiler_options: TsCompilerOptions,
     /// The configs this one extends, as written (a string or a list). Read as any JSON value so
-    /// that an `extends` of an unexpected shape never makes the whole file unreadable; only the
-    /// importer search follows it ([`workspace_name_edges`]).
+    /// that an `extends` of an unexpected shape never makes the whole file unreadable: such a
+    /// chain is unknown, and the config resolves through its own options ([`TsConfigs`]).
     #[serde(default)]
     extends: Option<serde_json::Value>,
 }
@@ -363,16 +366,41 @@ fn parse_tsconfig(text: &str) -> Option<TsConfigFile> {
 }
 
 /// Every parseable `tsconfig.json` in the file set, with the directory it governs. An importer
-/// is governed by the NEAREST ancestor tsconfig, and that tsconfig's `baseUrl` / `paths` are
-/// relative to ITS directory, as `tsc` reads them. (`extends` is not followed here: a nested
-/// config that inherits its `paths` resolves nothing in the graph, a false negative. The
-/// importer search alone follows it, in [`workspace_name_edges`].) A file with comments or
-/// trailing commas is read ([`parse_tsconfig`]); an absent or malformed one is simply not an
-/// entry: never a panic, never a hard error that would abort the whole resolver.
+/// is governed by the NEAREST ancestor tsconfig, and resolves through the `baseUrl` and `paths`
+/// that config ends up with after its `extends` chain, as `tsc` reads them
+/// ([`ts_extends::ExtendedTsConfigs::aliases`], #1066): an inherited alias applies, the config's
+/// own options replace inherited ones and `paths` are relative to `baseUrl` (or to the config
+/// that sets them when no `baseUrl` is set). A chain the inspection cannot read (a registry
+/// package, a missing file, a config that does not parse, a cycle) resolves through the config's
+/// own options only, as the graph read every config before it followed `extends`: nothing is
+/// guessed from the chain. A file with comments or trailing commas is read ([`parse_tsconfig`]);
+/// an absent or malformed one is simply not an entry: never a panic, never a hard error that
+/// would abort the whole resolver.
 #[derive(Debug, Default)]
 struct TsConfigs {
     /// `(directory, config)`; the directory is `""` for a repo-root tsconfig.
     entries: Vec<(String, TsConfigFile)>,
+    /// The aliases each entry's importers resolve through, by the entry's directory.
+    aliases: HashMap<String, TsAliases>,
+}
+
+/// The alias options an importer resolves a bare specifier through.
+#[derive(Debug, Clone, Default)]
+struct TsAliases {
+    /// The folder `paths` templates are relative to, from the top of the repository.
+    base_url: String,
+    paths: HashMap<String, Vec<String>>,
+}
+
+impl TsAliases {
+    /// The config's own options, `extends` not followed.
+    fn own(dir: &str, config: &TsConfigFile) -> Self {
+        let own = &config.compiler_options;
+        Self {
+            base_url: normalize_join(dir, own.base_url.as_deref().unwrap_or(".")),
+            paths: own.paths.clone(),
+        }
+    }
 }
 
 impl TsConfigs {
@@ -387,15 +415,31 @@ impl TsConfigs {
             .collect();
         // Deepest first, so the first ancestor found in `nearest` is the nearest one.
         entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
-        Self { entries }
+        // The file index the chain walk reads is built only when a config extends another.
+        let extended = entries
+            .iter()
+            .any(|(_, c)| c.extends.is_some())
+            .then(|| ts_extends::ExtendedTsConfigs::new(files));
+        let aliases = entries
+            .iter()
+            .map(|(dir, config)| {
+                let aliases = extended
+                    .as_ref()
+                    .and_then(|e| e.aliases(dir, config))
+                    .unwrap_or_else(|| TsAliases::own(dir, config));
+                (dir.clone(), aliases)
+            })
+            .collect();
+        Self { entries, aliases }
     }
 
-    fn nearest(&self, importer: &str) -> Option<(&str, &TsConfigFile)> {
+    /// The aliases the importer's nearest config resolves through.
+    fn nearest(&self, importer: &str) -> Option<&TsAliases> {
         let dir = directory_of(importer);
         self.entries
             .iter()
             .find(|(d, _)| d.is_empty() || dir == d || dir.starts_with(&format!("{d}/")))
-            .map(|(d, c)| (d.as_str(), c))
+            .and_then(|(d, _)| self.aliases.get(d))
     }
 }
 
@@ -472,15 +516,11 @@ fn resolve_ecma(
         let base = normalize_join(dir, specifier);
         return try_ecma_extensions(&base, path_set);
     }
-    // Non-relative (bare) specifier: only resolvable via a tsconfig `paths` alias, read from
-    // the importer's nearest tsconfig and relative to that tsconfig's own directory.
-    let (ts_dir, ts) = tsconfigs.nearest(importer)?;
-    let base_url = normalize_join(
-        ts_dir,
-        ts.compiler_options.base_url.as_deref().unwrap_or("."),
-    );
+    // Non-relative (bare) specifier: only resolvable via a tsconfig `paths` alias, from the
+    // importer's nearest tsconfig after its `extends` chain ([`TsConfigs`]).
+    let aliases = tsconfigs.nearest(importer)?;
     // `None`: an external package (or an unaliased bare specifier), correctly dropped.
-    resolve_paths_alias(&base_url, &ts.compiler_options.paths, specifier, path_set)
+    resolve_paths_alias(&aliases.base_url, &aliases.paths, specifier, path_set)
 }
 
 /// The file a bare `specifier` names through a `paths` map whose templates are relative to

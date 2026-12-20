@@ -475,7 +475,8 @@ design's explicit FP-avoidance stance, EVERY resolution path fails false-negativ
   extension/index-file priority list (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, then
   `/index.*`). Bare specifiers only resolve through a `tsconfig.json` `compilerOptions.paths`
   alias (read from the same file slice, `serde_json`-parsed — already a crate dependency, no
-  new one needed); a `tsconfig.json` with comments or trailing commas is read as JSONC (#1066); a
+  new one needed) of the importer's nearest `tsconfig.json`, including an alias it inherits
+  through `extends` (#1066); a `tsconfig.json` with comments or trailing commas is read as JSONC (#1066); a
   malformed one degrades to "no aliases" rather than erroring the whole resolver.
 - **Python**: leading-dot relative imports resolve by counting the dots and walking up the
   importing file's own directory tree (real Python package semantics: level 1 = the importing
@@ -577,7 +578,8 @@ the task's own framing named the coarser presence/absence gate.
 
 **Interest globs** include the v1 source extensions (`**/*.rs`, `**/*.ts`, `**/*.tsx`,
 `**/*.js`, `**/*.jsx`, `**/*.py`) PLUS `.camerata/architecture.toml` and `tsconfig.json` /
-`**/tsconfig.json` — the config and any tsconfig alias file must be declared here too, or the
+`**/tsconfig.json` / `**/tsconfig*.json` (the last for a base config an `extends` names, such as
+`tsconfig.base.json`, #1066): the config and any tsconfig alias file must be declared here too, or the
 Layer-2 runner's `collect_interest_files` (which only reads the UNION of every ARMED checker's
 globs from the worktree) would never see them, and the checker would wrongly read "no config"
 even when one exists on disk.

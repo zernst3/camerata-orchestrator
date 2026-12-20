@@ -2893,7 +2893,10 @@ machine**. Findings, the review screen and every export stay; only the code goes
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or
   package: Rust `crate::`, `self::` and `super::` paths; TypeScript and JavaScript relative paths
   and `tsconfig.json` aliases, including aliases a `tsconfig.json` inherits through `extends`
-  (a `tsconfig.json` with comments or trailing commas, as `tsc --init` writes, is read);
+  (a `tsconfig.json` with comments or trailing commas, as `tsc --init` writes, is read; the
+  checks that read imports, such as layer boundaries and dead code, resolve these aliases the
+  same way, so a package config that only extends a base config still gets the base's aliases
+  and the findings through them);
   Python imports that exactly one file matches. It also follows an import through another
   crate's or package's name when the name leads to one file of the repository: a Rust workspace
   crate that the importing crate's `Cargo.toml` lists as a dependency with a `path` (directly or

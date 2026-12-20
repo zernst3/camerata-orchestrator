@@ -95,7 +95,10 @@ const RULE_IDS: &[&str] = &[
 /// only reads files matching the union of every ARMED checker's `interest_globs` — so the
 /// architecture.toml and any tsconfig.json path aliasing the resolver needs must be declared
 /// here too, or the Layer-2 gate would silently see this checker as "unconfigured" even when
-/// a real config sits on disk).
+/// a real config sits on disk). `tsconfig*.json` also covers the base configs a `tsconfig.json`
+/// extends under the names `tsc` projects give them (`tsconfig.base.json`,
+/// `tsconfig.app.json`), whose aliases the graph inherits (#1066); a base under another name is
+/// not read on that path, and its chain resolves through the config's own options only.
 const INTEREST_GLOBS: &[&str] = &[
     "**/*.rs",
     "**/*.ts",
@@ -106,6 +109,7 @@ const INTEREST_GLOBS: &[&str] = &[
     ARCHITECTURE_CONFIG_PATH,
     "tsconfig.json",
     "**/tsconfig.json",
+    "**/tsconfig*.json",
 ];
 
 pub struct ImportBoundaryChecker;
@@ -376,6 +380,9 @@ fn matching_db_marker(specifier: &str, markers: &[String]) -> Option<String> {
 fn glob_refs(globs: &[String]) -> Vec<&str> {
     globs.iter().map(|s| s.as_str()).collect()
 }
+
+#[cfg(test)]
+mod tsconfig_extends_tests;
 
 #[cfg(test)]
 mod tests {

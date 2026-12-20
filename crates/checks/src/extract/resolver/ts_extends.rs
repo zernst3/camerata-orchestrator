@@ -1,25 +1,24 @@
-//! TypeScript and JavaScript: a `tsconfig.json` `paths` alias the importer's nearest config
-//! inherits through `extends` (#1003).
+//! TypeScript and JavaScript: the `baseUrl` and `paths` a `tsconfig.json` ends up with after its
+//! `extends` chain (#1003, #1066).
 //!
-//! The graph reads the nearest `tsconfig.json`'s own `baseUrl` and `paths` only. Here its
-//! `extends` is followed too, as `tsc` reads it: each config it extends (a string or a list,
-//! later entries over earlier ones, the config's own options over all of them), with `baseUrl`
-//! relative to the config that sets it and `paths` relative to `baseUrl`, or to the config that
-//! sets `paths` when no `baseUrl` is set. An `extends` is followed only to a file of the
-//! repository the inspection reads (`./base` also reads `./base.json`). One that names a
-//! registry package, a missing file or a file that does not parse makes the whole chain unknown,
-//! and nothing is resolved through it: a later config the search could not read might have
-//! replaced the alias. A config is read as `tsc` reads it, with `//` and `/* */` comments and
-//! trailing commas allowed (#1066); one that still does not parse is the unread file.
+//! The import graph the checks share and the importer search both resolve an alias through the
+//! importer's nearest `tsconfig.json` with its `extends` followed, as `tsc` reads it: each config
+//! it extends (a string or a list, later entries over earlier ones, the config's own options over
+//! all of them), with `baseUrl` relative to the config that sets it and `paths` relative to
+//! `baseUrl`, or to the config that sets `paths` when no `baseUrl` is set. An `extends` is
+//! followed only to a file of the repository the inspection reads (`./base` also reads
+//! `./base.json`). One that names a registry package, a missing file or a file that does not
+//! parse makes the whole chain unknown, and nothing is inherited through it: the config resolves
+//! through its own options only, as before the graph followed `extends`. A config is read as
+//! `tsc` reads it, with `//` and `/* */` comments and trailing commas allowed (#1066); one that
+//! still does not parse is the unread file the importer search names.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
 use super::workspace::{json_unread_reason, UnreadManifest};
-use super::{
-    directory_of, normalize_join, parse_tsconfig, resolve_paths_alias, TsConfigFile, TsConfigs,
-};
+use super::{directory_of, normalize_join, parse_tsconfig, TsAliases, TsConfigFile, TsConfigs};
 
 /// How many configs deep `extends` is followed; deeper is not followed.
 const MAX_DEPTH: usize = 16;
@@ -51,8 +50,8 @@ impl<'f> ExtendedTsConfigs<'f> {
     /// Every `tsconfig.json` of the repository that does not parse, and every config an
     /// `extends` chain reaches from a `tsconfig.json` that does parse and that does not parse
     /// itself, sorted by path. The graph skips a `tsconfig.json` it cannot parse (its aliases
-    /// are unknown), and a chain with such a config resolves nothing ([`Self::resolve`]), so
-    /// each is a file the note names. A registry or missing `extends` is not here: it is not a
+    /// are unknown), and nothing is inherited through a chain with such a config
+    /// ([`Self::aliases`]), so each is a file the note names. A registry or missing `extends` is not here: it is not a
     /// file the inspection reads.
     pub(super) fn unread(&self, tsconfigs: &TsConfigs) -> Vec<UnreadManifest> {
         let mut unread: BTreeMap<&str, &'static str> = BTreeMap::new();
@@ -101,22 +100,23 @@ impl<'f> ExtendedTsConfigs<'f> {
             .collect()
     }
 
-    /// The file a bare `specifier` written in `importer` names through an alias its nearest
-    /// `tsconfig.json` inherits, if any.
-    pub(super) fn resolve(
-        &self,
-        importer: &str,
-        specifier: &str,
-        tsconfigs: &TsConfigs,
-        path_set: &HashSet<&str>,
-    ) -> Option<String> {
-        let (dir, config) = tsconfigs.nearest(importer)?;
+    /// The `baseUrl` and `paths` a `config` in `dir` that extends others ends up with, for the
+    /// import graph ([`TsConfigs`]). `None` when it extends nothing or when a config of its chain
+    /// cannot be read: the caller then resolves through the config's own options only.
+    pub(super) fn aliases(&self, dir: &str, config: &TsConfigFile) -> Option<TsAliases> {
         config.extends.as_ref()?;
         let mut seen = HashSet::new();
         let inherited = self.inherited(dir, config, &mut seen, 0)?;
-        let (paths, paths_dir) = inherited.paths?;
-        let base_url = inherited.base_url.unwrap_or(paths_dir);
-        resolve_paths_alias(&base_url, &paths, specifier, path_set)
+        Some(match inherited.paths {
+            Some((paths, paths_dir)) => TsAliases {
+                base_url: inherited.base_url.unwrap_or(paths_dir),
+                paths,
+            },
+            None => TsAliases {
+                base_url: inherited.base_url.unwrap_or_else(|| dir.to_string()),
+                paths: HashMap::new(),
+            },
+        })
     }
 
     /// The options `config` (in `dir`) ends up with, or `None` when a config of its chain

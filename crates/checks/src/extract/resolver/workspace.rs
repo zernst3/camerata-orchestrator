@@ -53,11 +53,12 @@ pub struct WorkspaceEdges {
     pub unread: Vec<UnreadManifest>,
 }
 
-/// Every edge an import makes through a crate name, a workspace package name or an alias
-/// inherited through `extends`, as [`super::module_name_edges`] does for an imported module
-/// name. An ECMA specifier the graph already resolves (a relative path, the nearest
-/// `tsconfig.json`'s own alias) is the graph's edge and is not resolved again, so a nearer alias
-/// always wins over a package of the same name, as TypeScript resolves it. Python adds nothing.
+/// Every edge an import makes through a crate name or a workspace package name, as
+/// [`super::module_name_edges`] does for an imported module name, and every `tsconfig.json` the
+/// search could not read. An ECMA specifier the graph already resolves (a relative path, an
+/// alias of the nearest `tsconfig.json`, its own or inherited through `extends`) is the graph's
+/// edge and is not resolved again, so a nearer alias always wins over a package of the same
+/// name, as TypeScript resolves it. Python adds nothing.
 pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
     let path_set: HashSet<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
     let crates = Crates::load(files, &path_set);
@@ -65,10 +66,9 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
     let tsconfigs = TsConfigs::load(files);
     let extended = ExtendedTsConfigs::new(files);
     // Each file is parsed again here, so a language with nothing to resolve through is skipped:
-    // no crate, or no workspace and no `extends`.
-    let any_extends = tsconfigs.entries.iter().any(|(_, c)| c.extends.is_some());
+    // no crate, or no workspace. An alias inherited through `extends` is the graph's own edge.
     let follow_rust = !crates.is_empty();
-    let follow_ecma = !workspaces.is_empty() || any_extends;
+    let follow_ecma = !workspaces.is_empty();
     let mut out = Vec::new();
     for (path, content) in files {
         let Some(lang) = extract::lang_for_path(path) else {
@@ -102,10 +102,7 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
                     if resolve_ecma(path, spec, &path_set, &tsconfigs).is_some() {
                         continue;
                     }
-                    let to_file = extended
-                        .resolve(path, spec, &tsconfigs, &path_set)
-                        .or_else(|| workspaces.resolve(path, spec, &path_set));
-                    if let Some(to_file) = to_file {
+                    if let Some(to_file) = workspaces.resolve(path, spec, &path_set) {
                         push(to_file, &imp);
                     }
                 }
