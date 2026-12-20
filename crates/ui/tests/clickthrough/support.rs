@@ -1099,6 +1099,18 @@ impl Stack {
             .unwrap_or_else(|| panic!("no dollar figure on {line:?}"))
     }
 
+    /// Record, frame by frame, every change in where the detail pane and its decision buttons are
+    /// (idempotent), so a press the guard stops can say what moved the page under it (#1193).
+    #[allow(dead_code)]
+    pub fn install_layout_probe(&self) {
+        self.js(LAYOUT_PROBE_JS);
+    }
+
+    /// What [`Self::install_layout_probe`] saw, one line per change.
+    fn layout_timeline(&self) -> String {
+        self.js_string("(window.__layout || ['no layout probe was installed']).join(' | ')")
+    }
+
     /// Start counting the app's follow-the-cursor scrolls in `window.__followed` (idempotent).
     #[allow(dead_code)]
     pub fn install_follow_probe(&self) {
@@ -1119,6 +1131,7 @@ impl Stack {
     #[allow(dead_code)]
     pub fn open_site_detail(&self, place: &str) {
         self.install_follow_probe();
+        self.install_layout_probe();
         let before_follow = self.js("window.__followed").as_u64().unwrap_or(0);
         let before = self.mark();
         self.click(".site-row .col-loc", place);
@@ -1433,8 +1446,11 @@ impl Stack {
                         Ok(verdict) if verdict.starts_with("blocked:") => panic!(
                             "the press on {what} would have landed on {}: the page moved under it \
                              after the last check, and the press was stopped before the app saw \
-                             it, so the test cannot go on",
-                            &verdict["blocked:".len()..]
+                             it, so the test cannot go on. How the detail pane and its decision \
+                             buttons moved, in milliseconds from the first frame (left, top, \
+                             width, height): {}",
+                            &verdict["blocked:".len()..],
+                            self.layout_timeline()
                         ),
                         // Something else that acts had it: the app may have acted on it.
                         Ok(verdict) if verdict.starts_with("stray:") => panic!(
@@ -1925,6 +1941,33 @@ impl Strip {
 /// Installed into the page after each load. `T.mark` tags the element a real click then targets.
 /// Counts the `scrollIntoView` calls the app makes on a focused row (its follow-the-cursor scroll),
 /// in `window.__followed`. Installed once per page load.
+const LAYOUT_PROBE_JS: &str = r#"
+if (!window.__layoutProbe) {
+  window.__layoutProbe = true;
+  window.__layout = [];
+  const t0 = performance.now();
+  let last = '';
+  const box = (el) => {
+    if (!el) return 'absent';
+    const r = el.getBoundingClientRect();
+    return [r.left, r.top, r.width, r.height].map(Math.round).join(',');
+  };
+  const frame = () => {
+    const pane = document.querySelector('.site-detail');
+    const now = 'pane ' + box(pane) + ' confirmed ' + box(document.getElementById('site-detail-decide-confirmed')) +
+      ' merge ' + box(document.querySelector('.site-detail-merge')) +
+      ' page-scroll ' + Math.round(window.scrollY) + ' pane-scroll ' + (pane ? Math.round(pane.scrollTop) : '-') +
+      ' lines ' + (pane ? pane.querySelectorAll('.site-detail-line').length : 0);
+    if (now !== last && window.__layout.length < 200) {
+      window.__layout.push(Math.round(performance.now() - t0) + 'ms ' + now);
+      last = now;
+    }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+"#;
+
 const FOLLOW_PROBE_JS: &str = r#"
 if (!window.__followProbe) {
   window.__followProbe = true;
