@@ -35,6 +35,8 @@ case "$1 $2" in
       shift
     done
     echo "https://github.com/o/r/pull/99" ;;
+  "workflow run")
+    case "$3" in "${STUB_FAIL_DISPATCH:-@none@}") echo "stub: dispatch failed" >&2; exit 1 ;; esac ;;
 esac
 STUB
 chmod +x "$base/bin/gh"
@@ -114,6 +116,12 @@ grep -q "\[--base\] \[$BASE\]" "$base/gh.log" || fail "PR base wrong"
 grep -q '\[--head\] \[agent/7-555\]' "$base/gh.log" || fail "PR head wrong"
 grep -q '\[--body-file\]' "$base/gh.log" || fail "PR body not passed by file"
 grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "no issue comment"
+# the draft PR gets a CI run: ci.yml is dispatched on the agent branch, after the PR exists
+for wf in ci.yml ui-checks.yml script-tests.yml; do
+  grep -qF "[workflow] [run] [$wf] [--repo] [o/r] [--ref] [agent/7-555]" "$base/gh.log" || fail "$wf was not dispatched on the agent branch"
+done
+[ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 3 ] || fail "expected exactly three dispatches"
+[ "$(grep -n 'workflow\] \[run' "$base/gh.log" | head -1 | cut -d: -f1)" -gt "$(grep -n 'pr\] \[create' "$base/gh.log" | head -1 | cut -d: -f1)" ] || fail "CI dispatched before the PR"
 START="$NEW_TIP"   # later bundles are cut from the new tip
 
 # @mentions in the summary ping nobody: a zero-width space follows every @ in the PR body
@@ -210,6 +218,9 @@ protected_idx() { # label path
 protected_idx "upper-case .GitHub" '.GitHub/x'
 protected_idx "upper-case Scripts agent-build" 'Scripts/agent-build-x.sh'
 protected_idx "upper-case CI/agent-build" 'CI/agent-build/x'
+protected_idx "review prompt path" 'ci/agent-review/prompt.md'
+protected_idx "review script" 'scripts/agent-review-gate.sh'
+protected_idx "review test" 'scripts/Test-Agent-Review.sh'
 protected_idx ".claude settings" '.claude/settings.json'
 protected_idx "upper-case .CLAUDE" '.CLAUDE/x'
 protected_idx "the guard's own tests" 'scripts/test-agent-build-x.sh'
@@ -249,6 +260,19 @@ reset_origin; : > "$base/gh.log"
 STUB_FAIL_PR=1 publish && fail "failed PR creation ended green"
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no comment after PR creation failed"
 tail -n 20 "$base/comments.log" | grep -q 'could not be opened' || fail "PR failure not named in the comment"
+# a failed dispatch of any one workflow warns, is named in the comment, does not fail the run and
+# does not stop the other two
+for bad in ci.yml ui-checks.yml script-tests.yml; do
+  reset_origin; : > "$base/gh.log"
+  STUB_FAIL_DISPATCH="$bad" publish || fail "a failed $bad dispatch failed the publish: $(cat "$base/out")"
+  grep -qF "::warning::$bad could not be started" "$base/out" || fail "no warning for a failed $bad dispatch"
+  tail -n 20 "$base/comments.log" | grep -qF "$bad could not be started" || fail "failed $bad dispatch not named in the comment"
+  [ "$(grep -c 'workflow\] \[run' "$base/gh.log")" -eq 3 ] || fail "a failed $bad dispatch stopped the others"
+done
+# no dispatch when the PR was not opened
+reset_origin; : > "$base/gh.log"
+STUB_FAIL_PR=1 publish || true
+if grep -q '\[workflow\] \[run\]' "$base/gh.log"; then fail "CI dispatched without a PR"; fi
 # a push that is rejected (the branch exists on origin with other history)
 reset_origin
 git checkout -q -B agent/7-555 "$START"; echo other >> f; git commit -q -am other; git push -q origin agent/7-555; git checkout -q "$BASE"; git branch -q -D agent/7-555
@@ -291,8 +315,39 @@ tail -n 20 "$base/comments.log" | grep -q 'exit code 999' && fail "raw 999 shown
 # smoke: only the usage comment, even with a bundle present
 mv "$base/gone.bundle" "$base/a.bundle"; reset_origin; : > "$base/gh.log"
 SMOKE=true publish || fail "smoke publish failed: $(cat "$base/out")"
+if grep -q '\[workflow\] \[run\]' "$base/gh.log"; then fail "smoke dispatched CI"; fi
 if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "smoke opened a PR"; fi
 [ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "smoke pushed a branch"
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "smoke posted no comment"
+
+# merge rounds: the agent starts from feat, which later gained a protected file (.github/w.yml), and
+# brings in an old PR branch that forked before that. A plain merge commit is diffed by the check
+# against each parent (-m), so it lists what feat changed since the fork and is REFUSED; the prompt
+# therefore says `git merge --squash`, one ordinary commit whose diff against start is only the PR's
+# own change. The prompt is not executable, so both forms are run here against the real check.
+git checkout -q -f -B "$BASE" "origin/$BASE"
+git checkout -q -b old-pr-ok "origin/main"; echo o > old-file; git add -A; git commit -q -m "old pr"
+git checkout -q -b old-pr-bad "origin/main"; mkdir -p .github; echo o > .github/x.yml; git add -A; git commit -q -m "old pr changes a protected path"
+git checkout -q "$BASE"; mkdir -p .github; echo w > .github/w.yml; git add -A; git commit -q -m "feat adds a protected file"
+git push -q origin "$BASE"; git fetch -q origin
+START="$(git rev-parse "origin/$BASE")"
+merge_round() { # <old branch> <plain|squash>
+  git checkout -q -f -B agent/7-555 "$START"
+  if [ "$2" = squash ]; then
+    git merge --squash "$1" > /dev/null 2>&1; git commit -q -m "merge round (squash)"
+  else
+    git merge --no-ff -q -m "merge round (plain)" "$1" > /dev/null 2>&1
+  fi
+  rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$START..agent/7-555" 2>/dev/null
+  git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+}
+merge_round old-pr-ok plain
+if check; then fail "merge round: a plain merge commit was accepted (the prompt reason for --squash is gone)"; fi
+grep -q 'protected' "$base/out" || fail "merge round: the plain merge was refused for another reason: $(cat "$base/out")"
+merge_round old-pr-ok squash
+check || fail "merge round (a): a squash merge of a clean old branch was refused: $(cat "$base/out")"
+merge_round old-pr-bad squash
+if check; then fail "merge round (b): a branch that changes .github was accepted"; fi
+grep -q 'protected' "$base/out" || fail "merge round (b): no protected-path reason"
 
 echo "agent-build-publish tests passed in $base"

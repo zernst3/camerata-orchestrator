@@ -7,7 +7,8 @@
 # characters; 3 a Read event prints nothing; 4 an error result prints an ERROR line; 5 an address
 # is masked; 6 the result file byte-matches the old non-stream result object and the usage report
 # still reads it; 7 a newline, a carriage return or `::error::` inside a command or an error text
-# never makes a second line (workflow-command injection).
+# never makes a second line (workflow-command injection), and no line holds `##[`; 8 a jq that
+# fails at once (stub on PATH) does not close the pipe on a 3 MB writer (PIPESTATUS, not exit code).
 set -eu
 export LC_ALL=C
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -104,8 +105,16 @@ printf '%s\n' 'not json at all' '{"type":"system","subtype":"init"}' '[1,2]' | "
 [ ! -e "$base/r3.json" ] || fail "a stream with no result wrote a result file"
 printf '%s\n' '{"type":"result","subtype":"success","num_turns":2,"total_cost_usd":1}' | "$PROGRESS" "$base/r4.json" > "$base/o4.txt"
 grep -q -E "${ts}done: success, 2 turns, [0-9]+:[0-9]{2}, cost \\\$1 \(client estimate\)\$" "$base/o4.txt" || fail "a result with no duration: $(cat "$base/o4.txt")"
-# a stream the script cannot read is still drained, so claude is never killed by a closed pipe
-yes '{"type":"x"}' | head -n 200000 | "$PROGRESS" > /dev/null || fail "the script did not drain its input"
+# jq failing at once (a stub jq first on PATH that exits 1) must not close the pipe on the writer:
+# the writer here is claude's stand-in, 3 MB (far past a pipe buffer) from head. If the script
+# stopped reading, head would die of SIGPIPE (status 141). The writer's own status is read from
+# PIPESTATUS, because the script's exit code is 0 either way.
+mkdir "$base/stub"
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$base/stub/jq"
+chmod +x "$base/stub/jq"
+head -c 3000000 /dev/zero | PATH="$base/stub:$PATH" "$PROGRESS" > /dev/null 2>&1
+writer_status="${PIPESTATUS[0]}"
+[ "$writer_status" -eq 0 ] || fail "a failing jq closed the pipe on the writer (status $writer_status)"
 
 # 7 one event is one line: a newline, a carriage return or a tab inside a Bash command or an error
 # text must not start a second line, so an injected `::error::` or `::add-mask::` never begins a line
@@ -120,5 +129,15 @@ yes '{"type":"x"}' | head -n 200000 | "$PROGRESS" > /dev/null || fail "the scrip
 ! grep -q "$(printf '\r')" "$base/o5.txt" || fail "a carriage return was printed"
 grep -q -E "${ts}tool Bash: echo hi ::error::INJECT_CMD" "$base/o5.txt" || fail "the command line is not one line: $(cat "$base/o5.txt")"
 grep -q -E "${ts}ERROR Bash: bad ::error::INJECT_ERR" "$base/o5.txt" || fail "the error line is not one line: $(cat "$base/o5.txt")"
+
+# the legacy `##[command]` form is read by the runner ANYWHERE in a line, so no printed line may
+# hold `##[`, whether it came from a command or from an error text (also when it is split by the cut)
+{
+  echo '{"type":"assistant","message":{"id":"j1","role":"assistant","content":[{"type":"tool_use","id":"tj1","name":"Bash","input":{"command":"echo ##[add-mask]x ##[stop-commands]t ###[error]fake"}}]}}'
+  echo '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tj1","content":"oops ##[error]fake ##[add-mask]y","is_error":true}]}}'
+} | "$PROGRESS" "$base/r6.json" > "$base/o6.txt"
+[ "$(wc -l < "$base/o6.txt" | tr -d ' ')" -eq 2 ] || fail "the ##[ events did not print two lines: $(cat "$base/o6.txt")"
+! grep -q -F '##[' "$base/o6.txt" || fail "a line holds ##[ (a runner command mid-line): $(cat "$base/o6.txt")"
+grep -q -F 'tool Bash: echo # #[add-mask]x' "$base/o6.txt" || fail "the ##[ text was dropped, not broken: $(cat "$base/o6.txt")"
 
 echo "ok: agent-build-progress tests passed"

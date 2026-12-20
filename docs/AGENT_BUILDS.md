@@ -135,15 +135,27 @@ before any real brief.
    and comments the usage on the issue. A refused bundle, a rejected push, a failed PR creation or
    a failed agent never skip the comment; they turn the run red after it.
 
-A PR opened with the workflow's own token does not start the repository's other workflows (a GitHub
-rule). Read the diff first, then close and reopen the PR when you want CI to run on it: CI then runs
-the agent's code.
+A PR opened with the workflow's own token does not start a normal run, but a `workflow_dispatch` made
+with that token does ("`workflow_dispatch` and `repository_dispatch` events always create workflow
+runs"). So after the draft PR is opened the publish job runs `gh workflow run <file> --ref
+agent/<issue>-<run_id>` for `ci.yml`, `ui-checks.yml` and `script-tests.yml` (it holds `actions: write`
+for this and nothing else). Each run reports its check runs on the branch head commit, where the agent
+review reads them. Each dispatch is separate and non-fatal: a failed one warns, is named in the usage
+comment and the run summary, and does not fail the publish or stop the others; start that workflow by
+hand from the Actions tab. The one precondition is that the base branch's copy of each of those
+workflows carries `workflow_dispatch:` (the dispatch uses the workflow file at the agent branch, which
+starts from the base). Until it does, GitHub refuses that dispatch and the publish run logs the
+warning. The file does not need to be on the default branch: `ui-checks.yml` and `ci.yml` have been
+dispatched on feature branches before they reached `main`. GitHub also creates `pull_request` runs for
+the draft PR in an approval-required state; those held runs are expected noise, are never approved and
+expire after 30 days. Read the diff before you trust the result: CI runs the agent's code.
 
 ## What the log shows
 
 A build can run for over an hour, so the agent step prints short progress lines as it goes
 (`scripts/agent-build-progress.sh`, which reads claude's `stream-json` output). Nothing else is
-printed: not what the agent says, not file contents, not tool output. The prefix is the time since
+printed: not what the agent says, not file contents and not tool output, except that an ERROR line
+shows the first 160 characters of the failed tool's output. The prefix is the time since
 the first event.
 
 ```
@@ -162,12 +174,98 @@ the first event.
   Claude Code's own estimate, as in the usage comment.
 
 Every line is masked: `@`, `%40` and the full-width at sign become `[at]`, so an address in a command
-or an error never reaches the log, and line breaks and control characters become spaces. GitHub masks
+or an error never reaches the log, and line breaks and control characters become spaces. `##[` becomes `# #[`, because the runner may read that older command form anywhere in a line. GitHub masks
 the secrets on its own. The full stream stays in a file in the runner's temp folder for the length of
 the job and is **not** uploaded. The result JSON the publish job and the usage comment read is the
 stream's last `result` event, the same object `--output-format json` printed before. The progress
 script needs `jq` (the runner has it) and always reads the stream to its end, so a fault in it cannot
 stop claude.
+
+## Agent reviews
+
+`.github/workflows/agent-review.yml` runs a read-only Claude Code reviewer on GitHub's servers, paid
+from the same Anthropic API key, so reviews of builder PRs do not use the owner's subscription. It
+reads 1 to 4 pull requests, posts one review comment per PR and sets a label. It changes no code and
+merges nothing. Like the build workflow it is `workflow_dispatch` only and must be on `main` before
+it can be dispatched.
+
+**Dispatch**
+
+```bash
+gh workflow run agent-review.yml --ref main -f prs="1301 1302" -f model=opus
+gh workflow run agent-review.yml --ref main -f prs=1305 -f model=fable -f group=false
+```
+
+| Input | Default | Meaning |
+|---|---|---|
+| `prs` | required | 1 to 4 PR numbers, space separated. Open, from a branch of this repository (a fork is refused), each number once. |
+| `model` | `opus` | `opus` maps to `claude-opus-5-5`, `fable` to `claude-fable-5-2` (security, gate and client-facing work). The mapping is in one place, `model_id` in `scripts/agent-review-gate.sh`. **Owner check: confirm both ids are right before the first run**; a wrong id fails the run at the first model call, after the gate. |
+| `group` | `true` | `true`: one reviewer session sees every PR (cheaper, and it can see two PRs touching the same file). `false`: one session per PR, each with its own turn and budget cap. |
+| `max_turns` | 120 | Cap on agent turns per session. |
+| `max_budget_usd` | 10 | Cap on one session's spend (soft: one response can pass it; ceiling 50 in the gate). With `group=false` the run can spend up to the cap times the number of PRs. |
+
+The row in the Actions list reads `review #<prs> | <model>`.
+
+**Grouping limits and `review-alone`.** At most 4 PRs per run. A PR labeled `review-alone`, or whose
+linked issue is labeled `review-alone`, must be reviewed on its own: the gate refuses any run with
+more than one PR that includes one, whatever `group` says. Use the label for work that needs the
+reviewer's whole attention (a security or gate change, a large diff).
+
+**What the gate saves for the reviewer** (plain files, no secrets), per PR: the title, the body, the
+base and head refs, the head sha and the age; every linked issue's body (the brief: a closing
+reference or `Refs`, `Closes`, `Fixes` or `Resolves #N` in the PR body, at most 5); the PR's
+comments and the issues' comments (round history and earlier reviews); and the check conclusions at
+the head sha. Only the owner's and the Actions bot's comments are kept (each other one becomes a
+`comment by <login> left out` line), and a linked issue not opened by the owner is skipped, with a
+note in its place. The agent job then adds, per PR, `diff.patch`, `log.txt`, `merge-tree.txt`,
+`changed-files.txt` and each changed file in full under `files/`. The reviewer follows `ci/agent-review/prompt.md`, the EM's checklist: the PR does
+exactly the brief; tests are red first and assert; the docs match; the body claims only what was
+checked; no em dashes and no serial commas; a round-N PR closes every earlier must-fix; the PR
+merges cleanly (the `merge-tree.txt` result against the PR's base branch, naming conflicting files). A PR older
+than 10 days also gets `STILL RELEVANT: yes|no|unsure` with why.
+
+**What the comment holds.** Each PR gets one comment that starts with `Automated review (<model>,
+API)`, holds that PR's section (what it does, numbered must-fixes as file:line, scenario and fix,
+non-blocking notes) and ends with exactly one `VERDICT: APPROVE` or `VERDICT: CHANGES <n>`, then the
+Claude Code footer. The label `review:approve` or `review:changes` is set and the other removed. A
+PR whose section is missing, empty or without exactly one valid verdict gets no comment and no label
+(fail closed: an unfinished review never looks approved); the run is red and the usage comment names
+it. Every `@` in model text gets a zero-width space after it, so a mention pings nobody.
+
+**The cost line.** One more comment on the first PR, `Agent review usage`, with the model, input,
+output, cache read and cache write tokens, the turns and the cost, summed over every session
+(`scripts/agent-review-usage.sh`, which reuses `agent-build-report.sh`). The cost is Claude Code's
+own estimate, not the bill. It is posted on every path: a withheld output, a dead agent and a
+missing section all still get it.
+
+**Trust model.** The gate job has read permissions only; the agent job has the key and no GitHub
+token in its environment; the publish job has write permissions and no key and runs no agent code.
+Unlike a build, the reviewer reads text that anyone can write (PR and issue comments), so the prompt
+treats all of it as data, and the reviewer has no shell: its tools are Read, Glob and Grep only, and
+Bash, Edit, Write, WebFetch and WebSearch are removed. A Bash allow-list is not enough here: a git
+command run on an untrusted repository can run a program (`git log --output=.git/config` writes a
+config file that a later `git diff` then runs), so the diff, the log, the merge result and the
+changed files of each PR are written into the input folder by a step before the reviewer starts
+(`scripts/agent-review-materialize.sh`, no key). Comments and linked issues from anyone but the
+owner and the Actions bot are left out of the input (`comment by <login> left out`), because a
+stranger's comment on a public PR is the way to inject. With `group=false` only the sections of a
+session's own PR are kept from its reply. The key sits in the reviewer's process environment, so its file tools are confined: it
+starts in the input folder, and a settings file the workflow writes outside the PR tree
+(`scripts/agent-review-settings.sh`) turns on `permissions.blockReadsOutsideWorkingDirectories`
+(Read, Grep and Glob refuse every other path, `/proc/self/environ` included), allows only
+`Read(//<input folder>/**)` and denies the system folders and every sibling of the input folder and
+of its parents. The repository's AGENTS.md and CONVENTIONS.md are copied into the input folder for it.
+The comments go to a public repository, so before the upload and before anything is posted the same
+key scan as agent-build (`scripts/agent-build-scan.sh`, with `SCAN_ENCODED=true`) searches every
+output file for the key and for any 16 character piece of it written plain, reversed, in base64
+(all three alignments, standard and url-safe) or in hex, with spaces, punctuation and markdown
+between the characters ignored, and withholds the whole output on a match; rotate the key then.
+Still not caught: a key re-encoded some other way, chunks shorter than 16 characters with words
+between them, or a description of the key in prose. The spend cap and the workspace limit bound
+that damage. The model key is prepaid credit, as for builds.
+
+**Not yet verified.** The workflow has not been run. Whether `--tools "Read,Glob,Grep"` is accepted
+at the pinned Claude Code version, and the two model ids, are the first things the first run shows. Make that run a single small PR with `max_turns` 20. Also check in that run that `--settings` is honoured with `--bare` and that a Read outside the input folder is refused (the Claude Code docs say so; it has not been run).
 
 ## Self-check
 
@@ -294,8 +392,38 @@ estimate, not the bill; the Anthropic console has the bill. The comment is poste
 when the agent made no commits, when it failed or timed out (the comment then says so and gives the
 exit code) and when the push or the PR creation failed.
 
+## When a run fails
+
+When a job of a run fails or hits its timeout, the `report` job runs. It adds the label
+`agent-build-failed` to the issue and comments the run link, the failing job and step names (from the
+Actions API for that run) and up to 20 lines of the agent's stderr. Those lines come only from the
+`agent-out` artifact the key scan cleared; with no artifact, or a withheld one, the comment says so
+and shows no tail. It also adds one line (issue, step, run link, date) as a comment on the open issue
+titled "Agent build failures", creating it when missing. Pin that issue once by hand (the workflow
+token cannot pin). A comment, not a body edit, so two runs failing at once never lose a line. The job
+holds only `issues: write` and `actions: read`, no key, and runs no agent code. A gate refusal and a
+user cancel are not reported. To recover, rerun if the cause looks temporary, or fix the base and
+dispatch again. A later run for the same issue that ends well removes the label (the publish job's last
+step). The report script is `scripts/agent-build-failure-report.sh`.
+
+Every build starts from feat (base `feat/audit-report-export`), which has `scripts/in-test-image.sh`.
+An old base has no such script, so the "Build or load the test image" step fails and the report job
+says so. A merge round starts from feat too: its brief's first line is a `MERGE ROUND` heading naming
+the old PR branch, the agent runs `git merge --squash origin/<that branch>` (the one exception to the no-merge
+rule; the work checkout uses `fetch-depth: 0`, so every branch is there), resolves conflicts and makes
+one ordinary commit, and the publish job opens a new PR into feat. Merge rounds squash-merge the old
+branch because the check reads a plain merge commit against each parent and would list every protected
+path feat changed since the fork. A merge round whose PR branch itself changes protected paths is refused by design,
+and those rounds are merged locally.
+
 ## Tests
 
-`scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh` and `scripts/test-agent-build-progress.sh` (a hand-written sample stream, made-up data) run in the Script tests
-job (`scripts/ci-script-tests.sh` finds them by the glob). The publish test builds its bundle with
+`scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh`,
+`scripts/test-agent-build-progress.sh` (a hand-written sample stream, made-up data),
+`scripts/test-agent-build-failure-report.sh`, `scripts/test-agent-build-workflow.sh` and
+`scripts/test-agent-review.sh` (header `# script-test-runner: linux`; it stubs `gh` and covers the review
+gate, the splitter, the label choice, the masking and the usage sum) are run by hand
+(`bash scripts/test-agent-build-progress.sh`). At this commit no CI job runs them: there is no
+`scripts/ci-script-tests.sh` and no Script tests workflow in the tree, so a new test is not picked up
+by any glob. The publish test builds its bundle with
 `scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.
