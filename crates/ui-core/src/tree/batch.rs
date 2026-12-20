@@ -71,9 +71,9 @@ pub struct BatchPlan {
     /// decided on the row itself). The ruling is then written on that row by name, as a site
     /// decision, which is the ruling its hold needs; a place record would write nothing.
     pub by_name: Option<String>,
-    /// A Confirmed or Tech debt place decision on a held head that also writes other ticked
-    /// rules (#1200): the head's site key and rule, ruled on by name in a second record beside the
-    /// place record, so the row the reviewer pressed the button on does not stay held.
+    /// A place decision on a held head that also writes other rules (#1200, #1207): the head's
+    /// site key and rule, ruled on by name in a second record beside the place record, so the row
+    /// the reviewer pressed the button on does not stay held.
     pub head_by_name: Option<(String, PlanRule)>,
     /// Every member key of the node the screen read when the plan was made (#1215). The request
     /// sends it, so the server refuses a decision over a member the screen never showed.
@@ -417,9 +417,8 @@ pub fn decision_request(
     })
 }
 
-/// The second request of a Confirmed or Tech debt place decision on a held head that also writes
-/// other rules (#1200): the head's own decision, by name, with the same reason. `None` for any
-/// other plan.
+/// The second request of a place decision on a held head that also writes other rules (#1200,
+/// #1207): the head's own decision, by name, with the same reason. `None` for any other plan.
 pub fn head_by_name_request(
     plan: &BatchPlan,
     reason: &str,

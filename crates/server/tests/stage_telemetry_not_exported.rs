@@ -3,6 +3,13 @@
 //! json/inspection.json) is a protected area, so recording telemetry on the scan ledger must not change
 //! one byte of it. This pins that: the same scan, with and without telemetry on its ledger,
 //! produces identical export content, and no cost term appears in it.
+//!
+//! The export deliberately carries the build identity (`cover.engine_commit`, the 40 hex digits of
+//! the commit the binary was built from). That value is chosen by whichever commit the test binary
+//! was built from, not by the test, so a commit such as `a4321...` contains the digits of a probe
+//! term by chance and would fail the leak check on the wrong grounds (#1067). The scan therefore
+//! removes that one exact string first (`without_build_identity`) and nothing else: every probe
+//! term is still searched for in all the rest of the export, so a real leak still fails.
 
 use std::collections::HashMap;
 
@@ -65,6 +72,29 @@ fn report(ledger: ScanLedger) -> ScanReport {
         failed_passes: Vec::new(),
         ledger,
     }
+}
+
+/// `text` with every occurrence of the build's commit hash removed (an unset commit removes
+/// nothing). Only the exact hash is removed, never a pattern, so a term hidden anywhere else in
+/// the export is still found.
+fn without_build_identity(text: &str) -> String {
+    without_commit(text, camerata_server::ENGINE_COMMIT)
+}
+
+fn without_commit(text: &str, commit: Option<&str>) -> String {
+    match commit {
+        Some(commit) if !commit.is_empty() => text.replace(commit, ""),
+        _ => text.to_string(),
+    }
+}
+
+/// The probe terms found in `text`, in order. The leak check fails when this is not empty.
+fn leaked_terms<'a>(text: &str, terms: &[&'a str]) -> Vec<&'a str> {
+    terms
+        .iter()
+        .copied()
+        .filter(|term| text.contains(term))
+        .collect()
 }
 
 fn exported(report: ScanReport) -> (String, String) {
@@ -137,6 +167,8 @@ fn recording_stage_telemetry_changes_nothing_in_the_client_export() {
         findings_with, findings_without,
         "json/inspection.json changed"
     );
+    let report_with = without_build_identity(&report_with);
+    let findings_with = without_build_identity(&findings_with);
     for term in [
         "stage_telemetry",
         "ai_key",
@@ -167,7 +199,8 @@ fn recording_stage_telemetry_changes_nothing_in_the_client_export() {
         "0.4444",
     ] {
         assert!(
-            !report_with.contains(term) && !findings_with.contains(term),
+            leaked_terms(&report_with, &[term]).is_empty()
+                && leaked_terms(&findings_with, &[term]).is_empty(),
             "`{term}` leaked into the client export"
         );
     }
@@ -219,6 +252,8 @@ fn recording_the_efficiency_set_and_a_cost_cap_changes_nothing_in_the_client_exp
         findings_with, findings_without,
         "json/inspection.json changed"
     );
+    let report_with = without_build_identity(&report_with);
+    let findings_with = without_build_identity(&findings_with);
     for term in [
         "7.77",
         "8.88",
@@ -228,8 +263,51 @@ fn recording_the_efficiency_set_and_a_cost_cap_changes_nothing_in_the_client_exp
         "warm_schedule",
     ] {
         assert!(
-            !report_with.contains(term) && !findings_with.contains(term),
+            leaked_terms(&report_with, &[term]).is_empty()
+                && leaked_terms(&findings_with, &[term]).is_empty(),
             "`{term}` leaked into the client export"
         );
     }
+}
+
+/// #1067: the build commit is the only value in the export chosen by the build, and a hash such as
+/// `a4321...6544...` holds the digits of probe terms by chance. Removing exactly that hash makes
+/// the scan independent of which commit the binary was built from.
+#[test]
+fn a_build_commit_holding_probe_digits_is_not_a_leak() {
+    let commit = "a4321b6544c0ffee00000000000000000000d00d";
+    let export = format!(r#"{{"cover":{{"engine_commit":"{commit}"}},"rows":[]}}"#);
+    let terms = ["4321", "6544", "1700000123456"];
+    assert_eq!(leaked_terms(&export, &terms), vec!["4321", "6544"]);
+    let cleaned = without_commit(&export, Some(commit));
+    assert!(cleaned.contains("engine_commit"), "{cleaned}");
+    assert!(leaked_terms(&cleaned, &terms).is_empty(), "{cleaned}");
+}
+
+/// Red-first for the fix above: removing the commit must not hide a real leak. Telemetry that
+/// lands anywhere else in the export, even beside the commit or inside a longer token, is still
+/// found, and so is a probe term that matches the commit only partly.
+#[test]
+fn removing_the_build_commit_still_catches_a_real_leak() {
+    let commit = "a4321b6544c0ffee00000000000000000000d00d";
+    let terms = ["4321", "6544", "elapsed_ms"];
+    for leaky in [
+        format!(r#"{{"engine_commit":"{commit}","note":"took 4321 ms"}}"#),
+        format!(r#"{{"engine_commit":"{commit}","elapsed_ms":9}}"#),
+        format!(r#"{{"engine_commit":"{commit}","id":"x6544y"}}"#),
+        // A copy of the commit with one digit changed is not the build identity.
+        format!(
+            r#"{{"engine_commit":"{commit}","other":"{}"}}"#,
+            commit.replace('d', "e")
+        ),
+    ] {
+        let cleaned = without_commit(&leaky, Some(commit));
+        assert!(
+            !leaked_terms(&cleaned, &terms).is_empty(),
+            "missed: {leaky}"
+        );
+    }
+    // No commit recorded: nothing is removed.
+    assert_eq!(without_commit("abc", None), "abc");
+    assert_eq!(without_commit("abc", Some("")), "abc");
 }
