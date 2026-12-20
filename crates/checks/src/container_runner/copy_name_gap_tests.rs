@@ -198,11 +198,6 @@ fn a_digit_joined_to_another_word_is_still_copied() {
         "monkey2.txt",
         "keyboard2.txt",
         ".envoy2.yml",
-        // The exact-name rules read a joined digit as part of the name, as pinned on PR 949
-        // (`id_rsa2.md` and `.envrc2.md` are copied); #1026 widens the word rules only.
-        "id_rsa2.md",
-        ".envrc2.md",
-        "prod.env2",
     ]);
 }
 

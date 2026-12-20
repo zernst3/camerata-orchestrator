@@ -63,7 +63,7 @@ paths the operator uses:
      a subprocess (`ClaudeCliDriver`). No key needed. Set `CAMERATA_LIVE_BUILD=1` to activate the
      live fleet.
    - **API path (OpenRouter or Anthropic API):** set an **OpenRouter API key** in Settings, or an
-     **Anthropic API key** in Settings (Chat backend, API). The Anthropic key saved in the app is
+     **Anthropic API key** in Settings (the Anthropic API Key row, always shown). The Anthropic key saved in the app is
      the one every model call uses, in the app and in the `camerata` command line, and a key the operator saves or replaces
      takes effect on the next call with no restart. The `ANTHROPIC_API_KEY`
      environment variable is only a fallback (for CI and existing `.env` setups) and is used only
@@ -164,8 +164,9 @@ the deterministic security floor still runs on its own. This applies to a run th
 review. An inspection set to **Deterministic checks only** asks for none, so a project with no key
 still runs it, the run ends **complete** with no failed part and no banner, and **Export product**
 builds its package; the report says the AI review was not requested. To unblock it, add an **Anthropic API
-Key** in **Settings** (stored in the OS keychain, never in files or the repo; it takes effect on
-the next run, no restart needed) or switch that project's backend back to **CLI**.
+Key** in **Settings** (the row is always there, whatever the Chat backend is; the pre-flight links
+to it when the key is missing; the key is stored in the OS keychain, never in files or the repo; it
+takes effect on the next run, no restart needed) or switch that project's backend back to **CLI**.
 
 **Chat backend (a separate, global setting).** One global toggle in **Settings**, labeled **Chat
 backend**, controls only the project-less chat assistant (the chatbox that lives outside any
@@ -218,39 +219,47 @@ so `secrets.d.js` stays out.
 
 The other forms a secret takes stay out as well:
 
-- **Secret folders.** Every file below `.ssh`, `.gnupg` or `.aws`, below a folder named `secret`,
-  `secrets`, `credential` or `credentials`, below a dot folder holding one of those words
-  (`.secrets`), below a folder whose name ends in one (`k8s-secrets`; a copy marker or number at
-  the end does not count, so `secrets_backup` and `credentials_2024` are secret folders too) or
-  pairs one with an environment name (`secrets-prod`), and below a dot folder named for a key or
-  token (`.keys`, `.api-keys`), whatever the file is called. Below any other folder whose name
-  holds "secret" or "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no
-  source code extension stay out as unsure and source files are copied, so a folder about secrets
-  keeps its code. A plain folder named for keys (`keys`, `api-keys`, `signing_keys`) works the
-  same way: `keys/acme.json` and `keys/server.pem` stay out and `keys/mod.rs` is copied. A
-  `tokens` folder is copied, because design tokens (`tokens/colors.json`) are a build input, but
-  a file in it whose own name meets a rule (`tokens/api_token.txt`) still stays out. A folder
-  whose name is not valid text cannot be checked, so its files stay out.
+- **Secret folders.** Every file below `.ssh`, `.gnupg` or `.aws` (with a joined digit read as
+  the same name), below a folder named `secret`, `secrets`, `credential` or `credentials`, below
+  a dot folder holding one of those words (`.secrets`), below a folder whose name ends in one
+  (`k8s-secrets`; a copy marker or number at the end does not count, so `secrets_backup` and
+  `credentials_2024` are secret folders too) or pairs one with an environment name
+  (`secrets-prod`, `secrets-prod2`) and below a dot folder named for a key or token (`.keys`,
+  `.api-keys`), whatever the file is called. Below any other folder whose name holds "secret" or
+  "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no source code extension
+  stay out as unsure and source files are copied, so a folder about secrets keeps its code. A
+  plain folder named for keys (`keys`, `api-keys`, `signing_keys`) works the same way:
+  `keys/acme.json` and `keys/server.pem` stay out and `keys/mod.rs` is copied. A `tokens` folder
+  is copied, because design tokens (`tokens/colors.json`) are a build input, but a file in it
+  whose own name meets a rule (`tokens/api_token.txt`) still stays out. A folder whose name is
+  not valid text cannot be checked, so its files stay out.
 - **Key or token names.** A file with `key`, `keys`, `token`, `tokens`, `apikey` or `apikeys` as a
   word of its name and no source code extension (`api_key.sh`, `deploy-token.sh`, a bare `token`,
   `service-account-key.json`). A source file with one of those words as a dotted part or beside an
-  environment name (`prod.token.js`, `prod-token.js`) stays out as unsure; `token.rs` and
-  `cache_key.rs` are copied. A source file named for a kind of key or token stays out as unsure:
-  `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
-  `service`, `account`, `secret`, `ssh`, `jwt`, `client`, `session` or `oauth` right before `key`,
-  `keys`, `token` or `tokens`, or joined to it (`api_key.py`, `access_token.js`, `private-key.ts`,
-  `authtoken.js`, `secret_key.py`, `ssh_key.py`, `client_token.js`, `session_token.py`,
-  `oauth_token.py`). A word after it is not a qualifier, so `token_auth.py`, `token_client.js`
-  and `token.service.ts` are copied, and so are `client.js` and `session_store.py`. A digit
-  joined to one of these words does not hide it (`api_key2.txt`, `token2.txt`, `oauth2_token.py`
-  and the folder `secrets2` are read as the word; `token2.rs` is copied). Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
-  `id_ecdsa_sk` and `id_ed25519_sk`, also with a suffix after a separator (`id_rsa.bak`,
-  `id_ed25519_work`, `id_rsa~`); a name ending in `.pub` is copied. `.env` files are `.env` and
-  `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`),
-  direnv's `.envrc` (also with a suffix), any file with the `env` extension (`prod.env`,
-  `app.env`) and a name with a dotted `env` part followed only by environment names, copy
-  markers or numbers (`prod.env.bak`, `prod.env~`, `app.env.local`, `app.env.production`);
-  `.envoy.yml`, `env.ts`, `README.env.md` and `app.env.example` are copied.
+  environment name (`prod.token.js`, `prod-token.js`, `token-prod2.js`) stays out as unsure;
+  `token.rs` and `cache_key.rs` are copied. A source file named for a kind of key or token stays
+  out as unsure: `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`,
+  `bearer`, `service`, `account`, `secret`, `ssh`, `jwt`, `client`, `session`, `oauth`,
+  `encryption` or `id` (or a plural of one), right before `key`, `keys`, `token` or `tokens`, or
+  joined to it (`api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`,
+  `secret_key.py`, `ssh_key.py`, `client_token.js`, `session_token.py`, `sessions_token.py`,
+  `oauth_token.py`, `encryption_key.py`, `id_token.py`). A word after it is not a qualifier, so
+  `token_auth.py`, `token_client.js` and `token.service.ts` are copied, and so are `client.js`
+  and `session_store.py`. A digit joined to one of these words does not hide it (`api_key2.txt`,
+  `token2.txt`, `oauth2_token.py`, `secrets-prod2.js` and the folders `secrets2` and
+  `secrets-prod2` are read as the word; `token2.rs` is copied). A digit joined to an exact name
+  counts as the same name (`.env2`, `id_rsa2`), while `id_rsa2.pub` is copied. Private SSH keys
+  are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `id_ecdsa_sk` and `id_ed25519_sk`, also with
+  a suffix after a separator (`id_rsa.bak`, `id_ed25519_work`, `id_rsa~`) or a joined digit
+  (`id_rsa2`); a name ending in `.pub` is copied. `.env` files are `.env` and `.env` with any
+  suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`), direnv's
+  `.envrc` (also with a suffix), any file with the `env` extension (`prod.env`, `app.env`), a
+  name with a dotted `env` part followed only by environment names, copy markers or numbers
+  (`prod.env.bak`, `prod.env~`, `app.env.local`, `app.env.production`) or by a common non-source
+  suffix (`app.env.test`, `app.env.ci`, `app.env.save`, `app.env.txt`) and a name that starts
+  with `env` followed by an environment or copy word (`env.local`, `env.prod`, `env.backup`);
+  `.envoy.yml`, `env.ts`, `environment.ts`, `env`, `README.env.md` and `app.env.example` are
+  copied.
 - **Separators.** Every character that is not a letter or digit separates words as a dot does
   (`-`, `_`, a space, `~`, `+`, brackets and wide or no-break spaces): a source file whose name
   ends in `secret`, `secrets`, `credential` or `credentials` after one (`prod-secrets.js`,
@@ -491,9 +500,15 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    This holds for a first save too: when nothing is saved yet but another project reads the
    repository from the workspace's own checkout (`<workspace root>/acme/widgets`), picking a
    different clone asks the same way. When no project reads the repository from anywhere, nothing is
-   asked. The same confirm appears on **Resolve…** on the repo health panel, on **Select existing
-   clone...** in the **Link this project's repo** dialog and on **Link to this folder...** in the
-   Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
+   asked. Another project counts as having the repository when it lists it, when its saved onboarding draft
+   lists it or when any inspection of that project covers it. A project made on the Inspection
+   screen lists no repositories, and Browse alone stores nothing for it: its draft is saved once the
+   scan of the repository has run and its results show (**Propose rules**), so that is the moment it
+   starts to count. A project that browsed a folder but never scanned is not counted yet, so a
+   folder change made in another project does not name it. A project that never touched the
+   repository is never named. The same confirm appears on **Resolve…** on
+   the repo health panel, on **Select existing clone...** in the **Link this project's repo**
+   dialog and on **Link to this folder...** in the Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
    picker with the reason. While a pick is being checked and saved its buttons are off, so a double
    click saves once.
 
@@ -513,8 +528,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repository is not offered that repository's root: it says the folder is a different repo and
    names that repository's origin.
    Starting a new repository from scratch never takes over a name already in use: if the name
-   already has a saved folder, or another project has a repository with that name, Camerata refuses
-   it before anything is created and asks for another name.
+   already has a saved folder, or another project has a repository with that name (listed, in its
+   saved draft or in one of its inspections), Camerata refuses it before anything is created and
+   asks for another name.
 
    **Already-onboarded guard:** if the operator points at a repo this project has already onboarded, Camerata
    **refuses with an error** rather than silently re-running. Onboarding is a one-time act per repo;
@@ -896,7 +912,10 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repository (it has a submodule, or a new folder holds its own repository, for example), it
    rescans that repository in full and says so; it never rescans only part of it. A repository
    with a submodule is always rescanned in full: its own settings can hide a change inside the
-   submodule.
+   submodule. A file the clone marks "assume unchanged" or "skip worktree" (`git update-index`) is
+   hidden from git's own change list, so "Rescan changes" counts every such file as changed and reads
+   it again, whether or not it was edited: an edit to it is never missed. The cost is that each such file is reviewed on every rescan, and a clone with any such file never answers "Nothing changed". A clone whose index holds a
+   sparse folder (a sparse checkout with a sparse index) is rescanned in full and says so.
 
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved
@@ -1024,10 +1043,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    - **Escalations.** The escalation queue orders the places that most need a person's eyes. A
      budget decides how many reach the queue: by default 1 place per 1,000 counted lines of code
      with a floor of 20 (`--escalation-rate`, or the **Escalation formula** in the Settings lane).
-     A critical place whose reason is a severe kind (unauthenticated reach, a secret exposed, data
-     loss, cross-tenant access, authorization bypass or injection) goes past the budget, and so does
-     a high place whose reason is a secret exposed, data loss, cross-tenant access, authorization
-     bypass or injection. A place with unverified evidence always goes past it, because the release
+     A major place (rated critical or high) whose reason is a severe kind (unauthenticated reach, a
+     secret exposed, data loss, cross-tenant access, authorization bypass or injection) goes past the
+     budget. A place with unverified evidence always goes past it, because the release
      gate refuses that row without a decision. Places below the line are listed by **Show below the
      line** and are checked like any other problem. Once a queue row is decided, its **Needed**
      box records whether the reviewer needed to see that place; it is available only for rows above
@@ -1196,7 +1214,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    back, also in the Queue's table. The same Undo now follows every way of deciding a finding in the Queue:
    the **Confirm all N** on a rule's group header, all the toolbar buttons (**Confirm**, **Save as tech
    debt**, the **Move to ...** buttons and their reason prompts), as well as the pane's keys. A
-   blank reason is refused in the same words everywhere. A group action in the Queue (the toolbar buttons, the group headers and the stacked view, a group of one included) leaves every finding the release gate says needs a decision of its own (a critical or unsure finding, or one a rule raises to critical at export), and the rows it leaves stay in the table and are not counted as reviewed. It reads the release gate first, and it decides nothing, saying why, in three cases: "The release gate has not been read, so this group decision cannot tell which findings need a decision of their own..." (the export panel has not loaded or its read failed), "Each of these findings needs a decision of its own..." (every finding in the group needs one), and the rules message ("The rules this inspection ran with could not be read..." with the reason, which for an inspection saved before rule snapshots names `camerata run snapshot-rules`, and "Nothing was recorded"). The pane's keys on the focused finding are not group actions and decide as asked. A group decision on the Tree lane is refused with the same message (HTTP 503, nothing recorded) when the rules the inspection ran with are not kept, do not read back as the rules the run recorded, or hold no rule. **Move to Ignored** in the Tech debt
+   blank reason is refused in the same words everywhere. A group action in the Queue (the toolbar buttons, the group headers and the stacked view, a group of one included) leaves every finding the release gate says needs a decision of its own (a major or unsure finding, or one a rule raises to critical or high at export; a major problem is one rated critical or high), and the rows it leaves stay in the table and are not counted as reviewed. It reads the release gate first, and it decides nothing, saying why, in three cases: "The release gate has not been read, so this group decision cannot tell which findings need a decision of their own..." (the export panel has not loaded or its read failed), "Each of these findings needs a decision of its own..." (every finding in the group needs one) and the rules message ("The rules this inspection ran with could not be read..." with the reason, which for an inspection saved before rule snapshots names `camerata run snapshot-rules`, and "Nothing was recorded"). The pane's keys on the focused finding are not group actions and decide as asked. A group decision on the Tree lane is refused with the same message (HTTP 503, nothing recorded) when the rules the inspection ran with are not kept, do not read back as the rules the run recorded or hold no rule. **Move to Ignored** in the Tech debt
    table now asks for the reason Ignored requires. The cards the operator decided update in place and the stack stays open,
    so the operator can leave a few unchecked, confirm the rest and then deal with the exceptions one by
    one. A card the operator left unchecked stays Unresolved. If nothing is checked, a decision key says so
@@ -1557,7 +1575,9 @@ of whatever the cursor is on (a node or a place).
   `Confirmed on 11-04: 280 sites covered, 3 left out. "reason"`.
 - **A summary edit** needs a reason ("Why the model's summary was wrong (required)"). Saving gives
   "Summary saved. It replaces the model's summary in the review and the exports." When the model's summary changed after the operator's edit, the node shows "Your edit (stale, the
-  model's summary changed): <the operator's text>" and the edit does not apply silently.
+  model's summary changed): <the operator's text>" and the edit does not apply silently. A
+  sub-group made by a split has its own summary, edited the same way, and editing a summary again
+  replaces your earlier text.
 
 **Markers (the chips on a row).** Each one has a hover text. In the order the screen draws them:
 
@@ -1589,7 +1609,7 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   on an outlier row). The note reads "N outliers are excluded unless you tick them".
 - **Held rows** are always left out ("N held rows are always excluded").
 - **Merged rows** are left out.
-- **Critical and unsure rows** are covered by a decision on a Fix or a rule group, because the screen shows each one before the decision. A critical or unsure outlier is always left out, and a rule, an area or a place decision leaves every such row for its own decision.
+- **Major and unsure rows** (a major problem is one rated critical or high) are covered by a decision on a Fix or a rule group, because the screen shows each one before the decision. A major or unsure outlier is always left out, and a rule, an area or a place decision leaves every such row for its own decision.
 - **A ruling closes only the rule it names.** A False positive or an Ignored on a row that carries
   other rules at its place asks one question first, **What are you ruling out?**, in the Queue and in
   the tree alike. **Only this rule here** is the default: the problem stays open under the other
@@ -1599,9 +1619,10 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   is decided on its own. The row heading the place is the one the screen shows at its head: once a
   High row is ruled out by name, the promoted row heads the place, and a whole-place ruling made
   from it is checked against it (the package records that row, and the release gate checks the same
-  one). When the row heading the place is held or needs a decision of its own (Critical or unsure),
+  one). When the row heading the place is held or needs a decision of its own (major, that is Critical or High or unsure),
   **Only this rule here** is written on that row by name, the ruling its hold needs; the plan line
-  says so. A rule you added at the place with **Add a finding** takes part in a decision at that place like any other rule there. If a finding is added at the place after you opened its prompt (in another tab, say), committing is refused with "This place changed since you opened it: 1 row added. Look again and decide." and the screen reads the place again. The refused place record writes nothing. When the row heading the place is held, its own ruling by name is written first and stands: the message says so and Undo takes it back. The plan line names the rules a ruling about one rule leaves "Still open,
+  says so. **Nothing is wrong at this place, for any rule** rules on that held row by name as well,
+  alone or beside the place record, so the row does not stay held. A rule you added at the place with **Add a finding** takes part in a decision at that place like any other rule there. If a finding is added at the place after you opened its prompt (in another tab, say), committing is refused with "This place changed since you opened it: 1 row added. Look again and decide." and the screen reads the place again. The refused place record writes nothing. When the row heading the place is held, its own ruling by name is written first and stands: the message says so and Undo takes it back. The plan line names the rules a ruling about one rule leaves "Still open,
   each as a problem of its own", and the rules a whole-place ruling leaves for their own ruling
   ("Left open: ..."). The severity read is the one the row shows, so a severity you set counts. A
   rule already ruled out at the place keeps its ruling when you rule the place out again, or when
@@ -1614,10 +1635,11 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   refuses a package whose records say otherwise. **Apply to them too** is never offered for a False
   positive or an Ignored at a place: it is about the rules it names, so a rule you decided on its
   own keeps its own decision (decide it by name to change it). Confirm and
-  Tech debt are not closing and still cover every ticked rule. One exception: **Confirmed** or
-  **Tech debt** on a row that is held and heads its place (a critical carrier, with or without
-  merged duplicates) is a ruling on that row by name, with the reason you type, because its hold
-  needs a ruling on the row itself; the plan line says so. When the place also carries open rules
+  Tech debt are not closing and still cover every ticked rule. One exception: **Confirmed**,
+  **Tech debt** or **Nothing is wrong at this place, for any rule** on a row that is held and heads
+  its place (a critical carrier, with or without merged duplicates, or a Medium or lower held row
+  for the whole-place answer) is a ruling on that row by name, with the reason you type, because
+  its hold needs a ruling on the row itself; the plan line says so. When the place also carries open rules
   you left ticked, the decision writes those rules at the place and also rules on the held row by
   name, with the same reason; the plan line names that second record, and the undo bar counts it.
   Undo takes back both records, the place record first. If the place record is refused after the
@@ -1779,8 +1801,10 @@ the evidence check held it: ... It stays out of every export until you decide it
 reasons, in the gate's words: evidence unverified (the quoted code was not found near the cited
 line); junk text (a placeholder, a refusal or an untranslated fragment); put back after the engine
 threw it out, no decision; split out of a ruled-out problem, no decision; merged with no decision
-record; Engine Check said No, no correction yet; shown at critical severity or marked unsure, with no
-decision. A held row is covered by no batch decision, with one exception: a decision on a Fix or a rule group covers the rows that are held only because they are critical or unsure and have no decision yet, because the screen shows each one before you decide (a critical or unsure outlier is always left out, and a rule, an area or a place decision never covers one). Decide any other held row by name to release it. A row you already decided yourself never changes under a group or Fix decision; see "N rows kept their own decision" below.
+record; Engine Check said No, no correction yet; critical, no decision; high, no decision; the finder was
+unsure, no decision. A major problem (one rated critical or high, read at the severity the report shows
+it at) and an unsure one must each be decided before export (#1133: before it, a high was not
+forced). A held row is covered by no batch decision, with one exception: a decision on a Fix or a rule group covers the rows that are held only because they are major or unsure and have no decision yet, because the screen shows each one before you decide (a major or unsure outlier is always left out, and a rule, an area or a place decision never covers one). Decide any other held row by name to release it. A row you already decided yourself never changes under a group or Fix decision; see "N rows kept their own decision" below.
 Changing a row's severity yourself (in Review, or as an Engine Check correction) is a decision:
 the row is released whichever way the severity moved. The workbook's Decision so far column reads
 "Severity set by the reviewer" for it, and the Reviewer decisions sheet records it. Editing its
@@ -1856,11 +1880,11 @@ itself.
 The escalation queue holds the places that most need a person's eyes, in rank order. Header:
 **Escalations**, the budget line `Budget 300 of 300,000 lines at 1.0 per 1,000 (floor 20)` with a
 **Change** button (opens the Settings lane; key **S**), the counts line
-`Escalated 347 · 47 over budget (all unauthenticated reach or secret exposure at critical) · 1,212 candidates below the line`
+`Escalated 347 · 47 over budget (all unauthenticated reach or secret exposure at critical or high) · 1,212 candidates below the line`
 and `Needed me: 120 of 140 decided (86%)` (or "Needed me: nothing decided yet").
 
 - **The line.** A divider row reads `the line: 300 of a budget of 300`. Rows above it are within the
-  budget. A band under it, `47 over budget: all ... at critical`, holds the rows that went past the
+  budget. A band under it, `47 over budget: all ... at critical or high`, holds the rows that went past the
   budget for a reason that may exceed it. Rows below the line are **candidates**: the group reviewer
   wanted them but the budget did not reach them. They are hidden until **Show below the line**
   ("A look only. It changes nothing and sends nothing."); **Hide the candidates** hides them again;
@@ -1969,9 +1993,8 @@ banner with the server's reason and the field keeps what was typed.
   between 0 and N escalations per 1,000 lines."; "The floor must be a whole number between 0 and N.").
   **May exceed the budget** is a row of checkboxes, one per reason the engine may escalate past the
   budget. **Evidence unverified** is always ticked and cannot be unticked (a row with unverified
-  evidence must always be decided). The note says: "Evidence unverified counts at any severity. Secret
-  exposure, data loss, cross-tenant, authorization bypass and injection count at high or critical. The
-  rest count only at critical." While the operator types, a sentence previews the effect ("103
+  evidence must always be decided). The note says: "Evidence unverified counts at any severity. The rest
+  count at high or critical, the major problems." While the operator types, a sentence previews the effect ("103
   candidates would move above the line. Applying makes no model call."). **Apply** saves
   (hover when disabled shows why). **Enter** applies and **Esc** puts the field back to what is saved.
 - **Engine Check, Sample size per run.** A whole number; **0 turns the lane off**; the hint reads "0
@@ -2308,12 +2331,17 @@ checkbox) to inspect against."
 
 **3a. The pre-flight before Start.** The panel headed **Pre-flight** shows what
 `camerata inspect --plan-only` prints for the same inspection, worked out by the server with no model
-call and no credential read: the lines and the files admitted, each repo's files left out by reason,
-the projected cost (projected, API prices), the suggested spend limit (the one `camerata count
---estimate` gives: 1.5 times its full-scan figure), the spend limit the run would go under and every
+call (the one credential it looks at is whether an Anthropic API key is saved, never its value): the lines and the files admitted, each repo's files left out by reason,
+the projected cost (projected, API prices), the suggested spend limit, the spend limit the run would go under and every
 warning (a file over the read limit is one). **The plan as the command line prints it** opens the full
-text. **Start inspection** is off while the pre-flight is worked out and when the server says the start
-would be refused, with the reason shown in the panel:
+text. The suggested limit is 1.5 times the larger of the run's projection and the lowest limit the check
+accepts, rounded up to the cent and never under one cent, so typing it into **Spend limit** never gets the
+refusal "resume with a spend limit of at least". When a model the run uses has no list price, no limit
+can be enforced, so the panel says "Suggested spend limit: none, because" and names the model without
+showing a figure. (`camerata count --estimate` keeps its own figure, 1.5 times its full-scan estimate, which is
+on the earlier engine's basis and which the check may not accept.) **Start inspection** is off while the
+pre-flight is worked out and when the server says the start would be refused, with the reason shown in
+the panel:
 
 - a client inspection with a blank spend limit: "This client inspection did not start: it needs a
   spend limit. Enter a spend limit above zero in US dollars (the pre-flight suggests one), then start
@@ -2321,12 +2349,20 @@ would be refused, with the reason shown in the panel:
 - a spend limit under the projection, refused as the command line refuses it: "This inspection did not
   start. The pre-flight says a real run would refuse to go on: the spend limit is under the
   projection..." followed by the amount a limit must reach.
+- no Anthropic API key saved, on a project whose Backend is **API** with the AI review on: "This
+  inspection needs an Anthropic API key and none is saved. Add the Anthropic API key in Settings,
+  then start again. Nothing was sent to a model." The panel shows the **Go to the Anthropic API key**
+  button under it: it opens Settings with the **Anthropic API Key** row in view and its field ready
+  to type in. Paste the key and press **Save**; press **Inspect** again and the pre-flight no longer
+  names it. A project on **CLI** needs no key, and neither does a run with the AI review off.
 
 Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) closes the
 pre-flight, so the inspection sent is always the one the pre-flight was shown for; press Inspect again.
-**Back** closes it without sending anything. The server makes the same two checks when a start reaches
-it (`POST /api/onboard/audit/start`, the only scan start), so a start from
-any client is refused the same way. The pre-flight itself is `POST /api/onboard/plan`, with the same
+**Back** closes it without sending anything. The server makes the two spend checks again when a start
+reaches it (`POST /api/onboard/audit/start`, the only scan start), so a start from any client is
+refused the same way. It has no check of its own for the Anthropic API key: on the API backend with
+the AI review on and no key saved, a start that does not come through the pre-flight goes ahead with
+the AI review off and shows the "AI review did not run" banner with the reason. The pre-flight itself is `POST /api/onboard/plan`, with the same
 body as a start.
 
 **3. The pre-flight estimate** (the audit-cost box above the button, before any model call).
@@ -3966,6 +4002,26 @@ they differ (`Scanned with: not recorded` for an inspection saved before builds 
 `(built with uncommitted changes)` after a build that had them. A client `README.txt` carries no build
 line. Exporting on another build changes no finding row and calls no model.
 
+**The closing block names who reviewed it.** The PDF ends with the **Prepared by** name. A reviewed
+report reads "Prepared and reviewed by: <name>", with the date the report version was sealed below
+it. A draft, the
+same state that puts the draft banner on every page, reads "Prepared by: <name> (unreviewed
+draft)". The PDF never says "signed off": the report is not an
+attestation that the code is secure (#1107). The next steps in the PDF offer a retest, in which the
+reviewing engineer re-inspects the repo and writes a short addendum showing which items are closed,
+and a monthly inspection of what changed. The evidence comment Camerata posts on a pull request
+(§6) says **Reviewed**, **Waiting for review** or **Review blocked** in the same way.
+
+**The report says "inspection", never "scan".** Every fixed sentence the client reads calls the work
+an inspection (#1129): a run with no problems reads "The inspection found no problems to review in
+this run.", the disclaimer speaks of the code "at the time of the inspection", the cover counts
+**Files inspected**, and a check that did not run says it did not run "in this inspection". A run
+saved before this change keeps the words it was saved with in the lines written during the
+inspection (a preview tool's row, a convention row, a runtime feed that could not be reached, the
+reason a rule did not run, the Supabase note on a platform-managed table), but its export prints
+them in today's words, so a package from an earlier inspection says "inspection" too. The saved run
+itself is not changed.
+
 **Confidentiality marking.** Every PDF page footer and every workbook sheet footer reads
 "Confidential, prepared for <client> on <date>" and the first page of the PDF carries a short
 handling note (who the report is for, and not to forward it outside that company without consent).
@@ -4075,9 +4131,10 @@ reuses the previous findings and costs less than the estimate.
 
 `camerata inspect --plan-only` prints the same figures without starting: what a real run would admit
 (files and lines, and the files left out by reason), the pieces, the pre-flight, the full-scan
-estimate with its suggested spend limit (the figures `camerata count --estimate` prints), the spend
-limit it would run under and every warning, then exits non-zero when a real run would refuse (a limit
-under the projection). It makes no model call, reads no credential and saves nothing. The app's
+estimate (the figures `camerata count --estimate` prints), the suggested spend limit for this run
+(a figure its own check accepts), the spend limit it would run under and every warning, then exits
+non-zero when a real run would refuse (a limit under the projection). It makes no model call, reads
+no credential and saves nothing. The app's
 pre-flight (§3c step 3a) is the same computation.
 
 To put a ceiling on a run, add `--max-cost-usd 25`. The run stops BETWEEN passes once its actual
@@ -4290,8 +4347,8 @@ only when the project file beside the lockfile lists it as a direct, non-dev dep
 workspace project, the `package.json` of a listed workspace package counts); one that
 is only pulled in by something else, only used in development or only an optional or peer
 dependency is listed as not checked. If either source cannot be
-reached, the Not checked sheet says "Runtime end-of-life data unavailable in this scan" or "Runtime vulnerability
-data unavailable in this scan", and the report makes no claim about what was not checked. What a
+reached, the Not checked sheet says "Runtime end-of-life data unavailable in this inspection" or "Runtime vulnerability
+data unavailable in this inspection", and the report makes no claim about what was not checked. What a
 repository declares is not proof of what runs in production.
 
 The Rules checked sheet's Result column reads "Clean" or "Found N places" rather than a bare integer. Two coverage honesty
@@ -5010,8 +5067,12 @@ scopes.
 
 - **OpenRouter API key**: for API-path model access. Stored in the system keychain; shown masked.
 - **Anthropic API key**: needed by any project whose own Backend is set to **API** (see below), and
-  by the chat assistant when the **Chat backend** is set to API. Stored in the system keychain;
-  shown masked. A key saved or replaced here is used by the very next call, in the app and in the
+  by the chat assistant when the **Chat backend** is set to API. Its row, **Anthropic API Key**, is
+  always in Settings, in the cross-project section, whatever the Chat backend is: a new project
+  runs inspections on the API, so the key is not hidden until the backend is switched. Stored in
+  the system keychain; shown masked. When an inspection needs the key and none is saved, the
+  pre-flight names it and its **Go to the Anthropic API key** button opens Settings with the row in
+  view and the cursor in its field; Start stays off until the key is saved. A key saved or replaced here is used by the very next call, in the app and in the
   `camerata` command line, with no restart. The `ANTHROPIC_API_KEY` environment variable is only a
   fallback when no key is saved here.
 - **GitHub token**: for push, PR and Issues operations. Stored in the system keychain; shown masked.
@@ -5042,7 +5103,7 @@ scopes.
 
 #### The credential rows and the other cross-project controls (in screen order)
 
-- **Credential rows** (OpenRouter API Key, GitHub Token, Anthropic API Key). Each shows **Saved:
+- **Credential rows** (Anthropic API Key, OpenRouter API Key, GitHub Token), all always shown. Each shows **Saved:
   <first four characters>...** or **Not set**, a password field ("Paste value here..." or "Enter new
   value to update"), **Save** and, when saved, **Remove** (hover: "Remove the saved value. A value
   saved here takes precedence over the environment variable."). The full value is write-only: only
@@ -5056,7 +5117,7 @@ scopes.
   check the server connection." On any error the Anthropic picker falls back to the built-in Claude
   list, so it is never empty.
 - **Chat backend** (CLI or API): §0. With API and no key: "The chat needs an Anthropic API key to run
-  on the API backend. Until one is saved below, the chat will not run, it does not fall back to CLI."
+  on the API backend. Until one is saved above, the chat will not run, it does not fall back to CLI."
 - **Data safety** (OpenRouter only): two buttons, **SAFE MODE** and **TESTING MODE**. "Safe mode
   restricts every OpenRouter request to providers that neither train on nor retain your prompts. This
   is the only mode safe for client repositories." Turning safe mode off asks first ("This sends
@@ -5477,7 +5538,7 @@ Rules that hold everywhere:
 | Tree | `Enter` | On a node: open it and step into its sites |
 | Tree, node | `C` `I` `F` `T` | Batch decision: always asks for a reason. Rows you already decided yourself keep their own decision ("N rows kept their own decision") |
 | Tree, node | `E` | Edit the node's summary (reason required) |
-| Tree, outlier row | `Space` | Tick or untick the outlier for the next batch. A critical or unsure outlier is always left out, and a ticked one stays out |
+| Tree, outlier row | `Space` | Tick or untick the outlier for the next batch. A major or unsure outlier is always left out, and a ticked one stays out |
 | Tree, after a group decision | (button) | **Apply to them too** applies the decision to the rows that kept their own decision; **Keep their own** dismisses the offer |
 | Tree, place | `C` `T` / `I` `F` | Apply at once with Undo / ask for a reason |
 | Tree, place | `O` / `B` | Code viewer / stacked view (`B` also opens the stack on a node) |
@@ -5581,7 +5642,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Ruled out** (the workbook's word): looked at and not a problem. The Ruled out sheet holds what a
   reviewer marked False positive and what the engine threw out, each with its reason.
 - **Needs a decision** (also **Needs review**): a reviewer must rule on the row before the client acts.
-- **Held**: the release gate refuses the row until it is decided (§3a lists the reasons). A decision on a Fix or a rule group covers the rows held only for being critical or unsure; every other hold needs its own decision. The export panel lists held rows under **Held work by Fix**, one tree by Area, Fix, Rule group and place.
+- **Held**: the release gate refuses the row until it is decided (§3a lists the reasons). A decision on a Fix or a rule group covers the rows held only for being major (critical or high) or unsure; every other hold needs its own decision. The export panel lists held rows under **Held work by Fix**, one tree by Area, Fix, Rule group and place.
 - **Thrown out** (**Thrown out by the engine**): the engine dropped the row; it is in no package.
 - **Stage 1** (calibration): the per-place review. **Stage 2** (group review): the group reviewer.
 - **Disagreement**: stage 2 disagreeing with stage 1; stored beside stage 1's answer.
@@ -5592,7 +5653,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Over budget** (**over**): escalated past the budget for a reason that may exceed it.
 - **Candidate** (**below the line**): wanted by the group reviewer but not reached by the budget.
 - **Needed me**: the reviewer's note on whether an escalated row needed a person.
-- **Outlier**: a place that does not share its group's cause (reason from a closed list). A group decision leaves it out unless you tick it, and a critical or unsure outlier is always left out.
+- **Outlier**: a place that does not share its group's cause (reason from a closed list). A group decision leaves it out unless you tick it, and a major or unsure outlier is always left out.
 - **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record.
 - **New since decision**: a member the group decision did not cover.
 - **Stale**: a decision or edit that no longer applies because the code under it changed.
@@ -5677,7 +5738,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 | Answer an Engine Check card | **Yes (Y)** or **No (N)**, then pick what was wrong (§3a). |
 | Release a held row | In the export panel open **Held work by Fix**, open its Area and Fix, then **Go to row** and decide the row, or **Open Fix** and decide its rule groups (§3a). |
 | Apply a group decision to rows I decided myself | After the decision, press **Apply to them too** in the bar or on the node head (§3a). Without it they keep their own decision. |
-| Export the package | Set the **Client name**, resolve held rows, fill **Project title** and **Prepared by** (the name on the package; the app has no signing step), then **Export product (ZIP: PDF + Excel + JSON)** (§11a). |
+| Export the package | Set the **Client name**, resolve held rows, fill **Project title** and **Prepared by** (the name in the PDF's closing block; the app has no signing step), then **Export product (ZIP: PDF + Excel + JSON)** (§11a). |
 | Export a package from a terminal | `camerata inspect --export` (§11a). |
 | Check a package | `camerata release-gate <zip>` (§11a). |
 | Resolve a repo path | Rules view, repo paths (§5). |
