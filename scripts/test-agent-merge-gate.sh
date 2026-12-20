@@ -651,6 +651,143 @@ scenario nolist; set_pr 1501 agent/701-1 "$FEAT"; done_prs; sed -i.bak '/pulls?s
 gate
 [ "$(rc)" = 1 ] && [ ! -s "$S/writes.log" ] && pass "the PR list unreadable: nothing done, red" || fail "an unreadable PR list"
 
+# ---- two phases (#1525): the start pushes, dispatches and exits; finish runs land, wait or stop
+# The start: a dispatched run with no gate branch on origin. GATE_WAIT_MINUTES=1 bounds a gate that
+# would still wait in its own job (it would poll for a minute and time out instead of exiting).
+scenario start; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'ci.yml queued -\nui-checks.yml queued -\nscript-tests.yml queued -\n' > "$S/checks.state"
+before="$(feat_tip)"; : > "$S/out.txt"; gate_once GATE_WAIT_MINUTES=1 GATE_BRANCHES_FILE="$S/branches.txt"
+br="$(gate_branches)"; gh_sha="$(sha_of "refs/heads/$br" 2> /dev/null)"
+if [ "$(rc)" = 0 ] && [ "$(feat_tip)" = "$before" ] && [ -n "$br" ] && [ "$br" = "$(cat "$S/gate_ref" 2> /dev/null)" ] \
+  && wrote "workflows/ci.yml/dispatches" && wrote "workflows/ui-checks.yml/dispatches" && wrote "workflows/script-tests.yml/dispatches" \
+  && ! grep -q "actions/runs?head_sha=" "$S/gh.log" && ! grep -q "^Merge gate:" "$S/bodies.md" && grep -q "started $br" "$S/out.txt"; then
+  pass "the start: pushes the gate branch, dispatches the three checks and exits without reading or waiting for them"
+else
+  fail "the start did not exit after its dispatches (rc $(rc))"; tail -5 "$S/out.txt" >&2
+fi
+msg="$(git --git-dir="$S/origin.git" log -1 --format=%B "$gh_sha" 2> /dev/null)"
+printf '%s\n' "$msg" | grep -qx "Merge-Gate-Base: $before" && printf '%s\n' "$msg" | grep -qx "Merge-Gate-PR: 1501 $(sha_of agent/701-1)" \
+  && printf '%s\n' "$msg" | grep -qx "Merge-Gate-Restart: 0" && [ "$br" = "feat/gate-${gh_sha:0:12}" ] \
+  && pass "the start records the batch on the gate head: the feat sha, each PR and its head, the restart count" || fail "the gate head does not record the batch"
+grep -qx "$br $gh_sha started" "$S/branches.txt" 2> /dev/null && gate_once GATE_CLEANUP=true GATE_BRANCHES_FILE="$S/branches.txt" GATE=off ACTOR= AUTOPILOT_LEAK_EXTRA= \
+  && [ "$(gate_branches)" = "$br" ] && pass "the cleanup step leaves a gate branch whose checks were dispatched (the finish runs need it)" \
+  || fail "the cleanup step dropped a started gate branch"
+# The finish waits while any check is still running: no write, the branch kept.
+printf 'ci.yml completed success\nui-checks.yml in_progress -\nscript-tests.yml completed success\n' > "$S/checks.state"
+: > "$S/writes.log"; gate_once GATE_EVENT=workflow_run
+[ "$(rc)" = 0 ] && [ "$(feat_tip)" = "$before" ] && [ "$(gate_branches)" = "$br" ] && [ ! -s "$S/writes.log" ] && grep -q "waiting for its checks" "$S/last.txt" \
+  && pass "the finish: one check still running, nothing written and the gate branch kept" || { fail "the finish acted while a check ran"; cat "$S/last.txt" >&2; }
+# A dispatched run while a batch is in flight starts no second batch.
+gate_once
+[ "$(rc)" = 0 ] && [ "$(gate_branches)" = "$br" ] && [ ! -s "$S/writes.log" ] && grep -q "in flight" "$S/last.txt" \
+  && pass "a dispatched run while a batch is in flight starts no second batch" || { fail "a second batch while one was in flight"; cat "$S/last.txt" >&2; }
+# All three green at the recorded head: it lands, as the one-run gate did.
+printf 'ci.yml completed success\nui-checks.yml completed success\nscript-tests.yml completed success\n' > "$S/checks.state"
+gate_once GATE_EVENT=workflow_run
+[ "$(rc)" = 0 ] && [ "$(feat_tip)" = "$gh_sha" ] && [ -z "$(gate_branches)" ] && wrote "pulls/1501 -f state=closed" && grep -q "^Merge gate: landed" "$S/bodies.md" \
+  && pass "the finish: all three green at the recorded head, feat fast-forwarded to it and the PR closed" || { fail "the finish did not land a green batch"; cat "$S/last.txt" >&2; }
+# A repeated finish for the same gate head does nothing.
+: > "$S/writes.log"; : > "$S/bodies.md"; gate_once GATE_EVENT=workflow_run
+[ "$(rc)" = 0 ] && [ "$(feat_tip)" = "$gh_sha" ] && [ ! -s "$S/writes.log" ] \
+  && pass "a repeated finish after the landing: nothing written" || { fail "a repeated finish wrote"; cat "$S/last.txt" >&2; }
+# The landing stopped after the fast-forward (the branch is still there): the PR still open is
+# closed with its comment; run again, with it closed, nothing is written.
+gitq -C "$S/clone" push -q origin "$gh_sha:refs/heads/$br"
+gate_once GATE_EVENT=workflow_run
+[ "$(rc)" = 0 ] && [ "$(feat_tip)" = "$gh_sha" ] && [ -z "$(gate_branches)" ] && wrote "pulls/1501 -f state=closed" && [ "$(grep -c '^Merge gate: landed' "$S/bodies.md")" = 1 ] \
+  && pass "a finish after a landing that stopped short: the PR left open is closed, the branch deleted, feat untouched" || { fail "a finish after a partial landing"; cat "$S/last.txt" >&2; }
+gitq -C "$S/clone" push -q origin "$gh_sha:refs/heads/$br"; jq '.state = "closed"' "$S/pull-1501.json" > "$S/x" && mv "$S/x" "$S/pull-1501.json"
+: > "$S/writes.log"; : > "$S/bodies.md"; gate_once GATE_EVENT=workflow_run
+[ "$(rc)" = 0 ] && [ "$(feat_tip)" = "$gh_sha" ] && ! grep -q "pulls/1501" "$S/writes.log" && [ ! -s "$S/bodies.md" ] && [ -z "$(gate_branches)" ] \
+  && pass "a finish for a gate head already landed, its PR closed: no comment, no close, only the branch deleted" || { fail "a landed batch was commented again"; cat "$S/last.txt" >&2; }
+
+# The finish counts only runs at the recorded head: a green CI at another sha of the gate branch does not.
+scenario finishsha; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'ci.yml queued -\nui-checks.yml completed success\nscript-tests.yml completed success\n' > "$S/checks.state"
+gate_once; br="$(gate_branches)"
+echo '[{"id": 900, "path": ".github/workflows/ci.yml", "head_branch": "GATE", "head_sha": "dddddddddddddddddddddddddddddddddddddddd", "stray": true, "status": "completed", "conclusion": "success", "created_at": "2026-12-19T11:00:00Z"}]' > "$S/extra-runs.json"
+before="$(feat_tip)"; : > "$S/writes.log"; gate_once GATE_EVENT=workflow_run
+[ "$(rc)" = 0 ] && [ "$(feat_tip)" = "$before" ] && [ "$(gate_branches)" = "$br" ] && [ ! -s "$S/writes.log" ] \
+  && pass "the finish: CI queued at the recorded head and green at another sha, it waits" || { fail "a run at another sha was counted"; cat "$S/last.txt" >&2; }
+
+# Red at the finish: the red-batch path, and the check still running is cancelled.
+scenario finishred; set_pr 1500 agent/700-1 "$FEAT"; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'ci.yml in_progress -\nui-checks.yml in_progress -\nscript-tests.yml completed success\n' > "$S/checks.state"
+before="$(feat_tip)"; gate_once; gate_once GATE_EVENT=workflow_run
+waited="$(grep -c "waiting for its checks" "$S/last.txt")"
+printf 'ci.yml completed failure\nui-checks.yml in_progress -\nscript-tests.yml completed success\n' > "$S/checks.state"
+gate_once GATE_EVENT=workflow_run
+[ "$waited" = 1 ] && [ "$(rc)" = 1 ] && [ "$(feat_tip)" = "$before" ] && [ "$(grep -c '^Merge gate: red-batch' "$S/bodies.md")" = 2 ] && wrote "actions/runs/502/cancel" \
+  && [ -z "$(gate_branches)" ] && ! grep -q "autopilot-hold" "$S/writes.log" \
+  && pass "the finish: a red check sends the batch to red-batch, cancels the run still going, deletes the branch" || { fail "a red check at the finish"; cat "$S/last.txt" >&2; }
+
+# A foreign gate branch: no recorded batch (pushed by hand, or left by the one-run gate). Ignored: not
+# landed, not deleted and not commented on. It does not stop a new batch.
+scenario foreign; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+fsha="$(sha_of agent/702-1)"; fbr="feat/gate-${fsha:0:12}"
+gitq -C "$S/clone" push -q origin "$fsha:refs/heads/$fbr"; echo "$fbr" > "$S/gate_ref"
+before="$(feat_tip)"; gate_once GATE_EVENT=workflow_run
+[ "$(rc)" = 0 ] && [ "$(feat_tip)" = "$before" ] && [ "$(gate_branches)" = "$fbr" ] && [ ! -s "$S/writes.log" ] && grep -q "$fbr: not a batch this gate started" "$S/last.txt" \
+  && pass "a foreign gate branch (no recorded batch): ignored, nothing written, left on origin" || { fail "a foreign gate branch was acted on"; cat "$S/last.txt" >&2; }
+gate_once
+[ "$(rc)" = 0 ] && [ "$(gate_branches | grep -vc "^$fbr$")" = 1 ] && pass "a foreign gate branch does not stop a new batch" || { fail "a foreign gate branch blocked the start"; cat "$S/last.txt" >&2; }
+
+# A forged batch: the recorded lines look right, but the content is not the squash of the recorded
+# head. Never landed, left on origin, the run red.
+scenario forgedbatch; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+gitq -C "$S/clone" fetch -q origin; gitq -C "$S/clone" checkout -q -B forged "origin/$FEAT"
+echo "not reviewed" > "$S/clone/s701.txt"; gitq -C "$S/clone" add .
+printf 'Story of agent/701-1 (PR 1501)\n\nSquashed by the merge gate from agent/701-1 at %s.\n\nMerge-Gate-Base: %s\nMerge-Gate-PR: 1501 %s\nMerge-Gate-Restart: 0\n' \
+  "$(sha_of agent/701-1)" "$(feat_tip)" "$(sha_of agent/701-1)" > "$S/forged-msg.txt"
+(cd "$S/clone" && GIT_AUTHOR_NAME='github-actions[bot]' GIT_COMMITTER_NAME='github-actions[bot]' GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' \
+  GIT_COMMITTER_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' git commit -q -F "$S/forged-msg.txt")
+fsha="$(git -C "$S/clone" rev-parse HEAD)"; fbr="feat/gate-${fsha:0:12}"; gitq -C "$S/clone" checkout -q --detach
+gitq -C "$S/clone" push -q origin "$fsha:refs/heads/$fbr"; echo "$fbr" > "$S/gate_ref"
+before="$(feat_tip)"; gate_once GATE_EVENT=workflow_run
+[ "$(rc)" = 1 ] && [ "$(feat_tip)" = "$before" ] && [ "$(gate_branches)" = "$fbr" ] && ! wrote "pulls/1501 -f state=closed" && grep -q "does not match" "$S/last.txt" \
+  && pass "a forged batch (its content is not the squash of the recorded head): never landed, left alone, red" || { fail "a forged batch"; cat "$S/last.txt" >&2; }
+
+# A stale gate branch: a commit pushed on top after the start, so the head is not the one its name and
+# its checks were for. Ignored.
+scenario stale; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+gate_once; br="$(gate_branches)"
+gitq -C "$S/clone" fetch -q origin; gitq -C "$S/clone" checkout -q -B extra "origin/$br"
+echo more > "$S/clone/more.txt"; gitq -C "$S/clone" add . && gitq -C "$S/clone" commit -m "on top"; gitq -C "$S/clone" push -q origin "extra:refs/heads/$br"; gitq -C "$S/clone" checkout -q --detach
+before="$(feat_tip)"; : > "$S/writes.log"; gate_once GATE_EVENT=workflow_run
+[ "$(rc)" = 0 ] && [ "$(feat_tip)" = "$before" ] && [ ! -s "$S/writes.log" ] && grep -q "$br: not a batch this gate started" "$S/last.txt" \
+  && pass "a stale gate branch (moved after the start): ignored" || { fail "a stale gate branch was acted on"; cat "$S/last.txt" >&2; }
+
+# Who may run which phase: a finish needs no owner (it only finishes a batch the owner's run started);
+# a new batch does. Any other event is refused.
+scenario actor; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+gate_once GATE_EVENT=workflow_run ACTOR=github-actions[bot] TRIGGERING_ACTOR=github-actions[bot]
+[ "$(rc)" = 0 ] && [ -z "$(gate_branches)" ] && ! wrote dispatches && pass "a finish run with no batch in flight starts none" || { fail "a finish run started a batch"; cat "$S/last.txt" >&2; }
+gate_once GATE_EVENT=schedule ACTOR=someone TRIGGERING_ACTOR=someone
+[ "$(rc)" = 0 ] && [ -z "$(gate_branches)" ] && ! wrote dispatches && pass "a scheduled run starts no batch" || { fail "a scheduled run started a batch"; cat "$S/last.txt" >&2; }
+gate_once; br="$(gate_branches)"; bsha="$(sha_of "refs/heads/$br" 2> /dev/null)"
+gate_once GATE_EVENT=workflow_run ACTOR=github-actions[bot] TRIGGERING_ACTOR=github-actions[bot]
+[ "$(rc)" = 0 ] && [ -n "$bsha" ] && [ "$(feat_tip)" = "$bsha" ] && [ -z "$(gate_branches)" ] && wrote "pulls/1501 -f state=closed" \
+  && pass "a finish run started by the bot lands the owner's green batch" || { fail "a finish run by the bot did not land"; cat "$S/last.txt" >&2; }
+gate_once GATE_EVENT=push
+[ "$(rc)" = 1 ] && grep -q "GATE_EVENT" "$S/last.txt" && pass "another event: refused" || fail "the gate ran on another event"
+gate_once GATE_EVENT=workflow_run GATE=off
+[ "$(rc)" = 0 ] && grep -q "off" "$S/last.txt" && pass "GATE not on: a finish run does nothing either" || fail "a finish ran with GATE off"
+
+# DRY with a batch in flight: its state reported, nothing written.
+scenario dryfinish; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+gate_once; br="$(gate_branches)"; before="$(feat_tip)"; : > "$S/writes.log"
+gate_once DRY=true GATE=off
+[ "$(rc)" = 0 ] && [ "$(feat_tip)" = "$before" ] && [ "$(gate_branches)" = "$br" ] && [ ! -s "$S/writes.log" ] && grep -q "DRY would land $br" "$S/last.txt" \
+  && pass "DRY with a green batch in flight: says it would land it, writes nothing" || { fail "DRY acted on a batch in flight"; cat "$S/last.txt" >&2; }
+
+# The name check runs again at the finish on what would land (a name added to the pattern since the
+# start): nothing lands, the story held, the name printed nowhere.
+scenario finishleak; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+gate_once; before="$(feat_tip)"
+gate_once GATE_EVENT=workflow_run AUTOPILOT_LEAK_EXTRA='story 701'
+[ "$(feat_tip)" = "$before" ] && wrote "issues/701/labels -f labels[]=autopilot-hold" && ! grep -q "story 701" "$S/last.txt" "$S/bodies.md" "$S/writes.log" \
+  && pass "the name check at the finish: a hit lands nothing and holds the story" || { fail "the finish landed past the name check"; cat "$S/last.txt" >&2; }
+
 # ---- the workflow
 if [ -f "$WF" ]; then
   on="$(awk '/^on:/ { p = 1; next } /^[a-z]/ { p = 0 } p' "$WF")"
