@@ -189,6 +189,19 @@ grep -q "^build " "$T/docker.log" && fail "an image was built on a base without 
 run accepts-a-base-with-arm64 run echo hello
 grep -q "^build " "$T/docker.log" || fail "no build although the base lists linux/arm64"
 
+# 6c. A registry-prefixed base (Google's Docker Hub mirror) pinned by a real digest is accepted, and
+# the same base without a digest is still refused.
+make_repo; mkdir -p "$T/bin"; cp "$T/docker" "$T/bin/docker"; : > "$T/images"
+printf 'FROM mirror.gcr.io/library/ubuntu:24.04@%s\nARG IMAGE_VERSION\nENV CAMERATA_TEST_IMAGE=$IMAGE_VERSION\n' "$DIGEST" > "$T/repo/ci/test-image/Dockerfile"
+run accepts-a-registry-prefixed-pinned-base run echo hello
+grep -q "^build " "$T/docker.log" || fail "no build although the registry-prefixed base is pinned by a digest"
+grep -q "imagetools inspect mirror.gcr.io/library/ubuntu:24.04@" "$T/docker.log" || fail "the platform check did not inspect the full registry-prefixed name"
+make_repo; mkdir -p "$T/bin"; cp "$T/docker" "$T/bin/docker"; : > "$T/images"
+printf 'FROM mirror.gcr.io/library/ubuntu:24.04\n' > "$T/repo/ci/test-image/Dockerfile"
+run refuses-a-registry-prefixed-base-without-a-digest run echo hello
+[ "$status" -ne 0 ] || fail "exit 0 with a registry-prefixed base that has no digest"
+grep -q "^build " "$T/docker.log" && fail "an image was built on a registry-prefixed base without a digest"
+
 # 7. The run: repo mounted, separate target folder, host user, arm64, marker, flags passed through.
 make_repo; mkdir -p "$T/bin"; cp "$T/docker" "$T/bin/docker"; : > "$T/images"
 version="$(tag_of_repo | sed 's/^camerata-test-image://')"; echo "$version" > "$T/expected-version"

@@ -53,7 +53,7 @@
           "path": "src/a.rs",
           "line": 5,
           "rule_id": "SEC-A",
-          "severity": "high",
+          "severity": "medium",
           "kind": {
             "kind": "defect"
           },
@@ -78,6 +78,11 @@
           ],
           "fix_siblings": [],
           "place_id": "place:f7dc04d93bae",
+          "place_members": [
+            "acme/app\u0000src/a.rs\u0000e821b9585a3c222e\u00000",
+            "acme/app\u0000src/a.rs\u000084671141fd53ac64\u00000",
+            "acme/app\u0000src/a.rs\u00009b51ea811c3ac6b2\u00000"
+          ],
           "carries": [
             {
               "rule_id": "SEC-B",
@@ -114,7 +119,7 @@
           ],
           "carried_by": null,
           "stage1": {
-            "severity": "high",
+            "severity": "medium",
             "real": "",
             "effort": null,
             "confidence": null,
@@ -244,6 +249,11 @@
           ],
           "fix_siblings": [],
           "place_id": "place:f7dc04d93bae",
+          "place_members": [
+            "acme/app\u0000src/a.rs\u0000e821b9585a3c222e\u00000",
+            "acme/app\u0000src/a.rs\u000084671141fd53ac64\u00000",
+            "acme/app\u0000src/a.rs\u00009b51ea811c3ac6b2\u00000"
+          ],
           "carries": [
             {
               "rule_id": "SEC-C",

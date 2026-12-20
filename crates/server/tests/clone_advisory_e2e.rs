@@ -176,6 +176,7 @@ fn stage(dest: &Path, files: &[(&str, String)]) {
     }
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dest)
             .args(args)
             .output()
@@ -531,7 +532,8 @@ async fn a_deterministic_only_scan_reports_the_candidates_as_not_assessed_and_ne
         };
         assert_eq!(kind.reason, NotAssessedReason::PassFailed);
         assert!(
-            kind.reason_detail.contains("deterministic-only scan"),
+            kind.reason_detail
+                .contains(camerata_server::onboard::clone_advisory::DETERMINISTIC_ONLY_REASON),
             "{kind:?}"
         );
         assert_eq!(rows[0].severity, "info");

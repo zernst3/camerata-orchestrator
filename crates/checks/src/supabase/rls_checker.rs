@@ -226,7 +226,7 @@ fn platform_owned_info_finding(state: &TableState, name: &str) -> ArchViolation 
             "{name} has at least one access policy, but nothing in this repo's migration history ever \
              created this table or explicitly enabled or disabled Row Level Security on it — it looks like a \
              platform-managed table (an auth/storage-style system table Supabase itself creates), which already \
-             ships with RLS enabled by default.{policy_note} This scan cannot confirm the live RLS state for a \
+             ships with RLS enabled by default.{policy_note} This inspection cannot confirm the live RLS state for a \
              table it never saw created, so this is informational only: confirm RLS is still enabled for {name} \
              directly in the Supabase dashboard before treating this as settled. {HONESTY_CAVEAT}"
         ),
@@ -1098,6 +1098,35 @@ mod tests {
         )]);
         let vs = SupabaseRlsChecker.check(&view(&f));
         assert!(vs.is_empty(), "{vs:#?}");
+    }
+
+    /// PR 1123 round 5: the platform-managed table's message becomes the row's detail word for
+    /// word, and the workbook, CSV and JSON print it to the client. It names the work an
+    /// inspection, never a scan.
+    #[test]
+    fn the_platform_managed_table_message_says_this_inspection_cannot_confirm() {
+        let f = files(vec![(
+            "supabase/migrations/20240101000000_storage_policy.sql",
+            "create policy \"avatar access\" on storage.objects for select using (bucket_id = 'avatars');",
+        )]);
+        let vs = SupabaseRlsChecker.check(&view(&f));
+        let info = vs
+            .iter()
+            .find(|v| v.rule_id == RULE_RLS_POLICY_DISABLED)
+            .expect("the platform-managed table gets its informational finding");
+        assert!(
+            info.message.contains(
+                " This inspection cannot confirm the live RLS state for a table it never saw created, \
+                 so this is informational only: "
+            ),
+            "{}",
+            info.message
+        );
+        assert!(
+            !info.message.to_lowercase().contains("scan"),
+            "{}",
+            info.message
+        );
     }
 
     #[test]

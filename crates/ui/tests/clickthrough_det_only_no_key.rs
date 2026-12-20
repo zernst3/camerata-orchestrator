@@ -86,6 +86,7 @@ fn make_the_sample_clean(clone: &Path) {
         ],
     ] {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .args(&args)
             .current_dir(clone)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -114,6 +115,134 @@ fn a_client_engagement_with_no_key(project: &SeededProject) {
         &format!("/api/projects/{id}/client-engagement"),
         &json!({ "client_engagement": true }),
     );
+}
+
+/// What the failure message says about the run when Review never shows: how many inspections the
+/// server saved (a run that ended saves one; a stuck run saves none) and the `status` of every
+/// row the server lists (`live`, `interrupted` and so on). The page text alone cannot say whether
+/// the run is still going, failed or never started. The liveview log is already printed in full
+/// by the wait, and the whole-app server runs in this process, so it writes no log file.
+fn run_report(saved: &serde_json::Value, listing: &serde_json::Value) -> String {
+    let mut out = String::new();
+    match saved["entries"].as_array() {
+        Some(entries) => {
+            let ids: Vec<&str> = entries.iter().filter_map(|e| e["id"].as_str()).collect();
+            let noun = if entries.len() == 1 {
+                "inspection"
+            } else {
+                "inspections"
+            };
+            out.push_str(&format!(
+                "\n--- the server's saved inspections ---\n{} {noun} saved{}\n",
+                entries.len(),
+                if ids.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", ids.join(", "))
+                }
+            ));
+            // Each one's own dates, status and error: the seed's inspection and the run's differ
+            // here.
+            for e in entries {
+                let mut line = format!("{}:", e["id"].as_str().unwrap_or("?"));
+                for (label, key) in [
+                    ("kind", "kind"),
+                    ("started", "started_at"),
+                    ("finished", "finished_at"),
+                    ("status", "status"),
+                    ("error", "error"),
+                ] {
+                    if let Some(v) = e[key].as_str() {
+                        line.push_str(&format!(" {label} {v};"));
+                    }
+                }
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
+        None => out.push_str(
+            "\n--- the server's saved inspections ---\nthe saved inspections could not be read\n",
+        ),
+    }
+    out.push_str(&listing_line("GET /api/inspections", listing));
+    out
+}
+
+/// The server's run listing `listing` (as `label` asked for it): each row as `id (status)`.
+fn listing_line(label: &str, listing: &serde_json::Value) -> String {
+    let mut out = format!("--- the server's run listing ({label}) ---\n");
+    match listing["inspections"].as_array() {
+        Some(rows) if rows.is_empty() => out.push_str("no runs listed\n"),
+        Some(rows) => {
+            let runs: Vec<String> = rows
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{} ({})",
+                        r["id"].as_str().unwrap_or("?"),
+                        r["status"].as_str().unwrap_or("no status")
+                    )
+                })
+                .collect();
+            out.push_str(&format!("{}\n", runs.join(", ")));
+        }
+        None => out.push_str("the listing could not be read\n"),
+    }
+    out
+}
+
+/// The requests the page made since Start, one line each, repeats once.
+fn request_report(requests: &[String]) -> String {
+    let mut out = String::from("--- requests since Start inspection ---\n");
+    if requests.is_empty() {
+        out.push_str("no requests since Start\n");
+        return out;
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for r in requests {
+        if !seen.contains(&r.as_str()) {
+            seen.push(r);
+            out.push_str(r);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// The ids of the audit jobs the page polled in `requests` (`GET /api/onboard/audit/job/<id>`),
+/// each once, at most three.
+fn job_ids(requests: &[String]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for r in requests {
+        let Some(rest) = r.strip_prefix("GET /api/onboard/audit/job/") else {
+            continue;
+        };
+        let id = rest.split(['/', '?']).next().unwrap_or_default();
+        if !id.is_empty() && !ids.iter().any(|i| i == id) && ids.len() < 3 {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
+/// What the server says of each polled job: its status and message.
+fn job_report(jobs: &[(String, serde_json::Value)]) -> String {
+    let mut out = String::from("--- the server's view of each polled job ---\n");
+    if jobs.is_empty() {
+        out.push_str("no job was polled\n");
+    }
+    for (id, body) in jobs {
+        if body["job"].is_null() {
+            out.push_str(&format!("{id}: the server has no such job\n"));
+            continue;
+        }
+        out.push_str(&format!(
+            "{id} ({}): {}\n",
+            body["job"]["status"].as_str().unwrap_or("no status"),
+            body["job"]["message"].as_str().unwrap_or("no message")
+        ));
+    }
+    out
 }
 
 /// Set a select to `value` the way a person's choice reaches the page.
@@ -160,7 +289,48 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
     let before_start = stack.mark();
     stack.click("#preflight-start", "Start inspection");
 
-    // The run ends on its results and Review opens on what it found.
+    // The run ends on its results and Review opens on what it found. If it never does, the
+    // failure says what the server did, not only the settings screen the page was left on.
+    stack.wait_for_reporting(
+        "the run to end and Review to show",
+        "T.has('#review-open', 'Review')",
+        |s| {
+            let null = serde_json::Value::Null;
+            let mut report = run_report(
+                &s.try_store("inspections").unwrap_or(null.clone()),
+                &support::try_get_json(&format!("{}/api/inspections", s.server))
+                    .unwrap_or(null.clone()),
+            );
+            // The same listing for the run's own project, in case the open project differs.
+            report.push_str(&listing_line(
+                &format!("GET /api/inspections?project_id={}", s.project),
+                &support::try_get_json(&format!(
+                    "{}/api/inspections?project_id={}",
+                    s.server, s.project
+                ))
+                .unwrap_or(null.clone()),
+            ));
+            // What the page asked of the server since Start, and what the server says of the jobs
+            // it polled: a run that never started differs from one that started and failed.
+            let requests: Vec<String> = s
+                .requests_since(before_start)
+                .iter()
+                .map(|r| format!("{} {}", r.method, r.path()))
+                .collect();
+            report.push_str(&request_report(&requests));
+            let jobs: Vec<(String, serde_json::Value)> = job_ids(&requests)
+                .into_iter()
+                .map(|id| {
+                    let body =
+                        support::try_get_json(&format!("{}/api/onboard/audit/job/{id}", s.server))
+                            .unwrap_or(null.clone());
+                    (id, body)
+                })
+                .collect();
+            report.push_str(&job_report(&jobs));
+            report
+        },
+    );
     stack.click("#review-open", "Review");
     stack.wait_text(".triage-tab", "Tree");
     stack.settle(before_start, &["/review/tree"]);
@@ -237,4 +407,89 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
         "the export refused after the click: {}",
         stack.page_text()
     );
+}
+
+/// The failure's diagnostic: when Review never shows, the failure names what the server did, not
+/// only the settings screen the page was left on.
+#[test]
+fn the_timeout_report_names_the_saved_inspections_and_each_runs_status() {
+    let none = run_report(&json!({ "entries": [] }), &json!({ "inspections": [] }));
+    assert!(none.contains("0 inspections saved"), "{none}");
+    assert!(none.contains("no runs listed"), "{none}");
+
+    let one = run_report(
+        &json!({ "entries": [{ "id": "insp-1" }] }),
+        &json!({ "inspections": [
+            { "id": "insp-1", "status": "complete" },
+            { "id": "insp-2", "status": "live" }
+        ] }),
+    );
+    assert!(one.contains("1 inspection saved"), "{one}");
+    assert!(one.contains("insp-1"), "{one}");
+    assert!(one.contains("insp-1 (complete)"), "{one}");
+    assert!(one.contains("insp-2 (live)"), "{one}");
+
+    let unreadable = run_report(&json!(null), &json!(null));
+    assert!(
+        unreadable.contains("saved inspections could not be read"),
+        "{unreadable}"
+    );
+    assert!(
+        unreadable.contains("listing could not be read"),
+        "{unreadable}"
+    );
+}
+
+/// The saved inspection a failing run shows may be the seed's, not the run's: the report dates it
+/// and prints its own status and error, so the two can be told apart.
+#[test]
+fn the_report_dates_each_saved_inspection_and_prints_its_own_status_and_error() {
+    let r = run_report(
+        &json!({ "entries": [{
+            "id": "insp-1", "kind": "scan",
+            "started_at": "2026-11-02T10:00:00Z", "finished_at": "2026-11-02T10:05:00Z",
+            "status": "failed", "error": "no build id"
+        }] }),
+        &json!({ "inspections": [] }),
+    );
+    assert!(r.contains("started 2026-11-02T10:00:00Z"), "{r}");
+    assert!(r.contains("finished 2026-11-02T10:05:00Z"), "{r}");
+    assert!(r.contains("status failed"), "{r}");
+    assert!(r.contains("error no build id"), "{r}");
+}
+
+/// What the page asked of the server since Start, and what the server says of each job the page
+/// polled, tell a run that never started from one that started and failed.
+#[test]
+fn the_report_lists_the_requests_since_start_and_reads_each_jobs_status() {
+    let requests: Vec<String> = [
+        "POST /api/onboard/audit/start",
+        "GET /api/onboard/audit/job/job-7",
+        "GET /api/onboard/audit/job/job-7",
+        "POST /api/onboard/audit/job/job-7/cancel",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let listed = request_report(&requests);
+    assert!(listed.contains("POST /api/onboard/audit/start"), "{listed}");
+    assert_eq!(
+        listed.matches("GET /api/onboard/audit/job/job-7").count(),
+        1,
+        "{listed}"
+    );
+    assert_eq!(job_ids(&requests), vec!["job-7".to_string()]);
+
+    let jobs = job_report(&[(
+        "job-7".to_string(),
+        json!({ "job": { "status": "failed", "message": "does not know which build it is" } }),
+    )]);
+    assert!(jobs.contains("job-7 (failed)"), "{jobs}");
+    assert!(jobs.contains("does not know which build it is"), "{jobs}");
+
+    let gone = job_report(&[("job-8".to_string(), json!(null))]);
+    assert!(gone.contains("job-8: the server has no such job"), "{gone}");
+
+    let none = request_report(&[]);
+    assert!(none.contains("no requests since Start"), "{none}");
 }
