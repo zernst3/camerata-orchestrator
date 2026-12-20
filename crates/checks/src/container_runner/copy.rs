@@ -9,8 +9,10 @@
 //! (native modules, virtual environments) are for the wrong machine. Files that are secret by
 //! convention stay out as well ([`exclusion_rule`]): the install step has network, and a client's
 //! install script could send them out. The rule is the product owner's (#671, rounds 2 and 3):
-//! the `.env` family (with direnv's `.envrc` and the `env` extension since #1004, and a dotted
-//! `env` part followed only by environment or copy-marker words since #1026), key and
+//! the `.env` family (with direnv's `.envrc` and the `env` extension since #1004, a dotted `env`
+//! part followed only by environment or copy-marker words since #1026, an `env` first with an
+//! environment or copy word after it and a dotted `env` part with a common non-source suffix
+//! since the PR 1033 review), key and
 //! certificate files, private SSH keys, `.git-credentials` (always),
 //! `.netrc` and `.pypirc`; the package registry configs (`.npmrc`, `.yarnrc.yml`); and any file
 //! with "secret" or "credentials" in its name UNLESS it has a known source code extension
@@ -34,8 +36,10 @@
 //! spelled with look-alike letters (read as the letters they imitate, see `copy_names.rs`) or
 //! holding a character the rules cannot read where it could hide one of these names, and any
 //! file with a second name (a hard link). A name is read both as it is and split at its camelCase
-//! word boundaries (`prodSecrets.js` as `prod-secrets.js`; #1004), and a digit joined to a
-//! secret, key or token word does not hide it (`api_key2.txt`, `token2.txt`; #1026). The rule
+//! word boundaries (`prodSecrets.js` as `prod-secrets.js`; #1004), a digit joined to a secret,
+//! key or token word or to an exact name does not hide it (`api_key2.txt`, `token2.txt`,
+//! `.env2`, `id_rsa2`; #1026 and the product owner's ruling on the PR 1033 review) and a plural
+//! qualifier counts (`sessions_token.py`). The rule
 //! leaves out what it does not know: a name with one of those words and an extension nobody
 //! listed is out, and the run record shows it. A job can opt any file it names back in ([`CopyOptions::opt_in`]), for a fixture that
 //! really needs it; the record lists every opt-in. Every file left out is named, with the rule that
@@ -80,16 +84,20 @@ pub const SKIPPED_DIRS: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ExclusionRule {
     /// `.env`, or `.env` followed by any character that is not a letter or digit (`.env.local`,
-    /// `.env-production`, `.env~`, `.env copy`; EM ruling round 1 on PR 949); direnv's `.envrc`
-    /// the same way, a file with the `env` extension (`prod.env`, `app.env`; #1004) and a name
-    /// with a dotted `env` part followed only by environment or copy-marker words
-    /// (`prod.env.bak`, `prod.env~`, `app.env.local`; #1026).
+    /// `.env-production`, `.env~`, `.env copy`; EM ruling round 1 on PR 949), with a joined digit
+    /// read as the same name (`.env2`); direnv's `.envrc` the same way, a file with the `env`
+    /// extension (`prod.env`, `app.env`; #1004), a name with a dotted `env` part followed only
+    /// by environment or copy-marker words (`prod.env.bak`, `prod.env~`, `app.env.local`; #1026)
+    /// or by a common non-source suffix (`app.env.test`, `app.env.ci`, `app.env.save`,
+    /// `app.env.txt`) and a name that starts with `env` followed by an environment or copy word
+    /// (`env.local`, `env.prod`, `env.backup`).
     EnvFile,
     /// A key or certificate file (`.pem`, `.key`, `.p12`, `.pfx`).
     KeyOrCertificate,
     /// A private SSH key (`id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` and the `_sk` security
     /// key forms; see [`SSH_KEY_NAMES`]), also followed by any character that is not a letter or
-    /// digit (`id_rsa.bak`, `id_ed25519_work`), unless the name ends in `.pub`.
+    /// digit (`id_rsa.bak`, `id_ed25519_work`) or by digits (`id_rsa2`), unless the name ends in
+    /// `.pub`.
     SshKey,
     /// A credentials file: `.git-credentials` always, any name with "credential" or
     /// "credentials" in it and no known source code extension (`credentials`, `credentials.json`,
@@ -134,9 +142,10 @@ pub enum ExclusionRule {
     /// unsure (#935).
     UnsureKeyOrTokenName,
     /// A source file named for a kind of key or token: a qualifier word ([`KEY_QUALIFIERS`]:
-    /// `api`, `access`, `auth`, `private` and the rest) right before `key`, `keys`, `token` or
-    /// `tokens` in one part of its name, or joined to it (`api_key.py`, `access_token.js`,
-    /// `private-key.ts`, `authtoken.js`; #1004; `session_token.py`, `client_token.js` since the
+    /// `api`, `access`, `auth`, `private`, `encryption`, `id` and the rest or a plural of one)
+    /// right before `key`, `keys`, `token` or `tokens` in one part of its name, or joined to it
+    /// (`api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`, `sessions_token.py`,
+    /// `encryption_key.py`, `id_token.py`; #1004; `session_token.py`, `client_token.js` since the
     /// product owner's ruling on #1026). It may hold that key or token, so it fails closed as
     /// unsure; `cache_key.rs` and `token.service.ts` are copied.
     QualifiedKeyOrTokenName,
@@ -548,7 +557,7 @@ fn separated_secret_name(base: &str) -> bool {
             .any(|word| CODE_ROLE_PARTS.contains(word));
     let words = stem_words(base);
     let with_environment = words.iter().any(|w| is_one_of(SECRET_WORDS, w))
-        && words.iter().any(|w| ENVIRONMENT_WORDS.contains(w));
+        && words.iter().any(|w| is_one_of(ENVIRONMENT_WORDS, w));
     ends_in_secret_word || with_environment
 }
 
@@ -563,7 +572,7 @@ fn unsure_key_or_token_name(base: &str) -> bool {
     });
     let words = stem_words(base);
     let with_environment = words.iter().any(|w| is_one_of(KEY_OR_TOKEN_WORDS, w))
-        && words.iter().any(|w| ENVIRONMENT_WORDS.contains(w));
+        && words.iter().any(|w| is_one_of(ENVIRONMENT_WORDS, w));
     dotted || with_environment
 }
 
@@ -579,18 +588,32 @@ fn qualified_key_or_token_name(base: &str) -> bool {
         let words = names::words(part);
         let adjacent = words
             .windows(2)
-            .any(|pair| is_one_of(KEY_QUALIFIERS, pair[0]) && is_one_of(QUALIFIED_WORDS, pair[1]));
+            .any(|pair| is_qualifier_word(pair[0]) && is_one_of(QUALIFIED_WORDS, pair[1]));
         adjacent || words.iter().any(|word| is_joined_qualified_word(word))
     })
 }
 
+/// Whether `word` is one of [`KEY_QUALIFIERS`], or its plural (`sessions_token.py`; the PR 1033
+/// review), read without the digits joined to its end ([`names::base_word`]).
+fn is_qualifier_word(word: &str) -> bool {
+    let word = names::base_word(word);
+    KEY_QUALIFIERS.contains(&word)
+        || word
+            .strip_suffix('s')
+            .is_some_and(|singular| KEY_QUALIFIERS.contains(&singular))
+}
+
 /// Whether `word` is a qualifier joined to a key or token word (`privatekey`, `authtoken`), a
-/// digit joined to either read as the word (`apikey2`, `oauth2token`; #1026).
+/// digit joined to either read as the word (`apikey2`, `oauth2token`; #1026) or a plural
+/// qualifier joined to it (`sessionstoken.py`).
 fn is_joined_qualified_word(word: &str) -> bool {
     let word = names::base_word(word);
     KEY_QUALIFIERS.iter().any(|qualifier| {
-        word.strip_prefix(qualifier).is_some_and(|rest| {
-            QUALIFIED_WORDS.contains(&rest.trim_start_matches(|c: char| c.is_ascii_digit()))
+        let plural = format!("{qualifier}s");
+        [*qualifier, plural.as_str()].iter().any(|prefix| {
+            word.strip_prefix(prefix).is_some_and(|rest| {
+                QUALIFIED_WORDS.contains(&rest.trim_start_matches(|c: char| c.is_ascii_digit()))
+            })
         })
     })
 }
@@ -600,7 +623,8 @@ fn is_joined_qualified_word(word: &str) -> bool {
 /// every ASCII character that is not a letter or digit separating its words).
 ///
 /// [`ExclusionRule::SecretFolder`] leaves out every file below, whatever it is called: `.ssh`,
-/// `.gnupg` and `.aws`, which hold keys and logins by convention; a folder named for a secret
+/// `.gnupg` and `.aws` (with a joined digit read as the same name), which hold keys and logins
+/// by convention; a folder named for a secret
 /// word (`secret`, `secrets`, `credential`, `credentials`) when it is that word alone
 /// (`secrets/`), a dot folder (`.secrets/`), ends in it (`k8s-secrets/`, `config.secrets/`,
 /// with copy markers and numbers at the end not counted: `secrets_backup/`, `credentials_2024/`)
@@ -686,7 +710,10 @@ fn completing_words() -> Vec<&'static str> {
 
 /// [`folder_rule`] on a name already folded, without the look-alike check.
 fn folder_rule_for_folded(folded: &str) -> Option<ExclusionRule> {
-    if matches!(folded, ".ssh" | ".gnupg" | ".aws") {
+    if [".ssh", ".gnupg", ".aws"]
+        .iter()
+        .any(|name| is_exact_name(folded, name))
+    {
         return Some(ExclusionRule::SecretFolder);
     }
     let dot = folded.starts_with('.');
@@ -695,7 +722,7 @@ fn folder_rule_for_folded(folded: &str) -> Option<ExclusionRule> {
         && (dot
             || words.len() == 1
             || words.last().is_some_and(|w| is_one_of(SECRET_WORDS, w))
-            || words.iter().any(|w| ENVIRONMENT_WORDS.contains(w)));
+            || words.iter().any(|w| is_one_of(ENVIRONMENT_WORDS, w)));
     let dot_key_or_token = dot && words.iter().any(|w| is_one_of(KEY_OR_TOKEN_WORDS, w));
     if named_for_secret || dot_key_or_token {
         Some(ExclusionRule::SecretFolder)
@@ -725,35 +752,75 @@ fn has_source_extension(name: &str) -> bool {
 }
 
 /// Whether `base` is `prefix` followed by the end of the name or by a character that is not an
-/// ASCII letter or digit (`.env`, `.env-production`, `.env copy`; not `.envoy.yml`).
+/// ASCII letter or digit (`.env`, `.env-production`, `.env copy`; not `.envoy.yml`). A digit
+/// joined to the prefix is read as part of the name (`.env2`, `id_rsa2`; the product owner's
+/// ruling on the PR 1033 review).
 fn is_name_with_suffix(base: &str, prefix: &str) -> bool {
     base.strip_prefix(prefix).is_some_and(|rest| {
+        let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
         rest.chars()
             .next()
             .is_none_or(|c| !c.is_ascii_alphanumeric())
     })
 }
 
-/// Whether a part of `base` after a dot is `env` and is followed only by environment names, copy markers and numbers (#1026): the `env` extension
-/// (`prod.env`, #1004) and its copies (`prod.env.bak`, `prod.env~`, `prod.env copy`,
-/// `app.env.local`, `app.env.production`). Any other word after it marks a file about env
-/// files, not one (`README.env.md`, `app.env.example`, `config.env.ts`).
+/// Whether `base` is `exact` or `exact` followed by digits only (`.netrc2`, `.npmrc2`; the
+/// product owner's ruling on the PR 1033 review).
+fn is_exact_name(base: &str, exact: &str) -> bool {
+    base == exact
+        || base
+            .strip_prefix(exact)
+            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The words that mark a file about env files rather than one holding values: documentation and
+/// template suffixes (`README.env.md`, `app.env.example`, `app.env.sample`). A source code
+/// extension counts the same way (`config.env.ts`, `prod.env.js`).
+const ENV_TEMPLATE_WORDS: &[&str] = &[
+    "md", "example", "sample", "template", "dist", "defaults", "tpl",
+];
+
+/// Whether a part of `base` at or after a dot is `env`, with an optional joined digit (`prod.env2`),
+/// and is followed only by environment names, copy markers and numbers (#1026): the `env`
+/// extension (`prod.env`, #1004) and its copies (`prod.env.bak`, `prod.env~`, `prod.env copy`,
+/// `app.env.local`, `app.env.production`). A suffix that is not a source code extension or a
+/// template or documentation word is an env file too (`app.env.test`, `app.env.ci`,
+/// `app.env.save`, `app.env.txt`). When `env` comes first it counts only with an environment or
+/// copy word after it (`env.local`, `env.prod`, `env.backup`; the product owner's ruling on the
+/// PR 1033 review), so a bare `env` and `environment.ts` are copied. Any other safe suffix keeps
+/// the file copied (`README.env.md`, `app.env.example`, `config.env.ts`).
 fn is_dotted_env_name(base: &str) -> bool {
     let parts: Vec<&str> = base.split('.').collect();
-    (1..parts.len()).any(|i| {
+    (0..parts.len()).any(|i| {
         let rest = parts[i..].join(".");
         let Some(after) = rest.strip_prefix("env") else {
             return false;
         };
-        after
+        let after = after.trim_start_matches(|c: char| c.is_ascii_digit());
+        if after
             .chars()
             .next()
-            .is_none_or(|c| !c.is_ascii_alphanumeric())
-            && names::words(after).iter().all(|w| {
-                is_one_of(ENVIRONMENT_WORDS, w)
-                    || is_one_of(COPY_MARKER_WORDS, w)
-                    || w.chars().all(|c| c.is_ascii_digit())
-            })
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        {
+            return false;
+        }
+        let words = names::words(after);
+        let has_env_or_copy = words
+            .iter()
+            .any(|w| is_one_of(ENVIRONMENT_WORDS, w) || is_one_of(COPY_MARKER_WORDS, w));
+        let all_known = words.iter().all(|w| {
+            is_one_of(ENVIRONMENT_WORDS, w)
+                || is_one_of(COPY_MARKER_WORDS, w)
+                || w.chars().all(|c| c.is_ascii_digit())
+        });
+        let safe_tail = words
+            .last()
+            .is_some_and(|w| ENV_TEMPLATE_WORDS.contains(w) || SOURCE_EXTENSIONS.contains(w));
+        if i == 0 {
+            has_env_or_copy && (all_known || !safe_tail)
+        } else {
+            words.is_empty() || all_known || !safe_tail
+        }
     })
 }
 
@@ -806,10 +873,14 @@ fn rule_for_folded(base: &str) -> Option<ExclusionRule> {
     let has_source_extension = extension.is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext));
     if is_name_with_suffix(base, ".env") || is_name_with_suffix(base, ".envrc") {
         // `.env` and `.env` with any suffix after a separator (`.env.local`, `.env-production`,
-        // `.env~`, `.env copy`; EM ruling round 1 on PR 949), and direnv's `.envrc` the same way
-        // (#1004).
+        // `.env~`, `.env copy`; EM ruling round 1 on PR 949), a joined digit read as the same
+        // name (`.env2`) and direnv's `.envrc` the same way (#1004).
         Some(ExclusionRule::EnvFile)
-    } else if matches!(extension, Some("pem" | "key" | "p12" | "pfx")) {
+    } else if extension.is_some_and(|ext| {
+        ["pem", "key", "p12", "pfx"]
+            .iter()
+            .any(|name| is_exact_name(ext, name))
+    }) {
         Some(ExclusionRule::KeyOrCertificate)
     } else if !base.ends_with(".pub")
         && SSH_KEY_NAMES
@@ -817,17 +888,17 @@ fn rule_for_folded(base: &str) -> Option<ExclusionRule> {
             .any(|key| is_name_with_suffix(base, key))
     {
         // A key name with any suffix after a separator (`id_rsa.bak`, `id_ed25519_work`,
-        // `id_rsa~`), but not the public key (`id_rsa.pub`).
+        // `id_rsa~`) or a joined digit (`id_rsa2`), but not the public key (`id_rsa.pub`).
         Some(ExclusionRule::SshKey)
-    } else if base == ".git-credentials"
+    } else if is_exact_name(base, ".git-credentials")
         || dotted_parts(base).any(|part| part == "credential" || part == "credentials")
         || (base.contains("credential") && !has_source_extension)
     {
         // A dotted `credentials` part is the hard rule, as for `secret` (EM ruling on PR 928).
         Some(ExclusionRule::CredentialsFile)
-    } else if base == ".netrc" || base == ".pypirc" {
+    } else if is_exact_name(base, ".netrc") || is_exact_name(base, ".pypirc") {
         Some(ExclusionRule::PackageLogin)
-    } else if base == ".npmrc" || base == ".yarnrc.yml" {
+    } else if is_exact_name(base, ".npmrc") || is_exact_name(base, ".yarnrc.yml") {
         Some(ExclusionRule::RegistryConfig)
     } else if dotted_parts(base).any(|part| part == "secret" || part == "secrets") {
         // A dotted `secret` or `secrets` part leaves the name out whatever the extension (#909).
@@ -1077,3 +1148,7 @@ mod followup_tests;
 #[cfg(test)]
 #[path = "copy_name_gap_tests.rs"]
 mod name_gap_tests;
+
+#[cfg(test)]
+#[path = "copy_review_tests.rs"]
+mod review_tests;

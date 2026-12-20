@@ -1626,7 +1626,15 @@ impl ScanReport {
     /// follows its target to the target's final key, and the tree is rebuilt from the rows
     /// ([`Self::attach_tree`]). Safe to call again.
     pub fn assign_site_keys(&mut self) {
-        let before: Vec<String> = self.findings.iter().map(|f| f.site_key.clone()).collect();
+        let before: Vec<String> = self
+            .findings
+            .iter()
+            .map(|f| {
+                #[cfg(test)]
+                crate::review_tree::work_count::tick(crate::review_tree::work_count::Site::Keying);
+                f.site_key.clone()
+            })
+            .collect();
         crate::inspections::backfill_site_keys(&mut self.findings);
         // A10: the rows the engine threw out are addressable too (a later decision, the Engine
         // Check), so they carry a site key of their own.
@@ -1634,11 +1642,17 @@ impl ScanReport {
         let moved: std::collections::HashMap<String, String> = before
             .iter()
             .zip(&self.findings)
-            .filter(|(old, f)| !old.is_empty() && **old != f.site_key)
+            .filter(|(old, f)| {
+                #[cfg(test)]
+                crate::review_tree::work_count::tick(crate::review_tree::work_count::Site::Keying);
+                !old.is_empty() && **old != f.site_key
+            })
             .map(|(old, f)| (old.clone(), f.site_key.clone()))
             .collect();
         if !moved.is_empty() {
             for f in &mut self.findings {
+                #[cfg(test)]
+                crate::review_tree::work_count::tick(crate::review_tree::work_count::Site::Keying);
                 if let Some(link) = f.possible_duplicate_of.as_mut() {
                     if let Some(new_key) = moved.get(&link.key) {
                         link.key.clone_from(new_key);
@@ -1867,6 +1881,16 @@ impl SealedReport {
     pub(crate) fn overlaid(&self, change: impl FnOnce(&mut ScanReport)) -> SealedReport {
         let mut copy = self.0.clone();
         change(&mut copy);
+        SealedReport(copy)
+    }
+
+    /// A COPY of this report with the text a run saved before PR 1123 in today's words
+    /// ([`crate::saved_words`]), wrapped as sealed again WITHOUT re-sealing: only engine-written
+    /// sentences change, never a row, a count or a key. The package builder reads this copy, so
+    /// every member of an export prints today's words.
+    pub(crate) fn in_todays_words(&self) -> SealedReport {
+        let mut copy = self.0.clone();
+        crate::saved_words::put_report_in_todays_words(&mut copy);
         SealedReport(copy)
     }
 
@@ -3455,9 +3479,9 @@ pub async fn audit_repos_with_llm_controlled(
                         let unavailable = if clone_blocked {
                             format!("{} before the judge ran", meter.stop_cause())
                         } else {
-                            ai_blocked_reason
-                                .clone()
-                                .unwrap_or_else(|| "deterministic-only scan".to_string())
+                            ai_blocked_reason.clone().unwrap_or_else(|| {
+                                clone_advisory::DETERMINISTIC_ONLY_REASON.to_string()
+                            })
                         };
                         let outcome = clone_advisory::judge_clone_candidates(
                             (run_ai_review && !clone_blocked).then_some(llm),
@@ -3497,7 +3521,7 @@ pub async fn audit_repos_with_llm_controlled(
                             *rid,
                             crate::scan_ledger::RuleTier::Deterministic,
                             false,
-                            Some("deterministic scan deselected for this run".to_string()),
+                            Some(crate::scan_ledger::DETERMINISTIC_DESELECTED_REASON.to_string()),
                             0,
                             0,
                         );
@@ -3528,7 +3552,9 @@ pub async fn audit_repos_with_llm_controlled(
                                 *rid,
                                 crate::scan_ledger::RuleTier::Architectural,
                                 false,
-                                Some("deterministic scan deselected for this run".to_string()),
+                                Some(
+                                    crate::scan_ledger::DETERMINISTIC_DESELECTED_REASON.to_string(),
+                                ),
                                 0,
                                 0,
                             );

@@ -1394,7 +1394,7 @@ fn reconcile_tool_ledger_after(
         if !tools_attempted.invoked(&repo, tool_name) {
             // Outcome 3: a pass-level skip with no per-finding failure note to key off of.
             let scope = if repo.is_empty() {
-                "any scanned repo".to_string()
+                "any inspected repo".to_string()
             } else {
                 repo.clone()
             };
@@ -1412,9 +1412,9 @@ fn reconcile_tool_ledger_after(
                 // gate still reads a tool that did not run.
                 Some(s) => s.stop.to_string(),
                 None => format!(
-                    "{tool_name} was never invoked for {scope} this scan (no selected rule routed \
-                     to it, no supported language was present or the preview pass did not run at \
-                     all)"
+                    "{tool_name} was never invoked for {scope} in this inspection (no selected rule \
+                     routed to it, no supported language was present or the preview pass did not \
+                     run at all)"
                 ),
             };
             report.ledger.correct_rule_after_external_pass(

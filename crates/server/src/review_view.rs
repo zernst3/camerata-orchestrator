@@ -245,7 +245,7 @@ impl<'a> ReviewComposer<'a> {
 
         // What the release gate refuses, from its own refusal functions (the Engine Check's
         // pending No among them: the reviewed report carries the store's evidence).
-        let shown = crate::xlsx_export::shown_critical_site_ids_of(inputs.reviewed, inputs.corpus);
+        let shown = crate::xlsx_export::shown_major_site_ids_of(inputs.reviewed, inputs.corpus);
         let mut gate =
             crate::release_gate::holds::gate_holds_with_shown(inputs.reviewed, &shown.ids);
         let needs_own = crate::release_gate::needs_decision::needs_own_decision_keys(

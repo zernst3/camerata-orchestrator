@@ -256,7 +256,8 @@ fn a_site_row_lists_its_markers_in_precedence_order() {
     .into_iter()
     .find(|r| r.site_key == q1)
     .unwrap();
-    assert_eq!(row.markers, vec![Marker::Escalated]);
+    // The row is an undecided high: a major problem, held until it is decided (#1133).
+    assert_eq!(row.markers, vec![Marker::Held, Marker::Escalated]);
     // Whatever markers a row has come out in the precedence the screens draw them in.
     let pos = |m: &Marker| Marker::PRECEDENCE.iter().position(|x| x == m).unwrap();
     let all = compose(&reviewed, &Stores::default(), |c| {

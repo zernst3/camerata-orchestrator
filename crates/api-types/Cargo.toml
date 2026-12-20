@@ -28,6 +28,11 @@ tokio = { workspace = true, features = ["io-util", "rt", "time"] }
 # no camerata dependency; the server already uses the same version.
 dirs = "6"
 
+[features]
+# Test-only work counter for the review tree scale test (#1174). Off by default and enabled only
+# from camerata-server's dev-dependencies, so a release build has no counter and no call.
+scale-counters = []
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "rt", "macros", "time"] }
 # The state folder migration tests build real old and new folders in a temporary directory.

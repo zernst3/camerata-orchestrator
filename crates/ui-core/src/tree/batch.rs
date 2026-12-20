@@ -71,9 +71,9 @@ pub struct BatchPlan {
     /// decided on the row itself). The ruling is then written on that row by name, as a site
     /// decision, which is the ruling its hold needs; a place record would write nothing.
     pub by_name: Option<String>,
-    /// A Confirmed or Tech debt place decision on a held head that also writes other ticked
-    /// rules (#1200): the head's site key and rule, ruled on by name in a second record beside the
-    /// place record, so the row the reviewer pressed the button on does not stay held.
+    /// A place decision on a held head that also writes other rules (#1200, #1207): the head's
+    /// site key and rule, ruled on by name in a second record beside the place record, so the row
+    /// the reviewer pressed the button on does not stay held.
     pub head_by_name: Option<(String, PlanRule)>,
     /// Every member key of the node the screen read when the plan was made (#1215). The request
     /// sends it, so the server refuses a decision over a member the screen never showed.
@@ -129,10 +129,7 @@ pub fn covers_needing_decision(node: &str) -> bool {
 }
 
 fn needs_own_decision(reason: HoldReason) -> bool {
-    matches!(
-        reason,
-        HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision
-    )
+    reason.needs_own_decision()
 }
 
 /// One rule of a place decision as the prompt names it.
@@ -329,7 +326,7 @@ pub fn plan_sentence(plan: &BatchPlan) -> String {
     let n_cov = plan.covers_needing_decision;
     if n_cov > 0 {
         s.push_str(&format!(
-            " {} critical or unsure {} covered by this decision.",
+            " {} major or unsure {} covered by this decision.",
             thousands(n_cov),
             plural(n_cov, "row is", "rows are")
         ));
@@ -417,9 +414,8 @@ pub fn decision_request(
     })
 }
 
-/// The second request of a Confirmed or Tech debt place decision on a held head that also writes
-/// other rules (#1200): the head's own decision, by name, with the same reason. `None` for any
-/// other plan.
+/// The second request of a place decision on a held head that also writes other rules (#1200,
+/// #1207): the head's own decision, by name, with the same reason. `None` for any other plan.
 pub fn head_by_name_request(
     plan: &BatchPlan,
     reason: &str,
@@ -827,16 +823,17 @@ mod tests {
             &rows,
             &BTreeSet::new(),
         );
-        // A rule group decision covers the critical and unsure rows (#611): the reviewer is shown
-        // them with the group. Every other hold still leaves the row out.
+        // A rule group decision covers the major (critical and high) and unsure rows (#611,
+        // #1133): the reviewer is shown them with the group. Every other hold still leaves the row
+        // out.
         assert_eq!(
             plan.keys.len(),
-            4 + 2,
-            "the plain rows and the critical and unsure rows are written: {plan:?}"
+            4 + 3,
+            "the plain rows and the major and unsure rows are written: {plan:?}"
         );
         assert_eq!(
             plan.excluded_held.len(),
-            HoldReason::ALL.len() - 2,
+            HoldReason::ALL.len() - 3,
             "{plan:?}"
         );
         assert_eq!(plan.excluded_merged, vec![merged_key], "{plan:?}");
@@ -853,13 +850,13 @@ mod tests {
         );
         let sentence = plan_sentence(&plan);
         assert!(
-            sentence.starts_with("This writes 6 site records."),
+            sentence.starts_with("This writes 7 site records."),
             "{sentence}"
         );
         assert!(
             sentence.contains(&format!(
                 "{} held rows are excluded.",
-                HoldReason::ALL.len() - 2
+                HoldReason::ALL.len() - 3
             )),
             "{sentence}"
         );
@@ -887,10 +884,40 @@ mod tests {
             assert_eq!(plan.excluded_held, vec![rows[3].site_key.clone()], "{node}");
             let sentence = plan_sentence(&plan);
             assert!(
-                sentence.contains("2 critical or unsure rows are covered by this decision."),
+                sentence.contains("2 major or unsure rows are covered by this decision."),
                 "{node}: {sentence}"
             );
         }
+    }
+
+    /// #1133: a high the gate holds for a decision of its own is covered by its Fix or rule group
+    /// like a critical, and the sentence says "major".
+    #[test]
+    fn a_fix_plan_covers_a_held_high_and_says_major() {
+        let rows = vec![
+            plain(0),
+            needs_own_decision(1, HoldReason::HighWithoutDecision),
+            needs_own_decision(2, HoldReason::CriticalWithoutDecision),
+        ];
+        let plan = batch_plan(
+            "fix:0123456789ab",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        assert_eq!(plan.keys.len(), 3, "{plan:?}");
+        let sentence = plan_sentence(&plan);
+        assert!(
+            sentence.contains("2 major or unsure rows are covered by this decision."),
+            "{sentence}"
+        );
+        let plan = batch_plan(
+            "rule:SEC-1",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        assert_eq!(plan.keys.len(), 1, "{plan:?}");
     }
 
     /// A critical outlier the reviewer did not tick stays out of a Fix decision, so the gate still

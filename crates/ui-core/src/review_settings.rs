@@ -327,11 +327,11 @@ pub fn reason_label(reason: EscalationReason) -> &'static str {
     }
 }
 
-/// The note under the reason checkboxes: which of them need critical severity.
+/// The note under the reason checkboxes: the severity each needs (#1133: a major problem, high or
+/// critical, goes past the budget for every reason a critical does).
 pub fn reasons_note() -> &'static str {
-    "Evidence unverified counts at any severity. Secret exposure, data loss, cross-tenant, \
-     authorization bypass and injection count at high or critical. The rest count only at \
-     critical."
+    "Evidence unverified counts at any severity. The rest count at high or critical, the major \
+     problems."
 }
 
 /// The proposed request to preview on the server, when the draft is valid and not yet saved.
