@@ -174,6 +174,18 @@ make_bundle agent/7-555 mainwork; : > "$base/gh.log"
 BASE=main publish || fail "publish on a main base failed: $(cat "$base/out")"
 [ "$(red_first_ref)" = main ] || fail "a main base did not dispatch red-first.yml on main: $(red_first_ref)"
 START="$FEAT_START"; reset_origin
+# The precheck's merge check (check 7): a round based on an earlier agent round merges into feat, where
+# the merge gate lands the story; any other base never inherits a PRECHECK_MERGE_BASE.
+printf '#!/usr/bin/env bash\necho "${PRECHECK_MERGE_BASE-unset}" > "%s/precheck-merge.txt"\nexit 0\n' "$base" > "$base/bin/precheck-merge"; chmod +x "$base/bin/precheck-merge"
+git push -q origin "$START:refs/heads/agent/6-444"; git fetch -q origin
+make_bundle agent/7-555 chained; rm -f "$base/precheck-merge.txt"
+BASE=agent/6-444 PRECHECK="$base/bin/precheck-merge" publish || fail "publish of a chained round failed: $(cat "$base/out")"
+[ "$(cat "$base/precheck-merge.txt" 2> /dev/null)" = origin/feat/audit-report-export ] \
+  || fail "a chained round's precheck merge base is $(cat "$base/precheck-merge.txt" 2> /dev/null), not origin/feat/audit-report-export"
+reset_origin; make_bundle agent/7-555 featround; rm -f "$base/precheck-merge.txt"
+PRECHECK_MERGE_BASE=origin/main PRECHECK="$base/bin/precheck-merge" publish || fail "publish with an inherited merge base failed: $(cat "$base/out")"
+[ "$(cat "$base/precheck-merge.txt" 2> /dev/null)" = unset ] || fail "an inherited PRECHECK_MERGE_BASE reached a feat round's precheck: $(cat "$base/precheck-merge.txt" 2> /dev/null)"
+reset_origin
 
 # @mentions in the summary ping nobody: a zero-width space follows every @ in the PR body
 grep -q '@name' "$base/prbody.log" && fail "a raw @name reached the PR body"

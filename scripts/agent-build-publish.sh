@@ -152,7 +152,12 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
         { cat "$fix_body"; echo; cat "$body"; } > "$pc_body"
         if git rev-parse --verify --quiet "origin/${fix_pr_base}^{commit}" > /dev/null; then pc_base="origin/${fix_pr_base}"; fi
       fi
-      pc_out="$("${PRECHECK:-$here/agent-build-precheck.sh}" "$pc_base" "$tip" "$pc_body" 2>&1)"; pc_rc=$?
+      # Check 7 of a round based on an earlier agent round merges into feat, where the merge gate lands the story; any other base never inherits PRECHECK_MERGE_BASE.
+      # Decided outside the command substitution: bash 3.2 (macOS, where Script tests run) reads a
+      # case pattern's ")" inside "$( )" as the end of the substitution.
+      pc_merge_base=""
+      if [[ "$pc_base" == origin/agent/* ]]; then pc_merge_base=origin/feat/audit-report-export; fi
+      pc_out="$(if [ -n "$pc_merge_base" ]; then export PRECHECK_MERGE_BASE="$pc_merge_base"; else unset PRECHECK_MERGE_BASE; fi; "${PRECHECK:-$here/agent-build-precheck.sh}" "$pc_base" "$tip" "$pc_body" 2>&1)"; pc_rc=$?
       rm -f "$fix_body.both"
       if [ "$pc_rc" -eq 0 ]; then
         pc_state=success; pc_desc="No mechanical slips found."
