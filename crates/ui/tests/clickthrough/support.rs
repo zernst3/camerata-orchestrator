@@ -1623,6 +1623,15 @@ impl Stack {
     /// around the recorded judgments is refused at the harness's proxy, so it never reaches the
     /// meter, and the proxy is where it shows.
     pub fn assert_no_model_calls(&self) {
+        self.assert_no_model_calls_except(&[]);
+    }
+
+    /// [`Self::assert_no_model_calls`], except for the provider reads in `allowed`, each named as
+    /// the harness reports it (`Anthropic API GET /v1/models (dead address)`): a read the test
+    /// causes on purpose, such as the model list the server asks for when a key is saved on
+    /// Settings. Exactly those reads must have happened after the stack opened, no more and no
+    /// other, and none of them is a recorded model answer, so the usage meter still counts none.
+    pub fn assert_no_model_calls_except(&self, allowed: &[&str]) {
         // The usage meter counts the replies of the finder and of the batch rows (#197), and in a
         // whole-app stack the recorded judgments give those. Each recorded answer is exactly one
         // call on the meter, so the count stays exact: one more is a real call.
@@ -1653,10 +1662,14 @@ impl Stack {
         }
         if let Server::InProcess(server) = &self._server {
             let (after_open, during_seed) = server.provider_connections();
-            assert!(
-                after_open.is_empty(),
-                "a model provider was asked for something after the stack opened: {after_open:?} \
-                 (during the seed: {during_seed:?})"
+            let mut after_open = after_open;
+            after_open.sort();
+            let mut allowed: Vec<String> = allowed.iter().map(|a| a.to_string()).collect();
+            allowed.sort();
+            assert_eq!(
+                after_open, allowed,
+                "a model provider was asked for something after the stack opened other than what \
+                 the test allows (during the seed: {during_seed:?})"
             );
         }
     }

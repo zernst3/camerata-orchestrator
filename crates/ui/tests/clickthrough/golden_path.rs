@@ -6,30 +6,16 @@
 //! The path is a list of named step functions, one per step of the issue, run in order by the one
 //! test. A step that does not work today is not faked: a clearly marked `STEP MARKER` comment sits
 //! where its story adds its own step function and its call. The stories that fill the markers are
-//! #1184 (A0 packaged app), #1185 (A1 the key row), #1186 (A3 clone by URL), #1187 (A4 a failed
+//! #1184 (A0 packaged app), #1186 (A3 clone by URL), #1187 (A4 a failed
 //! Propose rules), #1188 (A7 crash and resume), #1133 (A8 every major problem decided), #1129 (A9a
 //! the client text says "inspection" everywhere), #1159 (A9b a deterministic only inspection
 //! exports with no key) and #1189 (A10 open an earlier inspection after a restart).
 //!
-//! #1200 detour. The place src/config/storage.rs:6 holds two critical rules, both held, and
-//! Confirmed on it writes nothing ("Nothing to write"), with or without a merge. Until #1200 is
-//! fixed the path rules that one place Ignored by name (one detour, pinned to that place and
-//! that count). When #1200 is fixed, restoring the path changes exactly these lines:
-//!   - step 6, the `STEP MARKER (#1200)` comment: add the merge step (open the row marked
-//!     "Possible duplicate", SEC-NO-VENDOR-TOKEN-1 at src/config/storage.rs:6, merge it into
-//!     SEC-NO-HARDCODED-SECRETS-1 at the same place; Held drops from 15 to 14 and the strip
-//!     shows one merged row).
-//!   - step 6, the `if prompt` branch (the detour): delete it; after Confirmed wait only for the
-//!     row count to drop and assert no `.queue-reason-input` appears; drop `DETOURS`.
-//!   - step 6, the closing asserts: `strip.merged` 0 becomes 1.
-//!   - step 6 and step 7, the decision count (15): one Confirmed per held row left after the
-//!     merge, and the decisions.json length with it.
-//!   - step 7, tasks, problems and severity counts (3 Tasks, 17 problems, 14 critical, 2 high),
-//!     the workbook "Tasks" row, "All problems" total and the PDF cover line: re-derive them with
-//!     the place Confirmed instead of Ignored (the Ignored place leaves the action counts, which
-//!     is the likely gap between the 19 source rows and the 17 problems). The 19 findings stay.
-//!   - [`A11_LOG`]: remove the #1200 entry.
-//!   - docs/UI_TESTING.md and docs/TECHNICAL.md: drop the #1200 detour sentence.
+//! The place src/config/storage.rs:6 holds two critical rules, both held. The path merges the one
+//! marked "Possible duplicate" (SEC-NO-VENDOR-TOKEN-1) into its carrier (SEC-NO-HARDCODED-SECRETS-1)
+//! at the same place, then Confirms the carrier. That Confirmed is the only one on the path that
+//! asks a reason: the place question names the carrier's rule and commits with a typed reason
+//! (#1200, fixed by PR 1209). Every other row decides at once.
 //!
 //! A11 (the low-effort path): every point where the app asks the operator something with no
 //! default, needs the docs or waits without saying why is written in [`A11_LOG`]. The test prints
@@ -42,14 +28,27 @@ use super::support::{
     get_json, js_str, made_up_secret, Seed, SeededProject, Stack, HOME_SETTINGS, PROJECTS_HOME,
 };
 
-/// The one place whose Confirmed writes nothing today (#1200).
-const DETOUR_PLACE: &str = "src/config/storage.rs:6";
+/// The place that holds two critical rules, one merged into the other, so its Confirmed asks a
+/// reason.
+const MERGE_PLACE: &str = "src/config/storage.rs:6";
+/// The rule the merge folds into its carrier, and the carrier that is then Confirmed by name.
+const MERGED_RULE: &str = "SEC-NO-VENDOR-TOKEN-1";
+const CARRIER_RULE: &str = "SEC-NO-HARDCODED-SECRETS-1";
+/// The reason typed for the carrier's place question.
+const CARRIER_REASON: &str = "the literal is a real key and is rotated";
 
 /// The made-up names the path uses. None is a real client.
 const PROJECT_NAME: &str = "Example Client Inspection";
 const CLIENT_NAME: &str = "Example Client Co";
 /// The spend limit the operator types: a client engagement has none by default.
 const SPEND_LIMIT: &str = "25";
+
+/// The Anthropic key row on Settings, and its field.
+const ANTHROPIC_KEY_ROW: &str = "#credential-row-anthropic_api_key";
+const ANTHROPIC_KEY_INPUT: &str = "#credential-input-anthropic_api_key";
+
+/// The one provider read the path makes: saving the key asks for the provider's model list.
+const MODEL_LIST_READ: &str = "Anthropic API GET /v1/models (dead address)";
 
 /// The repository the path adds, named by the folder's own git remote.
 const REPO: &str = "acme/portal";
@@ -62,9 +61,6 @@ pub const A11_LOG: &[&str] = &[
      clear.",
     "Step 1: a 'Corpus freshness: 23 rule packs have not been confirmed by a sweep yet.' banner \
      shows on every project screen with nothing the operator can do about it.",
-    "Step 2: the Anthropic key row is not on Settings until the chat backend is switched to API \
-     (A1, #1185), so the operator cannot enter the one key a client inspection needs without the \
-     docs.",
     "Step 4: Spend limit (USD) is empty on a client engagement and Start stays off until it is \
      filled; the field says 'no limit' as its hint, and the figure the app suggests is only on \
      the pre-flight after the operator has pressed Inspect.",
@@ -76,9 +72,11 @@ pub const A11_LOG: &[&str] = &[
      inspection because the repository's own tools are off on a client engagement; the \
      operator has to read each line to learn that this is the safe default, not a failure.",
     "Step 6: fifteen critical rows are held and each needs its own decision: a group Confirm \
-     excludes held rows, so the operator makes fifteen separate decisions with no 'decide all \
-     critical' action.",
-    "Step 6: Confirmed on the place that holds two critical rules (src/config/storage.rs:6) opens a reason prompt that says it writes no rule records, then refuses with 'Nothing to write'; the operator has to find out that only a closing ruling (Ignored) can release it (#1200).",
+     excludes held rows, so the operator merges one and makes fourteen separate decisions with \
+     no 'decide all critical' action.",
+    "Step 6: Confirmed on the place that holds two critical rules (src/config/storage.rs:6) asks \
+     for a reason, where every other Confirmed in the path decides at once; the operator is not \
+     told why this one differs.",
 ];
 
 // ── The seed ──────────────────────────────────────────────────────────────────────────────
@@ -87,8 +85,7 @@ pub const A11_LOG: &[&str] = &[
 impl Seed {
     /// An app with no project: the base project is removed through the app's own delete route
     /// after its clone is copied to `local-remote`, the local test remote the path adds as its
-    /// repository. A made-up Anthropic key stands in for the key row of #1185 (see the STEP
-    /// MARKER in [`the_golden_path`]).
+    /// repository. No key is saved: the path enters it on Settings (step 2).
     pub const FreshApp: Seed = Seed::variant("base").then(start_with_no_project);
 }
 
@@ -107,13 +104,6 @@ fn start_with_no_project(project: &SeededProject) {
         &json!({ "confirm": "Acme Portal" }),
     );
     assert_eq!(deleted["ok"], true, "{deleted}");
-    // The key is saved here, while the stack is still being seeded: a save after the page opens
-    // makes the app read the provider's model list, which the no-network check refuses.
-    let saved = project.post(
-        "/api/credentials/anthropic_api_key",
-        &json!({ "value": made_up_secret(&["sk", "ant", "test"]) }),
-    );
-    assert_eq!(saved["ok"], true, "{saved}");
 }
 
 // ── The path ──────────────────────────────────────────────────────────────────────────────
@@ -132,8 +122,7 @@ fn the_golden_path() {
     // STEP MARKER A0 (#1184): the packaged app and its keychain approval. Add
     // `step_0_the_packaged_app` before step 1.
     let path = step_2_settings_and_create_the_project(&stack);
-    // STEP MARKER A1 (#1185): the Anthropic key row on Settings. Add its step here; it replaces
-    // the key the seed saved (`Seed::FreshApp`).
+    // A1 (#1185) is step 2: the Anthropic key is entered on Settings.
     step_3_add_a_repository(&stack, &path);
     // STEP MARKER A3 (#1186): add a repository by GitHub URL and clone it in the app. Add it
     // beside step 3.
@@ -146,8 +135,8 @@ fn the_golden_path() {
     step_6_review_and_decide(&stack, &path);
     // STEP MARKER A8 (#1133): every major problem decided before export; once it lands, step 6
     // asserts the export refusal while one is open. Add it inside step 6. The gate then holds
-    // high rows too (PR 1123), so the held count 15, the decision count 15 and the "Export
-    // blocked: 15 held rows" text change, and `every_critical_and_unsure_decided` is renamed.
+    // high rows too (PR 1123), so `HELD_BEFORE_MERGE`, the decision counts in step 7 and the
+    // "Export blocked: 15 held rows" text change, and `every_critical_and_unsure_decided` is renamed.
     let package = step_7_export_the_client_package(&stack);
     // STEP MARKER A9a (#1129): the client text says "inspection" and never "scan". Add it inside
     // step 7 as asserts on the PDF text (`flat`) and the workbook text.
@@ -162,7 +151,7 @@ fn the_golden_path() {
     for line in A11_LOG {
         println!("  {line}");
     }
-    stack.assert_no_model_calls();
+    stack.assert_no_model_calls_except(&[MODEL_LIST_READ]);
 }
 
 /// Step 1: open a fresh app with no project.
@@ -182,11 +171,10 @@ fn step_1_open_a_fresh_app(stack: &Stack) {
     let tabs =
         stack.js_string("T.all('.cockpit-nav-tab').map(e => e.textContent.trim()).join('|')");
     assert_eq!(tabs, "Projects|Docs|Settings", "the home nav");
-    // The usage meter has spent nothing.
-    assert!(
-        stack.js_bool("T.has('.cockpit-nav', '0\\ncalls') || T.has('.cockpit-nav', '$0.00')"),
-        "the usage meter reads zero: {}",
-        stack.text(".cockpit-nav")
+    // The usage meter has spent nothing: 0 tokens, $0.00, 0 calls.
+    stack.wait_for(
+        "the usage meter to read zero",
+        "T.all('.usage-meter .usage-num').map(e => e.textContent.trim()).join('|') === '0|$0.00|0'",
     );
     // The server agrees: no project exists.
     let projects = get_json(&format!("{}/api/projects", stack.server));
@@ -201,9 +189,33 @@ fn step_1_open_a_fresh_app(stack: &Stack) {
 /// by default).
 fn step_2_settings_and_create_the_project(stack: &Stack) -> Path {
     stack.open_screen(&HOME_SETTINGS);
-    // Both key rows on Settings today are unset on a fresh app. They are read, not saved: a save
-    // makes the app read the provider's model list or the code host, which the zero-network
-    // check refuses. The Anthropic key row is A1 (#1185).
+    // The three key rows on Settings are unset on a fresh app. The Anthropic key is the one a
+    // client inspection needs, and it shows with the Chat backend at its default (A1, #1185): the
+    // operator types a made-up key and saves it. The OpenRouter and GitHub keys are read, not
+    // saved: a save makes the app call out, which the zero-network check refuses. Saving the
+    // Anthropic key makes the server read the provider's model list once, which goes to the dead
+    // local address and is the one provider read the path allows (see the closing check).
+    stack.wait_text(ANTHROPIC_KEY_ROW, "Anthropic API Key");
+    assert!(
+        stack.text(ANTHROPIC_KEY_ROW).contains("Not set"),
+        "the Anthropic key shows Not set on a fresh app: {}",
+        stack.text(ANTHROPIC_KEY_ROW)
+    );
+    let key = made_up_secret(&["sk", "ant", "test"]);
+    stack.enter(ANTHROPIC_KEY_INPUT, &key);
+    stack.click_in(ANTHROPIC_KEY_ROW, "", ".credentials-save-btn");
+    stack.wait_text(ANTHROPIC_KEY_ROW, "Saved: sk-a");
+    assert!(
+        !stack.page_text().contains(&key),
+        "the full key is never shown"
+    );
+    let creds = get_json(&format!("{}/api/credentials", stack.server));
+    assert!(
+        creds.as_array().is_some_and(|rows| rows
+            .iter()
+            .any(|r| r["name"] == "anthropic_api_key" && r["is_set"] == true)),
+        "the server holds the saved key: {creds}"
+    );
     for row in ["OpenRouter API Key", "GitHub Token"] {
         assert!(
             stack.js_bool(&format!(
@@ -233,7 +245,7 @@ fn step_2_settings_and_create_the_project(stack: &Stack) -> Path {
     assert_eq!(saved["client_engagement"], true, "{saved}");
 
     // The client name is typed once, and saved when the field loses focus.
-    stack.type_into("#inspection-client-name", "", CLIENT_NAME);
+    stack.enter("#inspection-client-name", CLIENT_NAME);
     stack.key("Tab");
     stack.wait_text(".toast-msg", "Client name saved.");
     let saved = the_project(stack);
@@ -290,14 +302,7 @@ fn step_4_propose_rules_and_set_the_inspection(stack: &Stack) {
         "",
         "the spend limit has no default"
     );
-    stack.type_into("#inspection-spend-limit", "", SPEND_LIMIT);
-    stack.wait_for(
-        "the spend limit to hold what was typed",
-        &format!(
-            "document.querySelector('#inspection-spend-limit').value === {}",
-            js_str(SPEND_LIMIT)
-        ),
-    );
+    stack.enter("#inspection-spend-limit", SPEND_LIMIT);
 }
 
 /// Step 5: the estimate and pre-flight, then start the run and watch it finish.
@@ -340,34 +345,66 @@ fn step_5_estimate_preflight_and_run(stack: &Stack) {
         .filter(|r| r.method == "POST" && r.path() == "/api/onboard/audit/start")
         .collect();
     assert_eq!(started.len(), 1, "one inspection was started by the click");
-    stack.assert_no_model_calls();
+    stack.assert_no_model_calls_except(&[MODEL_LIST_READ]);
 }
 
 /// Step 6: review the findings and decide every row the release gate holds.
-fn step_6_review_and_decide(stack: &Stack, _path: &Path) {
+fn step_6_review_and_decide(stack: &Stack, path: &Path) {
     stack.open_review();
     expand_the_tree(stack);
 
-    // The gate holds fifteen critical rows, and the export says so.
+    // The gate holds the critical rows, and the export says so.
     let strip = stack.strip();
-    assert_eq!(strip.held, 15, "the held count on the strip: {strip:?}");
+    assert_eq!(
+        strip.held, HELD_BEFORE_MERGE,
+        "the held count on the strip: {strip:?}"
+    );
     assert!(
-        stack.js_bool("T.has('.export-blocked', 'Export blocked: 15 held rows need a decision')"),
+        stack.js_bool(&format!(
+            "T.has('.export-blocked', 'Export blocked: {HELD_BEFORE_MERGE} held rows need a decision')"
+        )),
         "the export panel says it is blocked: {}",
         stack.text(".audit-export-panel")
     );
 
-    // STEP MARKER (#1200): merging the "Possible duplicate" row into its carrier belongs here
-    // (see the checklist in the module doc). It is left out because the place holding the two
-    // critical rules cannot be Confirmed with or without a merge (#1200), so the path decides
-    // every held row on its own and rules that one place by name below.
+    // Merge the duplicate: the row marked "Possible duplicate" folds into its carrier at the same
+    // place, said why. The merge settles that row, so one fewer is held and the strip counts one
+    // merged row.
+    open_the_row_of(stack, MERGED_RULE, MERGE_PLACE);
+    assert!(
+        stack.js_bool("T.has('.site-detail', 'Possible duplicate of')"),
+        "the row is marked as a possible duplicate: {}",
+        stack.text(".site-detail")
+    );
+    stack.click(".site-detail-merge", "");
+    stack.wait_for("the merge form", "T.count('.site-detail-merge-form') === 1");
+    stack.enter(".site-detail-merge-form .site-detail-input", MERGE_PLACE);
+    stack.wait_for(
+        "the carrier among the candidates",
+        &format!("T.has('.site-detail-candidate', {})", js_str(CARRIER_RULE)),
+    );
+    stack.click(".site-detail-candidate", CARRIER_RULE);
+    stack.wait_for("the pick", "T.count('.site-detail-candidate.picked') === 1");
+    stack.enter(
+        ".site-detail-merge-form .queue-reason-input",
+        "the same literal is reported by both rules",
+    );
+    stack.click(".site-detail-merge-form .queue-prompt-commit", "");
+    stack.wait_for(
+        "the merge to release a held row",
+        &format!("T.has('.review-strip', 'Held {}')", HELD_BEFORE_MERGE - 1),
+    );
+    assert_eq!(stack.strip().merged, 1, "{:?}", stack.strip());
 
-    // Decide the rest, one by one, as the gate requires: each critical row is confirmed.
+    // Decide the rest, one by one, as the gate requires: every row is Confirmed.
     let mut decided = 0;
-    let mut held = 15;
-    let mut detours: Vec<String> = Vec::new();
+    let mut held = HELD_BEFORE_MERGE - 1;
+    let mut asked_a_reason: Vec<String> = Vec::new();
     while held > 0 {
-        assert!(decided < 15, "more decisions than held rows: {decided}");
+        assert!(
+            decided < HELD_BEFORE_MERGE - 1,
+            "more decisions than held rows: {decided}"
+        );
         let open_rows = stack
             .js("T.count('.site-row.row-held:has(.dec-unresolved)')")
             .as_u64()
@@ -379,6 +416,10 @@ fn step_6_review_and_decide(stack: &Stack, _path: &Path) {
             "the detail pane of an unresolved row",
             "!!document.querySelector('.site-detail') && \
              /Decision\\s*Unresolved/.test(document.querySelector('.site-detail').innerText)",
+        );
+        let place = stack.js_string(
+            "(document.querySelector('.site-detail .site-detail-where, .site-detail') || \
+             {innerText: ''}).innerText.match(/src\\/[\\w\\/.]+:\\d+/g)?.[0] || ''",
         );
         stack.click(".site-detail-actions .pane-dispose", "Confirmed");
         decided += 1;
@@ -392,41 +433,23 @@ fn step_6_review_and_decide(stack: &Stack, _path: &Path) {
             ),
         );
         if stack.js_bool("T.count('.queue-reason-input') > 0") {
-            // STEP MARKER (#1200): a place that holds two critical rules cannot be Confirmed: the
-            // prompt says "This writes no rule records at this place". The operator's only way
-            // through is a closing ruling by name, so the path takes it, for that one place only.
-            // When #1200 is fixed this branch goes and every row is Confirmed.
-            let place = stack.js_string(
-                "(document.querySelector('.site-detail .site-detail-where, .site-detail') || \
-                 {innerText: ''}).innerText.match(/src\\/[\\w\\/.]+:\\d+/g)?.[0] || ''",
-            );
-            println!("#1200 detour at {place}");
+            // The carrier's place question: it names the carrier's rule, writes its ruling by
+            // name and commits with a typed reason. It is the one place that asks, so a question
+            // anywhere else fails the path.
             assert_eq!(
-                place, DETOUR_PLACE,
-                "a Confirmed that writes nothing at a place other than the one #1200 covers"
+                place, MERGE_PLACE,
+                "a reason is asked at a place other than the merged one"
             );
-            detours.push(place);
+            let question = stack.text(".queue-reason-prompt");
             assert!(
-                stack.js_bool(
-                    "T.has('.queue-reason-prompt', 'This writes no rule records at this place')"
-                ),
-                "an unexpected prompt: {}",
-                stack.js_string("T.all('.queue-reason-prompt').map(e => e.innerText).join(' || ')")
+                question.contains(CARRIER_RULE) && !question.contains("writes no rule records"),
+                "the place question names the carrier and writes its ruling: {question}"
             );
-            stack.click(".queue-prompt-cancel", "");
+            asked_a_reason.push(place);
+            stack.enter(".queue-reason-input", CARRIER_REASON);
             stack.wait_for(
-                "the prompt to close",
-                "T.count('.queue-reason-input') === 0",
-            );
-            stack.click(".site-detail-actions .pane-dispose", "Ignored");
-            stack.wait_for(
-                "the ruling question or the reason",
-                "T.count('.queue-reason-input') > 0",
-            );
-            stack.type_into(
-                ".queue-reason-input",
-                "",
-                "the literal is a placeholder key in a sample file",
+                "the question to be committable",
+                "!document.querySelector('.queue-prompt-commit').disabled",
             );
             stack.click(".queue-prompt-commit", "");
         }
@@ -446,9 +469,9 @@ fn step_6_review_and_decide(stack: &Stack, _path: &Path) {
         println!("decision {decided}: {held} still held");
     }
     assert_eq!(
-        detours.len(),
-        1,
-        "exactly one place needs the #1200 detour: {detours:?}"
+        asked_a_reason,
+        vec![MERGE_PLACE.to_string()],
+        "exactly the merged place asks a reason"
     );
     // Nothing is held and the export is on offer.
     stack.wait_for(
@@ -458,7 +481,71 @@ fn step_6_review_and_decide(stack: &Stack, _path: &Path) {
     assert_eq!(stack.js("T.count('.export-blocked')").as_u64(), Some(0));
     let strip = stack.strip();
     assert_eq!(strip.held, 0, "{strip:?}");
-    assert_eq!(strip.merged, 0, "{strip:?}");
+    assert_eq!(strip.merged, 1, "{strip:?}");
+    // The carrier has exactly one live Confirmed record by name, with the typed reason, and the
+    // merge record is still live.
+    let decisions = get_json(&format!(
+        "{}/api/projects/{}/decisions",
+        stack.server, path.project
+    ));
+    let live: Vec<&Value> = decisions["decisions"]
+        .as_array()
+        .expect("the decisions")
+        .iter()
+        .filter(|d| d["revoked_at"].is_null())
+        .collect();
+    assert_eq!(
+        live.iter()
+            .filter(|d| d["state"] == "confirmed" && d["reason"] == CARRIER_REASON)
+            .count(),
+        1,
+        "one Confirmed with the carrier's reason: {decisions}"
+    );
+    assert_eq!(
+        live.iter()
+            .filter(|d| d["state"]["merged_into"].is_string())
+            .count(),
+        1,
+        "the merge record stays live: {decisions}"
+    );
+}
+
+/// How many rows the gate holds before the merge.
+const HELD_BEFORE_MERGE: usize = 15;
+
+/// Open the detail of the row of `rule` at `place` in the opened tree: the rows at one place are
+/// tried in turn until the pane's own stack line shows the rule.
+fn open_the_row_of(stack: &Stack, rule: &str, place: &str) {
+    let rows = stack
+        .js(&format!(
+            "T.all('.site-row').filter(r => (r.querySelector('.col-loc') || r).textContent.includes({})).length",
+            js_str(place)
+        ))
+        .as_u64()
+        .unwrap_or(0);
+    for i in 0..rows {
+        stack.js(&format!(
+            "T.all('.site-row').filter(r => (r.querySelector('.col-loc') || r).textContent.includes({}))[{i}]\
+             .querySelector('.col-loc').click()",
+            js_str(place)
+        ));
+        stack.wait_for(
+            "the detail pane",
+            &format!(
+                "T.has('.site-detail .site-detail-where', {})",
+                js_str(place)
+            ),
+        );
+        // The pane's stack line names the row's own rule between two `>`; a carrier's pane also
+        // lists the rules that match at its place, so the rule's name alone is not enough.
+        if stack.js_bool(&format!(
+            "T.has('.site-detail', {})",
+            js_str(&format!("> {rule} >"))
+        )) {
+            return;
+        }
+    }
+    panic!("no row of {rule} at {place}: {}", stack.page_text());
 }
 
 /// Read one member of the package as text.
@@ -559,14 +646,38 @@ fn step_7_export_the_client_package(stack: &Stack) -> Vec<u8> {
     );
     assert_eq!(inspection["provenance"]["files_scanned"], 19);
 
-    // The decisions file holds the fifteen decisions the operator made (one per held row).
+    // The decisions file holds what the operator decided: one Confirmed per row the gate held
+    // after the merge, and the merge itself.
     let decisions: Value =
         serde_json::from_str(&member_text(&mut archive, "json/decisions.json")).unwrap();
     let decided = decisions
         .as_array()
         .or_else(|| decisions["decisions"].as_array())
         .unwrap_or_else(|| panic!("a decisions list: {decisions}"));
-    assert_eq!(decided.len(), 15, "one decision per held row");
+    let confirmed = decided.iter().filter(|d| d["state"] == "confirmed").count();
+    let merges: Vec<&Value> = decided
+        .iter()
+        .filter(|d| d["state"] == "merged_into")
+        .collect();
+    assert_eq!(
+        (confirmed, merges.len(), decided.len()),
+        (HELD_BEFORE_MERGE - 1, 1, HELD_BEFORE_MERGE),
+        "one Confirmed per held row left after the merge, and the merge: {decisions}"
+    );
+    // Only the carrier's Confirmed carries a typed reason, and the merge points at it.
+    let with_reason: Vec<&Value> = decided
+        .iter()
+        .filter(|d| d["state"] == "confirmed" && d["has_reason"] == true)
+        .collect();
+    assert_eq!(
+        with_reason.len(),
+        1,
+        "exactly one Confirmed has a reason: {decisions}"
+    );
+    assert_eq!(
+        with_reason[0]["site_id"], merges[0]["merged_into"],
+        "the merge points at the carrier that was Confirmed: {decisions}"
+    );
 
     // Every row appears once in the findings JSON and the findings CSV.
     let findings: Value =
