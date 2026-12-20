@@ -425,6 +425,355 @@ fn inspection_with_node_summary(pid: &str, summary: &str) -> InspectionEntry {
     InspectionEntry::from_report(pid, report, InspectionKind::Full)
 }
 
+/// The sub-group of the reviewed tree that holds `key`.
+fn reviewed_subgroup_of(state: &AppState, pid: &str, entry: &InspectionEntry, key: &str) -> String {
+    let (_, reviewed) = crate::edits::routes::review_of(state, pid, entry);
+    reviewed
+        .report()
+        .tree
+        .as_ref()
+        .expect("a tree")
+        .nodes
+        .iter()
+        .find(|n| {
+            n.level == crate::review_tree::NodeLevel::Subgroup && n.members.iter().any(|m| m == key)
+        })
+        .expect("a sub-group holds the row")
+        .id
+        .clone()
+}
+
+/// #1220: a sub-group made by a split exists only in the reviewed tree, and its summary can be
+/// edited like a sealed node's.
+#[tokio::test]
+async fn a_node_made_by_a_split_can_have_its_summary_edited() {
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let pid = state
+        .projects
+        .create("Acme", vec!["acme/app".to_string()])
+        .unwrap()
+        .id;
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    report.gated = false;
+    report.findings = vec![
+        row("SEC-1", "src/a.rs", 10, "let a = secret_a();"),
+        row("SEC-1", "src/b.rs", 20, "let b = secret_b();"),
+    ];
+    report.provenance.started_at = "2026-11-02T10:00:00Z".to_string();
+    report.provenance.finished_at = "2026-11-02T10:00:00Z".to_string();
+    report.attach_tree();
+    let entry = state
+        .inspections
+        .append(InspectionEntry::from_report(
+            &pid,
+            report,
+            InspectionKind::Full,
+        ))
+        .unwrap();
+    let key = entry
+        .report
+        .findings
+        .iter()
+        .find(|f| f.path == "src/a.rs")
+        .unwrap()
+        .site_key
+        .clone();
+    let app = router(state.clone());
+    let base = format!("/api/projects/{pid}");
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("{base}/edits/split"),
+        Some(serde_json::json!({
+            "keys": [key], "subgroup": "special", "reason": "they differ", "by": "zach"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let node = reviewed_subgroup_of(&state, &pid, &entry, &key);
+    assert!(
+        !entry
+            .report
+            .tree
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|n| n.id == node),
+        "the split node exists only in the reviewed tree: {node}"
+    );
+
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("{base}/edits"),
+        Some(serde_json::json!({
+            "key": node, "field": "summary",
+            "new": "The split group's reading.",
+            "reason": "the new group needs its own summary", "by": "zach"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["edit"]["old"], "", "{body}");
+    assert_eq!(
+        body["edit"]["fingerprint_at_edit"],
+        crate::report_export::summary_fingerprint(""),
+        "{body}"
+    );
+
+    let (status, body) = call(&app, "GET", &format!("{base}/review/tree"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == node)
+        .unwrap_or_else(|| panic!("no split node in {body}"));
+    assert_eq!(shown["summary"], "The split group's reading.", "{shown}");
+    assert_eq!(shown["summary_source"], "reviewer", "{shown}");
+    assert_eq!(shown["summary_edit"]["stale"], false, "{shown}");
+}
+
+/// #1220 twin: a node of the sealed tree still has its summary edited, against the model's text
+/// in the reviewed tree.
+#[tokio::test]
+async fn a_sealed_tree_node_can_have_its_summary_edited() {
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let pid = state
+        .projects
+        .create("Acme", vec!["acme/app".to_string()])
+        .unwrap()
+        .id;
+    state
+        .inspections
+        .append(inspection_with_node_summary(&pid, "The model's reading."))
+        .unwrap();
+    let app = router(state);
+    let base = format!("/api/projects/{pid}");
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("{base}/edits"),
+        Some(serde_json::json!({
+            "key": "rule:SEC-1", "field": "summary",
+            "new": "The reviewer's reading.",
+            "reason": "the model missed the shared helper", "by": "zach"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["edit"]["old"], "The model's reading.", "{body}");
+    assert_eq!(
+        body["edit"]["fingerprint_at_edit"],
+        crate::report_export::summary_fingerprint("The model's reading."),
+        "{body}"
+    );
+
+    let (status, body) = call(&app, "GET", &format!("{base}/review/tree"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "rule:SEC-1")
+        .unwrap_or_else(|| panic!("no rule node in {body}"));
+    assert_eq!(shown["summary"], "The reviewer's reading.", "{shown}");
+    assert_eq!(shown["summary_source"], "reviewer", "{shown}");
+    assert_eq!(shown["summary_edit"]["stale"], false, "{shown}");
+}
+
+/// A second summary edit on a node replaces the first: its old value is the screen's text after
+/// the first edit, while its fingerprint is the base text of the reviewed tree.
+#[tokio::test]
+async fn a_second_summary_edit_on_a_node_replaces_the_first() {
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let pid = state
+        .projects
+        .create("Acme", vec!["acme/app".to_string()])
+        .unwrap()
+        .id;
+    state
+        .inspections
+        .append(inspection_with_node_summary(&pid, "The model's reading."))
+        .unwrap();
+    let app = router(state);
+    let base = format!("/api/projects/{pid}");
+    let edit = |new: &str| {
+        serde_json::json!({
+            "key": "rule:SEC-1", "field": "summary",
+            "new": new, "reason": "the wording was wrong", "by": "zach"
+        })
+    };
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("{base}/edits"),
+        Some(edit("First reading.")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("{base}/edits"),
+        Some(edit("Second reading.")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["edit"]["old"], "First reading.", "{body}");
+
+    let (status, body) = call(&app, "GET", &format!("{base}/review/tree"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "rule:SEC-1")
+        .unwrap_or_else(|| panic!("no rule node in {body}"));
+    assert_eq!(shown["summary"], "Second reading.", "{shown}");
+    assert_eq!(shown["summary_edit"]["stale"], false, "{shown}");
+}
+
+/// Old edit files keep working: two summary edits on one node, both fingerprinted from the
+/// model's text, load in order and the second one applies and is not stale.
+#[tokio::test]
+async fn an_old_edit_pair_fingerprinted_from_the_model_text_still_applies_its_second_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let edits_dir = dir.path().join("edits");
+    let mut state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    state.edits = EditStore::at(edits_dir.clone());
+    let pid = state
+        .projects
+        .create("Acme", vec!["acme/app".to_string()])
+        .unwrap()
+        .id;
+    let entry = state
+        .inspections
+        .append(inspection_with_node_summary(&pid, "The model's reading."))
+        .unwrap();
+    let model = crate::report_export::summary_fingerprint("The model's reading.");
+    let path = state.edits.file_for(&pid).unwrap();
+    std::fs::create_dir_all(&edits_dir).unwrap();
+    std::fs::write(
+        &path,
+        serde_json::json!({
+            "project_id": pid,
+            "version": 1,
+            "edits": [
+                {
+                    "id": "edit-000001",
+                    "key": "rule:SEC-1",
+                    "field": "summary",
+                    "old": "The model's reading.",
+                    "new": "First reading.",
+                    "reason": "the model missed the shared helper",
+                    "by": "zach",
+                    "at": NOW,
+                    "run_id": entry.id,
+                    "fingerprint_at_edit": model,
+                },
+                {
+                    "id": "edit-000002",
+                    "key": "rule:SEC-1",
+                    "field": "summary",
+                    "old": "First reading.",
+                    "new": "Second reading.",
+                    "reason": "the wording was wrong",
+                    "by": "zach",
+                    "at": NOW,
+                    "run_id": entry.id,
+                    "fingerprint_at_edit": model,
+                }
+            ],
+            "added": [],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    state.edits = EditStore::at(edits_dir);
+
+    let app = router(state);
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/projects/{pid}/review/tree"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "rule:SEC-1")
+        .unwrap_or_else(|| panic!("no rule node in {body}"));
+    assert_eq!(shown["summary"], "Second reading.", "{shown}");
+    assert_eq!(shown["summary_source"], "reviewer", "{shown}");
+    assert_eq!(shown["summary_edit"]["stale"], false, "{shown}");
+}
+
+/// Discarding an earlier summary edit never makes a later one stale: both were fingerprinted from
+/// the base text of the reviewed tree, so the later one still applies.
+#[tokio::test]
+async fn discarding_an_earlier_summary_edit_leaves_the_later_one_applied() {
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let pid = state
+        .projects
+        .create("Acme", vec!["acme/app".to_string()])
+        .unwrap()
+        .id;
+    state
+        .inspections
+        .append(inspection_with_node_summary(&pid, "The model's reading."))
+        .unwrap();
+    let app = router(state);
+    let base = format!("/api/projects/{pid}");
+    let edit = |new: &str| {
+        serde_json::json!({
+            "key": "rule:SEC-1", "field": "summary",
+            "new": new, "reason": "the wording was wrong", "by": "zach"
+        })
+    };
+    let (status, first) = call(
+        &app,
+        "POST",
+        &format!("{base}/edits"),
+        Some(edit("First reading.")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (status, second) = call(
+        &app,
+        "POST",
+        &format!("{base}/edits"),
+        Some(edit("Second reading.")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    let first_id = first["edit"]["id"].as_str().unwrap().to_string();
+
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("{base}/edits/{first_id}/discard"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = call(&app, "GET", &format!("{base}/review/tree"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "rule:SEC-1")
+        .unwrap_or_else(|| panic!("no rule node in {body}"));
+    assert_eq!(shown["summary"], "Second reading.", "{shown}");
+    assert_eq!(shown["summary_edit"]["stale"], false, "{shown}");
+}
+
 #[tokio::test]
 async fn a_node_summary_edit_shows_on_the_reviewed_report_and_the_tree_and_goes_stale_on_a_rerun() {
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));

@@ -1615,7 +1615,15 @@ impl ScanReport {
     /// follows its target to the target's final key, and the tree is rebuilt from the rows
     /// ([`Self::attach_tree`]). Safe to call again.
     pub fn assign_site_keys(&mut self) {
-        let before: Vec<String> = self.findings.iter().map(|f| f.site_key.clone()).collect();
+        let before: Vec<String> = self
+            .findings
+            .iter()
+            .map(|f| {
+                #[cfg(test)]
+                crate::review_tree::work_count::tick(crate::review_tree::work_count::Site::Keying);
+                f.site_key.clone()
+            })
+            .collect();
         crate::inspections::backfill_site_keys(&mut self.findings);
         // A10: the rows the engine threw out are addressable too (a later decision, the Engine
         // Check), so they carry a site key of their own.
@@ -1623,11 +1631,17 @@ impl ScanReport {
         let moved: std::collections::HashMap<String, String> = before
             .iter()
             .zip(&self.findings)
-            .filter(|(old, f)| !old.is_empty() && **old != f.site_key)
+            .filter(|(old, f)| {
+                #[cfg(test)]
+                crate::review_tree::work_count::tick(crate::review_tree::work_count::Site::Keying);
+                !old.is_empty() && **old != f.site_key
+            })
             .map(|(old, f)| (old.clone(), f.site_key.clone()))
             .collect();
         if !moved.is_empty() {
             for f in &mut self.findings {
+                #[cfg(test)]
+                crate::review_tree::work_count::tick(crate::review_tree::work_count::Site::Keying);
                 if let Some(link) = f.possible_duplicate_of.as_mut() {
                     if let Some(new_key) = moved.get(&link.key) {
                         link.key.clone_from(new_key);
@@ -1856,6 +1870,16 @@ impl SealedReport {
     pub(crate) fn overlaid(&self, change: impl FnOnce(&mut ScanReport)) -> SealedReport {
         let mut copy = self.0.clone();
         change(&mut copy);
+        SealedReport(copy)
+    }
+
+    /// A COPY of this report with the text a run saved before PR 1123 in today's words
+    /// ([`crate::saved_words`]), wrapped as sealed again WITHOUT re-sealing: only engine-written
+    /// sentences change, never a row, a count or a key. The package builder reads this copy, so
+    /// every member of an export prints today's words.
+    pub(crate) fn in_todays_words(&self) -> SealedReport {
+        let mut copy = self.0.clone();
+        crate::saved_words::put_report_in_todays_words(&mut copy);
         SealedReport(copy)
     }
 
@@ -3444,9 +3468,9 @@ pub async fn audit_repos_with_llm_controlled(
                         let unavailable = if clone_blocked {
                             format!("{} before the judge ran", meter.stop_cause())
                         } else {
-                            ai_blocked_reason
-                                .clone()
-                                .unwrap_or_else(|| "deterministic-only scan".to_string())
+                            ai_blocked_reason.clone().unwrap_or_else(|| {
+                                clone_advisory::DETERMINISTIC_ONLY_REASON.to_string()
+                            })
                         };
                         let outcome = clone_advisory::judge_clone_candidates(
                             (run_ai_review && !clone_blocked).then_some(llm),
@@ -3486,7 +3510,7 @@ pub async fn audit_repos_with_llm_controlled(
                             *rid,
                             crate::scan_ledger::RuleTier::Deterministic,
                             false,
-                            Some("deterministic scan deselected for this run".to_string()),
+                            Some(crate::scan_ledger::DETERMINISTIC_DESELECTED_REASON.to_string()),
                             0,
                             0,
                         );
@@ -3517,7 +3541,9 @@ pub async fn audit_repos_with_llm_controlled(
                                 *rid,
                                 crate::scan_ledger::RuleTier::Architectural,
                                 false,
-                                Some("deterministic scan deselected for this run".to_string()),
+                                Some(
+                                    crate::scan_ledger::DETERMINISTIC_DESELECTED_REASON.to_string(),
+                                ),
                                 0,
                                 0,
                             );
@@ -5267,7 +5293,8 @@ mod tests {
     /// H2: a scanned repository's own git configuration can name a command git runs on
     /// `git status` (`core.fsmonitor`). Recording the inspected commit must never run it. The
     /// control step shows whether this git honours the setting: where it does not, the test
-    /// prints SKIPPED and the assertion above proves nothing on that machine.
+    /// prints SKIPPED and the assertion above proves nothing on that machine (and it panics under
+    /// CI, where a git that honours the setting is required).
     #[cfg(unix)]
     #[tokio::test]
     async fn recording_the_commit_never_runs_the_repositorys_fsmonitor_command() {
@@ -5288,6 +5315,7 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         let set = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(&repo)
             .args(["config", "core.fsmonitor", &hook.display().to_string()])
             .status()
@@ -5307,14 +5335,18 @@ mod tests {
         );
 
         // Control: plain `git status` in the same repository does run it.
+        // quiet-git-exempt(fsmonitor-control): plain git ON PURPOSE. This step shows that the
+        // repository's fsmonitor command WOULD fire under an ordinary git; `-c core.fsmonitor=false`
+        // would switch it off and the marker would never appear.
         let _ = std::process::Command::new("git")
             .current_dir(&repo)
             .args(["status", "--porcelain"])
             .output()
             .unwrap();
-        if !marker.exists() {
-            eprintln!("SKIPPED control: this git does not run core.fsmonitor hooks");
-        }
+        crate::test_git::assert_fsmonitor_control_ran(
+            &marker,
+            "recording_the_commit_never_runs_the_repositorys_fsmonitor_command",
+        );
     }
 
     /// A folder with no git history yields no origin and no default branch, never an error.
@@ -9252,6 +9284,7 @@ mod tests {
     /// Helper: run `git init` in `dir` and return the path as a string.
     fn git_init(dir: &std::path::Path) {
         let status = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["init"])
             .current_dir(dir)
             .stdout(std::process::Stdio::null())
@@ -9266,6 +9299,7 @@ mod tests {
     /// `user.email` config needed in a sandboxed test environment).
     fn git_add(dir: &std::path::Path, paths: &[&str]) {
         let status = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .arg("add")
             .args(paths)
             .current_dir(dir)
@@ -9311,6 +9345,7 @@ mod tests {
     /// Run `git add -f` for `paths` (a gitignored link is staged on purpose).
     fn git_add_force(dir: &std::path::Path, paths: &[&str]) {
         let status = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "-f"])
             .args(paths)
             .current_dir(dir)
@@ -9546,6 +9581,7 @@ mod tests {
     /// `user.email` config needed in a sandboxed test environment).
     fn git_commit(dir: &std::path::Path, message: &str) {
         let status = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args([
                 "-c",
                 "user.name=test",

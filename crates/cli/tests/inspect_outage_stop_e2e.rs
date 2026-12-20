@@ -556,6 +556,7 @@ fn stage_fixture(dest: &Path, clones: bool) {
         &["commit", "-q", "-m", "fixture"],
     ] {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dest)
             .args(args)
             .output()
@@ -1019,6 +1020,7 @@ fn plant_a_candidate_pair(ws: &Workspace) {
             &["commit", "-q", "-m", "a candidate pair"],
         ] {
             let out = std::process::Command::new("git")
+                .args(camerata_server::test_git::DETERMINISTIC_GIT)
                 .current_dir(repo.path())
                 .args(args)
                 .output()

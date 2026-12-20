@@ -205,7 +205,7 @@ async fn seed_review_loads_a_fixture_run_with_its_overlays() {
             false_positive: 2,
             tech_debt: 1,
             merged: 1,
-            held: 7,
+            held: 11,
         }
     );
     assert!(shell.group_reviewed);
@@ -243,8 +243,8 @@ async fn seed_review_loads_a_fixture_run_with_its_overlays() {
     let n = |m: Marker| markers.get(&m).copied().unwrap_or(0);
     assert_eq!(
         n(Marker::Held),
-        7,
-        "one row of each held kind, and the two critical secrets nobody decided"
+        11,
+        "one row of each held kind, the two critical secrets and the four highs nobody decided"
     );
     assert_eq!(n(Marker::Escalated), 4, "the queue");
     assert_eq!(n(Marker::OverBudget), 2, "escalated past the budget");
@@ -297,7 +297,7 @@ async fn seed_review_loads_a_fixture_run_with_its_overlays() {
     assert_eq!(report["applied_edit_ids"].as_array().unwrap().len(), 3);
     assert_eq!(report["stale"].as_array().unwrap().len(), 0);
     assert_eq!(report["merges"].as_array().unwrap().len(), 1);
-    assert_eq!(report["held"].as_array().unwrap().len(), 7);
+    assert_eq!(report["held"].as_array().unwrap().len(), 11);
     assert_eq!(report["findings"].as_array().unwrap().len(), 32);
 }
 
@@ -362,7 +362,9 @@ async fn seed_moved_clean_variant_leaves_nothing_held_on_the_earlier_inspection(
     let (state, app) = reopen(&seeded);
     let entries = state.inspections().list(&seeded.project_id);
     assert_eq!(entries.len(), 2);
-    let earlier = &entries[0].id;
+    // The list is newest first: the earlier inspection is the second entry. The latest holds the
+    // highs the move left without a decision (#1133), so reading the first entry would fail.
+    let earlier = &entries[1].id;
     let gate: ExportGateView = get(
         &app,
         &seeded,
@@ -449,6 +451,8 @@ async fn a_node_batch_writes_no_site_record_for_a_merged_without_decision_row() 
         "state": "confirmed",
         "reason": "every query here concatenates a request value",
         "decided_by": "zach",
+        // What the screen read: every site of the sub-group.
+        "seen_members": page.rows.iter().map(|r| r.site_key.clone()).collect::<Vec<_>>(),
     });
     let resp = app
         .clone()
@@ -752,16 +756,29 @@ fn gate_refusals(reviewed: &ReviewedReport) -> Option<Vec<Held>> {
                     let Some(mut reason) = reason_of(outcome.check) else {
                         continue;
                     };
-                    // One check covers two reasons; the problem's words say which.
-                    if reason == HoldReason::CriticalWithoutDecision && p.message.contains("unsure")
-                    {
-                        reason = HoldReason::UnsureWithoutDecision;
+                    // One check covers three reasons; the problem's words say which.
+                    if reason == HoldReason::CriticalWithoutDecision {
+                        if p.message.contains("unsure") {
+                            reason = HoldReason::UnsureWithoutDecision;
+                        } else if p.message.contains("shown at high severity") {
+                            reason = HoldReason::HighWithoutDecision;
+                        }
                     }
                     if let Some((path, line)) = p.location.rsplit_once(" line ") {
                         rows.push((reason, path.to_string(), line.parse().unwrap()));
                     }
                 }
             }
+            // A major or unsure row another check also refuses is one held row, under that
+            // check's reason, as the panel lists it (#1133): one decision clears both.
+            let held_otherwise: std::collections::HashSet<(String, usize)> = rows
+                .iter()
+                .filter(|(reason, _, _)| !reason.needs_own_decision())
+                .map(|(_, path, line)| (path.clone(), *line))
+                .collect();
+            rows.retain(|(reason, path, line)| {
+                !reason.needs_own_decision() || !held_otherwise.contains(&(path.clone(), *line))
+            });
             Some(sorted(rows))
         }
         Err(other) => panic!("the package could not be assembled: {other}"),

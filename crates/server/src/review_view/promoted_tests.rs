@@ -8,11 +8,12 @@ use camerata_api_types::review::{EscalationCandidate, EscalationReason};
 use super::test_support::{compose, row, sealed, Stores, RUN};
 use crate::report_export::apply_overlay;
 
-/// Three rules at `src/a.rs:5` (best first: SEC-A high, SEC-B medium, SEC-C low), each an
-/// escalation candidate.
+/// Three rules at `src/a.rs:5` (best first by rank: SEC-A, SEC-B, SEC-C), each an escalation
+/// candidate. No row is major (critical or high): a major head needs a decision of its own and a
+/// place ruling leaves it out (#1133), and these stories are about a place ruling on its carrier.
 fn place() -> crate::onboard::SealedReport {
     let rows = vec![
-        row("SEC-A", "src/a.rs", 5, "high"),
+        row("SEC-A", "src/a.rs", 5, "medium"),
         row("SEC-B", "src/a.rs", 5, "medium"),
         row("SEC-C", "src/a.rs", 5, "low"),
     ];

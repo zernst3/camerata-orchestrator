@@ -2418,6 +2418,7 @@ mod tests {
         write(dir.path(), "vendor/dep/lib.js", "var a;\n");
         let git = |args: &[&str]| {
             let ok = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .args(args)
                 .current_dir(dir.path())
                 .status()
@@ -2583,6 +2584,7 @@ mod tests {
         let root = dir.path();
         let git = |args: &[&str]| {
             let status = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .args(args)
                 .current_dir(root)
                 .status();
@@ -2776,7 +2778,7 @@ mod tests {
         let root = dir.path();
         let git = |args: &[&str]| {
             matches!(
-                std::process::Command::new("git").args(args).current_dir(root).status(),
+                std::process::Command::new("git").args(crate::test_git::DETERMINISTIC_GIT).args(args).current_dir(root).status(),
                 Ok(s) if s.success()
             )
         };
@@ -3313,6 +3315,7 @@ mod tests {
         let root = dir.path();
         let git = |args: &[&str]| {
             let status = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .args(args)
                 .current_dir(root)
                 .status();
@@ -3708,7 +3711,7 @@ mod tests {
         let root = dir.path();
         let git = |args: &[&str]| {
             matches!(
-                std::process::Command::new("git").args(args).current_dir(root).status(),
+                std::process::Command::new("git").args(crate::test_git::DETERMINISTIC_GIT).args(args).current_dir(root).status(),
                 Ok(s) if s.success()
             )
         };
@@ -4163,6 +4166,7 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let run = |root: &std::path::Path, args: &[&std::ffi::OsStr]| {
             let out = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(root)
                 .args(args)
                 .output()
@@ -4187,6 +4191,7 @@ mod tests {
         let blob = {
             use std::io::Write;
             let mut child = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(root)
                 .args(["hash-object", "-w", "--stdin"])
                 .stdin(std::process::Stdio::piped())
@@ -4262,6 +4267,7 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let git = |args: &[&std::ffi::OsStr]| {
             let out = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(root)
                 .args(args)
                 .output()
@@ -4280,6 +4286,7 @@ mod tests {
         let blob = {
             use std::io::Write;
             let mut child = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(root)
                 .args(["hash-object", "-w", "--stdin"])
                 .stdin(std::process::Stdio::piped())
@@ -4387,6 +4394,7 @@ mod tests {
     fn git_init_and_add(root: &std::path::Path) {
         for args in [&["init", "-q"][..], &["add", "."][..]] {
             let ok = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .args(args)
                 .current_dir(root)
                 .status()
@@ -4521,6 +4529,7 @@ mod tests {
         write(root, ".gitignore", "seeds/\n");
         git_init_and_add(root);
         let out = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(root)
             .args(["add", "-f", "seeds/alias.rs"])
             .output()

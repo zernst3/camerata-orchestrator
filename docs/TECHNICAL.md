@@ -714,32 +714,40 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   (`AuthTokenService.ts` is `QualifiedKeyOrTokenName`, `localStorageKeys.ts` is
   `UnsureKeyOrTokenName`), accepted on review round 1 of PR 1015. `names::words` splits on every ASCII character that is not a letter
   or digit, and `meaningful_words` drops `COPY_MARKER_WORDS` (`copy`, `bak`, `backup`, `old`,
-  `orig`, `tmp`, `swp`) and words of digits at the end. **Digits (#1026).** Every check of a
-  word against `SECRET_WORDS`, `KEY_OR_TOKEN_WORDS`, `KEY_QUALIFIERS`, `QUALIFIED_WORDS` or
-  `KEY_FOLDER_WORDS` goes through `names::is_one_of`, which reads the word without the digits
-  joined to its end (`base_word`; a word of digits only is kept), and a joined qualifier may carry
-  digits before the key word (`is_joined_qualified_word`): `api_key2.txt` and `token2.txt` are
-  `KeyOrTokenNamedFile`, `api_key2.py` and `oauth2_token.py` are `QualifiedKeyOrTokenName`,
-  `prod-secrets2.js` is `SeparatedSecretName`, and the folder `secrets2` is a `SecretFolder`
-  (pinned as the weaker rule before #1026). `key2value.txt`, `monkey2.txt` and `token2.rs` are
-  copied. The exact-name rules (`.env`, `.envrc`, `SSH_KEY_NAMES`) read a joined digit as part of
-  the name, as pinned on PR 949, so `id_rsa2.md`, `.envrc2.md` and `prod.env2` are copied. On the
-  folded name: `EnvFile` is `.env`
+  `orig`, `tmp`, `swp`) and words of digits at the end. **Digits (#1026, PR 1033 review).** Every
+  check of a word against `SECRET_WORDS`, `KEY_OR_TOKEN_WORDS`, `KEY_QUALIFIERS`,
+  `QUALIFIED_WORDS`, `KEY_FOLDER_WORDS`, `ENVIRONMENT_WORDS` or `COPY_MARKER_WORDS` goes through
+  `names::is_one_of`, which reads the word without the digits joined to its end (`base_word`; a
+  word of digits only is kept), and a joined qualifier may carry digits before the key word
+  (`is_joined_qualified_word`): `api_key2.txt` and `token2.txt` are `KeyOrTokenNamedFile`,
+  `api_key2.py` and `oauth2_token.py` are `QualifiedKeyOrTokenName`, `prod-secrets2.js` is
+  `SeparatedSecretName`, `secrets-prod2.js` and `token-prod2.js` stay out beside their
+  environment word and the folders `secrets2`, `secrets-prod2` and `secrets_backup2` are
+  `SecretFolder`. `key2value.txt`, `monkey2.txt` and `token2.rs` are copied. A digit joined to an
+  exact name counts as the same name (the product owner's ruling on the PR 1033 review):
+  `.env2`, `.envrc2`, `prod.env2`, `id_rsa2` and `.netrc2` stay out like `.env`, `.envrc`,
+  `prod.env`, `id_rsa` and `.netrc` (`is_name_with_suffix` skips digits after the name and
+  `is_exact_name` accepts digits after it; `.ssh2`, `.gnupg2` and `.aws2` folders stay secret
+  folders), while `id_rsa2.pub` is copied. On the folded name: `EnvFile` is `.env`
   followed by the end or a character that is not a letter or digit (`is_name_with_suffix`:
   `.env-production`, `.env~`, `.env copy`; `.envoy.yml` is copied), and since #1004 direnv's
   `.envrc` the same way (`.envrc.local`) and any name with the `env` extension (`prod.env`,
   `app.env`; checked last, so `secret.env` keeps `SecretNamedFile`); since #1026
-  `is_dotted_env_name` also reads a part after a dot that is `env` followed only by words of
-  `ENVIRONMENT_WORDS` or `COPY_MARKER_WORDS` and numbers, after any separator (`prod.env.bak`,
-  `prod.env~`, `app.env.local`, `app.env.production`, `prod.env (1)`, `app.env-staging`), while
-  any other word after it keeps the name copied (`README.env.md`, `app.env.example`,
-  `config.env.ts`); `SSH_KEY_NAMES` widens
-  `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix
-  (`id_rsa.bak`, `id_ed25519_work`), unless the name ends in `.pub`. `credential` counts as
-  `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in `SECRET_WORDS`
-  (`gcp-credential.json`, `aws.credential.js`). `separated_secret_name` reads the other
-  separators as a dot: a first part whose meaningful words end in a word of `SECRET_WORDS`, with
-  no code role word in it (`prod-secrets.js`, `aws_credentials.py`, `prod-secrets (1).js`;
+  `is_dotted_env_name` also reads a part at or after a dot that is `env` followed only by words
+  of `ENVIRONMENT_WORDS` or `COPY_MARKER_WORDS` and numbers, after any separator (`prod.env.bak`,
+  `prod.env~`, `app.env.local`, `app.env.production`, `prod.env (1)`, `app.env-staging`). Since
+  the PR 1033 review a suffix that is not a source code extension or a word of
+  `ENV_TEMPLATE_WORDS` (`md`, `example`, `sample`, `template`, `dist`, `defaults`, `tpl`) is an
+  env file too (`app.env.test`, `app.env.ci`, `app.env.save`, `app.env.txt`), while `README.env.md`,
+  `app.env.example`, `app.env.sample`, `prod.env.js` and `config.env.ts` stay copied. When `env`
+  comes first it counts only with an environment or copy word after it (`env.local`, `env.prod`,
+  `env.backup`), so a bare `env` and `environment.ts` stay copied; `SSH_KEY_NAMES` widens
+  `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix (`id_rsa.bak`,
+  `id_ed25519_work`) or a joined digit (`id_rsa2`), unless the name ends in `.pub`. `credential`
+  counts as `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in
+  `SECRET_WORDS` (`gcp-credential.json`, `aws.credential.js`). `separated_secret_name` reads the
+  other separators as a dot: a first part whose meaningful words end in a word of `SECRET_WORDS`,
+  with no code role word in it (`prod-secrets.js`, `aws_credentials.py`, `prod-secrets (1).js`;
   `test_credentials.py` is copied), or any secret word beside one of `ENVIRONMENT_WORDS` (`prod`,
   `production`, `dev`, `development`, `staging`, `stage`, `local`, `live`, `qa`, `uat`, `preprod`,
   `sandbox`) is `SeparatedSecretName`, unsure; a name that only starts with a secret word or holds
@@ -748,18 +756,21 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   with no source code extension is `KeyOrTokenNamedFile` (`api_key.sh`, a bare `token`,
   `service-account-key.json`); on a source file, as or inside a dotted part or beside an
   environment word, it is `UnsureKeyOrTokenName` (`prod.token.js`, `prod-token.js`; `token.rs` and
-  `cache_key.rs` are copied). **Qualifiers (#1004).** On a source file, a word of `KEY_QUALIFIERS`
-  (`api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
-  `service`, `account`, and since the product owner's ruling on #1026 `secret`, `ssh`, `jwt`,
-  `client`, `session` and `oauth`: `secret_key.py`, `secretKey.js`, `api_secret_key.py`,
-  `ssh_key.py`, `jwt_key.ts`, `client_token.js`, `session_token.py`, `oauth_token.py`) right before `key`, `keys`, `token` or `tokens` within one dotted part of
-  the stem, or joined to it as one word, is `QualifiedKeyOrTokenName`, unsure
-  (`qualified_key_or_token_name`: `api_key.py`, `access_token.js`, `private-key.ts`,
-  `authtoken.js`, `apiKey.ts`, `api_key.service.ts`). A qualifier after the word or in another
+  `cache_key.rs` are copied). **Qualifiers (#1004, PR 1033 review).** On a source file, a word of
+  `KEY_QUALIFIERS` (`api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`,
+  `bearer`, `service`, `account`, since the product owner's ruling on #1026 `secret`, `ssh`,
+  `jwt`, `client`, `session` and `oauth` and since the PR 1033 review `encryption` and `id`:
+  `secret_key.py`, `secretKey.js`, `api_secret_key.py`, `ssh_key.py`, `jwt_key.ts`,
+  `client_token.js`, `session_token.py`, `oauth_token.py`, `encryption_key.py`, `id_token.py`)
+  right before `key`, `keys`, `token` or `tokens` within one dotted part of the stem, or joined
+  to it as one word, is `QualifiedKeyOrTokenName`, unsure (`qualified_key_or_token_name`:
+  `api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`, `apiKey.ts`,
+  `api_key.service.ts`). A plural qualifier reads as its singular (`is_qualifier_word`:
+  `sessions_token.py`, `sessionstoken.py`). A qualifier after the word or in another
   dotted part is not read (`token_auth.py`, `token.service.ts` and `TokenService.ts` are copied).
   A joined word (`privatekey`) on a file with no source code extension is a key word for
   `KeyOrTokenNamedFile`. `folder_rule` reads a folder name the same way: `.ssh`, `.gnupg` and
-  `.aws`, a secret word that is the whole name, in a dot folder, the last meaningful word or beside
+  `.aws` (with a joined digit read as the same name), a secret word that is the whole name, in a dot folder, the last meaningful word or beside
   an environment word (`secrets`, `.secrets`, `k8s-secrets`, `secrets_backup`, `credentials_2024`,
   `secrets-prod`), and a dot folder with a key or token word (`.keys`, `.api-keys`) give
   `SecretFolder`; any other folder name holding `secret` or `credential` (`secrets.d`,
@@ -2632,7 +2643,7 @@ sites because it needs the corpus) names the corpus domains of the rules that ra
 through `category_display_label`. A repo where none ran says "Rules applied: none ran on this
 repository."; an export without the rule library says the line is not stated rather than guess.
 It is a statement, not a gap: `CoverageGapsJson::is_empty` ignores it, the PDF prints it as
-plain lines under "Checked against:" above the "Coverage, not reviewed this scan" card (which it
+plain lines under "Checked against:" above the "Coverage, not reviewed in this inspection" card (which it
 never opens), and the workbook writes it as a row of Rules checked (Area "Rules applied", the repo,
 the areas), never on Not checked, so a clean run keeps "Everything in scope was checked.". A run
 with no rule rows says "No rules were recorded as checked for this inspection." above its Rules
@@ -3770,6 +3781,129 @@ from the new section and the one "Model stages" Key term (the PDF's Key terms pa
 rows and the Glossary's row count on Start here). To regenerate the fixture, run that function over
 the saved runs on the base build (last made on `feat/audit-report-export` at 6982894a).
 
+#### Reviewed, never "signed off" (#1107)
+
+In a security report "signed off" reads to a client or an investor as an attestation that the code
+is secure, which the report does not make. What is true is that the preparer reviewed the report
+and its findings and issues it as of a date, so every text a client reads says "reviewed". The PO
+ruled the sentences on #1107 (issue body, then comment 7644926187, which wins over the body):
+
+- **The PDF's closing block** (`templates/audit_report.typ`, gated on the same `is_draft` as the draft
+  banner). A reviewed run: "Prepared and reviewed by: <name>", then the dated line unchanged (the
+  version's sealed date, `cover.version_dated`). An unreviewed draft: "Prepared by: <name>
+  (unreviewed draft)".
+- **The next steps** (`counts_prose::next_steps`, the PDF and `methodology.next_steps` in the data).
+  Client text says "inspection", never "scan": the retest "re-inspects the repo" (or "the repos") and
+  "writes a short addendum showing which items are closed", and ongoing coverage is "a monthly
+  inspection of what changed". The release gate rebuilds a released client package's next steps
+  from the counts (`release_gate/counts_check.rs`), so `camerata release-gate` refuses a released
+  package an older build made with the old words.
+- **The Fix tier's evidence comment on a pull request** (`evidence::render_pr_markdown`). The status
+  line is ":x: **Review blocked:** a critical security finding must be resolved first.",
+  ":white_check_mark: **Reviewed** by <name> at <time> (run <id>)" with ". Note: <note>" after it when
+  the reviewer left one, or ":hourglass: **Waiting for review** by the architect." The scoped
+  summary line ends ", **including CRITICAL findings that block review**". None has a dash. The
+  `Controls satisfied: <codes>` line is gone: naming compliance controls as "satisfied" is a framework
+  claim, and the claim rules allow none until the mappings are verified. The evidence record keeps
+  its control mapping (`EvidenceSignOff::controls`, part of the content hash); only the line goes.
+
+Internal identifiers (`sign_off`, `SignOff`, `is_sign_off_blocked`, the `sign_off` event kind and the
+`/api/runs/:id/sign-off` route) are unchanged. The operator's own labels in the app ("Sign off this
+run", "Needs sign-off") change in a later story (#1108). Tests: `report_export/reviewed_wording_tests.rs`
+(the template as source and as rendered PDF text, both states and the next steps for one repo and
+for several), `evidence_pr_comment_tests.rs` (every status line, the note, the removed line and
+no "sign off" in any state) and `release_gate/reviewed_wording_package_tests.rs` (a real draft and a
+real reviewed package, released through the gate with a compiled PDF: no member, read as the client
+reads it, holds the old words).
+
+#### "Inspection", never "scan", in client text (#1129)
+
+The report calls the work an inspection, so no fixed sentence a client reads says "scan", "rescan"
+or "scanned". Sentences built at export: the zero-row summary (`counts_prose`, "The inspection found
+no problems to review in this run."), both disclaimers (`marking.rs`, "at the time of the
+inspection"), `NO_PREVIEW_TOOL_LINE` and the static-analysis line in the summary's failed passes,
+the dependency-audit and file-limit lines (`coverage_gaps.rs`), the cover's count label
+(`P_FILES_SCANNED`, now "Files inspected"; the constant and the `files_scanned` JSON key keep their
+names) and the template's fixed text (the dependency card, the dirty-tree note and the "Coverage, not
+reviewed in this inspection" card). Sentences written during the inspection and saved with the run:
+the preview tool's row detail (`scan_tools::parsers::preview_finding`), the observed-convention
+row (`conventions.rs` and `ai_audit/routing.rs`, "Zero violations were observed in this inspection.")
+and the two runtime feed notes (`runtime_audit.rs`). The Supabase RLS checker's note on a
+platform-managed table (`camerata-checks` `supabase/rls_checker.rs`, "This inspection cannot confirm
+the live RLS state ...") becomes the row's detail word for word, so it says "inspection" too (PR 1123
+round 5). The reasons a rule did not run, which the
+workbook's rules sheet, the not-checked CSV and JSON and the not-assessed rows print, say
+"inspection" too (#1129 round 4): the router's notes (`ai_audit::no_files_note`, "this inspection's
+file set"), the clone judgment's rows and reasons (`onboard/clone_advisory.rs`, with
+`DETERMINISTIC_ONLY_REASON`), its two ledger notes (`ADVISORY_UNAVAILABLE_NOTE`,
+`ADVISORY_PARTIAL_NOTE`), the deselected reason (`DETERMINISTIC_DESELECTED_REASON`), the tool that
+was never invoked (`routes/scan_jobs.rs`) and the placeholder for a rule that recorded no reason
+(`NOT_RUN_PLACEHOLDER`, written at export). The ledger and the integrity gate match some of these by
+text in saved runs, so this is the expand half of an expand-then-contract change: the readers take
+today's words and the words a saved run carries (`ADVISORY_*_NOTE_BEFORE_1129`,
+`is_advisory_note`, `is_out_of_scope_skip`) and a saved run classifies as it did
+(`scan_ledger/saved_words_tests.rs`). The old words are dropped from the readers once no saved run
+carries them. A saved run keeps its old words, but its export prints today's (PR 1123 round 5:
+exporting an earlier inspection is a bar step, A10). `saved_words::BEFORE_THIS_BUILD` lists each
+saved sentence or phrase word for word with today's words, and `saved_words::put_report_in_todays_words`
+applies it to a copy of the report: every finding's detail, a not-assessed row's reason and snippet
+(its site key is fixed first, so the row keeps its decisions), the coverage notes, the run's
+messages and the ledger's skip reasons, coverage notes and reader notes
+(`ScanLedger::put_saved_texts_in_todays_words`). `build_product_package_with_stem` reads every
+member from that copy (`ReviewedReport::in_todays_words` and `SealedReport::in_todays_words`) and
+`report_export::sanitize_report_findings` applies it as well. The saved data's shape is unchanged
+and the stored run is never rewritten. `release_gate/reviewed_wording_package_tests.rs`
+(`an_inspection_saved_before_this_build_exports_in_todays_words`) releases a saved run that carries
+each old sentence and refuses any "scan" word in the package; its guard report also carries the
+RLS checker's real row (`audit_architectural` over a `storage.objects` policy), so a detector
+message that says "scan" fails it. The ledger's coverage notes for the operator (`CONFIG_GATED_NOTE`,
+`INCOMPLETE_SCAN_NOTE`) are not client text and keep their words. Tests: `report_export/inspection_wording_tests.rs` (every sentence built
+at export, and the printed template refuses the words through `scan_words`), the producer tests
+beside each saved sentence, and `release_gate/reviewed_wording_package_tests.rs`, which refuses the
+words in every member of a released draft and reviewed package (JSON by values, so key names such
+as `files_scanned` are not client text).
+
+#### Every major problem is shown and decided (#1133)
+
+A "major problem" is one rated critical or high. The report promises that a person was shown every
+major problem and every unsure one and decided it, so the review, the gate and the report all read
+the same two tiers:
+
+- **The review budget** (`EscalationReason::may_exceed_budget` in `api-types/src/review.rs`, used by
+  `review_tree.rs` and `scan_ledger.rs`). A high row goes past the budget for every reason a critical
+  row does (the allowed set, `unauthenticated_reach` included). Unverified evidence still goes past at
+  any severity, and a doubt reason (`needs_more_code`, for one) never does, at critical or at high.
+  The ledger's escalation sentence says "at high or critical" for every reason but unverified
+  evidence.
+- **The release gate** (`release_gate/needs_decision.rs`). Check 12 refuses a row shown at critical
+  or at high (`Why::of_severity` over the row's stored severity, or the tier the exports show it at,
+  `xlsx_export::shown_major_site_ids_of`) and a row the finder was unsure of, with no reviewer
+  decision. The #611 exception is unchanged: a decision on a Fix or a rule group covers the rows it
+  lists, a rule, area or place decision does not, and a severity edit on the row counts as its
+  decision whichever way it moved. The check's label is "reviewer decision on major and unsure
+  findings"; its id (`CriticalOrUnsureWithoutDecision`) and function name are unchanged.
+- **The flag** (`ReportCounts::every_major_and_unsure_decided`, renamed through the code from
+  `every_critical_and_unsure_decided`). It is computed at export and nothing stores it, but a
+  released package's counts file carries it, so the field keeps `#[serde(alias =
+  "every_critical_and_unsure_decided")]` and an older package still reads.
+- **The app** (`HoldReason::HighWithoutDecision`, "high, no decision"). The held list, the export
+  panel's count and the tree's left-out rows count highs with criticals and unsure rows
+  (`HoldReason::needs_own_decision`). A row another check already holds, a merge with no decision
+  record included, is listed once, under that check's reason.
+- **The report.** The PDF methodology says "Every major problem (each one rated critical or high)
+  and every problem the review marked unsure was shown to me and decided, on its own or together
+  with the other problems of its fix." The workbook's review sentence and the Review budget glossary
+  entry say "Every place with a major problem and every place the review marked unsure". The
+  Glossary has a key term "Major problem: a problem rated critical or high." The fix order, the one
+  line per task sheet and the severity labels still name the tiers.
+
+Tests: `release_gate/major_decision_tests.rs` (an undecided high refused and named, decided by a
+decision, a severity edit or a Fix or rule group decision, the export panel, the shown tier and the
+flag), `report_export/major_wording_tests.rs` (the exact sentences and the key term),
+`ui-core/src/major_problem_tests.rs` (the app's words and the bulk action) and the rank tests in
+`review_tree/rank_tests.rs`. The review-demo seed holds its undecided highs in the base variant and
+decides them in the clean one.
+
 ### The report seal
 
 `ScanReport::seal()` returns a `SealedReport` - a `Deref`-only newtype over
@@ -4368,6 +4502,12 @@ against a runaway bill, not a saving, so it fails loudly:
   agree (`verify_readme_provenance`). No cost number is exported;
   `tests/stage_telemetry_not_exported.rs` pins that the efficiency set and the cap
   record change nothing in `report.json` or `json/inspection.json`.
+  That test scans the export for the telemetry's figures and names. The export also carries
+  the build's commit hash (`engine_commit`), which a build chooses and no test controls, and a
+  hash can hold a probe's digits by chance (`4321`, #1067). The scan removes that one exact
+  hash before it looks, and nothing else, so every term is still searched for in the rest of
+  the export; two tests in the same file pin that a hash full of probe digits is not a leak
+  and that a real leak beside it is still found.
 - **Desktop app.** The scan settings have a "Spend limit (USD)" field (blank = none),
   sent as `max_cost_usd` on the audit request. A value that is not a positive number
   stops the scan from starting and says why. The results screen shows an
@@ -4906,8 +5046,8 @@ fetch seam (`FeedFetcher`), per-item cache and `MAX_CACHE_AGE_DAYS` as KEV and E
 runtimes)` lines. NVD's anonymous rate limit is respected (`NvdPolicy`: requests six seconds apart,
 back-off on 403, 429 and 503 honouring `Retry-After`, one shared 75 s budget) and exhausting it is an
 ordinary failed fetch, never a failed scan. A feed that cannot be fetched produces the Coverage
-lines "Runtime end-of-life data unavailable in this scan" and "Runtime vulnerability data
-unavailable in this scan", and a clean runtime produces no finding and no claim. The two rules are
+lines "Runtime end-of-life data unavailable in this inspection" and "Runtime vulnerability data
+unavailable in this inspection", and a clean runtime produces no finding and no claim. The two rules are
 emit-only (`inspectable = false`): they never enter the AI pass or the scan ledger, so they can
 never be listed as verified clean. The pass runs before `enrich_dependency_findings` at each of the
 two scan call sites (`start_audit_job` and `camerata inspect`). Tests use the recorded fixtures under `crates/server/tests/fixtures/runtime_audit/` and no network.
@@ -5341,7 +5481,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 9 | reviewer decision on restored findings | a finding the engine threw out and the reviewer put back is decided before it ships (A12 item 2) |
 | 10 | reviewer decision on split-out problems | a problem split out of one the reviewer ruled out has a decision of its own |
 | 11 | reviewer correction on flagged findings | a site the Engine Check said No to carries a correction, a decision or a later edit. An Engine Check file that cannot be read refuses too. (The README's label does not say Engine Check: it never appears in a client output.) |
-| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the critical and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A critical or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin, hold no rule or come from a corpus that did not load in full when the inspection started (#628, the refusal names the file) are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
+| 12 | reviewer decision on major and unsure findings | every finding shown at critical or high severity (a major problem, #1133) and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical or high at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the major and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A major or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin, hold no rule or come from a corpus that did not load in full when the inspection started (#628, the refusal names the file) are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
 | 13 | confidentiality marking | every workbook sheet's footer carries the confidentiality line naming the client, and it is the PDF's line |
 | 14 | manifest | every manifest hash equals the archive member's hash and every member is listed. A client package whose manifest records an incomplete run is refused. |
 | 15 | provenance | an internal package's README provenance lines equal the manifest's. A client package's README carries none of them. |
@@ -5356,7 +5496,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 warn tier (`GateReport::is_clean`). An internal package released with `release_internal`
 (`allow_incomplete` in `gate_report`) skips the checks that wait on a reviewer or on client facing
 text: reviewer decision on unverified evidence (7), on restored findings (9), on split-out problems
-(10), on flagged findings (11), on critical and unsure findings (12), on split rules (17), the junk
+(10), on flagged findings (11), on major and unsure findings (12), on split rules (17), the junk
 content part of finding content (6), client text style (19), and the incomplete run refusal inside the
 manifest check (14). It still applies secrets, dataset set, dataset parity, row parity, counts, the
 tool claim part of finding content, decision records behind merged rows (8), confidentiality marking,
@@ -5378,8 +5518,8 @@ never client data. The fix is the corpus and a new inspection: the rules that di
 ran. An internal export is refused the same way. Section 14 has the read side.
 
 **The headless export.** `camerata inspect` has no reviewer, so its package carries no decisions
-(`json/decisions.json` holds none). A client export with any critical, unsure, unverified, restored,
-split-out or split-rule row is therefore refused by the gate and `inspect` exits 3 by design: those rows
+(`json/decisions.json` holds none). A client export with any major (critical or high), unsure,
+unverified, restored, split-out or split-rule row is therefore refused by the gate and `inspect` exits 3 by design: those rows
 need a decision that only the review screen can record. An internal run (`--internal`) is released with
 `release_internal` and skips those checks.
 
@@ -5736,7 +5876,7 @@ shared helper.
 **Proofs.** `crates/cli/tests/inspect_clean_container_e2e.rs` runs the real binary with only basic
 utilities, a stand-in `claude` and recorders of "the user's own" tools on `PATH`; the CI job "Clean
 container inspection" (`scripts/ci-clean-container-inspection.sh`) runs it in a bare `ubuntu:24.04`
-image with no `python3`, `node`, `git`, `typst` or `ruff`, its PDF rendered by the official Typst
+image (fetched from `mirror.gcr.io`, Google's Docker Hub mirror, same digest, because Docker Hub throttles GitHub's runners) with no `python3`, `node`, `git`, `typst` or `ruff`, its PDF rendered by the official Typst
 release installed through its real pin. The real first-run download and checksum check is the
 on-demand `real_first_run_provision` test (`--ignored`, needs the network).
 
@@ -6703,6 +6843,10 @@ environment is never a source.
   the app share this code, so their exports agree (#568). Tests:
   `inspect_resume_e2e.rs` (`with_no_calibration_pick_the_export_names_the_default_model_calibration_ran_on`)
   and `inspect_model_source.rs` (no call, no model named).
+  Each model's `role` in the manifest's `models` is client text: "the inspection",
+  "calibration" or "the clone judge" (`ManifestProvenance::with_models_from`), and the README's
+  line reads "Model (the inspection): ..." (#1129 round 4; runs exported before said "the scan").
+  The field names and the data shape are unchanged.
 * On a resume, the group review model is kept at what the run started on (`hold_group_review_model`).
   An explicit different one is refused: "this run's group review is on X, and this resume asks for
   Y. The stored group review replies came from X, so resume it with the same model, or start a new
@@ -6924,9 +7068,9 @@ candidates and makes no model call.
 **Reasons that may exceed the budget** (`over_budget_reasons`, the "May exceed the budget"
 checkboxes): the default set is `unauthenticated_reach`, `secret_exposure`, `data_loss`,
 `cross_tenant`, `authorization_bypass`, `injection` and `evidence_unverified`. A candidate goes over
-only if its reason is in the set and its severity is critical, or high for the reasons of
-`is_severe_at_high` (all of them except unauthenticated reach). `evidence_unverified` always goes
-over, at any severity, whatever the stored set says.
+only if its reason is in the set and it is a major problem: its severity is critical or high, for
+every reason in the set (#1133; before it, unauthenticated reach went over only at critical).
+`evidence_unverified` always goes over, at any severity, whatever the stored set says.
 
 **A serious held row always rises** (`EscalationCandidate::rises_when_held`). A candidate whose row
 is held for a decision, at high or critical ordering severity, with one of the six security reasons
@@ -7914,7 +8058,7 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
 | `runs/<run-id>/rule-candidates.json` | the rule candidate list (section 6p): written beside `report.json` every time the report is saved. Operator-only, never in an export |
 | `runs/<run-id>/finder-rooms/`, `finder-traces/` | agent finder, CLI transport |
-| `scan-mirrors/` | the scan's private copies of each repository (`scan_mirror.rs`): every external tool runs on a mirror, never on the checkout. Removed after the scan; a test process gets a temp folder instead. Each run folder names the repository it copies in `source-path`, and deleting a checkout's source deletes its mirrors in every state folder (issue 717). The purge never follows a link (a linked `scan-mirrors` or staging folder, or any path resolving outside the state folder, is recorded as failed), skips a mirror whose scan is alive (`Skipped`) and records mirrors that name no repository and every `.state-removing-*` as one `UntraceableCopy` item holding a count; their paths go to the log only. Resume does not read an existing mirror, so none needs protecting from a purge |
+| `scan-mirrors/` | the scan's private copies of each repository (`scan_mirror.rs`): every external tool runs on a mirror, never on the checkout. Removed after the scan; a test process gets a temp folder instead. A scan killed outright (a crash, a force quit or a power loss) leaves its mirror behind, so `serve()` removes every leftover run folder at start (`scan_mirror::sweep_leftover_at_start`, whatever its age, before any scan can begin) and a later scan's mirror build removes run folders older than 24 hours (`sweep_stale`). Neither touches a mirror a live run holds: a folder this process holds (a registry of held run folders, since a restarted server may reuse the process id in the folder's name) or one named for another process that is still running. A folder named for this process's own id that it does not hold is a dead run's. `scan_mirror_kill_sweep_e2e` kills a real scan with SIGKILL while osv-scanner runs on its mirror and starts the real server. Each run folder names the repository it copies in `source-path`, and deleting a checkout's source deletes its mirrors in every state folder (issue 717). The purge never follows a link (a linked `scan-mirrors` or staging folder, or any path resolving outside the state folder, is recorded as failed), skips a mirror whose scan is alive (`Skipped`) and records mirrors that name no repository and every `.state-removing-*` as one `UntraceableCopy` item holding a count; their paths go to the log only. Resume does not read an existing mirror, so none needs protecting from a purge |
 | `.state-migration.lock`, `.state-migration.log`, `.state-migration-staging/` | the move from the cache folder: its lock, its record of moved entries and its staging folder (empty except during a copy) |
 | `.state-removing-*` (old folder only) | an old copy the move verified in the new folder and is removing; the next start finishes it |
 
@@ -8272,17 +8416,43 @@ for the `cli` backend); then prints three blocks.
 
 The figures end with the full-scan estimate `camerata count --estimate` prints for the same repos
 (point figure, range, suggested spend limit, `camerata_server::preflight::full_scan`), on the same
-counted lines.
+counted lines. That suggestion is on the earlier engine's basis and may be under what the check
+accepts, so the plan carries its own (#1202): `RunPlan.suggested_limit_usd` and
+`RunPlan.minimum_limit_usd`, from `run_plan/spend_check.rs`. The same function that decides the
+operator's limit (`first_pause`, the judge stage then the finder's first piece on a meter) is run
+under a one cent probe limit, and each stop's advised limit (`CostCheckpoint::resume_limit_usd`,
+rounded up with `ceil_cents`) is read; the largest is the minimum (a batch run uses the projection
+rounded up). `suggested_limit_usd` is 1.5 times the larger of the projection and the minimum,
+rounded up to the cent and never under one cent; the full-scan figure is not part of it. It is
+`None`, with `suggested_limit_none_reason` (the clause after "none, because"), when a model the run
+uses has no list price (`spend_check::unpriced_reason`, the same list `refuse_if_cap_unenforceable`
+reads) or there is no projected cost. The app shows the figure with one plain sentence saying what
+it is, or "none, because" and the reason; a server that sends neither shows "not available" and no
+figure.
 
 **`POST /api/onboard/plan`** (behind the source gate) returns the same plan for the inspection on the
 scan screen, fed from the active project the way the app's inspection job resolves it (the project's
 models, finder, exclusion list and baseline; the request's rules, mode and limit), as
-`{ ok, client_engagement, plan, start_refusal }` or `{ ok: false, error }`. It makes no model call and
-reads no credential: the backend is resolved as if a key were saved. The scan screen's **Inspect code
-against selected rules** opens its result as the **Pre-flight** panel (`cockpit/scan/preflight_panel.rs`);
-**Start inspection** there sends the inspection and is off while the plan loads and when
-`start_refusal` is set. Changing a run choice closes the panel, so the inspection sent is the one
-shown.
+`{ ok, client_engagement, plan, start_refusal, missing_credential }` or `{ ok: false, error }`. It makes
+no model call. The plan's figures are worked out as if a key were saved, and the route then looks at
+one thing only, whether the Anthropic API key is saved (`anthropic_api_key_present`, the resolver every
+model client uses: the app's keychain first, the environment as the fallback; the value is never read
+into the answer). When the project's Backend is `api`, the AI review is on and no key is saved,
+`missing_credential` is `{ name: "anthropic_api_key", label, message }` (`scan_plan::missing_key`),
+else `null`; it is separate from `start_refusal`, so a missing key and a spend refusal both show. The
+scan screen's **Inspect code against selected rules** opens its result as the **Pre-flight** panel
+(`cockpit/scan/preflight_panel.rs`); **Start inspection** there sends the inspection and is off while
+the plan loads and when `start_refusal` or `missing_credential` is set. A missing key shows its
+sentence and a **Go to the Anthropic API key** button, which sets `credentials::CredentialFocus` and
+opens Settings; the row (`credential-row-anthropic_api_key`) scrolls into view and its input takes
+focus once drawn. The Anthropic API Key row is in the always-shown credential list
+(`credentials::ALL_CREDENTIALS`), whatever the Chat backend is (#1185); the key's storage is unchanged. Changing a run choice closes the panel, so the inspection sent is the one
+shown. The missing key is checked by the plan route only: `POST /api/onboard/audit/start` has no key
+check of its own. With the API backend, the AI review on and no key, `audit_repos` resolves the
+backend to `Blocked`, switches the AI review off, runs the deterministic checks and puts the reason on
+the report's `ai_blocked_reason` (the "AI review did not run" banner); a run asking for the AI review
+alone stops with that reason. Plan and start therefore differ here on purpose: a refusal in the
+pre-flight, a partial result from a start that bypasses it.
 
 Exit code: 0 when a real run would start; 1 with the reason when it would refuse (a spend limit under
 the projection, a build with uncommitted changes on a client run, any validation or scope refusal, an
@@ -8292,7 +8462,8 @@ agent finder run with a current baseline and no `--full`, refused with the real 
 (one cut into several pieces, one with a file for each not-read reason a fixture can make) the plan's
 admitted files, its not-read counts per reason and its pieces, in order, must equal the real run's
 pieces and Coverage (#358).
-The API key is not looked up, so a missing key is not reported (a real run refuses without one).
+The command line's `--plan-only` does not look up the API key, so a missing key is not reported there
+(a real run refuses without one); the app's pre-flight does report it (above).
 
 ### `--rerun-deterministic`
 
@@ -8520,9 +8691,10 @@ which includes a run left running by a killed recheck of it (below). The rules:
   `commit_recheck` does for the command's own export. A later recheck of a held version then makes
   the next number. It records on the run named by the exported report (`report.run_id`), not the
   newest inspection entry. The PDF-only route records no release: the released package is the zip.
-- **The sign-off date.** The sign-off block prints `cover.version_dated`, the same field as the cover's
-  "dated" line and the manifest's `report_version_dated`, on every version. The reviewer's sign-off is
-  not recorded separately with a date of its own, so there is no other date to print.
+- **The closing block's date.** The closing block ("Prepared and reviewed by", #1107) prints
+  `cover.version_dated`, the same field as the cover's "dated" line and the manifest's
+  `report_version_dated`, on every version. The review is not recorded separately with a date of
+  its own, so there is no other date to print.
 - **An orphan export after a kill.** A kill after the `hard_link` and before `report.json` is saved
   leaves a complete package at the `--export` path that passed the release gate, while the run does not
   record it: the run still reads complete with the released report, no `report-<seal>.json` was
@@ -8656,6 +8828,27 @@ rule. Rows of one finder problem are joined across files. Rows of different file
 captured value are compared through an inverted index (`VALUE_PAIR_CAP` 32 pair by pair, more along
 the chain).
 
+The scale test (`review_tree/scale_tests.rs`, #1174) proves this stays linear by counting, not by a
+clock. In test builds only, a per-thread counter (`review_tree/work_count.rs`) counts the inner work
+of every review tree stage that loops over rows or pairs: a row looked at as the follower of another
+in `collapse_identical`; a pair offered to the same-cause test in `cluster_rows`; the rest of
+`group_semantic`, which is its row loops and the non-pair loops of `cluster_rows`; `write_links`; the
+tree assembly (`build_tree`, `resolve_rule_categories`, the Fix merge and the place merge, plus the
+lookup and export helpers `fix_of`, `fixes_of`, `fix_of_row`, `fixes_span_repos`, `FixIndex::new`
+and `fix_merge_block`); and the keying (`assign_site_keys`, `backfill_site_keys`, `site_keys_of` and
+the shared `camerata_api_types::site_key` helpers `site_keys` and `assign_ordinals`, the two through
+the `scale-counters` feature that `camerata-server`'s dev-dependencies turn on). Ticks are manual,
+so a new loop is guarded only if its author adds a tick. `backfill_site_keys` is called inside
+`group_semantic` and `build_tree`, so Keying ticks also come from those stages. Every count also adds
+to the whole-pipeline total. A release build has neither counter nor call. The test runs a synthetic
+report at 7,500, 15,000 and 30,000 rows and holds each site count and the whole-pipeline total to two
+checks: doubling the rows at most doubles the count plus a fixed allowance of 1,500 (the measured
+overshoot is 123 for the collapse, 1,167 for the grouping pair tests, 441 for `write_links` and 0 for
+the keying; the `group_semantic` and tree assembly counts and the total come in slightly under
+twice), and the second doubling adds at most 2 percent more than twice what the first added, so a
+constant term cannot hide a quadratic. The count does not depend on the load of the machine. The
+120 s watchdog at the end of the test only stops a hang.
+
 The rows connected by those pairs form components. Inside one rule node, a component of two or more
 rows becomes a rule group (`sub:<rule>/<n>`, ordinals handed out by `SubgroupAllocator`, so ids are
 unique across the repos of a scan); its cause is the strongest signal that held it together, its
@@ -8776,6 +8969,19 @@ on purpose, because a check that calls the code it checks proves nothing.
   text holding a digit and every Fix order or class word from the PDF data, `json/inspection.json`
   and the workbook, and holds them to `tests/fixtures/count_surfaces/before.json`, written on the
   commit before #285.
+- **The sample inspection** (`tests/generate_sample_report.rs`). Its reviewer's decisions are
+  recorded through `DecisionStore::record_site`, the record the app's decide action writes
+  (`POST /api/projects/:id/decisions`), and it is exported through `apply_overlay` as the export
+  route does when the store holds decisions; no disposition is set by hand. Tests that run in
+  every gate: the release gate passes the sample because of the open storage bucket's decision
+  and refuses it, naming that place, without it; the exported sample counts that high as a major
+  problem (two critical and three high) and lists it in `json/inspection.json`, the PDF and the
+  workbook; and the saved copy (`tests/fixtures/count_surfaces/sample_inspection.json`, which the
+  count drift test and the package wording guard read) is the generator's report and the
+  store's dispositions (`decisions::wire_dispositions`). To write the saved copy again from the
+  generator, run `the_saved_copy_is_the_generators_sample` with
+  `CAMERATA_WRITE_SAMPLE_INSPECTION=1` (refused in CI). `regenerate_sample_report` (ignored)
+  writes the files under `sample-report/` on demand.
 
 ### Rulings at a place (#333)
 
@@ -8801,6 +9007,85 @@ against the head as it stands when the ruling is made, and the package records t
 So High A ruled out by name, then the whole place ruled on from the promoted Medium B, is accepted by
 the route and released by the gate, with `carrier` naming B on the second record (A on the first).
 `decisions/place_head_tests.rs` goes from the route through the real export to the real gate.
+
+- **Confirmed or Tech debt on a held head (#1200)**: `place_plan_ruling` for a non-closing state
+  calls `place_plan`; when the state is Confirmed, Tech debt now or Tech debt later and the head
+  row's own `held` is set (the server's hold, not `needs_own_decision`, which is true for a
+  decided critical row too), it applies `rule_on_a_left_out_head_by_name` as a ruling does, so the
+  plan writes the head's own site decision (`by_name`, no `ruling_scope`) and the prompt says so.
+  A held member that is not the head, a merged member and a head decided alone stay left out.
+  When the plan also writes other ticked rules (`keys` not empty), the head is not folded into
+  that record: `BatchPlan::head_by_name` holds its key and rule, `batch::head_by_name_request`
+  builds its site decision (same reason), and the head stays in the place record's `except`.
+  `commit_batch_partial` posts the head's decision first, then the place record. It answers both
+  ids; a place record refused after the head was written is a `CommitFailure` carrying the head's
+  id, on which the screen closes the prompt, arms Undo for the head's record and refreshes (a
+  second press then rebuilds the plan from the decided row and writes no second head record). The
+  undo bar counts `batch::committed_row_count` rows and revokes through `revoke_undo`: the place
+  record first, then `TreeUndo::also_revoke`. A refused later revoke is an `UndoFailure` saying the
+  place record was undone and naming what is left, and `TreeUndo::left_after_partial_undo` arms
+  Undo again for it. The server's apply-to-kept action takes no row list, so
+  `batch::kept_own_to_offer` answers an empty list (no offer) when the record's `kept_own` holds
+  the head ruled on by name. A decided critical row that a place plan leaves out is worded as
+  keeping its own decision (`LeftOutWhy::KeptOwn`), not as needing one. The failure message names
+  the pressed button (`batch::decision_button_label`).
+- **A whole-place ruling on a held head (#1207)**: `place_plan_ruling` applies the same by-name
+  step to the `whole_place` scope of a closing ruling (False positive, Ignored) when the head row's
+  own `held` is set and the plan leaves it out. Alone (every carried rule is High or Critical or
+  unticked), the plan is the head's site decision (`by_name`, `ruling_scope` `this_rule`). Beside
+  written carried rules, `head_by_name` holds the head's key and rule, the head stays in the place
+  record's `except` and `head_by_name_request` writes its site decision with the same reason. The
+  `this_rule` scope is unchanged. A High or Critical head never offers the whole-place answer.
+- **A node decision reads the reviewed tree (#1215)**: the decisions route used to take a
+  node's members from the sealed report's tree, which has neither the rows a reviewer added nor
+  the splits made, so a place decision where a reviewer-added finding sat had no member to write
+  and was refused (`empty_node`, "has no sites") whenever the scan's own rows were left out. It now
+  reads `reviewed.report().tree`, the tree the screens show, so an added finding is a member of its
+  place like any other row. Test: `place_head_tests::a_place_decision_writes_its_record_over_a_reviewer_added_finding`.
+- **The stale-view guard (#1215)**: because the members are worked out when the request arrives,
+  a row added after the screen was drawn would be covered under a reason written without seeing
+  it. `NewDecisionReq.seen_members` is the list of member keys the screen showed. A node decision
+  without it is refused (`422 members_not_sent`); one whose list lacks a member the server has is
+  refused (`409 members_changed`, "This place changed since you opened it: N row(s) added. Look
+  again and decide.", with Fix or group in place of place for those nodes) and the refused
+  request writes nothing. A held head's own ruling by name is posted before the place record
+  (#1200), so in that case it is written and stands, the screen takes the head-written message
+  (which still holds the refusal text) and Undo takes the head's record back.
+  A list entry the server lacks is fine: it can only make the decision cover less. A site
+  decision reads no list. The screens fill it from the rows they read: `BatchPlan.seen` is every
+  site key of the node's pages, and for a place `SiteRow.place_members` (the server's own
+  `PlaceNode.members` of the row's place), so the two sides count one list. The tree and the queue
+  recognise the refusal by `decisions::is_members_changed`, close the prompt, show the message and
+  read the review again. The app never decides a `fix:` node from a page of sites (a Fix has no
+  such page), so a client of the API that decides a Fix sends the list itself.
+- **Rows already ruled out at a place (#1215)**: a closing ruling at a place leaves alone the rows
+  already ruled out there (#333). A ruling that does not close (Confirmed, Tech debt) leaves them
+  alone only while the place is headed by a promoted row (`PlaceNode::head` differs from the
+  carrier), because the review view then hides them (`carried_now`) and the prompt never showed
+  them. While the stored carrier heads the place the prompt draws every member and plans to write
+  them, so the route writes them, even when every member is closed. A row ruled out by name or
+  edited alone is a kept-own row in every case.
+- **Split side effects of the reviewed read (#1215)**: a node made by a split is a decidable node
+  and a sealed sub-group that a split emptied is no longer one (`unknown_node`). Undo works by
+  record id and never reads a tree, so it clears a decision on a node whose split was later
+  discarded, the node record and every row it wrote. Apply-to-kept reads the reviewed tree for
+  "was this Fix split", as the decision route does, so a Fix that the screens show split by
+  repository (a row added in a second repository) is refused `fix_was_split` unless one
+  repository's Fix is named. Tests: `decisions::added_finding_guard_tests`.
+- **A node made by a split can have its text edited (#1220)**: the edit route used to read a node's
+  text from the sealed report's tree for the fingerprint, so a sub-group made by a split (which
+  exists only in the reviewed tree) was refused `unknown_node` while a decision on it was
+  accepted. The edit now reads `reviewed.report().tree`, the tree the screens show, and takes the
+  fingerprint of the node field's base text in the reviewed (post-split) tree before any node text
+  edit: the model's text for a sealed node, the split's own text for a node a split made. That is
+  the meaning saved `fingerprint_at_edit` values already had. `apply_summary_edits` judges each
+  edit against that base text, so an earlier edit never makes a later one stale and a later edit
+  replaces the text an earlier one wrote. Tests:
+  `edits::tests::a_node_made_by_a_split_can_have_its_summary_edited`,
+  `edits::tests::a_sealed_tree_node_can_have_its_summary_edited`,
+  `edits::tests::a_second_summary_edit_on_a_node_replaces_the_first`,
+  `edits::tests::an_old_edit_pair_fingerprinted_from_the_model_text_still_applies_its_second_edit`
+  and `edits::tests::discarding_an_earlier_summary_edit_leaves_the_later_one_applied`.
 
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every
@@ -8848,7 +9133,8 @@ the route and released by the gate, with `carrier` naming B on the second record
   the head is High or Critical (`may_rule_whole_place`, over `whole_place_blocked`). "Only this rule
   here" on a head a place decision leaves out (one that is held, needs a decision of its own or was
   decided on the row itself) is written on that row by name (`BatchPlan::by_name`: a site decision, the ruling its
-  hold needs), not as a place record that would write nothing.
+  hold needs), not as a place record that would write nothing. A whole-place closing ruling on a
+  held head rules on that row by name too, alone or beside the place record (#1207).
 
 ### Site key (`crates/api-types/src/site_key.rs`)
 
@@ -11250,7 +11536,7 @@ processes whose current folder has been removed.
 | The code view of a finding at the inspected commit (what `git ls-tree -z <sha> -- <path>` and `git cat-file blob <sha>:<path>` gave) | `onboard/finding_context.rs` `read_git_blob_at` | `find_commit`, then the tree walked one stored name at a time (a name git's command line would read as a pathspec, such as `:colon.rs`, is that file: the earlier `ls-tree` missed it), a regular file only (mode 100644 or 100755), the size from `find_header` before `find_blob`. An object that cannot be read is "file not found", never an empty file |
 | The references to a symbol beside a finding (what `git grep -z -n -w -I -F --no-recurse-submodules` gave) | `onboard/symbol_search.rs` `grep_output` | the commit's tree (`traverse().breadthfirst`, sorted to git's path order) or the index read from the working tree; the `diff` attribute from `attributes_only`; git grep's binary rule and whole-word loop in process; git grep's output bytes, so the parser, caps and redaction are unchanged |
 | The resume's tree check (what `git rev-parse HEAD`, `git status --porcelain -z --untracked-files=all` and `git diff HEAD` gave) | `run_store/tree_state.rs` `tree_state` | `head_id` and `status(...).into_iter` with every untracked file and no rename pairing; a versioned digest. Version 2 (`tree-v2:`): per path its two status codes and the working tree's version (kind, executable bit under `core.fileMode`, a hash of the bytes or link target, a submodule's checked-out commit and whether a tracked file in it changed, git diff's `-dirty`; an untracked file inside a submodule changes its status code only). It changes exactly when the git output digest did. Version 3 (`tree-v3:`, written since #987) adds the content of every untracked path, every submodule's own version 3 digest and the content of every tracked file the index marks assume-unchanged or skip-worktree (#1131), so it is stricter than git (see "The resume's tree digest is versioned" below). A digest saved before (bare hex) is recognised: the one of a clean tree is re-read as clean, any other is refused in plain words (git's bytes cannot be rebuilt). A repository that is there but cannot be read is refused, never compared |
-| The delta rescan's changed files (what `git diff --name-status -z -M <inspected> HEAD` and `git status --porcelain -z --untracked-files=all` gave) | `client_source/rescan.rs` `changed_paths` | `diff_tree_to_tree` between the two commits' trees and `status` with every untracked file. Renames are not paired: a rename is its deletion and its addition, the same two paths `-M` names. A submodule that changed between the commits, any submodule in the index and an untracked folder or nested repository are refused: each is one folder path to git, while the reader reads every file under it, so a list naming the folder would count those files as unchanged. Any submodule in the index is refused, not only a changed one, because a status follows the repository's own settings (`ignore = dirty`, `untracked` or `all` in `.gitmodules`, `diff.ignoreSubmodules`) and reads a nested submodule with its own, so it can hide an edit inside one. A repository with a submodule is therefore always rescanned in full |
+| The delta rescan's changed files (what `git diff --name-status -z -M <inspected> HEAD` and `git status --porcelain -z --untracked-files=all` gave) | `client_source/rescan.rs` `changed_paths` | `diff_tree_to_tree` between the two commits' trees and `status` with every untracked file. Renames are not paired: a rename is its deletion and its addition, the same two paths `-M` names. A submodule that changed between the commits, any submodule in the index and an untracked folder or nested repository are refused: each is one folder path to git, while the reader reads every file under it, so a list naming the folder would count those files as unchanged. Any submodule in the index is refused, not only a changed one, because a status follows the repository's own settings (`ignore = dirty`, `untracked` or `all` in `.gitmodules`, `diff.ignoreSubmodules`) and reads a nested submodule with its own, so it can hide an edit inside one. A repository with a submodule is therefore always rescanned in full. Every tracked file whose index entry carries `ASSUME_VALID` or `SKIP_WORKTREE` is named as changed whatever the status says (#1154): gix-status skips such an entry, so an edit to it would keep its old findings. Each is read again, edited or not, and that read is not free: the file is in the changed set, so every rescan pays an AI review of each flagged file, and a clone with any flagged file never reports "Nothing changed" (`anything_differs` is set). It can only add work, never miss an edit (a conflict's stages are one path; a submodule is refused earlier). Always reading was ruled over comparing content first, because a comparison could carry stale findings forward when an edit made while the file was hidden is later reverted. A sparse folder entry in a sparse index is one path for many files that are not on disk, so it refuses the delta and the repository is rescanned in full |
 
 HTTPS goes through gitoxide's reqwest transport: reqwest 0.13 (the major gitoxide pins, beside
 the workspace's 0.12) with `rustls-no-provider`, and `remote.rs` installs rustls' ring provider
@@ -11332,11 +11618,69 @@ changes, a subfolder, paths with spaces, a staged file, a staged rename, an unst
 untracked files and an ignored one. It also checks that the rescan refuses, and so the folder is
 read in full, for a submodule (an edit inside it under each `ignore` setting and
 `diff.ignoreSubmodules`, a submodule replaced by a file, a staged removal and a staged pointer
-move) and for an untracked nested repository. Git configuration is isolated on both sides
+move) and for an untracked nested repository. `client_source/rescan_hidden_index_tests.rs` covers the
+flagged files (#1154): an edited, a deleted and an untouched file under each of assume-unchanged and
+skip-worktree, the unmarked twin and a real sparse checkout in cone mode with a sparse index, which refuses the delta. Git configuration is isolated on both sides
 (`test_git::isolated_git_config`: an empty home, no system configuration, no `GIT_CONFIG_*`
 variables), so a machine's global excludes file or LFS filter cannot change an answer. These tests
 need a system git to compare against: where none is installed they print `SKIPPED` and return
 (never marked ignored).
+
+**A git fixture is quiet (#1208).** A test that starts git through a literal spawn
+(`Command::new("git")`, std or tokio, or `camerata_test_env::offline_command("git")`) passes
+`test_git::DETERMINISTIC_GIT` (`gc.auto=0`, `gc.autoDetach=false`, `maintenance.auto=false`,
+`maintenance.autoDetach=false`, `core.fsmonitor=false` and `core.untrackedCache=false`) right after
+the spawn, before the subcommand. Without them a commit's automatic maintenance may run detached
+(git 2.47 and later do so): the detached run takes `.git/objects/maintenance.lock` and removes it a
+moment after the commit has returned. That is the cause of the random `NotFound` in
+`a_repository_link_moved_to_another_folder_is_refused`, and it is proven: on CI (git 2.56.1) with the
+fixture on git's default settings the test failed with `copy_folder failed: copy
+<tmp>/acme-api-first/.git/objects/maintenance.lock: No such file or directory`, the copy having listed
+the lock and found it gone. A sandbox with git 2.43 never shows it (there the maintenance run is
+synchronous), so a fixture that passes on a laptop proves nothing about it.
+
+- **Covered.** Test code in `camerata-server`, `camerata` (the command line crate), `camerata-ui` and
+  `camerata-checks` (which keeps its own copy of the constant, as it cannot depend on the server): the
+  shared fixtures (`test_git::git`, `tree_state_tests::system`) and every test that spawns git itself.
+- **Exempt, by name.** A `--version` probe (it makes no repository), product code, and
+  `tests/git_env_isolation.rs` (it tests how the product isolates git from `GIT_*` variables; its one
+  call is a plain read). Three security tests keep one plain `git status` each, marked
+  `quiet-git-exempt(fsmonitor-control)`: the control step of
+  `the_dev_loop_revert_never_runs_the_repositorys_fsmonitor_command`,
+  `recording_the_commit_never_runs_the_repositorys_fsmonitor_command` and
+  `worktree_diff_from_base_never_runs_the_repositorys_fsmonitor_command`. The control shows that the
+  repository's fsmonitor command WOULD fire under an ordinary git, and `-c core.fsmonitor=false` would
+  switch that off. Each control ASSERTS that the command ran (`test_git::assert_fsmonitor_control_ran`
+  checks the marker file it creates). The only skip is a git binary that does not run `core.fsmonitor`
+  commands at all (`test_git::git_runs_fsmonitor_commands` probes that, with the one other marker, in
+  `test_git.rs`), and never under CI: with the `CI` variable set a missing marker panics. A test
+  (`test_git::tests::on_ci_the_probe_finds_a_git_that_runs_fsmonitor_commands`) asserts under CI that
+  the probe is true, so it cannot rot into an always-skip. The scan refuses a marked spawn that
+  carries `DETERMINISTIC_GIT` or `core.fsmonitor`. The exemptions are
+  pinned: each of the four listed files (the three tests' files and `test_git.rs`) carries exactly one
+  marker and no other file carries any, which the scan's self-test counts, so a second marker, or one
+  in another file, fails until `EXEMPT_MARKS` in the scan and this list are changed together.
+- **The scan.** `camerata-test-env/tests/quiet_git_fixtures.rs` fails when a literal git spawn in test
+  code has neither the constant nor an exemption. An unmarked spawn passes only with the constant
+  itself: a bare `-c core.fsmonitor=false` or a `git config core.fsmonitor <hook>` is loud. Test code is: a file under `tests/` or
+  `test_support/`, or named `*_test.rs`, `*_tests.rs`, `tests_*.rs`, `test_*.rs`, `test.rs`, `tests.rs`
+  or `test_support.rs`; a file declared by `#[cfg(test)] mod name;` (and the modules it declares in
+  turn); and, in any other file, everything from the first `#[cfg(test)]` item (a module of any name
+  and indent, or a function) or `#[test]` function.
+- **What the scan cannot see.** A spawn through a variable, an alias or a function
+  (`Command::new(program)`, `use Command as Cmd`, a helper in another crate that names git itself):
+  route test git through `test_git::git` or a literal spawn. Git started through a shell
+  (`sh -c "git commit"`) or a script. Git that the product code under test starts (greenfield, seed
+  and the workspace commands run `git commit` themselves). Whether the settings come before the
+  subcommand (it only checks that they are in the lines after the spawn).
+- **Guards beside it.** `run_store/fixture_git_tests.rs` checks, from git's own trace
+  (`GIT_TRACE2_EVENT`), that every top-level fixture call carries the settings and that no
+  `maintenance --detach` run starts, and watches `.git` for 400 ms after the fixture returns for a file
+  that appears or vanishes. It also checks (Linux) that no process is left in the fixture's folders.
+  The trace test needs the git of a CI runner to bite: on git 2.43 it passes even on the default
+  settings.
+- **The copy.** `tree_moves_tests::copy_folder` names the step and the path of any failure and skips
+  nothing: a vanished file is a fixture bug to cure at its source, never to step over.
 
 **Speed.** `perf_history_and_stamp_beside_the_system_git` in `onboard/git_reads_tests.rs` is an
 on-demand harness (`CAMERATA_PERF_REPO`, `CAMERATA_PERF_PATHS`, `--ignored`) that times the history
@@ -11503,7 +11847,7 @@ and reachable on the current machine, so path issues are surfaced immediately.
 
 **Override-aware resolution and the link endpoint.** `workspace::resolve_repo_dir(override, root, repo)` is the one resolution primitive: the per-repo path override wins, else `<workspace_root>/<owner>/<repo>`, else `None`. Both the Workspace status path (`checkout_status_resolved`) and the readiness/health path (`repo_resolution`) build on it, and both count a folder as the repo's clone only when it is a git checkout whose `origin` matches `owner/repo`, compared with `eq_ignore_ascii_case` on the parsed `owner/repo` (the same invariant `validate_link_target` enforces; a mismatch there was the stuck-paused bug). `checkout_status_resolved` never hard-fails on a missing workspace root: a repo can resolve via its override alone. `POST /api/projects/:id/repos/:repo/link` (handler `link_repo`) is the "link an existing clone" path: it calls `validate_link_target` (folder is a git clone AND its `origin` matches the repo) and records the folder as a per-repo override via `settings.set_repo_path` ONLY on success, returning the freshly derived readiness; on any failure it returns 400 with the reason and records nothing. It never clones.
 
-**The repo path rule (#788).** `crates/server/src/repo_path_rule.rs` decides which local folder may be saved for a repository, following the PO ruling of 2026-12-05. (1) A folder inside a repository is refused: `enclosing_root_blocking` runs `gix::discover` from the picked folder and compares the repository's working folder (its git dir for a bare repository) with the pick, both canonicalized; when they differ the pick is inside a repository. `POST /api/git/detect-repo` and `POST /api/repo-path` answer `{ ok: false, code: "inside_repository", repo, root, message }`, where `repo` is the name the root itself would get and `message` is the PO's notice. A repository nested in another (its own `.git`) is its own root and is accepted. When a repository is there but cannot be read, the pick is refused with `code: "repo_path_unchecked"` and the reason (fail closed). (2) `settings.repo_paths` holds one folder per repository for every project on the machine, so a save never silently changes the folder another project reads. `projects_affected` takes the folder the repository resolves to now: the saved folder, or, with nothing saved, the workspace default `<workspace_root>/<owner>/<repo>` when `repo_resolution` finds it a checkout of the repository (with nothing resolving, a first save asks nothing; clearing when nothing is saved changes nothing). When the new path names a different folder (or clears a saved one) and a project other than the request's `project` lists the repository (in `repos` or `onboarded`), `check_save` answers `{ ok: false, code: "confirm_change", repo, projects, message }` and nothing is saved. The request's `confirm: true` (the app's **Change for all**) saves it. Rule 2 holds on every route that saves a folder: `POST /api/repo-path` (onboarding browse, **Resolve…**), `POST /api/onboard/greenfield` (below) and `POST /api/projects/:id/repos/:repo/link` (the readiness gate's **Select existing clone...**, the Workspace's **Link to this folder...**). The link route runs `validate_link_target` first, then `check_link` (the same `check_save` with the route's project left out of the list); its refusals carry `error` too, with 409 for `confirm_change` and 400 for the others, and its body takes an optional `confirm`. In the app, `RepoPicker` (onboarding, sent the open project) and `RepoHealthPanel` (**Resolve…**, sent its project) show either answer under the picker through `PathNoticeView`, and the readiness gate's `ResolveModal` and the Workspace's `RepoCard` show the link's `LinkOutcome::Confirm` through it too: **Use <name> instead** re-runs the pick on the root through the normal rules (the already-onboarded guard included), **Change for all** re-sends with `confirm`, **Cancel** sends nothing. A `repo_path_unchecked` answer on the onboarding browse is shown as a refusal under the picker (`RepoDetect::Refused`). While a pick's round trip runs its buttons are disabled and a second click is dropped, so a double click sends one save. In **Resolve…** the button is offered only when the enclosing repository is the one being resolved, so another repository's root is never saved as this one's folder. A `project` the request names must be the open project (`state.projects.active()`): any other id is refused with `code: "project_not_active"` before anything is read, since it would hide that project from the confirm. `RepoPicker` drops its notice when the open project changes, so a confirm shown for one project is never sent for another. A saved folder that is broken (unreadable) counts as a folder, so it asks; an unreadable workspace default checkout counts as nothing resolving (`default_checkout` returns `None`), so a first save then asks nothing. The greenfield scaffold (`onboard_greenfield`) takes a free-text name, so before it writes anything `greenfield_name_in_use` refuses (`ok: false`, a plain sentence, fail closed) a name that already has a saved folder or that a project other than the open one lists in `repos` or `onboarded` (compared without case); a fresh name scaffolds as before and sets its folder. The link route needs the folder's own `.git` (`validate_link_target`), so it never saves a subfolder. The edges are pinned by route tests (`repo_path_rule/tests/edges.rs`): a `.git` file whose `gitdir:` target is missing answers `repo_path_unchecked` and saves nothing; a symlink to a subfolder is refused naming the real root and a symlink to the root is accepted (discovery is physical and both sides are canonicalized); a folder whose `.git` is a file (a submodule or a linked worktree) is its own root. Round 3 pins: a greenfield name in use is refused with nothing written (`a_greenfield_name_with_a_saved_folder_is_refused_before_anything_is_written`, `a_greenfield_name_another_project_lists_is_refused_and_a_fresh_name_is_not`) and a save naming a project that is not the open one is refused (`a_save_naming_a_project_that_is_not_the_open_one_is_refused`). Settings keys for saved folders are case sensitive while the project match is not: a save under another casing makes a second key and asks nothing (no folder another project reads changes).
+**The repo path rule (#788).** `crates/server/src/repo_path_rule.rs` decides which local folder may be saved for a repository, following the PO ruling of 2026-12-05. (1) A folder inside a repository is refused: `enclosing_root_blocking` runs `gix::discover` from the picked folder and compares the repository's working folder (its git dir for a bare repository) with the pick, both canonicalized; when they differ the pick is inside a repository. `POST /api/git/detect-repo` and `POST /api/repo-path` answer `{ ok: false, code: "inside_repository", repo, root, message }`, where `repo` is the name the root itself would get and `message` is the PO's notice. A repository nested in another (its own `.git`) is its own root and is accepted. When a repository is there but cannot be read, the pick is refused with `code: "repo_path_unchecked"` and the reason (fail closed). (2) `settings.repo_paths` holds one folder per repository for every project on the machine, so a save never silently changes the folder another project reads. `projects_affected` takes the folder the repository resolves to now: the saved folder, or, with nothing saved, the workspace default `<workspace_root>/<owner>/<repo>` when `repo_resolution` finds it a checkout of the repository (with nothing resolving, a first save asks nothing; clearing when nothing is saved changes nothing). When the new path names a different folder (or clears a saved one) and a project other than the request's `project` has the repository (`project_has_repo`, #1160: it lists it in `repos` or `onboarded`, or its saved onboarding draft lists it in `scan.repos`, or any of its inspections audited it, compared without case; a project made on the Inspection screen keeps `repos` empty, so the draft and the inspections are what mark it; the draft is saved by the scan results screen, so a project counts once its scan has run (**Propose rules**), not after Browse alone, which writes only the machine-wide `settings.repo_paths` and a local UI signal: a project that browsed a folder and never scanned is not counted, and covering it needs new stored data, an owner question), `check_save` answers `{ ok: false, code: "confirm_change", repo, projects, message }` and nothing is saved. The request's `confirm: true` (the app's **Change for all**) saves it. Rule 2 holds on every route that saves a folder: `POST /api/repo-path` (onboarding browse, **Resolve…**), `POST /api/onboard/greenfield` (below) and `POST /api/projects/:id/repos/:repo/link` (the readiness gate's **Select existing clone...**, the Workspace's **Link to this folder...**). The link route runs `validate_link_target` first, then `check_link` (the same `check_save` with the route's project left out of the list); its refusals carry `error` too, with 409 for `confirm_change` and 400 for the others, and its body takes an optional `confirm`. In the app, `RepoPicker` (onboarding, sent the open project) and `RepoHealthPanel` (**Resolve…**, sent its project) show either answer under the picker through `PathNoticeView`, and the readiness gate's `ResolveModal` and the Workspace's `RepoCard` show the link's `LinkOutcome::Confirm` through it too: **Use <name> instead** re-runs the pick on the root through the normal rules (the already-onboarded guard included), **Change for all** re-sends with `confirm`, **Cancel** sends nothing. A `repo_path_unchecked` answer on the onboarding browse is shown as a refusal under the picker (`RepoDetect::Refused`). While a pick's round trip runs its buttons are disabled and a second click is dropped, so a double click sends one save. In **Resolve…** the button is offered only when the enclosing repository is the one being resolved, so another repository's root is never saved as this one's folder. A `project` the request names must be the open project (`state.projects.active()`): any other id is refused with `code: "project_not_active"` before anything is read, since it would hide that project from the confirm. `RepoPicker` drops its notice when the open project changes, so a confirm shown for one project is never sent for another. A saved folder that is broken (unreadable) counts as a folder, so it asks; an unreadable workspace default checkout counts as nothing resolving (`default_checkout` returns `None`), so a first save then asks nothing. The greenfield scaffold (`onboard_greenfield`) takes a free-text name, so before it writes anything `greenfield_name_in_use` refuses (`ok: false`, a plain sentence, fail closed) a name that already has a saved folder or that a project other than the open one has (`project_has_repo`: `repos`, `onboarded`, its draft or an inspection; compared without case); a fresh name scaffolds as before and sets its folder. The link route needs the folder's own `.git` (`validate_link_target`), so it never saves a subfolder. The edges are pinned by route tests (`repo_path_rule/tests/edges.rs`): a `.git` file whose `gitdir:` target is missing answers `repo_path_unchecked` and saves nothing; a symlink to a subfolder is refused naming the real root and a symlink to the root is accepted (discovery is physical and both sides are canonicalized); a folder whose `.git` is a file (a submodule or a linked worktree) is its own root. Round 3 pins: a greenfield name in use is refused with nothing written (`a_greenfield_name_with_a_saved_folder_is_refused_before_anything_is_written`, `a_greenfield_name_another_project_lists_is_refused_and_a_fresh_name_is_not`) and a save naming a project that is not the open one is refused (`a_save_naming_a_project_that_is_not_the_open_one_is_refused`). Settings keys for saved folders are case sensitive while the project match is not: a save under another casing makes a second key and asks nothing (no folder another project reads changes). #1160 pins (`repo_path_rule/tests/other_projects.rs`): a project whose draft lists the repository, and one whose inspection audited it with `repos` empty, are named in the confirm on both the link route and `POST /api/repo-path` (the inspection match ignores case); a project that has only other repositories in its draft and inspections is not named, nor is the project the pick is for; a greenfield name another project's inspection audited is refused. The click-through `crates/ui/tests/clickthrough/subfolder_refuse.rs` (`a_project_that_scanned_the_repository_is_named_in_the_confirm_though_it_lists_no_repos`) builds the second project through the Inspection screen (a project made with `repos: []`, **Browse for a local repo folder…**, then **Propose rules**), waits for its draft to be stored, then picks another clone in Acme Portal and sees the confirm name the second project and **Change for all** save. Whether the first inspection should also fill `repos` is a data-shape question left to the owner (see the PR of #1160); the count does not depend on it.
 
 **A saved folder that is not its repository's root (#834).** The first rule above stops new saves, but a folder saved before it can be inside its repository, and git (`gix::discover`, so `detect_remote_repo`) reads such a folder as the whole repository, so repo health used to show it resolved. `workspace::repo_resolution` now runs `repo_path_rule::enclosing_root_blocking` on a saved folder (the override, not the workspace default) that exists, before any origin check: when the root is elsewhere the row is unresolved with `code: "not_repo_root"`, `root` (the canonical root) and the reason "the saved folder <path> is inside the repository at <root>, not its root. Resolve it to <root>."; when the check cannot run the row is unresolved with that reason (fail closed). `RepoResolution` carries `code` and `root` (both `null` otherwise), so `GET /api/projects/:id/repo-health`, `GET /api/projects/:id/readiness` (which then pauses the project) and the post-save resolution of `POST /api/repo-path` all have them. An inspection (`resolve_local_sources`, used by `/api/onboard/scan`, the audits and the preflight) already refused a folder without its own `.git`; its reason now names the root through the same check ("<path> is inside the repository at <root>, not its root. Resolve it to <root>"), so the refusal, and with `allow_partial` the report's not-inspected entry, say what to do. In the app, `RepoHealthPanel` draws such a row with `.repo-health-not-root` (`camerata_ui_core::readiness::not_root_text`, naming the saved folder and the root) and the heading hint `NOT_ROOT_HINT`, with **Resolve…** as for any unresolved row; the readiness gate's `ResolveModal` draws `.readiness-repo-not-root` in place of the "no local match" prompt (the ui-core `RepoResolution` has `root`). **Resolve…** and **Select existing clone...** save through `check_save` and `check_link`, so the #788 confirm applies. The root is offered only when it is this repository: `workspace::root_is_repo_blocking` reads the root's origin first, and a folder inside a different repository keeps the reason "that folder is a different repo (origin: <owner/repo>)" (an inspection says "<path>: that folder is a different repo (origin: <owner/repo>)"), with no `code` or `root`. Tests: `repo_path_rule/tests/saved_subfolder.rs` (routes), `cockpit/scan/repo_picker_tests/not_root.rs` and `readiness_gate/not_root_tests.rs` (real components) and the click-through `crates/ui/tests/clickthrough/saved_subfolder.rs`.
 
@@ -13044,7 +13388,7 @@ no call is made then), and, for a client engagement on a backend that may not ca
 (`!ChatContext::client_allowed`), instead of a call. The `turn` source is client material when the
 project is a client engagement, so it follows the same refusal as the other client pieces. Tests:
 `tests_turn_summary.rs` and `tests_history_budget.rs` (a 50-turn chat of about 2,000 tokens a turn
-stays under the 60,000 budget). The `turn` source id is in `PROJECT_FREE_SOURCE_IDS` (the chat's own turns carry no project data); `learnings` is not, so a chat with no project cannot send project learnings. **Turn scope.** Each turn records the project its request named (`Turn::project`, `ChatHistoryTurn::project`, `#[serde(skip)]`). `scope_history` (`turn_summary.rs`) runs at the top of `routed_turn` and for the panel: an exchange that ran under a project rides only a request naming that same project, so when the send-time context could not be read (the request names no project) none of the project's turns go out as pieces, as summaries or as whole history. An exchange that ran under no project rides anywhere. The panel's `ChatContext` gets the same filtered turns, so "What this assistant can see" lists "Earlier turns of this chat (n)" exactly when the directory does. `fetch_learnings` takes the context's project id and returns nothing when `GET /api/projects/active` answers a different project.
+stays under the 60,000 budget). The `turn` source id is in `PROJECT_FREE_SOURCE_IDS` (the chat's own turns carry no project data); `learnings` is not, so a chat with no project cannot send project learnings. **Turn scope.** Each turn records the project its request named (`Turn::project`, `ChatHistoryTurn::project`, `#[serde(skip)]`). `scope_history` (`turn_summary.rs`) runs at the top of `routed_turn` and for the panel: an exchange that ran under a project rides only a request naming that same project, so when the send-time context could not be read (the request names no project) none of the project's turns go out as pieces, as summaries or as whole history. An exchange that ran under no project rides anywhere. The panel's `ChatContext` gets the same filtered turns, so "What this assistant can see" lists "Earlier turns of this chat (n)" exactly when the directory does. `fetch_learnings` takes the context's project id and returns nothing, with the reason logged, when `GET /api/projects/active` answers a different project. The development state follows the same rule (#1168). `fetch_uow_snapshot(project_id)` reads `GET /api/development/context` (falling back to `GET /api/uow`) and then reads `GET /api/projects/active`. It adds the state only when that active project is the context's project id. The check is the shared guard `active_project_for` (`chat/context_layers.rs`), which `fetch_learnings` also uses. A read that does not confirm the project adds nothing and logs one line that names the reader and the reason. The reason says whether the read failed or whether the active project is missing or is another project. The check runs after the read, so it refuses a switch that happened during the read but does not prevent one. The development context response carries no project id, so a server-side id would close that window; the follow-up is zernst3/camerata-orchestrator#1218.
 
 **The chat on the projects home.** A request that names no project may carry only the shipped docs
 and the rules catalog. The server's `chat_lock` checks the system prompt's `=== ` header lines by
@@ -13476,7 +13820,8 @@ The three patterns:
   tokio clock (`with_no_test_deadline_the_timer_of_the_bound_stops_the_call`), where the bound
   passes in virtual time with no real wait.
 - **A counted bound** where the property is a count (the Fix counts cache: three shells, one walk
-  of the report).
+  of the report; the review tree scale test, #1174, where the count of comparisons at 7,500, 15,000
+  and 30,000 rows replaces the 3.5 times timing ratio, see section 6l).
 - **A work meter** when the test truly measures speed (`review_view/work_meter.rs`). While the
   measured work runs, a second thread repeats a fixed reference unit (string building, hashing and
   sorting, none of the product's code) and counts the units it finishes. The check is that count:

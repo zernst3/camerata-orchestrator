@@ -4,12 +4,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::StatusCode;
 use camerata_worktracker::InMemoryStoryStore;
-use http_body_util::BodyExt;
-use tower::ServiceExt;
 
+use super::tests::{call, call_unfilled};
 use super::*;
 use crate::engine_discard::{self, RestoredKeys};
 use crate::inspections::{InspectionEntry, InspectionKind, PackageRecord};
@@ -35,7 +33,7 @@ fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
         path: path.to_string(),
         line,
         rule_id: rule_id.to_string(),
-        severity: "high".to_string(),
+        severity: "medium".to_string(),
         snippet: snippet.to_string(),
         detail: format!("Title for {rule_id} \u{2014} The handler trusts the caller here."),
         ..Finding::default()
@@ -62,6 +60,7 @@ fn report_of(rows: Vec<Finding>) -> ScanReport {
 
 fn req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
     NewDecisionReq {
+        seen_members: None,
         replaces: None,
         ruling_scope: None,
         scope: Scope::Site,
@@ -92,33 +91,6 @@ fn app_with_project() -> (AppState, axum::Router, String) {
         .expect("project");
     let app = router(state.clone());
     (state, app, project.id)
-}
-
-async fn call(
-    app: &axum::Router,
-    method: &str,
-    uri: &str,
-    body: Option<serde_json::Value>,
-) -> (StatusCode, serde_json::Value) {
-    let mut builder = Request::builder().method(method).uri(uri);
-    let body = match body {
-        Some(v) => {
-            builder = builder.header("content-type", "application/json");
-            Body::from(v.to_string())
-        }
-        None => Body::empty(),
-    };
-    let resp = app
-        .clone()
-        .oneshot(builder.body(body).unwrap())
-        .await
-        .unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    (
-        status,
-        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
-    )
 }
 
 fn to_json<T: serde::Serialize>(v: &T) -> serde_json::Value {
@@ -1120,12 +1092,43 @@ fn key_of_rule(entry: &InspectionEntry, rule: &str) -> String {
         .clone()
 }
 
+/// Every member key of a node as the screens' tree holds it now (#1215): the reviewed report's
+/// tree, which holds the rows the reviewer added and the splits made.
+pub(super) fn reviewed_members(state: &AppState, pid: &str, node_id: &str) -> Vec<String> {
+    let latest = state.inspections.latest(pid).expect("an inspection");
+    let (_, reviewed) = crate::edits::routes::review_of(state, pid, &latest);
+    reviewed
+        .report()
+        .tree
+        .as_ref()
+        .map(|t| t.batch_members(node_id))
+        .unwrap_or_default()
+}
+
+/// Post a decision as the app does: a node decision carries the members the screen showed, here
+/// read from the reviewed tree at the moment of the call, so a test that does not mean to be
+/// stale is not. A request that already carries a list keeps it.
 async fn post_decision(
+    state: &AppState,
+    app: &axum::Router,
+    pid: &str,
+    mut body: NewDecisionReq,
+) -> (StatusCode, serde_json::Value) {
+    if let Scope::Node(node) = &body.scope {
+        if body.seen_members.is_none() {
+            body.seen_members = Some(reviewed_members(state, pid, node));
+        }
+    }
+    post_decision_raw(app, pid, body).await
+}
+
+/// Post a decision exactly as given, with no list filled in.
+async fn post_decision_raw(
     app: &axum::Router,
     pid: &str,
     body: NewDecisionReq,
 ) -> (StatusCode, serde_json::Value) {
-    call(
+    call_unfilled(
         app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
@@ -1139,8 +1142,10 @@ async fn post_decision(
 #[tokio::test]
 async fn a_closing_place_ruling_over_several_rules_needs_the_whole_place_ruling() {
     for state_ in [DecisionState::FalsePositive, DecisionState::Ignored] {
-        let (state, app, pid, _entry, place) = place_project(place_rows("medium"));
+        // Neither rule is major: a place ruling leaves a high or critical row out (#1133).
+        let (state, app, pid, _entry, place) = place_project(place_rows_rated("medium", "low"));
         let (status, value) = post_decision(
+            &state,
             &app,
             &pid,
             node_req(&place, state_.clone(), "not a problem"),
@@ -1161,7 +1166,8 @@ async fn a_closing_place_ruling_over_several_rules_needs_the_whole_place_ruling(
 #[tokio::test]
 async fn a_closing_ruling_that_names_one_rule_closes_only_that_rule() {
     use camerata_api_types::decisions::RulingScope;
-    let (state, app, pid, entry, place) = place_project(place_rows("medium"));
+    // Neither rule is major: a place ruling leaves a high or critical row out (#1133).
+    let (state, app, pid, entry, place) = place_project(place_rows_rated("medium", "low"));
     let carrier = key_of_rule(&entry, "SEC-1");
     let carried = key_of_rule(&entry, "SEC-2");
     let mut body = node_req(
@@ -1171,7 +1177,7 @@ async fn a_closing_ruling_that_names_one_rule_closes_only_that_rule() {
     );
     body.except = vec![carried.clone()];
     body.ruling_scope = Some(RulingScope::ThisRule);
-    let (status, value) = post_decision(&app, &pid, body).await;
+    let (status, value) = post_decision(&state, &app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
     assert_eq!(done.decision.applies_to, vec![carrier.clone()]);
@@ -1224,7 +1230,7 @@ async fn a_whole_place_ruling_never_closes_a_carried_high_or_critical_rule() {
         "test fixture code, never shipped",
     );
     body.ruling_scope = Some(RulingScope::WholePlace);
-    let (status, value) = post_decision(&app, &pid, body).await;
+    let (status, value) = post_decision(&state, &app, &pid, body).await;
     assert_eq!(status, StatusCode::CONFLICT, "{value}");
     assert_eq!(value["code"], "whole_place_high_severity", "{value}");
     assert!(state.decisions.active(&pid).is_empty());
@@ -1239,7 +1245,7 @@ async fn a_whole_place_ruling_never_closes_a_carried_high_or_critical_rule() {
         "test fixture code, never shipped",
     );
     body.ruling_scope = Some(RulingScope::WholePlace);
-    let (status, value) = post_decision(&app, &pid, body).await;
+    let (status, value) = post_decision(&state, &app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
     let mut covered = done.decision.applies_to;
@@ -1274,7 +1280,7 @@ async fn a_whole_place_ruling_is_refused_on_a_high_or_critical_carrier() {
         let (state, app, pid, _entry, place) = place_project(place_rows_rated(carrier, "low"));
         let mut body = node_req(&place, DecisionState::FalsePositive, "test fixture code");
         body.ruling_scope = Some(RulingScope::WholePlace);
-        let (status, value) = post_decision(&app, &pid, body).await;
+        let (status, value) = post_decision(&state, &app, &pid, body).await;
         assert_eq!(status, StatusCode::CONFLICT, "{carrier}: {value}");
         assert_eq!(value["code"], "whole_place_high_severity", "{value}");
         assert!(
@@ -1368,13 +1374,13 @@ async fn a_ruling_from_the_promoted_row_leaves_the_rule_already_ruled_out_alone(
     );
     first.except = vec![b.clone(), c.clone()];
     first.ruling_scope = Some(RulingScope::ThisRule);
-    let (status, value) = post_decision(&app, &pid, first).await;
+    let (status, value) = post_decision(&state, &app, &pid, first).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     // The app's plan from the promoted row: its own rule, the other open rule left out.
     let mut second = node_req(&place, DecisionState::Ignored, "accepted for now");
     second.except = vec![c.clone()];
     second.ruling_scope = Some(RulingScope::ThisRule);
-    let (status, value) = post_decision(&app, &pid, second).await;
+    let (status, value) = post_decision(&state, &app, &pid, second).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
     assert_eq!(done.decision.applies_to, vec![b.clone()]);
@@ -1399,7 +1405,7 @@ async fn whole_place_is_refused_on_anything_but_a_place() {
         "not real",
     );
     site.ruling_scope = Some(RulingScope::WholePlace);
-    let (status, value) = post_decision(&app, &pid, site).await;
+    let (status, value) = post_decision(&state, &app, &pid, site).await;
     assert_eq!(status, StatusCode::CONFLICT, "{value}");
     assert_eq!(value["code"], "whole_place_needs_a_place", "{value}");
     let rule_node = entry
@@ -1415,7 +1421,7 @@ async fn whole_place_is_refused_on_anything_but_a_place() {
         .clone();
     let mut node = node_req(&rule_node, DecisionState::FalsePositive, "not real");
     node.ruling_scope = Some(RulingScope::WholePlace);
-    let (status, value) = post_decision(&app, &pid, node).await;
+    let (status, value) = post_decision(&state, &app, &pid, node).await;
     assert_eq!(status, StatusCode::CONFLICT, "{value}");
     assert_eq!(value["code"], "whole_place_needs_a_place", "{value}");
     assert!(state.decisions.active(&pid).is_empty());

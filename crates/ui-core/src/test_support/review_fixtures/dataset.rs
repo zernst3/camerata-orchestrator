@@ -610,6 +610,7 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
         disagreements: Vec::new(),
     });
     SiteRow {
+        place_members: Vec::new(),
         site_key: site_key(repo, &path, &rule.id, line, i),
         repo: repo.to_string(),
         path,
@@ -666,6 +667,7 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
     let path = format!("api/src/legacy/old{n}.ts");
     let line = 10 + rng.below(200);
     SiteRow {
+        place_members: Vec::new(),
         site_key: site_key("acme-api", &path, "THROWN-1", line, i),
         repo: "acme-api".to_string(),
         path,

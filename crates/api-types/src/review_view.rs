@@ -125,13 +125,16 @@ pub enum HoldReason {
     SplitOutWithoutDecision,
     /// The problem is shown at critical severity and no reviewer decision is recorded for it.
     CriticalWithoutDecision,
+    /// The problem is shown at high severity and no reviewer decision is recorded for it (#1133:
+    /// a major problem is one rated critical or high).
+    HighWithoutDecision,
     /// The finder was unsure the problem is real and no reviewer decision is recorded for it.
     UnsureWithoutDecision,
 }
 
 impl HoldReason {
     /// Every reason, in the order the release gate runs its checks.
-    pub const ALL: [HoldReason; 8] = [
+    pub const ALL: [HoldReason; 9] = [
         Self::JunkContent,
         Self::EvidenceUnverified,
         Self::RestoredWithoutDecision,
@@ -139,6 +142,7 @@ impl HoldReason {
         Self::MergedWithoutDecision,
         Self::EngineCheckNoWithoutCorrection,
         Self::CriticalWithoutDecision,
+        Self::HighWithoutDecision,
         Self::UnsureWithoutDecision,
     ];
 
@@ -152,8 +156,19 @@ impl HoldReason {
             Self::MergedWithoutDecision => "merged with no decision record",
             Self::SplitOutWithoutDecision => "split out of a ruled-out problem, no decision",
             Self::CriticalWithoutDecision => "critical, no decision",
+            Self::HighWithoutDecision => "high, no decision",
             Self::UnsureWithoutDecision => "the finder was unsure, no decision",
         }
+    }
+
+    /// Whether the gate holds the row only because it needs a decision of its own: a major
+    /// problem (critical or high) or an unsure one with no decision. A decision on its Fix or rule
+    /// group covers it (#611); a bulk action never decides it.
+    pub fn needs_own_decision(self) -> bool {
+        matches!(
+            self,
+            Self::CriticalWithoutDecision | Self::HighWithoutDecision | Self::UnsureWithoutDecision
+        )
     }
 }
 
@@ -474,6 +489,11 @@ pub struct SiteRow {
     /// alone at its place. Deciding the place writes a record for every rule it covers.
     #[serde(default)]
     pub place_id: String,
+    /// Every site key at this place, as the server counts them when a place decision arrives
+    /// (empty when the row is alone at its place). The screen sends them back with the decision
+    /// so the server can tell a row added since from one the reviewer saw (#1215).
+    #[serde(default)]
+    pub place_members: Vec<String>,
     /// The rules of the other rows at this place, when this row is the one that carries them.
     #[serde(default)]
     pub carries: Vec<CarriedRuleView>,

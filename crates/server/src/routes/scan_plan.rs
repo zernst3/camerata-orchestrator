@@ -3,8 +3,11 @@
 //! `POST /api/onboard/plan` shows, before Start, what `camerata inspect --plan-only` prints for the
 //! same inspection: the lines, the files admitted and left out by reason, the projected cost, the
 //! suggested spend limit and every warning. It is [`crate::run_plan::plan`], the computation the
-//! command line calls, fed from the active project instead of from flags. It makes no model call
-//! and reads no credential (the backend is resolved as if a key were saved, as plan-only does).
+//! command line calls, fed from the active project instead of from flags. It makes no model call.
+//! The figures are worked out as if a key were saved, as plan-only does, and the route then looks
+//! at one credential fact only: whether the Anthropic API key is saved ([`missing_key`]), so the
+//! pre-flight can name it and link to its row in Settings (#1185). The key's value is never read
+//! into the answer.
 //!
 //! The start of a fresh inspection ([`crate::onboard_audit_start`], the app's only start since
 //! #829) runs [`start_spend_refusal`] before anything is spawned: a client inspection
@@ -125,6 +128,42 @@ pub(crate) async fn app_plan(
     crate::run_plan::plan(app_plan_inputs(state, project, req).await?).await
 }
 
+/// The name of the Anthropic API key in the keychain, which the pre-flight's link names and the
+/// Settings row answers to (`credential-row-anthropic_api_key`).
+pub const ANTHROPIC_KEY_NAME: &str = "anthropic_api_key";
+
+/// A credential the inspection needs and the app does not hold (#1185): its keychain name, what
+/// the Settings row calls it and the sentence the pre-flight shows. Start is off while one is
+/// missing, and the scan screen's link opens Settings at the row named `name`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MissingCredential {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub message: String,
+}
+
+/// The Anthropic API key, when the inspection needs it and none is saved: the project's Backend is
+/// `api` and the AI review is on, the only run that sends anything to the Anthropic API. A project
+/// on the CLI, or a run with the AI review off, needs no key. `key_saved` is whether the one
+/// resolver every model client uses finds a key (the app's keychain first, the environment as the
+/// fallback), so this names the key exactly when a real run would be blocked for it.
+pub fn missing_key(
+    backend: crate::project::ProjectBackend,
+    run_ai_review: bool,
+    key_saved: bool,
+) -> Option<MissingCredential> {
+    if backend != crate::project::ProjectBackend::Api || !run_ai_review || key_saved {
+        return None;
+    }
+    Some(MissingCredential {
+        name: ANTHROPIC_KEY_NAME,
+        label: "Anthropic API key",
+        message: "This inspection needs an Anthropic API key and none is saved. Add the Anthropic \
+                  API key in Settings, then start again. Nothing was sent to a model."
+            .to_string(),
+    })
+}
+
 /// What Start says for the spend of `req` once its plan is known (`plan` is `None` when it could
 /// not be built): a client inspection with no usable limit, or a limit a real run would refuse
 /// under its projection. `None` lets the start go on to its other checks. A plan that cannot be
@@ -171,9 +210,10 @@ pub(crate) async fn start_spend_refusal(
 }
 
 /// `POST /api/onboard/plan`: the pre-flight of the inspection `req` describes, on the active
-/// project. `{ ok: true, plan, start_refusal }`, where `start_refusal` is what Start would say
-/// for the spend (`null` when the spend checks pass), or `{ ok: false, error }` when there is
-/// nothing to plan.
+/// project. `{ ok: true, plan, start_refusal, missing_credential }`, where `start_refusal` is what
+/// Start would say for the spend (`null` when the spend checks pass) and `missing_credential` is
+/// the Anthropic API key when the inspection needs it and none is saved (`null` otherwise), or
+/// `{ ok: false, error }` when there is nothing to plan.
 pub(crate) async fn onboard_plan(
     State(state): State<AppState>,
     Json(req): Json<AuditReq>,
@@ -183,11 +223,22 @@ pub(crate) async fn onboard_plan(
     match app_plan(&state, project.as_ref(), &req).await {
         Ok(plan) => {
             let start_refusal = spend_refusal_given_plan(client_engagement, &req, Some(&plan));
+            // The key: named here, never read into the answer (#1185). No project is the CLI's
+            // default backend, which needs no key.
+            let (run_ai_review, _, _) =
+                effective_scan_modes(req.run_ai_review, req.run_deterministic);
+            let backend = project.as_ref().map(|p| p.backend).unwrap_or_default();
+            let missing_credential = missing_key(
+                backend,
+                run_ai_review,
+                anthropic_api_key_present(state.credential_store.as_ref()),
+            );
             Json(serde_json::json!({
                 "ok": true,
                 "client_engagement": client_engagement,
                 "plan": plan,
                 "start_refusal": start_refusal,
+                "missing_credential": missing_credential,
             }))
         }
         Err(error) => {
