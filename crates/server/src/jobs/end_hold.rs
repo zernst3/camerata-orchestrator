@@ -22,9 +22,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 
-#[cfg(test)]
-use super::JobState;
-use super::{JobStore, ScanReport};
+use super::{JobState, JobStore, ScanReport};
 
 /// The end a job's body asked for while its end was held.
 #[derive(Debug, Clone)]
@@ -94,14 +92,23 @@ impl JobStore {
         // keeps no report and no failure), and the job reads its end now.
         if self.stopping_to_cancelled(id) {
             self.release_preview_corpus(id);
-            self.ended(id);
         }
     }
 
     /// `end` kept on job `id` when its end is held (`None` comes back); otherwise `end` comes back,
-    /// to be applied now.
+    /// to be applied now. A job the cockpit's Stop left reading `stopping` takes no end from its
+    /// body: the stop ends it at [`Self::release_end`] (#947).
     pub(super) fn keep_if_held(&self, id: &str, end: HeldEnd) -> Option<HeldEnd> {
         let mut meta = self.job_meta.lock().unwrap_or_else(PoisonError::into_inner);
+        // The status is read under the metadata lock, so a Stop that lands first leaves the job
+        // reading stopping here and one that lands later finds the end held as before.
+        let stopping = self.inner.lock().is_ok_and(|jobs| {
+            jobs.get(id)
+                .is_some_and(|j| j.status == super::job_status::STOPPING)
+        });
+        if stopping {
+            return None;
+        }
         match meta.get_mut(id) {
             Some(m) if m.end_held => {
                 m.held_end = Some(end);
@@ -129,8 +136,12 @@ impl JobStore {
         EndHookGuard(key)
     }
 
-    /// The job `id` now reads its end: the tests' hooks see it.
-    pub(super) fn ended(&self, id: &str) {
+    /// The job `id` now reads its end: the tests' hooks see it. Called by [`Self::finish`] and
+    /// [`Self::fail`] inside the job store's lock, in the same critical section that writes the
+    /// end, so a reader that sees the end (a test polling the job's status) always finds every
+    /// hook already run (#942: a test that read its hooks' record right after the status could
+    /// miss the last entry). A hook must therefore never call the job store: its lock is held.
+    pub(super) fn ended(&self, id: &str, job: &JobState) {
         #[cfg(test)]
         {
             let key = self.store_key();
@@ -141,14 +152,12 @@ impl JobStore {
                 .filter(|(k, _)| *k == key)
                 .map(|(_, hook)| hook.clone())
                 .collect();
-            if let Some(job) = self.get(id) {
-                for hook in hooks {
-                    hook(id, &job);
-                }
+            for hook in hooks {
+                hook(id, job);
             }
         }
         #[cfg(not(test))]
-        let _ = id;
+        let _ = (id, job);
     }
 }
 
@@ -318,5 +327,37 @@ mod tests {
         );
         store.release_end(&id);
         assert_eq!(*seen.lock().unwrap(), vec!["done".to_string()]);
+    }
+
+    /// #942: the hooks run inside the job store's lock, in the same critical section that writes
+    /// the end, so no reader can see the end before every hook has run. A test that polled the
+    /// status and then read its hook's record once found the last entry missing.
+    #[test]
+    fn the_end_hooks_run_before_any_reader_can_see_the_end() {
+        for end in ["finish", "fail"] {
+            let store = JobStore::new();
+            let id = store.create("scan", None);
+            let lock_held: Arc<Mutex<Vec<bool>>> = Arc::default();
+            let _hook = {
+                let lock_held = lock_held.clone();
+                let watched = store.clone();
+                store.on_end_for_tests(Arc::new(move |_, _| {
+                    lock_held
+                        .lock()
+                        .unwrap()
+                        .push(watched.inner.try_lock().is_err());
+                }))
+            };
+            if end == "finish" {
+                store.finish(&id, report());
+            } else {
+                store.fail(&id, "the tool could not be provisioned");
+            }
+            assert_eq!(
+                *lock_held.lock().unwrap(),
+                vec![true],
+                "{end}: the hook ran once, while the end was still behind the store's lock"
+            );
+        }
     }
 }
