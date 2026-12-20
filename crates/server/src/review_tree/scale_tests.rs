@@ -1,14 +1,11 @@
 //! A synthetic 30,000-row report goes through the collapse, the grouping pass, the tree assembly
 //! and the final keying, and the test checks the work stays linear in the rows (#1174).
 //!
-//! What the check covers: the comparisons the collapse makes between a row and its followers, and
-//! the pairs the grouping offers to the same-cause test (`work_count`), at three sizes. What it
-//! does not cover: the rest of `group_semantic`, `write_links`, the tree assembly and the keying
-//! make no counted comparison. A quadratic loop added there meets only the 120 s watchdog at the
-//! end of the test, which stops a hang and is no speed check.
-
-//! Since #1021 each pass runs on its own thread under a 600 s watchdog that replaces that 120 s
-//! bound and only stops a hang.
+//! What the check covers: every counted site in `work_count` (the collapse's followers, the
+//! grouping's pair tests, the rest of `group_semantic`, `write_links`, the tree assembly and the
+//! keying, which includes the shared site key helper) and the whole-pipeline total, at three
+//! sizes. Each site and the total must pass the same per-doubling growth check. Each pass runs on
+//! its own thread under a 600 s watchdog that only stops a hang.
 
 use std::time::Instant;
 
