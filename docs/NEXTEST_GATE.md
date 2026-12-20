@@ -36,7 +36,7 @@ or filtered out. Only the runner and the scheduling change.
   is about 2.5 minutes longer at most).
 - **CI.** `.github/workflows/ci.yml` runs each gate as its own job, in parallel. One `build` job
   compiles the test binaries once (`cargo nextest archive`), two `test` jobs each run half of
-  them from that archive (`--partition count:i/2`; four until #1569, see below), and a `test-long` job runs the two
+  them from that archive (`--partition count:i/2`; four until #1569, see above), and a `test-long` job runs the two
   very long tests, one runner each (the partitions exclude them by exact name, so every test runs exactly
   once). The `verify-tests` job proves it: `scripts/compare-test-lists.sh` checks the JUnit files
   of every shard against the names a plain `cargo test -- --list` prints, minus `#[ignore]`d
