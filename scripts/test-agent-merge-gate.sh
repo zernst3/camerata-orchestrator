@@ -701,6 +701,23 @@ gitq -C "$S/clone" push -q origin "$gh_sha:refs/heads/$br"; jq '.state = "closed
 [ "$(rc)" = 0 ] && [ "$(feat_tip)" = "$gh_sha" ] && ! grep -q "pulls/1501" "$S/writes.log" && [ ! -s "$S/bodies.md" ] && [ -z "$(gate_branches)" ] \
   && pass "a finish for a gate head already landed, its PR closed: no comment, no close, only the branch deleted" || { fail "a landed batch was commented again"; cat "$S/last.txt" >&2; }
 
+# A dispatched run that ends a batch (landed, red or timed out) says so, not that a batch is in flight,
+# and starts no new batch in that same run.
+for end in landed red timeout; do
+  scenario "end$end"; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+  gate_once
+  case "$end" in
+    red) printf 'ci.yml completed failure\nui-checks.yml completed success\nscript-tests.yml completed success\n' > "$S/checks.state"; gate_once ;;
+    timeout) printf 'ci.yml completed success\nui-checks.yml queued -\nscript-tests.yml completed success\n' > "$S/checks.state"; gate_once GATE_WAIT_MINUTES=0 ;;
+    *) gate_once ;;
+  esac
+  if [ -z "$(gate_branches)" ] && ! grep -q "in flight" "$S/last.txt" && grep -q "this run ended the gate batch feat/gate-" "$S/last.txt" && [ "$(grep -c 'pushed feat/gate-' "$S/out.txt")" = 1 ]; then
+    pass "a dispatched run that ends a batch ($end): says it ended it, not that one is in flight; no new batch in that run"
+  else
+    fail "a dispatched run that ended a batch ($end) reported it wrongly"; cat "$S/last.txt" >&2
+  fi
+done
+
 # The finish counts only runs at the recorded head: a green CI at another sha of the gate branch does not.
 scenario finishsha; set_pr 1501 agent/701-1 "$FEAT"; done_prs
 printf 'ci.yml queued -\nui-checks.yml completed success\nscript-tests.yml completed success\n' > "$S/checks.state"
