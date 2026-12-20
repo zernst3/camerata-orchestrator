@@ -22,8 +22,10 @@
 //!    judgment, so each planted defect must be among them and no twin's file may hold a row of
 //!    its rule. The recording names a digest of the app it was made on and the test refuses a
 //!    recording of an older app. Until the first recording is made (a paid run, which needs the
-//!    owner's yes) this half FAILS, naming the missing recording: the finder-only checks are not
-//!    proven on a live model until it exists.
+//!    owner's yes) this half is `#[ignore]`d and listed on the test-ignore allowlist, so the
+//!    finder-only checks are not proven on a live model until the recording exists. Once the
+//!    recording is committed, remove the ignore attribute and its allowlist row; it then runs
+//!    on every build. A recording file that exists but cannot be read fails the test.
 //!
 //! # Where a row must land
 //!
@@ -546,9 +548,88 @@ fn recording_from_committed(text: &str) -> Recording {
 }
 
 fn read_recording() -> Option<Recording> {
-    let path = fixture_root().join(RECORDING);
-    let text = std::fs::read_to_string(&path).ok()?;
-    Some(recording_from_committed(&text))
+    read_recording_at(&fixture_root().join(RECORDING))
+}
+
+/// Reads the recording at `path`. A missing file reads as `None`, so the replay test can say
+/// what is missing when run on purpose. A file that exists but cannot be read fails, naming the
+/// path: an unreadable recording never reads as a missing one.
+fn read_recording_at(path: &Path) -> Option<Recording> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Some(recording_from_committed(&text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => panic!("{} exists but does not read: {e}", path.display()),
+    }
+}
+
+#[test]
+fn a_missing_recording_reads_as_none() {
+    let path = std::env::temp_dir().join(format!(
+        "camerata-acme-spa-supabase-missing-{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        read_recording_at(&path).is_none(),
+        "a missing recording was not reported as missing"
+    );
+}
+
+#[test]
+fn a_recording_that_reads_back_is_returned() {
+    let path = std::env::temp_dir().join(format!(
+        "camerata-acme-spa-supabase-recording-{}.json",
+        std::process::id()
+    ));
+    let recording = Recording {
+        app_digest: "digest".to_string(),
+        models: vec!["a model".to_string()],
+        rows: Vec::new(),
+    };
+    std::fs::write(&path, serde_json::to_string(&recording).unwrap()).unwrap();
+    let back = read_recording_at(&path).expect("the recording did not read back");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(back.app_digest, "digest");
+    assert_eq!(back.models, vec!["a model".to_string()]);
+    assert!(back.rows.is_empty());
+}
+
+#[test]
+#[should_panic(expected = "exists but does not read")]
+fn a_recording_that_exists_but_cannot_be_read_fails_the_test() {
+    // The temporary folder exists and is a directory, so reading it as a file fails with an
+    // error other than "not found".
+    let _ = read_recording_at(&std::env::temp_dir());
+}
+
+/// The recording a replay needs. A missing one fails, naming what is missing: the replay never
+/// passes with no recording.
+fn require_recording(recording: Option<Recording>) -> Recording {
+    match recording {
+        Some(recording) => recording,
+        None => panic!(
+            "{RECORDING} does not exist yet, so the finder-only checks are not proven on a live \
+             model. The first live recording is a paid run on `--backend cli` and needs the \
+             owner's yes; this module's doc says how to make it."
+        ),
+    }
+}
+
+#[test]
+fn a_present_recording_is_returned_to_the_replay() {
+    let recording = Recording {
+        app_digest: "digest".to_string(),
+        models: Vec::new(),
+        rows: Vec::new(),
+    };
+    let returned = require_recording(Some(recording));
+    assert_eq!(returned.app_digest, "digest");
+}
+
+#[test]
+#[should_panic(expected = "does not exist yet")]
+fn a_missing_recording_fails_the_replay_when_it_is_forced_to_run() {
+    let _ = require_recording(None);
 }
 
 /// A row that quotes `value` in its code and its detail, as a live row on the hardcoded key would.
@@ -604,14 +685,9 @@ fn a_recording_that_holds_another_service_role_value_is_refused() {
 }
 
 #[tokio::test]
+#[ignore = "needs recorded/finder-replies.json from a live run"]
 async fn the_recorded_finder_replies_find_each_planted_defect_and_spare_each_twin() {
-    let Some(recording) = read_recording() else {
-        panic!(
-            "{RECORDING} does not exist yet, so the finder-only checks are not proven on a live \
-             model. The first live recording is a paid run on `--backend cli` and needs the \
-             owner's yes; this module's doc says how to make it."
-        );
-    };
+    let recording = require_recording(read_recording());
     let staged = staged_app();
     assert_eq!(
         recording.app_digest,
