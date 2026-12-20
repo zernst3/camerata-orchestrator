@@ -159,6 +159,9 @@ test-support = ["camerata-llm/test-support"]
 # app's tests do; a product build never has them (resolver 2 keeps dev-dependency features out of
 # normal builds).
 camerata-server = { path = ".", features = ["test-support"] }
+# The review tree scale test counts the work inside the shared site key helper (#1174). The
+# feature is off by default and enabled only here, so a release build has no counter.
+camerata-api-types = { path = "../api-types", features = ["scale-counters"] }
 camerata-llm = { path = "../llm", features = ["test-support"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
