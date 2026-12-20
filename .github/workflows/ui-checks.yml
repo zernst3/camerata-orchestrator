@@ -64,12 +64,18 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
 
+# The runner pool (#1569): while the repository variable RUNNER_LANES is `on` the job also waits in
+# a lane (lane-people-ui for pushes and pull requests, lane-auto-ui for dispatches), one UI run at a
+# time per lane. See ci.yml.
 jobs:
   ui-checks:
     name: UI checks in the test container (click-throughs, visual report only)
     # GitHub's arm64 Linux runner: free on a public repository, 4 CPUs and 16 GB, and the image's
     # own architecture, so nothing runs under emulation.
     runs-on: ubuntu-24.04-arm
+    concurrency:
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) || format('lane-{0}-ui', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      queue: max
     # The job's wall time is measured and posted on #1105; this only stops a hang.
     timeout-minutes: 120
     steps:
