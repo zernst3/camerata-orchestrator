@@ -142,10 +142,13 @@ statuses_at() { # sha
 
 # The state of one workflow file among the runs: "<state>|<run id>". The latest run (then the latest
 # attempt) of that file decides, so an earlier failed attempt never counts against a green later one.
-# Matches the workflow file (the run name can be a custom run-name), whatever the event.
+# Matches the workflow file (the run name can be a custom run-name), whatever the event. A UI checks
+# run that a label other than review:approve started ran no job and is left out (UI_NOT_RUN_PREFIX,
+# agent-review-lib.sh, #1529), so it can neither stand in for a real run nor hide one.
 workflow_state() { # runs-json file
-  printf '%s' "$1" | jq -r --arg f "$2" '
-    [ .[] | select(((.path // "") | sub("@.*$"; "") | split("/") | last) == $f) ]
+  printf '%s' "$1" | jq -r --arg f "$2" --arg np "$UI_NOT_RUN_PREFIX" '
+    [ .[] | select(((.path // "") | sub("@.*$"; "") | split("/") | last) == $f)
+      | select((.display_title // "") | startswith($np) | not) ]
     | sort_by(.created_at, .id, (.run_attempt // 0)) | last
     | if . == null then "missing|"
       elif .status != "completed" then "running (" + (.status // "unknown") + ")|" + (.id | tostring)
@@ -533,10 +536,25 @@ for n in $prs; do
       head_lines="${head_lines}${label}: ${hstate} (not required for a pre-review: they run after it approves)"$'\n'
       continue
     fi
+    # A green UI checks run counts only when its UI checks job ran green in it (#1529): a run whose job
+    # was skipped can read as green, and it ran no click-through.
+    if [ "$hstate" = success ] && [ "$file" = "$UI_CHECKS_FILE" ]; then
+      ui_rc=0; ui_run_ran "$hid" || ui_rc=$?
+      case "$ui_rc" in
+        0) ;;
+        1) hstate="red (the run ${hid} ran no UI checks job)" ;;
+        *) refuse "could not read the jobs of the UI checks run ${hid} at the head of #${n}" ;;
+      esac
+    fi
     head_lines="${head_lines}${label}: ${hstate}"$'\n'
     if [ "$hstate" != success ]; then
       jobs=""; [ -z "$hid" ] || jobs="$(failing_jobs "$hid")"
-      problems="${problems}  - ${label}: ${hstate}${jobs:+; failing jobs: $jobs}"$'\n'
+      hint=""
+      # A push no longer starts them (#1529): on a head that is not an agent's nothing will.
+      if [ "$file" = "$UI_CHECKS_FILE" ] && [ "$hstate" = missing ]; then
+        hint="; a push to a pull request no longer starts them: run them by hand on ${head_ref} (Actions, UI checks (Linux), Run workflow), then ask for the review again"
+      fi
+      problems="${problems}  - ${label}: ${hstate}${jobs:+; failing jobs: $jobs}${hint}"$'\n'
     elif [ "$file" = "$ALWAYS_REQUIRED_FILE" ]; then
       # A green CI run is the light set or the full suite (#1448). The light set is accepted only on an
       # agent/** head; any other mix is refused (not a red to allow over: it is a run that proves less).

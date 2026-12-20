@@ -117,8 +117,15 @@ grep -q 'ci.yml' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not mention th
 CI="$here/../.github/workflows/ci.yml"
 awk '/^on:/{f=1;next} f&&/^[a-z]/{exit} f' "$CI" | grep -Eq '^  workflow_dispatch:' || fail "ci.yml has no workflow_dispatch trigger"
 grep -q 'workflow_dispatch' "$here/../docs/NEXTEST_GATE.md" || fail "NEXTEST_GATE.md does not mention the dispatch trigger"
-# No ci.yml job may skip on the event name: a dispatch run must run the full set.
-grep -Eq "github\.event_name" "$CI" && fail "ci.yml branches on the event name, so a dispatch run could skip jobs"
+# No ci.yml job may skip on the event name for a dispatch: a dispatch run must run the full set. The
+# one use allowed is a pull request's light set (#1529): every mention of the event name compares it
+# to pull_request, and scripts/test-ci-triggers.sh proves a dispatch and a push run no `scope`.
+# The event name handed to ci-scope.sh and ci-govern.sh, which give a pull request alone the light set
+# (scripts/test-ci-scope.sh, scripts/test-ci-govern.sh), is not a branch here.
+other_events="$(grep -vxE " *(CI_SCOPE_EVENT|EVENT): \\$\\{\\{ github\\.event_name \\}\\}" "$CI" \
+  | grep -oE "github\.event_name *[!=]= *'[a-z_]+'|github\.event_name" | grep -vxE "github\.event_name == 'pull_request'" || true)"
+[ -z "$other_events" ] || fail "ci.yml branches on the event name other than for a pull request, so a dispatch run could skip jobs: $(printf '%s' "$other_events" | head -n 1)"
+grep -qE "github\.event_name == 'pull_request'" "$CI" || fail "test setup: ci.yml no longer names the pull request event at all"
 
 # Test scope and a real deadline (#1407). The limit is one named value in the run step; the timeout
 # and the deadline the agent sees both come from it, and the deadline goes through env -i.

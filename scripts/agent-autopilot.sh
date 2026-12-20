@@ -418,10 +418,12 @@ process_pr() { # issue pr branch head base
   checks="ci.yml script-tests.yml"
   [ "$pre_v" != APPROVE ] || checks="$checks ui-checks.yml"
 
-  # a. CI and Script tests at the head, and UI checks once the pre-review approved it.
+  # a. CI and Script tests at the head, and UI checks once the pre-review approved it. A UI checks run
+  # that a label other than review:approve started ran no job and is not counted (#1529).
   api_runs "repos/$REPO/actions/runs?head_sha=$head&per_page=100" "$pw/runs.json" || { say "PR $pr: runs at the head unreadable; skipped"; return; }
   for wf in $checks; do
-    st="$(jq -r --arg f "$wf" '[.[] | select((.path // "" | split("/") | last | split("@") | first) == $f)] as $r
+    st="$(jq -r --arg f "$wf" --arg np "$UI_NOT_RUN_PREFIX" '[.[] | select((.path // "" | split("/") | last | split("@") | first) == $f)
+      | select((.display_title // "") | startswith($np) | not)] as $r
       | [($r | map(select(.status == "completed" and .conclusion == "success")) | length),
          ($r | map(select(.status != "completed" and .status != "waiting" and .status != "action_required")) | length),
          ($r | map(select(.status == "completed" and (.conclusion as $c | ["failure", "timed_out", "cancelled", "startup_failure", "stale"] | any(.[]; . == $c)))) | length),

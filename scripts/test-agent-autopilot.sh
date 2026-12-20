@@ -275,6 +275,22 @@ scenario noui
 { run_obj 1 ci.yml completed success "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 5 ui-checks.yml completed action_required "$RECENT" pull_request; } | wrap_runs > "$S/runs.json"
 ap
 wrote "actions/workflows/ui-checks.yml/dispatches -f ref=$BR" && ! wrote agent-review.yml && pass "no UI checks run at the head: dispatched, no review" || fail "missing UI checks were not dispatched"
+# A UI checks run started by a label other than review:approve ran no job (#1529): green or skipped,
+# it is not a UI checks run at the head, so the UI checks are dispatched and no review starts.
+for c in success skipped; do
+  scenario "uinotrun$c"
+  { run_obj 1 ci.yml completed success "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"
+    run_obj 5 ui-checks.yml completed "$c" "$RECENT" pull_request | jq '. + {display_title: "UI checks not run: the label autopilot-hold is not review:approve"}'; } | wrap_runs > "$S/runs.json"
+  ap
+  wrote "actions/workflows/ui-checks.yml/dispatches -f ref=$BR" && ! wrote agent-review.yml \
+    && pass "a run another label started ($c) is not a UI checks run: dispatched, no review" || fail "a not run UI checks run ($c) counted as the UI checks"
+done
+# a real run of any event keeps counting, whatever its name
+scenario uinamed
+{ run_obj 1 ci.yml completed success "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"
+  run_obj 5 ui-checks.yml completed success "$RECENT" pull_request | jq '. + {display_title: "UI checks on 1500/merge"}'; } | wrap_runs > "$S/runs.json"
+ap
+! wrote "ui-checks.yml" && wrote agent-review.yml && pass "a green review:approve UI run counts" || fail "a green review:approve UI run did not count"
 # UI checks run only after the pre-review of the head approved it (owner, 2026-12-18): with no
 # pre-review yet, missing or red UI checks are not dispatched and the pre-review is
 scenario uiwait

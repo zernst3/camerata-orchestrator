@@ -129,6 +129,25 @@ red_first_state() { # head sha
   echo "$state"
 }
 
+# A UI checks run that a label other than review:approve started runs no job (ui-checks.yml on the
+# integration branch, #1529), and its run-name starts with this. The review gate and the autopilot
+# leave such a run out of every count of runs at a head: it is never a UI checks run, green or red.
+UI_NOT_RUN_PREFIX='UI checks not run: '
+# The UI checks job's name (ui-checks.yml). A green UI checks run counts for the review gate only when
+# this job ran in it and succeeded (ui_run_ran).
+UI_JOB_PREFIX='UI checks in the test container'
+
+# Whether a completed, green UI checks run really ran its UI checks job: exit 0 when a job whose name
+# starts with UI_JOB_PREFIX succeeded in it, 1 when none did (a run whose job was skipped, which GitHub
+# can report as green), 2 when the jobs cannot be read or are not a job list.
+ui_run_ran() { # run-id
+  local raw
+  raw="$(gh api --paginate "repos/${REPO}/actions/runs/${1}/jobs?filter=latest&per_page=100")" || return 2
+  printf '%s' "$raw" | jq -s -e 'all(.[]; type == "object" and (.jobs | type) == "array") and length > 0' > /dev/null 2>&1 || return 2
+  printf '%s' "$raw" | jq -s -e --arg p "$UI_JOB_PREFIX" 'any(.[].jobs[]; ((.name // "") | startswith($p)) and .conclusion == "success")' > /dev/null 2>&1 || return 1
+  return 0
+}
+
 # A merge gate `Merge gate: not ready` marker (scripts/agent-merge-gate.sh) stops the autopilot starting
 # the gate again for that head. Many of the gate's reasons clear with no new head, so a marker only
 # holds while nothing that could change the gate's answer has happened since it was written:
