@@ -1345,6 +1345,41 @@ pub(crate) struct DetailCtl {
     on_closed: Callback<()>,
     /// What the pane drew for the site it shows, kept here so it outlives the pane (#799).
     room: PaneRoom,
+    /// The review timer's ear in the lane (#1544): told of every decision the detail writes on
+    /// a row and of its undo. `None` for a lane that does not feed the timer.
+    on_timed: Option<Callback<DetailTimed>>,
+    /// The row the undo bar's decision was written on, with the moment the bar was armed, so its
+    /// undo can take the row out of the timer's log.
+    timed_undo: Signal<Option<(u64, String)>>,
+}
+
+/// What a write the detail posted tells the review timer: the row, when the write is a decision
+/// the timer records (`timing::times_decision`); nothing for an edit, an added finding, an
+/// acknowledgement or a put-back.
+pub(crate) fn timed_decision(posted: &Posted, row: &SiteRow) -> Option<DetailTimed> {
+    match posted {
+        Posted::Decision(d) if camerata_ui_core::tree::timing::times_decision(&d.state) => {
+            Some(DetailTimed::Decided(Box::new(row.clone())))
+        }
+        _ => None,
+    }
+}
+
+/// The row whose record the undo of the bar armed at `armed` takes back: the one remembered for
+/// that bar, and nothing for any other bar (a later write armed a new one).
+pub(crate) fn timed_undone(remembered: Option<&(u64, String)>, armed: u64) -> Option<String> {
+    remembered
+        .filter(|(at, _)| *at == armed)
+        .map(|(_, key)| key.clone())
+}
+
+/// What the site detail tells its lane for the review timer (#1544). INTERNAL ONLY.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum DetailTimed {
+    /// A decision was written on this row (a merge, or a ruling on a row the engine threw out).
+    Decided(Box<SiteRow>),
+    /// The decision on the row with this site key was undone.
+    Undone(String),
 }
 
 /// One controller for the lane that calls this. `on_changed` runs after every write that
@@ -1358,6 +1393,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
     let undo = use_signal(|| Option::<DetailUndo>::None);
     let notice = use_signal(|| Option::<DetailNotice>::None);
     let room = use_hook(PaneRoom::new);
+    let timed_undo = use_signal(|| Option::<(u64, String)>::None);
     let mut now_ms = use_signal(|| 0u64);
     // The undo clock: four ticks a second, only while an undo's window is open (the last tick
     // lands after it closes and draws the bar spent).
@@ -1384,10 +1420,19 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
         on_changed,
         on_closed,
         room,
+        on_timed: None,
+        timed_undo,
     }
 }
 
 impl DetailCtl {
+    /// The same controller, telling `on_timed` of every decision it writes on a row and of its
+    /// undo, for the review timer (#1544).
+    pub(crate) fn timed(mut self, on_timed: Callback<DetailTimed>) -> Self {
+        self.on_timed = Some(on_timed);
+        self
+    }
+
     /// What the pane shows besides the site, as of now.
     pub(crate) fn panel(&self) -> DetailPanel {
         let now = (self.now_ms)();
@@ -1545,7 +1590,9 @@ impl DetailCtl {
                     let mut undo = this.undo;
                     let mut notice = this.notice;
                     mode.set(DetailMode::Viewing);
-                    undo.set(outcome.stamp(this.now()));
+                    let stamped = outcome.stamp(this.now());
+                    this.time_decision(&posted, &before, stamped.as_ref());
+                    undo.set(stamped);
                     notice.set(outcome.notice);
                     this.on_changed.call(());
                     this.on_closed.call(());
@@ -1640,6 +1687,7 @@ impl DetailCtl {
             };
             match result {
                 Ok(()) => {
+                    this.time_undo(armed);
                     // Only if the bar is still this one (the pane may have moved on).
                     let mut undo = this.undo;
                     let current = undo.peek().clone();
@@ -1658,6 +1706,39 @@ impl DetailCtl {
                 }
             }
         });
+    }
+
+    /// Tell the timer of a decision just written on `row`, and remember the row for its undo bar
+    /// (`bar`). Any other write leaves no row to take back.
+    fn time_decision(&self, posted: &Posted, row: &SiteRow, bar: Option<&DetailUndo>) {
+        let mut timed_undo = self.timed_undo;
+        let Some(on_timed) = self.on_timed else {
+            return;
+        };
+        let timed = timed_decision(posted, row);
+        let next = timed
+            .as_ref()
+            .and(bar)
+            .map(|b| (b.armed_at_ms, row.site_key.clone()));
+        if let Some(event) = timed {
+            on_timed.call(event);
+        }
+        if *timed_undo.peek() != next {
+            timed_undo.set(next);
+        }
+    }
+
+    /// The undo of the bar armed at `armed` went through: its row is no longer reviewed.
+    fn time_undo(&self, armed: u64) {
+        let mut timed_undo = self.timed_undo;
+        let Some(on_timed) = self.on_timed else {
+            return;
+        };
+        let undone = timed_undone(timed_undo.peek().as_ref(), armed);
+        if let Some(key) = undone {
+            timed_undo.set(None);
+            on_timed.call(DetailTimed::Undone(key));
+        }
     }
 
     /// Read the code at the add form's line, for its read-only snippet.
@@ -1742,6 +1823,8 @@ pub(crate) struct RulingsDone {
     pub last: Option<(Decision, Option<String>)>,
     /// How many rows were decided.
     pub decided: usize,
+    /// The site keys of the rows decided, in order (the review timer records them, #1544).
+    pub decided_keys: Vec<String>,
     /// How many of them replaced a stale decision (#798).
     pub replaced: usize,
     /// The refusals, in the server's words.
@@ -1780,6 +1863,7 @@ pub(crate) async fn post_rulings(
         match post_ruling(writes, row.as_ref(), key, state, reason, run_id).await {
             Ok((decision, note)) => {
                 done.decided += 1;
+                done.decided_keys.push(key.clone());
                 if decision.replaces.is_some() {
                     done.replaced += 1;
                 }

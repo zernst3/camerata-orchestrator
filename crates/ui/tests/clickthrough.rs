@@ -117,6 +117,12 @@ mod queue_replaced;
 #[path = "clickthrough/review_round2.rs"]
 mod review_round2;
 
+/// #1544: the internal review timer runs in the Tree lane: a row and a group decided there are
+/// read back from the saved draft with their decision time, Undo takes them out, the Queue feeds
+/// the same log, and idle minutes are not counted.
+#[path = "clickthrough/tree_review_timer.rs"]
+mod tree_review_timer;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

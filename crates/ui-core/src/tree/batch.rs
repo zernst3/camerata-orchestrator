@@ -5,7 +5,7 @@
 //! from the sites of the node: held rows are always left out (U3), outliers are left out unless
 //! the reviewer ticked them, and a member that already holds this decision is left as it is.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope};
 use camerata_api_types::edits::{EditField, NewEditReq};
@@ -81,6 +81,10 @@ pub struct BatchPlan {
     /// Every member key of the node the screen read when the plan was made (#1215). The request
     /// sends it, so the server refuses a decision over a member the screen never showed.
     pub seen: Vec<String>,
+    /// The review timer's group (`review_timer::group_key`: repo and rule) of every member the
+    /// plan read, by site key, so the rows a commit writes can be told to the timer (#1544).
+    /// INTERNAL ONLY: never part of a request.
+    pub groups: BTreeMap<String, String>,
 }
 
 /// Whether a Fix or rule group decision covers a row the gate needs a decision on: not one the
@@ -219,6 +223,15 @@ pub fn batch_plan(
         hidden_by_view: 0,
         head_by_name: None,
         seen: rows.iter().map(|r| r.site_key.clone()).collect(),
+        groups: rows
+            .iter()
+            .map(|r| {
+                (
+                    r.site_key.clone(),
+                    crate::review_timer::group_key(&r.repo, &r.rule_id),
+                )
+            })
+            .collect(),
     };
     let covers = covers_needing_decision(node);
     for row in rows {
@@ -534,6 +547,11 @@ pub struct TreeUndo {
     pub used: bool,
     /// Set once the undo's write succeeded: only then do the words say "Undone.".
     pub done: bool,
+    /// The review timer's rows `decision_id` decided (#1544): an undo that revokes it takes them
+    /// out of the timer's log. INTERNAL ONLY.
+    pub timed_rows: Vec<String>,
+    /// The review timer's rows the `also_revoke` records decided.
+    pub also_timed_rows: Vec<String>,
 }
 
 impl TreeUndo {
@@ -564,6 +582,8 @@ impl TreeUndo {
             armed_at_ms: now_ms,
             used: false,
             done: false,
+            timed_rows: Vec::new(),
+            also_timed_rows: Vec::new(),
         }
     }
 
@@ -577,7 +597,26 @@ impl TreeUndo {
             armed_at_ms: now_ms,
             used: false,
             done: false,
+            timed_rows: Vec::new(),
+            also_timed_rows: Vec::new(),
         }
+    }
+
+    /// The bar knows which rows its records decided, for the review timer (#1544): `rows` for
+    /// its own record, `also` for the `also_revoke` records.
+    pub fn with_timed_rows(mut self, rows: Vec<String>, also: Vec<String>) -> Self {
+        self.timed_rows = rows;
+        self.also_timed_rows = also;
+        self
+    }
+
+    /// Every row the undo takes back once all of its records are revoked.
+    pub fn all_timed_rows(&self) -> Vec<String> {
+        self.timed_rows
+            .iter()
+            .chain(&self.also_timed_rows)
+            .cloned()
+            .collect()
     }
 
     /// The bar also revokes `ids`, the other records the same commit wrote, after its own. `rule`
@@ -600,6 +639,9 @@ impl TreeUndo {
             armed_at_ms: now_ms,
             used: false,
             done: false,
+            // The first record is revoked: what is left decided the `also` rows.
+            timed_rows: self.also_timed_rows.clone(),
+            also_timed_rows: Vec::new(),
         })
     }
 
@@ -1471,5 +1513,29 @@ mod tests {
         );
         node.summary_edit.as_mut().unwrap().stale = false;
         assert_eq!(stale_summary_note(&node), None);
+    }
+
+    /// #1544: the bar remembers which rows each of its records decided, so an undo takes them
+    /// out of the review timer's log; a half-done undo leaves the rows of what is left.
+    #[test]
+    fn the_undo_bar_carries_the_rows_its_records_decided_for_the_review_timer() {
+        let bar = TreeUndo::for_batch("node-rec", 2, TriageState::Confirmed, 0)
+            .with_also_revoke(vec!["head-rec".to_string()], "RULE-H")
+            .with_timed_rows(
+                vec!["a".to_string(), "b".to_string()],
+                vec!["h".to_string()],
+            );
+        assert_eq!(bar.all_timed_rows(), vec!["a", "b", "h"]);
+        // The place record was revoked, the head's was not: what is left decided the head only.
+        let left = bar
+            .left_after_partial_undo(&["head-rec".to_string()], 10)
+            .expect("a bar for what is left");
+        assert_eq!(left.timed_rows, vec!["h".to_string()]);
+        assert!(left.also_timed_rows.is_empty());
+        assert_eq!(left.all_timed_rows(), vec!["h"]);
+        // A bar made with no rows (the Escalations lane) times nothing.
+        assert!(TreeUndo::for_site("x", TriageState::Ignored, 0)
+            .all_timed_rows()
+            .is_empty());
     }
 }

@@ -24,6 +24,7 @@ pub mod place;
 pub mod shell;
 pub mod state;
 pub mod table;
+pub mod timing;
 pub mod views;
 
 use camerata_api_types::audit::FindingKind;
