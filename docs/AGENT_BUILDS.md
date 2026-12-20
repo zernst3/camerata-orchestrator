@@ -557,6 +557,14 @@ this repository only, with Actions read and write, Issues read and write, Pull r
 Contents read and Commit statuses read and write. An empty secret fails the run. Tested by
 `scripts/test-agent-autopilot.sh`.
 
+**The runner pool (#1569).** The heavy-run cap above holds what the autopilot starts. How every job of
+the account shares the 20 runners, with the measured load, is in [PIPELINE_MODES.md](PIPELINE_MODES.md).
+The check workflows run their tests in 2 partitions, not 4, which saves 2 jobs a full CI run. They
+can also wait in lanes: job-level concurrency groups that, while the repository variable
+`RUNNER_LANES` is `on`, keep the check workflows to 11 jobs at once. With 4 agent builds and the
+cache warm that leaves 4 runners for the control jobs. The lanes are off until the owner turns them
+on, because by the measured load they cost throughput.
+
 ## Merge gate (GitHub)
 
 `.github/workflows/agent-merge-gate.yml` lands approved agent PRs on `feat/audit-report-export` with no
