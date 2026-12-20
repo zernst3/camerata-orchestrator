@@ -261,6 +261,10 @@ mod preflight_start_tests;
 #[cfg(test)]
 mod draft_load_tests;
 
+/// A draft save the server refuses is said on screen with its reason (#1579).
+#[cfg(test)]
+mod draft_save_error_tests;
+
 /// The AI app chip and its "Found in" line (#370, #723), mounted over the real stack detection
 /// of a temp repo.
 #[cfg(test)]

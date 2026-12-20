@@ -2588,6 +2588,9 @@ html, body {
 .onboard-saved {
   font-size: 12px; font-weight: 600; color: #2f8f5b;
 }
+.onboard-save-error {
+  font-size: 12px; font-weight: 600; color: #b42318;
+}
 .onboard-step-eyebrow {
   display: inline-block; font-size: 10.5px; font-weight: 800; letter-spacing: .06em;
   text-transform: uppercase; color: var(--accent); margin-bottom: 8px;

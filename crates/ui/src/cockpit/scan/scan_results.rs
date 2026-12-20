@@ -407,6 +407,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // When the draft last auto-saved (shown with a check), the two-click "start over"
     // arm, and the in-flight "complete onboarding" flag.
     let mut last_saved = use_signal(|| Option::<String>::None);
+    // Why the last draft save failed (#1579): shown in one line in place of the check, so a draft
+    // the server refused (one over its body limit) is never lost silently.
+    let mut save_error = use_signal(|| Option::<String>::None);
     let mut restart_arm = use_signal(|| false);
     let mut finishing = use_signal(|| false);
     let dispositions = use_signal(std::collections::HashMap::<String, Disposition>::new);
@@ -760,11 +763,19 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             if save_draft {
                 let queue = save_queue.clone();
                 spawn(async move {
-                    save_onboarding_draft_ordered(&queue, draft, || {
-                        // Stamp the local time so the UI can show "auto-saved at HH:MM:SS".
-                        last_saved.set(Some(
-                            chrono::Local::now().format("%-I:%M:%S %p").to_string(),
-                        ));
+                    save_onboarding_draft_ordered(&queue, draft, |outcome| match outcome {
+                        Ok(()) => {
+                            // Stamp the local time so the UI can show "auto-saved at HH:MM:SS".
+                            last_saved.set(Some(
+                                chrono::Local::now().format("%-I:%M:%S %p").to_string(),
+                            ));
+                            save_error.set(None);
+                        }
+                        Err(reason) => {
+                            // Not saved: no check, and the reason on screen.
+                            last_saved.set(None);
+                            save_error.set(Some(reason));
+                        }
                     })
                     .await;
                 });
@@ -1300,7 +1311,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             // Onboarding status + lifecycle actions. The post-scan steps (audit, triage,
             // apply, wire-CI) are all optional, so "Complete onboarding" is available here.
             div { class: "onboard-actionbar",
-                if let Some(ts) = last_saved() {
+                if let Some(reason) = save_error() {
+                    span { class: "onboard-save-error", role: "alert", "Draft not saved: {reason}" }
+                } else if let Some(ts) = last_saved() {
                     span { class: "onboard-saved", "✓ Auto-saved at {ts}" }
                 }
                 div { class: "onboard-actionbar-spacer" }

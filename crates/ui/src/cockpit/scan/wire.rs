@@ -1106,32 +1106,54 @@ impl camerata_ui_core::decision_sync::DecisionTransport for NoProject {
     }
 }
 
-/// Persist the current onboarding draft (best-effort; failure is non-fatal).
-pub(in crate::cockpit) async fn save_onboarding_draft(draft: &OnboardingDraft) {
-    let _ = reqwest::Client::new()
+/// Persist the current onboarding draft. `Err` is the one-line reason it was not saved: the
+/// server's own words when it refused (a draft over the route's body limit names its size and
+/// the limit, #1579), else the status, else why the server could not be reached. The screen
+/// shows it; a failed save is never dropped silently.
+pub(in crate::cockpit) async fn save_onboarding_draft(
+    draft: &OnboardingDraft,
+) -> Result<(), String> {
+    let resp = reqwest::Client::new()
         .post(format!("{}/api/onboard/draft", crate::bff_base()))
         .json(draft)
         .send()
-        .await;
+        .await
+        .map_err(|e| format!("the server could not be reached ({e})."))?;
+    let status = resp.status();
+    let answer = resp.json::<serde_json::Value>().await.ok();
+    let message = answer
+        .as_ref()
+        .and_then(|v| v.get("message"))
+        .and_then(|m| m.as_str())
+        .map(str::to_string);
+    let refused = answer
+        .as_ref()
+        .and_then(|v| v.get("ok"))
+        .and_then(|b| b.as_bool())
+        == Some(false);
+    if status.is_success() && !refused {
+        return Ok(());
+    }
+    Err(message.unwrap_or_else(|| format!("the server answered {status}.")))
 }
 
 /// Save the draft through `queue` so saves cannot cross: the server replaces the whole blob on
 /// every save, so with two in flight an older draft could land after a newer one and undo a
 /// decision. Only one save is out at a time; a draft submitted while one is out replaces any
 /// older one waiting, and the newest is sent when the save finishes. `after_each` runs after each
-/// completed request. THE one way the draft is auto-saved.
+/// completed request with its outcome. THE one way the draft is auto-saved.
 pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
     queue: &std::rc::Rc<
         std::cell::RefCell<camerata_ui_core::save_queue::SaveQueue<OnboardingDraft>>,
     >,
     draft: OnboardingDraft,
-    mut after_each: impl FnMut(),
+    mut after_each: impl FnMut(Result<(), String>),
 ) {
     let first = queue.borrow_mut().submit(draft);
     let Some(mut next) = first else { return };
     loop {
-        save_onboarding_draft(&next).await;
-        after_each();
+        let outcome = save_onboarding_draft(&next).await;
+        after_each(outcome);
         let following = queue.borrow_mut().complete();
         match following {
             Some(newer) => next = newer,
