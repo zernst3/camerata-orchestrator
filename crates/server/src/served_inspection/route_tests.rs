@@ -291,6 +291,7 @@ impl Fixture {
                 sample_size_per_run: 7
             }),
             "/api/projects/:id/decisions" => json!(NewDecisionReq {
+                seen_members: None,
                 scope: Scope::Site,
                 key,
                 state: DecisionState::Confirmed,

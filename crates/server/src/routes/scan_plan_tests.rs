@@ -228,3 +228,87 @@ async fn a_start_with_no_project_needs_a_spend_limit() {
         .unwrap_or_default();
     assert!(why.contains(NEEDS_LIMIT), "{why}");
 }
+
+// ── #1185: the pre-flight names a missing Anthropic API key ────────────────────────────────────
+
+/// What the key's own made-up value looks like in these tests: built when the test runs, so no
+/// literal in the source looks like a real key.
+fn made_up_key() -> String {
+    format!("sk-ant-test-{:032x}", std::process::id())
+}
+
+/// The plan route's answer for the fixture's project, with the developer's own key out of reach
+/// (the resolver falls back to the environment) and no real keychain: the fixture's store is in
+/// memory.
+async fn plan_body(fx: &Fx, req: serde_json::Value) -> serde_json::Value {
+    post(fx, "/api/onboard/plan", req).await
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plan_names_the_missing_anthropic_key_on_the_api_backend() {
+    let _env = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
+    let fx = client_project();
+    let body = plan_body(&fx, request(Some(1000.0))).await;
+    assert_eq!(body["ok"], true, "{body}");
+    let missing = &body["missing_credential"];
+    assert_eq!(missing["name"], "anthropic_api_key", "{body}");
+    assert_eq!(missing["label"], "Anthropic API key", "{body}");
+    let message = missing["message"].as_str().unwrap_or_default();
+    assert!(message.contains("Anthropic API key"), "{message}");
+    assert!(
+        message.contains("Nothing was sent to a model"),
+        "the sentence says no model was called: {message}"
+    );
+    assert!(!message.to_lowercase().contains("scan"), "{message}");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plan_reports_no_missing_key_once_a_key_is_saved() {
+    let _env = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
+    let fx = client_project();
+    fx.state
+        .credential_store
+        .set(crate::credentials::ANTHROPIC_API_KEY, &made_up_key())
+        .expect("the memory store takes a key");
+    let body = plan_body(&fx, request(Some(1000.0))).await;
+    assert_eq!(body["ok"], true, "{body}");
+    assert_eq!(
+        body["missing_credential"],
+        serde_json::Value::Null,
+        "{body}"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plan_asks_for_no_key_on_the_cli_backend() {
+    let _env = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
+    let fx = client_project();
+    fx.state
+        .projects
+        .set_backend(&fx.project_id, crate::project::ProjectBackend::Cli)
+        .expect("project exists");
+    let body = plan_body(&fx, request(Some(1000.0))).await;
+    assert_eq!(
+        body["missing_credential"],
+        serde_json::Value::Null,
+        "{body}"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_plan_asks_for_no_key_when_no_model_is_called() {
+    let _env = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
+    let fx = client_project();
+    let mut req = request(Some(1000.0));
+    req["run_ai_review"] = serde_json::json!(false);
+    let body = plan_body(&fx, req).await;
+    assert_eq!(
+        body["missing_credential"],
+        serde_json::Value::Null,
+        "{body}"
+    );
+}

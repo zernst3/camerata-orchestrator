@@ -1,0 +1,339 @@
+name: Agent build
+
+# Runs a Claude Code builder agent on GitHub's servers, paid from an Anthropic API key, for ONE
+# issue. Manual only: `workflow_dispatch`, never a push, pull request, issue or comment event and
+# never `pull_request_target`, so nothing a stranger writes on a public repository starts it.
+# How to dispatch, what the gate checks, the trust model and the cost cap: docs/AGENT_BUILDS.md.
+#
+# Three jobs, credentials split so no job holds both a model key and a write token:
+#
+#   gate      no environment, no key. contents: read, issues: read. Checks the issue's author, its
+#             `agent-build` label and the dispatching actor (scripts/agent-build-gate.sh), and
+#             saves the issue BODY (never a comment) as the brief.
+#   agent     environment agent-pilot (the key), contents: read. The agent process gets
+#             ANTHROPIC_API_KEY and no GitHub token in its environment. It builds in the pinned test container, commits
+#             on a local branch and hands over a git bundle, a summary and the JSON result.
+#   publish   no environment, no key. contents/pull-requests/issues: write. Checks the bundle only
+#             adds commits after the base commit the agent started from (the base may have moved), pushes ONLY agent/<issue>-<run>, opens a DRAFT pull
+#             request and comments the tokens and cost on the issue.
+#
+# Every action is pinned to a full commit SHA, the version in the trailing comment.
+#
+# This file must be on the default branch (main) before the Actions tab lists it or
+# `gh workflow run` can dispatch it (GitHub: "your workflow must be in the default branch").
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "Issue number: the brief is its body. Needs the agent-build label, author zernst3."
+        type: number
+        required: true
+      model:
+        description: "Model"
+        type: choice
+        options:
+          - claude-sonnet-5-5
+          - claude-haiku-5-5
+        default: claude-sonnet-5-5
+      base:
+        description: "Branch to build on and open the draft PR against"
+        type: string
+        default: feat/audit-report-export
+      max_turns:
+        description: "Cap on agent turns"
+        type: number
+        default: 200
+      smoke:
+        description: "Smoke run: 1 turn, a fixed trivial prompt, no commits, no image build. Confirms the model id and the flags cheaply."
+        type: boolean
+        default: false
+      max_budget_usd:
+        description: "Cap on the run's spend in USD (a soft cap: one response can pass it). Hard ceiling 50."
+        type: number
+        default: 15
+
+# Nothing is granted by default; each job names what it needs.
+permissions: {}
+
+env:
+  # The Claude Code version the agent runs: the npm "stable" dist-tag. Bump it on purpose: see docs/AGENT_BUILDS.md.
+  CLAUDE_CODE_VERSION: "2.1.345"
+  CARGO_TERM_COLOR: always
+
+# One run per issue at a time; a second dispatch for the same issue waits, it does not cancel the
+# first. GitHub offers no cheap cap on runs across different issues: that is the owner's call
+# (docs/AGENT_BUILDS.md).
+concurrency:
+  group: agent-build-issue-${{ inputs.issue }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Gate (author, label, actor)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check the issue and the actor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          MODEL: ${{ inputs.model }}
+          BASE: ${{ inputs.base }}
+          MAX_TURNS: ${{ inputs.max_turns }}
+          MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
+          SMOKE: ${{ inputs.smoke }}
+          OUT_DIR: ${{ runner.temp }}/brief
+        run: ./scripts/agent-build-gate.sh
+      - name: Keep the brief
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: brief
+          path: ${{ runner.temp }}/brief/brief.md
+          if-no-files-found: error
+          retention-days: 7
+
+  agent:
+    name: Agent (builds in the test container)
+    needs: gate
+    runs-on: ubuntu-24.04-arm
+    # The agent's own wall clock; the turn and dollar caps below stop a run sooner.
+    timeout-minutes: 180
+    environment: agent-pilot
+    permissions:
+      contents: read
+    steps:
+      # The workflow's own ref: the trusted scripts and prompt. Never the base branch's copies.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          persist-credentials: false
+      # The code the agent builds on. The full history: the bundle is cut against the base.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.base }}
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: brief
+          path: ${{ runner.temp }}/brief
+      - name: Free disk space
+        working-directory: work
+        run: ./scripts/ci-free-disk.sh
+      # Pinned: a version number, never `latest`. The key is not in this step's environment.
+      - name: Install Claude Code ${{ env.CLAUDE_CODE_VERSION }}
+        run: |
+          npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+          installed="$(claude --version)"
+          echo "claude --version: ${installed}"
+          case "$installed" in
+            "${CLAUDE_CODE_VERSION}"*) ;;
+            *) echo "expected ${CLAUDE_CODE_VERSION}" >&2; exit 1 ;;
+          esac
+      - name: Build or load the test image
+        if: ${{ !inputs.smoke }}
+        working-directory: work
+        run: ./scripts/in-test-image.sh image
+      - name: Prepare the branch
+        working-directory: work
+        env:
+          ISSUE: ${{ inputs.issue }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          git config user.name "camerata-agent"
+          git config user.email "noreply@anthropic.com"
+          git checkout -b "agent/${ISSUE}-${RUN_ID}"
+          mkdir -p .agent-out
+          echo ".agent-out/" >> .git/info/exclude
+          git rev-parse HEAD > "${RUNNER_TEMP}/start-sha"
+      # The one step that holds the key. `env -i` hands the agent process an empty environment plus
+      # a short allow list, so no GITHUB_TOKEN or GH_TOKEN reaches its environment. That is NOT a
+      # sandbox: the agent is the runner user with sudo and docker, so it can reach the job's
+      # read-only token and the Actions runtime token on the machine (docs/AGENT_BUILDS.md). The
+      # prepaid credit is the money cap.
+      #
+      # Tools: Bash, Read, Edit, Write, Glob and Grep only (`--tools` removes every other built-in,
+      # WebFetch and WebSearch included; `--disallowedTools` names those two again). Bash still has
+      # the runner's network (`curl` works): Claude Code cannot block that, the prompt forbids it.
+      # `dontAsk` denies anything not allowed. BASH_DEFAULT_TIMEOUT_MS and BASH_MAX_TIMEOUT_MS
+      # (both in milliseconds, documented in the Claude Code env vars page) lift the Bash tool's
+      # 2 minute default and 10 minute ceiling to 60 minutes, for a cold build in the container.
+      #
+      # `timeout` ends claude at 150 minutes (SIGINT, then SIGKILL after 60 s), before the job's
+      # 180, so the steps after this one always run and the usage comment is always posted. This
+      # step never fails by itself: the last step of the job fails the run from the exit code.
+      - name: Run the agent
+        working-directory: work
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MODEL: ${{ inputs.model }}
+          MAX_TURNS: ${{ inputs.smoke && '1' || inputs.max_turns }}
+          MAX_BUDGET_USD: ${{ inputs.smoke && '1' || inputs.max_budget_usd }}
+          SMOKE: ${{ inputs.smoke }}
+          BRIEF: ${{ runner.temp }}/brief/brief.md
+          PROMPT_FILE: ${{ github.workspace }}/trusted/ci/agent-build/prompt.md
+          RESULT_JSON: ${{ runner.temp }}/agent-result.json
+          STDERR_FILE: ${{ runner.temp }}/agent-stderr.txt
+          STATUS_FILE: ${{ runner.temp }}/agent-exit-code
+        run: |
+          set +e
+          case "$MODEL" in
+            claude-haiku-5-5) MODEL_NAME="Claude Haiku 5.5" ;;
+            *) MODEL_NAME="Claude Sonnet 5.5" ;;
+          esac
+          # The first line of the prompt names the files to read first and the model for the trailer:
+          # --bare skips the automatic loading of CLAUDE.md, so nothing is loaded for you.
+          HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in the repository root first. The model running is ${MODEL_NAME} (${MODEL}): use it in the Co-Authored-By trailer."
+          if [ "$SMOKE" = true ]; then
+            PROMPT="Reply with the single word ok. Use no tool and change no file. (Smoke run: do not read any file.)"
+            INPUT=/dev/null
+          else
+            PROMPT="${HEAD_LINE} Then build what the issue brief on stdin asks for, following your appended rules."
+            INPUT="$BRIEF"
+          fi
+          timeout --signal=INT --kill-after=60 150m \
+          env -i \
+            PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb CI=true \
+            CARGO_TERM_COLOR=always RUSTFLAGS="-D warnings" \
+            BASH_DEFAULT_TIMEOUT_MS=3600000 BASH_MAX_TIMEOUT_MS=3600000 \
+            ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
+            claude --bare -p "$PROMPT" \
+              --model "$MODEL" \
+              --max-turns "$MAX_TURNS" \
+              --max-budget-usd "$MAX_BUDGET_USD" \
+              --output-format json \
+              --tools "Bash,Read,Edit,Write,Glob,Grep" \
+              --allowedTools "Bash,Read,Edit,Write,Glob,Grep" \
+              --disallowedTools "WebFetch" "WebSearch" \
+              --permission-mode dontAsk \
+              --permission-prompts none \
+              --no-session-persistence \
+              --append-system-prompt-file "$PROMPT_FILE" \
+              < "$INPUT" > "$RESULT_JSON" 2> "$STDERR_FILE"
+          echo "$?" > "$STATUS_FILE"
+          echo "claude exited with $(cat "$STATUS_FILE")"
+          exit 0
+      # Runs whatever way the agent ended (a failure, a time limit), so a paid run always leaves
+      # its result, its stderr and its commits.
+      - name: Collect the commits, the summary and the result
+        if: ${{ always() }}
+        working-directory: work
+        env:
+          ISSUE: ${{ inputs.issue }}
+          RUN_ID: ${{ github.run_id }}
+          OUT: ${{ runner.temp }}/agent-out
+          RESULT_JSON: ${{ runner.temp }}/agent-result.json
+          STDERR_FILE: ${{ runner.temp }}/agent-stderr.txt
+          EXIT_CODE_FILE: ${{ runner.temp }}/agent-exit-code
+        run: |
+          START_SHA="$(cat "${RUNNER_TEMP}/start-sha" 2> /dev/null || true)"
+          if [ -z "$START_SHA" ]; then START_SHA="$(git rev-parse HEAD)"; fi
+          export START_SHA
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-collect.sh"
+      # The repository is public: any GitHub user can download an artifact. Before the upload, every
+      # file and every commit is searched for the literal key (scripts/agent-build-scan.sh). On a
+      # match the output is withheld (only a numbers-only usage file is kept), this step fails the
+      # run and publish says so in its comment. The key is in this step's env only; it is never
+      # printed.
+      - name: Scan the output for the API key
+        id: scan
+        if: ${{ always() }}
+        working-directory: work
+        env:
+          SCAN_SECRET: ${{ secrets.ANTHROPIC_API_KEY }}
+          ISSUE: ${{ inputs.issue }}
+          RUN_ID: ${{ github.run_id }}
+          OUT: ${{ runner.temp }}/agent-out
+        run: |
+          START_SHA="$(cat "${RUNNER_TEMP}/start-sha" 2> /dev/null || git rev-parse HEAD)"
+          # The script writes clean=true or withheld=true to GITHUB_OUTPUT. A scan that dies writes
+          # neither, and the upload below is gated on one of them.
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-scan.sh" "$OUT" "$START_SHA" "refs/heads/agent/${ISSUE}-${RUN_ID}"
+      - name: Upload the agent output
+        if: ${{ always() && (steps.scan.outputs.clean == 'true' || steps.scan.outputs.withheld == 'true') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-out
+          path: ${{ runner.temp }}/agent-out
+          if-no-files-found: warn
+          retention-days: 14
+      # Last: the run turns red when claude did not exit 0 (a bad flag, a wrong model id, a bad
+      # key, the time limit), after the output is uploaded. Publish still comments.
+      - name: Fail the run when the agent failed
+        if: ${{ always() }}
+        run: |
+          code="$(cat "${RUNNER_TEMP}/agent-exit-code" 2> /dev/null || echo missing)"
+          if [ "$code" != 0 ]; then
+            echo "::error::claude exited with ${code}; see the stderr tail above and the agent-out artifact"
+            exit 1
+          fi
+
+  publish:
+    name: Publish (draft PR and usage comment)
+    needs: [gate, agent]
+    # Runs after a failed agent too: the usage comment is always posted.
+    if: ${{ always() && needs.gate.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    # No environment and no model key. This job never runs agent code: it reads a bundle with git.
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          persist-credentials: false
+      # A clone with the base branch's objects and the write token, for the one push.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.base }}
+          path: repo
+          fetch-depth: 0
+          persist-credentials: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-out
+          path: ${{ runner.temp }}/agent-out
+        continue-on-error: true
+      - name: Push the branch, open the draft PR and comment the usage
+        working-directory: repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue }}
+          RUN_ID: ${{ github.run_id }}
+          BASE: ${{ inputs.base }}
+          MODEL: ${{ inputs.model }}
+          SMOKE: ${{ inputs.smoke }}
+          OUT: ${{ runner.temp }}/agent-out
+          BUNDLE: ${{ runner.temp }}/agent-out/agent.bundle
+          SUMMARY: ${{ runner.temp }}/agent-out/pr-summary.md
+          RESULT_JSON: ${{ runner.temp }}/agent-out/result.json
+        run: |
+          git config user.name "camerata-agent"
+          git config user.email "noreply@anthropic.com"
+          WITHHELD=false
+          WITHHELD_CAUSE=found
+          OUTPUT_MISSING=false
+          if [ -e "${OUT}/withheld.txt" ]; then
+            WITHHELD=true
+            if [ "$(head -c 16 "${OUT}/withheld.txt" | tr -d '\n')" = unfinished ]; then WITHHELD_CAUSE=unfinished; fi
+          fi
+          if [ ! -d "$OUT" ] || [ -z "$(ls -A "$OUT" 2> /dev/null)" ]; then OUTPUT_MISSING=true; fi
+          START_SHA="$(head -c 64 "${OUT}/start-sha.txt" 2> /dev/null || true)"
+          AGENT_EXIT="$(head -c 8 "${OUT}/exit-code.txt" 2> /dev/null || echo 999)"
+          export START_SHA AGENT_EXIT WITHHELD WITHHELD_CAUSE OUTPUT_MISSING
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-publish.sh"

@@ -400,6 +400,7 @@ fn secret_only_perf_on_a_large_synthetic_vendored_tree() {
 
 fn git(dir: &std::path::Path, args: &[&str]) {
     let out = std::process::Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .arg("-C")
         .arg(dir)
         .args(args)

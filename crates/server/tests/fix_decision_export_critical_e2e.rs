@@ -15,6 +15,9 @@ use camerata_server::onboard::{Finding, ScanReport};
 use camerata_server::{router, AppState};
 use tower::ServiceExt;
 
+#[path = "common/seen_members.rs"]
+mod seen_members;
+
 const RULE: &str = "EXPORT-RAISED-1";
 
 /// The rules in the rule files of `dir`, loaded the way an inspection loads its library.
@@ -84,6 +87,7 @@ fn row(path: &str, line: usize) -> Finding {
 }
 
 async fn post(app: &axum::Router, uri: &str, body: serde_json::Value) -> StatusCode {
+    let body = seen_members::with_seen_members(app, uri, body).await;
     app.clone()
         .oneshot(
             Request::builder()
@@ -103,6 +107,7 @@ async fn post_body(
     uri: &str,
     body: serde_json::Value,
 ) -> (StatusCode, serde_json::Value) {
+    let body = seen_members::with_seen_members(app, uri, body).await;
     let resp = app
         .clone()
         .oneshot(
@@ -128,6 +133,7 @@ async fn post_body(
 
 fn decision(scope: Scope, key: &str, state: DecisionState, reason: &str) -> serde_json::Value {
     serde_json::to_value(NewDecisionReq {
+        seen_members: None,
         replaces: None,
         ruling_scope: None,
         scope,
@@ -495,11 +501,19 @@ impl Raised {
         post_body(
             &self.app,
             &format!("/api/projects/{}/decisions", self.project),
-            decision(
-                Scope::Node(node),
-                "",
-                DecisionState::Confirmed,
-                "the group is real",
+            seen_members::with_list(
+                decision(
+                    Scope::Node(node.clone()),
+                    "",
+                    DecisionState::Confirmed,
+                    "the group is real",
+                ),
+                self.entry
+                    .report
+                    .tree
+                    .as_ref()
+                    .unwrap()
+                    .batch_members(&node),
             ),
         )
         .await

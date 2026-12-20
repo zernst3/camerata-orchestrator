@@ -15,8 +15,12 @@ fn marker_line(case: &PlantedCase) -> u32 {
 }
 
 /// A case of the map, not of a rule: the call-site extractor must give an entry at its line.
+/// The tools and stores cases (#460) are not: they hold a call's tool list, a store entry or a
+/// migration line, which `tools_and_stores/tests/sample.rs` checks.
 fn is_call_site_case(case: &PlantedCase) -> bool {
-    case.rule_id.is_none() && matches!(case.expect, Expect::Entry | Expect::NotDetermined)
+    case.rule_id.is_none()
+        && case.issue != 460
+        && matches!(case.expect, Expect::Entry | Expect::NotDetermined)
 }
 
 #[test]

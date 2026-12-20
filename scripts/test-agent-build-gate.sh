@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Shell test for agent-build-gate.sh: wrong author, missing label, wrong actor, a pull request,
+# a closed issue, bad inputs and the all-good case. `gh` is stubbed on PATH: it prints the issue
+# JSON named by $STUB_ISSUE_JSON and records that it was only asked for the issue itself, never
+# for comments. Leaves the temp folder.
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+S="$here/agent-build-gate.sh"
+base="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/agent-gate-test.XXXXXX")" && pwd -P)"
+fail() { echo "FAIL: $1" >&2; exit 1; }
+
+mkdir "$base/bin"
+cat > "$base/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$STUB_GH_LOG"
+case "$*" in
+  "api repos/o/r/issues/7") cat "$STUB_ISSUE_JSON" ;;
+  "api repos/o/r/git/ref/heads/feat/audit-report-export") echo '{"ref":"refs/heads/feat/audit-report-export"}' ;;
+  "api repos/o/r/git/ref/heads/main") echo '{"ref":"refs/heads/main"}' ;;
+  "api repos/o/r/git/ref/heads/"*) echo "Not Found" >&2; exit 1 ;;
+  *) echo "stub gh: unexpected call: $*" >&2; exit 9 ;;
+esac
+STUB
+chmod +x "$base/bin/gh"
+export PATH="$base/bin:$PATH"
+export STUB_GH_LOG="$base/gh.log"
+
+issue() { # author labels-json state [pr]
+  local extra=''
+  [ "${4:-}" = pr ] && extra=',"pull_request":{"url":"x"}'
+  printf '{"number":7,"state":"%s","user":{"login":"%s"},"labels":%s,"body":"Build the thing.\\nSecond line."%s}\n' \
+    "$3" "$1" "$2" "$extra" > "$base/issue.json"
+  export STUB_ISSUE_JSON="$base/issue.json"
+}
+run_gate() { # leaves exit status in $?; output in $base/out
+  rm -rf "$base/outdir"
+  ( cd "$base" && env REPO=o/r ISSUE="${ISSUE:-7}" ACTOR="${ACTOR:-zernst3}" TRIGGERING_ACTOR="${TRIGGERING:-zernst3}" \
+      MODEL="${MODEL:-claude-sonnet-5-5}" BASE="${BASE:-feat/audit-report-export}" MAX_TURNS="${MAX_TURNS:-200}" \
+      MAX_BUDGET_USD="${BUDGET:-15}" SMOKE="${SMOKE:-false}" OUT_DIR="$base/outdir" "$S" ) > "$base/out" 2>&1
+}
+LABELS='[{"name":"agent-build"},{"name":"bug"}]'
+
+# all good: passes, writes the issue body and nothing else as the brief
+issue zernst3 "$LABELS" open
+run_gate || fail "all good case refused: $(cat "$base/out")"
+[ "$(head -n1 "$base/outdir/brief.md")" = "Build the thing." ] || fail "brief is not the issue body"
+[ "$(wc -l < "$base/outdir/brief.md" | tr -d ' ')" -eq 2 ] || fail "brief has extra lines"
+grep -q 'comments' "$base/gh.log" && fail "gate asked for issue comments"
+grep -c 'issues/7' "$base/gh.log" | grep -qx 1 || fail "gate read the issue more than once"
+grep -q 'comments' "$base/gh.log" && fail "gate asked for comments"
+
+# wrong author
+issue someone-else "$LABELS" open
+if run_gate; then fail "wrong author accepted"; fi
+grep -q 'author' "$base/out" || fail "wrong author: no reason printed"
+[ ! -e "$base/outdir/brief.md" ] || fail "wrong author: brief written"
+
+# missing label
+issue zernst3 '[{"name":"bug"}]' open
+if run_gate; then fail "missing label accepted"; fi
+grep -q 'agent-build' "$base/out" || fail "missing label: no reason printed"
+[ ! -e "$base/outdir/brief.md" ] || fail "missing label: brief written"
+
+# wrong actor (dispatcher), and a wrong triggering actor (a re-run by someone else)
+issue zernst3 "$LABELS" open
+ACTOR=mallory run_gate && fail "wrong actor accepted"
+grep -q 'actor' "$base/out" || fail "wrong actor: no reason printed"
+TRIGGERING=mallory run_gate && fail "wrong triggering actor accepted"
+
+# a pull request is not an issue; a closed issue is refused
+issue zernst3 "$LABELS" open pr
+run_gate && fail "pull request accepted"
+issue zernst3 "$LABELS" closed
+run_gate && fail "closed issue accepted"
+
+# inputs: bad issue number, model outside the list, odd base, huge budget, non numeric turns
+issue zernst3 "$LABELS" open
+ISSUE='7;rm' run_gate && fail "bad issue number accepted"
+MODEL=claude-opus-9 run_gate && fail "unlisted model accepted"
+BASE='main' run_gate && fail "main accepted as base"
+BASE='../x' run_gate && fail "dotdot base accepted"
+BASE='a b' run_gate && fail "base with a space accepted"
+BUDGET=500 run_gate && fail "budget over the hard cap accepted"
+MAX_TURNS=abc run_gate && fail "non numeric turns accepted"
+MODEL=claude-haiku-5-5 run_gate || fail "haiku refused: $(cat "$base/out")"
+
+# strict whole-string inputs: multi-line values, refs spellings of main, a base that is no branch
+BASE=$'feat/x\n--evil' run_gate && fail "multi-line base accepted"
+BUDGET=$'15\n9999' run_gate && fail "multi-line budget accepted"
+BUDGET=50.01 run_gate && fail "budget over 50 accepted"
+BUDGET=0 run_gate && fail "zero budget accepted"
+BUDGET=50 run_gate || fail "budget 50 refused"
+MAX_TURNS=$'5\n6' run_gate && fail "multi-line turns accepted"
+BASE=refs/heads/main run_gate && fail "refs/heads/main accepted"
+BASE=refs/heads/feat/audit-report-export run_gate && fail "refs/ prefix accepted"
+BASE=heads/main run_gate && fail "heads/ prefix accepted"
+BASE=feat/not-a-branch run_gate && fail "nonexistent base accepted"
+SMOKE=maybe run_gate && fail "bad smoke value accepted"
+SMOKE=true run_gate || fail "smoke true refused"
+
+# an empty body is refused (no brief)
+printf '{"number":7,"state":"open","user":{"login":"zernst3"},"labels":%s,"body":null}\n' "$LABELS" > "$base/issue.json"
+run_gate && fail "empty body accepted"
+
+echo "agent-build-gate tests passed in $base"

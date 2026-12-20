@@ -447,6 +447,7 @@ fn place_of(at: FixtureCommit, spot: acme_shop::Spot) -> Place {
 pub(crate) fn git(repo: &Path, date: Option<&str>, args: &[&str]) -> String {
     // not a Camerata binary
     let mut cmd = std::process::Command::new("git");
+    cmd.args(crate::test_git::DETERMINISTIC_GIT);
     let ambient = std::env::vars_os().filter_map(|(k, _)| k.into_string().ok());
     for var in crate::workspace::git_vars_to_remove(crate::workspace::GitEnv::Isolated, ambient) {
         cmd.env_remove(var);
