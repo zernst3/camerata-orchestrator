@@ -153,8 +153,15 @@ for ref in refs/heads/feat/gate-1 refs/heads/feat/audit-report-export refs/heads
   scope push "$ref"
   want_full "a push to $ref"
 done
+# a pull request push (#1529): the light set, diffed against the PR's base, the same set a cloud push gets
 scope pull_request refs/pull/1/merge
-want_full "a pull request"
+want_light "a b c e" "a b c" "a pull request"
+scope pull_request refs/pull/1/merge "Fix the thing [full ci]"
+want_light "a b c e" "a b c" "a pull request ([full ci] is read only from a push)"
+for ref in refs/heads/claude/x refs/pull/1/head refs/pull//merge refs/pull/1x/merge; do
+  scope pull_request "$ref"
+  want_full "a pull request on $ref"
+done
 scope workflow_dispatch refs/heads/claude/x
 want_full "a run asked for by hand"
 scope "" refs/heads/claude/x
@@ -222,6 +229,16 @@ want_full "an agent dispatch with no change since the merge base"
 CI_SCOPE_INPUT=light CI_SCOPE_EVENT=workflow_dispatch CI_SCOPE_REF=refs/heads/agent/story-1 CI_SCOPE_MESSAGE=x CI_SCOPE_BASE=origin/no-such-branch "$S" "$out" > "$log" 2>&1 || fail "ci-scope.sh exited non-zero"
 grep -q '^mode=full' "$out" || fail "an agent dispatch with a base that is not there was not full: $(cat "$out")"
 
+# a pull request fails closed the same way (#1529)
+change pr-ci; echo 'x' >> .github/workflows/ci.yml; commit pr-ci
+scope pull_request refs/pull/1/merge
+want_full "a pull request that changes the workflow"
+change pr-none; echo 'g2' >> docs/G.md; commit pr-none
+scope pull_request refs/pull/1/merge
+want_light "" "" "a pull request that reaches no crate"
+scope pull_request refs/pull/1/merge "a commit" origin/no-such-branch
+want_full "a pull request whose base is not there"
+
 # --- the base: missing, or no change at all ---
 scope push refs/heads/claude/x "a commit" origin/no-such-branch
 want_full "a base that is not there"
@@ -248,6 +265,9 @@ printf '%s\n' "$scope_job" | grep -q "github.event_name == 'workflow_dispatch'" 
 printf '%s\n' "$scope_job" | grep -q "inputs.scope == 'light'" || fail "the scope job's condition does not read inputs.scope"
 printf '%s\n' "$scope_job" | grep -q "startsWith(github.ref, 'refs/heads/agent/')" || fail "the scope job's condition does not name agent/**"
 printf '%s\n' "$scope_job" | grep -q 'CI_SCOPE_INPUT: ${{ inputs.scope }}' || fail "the scope job does not pass the input to ci-scope.sh"
+# a pull request (#1529): the scope job runs for it and diffs against the PR's own base branch
+printf '%s\n' "$scope_job" | grep -qF "|| (github.event_name == 'pull_request')" || fail "the scope job does not run for a pull request"
+printf '%s\n' "$scope_job" | grep -qF "CI_SCOPE_BASE: \${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) ||" || fail "the scope job does not diff a pull request against its base branch"
 for j in rehearsal export-scale strict-frontier; do
   blk="$(job_block "$j")"
   for part in "startsWith(github.ref, 'refs/heads/feat/gate-')" "github.ref == 'refs/heads/main'" "github.event_name == 'pull_request'" "github.event_name == 'workflow_dispatch'"; do

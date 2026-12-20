@@ -80,13 +80,22 @@ red "a light agent dispatch with a failed scope" light workflow_dispatch refs/he
 red "a full agent dispatch with the test jobs skipped" "" workflow_dispatch refs/heads/agent/7-1 test=skipped test-long=skipped build=skipped scope=skipped changed-crates=skipped
 green "a full agent dispatch, every job green" "" workflow_dispatch refs/heads/agent/7-1 scope=skipped changed-crates=skipped
 
+# --- the light set on a pull request push (#1529)
+green "a light pull request" light pull_request refs/pull/9/merge scope=success changed-crates=success $LIGHT
+red "a light pull request with a failed changed-crates" light pull_request refs/pull/9/merge scope=success changed-crates=failure $LIGHT
+red "a light pull request with a skipped changed-crates" light pull_request refs/pull/9/merge scope=success changed-crates=skipped $LIGHT
+red "a light pull request with a failed clippy" light pull_request refs/pull/9/merge scope=success changed-crates=success $LIGHT clippy=failure
+red "a light pull request with a failed paths gate" light pull_request refs/pull/9/merge scope=success changed-crates=success $LIGHT paths=failure
+red "a full pull request with the test jobs skipped" "" pull_request refs/pull/9/merge test=skipped test-long=skipped build=skipped scope=success changed-crates=skipped
+
 # --- a light answer is honoured only on the refs and events that may have it
 red "light on a dispatch on a feat branch" light workflow_dispatch refs/heads/feat/x scope=success changed-crates=success $LIGHT
 red "light on a dispatch on main" light workflow_dispatch refs/heads/main scope=success changed-crates=success $LIGHT
 red "light on a push to main" light push refs/heads/main scope=success changed-crates=success $LIGHT
 red "light on a push to feat" light push refs/heads/feat/audit-report-export scope=success changed-crates=success $LIGHT
 red "light on a push to an agent branch" light push refs/heads/agent/7-1 scope=success changed-crates=success $LIGHT
-red "light on a pull request" light pull_request refs/pull/9/merge scope=success changed-crates=success $LIGHT
+red "light on a pull request head ref" light pull_request refs/heads/claude/x scope=success changed-crates=success $LIGHT
+red "light on a pull request ref with no number" light pull_request refs/pull//merge scope=success changed-crates=success $LIGHT
 red "light on a claude/ dispatch" light workflow_dispatch refs/heads/claude/x scope=success changed-crates=success $LIGHT
 red "light on a cloud/ dispatch" light workflow_dispatch refs/heads/cloud/x scope=success changed-crates=success $LIGHT
 red "light on an agent branch with nothing after the prefix" light workflow_dispatch refs/heads/agent/ scope=success changed-crates=success $LIGHT

@@ -11,7 +11,8 @@
 #   REF      github.ref
 #
 # Three sets of blocking jobs:
-#   light    MODE is light AND (a push to claude/** or cloud/**, or a workflow_dispatch on agent/**):
+#   light    MODE is light AND (a push to claude/** or cloud/**, a workflow_dispatch on agent/**, or a
+#            pull_request on its merge ref refs/pull/<number>/merge, #1529):
 #            paths, ignores, fmt, clippy, scope and changed-crates must succeed; every other job may
 #            be skipped (never failed).
 #   full     everything else: every job must succeed, except scope and changed-crates, which may be
@@ -37,6 +38,13 @@ if [ "$mode" = light ] && [ "$event" = push ]; then
 fi
 if [ "$mode" = light ] && [ "$event" = workflow_dispatch ]; then
   case "$ref" in refs/heads/agent/?*) light=true ;; esac
+fi
+if [ "$mode" = light ] && [ "$event" = pull_request ]; then
+  case "$ref" in
+    refs/pull/*/merge)
+      number="${ref#refs/pull/}"; number="${number%/merge}"
+      case "$number" in '' | *[!0-9]*) ;; *) light=true ;; esac ;;
+  esac
 fi
 
 heavy=false
