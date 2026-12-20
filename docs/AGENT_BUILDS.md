@@ -604,7 +604,9 @@ autopilot runs the precheck itself.
 1. Squashes each ready PR onto the integration branch tip, one commit each: the PR title and number,
    the source head and the trailers of its commits. The squashes happen in a worktree of their own.
    The Actions bot is the author and the committer of each squash; the agent's commits keep theirs on
-   the agent branch.
+   the agent branch. The script sets that identity for every git write it makes, the squash merge
+   included: a hosted runner has no git identity, and without one the squash merge fails for every
+   PR (the first live dry run skipped all six approved PRs that way).
 2. A PR that does not apply is never resolved by the gate. When it does not apply on the bare tip
    either, the gate comments `Merge gate: conflict` and sets the PR's `agent-precheck` status to
    failure, so the autopilot runs the precheck again (check 7, merge-tree) and sends the PR back for a

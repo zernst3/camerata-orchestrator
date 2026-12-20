@@ -117,6 +117,12 @@ fi
 # A bad pattern is exit 2: refuse now rather than read every diff as a hit.
 printf 'x\n' | grep -i -E -- "${AUTOPILOT_LEAK_EXTRA:-x}" > /dev/null 2>&1
 [ $? -le 1 ] || die "AUTOPILOT_LEAK_EXTRA is not a valid extended regex; nothing landed"
+# Every git write here (the squash merge as well as its commit) is the Actions bot's. A hosted runner
+# has no git identity and git will not guess one there, so without these the squash merge itself
+# fails and every PR is skipped (the first live dry run did exactly that).
+export GIT_AUTHOR_NAME="$BOT" GIT_COMMITTER_NAME="$BOT"
+export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/agent-merge-gate.XXXXXX")" || die "no temp folder"
 wt="$work/wt"

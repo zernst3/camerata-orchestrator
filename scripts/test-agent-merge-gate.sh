@@ -259,6 +259,14 @@ gate DRY=true GATE=off
   && grep -q "DRY would push feat/gate-" "$S/out.txt" && grep -q "PR 1501" "$S/out.txt" \
   && pass "DRY (even with GATE off): the plan printed, nothing pushed, dispatched or written" || { fail "DRY changed something"; cat "$S/out.txt" >&2; }
 
+# ---- a runner has no git identity: the squash still works (the first live dry run skipped every PR)
+# useConfigOnly makes git refuse to guess a name, as it does on a hosted runner; no global or system config.
+scenario noident; set_pr 1501 agent/701-1 "$FEAT"; done_prs; mkdir -p "$S/nohome"
+gate DRY=true GATE=off HOME="$S/nohome" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true
+[ "$(rc)" = 0 ] && grep -q "DRY would push feat/gate-" "$S/out.txt" && ! grep -q "squash failed" "$S/out.txt" \
+  && pass "no git identity on the runner: the squash and the plan still work" || { fail "the squash needs a git identity the runner lacks"; cat "$S/out.txt" >&2; }
+
 # ---- readiness: each rule refuses on its own
 not_ready() { # name: run the gate on the scenario as set and expect nothing to land
   before="$(feat_tip)"; gate
