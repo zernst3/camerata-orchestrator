@@ -1,11 +1,15 @@
 //! The edges an import makes through a NAME the repository itself defines (#1003): a Rust crate
-//! of the repository named in `use other_crate::…`, an npm, pnpm or yarn workspace package named
-//! in `import … from '@acme/money'`, and a `tsconfig.json` `paths` alias the importer's config
-//! inherits through `extends`.
+//! of the repository named in `use other_crate::…` and an npm, pnpm or yarn workspace package
+//! named in `import … from '@acme/money'`.
 //!
 //! Like [`super::module_name_edges`], these edges are read by the re-inspection's importer
 //! search only. [`super::build_import_graph`] is left as it is, so the checkers built on it see
-//! no new edge.
+//! no new edge through a crate or package name.
+//!
+//! A `tsconfig.json` `paths` alias the importer's config inherits through `extends` is not
+//! resolved here: it is the graph's own edge ([`super::TsConfigs::load`] follows `extends`,
+//! #1066), so the checkers see it too. This module only names the configs of an `extends` chain
+//! the search could not read.
 //!
 //! The resolver's one policy holds here too: an edge is added only when the name resolves to
 //! exactly one file of the repository. A crate or package outside the repository, a manifest the
@@ -121,11 +125,12 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
     WorkspaceEdges { edges: out, unread }
 }
 
-/// Why a `package.json` or `tsconfig.json` that `serde_json` rejects could not be read:
-/// [`COMMENTS_NOT_READ`] when the file would parse without its comments and trailing commas
-/// (JSONC). Only names the reason: a `package.json` with comments is still not read (npm does not
-/// read one either). A `tsconfig.json` is read as JSONC ([`super::parse_tsconfig`], #1066), so a
-/// tsconfig file reaches this only when it does not parse even without its comments.
+/// Why a `package.json` that `serde_json` rejects could not be read: [`COMMENTS_NOT_READ`] when
+/// the file would parse without its `//` and `/* */` comments and trailing commas (JSONC), else
+/// [`DOES_NOT_PARSE`]. Only names the reason: a `package.json` with comments is still not read
+/// (npm does not read one either). A `tsconfig.json` does not come here: it is read as JSONC
+/// ([`super::parse_tsconfig`], #1066), so one that is not read is [`DOES_NOT_PARSE`], whatever
+/// its comments.
 pub(super) fn json_unread_reason(text: &str) -> &'static str {
     let plain_json = serde_json::from_str::<serde_json::Value>(text).is_ok();
     let without_comments = strip_jsonc(text)

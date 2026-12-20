@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
-use super::workspace::{json_unread_reason, UnreadManifest};
+use super::workspace::{UnreadManifest, DOES_NOT_PARSE};
 use super::{directory_of, normalize_join, parse_tsconfig, TsAliases, TsConfigFile, TsConfigs};
 
 /// How many configs deep `extends` is followed; deeper is not followed.
@@ -58,7 +58,7 @@ impl<'f> ExtendedTsConfigs<'f> {
         for (path, body) in &self.bodies {
             let is_tsconfig = *path == "tsconfig.json" || path.ends_with("/tsconfig.json");
             if is_tsconfig && parse_tsconfig(body).is_none() {
-                unread.insert(path, json_unread_reason(body));
+                unread.insert(path, DOES_NOT_PARSE);
             }
         }
         let mut seen: HashSet<String> = HashSet::new();
@@ -86,7 +86,7 @@ impl<'f> ExtendedTsConfigs<'f> {
                 match parse_tsconfig(body) {
                     Some(parsed) => walk.push((directory_of(&path).to_string(), parsed.extends)),
                     None => {
-                        unread.insert(key, json_unread_reason(body));
+                        unread.insert(key, DOES_NOT_PARSE);
                     }
                 }
             }

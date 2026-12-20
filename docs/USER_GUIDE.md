@@ -2911,8 +2911,8 @@ machine**. Findings, the review screen and every export stay; only the code goes
   import more than one file could match. So a file can import a changed file and still not be
   read; the report says so. When the search could not read a `Cargo.toml`, `package.json`,
   `pnpm-workspace.yaml`, `tsconfig.json` or a config one extends, the report's message names it
-  with the reason ("does not parse", "comments or trailing commas are not read", which is a
-  `package.json`, or "packages list not read"), up to five files and then how many more. The started rescan's header adds "plus 3 files that import a changed file (120
+  with the reason ("does not parse" or "packages list not read", and "comments or trailing commas
+  are not read" for a `package.json`), up to five files and then how many more. The started rescan's header adds "plus 3 files that import a changed file (120
   lines)", the report's message says how many were read per repository and how many lines they
   hold, and the PDF cover says how many of the files re-audited were read for that reason.
   Past the **Importer files** limit (Settings, This project, Limits) the rescan does not start and

@@ -753,6 +753,31 @@ fn typescript_a_tsconfig_json_with_comments_is_read_and_a_broken_one_is_named_in
 }
 
 #[test]
+fn typescript_a_tsconfig_of_the_wrong_shape_is_named_as_not_parsing_not_as_comments() {
+    // Valid JSON once its trailing commas are gone, but `paths` is not a map: `tsc` and the
+    // graph do not read it, so the note says it does not parse, never that comments are the
+    // reason (they are read).
+    let current = [
+        (
+            "packages/web/tsconfig.json",
+            "{\"compilerOptions\": {\"paths\": 5,},}\n",
+        ),
+        ("packages/money/src/rates.ts", "export const rate = 1;\n"),
+        (
+            "packages/web/src/cart.ts",
+            "import { rate } from '@money/rates';\n",
+        ),
+    ];
+    assert!(found(&current, &["packages/money/src/rates.ts"]).is_empty());
+    let note = note_of(&current, &["packages/money/src/rates.ts"]);
+    assert!(
+        note.contains("not followed: packages/web/tsconfig.json (does not parse)."),
+        "{note}"
+    );
+    assert!(!note.contains("comments or trailing commas"), "{note}");
+}
+
+#[test]
 fn manifests_that_parse_are_never_named_in_the_note() {
     // A pnpm file without a packages list, a registry `extends` and a workspace without a
     // package are all read: none is a file the search could not read.
