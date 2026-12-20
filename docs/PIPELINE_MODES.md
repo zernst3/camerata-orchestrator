@@ -79,7 +79,7 @@ full suite only at the merge gate and on main would cut a full push from 214 to 
 job-minutes. That is the owner's decision, as is turning the lanes on.
 
 Turning them off again: set `RUNNER_LANES` to anything else or delete it. Every job then gets a
-group of its own (its run, its job and its matrix index), the behaviour before #1569. A branch
+group of its own (its run, the job's name and its matrix value), the behaviour before #1569. A branch
 gets the lanes once it contains the change: a push runs the branch's own `ci.yml`.
 
 Pinned by `scripts/test-workflow-runner-pool.sh`.
