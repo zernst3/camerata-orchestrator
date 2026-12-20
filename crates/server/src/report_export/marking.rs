@@ -684,14 +684,20 @@ pub fn confidentiality_marking(
 
 /// The disclaimer for a project of several repos: the same paragraph, speaking of the
 /// repositories the cover page names rather than one repository state.
-pub const AUDIT_REPORT_DISCLAIMER_MULTI: &str =
+pub const AUDIT_REPORT_DISCLAIMER_MULTI: &str = concat!(
     "This report is an advisory architectural and security assessment based on static \
-     analysis of the repository states identified on the cover page. It is not an \
-     assurance, warranty or guarantee of security. Findings reflect evidence present in \
+     analysis of the repository states identified on the cover page. It is not ",
+    /*
+     certification, warranty or guarantee of security. Findings reflect evidence present in \
      the inspected code at scan time and may not represent the live production systems. All \
      remediation should be validated by the client's engineering team against the live \
-     environments. The preparing reviewer accepts no liability for actions taken on the basis \
-     of this report.";
+    */
+    "an assurance, warranty or guarantee of security. Findings reflect evidence present \
+     in the inspected code at the time of the inspection and may not represent the live \
+     production systems. All remediation should be validated by the client's engineering \
+     team against the live environments. The preparing reviewer accepts no liability for \
+     actions taken on the basis of this report."
+);
 
 /// The disclaimer for a project of `repo_count` repos.
 pub fn audit_report_disclaimer(repo_count: usize) -> &'static str {
@@ -706,14 +712,20 @@ pub fn audit_report_disclaimer(repo_count: usize) -> &'static str {
 /// `DEEP_REPORT_ADVISORY` (`lib.rs`) — same honesty posture, worded for the standard
 /// (non-deep-tier) brownfield audit this report covers. M4/S12: the calm, board-appropriate
 /// paragraph, not a shouty ALL-CAPS block, and no em/en dashes.
-pub const AUDIT_REPORT_DISCLAIMER: &str =
+pub const AUDIT_REPORT_DISCLAIMER: &str = concat!(
     "This report is an advisory architectural and security assessment based on static \
-     analysis of the repository state identified on the cover page. It is not an \
-     assurance, warranty or guarantee of security. Findings reflect evidence present in \
+     analysis of the repository state identified on the cover page. It is not ",
+    /*
+     certification, warranty or guarantee of security. Findings reflect evidence present in \
      the inspected code at scan time and may not represent the live production system. All \
      remediation should be validated by the client's engineering team against the live \
-     environment. The preparing reviewer accepts no liability for actions taken on the basis \
-     of this report.";
+    */
+    "an assurance, warranty or guarantee of security. Findings reflect evidence present \
+     in the inspected code at the time of the inspection and may not represent the live \
+     production system. All remediation should be validated by the client's engineering \
+     team against the live environment. The preparing reviewer accepts no liability for \
+     actions taken on the basis of this report."
+);
 
 /// W6: turn every [`crate::ai_audit::FailedPass`] this scan recorded into ONE explicit,
 /// factual disclosure sentence — e.g. "Rule-alternative recommendations for owner/repo: not
