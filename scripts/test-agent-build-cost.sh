@@ -270,4 +270,12 @@ grep -q 'MAX_BUDGET_USD=50' "$WF" || fail "claude's own cap is not lifted for an
 grep -q 'MAX_COST_USD' "$here/agent-build-gate.sh" || fail "the gate does not validate max_cost_usd"
 pass "workflow: prices, cap, stop id and claude's own cap are wired"
 
+# ---- the docs agree with the code: the key's credit limit is the last ceiling, never the money cap
+DOC="$here/../docs/AGENT_BUILDS.md"
+grep -q 'That limit is the money cap' "$DOC" && fail "the docs still say the key's credit limit is the money cap"
+grep -q 'the money cap for an openrouter run is the' "$DOC" && fail "the OpenRouter cost paragraph still names the credit limit as the money cap"
+grep -q 'the last ceiling' "$DOC" || fail "the docs do not call the credit limit the last ceiling"
+grep -q 'Cost and caps' "$DOC" || fail "the docs have no Cost and caps section"
+pass "docs: the credit limit is the last ceiling and max_cost_usd is the money cap"
+
 echo "all agent-build-cost tests passed ($base)"
