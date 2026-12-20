@@ -191,7 +191,7 @@ issue() {
 }
 run_gate() { # leaves the exit status; output in $base/out
   rm -rf "$base/outdir"; rm -f "$STUB_DIR"/count-*
-  ( cd "$base" && env REPO=o/r PRS="$1" MODEL="${MODEL:-opus}" GROUP="${GROUP:-true}" MAX_TURNS=120 MAX_BUDGET_USD="${BUDGET:-10}" \
+  ( cd "${RUN_DIR:-$base}" && env REPO=o/r PRS="$1" MODEL="${MODEL:-opus}" GROUP="${GROUP:-true}" MAX_TURNS=120 MAX_BUDGET_USD="${BUDGET:-10}" \
       ACTOR="${ACTOR:-zernst3}" TRIGGERING_ACTOR="${TRIGGERING:-zernst3}" OUT_DIR="$base/outdir" "$GATE" ) > "$base/out" 2>&1
 }
 
@@ -732,6 +732,45 @@ run_gate 80 || fail "a later approval did not replace an earlier CHANGES: $(cat 
 set_comments 80 "[$(pre_json 1 'github-actions[bot]' 2026-12-17T10:00:00Z "$H80" 'VERDICT: APPROVE'),$(pre_json 2 'github-actions[bot]' 2026-12-17T11:00:00Z "$H80" 'VERDICT: CHANGES 2')]"
 if run_gate 80; then fail "an earlier approval outvoted a later CHANGES"; fi
 pass "gate: a paid review needs the latest bot pre-review of the exact head to approve, and fails closed"
+
+# ---- the pre-review's approval carries across a clean merge of the base branch (#1560), read with git
+# carry_repo <clean|conflict>: a real origin with feat/audit-report-export and agent/86-1 (its head R
+# approved by the pre-review), then the feat branch merged into agent/86-1 (H). The gate runs in a
+# shallow clone, as in the workflow; PR 86 names H.
+carry_repo() {
+  local c="$base/carry"
+  g() { git -c user.name=t -c user.email=t@example.invalid -c init.defaultBranch=main "$@" > /dev/null 2>&1; }
+  rm -rf "$c"; mkdir -p "$c"
+  g init --bare "$c/origin.git"; g init "$c/w"
+  printf 'one\ntwo\n' > "$c/w/base.txt"; g -C "$c/w" add . ; g -C "$c/w" commit -m base
+  g -C "$c/w" push "$c/origin.git" HEAD:refs/heads/main HEAD:refs/heads/feat/audit-report-export
+  g -C "$c/w" checkout -b agent/86-1
+  if [ "$1" = conflict ]; then printf 'one\nTHEIRS\n' > "$c/w/base.txt"; else echo story > "$c/w/s86.txt"; fi
+  g -C "$c/w" add . ; g -C "$c/w" commit -m "story 86"
+  CR="$(git -C "$c/w" rev-parse HEAD)"
+  g -C "$c/w" checkout -b f main; printf 'one\nOURS\n' > "$c/w/base.txt"; g -C "$c/w" commit -am "feat change"
+  g -C "$c/w" push "$c/origin.git" f:refs/heads/feat/audit-report-export
+  g -C "$c/w" checkout agent/86-1; g -C "$c/w" merge --no-edit f || [ "$1" = conflict ]
+  if [ "$1" = conflict ]; then printf 'one\nOURS\nTHEIRS\n' > "$c/w/base.txt"; g -C "$c/w" add . ; g -C "$c/w" commit --no-edit; fi
+  CH="$(git -C "$c/w" rev-parse HEAD)"
+  g -C "$c/w" push "$c/origin.git" agent/86-1
+  g clone --depth 1 -b main "file://$c/origin.git" "$c/run"
+  pr 86
+  jq --arg h "$CH" '.head.sha = $h' "$STUB_DIR/repos_o_r_pulls_86.json" > "$c/pr.json" && mv "$c/pr.json" "$STUB_DIR/repos_o_r_pulls_86.json"
+  echo '{"check_runs":[]}' > "$STUB_DIR/repos_o_r_commits_${CH}_check-runs.json"
+  green_ci "$CH" 5086; set_statuses "$CH" '[]'
+  set_comments 86 "[$(pre_json 1 'github-actions[bot]' 2026-12-17T12:00:00Z "$CR" 'VERDICT: APPROVE')]"
+}
+carry_repo clean
+RUN_DIR="$base/carry/run" run_gate 86 || fail "a clean base merge after the pre-review's approval: the paid review was refused: $(cat "$base/out")"
+grep -qF "approval of $CR carries to $CH: clean base merge" "$base/out" || fail "a carried pre-review approval is not said in the log: $(cat "$base/out")"
+carry_repo conflict
+if RUN_DIR="$base/carry/run" run_gate 86; then fail "a base merge with a conflict resolution carried the pre-review's approval"; fi
+grep -qF "approval of $CR does not carry to $CH: check 2 failed" "$base/out" || fail "a conflict merge: the refusal does not name check 2: $(cat "$base/out")"
+carry_repo clean
+if run_gate 86; then fail "a carry was computed with no git checkout"; fi
+grep -qF "does not carry to $CH: check 1 failed: no git checkout" "$base/out" || fail "no checkout: the refusal does not say why: $(cat "$base/out")"
+pass "gate: a pre-review approval carries to a clean base merge of its head (from a shallow checkout), not past a resolved conflict, and fails closed"
 
 # the prereview model: the OpenRouter model setting, no pre-review needed to start one
 pr 81
