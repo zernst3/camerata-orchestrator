@@ -1099,6 +1099,41 @@ impl Stack {
             .unwrap_or_else(|| panic!("no dollar figure on {line:?}"))
     }
 
+    /// Start counting the app's follow-the-cursor scrolls in `window.__followed` (idempotent).
+    #[allow(dead_code)]
+    pub fn install_follow_probe(&self) {
+        self.js(FOLLOW_PROBE_JS);
+    }
+
+    /// Open the site detail of the row at `place` in the opened tree, as a person does: click the
+    /// row, then wait for the pane to show its place and for the page to have followed the cursor
+    /// to the row (#1193).
+    ///
+    /// The tree follows its cursor with `scrollIntoView` on the focused row, sent after the render
+    /// that draws the pane and run two animation frames later. On a slow machine that scroll lands
+    /// after the pane is drawn and moves the sticky pane under a pointer already aimed at its
+    /// buttons (the press guard then stops the press: the page moved after the last check). The
+    /// page's own follow is the real state change, so it is what is waited on: a probe counts the
+    /// `scrollIntoView` calls made on a focused row, and the pane is pressed only once one has run
+    /// since the click.
+    #[allow(dead_code)]
+    pub fn open_site_at(&self, place: &str) {
+        self.install_follow_probe();
+        let before = self.js("window.__followed").as_u64().unwrap_or(0);
+        self.click(".site-row .col-loc", place);
+        self.wait_for(
+            "the detail pane",
+            &format!(
+                "T.has('.site-detail .site-detail-where', {})",
+                js_str(place)
+            ),
+        );
+        self.wait_for(
+            "the page to follow the cursor to its row",
+            &format!("window.__followed > {before}"),
+        );
+    }
+
     /// Type `value` into the first field matching `selector`, replacing what it held, and wait
     /// until the page shows the field holding it: the key presses reach the page after the call
     /// returns, so a press or a read made at once would see a half-typed or empty field (#1193).
@@ -1886,6 +1921,20 @@ impl Strip {
 // ── The page helpers ──────────────────────────────────────────────────────────────────────
 
 /// Installed into the page after each load. `T.mark` tags the element a real click then targets.
+/// Counts the `scrollIntoView` calls the app makes on a focused row (its follow-the-cursor scroll),
+/// in `window.__followed`. Installed once per page load.
+const FOLLOW_PROBE_JS: &str = r#"
+if (!window.__followProbe) {
+  window.__followProbe = true;
+  window.__followed = 0;
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (...args) {
+    if (this.classList && this.classList.contains('focused')) window.__followed += 1;
+    return original.apply(this, args);
+  };
+}
+"#;
+
 const HELPERS_JS: &str = r#"
 window.T = {
   all: (sel) => [...document.querySelectorAll(sel)],

@@ -26,3 +26,6 @@ mod export;
 
 #[path = "inspection_ready/export_after_run.rs"]
 mod export_after_run;
+
+#[path = "inspection_ready/detail_settle.rs"]
+mod detail_settle;
