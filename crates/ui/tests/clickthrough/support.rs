@@ -1105,9 +1105,8 @@ impl Stack {
         self.js(FOLLOW_PROBE_JS);
     }
 
-    /// Open the site detail of the row at `place` in the opened tree, as a person does: click the
-    /// row, then wait for the pane to show its place and for the page to have followed the cursor
-    /// to the row (#1193).
+    /// Put the cursor on the tree row at `place` (`path:line`) and wait for its detail to show,
+    /// for the page to have followed the cursor to the row and for the page to settle (#1193).
     ///
     /// The tree follows its cursor with `scrollIntoView` on the focused row, sent after the render
     /// that draws the pane and run two animation frames later. On a slow machine that scroll lands
@@ -1115,11 +1114,13 @@ impl Stack {
     /// buttons (the press guard then stops the press: the page moved after the last check). The
     /// page's own follow is the real state change, so it is what is waited on: a probe counts the
     /// `scrollIntoView` calls made on a focused row, and the pane is pressed only once one has run
-    /// since the click.
+    /// since the click. The detail also draws its decision buttons first and the rest of the pane
+    /// (what the place carries, what it duplicates) after, so the page is then let to settle.
     #[allow(dead_code)]
-    pub fn open_site_at(&self, place: &str) {
+    pub fn open_site_detail(&self, place: &str) {
         self.install_follow_probe();
-        let before = self.js("window.__followed").as_u64().unwrap_or(0);
+        let before_follow = self.js("window.__followed").as_u64().unwrap_or(0);
+        let before = self.mark();
         self.click(".site-row .col-loc", place);
         self.wait_for(
             "the detail pane",
@@ -1130,8 +1131,9 @@ impl Stack {
         );
         self.wait_for(
             "the page to follow the cursor to its row",
-            &format!("window.__followed > {before}"),
+            &format!("window.__followed > {before_follow}"),
         );
+        self.settle(before, &[]);
     }
 
     /// Type `value` into the first field matching `selector`, replacing what it held, and wait

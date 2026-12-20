@@ -91,7 +91,7 @@ fn open_tree(stack: &Stack, subgroup: &str, sites: usize) {
 
 /// Put the cursor on the site at `place` and wait for its detail.
 fn open_site_row(stack: &Stack, place: &str) {
-    stack.open_site_at(place);
+    stack.open_site_detail(place);
 }
 
 /// The newest record of the decisions file.

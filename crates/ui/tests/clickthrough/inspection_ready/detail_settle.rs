@@ -7,7 +7,7 @@
 //! after the last check") and the click-through fails on a layout shift it did not wait for.
 //!
 //! This test makes the app's follow-scroll slow on purpose (it runs 1.5 seconds late, as on a
-//! machine many times slower) and opens a row with [`Stack::open_site_at`]. The helper must not
+//! machine many times slower) and opens a row with [`Stack::open_site_detail`]. The helper must not
 //! return until that scroll has run, so the page is still when Confirmed is pressed.
 
 use serde_json::Value;
@@ -52,7 +52,7 @@ fn a_decision_is_pressed_only_after_the_page_has_followed_the_cursor_to_its_row(
     ));
     let before = stack.js("window.__followed").as_u64().unwrap();
 
-    stack.open_site_at(&place);
+    stack.open_site_detail(&place);
     assert_eq!(
         stack.js("window.__followed").as_u64().unwrap(),
         before + 1,

@@ -390,7 +390,7 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
   | A8 (part) | `triage` | After a real inspection: keep, ignore, tech debt, false positive and merge a duplicate each show on the site's detail, move the strip's counts by exactly one, and are on file with their reason; the palette filter narrows its lines and writes nothing. |
   | A9 (part) | `export` | The nav meter, Actual cost and Spent are the same dollars once the meter has heard of every call; the gate says how many rows it holds; the export package is saved at the path the operator chose, as a zip with the workbook and the data, listing the findings. |
   | A9 (part) | `export_after_run` | Every row the gate holds after a run can be decided in the tree so the export clears. A held row at a shared place opens the place question, which names the held rule and commits with a typed reason, and Held falls by one each time. |
-  | A8 and A9 (support) | `detail_settle` | The press on a decision waits for the page to have followed the cursor to its row: the tree scrolls the focused row into view after the pane is drawn, which on a slow machine moved the pane under the pointer. The test runs that scroll 1.5 seconds late and checks `Stack::open_site_at` does not return before it. |
+  | A8 and A9 (support) | `detail_settle` | The press on a decision waits for the page to have followed the cursor to its row: the tree scrolls the focused row into view after the pane is drawn, which on a slow machine moved the pane under the pointer. The test runs that scroll 1.5 seconds late and checks `Stack::open_site_detail` does not return before it. |
 
   ```bash
   scripts/clickthrough.sh inspection_ready::
