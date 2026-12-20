@@ -1955,6 +1955,17 @@ if (!window.__layoutProbe) {
     }
     return out.join(';') || 'none';
   };
+  // The height of what sits above the pane, ancestor by ancestor up to the scrolling cockpit: a
+  // change in one of these moves the pane with no scroll at all.
+  const above = (el) => {
+    const out = [];
+    for (let a = el; a && a.id !== 'cockpit-scroll'; a = a.parentElement) {
+      let sum = 0;
+      for (let p = a.previousElementSibling; p; p = p.previousElementSibling) sum += p.getBoundingClientRect().height;
+      if (sum) out.push((a.id || String(a.className).split(' ')[0] || a.tagName) + ':' + Math.round(sum));
+    }
+    return out.join(';') || 'none';
+  };
   const box = (el) => {
     if (!el) return 'absent';
     const r = el.getBoundingClientRect();
@@ -1965,6 +1976,7 @@ if (!window.__layoutProbe) {
     const now = 'pane ' + box(pane) + ' confirmed ' + box(document.getElementById('site-detail-decide-confirmed')) +
       ' merge ' + box(document.querySelector('.site-detail-merge')) +
       ' page-scroll ' + Math.round(window.scrollY) + ' scrolled-ancestors ' + (pane ? scrolls(pane) : '-') +
+      ' above-pane ' + (pane ? above(pane) : '-') +
       ' lines ' + (pane ? pane.querySelectorAll('.site-detail-line').length : 0);
     if (now !== last && window.__layout.length < 200) {
       window.__layout.push(Math.round(performance.now() - t0) + 'ms ' + now);
