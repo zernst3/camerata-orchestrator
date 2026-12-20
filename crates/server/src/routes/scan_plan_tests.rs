@@ -175,6 +175,10 @@ async fn the_plan_route_shows_the_plan_and_what_start_would_say() {
     );
     assert!(plan["projected_usd"].as_f64().unwrap() > 0.0, "{body}");
     assert!(plan["full_scan"]["limit"].as_f64().unwrap() > 0.0, "{body}");
+    assert!(
+        plan["suggested_limit_usd"].as_f64().unwrap() > 0.0,
+        "the pre-flight's own suggestion: {body}"
+    );
     let text = plan["text"].as_str().unwrap();
     for want in [
         "== ADMISSION (what a real run would read) ==",
@@ -310,5 +314,138 @@ async fn the_plan_asks_for_no_key_when_no_model_is_called() {
         body["missing_credential"],
         serde_json::Value::Null,
         "{body}"
+    );
+}
+
+/// #1202: the spend limit the pre-flight suggests is one its own check accepts. The operator types
+/// the suggested figure into the Spend limit field and presses Inspect again: no refusal shows.
+/// Run over several sizes of project, so a rounding or a margin that only bites on some of them
+/// is caught.
+#[tokio::test]
+async fn the_suggested_spend_limit_passes_the_pre_flight() {
+    let fx = client_project();
+    for (round, extra_files) in [0usize, 1, 3, 7, 20].into_iter().enumerate() {
+        for i in 0..extra_files {
+            crate::test_git::write_file(
+                &fx.checkout,
+                &format!("seeds/spread_{round}_{i}.js"),
+                &"const value = compute(1, 2, 3);\n".repeat(40 + i * 13),
+            );
+        }
+        let body = post(&fx, "/api/onboard/plan", request(None)).await;
+        // The figure the pre-flight shows as the suggestion, as the operator types it.
+        let suggested = body["plan"]["suggested_limit_usd"]
+            .as_f64()
+            .expect("a suggested limit");
+        let again = post(&fx, "/api/onboard/plan", request(Some(suggested))).await;
+        assert_eq!(
+            again["start_refusal"],
+            serde_json::Value::Null,
+            "the suggested limit ${suggested:.2} (projected {:?}) was refused: {again}",
+            body["plan"]["projected_usd"]
+        );
+        assert_eq!(
+            again["plan"]["refusal"],
+            serde_json::Value::Null,
+            "the plan refuses its own suggestion ${suggested:.2}: {again}"
+        );
+    }
+}
+
+/// #1202: the lowest limit the pre-flight names is the edge of its own check: a limit at it passes
+/// and one two cents under it is refused, so the suggestion is built on the check and not beside
+/// it. (The check compares at whole cents, rounding the projection to the nearest, and the named
+/// minimum rounds it up, so a limit one cent under the minimum can still pass. Two never does.)
+#[tokio::test]
+async fn the_minimum_limit_is_the_edge_of_the_pre_flight_check() {
+    let fx = client_project();
+    let body = post(&fx, "/api/onboard/plan", request(None)).await;
+    let minimum = body["plan"]["minimum_limit_usd"]
+        .as_f64()
+        .expect("the fixture's projection is over one cent");
+    let suggested = body["plan"]["suggested_limit_usd"].as_f64().unwrap();
+    assert!(suggested >= minimum, "{suggested} under {minimum}");
+    let at = post(&fx, "/api/onboard/plan", request(Some(minimum))).await;
+    assert_eq!(at["start_refusal"], serde_json::Value::Null, "{at}");
+    let under = post(&fx, "/api/onboard/plan", request(Some(minimum - 0.02))).await;
+    assert!(
+        under["start_refusal"]
+            .as_str()
+            .unwrap_or("")
+            .contains("under the projection"),
+        "two cents under the minimum is refused: {under}"
+    );
+    let text = body["plan"]["text"].as_str().unwrap();
+    assert!(
+        text.contains("Suggested spend limit for this run: $"),
+        "the plan text says what the suggestion is: {text}"
+    );
+}
+
+/// #1202 round 2: a model with no list price cannot be costed, so no limit can be enforced and
+/// typing a suggestion in is always refused. The pre-flight suggests none and says why.
+#[tokio::test]
+async fn a_model_with_no_list_price_gets_no_suggested_limit_and_a_reason() {
+    let fx = client_project();
+    // The run's group review runs on a model the registry has no price for.
+    let project = fx
+        .state
+        .projects
+        .get(&fx.project_id)
+        .expect("project exists");
+    let settings = camerata_api_types::project::ReviewSettings {
+        group_review_model: "acme-unpriced-model-1".to_string(),
+        ..project.review
+    };
+    fx.state
+        .projects
+        .set_review_settings(&fx.project_id, settings)
+        .expect("project exists")
+        .expect("settings saved");
+    let body = post(&fx, "/api/onboard/plan", request(None)).await;
+    assert_eq!(body["ok"], true, "{body}");
+    assert_eq!(
+        body["plan"]["suggested_limit_usd"],
+        serde_json::Value::Null,
+        "no suggestion for a run that cannot be costed: {body}"
+    );
+    let why = body["plan"]["suggested_limit_none_reason"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        why.contains("list price"),
+        "the reason is a plain sentence: {body}"
+    );
+    let text = body["plan"]["text"].as_str().unwrap();
+    assert!(
+        !text.contains("Suggested spend limit for this run: $"),
+        "the plan text names no figure: {text}"
+    );
+}
+
+/// #1202 round 2: the suggestion is built on the run's own projection, never on the full-scan
+/// figure, even when that one is the largest (many short lines make the line count large and the
+/// projection, which follows the pieces, small).
+#[tokio::test]
+async fn the_suggestion_ignores_the_full_scan_figure_when_it_is_the_largest() {
+    let fx = client_project();
+    crate::test_git::write_file(&fx.checkout, "seeds/lines.js", &"a;\n".repeat(60_000));
+    let body = post(&fx, "/api/onboard/plan", request(None)).await;
+    let plan = &body["plan"];
+    let full_scan = plan["full_scan"]["limit"].as_f64().unwrap();
+    let suggested = plan["suggested_limit_usd"].as_f64().unwrap();
+    let projected = plan["projected_usd"].as_f64().unwrap();
+    assert!(
+        suggested < full_scan,
+        "the suggestion took the full-scan figure ({suggested} against {full_scan}): {body}"
+    );
+    let own = plan["minimum_limit_usd"]
+        .as_f64()
+        .unwrap_or(0.0)
+        .max(projected)
+        * 1.5;
+    assert!(
+        (suggested - own).abs() < 0.0101,
+        "the suggestion is 1.5 times the run's own projection ({own}), not the full-scan {full_scan}: {suggested}"
     );
 }

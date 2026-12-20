@@ -2328,11 +2328,16 @@ checkbox) to inspect against."
 **3a. The pre-flight before Start.** The panel headed **Pre-flight** shows what
 `camerata inspect --plan-only` prints for the same inspection, worked out by the server with no model
 call (the one credential it looks at is whether an Anthropic API key is saved, never its value): the lines and the files admitted, each repo's files left out by reason,
-the projected cost (projected, API prices), the suggested spend limit (the one `camerata count
---estimate` gives: 1.5 times its full-scan figure), the spend limit the run would go under and every
+the projected cost (projected, API prices), the suggested spend limit, the spend limit the run would go under and every
 warning (a file over the read limit is one). **The plan as the command line prints it** opens the full
-text. **Start inspection** is off while the pre-flight is worked out and when the server says the start
-would be refused, with the reason shown in the panel:
+text. The suggested limit is 1.5 times the larger of the run's projection and the lowest limit the check
+accepts, rounded up to the cent and never under one cent, so typing it into **Spend limit** never gets the
+refusal "resume with a spend limit of at least". When a model the run uses has no list price, no limit
+can be enforced, so the panel says "Suggested spend limit: none, because" and names the model without
+showing a figure. (`camerata count --estimate` keeps its own figure, 1.5 times its full-scan estimate, which is
+on the earlier engine's basis and which the check may not accept.) **Start inspection** is off while the
+pre-flight is worked out and when the server says the start would be refused, with the reason shown in
+the panel:
 
 - a client inspection with a blank spend limit: "This client inspection did not start: it needs a
   spend limit. Enter a spend limit above zero in US dollars (the pre-flight suggests one), then start
@@ -4102,9 +4107,10 @@ reuses the previous findings and costs less than the estimate.
 
 `camerata inspect --plan-only` prints the same figures without starting: what a real run would admit
 (files and lines, and the files left out by reason), the pieces, the pre-flight, the full-scan
-estimate with its suggested spend limit (the figures `camerata count --estimate` prints), the spend
-limit it would run under and every warning, then exits non-zero when a real run would refuse (a limit
-under the projection). It makes no model call, reads no credential and saves nothing. The app's
+estimate (the figures `camerata count --estimate` prints), the suggested spend limit for this run
+(a figure its own check accepts), the spend limit it would run under and every warning, then exits
+non-zero when a real run would refuse (a limit under the projection). It makes no model call, reads
+no credential and saves nothing. The app's
 pre-flight (§3c step 3a) is the same computation.
 
 To put a ceiling on a run, add `--max-cost-usd 25`. The run stops BETWEEN passes once its actual
