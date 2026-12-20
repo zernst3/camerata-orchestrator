@@ -214,6 +214,42 @@ pub fn choose_model(
     }
 }
 
+/// The chat model picker's value for "let the router choose" (#1558). It is the picker's default:
+/// a new chat uses the router unless the operator picks a model.
+pub const ROUTER_CHOICE: &str = "router";
+
+/// The label the picker shows for [`ROUTER_CHOICE`].
+pub const ROUTER_CHOICE_LABEL: &str = "Router (picks a model per question)";
+
+/// True when `picker` is the router choice (or blank, which also means no pick).
+pub fn is_router_choice(picker: &str) -> bool {
+    let p = picker.trim();
+    p.is_empty() || p.eq_ignore_ascii_case(ROUTER_CHOICE)
+}
+
+/// What the picker shows: the operator's saved pick (the open project's Chat model role first,
+/// then the app-level chat model) when there is a real one, else the router. A blank, "default"
+/// or "router" saved value is no pick.
+pub fn initial_picker_value(project_role: Option<&str>, app_model: Option<&str>) -> String {
+    [project_role, app_model]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|m| !is_router_choice(m) && !m.eq_ignore_ascii_case("default"))
+        .map_or_else(|| ROUTER_CHOICE.to_string(), str::to_string)
+}
+
+/// What one chat turn gets from the picker: the model used when the router names none, and
+/// whether the operator's pick beats the router. The router choice sends `fallback` and is no
+/// override, so the router decides; any other value is an explicit pick that always wins.
+pub fn picker_to_choice(picker: &str, fallback: &str) -> (String, bool) {
+    if is_router_choice(picker) {
+        (fallback.to_string(), false)
+    } else {
+        (picker.trim().to_string(), true)
+    }
+}
+
 /// How many follow-up fetch rounds the answering model gets.
 pub const FOLLOWUP_FETCH_CAP: usize = 1;
 /// How many pieces one follow-up may ask for.

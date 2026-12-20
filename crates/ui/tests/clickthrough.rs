@@ -78,6 +78,9 @@ mod project_import_limits;
 #[path = "clickthrough/import_overwrite_toast.rs"]
 mod import_overwrite_toast;
 
+/// #1558: the chat panel's context list stays bounded; a new chat uses the router.
+#[path = "clickthrough/chat_panel.rs"]
+mod chat_panel;
 /// #791: Rescan changes with Also read files that import a changed file ticked.
 #[path = "clickthrough/read_importers.rs"]
 mod read_importers;
