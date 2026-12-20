@@ -47,6 +47,9 @@ enum Note {
     Failed,
 }
 
+/// The note as the preview pass builds it (`repo: None`), then stamped with the repository it is
+/// about, as it is when it joins the report (`run_scan_tools` and `merge_scan_preview` both stamp
+/// it). [`at_the_preview_pass_unstamped`] keeps the unstamped shape.
 fn note_for(tool: &str, note: Note) -> Option<crate::onboard::CoverageNote> {
     let (message, tool_failed) = match note {
         Note::None => return None,
@@ -78,6 +81,32 @@ async fn at_the_preview_pass(
         corpus.get_by_id(rule).is_some(),
         "precondition: the real corpus carries {rule}"
     );
+    at_the_preview_pass_with(tool, rule, findings, note_for(tool, note), &corpus)
+}
+
+/// [`at_the_preview_pass`] with the note exactly as the preview pass builds it, before it is
+/// stamped with a repository (`repo: None`). Such a note is about the whole scan.
+async fn at_the_preview_pass_unstamped(
+    tool: &'static str,
+    rule: &str,
+    findings: usize,
+    note: Note,
+) -> crate::onboard::ScanReport {
+    let (corpus, _errs) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    let unstamped = note_for(tool, note).map(|mut n| {
+        n.repo = None;
+        n
+    });
+    at_the_preview_pass_with(tool, rule, findings, unstamped, &corpus)
+}
+
+fn at_the_preview_pass_with(
+    tool: &'static str,
+    rule: &str,
+    findings: usize,
+    note: Option<crate::onboard::CoverageNote>,
+    corpus: &camerata_rules::RuleSet,
+) -> crate::onboard::ScanReport {
     let mut report = crate::onboard::ScanReport::gated(&[REPO.to_string()]);
     report
         .ledger
@@ -85,10 +114,10 @@ async fn at_the_preview_pass(
     for line in 1..=findings {
         report.findings.push(finding(rule, line));
     }
-    report.coverage_notes.extend(note_for(tool, note));
+    report.coverage_notes.extend(note);
     let mut attempted: HashMap<String, HashSet<&'static str>> = HashMap::new();
     attempted.entry(REPO.to_string()).or_default().insert(tool);
-    crate::reconcile_external_tool_ledger(&mut report, &attempted, Some(&corpus));
+    crate::reconcile_external_tool_ledger(&mut report, &attempted, Some(corpus));
     report
 }
 
@@ -262,4 +291,22 @@ async fn a_semgrep_that_ran_cleanly_with_findings_is_credited_as_run() {
     let report = at_the_preview_pass("semgrep", SEMGREP_RULE, 2, Note::None).await;
     assert!(row_ran(&report, SEMGREP_RULE));
     assert!(not_checked(&report, SEMGREP_RULE).is_none());
+}
+
+/// The other note shape: a withheld note that names no repository is about the whole scan, so it
+/// reads for this repository too and the rule reads not run, with its reason.
+#[tokio::test]
+async fn a_withheld_note_that_names_no_repo_reads_not_run_for_the_repo() {
+    let report = at_the_preview_pass_unstamped("clippy", CLIPPY_RULE, 1, Note::Withheld).await;
+    assert!(report.coverage_notes.iter().all(|n| n.repo.is_none()));
+    assert!(!row_ran(&report, CLIPPY_RULE));
+    let entry = report
+        .ledger
+        .rules()
+        .find(|r| r.rule_id == CLIPPY_RULE)
+        .expect("the row");
+    assert_eq!(
+        entry.pass_not_run.as_ref().map(|p| p.why),
+        Some(camerata_api_types::not_checked::PassNotRunWhy::TurnedOffBySetting)
+    );
 }

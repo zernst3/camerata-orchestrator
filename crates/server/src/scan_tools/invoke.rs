@@ -556,13 +556,7 @@ pub(super) async fn run_one_tool<'r>(
     let selectors: Vec<String> = rules
         .iter()
         .filter_map(|sr| lookup(&sr.id))
-        .flat_map(|rule| {
-            rule.sources
-                .iter()
-                .filter_map(|s| s.linter.as_deref())
-                .filter_map(selector_for_linter)
-                .collect::<Vec<_>>()
-        })
+        .flat_map(rule_tool_selectors)
         .collect();
 
     match tool {
@@ -714,17 +708,7 @@ pub(super) async fn run_one_tool<'r>(
             let (runnable, unresolvable) = partition_eslint_selectors(&selectors, &workspace);
             let mut gaps: Vec<CoverageNote> = unresolvable
                 .iter()
-                .map(|(sel, pkg)| CoverageNote {
-                    tool_failed: false,
-                    repo: None,
-                    tool: ScanTool::Eslint.name().to_string(),
-                    message: format!(
-                        "Could not preview the eslint rule `{sel}`: its plugin package \
-                         `{pkg}` is not installed in Camerata's eslint workspace, so eslint \
-                         cannot resolve the rule. Every OTHER selected eslint rule was still \
-                         previewed. It enforces once wired into CI."
-                    ),
-                })
+                .map(|(sel, pkg)| eslint_unresolvable_note(sel, pkg))
                 .collect();
             if runnable.is_empty() {
                 return Err(tool_not_run(format!(

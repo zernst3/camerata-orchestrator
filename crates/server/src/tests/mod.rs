@@ -42,6 +42,8 @@ mod scan_dedup_ci;
 mod settings_projects;
 mod uow_design_drift;
 mod withheld_rule_coverage;
+mod withheld_rule_coverage_eslint;
+mod withheld_rule_coverage_repos;
 mod workitems_chat;
 
 fn arm_rule(id: &str, scope: &str, repos: &[&str]) -> crate::arm::ArmRule {

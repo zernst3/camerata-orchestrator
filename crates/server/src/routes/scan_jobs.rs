@@ -1019,6 +1019,15 @@ pub async fn merge_scan_preview(
                     &repo_files,
                     Some(dir),
                 );
+                // Every note names the repository it is about before it joins the report (PR 1150
+                // review). A note that names no repository is about the whole scan and reads for
+                // every repository, so an unstamped "semgrep failed" here would read as semgrep
+                // failing on every repository, and a repository where it ran would lose its
+                // credit and gain a failed part. `run_scan_tools` stamps the notes it returns;
+                // this stamps every note at the point it joins the report, whoever built it.
+                for note in &mut notes {
+                    note.repo.get_or_insert_with(|| spec.clone());
+                }
                 report.coverage_notes.append(&mut notes);
             }
         }
@@ -1110,8 +1119,8 @@ pub(crate) fn join_repo_previews(
 ///
 /// Three outcomes, decided per rule id:
 ///
-/// 1. **The tool ran for the repo**: it was invoked (`tools_attempted`) and either found
-///    something, and no `CoverageNote` names it for the repo (#1099). The entry is corrected to
+/// 1. **The tool ran for the repo**: it was invoked (`tools_attempted`) and no `CoverageNote`
+///    names it for the repo (#1099). The entry is corrected to
 ///    `ran = true` with the REAL emitted count (from `report.findings`, post-dedup, via
 ///    [`finding_grounds_to`]), never the hardcoded `0` the pre-pass loop guessed. A genuinely
 ///    clean pass (tool ran, zero findings) is still honestly `verified_clean()` here. A finding
@@ -1139,8 +1148,13 @@ pub(crate) fn join_repo_previews(
 ///
 /// The decision is per (rule, repo): a tool that failed or was withheld on one repo says nothing
 /// about the rule on another, and the failure is still visible in `report.coverage_notes` either
-/// way (this function never removes a `CoverageNote`). A tool's note for the repo (or for no
-/// repo) beats every finding under the rule's id (#1099): "invoked" is counted before any tool
+/// way (this function never removes a `CoverageNote`). That holds because every tool note names
+/// its repo: [`merge_scan_preview`] stamps each note with the repo it merges before the note joins
+/// the report (as `run_scan_tools` does for the notes it returns). A note that names no repo is
+/// about the whole scan and reads for every repo, the safe side for a note nothing can place; the
+/// preview pass never stores a tool note that way. A note about one eslint selector applies only
+/// to the rule whose selectors name it ([`note_is_about_rule`]). A tool's note for the repo (or
+/// for the whole scan) beats every finding under the rule's id (#1099): "invoked" is counted before any tool
 /// runs, so a withheld, failed or unable tool is invoked too, and a finding another check filed
 /// under the id is no evidence it ran. The rule then reads "did not run", with its findings kept
 /// and counted on the row. An outage-stopped attempt (#849), where no tool started, reads "did not
@@ -1224,6 +1238,25 @@ fn push_disclosure_once(
     }
 }
 
+/// Whether a tool's `note` is about the rule whose selectors are `rule_selectors`. A note about
+/// one eslint selector ([`crate::scan_tools::eslint_unresolvable_note`]: its plugin package is
+/// missing, and eslint still ran every other selected rule) is about a rule only when the rule's
+/// own selectors name it (PR 1150 review): a rule whose plugin loaded ran, and its findings came
+/// from eslint, never "from another check". Every other note is about the whole run of the tool,
+/// so it is about every rule of it. With no selectors to compare (`None`), the note applies.
+fn note_is_about_rule(
+    note: &crate::onboard::CoverageNote,
+    rule_selectors: Option<&[String]>,
+) -> bool {
+    match (
+        crate::scan_tools::eslint_unresolvable_selector(note),
+        rule_selectors,
+    ) {
+        (Some(selector), Some(own)) => own.iter().any(|s| s == selector),
+        _ => true,
+    }
+}
+
 pub(crate) fn reconcile_external_tool_ledger(
     report: &mut crate::onboard::ScanReport,
     tools_attempted: &impl ToolsAttempted,
@@ -1262,12 +1295,21 @@ fn reconcile_tool_ledger_after(
         let tool_name = external_tool_name_for_ledger_rule(&rule_id, corpus);
         let pass_label = pass_label_for_tool(tool_name);
 
-        // A note for this tool that names this repo, or names no repo at all. "unrouted" is a
-        // ROUTING gap (a selected rule with no tool to drive it), never a tool-execution failure.
+        // The rule's own tool selectors, so a note about one selector (an eslint rule whose plugin
+        // package is missing) applies only to the rule it names. `None` when the corpus has no
+        // record of the rule: such a note then applies, the safe side of not knowing.
+        let rule_selectors = corpus
+            .and_then(|c| c.get_by_id(&rule_id))
+            .map(crate::scan_tools::rule_tool_selectors);
+
+        // A note for this tool that names this repo, or names no repo at all (a note about the
+        // whole scan). "unrouted" is a ROUTING gap (a selected rule with no tool to drive it),
+        // never a tool-execution failure.
         let failure = report
             .coverage_notes
             .iter()
             .filter(|n| n.tool != "unrouted" && n.tool == tool_name)
+            .filter(|n| note_is_about_rule(n, rule_selectors.as_deref()))
             .find(|n| match n.repo.as_deref() {
                 Some(note_repo) => repo.is_empty() || note_repo == repo,
                 None => true,

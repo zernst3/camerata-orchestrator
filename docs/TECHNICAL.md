@@ -5979,10 +5979,24 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   under the rule's id is kept and counted, but it is no evidence the tool ran: with a note, the
   row takes the not run path above and its saved reason (`turned_off_by_setting` for a withheld
   clippy, `tool_failed` for a semgrep that started and failed). A tool that ran cleanly with no
-  note is still credited as run, with and without findings. Any note keyed by the tool's name
-  counts, a partial gap note (one selected eslint rule whose plugin is missing) included: the
-  rows of that tool read not run, as they already did with no finding, the safe side of a note
-  that cannot say which rules it covers (`tests/withheld_rule_coverage.rs`).
+  note is still credited as run, with and without findings (`tests/withheld_rule_coverage.rs`).
+  The decision is per repository: `merge_scan_preview` stamps every tool note with the repository
+  it merges before the note joins the report (`run_scan_tools` stamps the notes it returns too),
+  so semgrep failing on one repository never reads as semgrep failing on another, and the
+  repository where it ran keeps its credit with no failed part. A note that names no repository
+  (`CoverageNote::repo` of `None`) is about the whole scan and reads for every repository; the
+  preview pass never stores a tool note that way (`tests/withheld_rule_coverage_repos.rs`, which
+  runs the real preview pass over two repositories with a fake ruff that fails on one). The
+  decision is also per rule for eslint's one partial note: eslint withholds a selector whose plugin
+  package is missing and still runs every other selected rule, and its note
+  (`scan_tools::eslint_unresolvable_note`, read back by `eslint_unresolvable_selector`) applies
+  only to a rule whose own selectors (`scan_tools::rule_tool_selectors`) name it. A rule whose
+  plugin loaded reads as run, with its findings, which came from eslint; the rule whose plugin is
+  missing reads not run with `tool_could_not_run`. A note about the whole eslint run (eslint
+  failed, or parsed no file) still reads for every eslint rule. The per-rule reading is exact
+  because no corpus rule mixes eslint plugin packages across its selectors (a missing package
+  would leave such a rule partly run); a test pins that over the real corpus
+  (`tests/withheld_rule_coverage_eslint.rs`).
   **Why a pass did not run (#999).** The preview pass's reconciliation saves, on each tool rule's
   ledger row it marks not run, the pass and the engine's own reason
   (`RuleLedgerEntry::pass_not_run`, a `scan_ledger::PassNotRun` of `pass` and `why`, set by
