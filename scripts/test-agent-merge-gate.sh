@@ -195,11 +195,25 @@ set_pr() {
   printf 'api repos/o/r/pulls/%s\tpull-%s.json\n' "$1" "$1" >> "$S/routes"
 }
 done_prs() { jq -s . "$S/pulls.lines" > "$S/pulls.json"; }
-gate() { # run the gate in the clone; extra VAR=value arguments first
+gate_once() { # one run of the gate script in the clone (one phase); extra VAR=value arguments first
   (cd "$S/clone" && env PATH="$base/bin:$PATH" GATE=on GH_TOKEN=test-token REPO=o/r ACTOR=zernst3 TRIGGERING_ACTOR=zernst3 \
     AUTOPILOT_LEAK_EXTRA="$NAMES" GATE_POLL_SECONDS=0 GATE_RETRY_SECONDS=0 GITHUB_STEP_SUMMARY="$S/summary.md" RUN_URL=https://example.invalid/run/1 \
-    "$@" bash "$GATE_SH" > "$S/out.txt" 2>&1)
+    "$@" bash "$GATE_SH" > "$S/last.txt" 2>&1)
   echo $? > "$S/rc"
+  cat "$S/last.txt" >> "$S/out.txt"
+}
+# gate: the gate to its end. The dispatched run (it starts a batch), then, while a gate branch is
+# left on origin, a finish run as the completion of a check would start it (GATE_EVENT=workflow_run),
+# up to 6 of them. A finish run that only waits for checks still running ends the loop: nothing a
+# fixture shows will change. out.txt holds every run's output, rc the last run's exit code.
+gate() {
+  local runs=0
+  : > "$S/out.txt"
+  gate_once "$@"
+  while [ -n "$(gate_branches)" ] && [ "$runs" -lt 6 ] && ! grep -q "waiting for its checks" "$S/last.txt"; do
+    runs=$((runs + 1))
+    gate_once "$@" GATE_EVENT=workflow_run
+  done
 }
 rc() { cat "$S/rc"; }
 wrote() { grep -qF -- "$1" "$S/writes.log"; }
