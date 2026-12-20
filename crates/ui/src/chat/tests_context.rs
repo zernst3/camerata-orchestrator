@@ -81,10 +81,14 @@ async fn send_chat_posts_prompt_model_system_and_history() {
         super::ChatHistoryTurn {
             role: "user",
             content: "hi".to_string(),
+            summary: None,
+            project: None,
         },
         super::ChatHistoryTurn {
             role: "assistant",
             content: "hello".to_string(),
+            summary: None,
+            project: None,
         },
     ];
     let res = super::send_chat(
@@ -349,12 +353,12 @@ async fn the_rules_catalog_names_each_rules_enforcement_kind() {
     ] {
         assert!(catalog.contains(line), "{line}\n{catalog}");
     }
-    // The layer's header says what the third field is, so the model reads it as the kind.
-    let prompt = unified_system_prompt(&catalog, "", None, None, None, None, None, None);
-    assert!(
-        prompt.contains("every rule: domain · scope · enforcement kind, alternatives"),
-        "the LAYER 2 header"
-    );
+    // The catalog is registered as one piece per domain, and a piece keeps the kind field.
+    let pieces = rules_pieces(&catalog);
+    assert!(pieces.iter().any(|p| p.id() == "rules:rust"
+        && p.body()
+            .contains("[rust \u{b7} repo-local \u{b7} mechanical]")));
+    assert!(pieces.iter().all(|p| p.description().contains("domain")));
 }
 
 // ── Tier-2: fetch_rules_catalog GETs /api/corpus-rules and renders a catalog ──
@@ -459,8 +463,16 @@ async fn fetch_uow_snapshot_parses_object_wrapper_from_context_endpoint() {
         .mount(&server)
         .await;
 
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "p-1", "name": "n", "memory": []
+        })))
+        .mount(&server)
+        .await;
+
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let snaps = super::fetch_uow_snapshot().await;
+    let snaps = super::fetch_uow_snapshot("p-1").await;
 
     let snaps = snaps.expect("the context endpoint must yield Some");
     assert_eq!(snaps.len(), 1);
@@ -490,12 +502,226 @@ async fn fetch_uow_snapshot_falls_back_to_legacy_uow_endpoint() {
         .mount(&server)
         .await;
 
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "p-1", "name": "n", "memory": []
+        })))
+        .mount(&server)
+        .await;
+
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let snaps = super::fetch_uow_snapshot().await;
+    let snaps = super::fetch_uow_snapshot("p-1").await;
 
     let snaps = snaps.expect("legacy /api/uow fallback must yield Some");
     assert_eq!(snaps.len(), 1);
     assert_eq!(snaps[0].story_id, "CAM-9");
+}
+
+// ── #1168: the development state is added only when the active project is the chat's project ──
+
+/// Serve the development context (one story, CAM-1) and name `active_project` as the active one.
+async fn mount_uow_and_active(server: &wiremock::MockServer, active: serde_json::Value) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    Mock::given(method("GET"))
+        .and(path("/api/development/context"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true,
+            "units_of_work": [
+                { "story_id": "CAM-1", "stage": "development", "updated": "2026-06-24T00:00:00Z" }
+            ]
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(active))
+        .mount(server)
+        .await;
+}
+
+/// The active project changed between the development read and the check: the state belongs to
+/// project p-2 while the chat context names p-1, so none is added and the reason is logged.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn uow_state_of_a_different_active_project_is_refused() {
+    let server = wiremock::MockServer::start().await;
+    mount_uow_and_active(
+        &server,
+        serde_json::json!({ "id": "p-2", "name": "other", "memory": [] }),
+    )
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let snaps = super::fetch_uow_snapshot("p-1").await;
+    assert_eq!(
+        snaps, None,
+        "another project's development state must not be added"
+    );
+}
+
+/// The twin: the active project is the one the chat context names, so the state is added.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn uow_state_of_the_same_active_project_is_added() {
+    let server = wiremock::MockServer::start().await;
+    mount_uow_and_active(
+        &server,
+        serde_json::json!({ "id": "p-1", "name": "n", "memory": [] }),
+    )
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let snaps = super::fetch_uow_snapshot("p-1")
+        .await
+        .expect("the same project must yield Some");
+    assert_eq!(snaps.len(), 1);
+    assert_eq!(snaps[0].story_id, "CAM-1");
+}
+
+/// No project is active (the endpoint answers null), so nothing confirms the project: fail closed.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn uow_state_is_refused_when_no_project_is_active() {
+    let server = wiremock::MockServer::start().await;
+    mount_uow_and_active(&server, serde_json::Value::Null).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    assert_eq!(super::fetch_uow_snapshot("p-1").await, None);
+}
+
+/// The reason the guard logs names both project ids, and is absent when they match.
+#[test]
+fn project_mismatch_names_both_projects_and_is_none_when_they_match() {
+    use super::context_layers::{project_mismatch, ActiveProjectLite};
+    let other = Ok(Some(ActiveProjectLite {
+        id: "p-2".into(),
+        memory: vec![],
+    }));
+    let why = project_mismatch("p-1", &other).expect("a mismatch has a reason");
+    assert!(why.contains("p-2") && why.contains("p-1"), "{why}");
+    let same = Ok(Some(ActiveProjectLite {
+        id: "p-1".into(),
+        memory: vec![],
+    }));
+    assert_eq!(project_mismatch("p-1", &same), None);
+}
+
+/// The refusals are worded apart, so the log says which one happened.
+#[test]
+fn project_mismatch_words_a_failed_read_and_no_active_project_differently() {
+    use super::context_layers::project_mismatch;
+    let failed = project_mismatch("p-1", &Err("the request failed: refused".into()))
+        .expect("a failed read is refused");
+    let none = project_mismatch("p-1", &Ok(None)).expect("no active project is refused");
+    assert!(
+        failed.contains("could not be read") && failed.contains("refused"),
+        "{failed}"
+    );
+    assert!(none.contains("no project is active"), "{none}");
+    assert!(!none.contains("could not be read"), "{none}");
+    assert!(!failed.contains("no project is active"), "{failed}");
+}
+
+/// Mount the open project's context (naming `named`), the active project (`active`) and the
+/// development state of one story, CAM-1.
+async fn mount_send_path(server: &wiremock::MockServer, named: &str, active: &str) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active/context"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true, "project_id": named, "project_name": "n"
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": active, "name": "n", "memory": []
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/development/context"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true,
+            "units_of_work": [
+                { "story_id": "CAM-1", "stage": "development", "updated": "2026-06-24T00:00:00Z" }
+            ]
+        })))
+        .mount(server)
+        .await;
+}
+
+/// Run `fut` on a Dioxus runtime, as the panel runs its sends. `build_send_context` reads the
+/// app-lifetime pull cache (a global signal), which needs a runtime current. The future is spawned
+/// by a probe component in a VirtualDom and driven until it finishes (bounded, so a hang fails).
+async fn on_dioxus_runtime<T: 'static>(fut: impl std::future::Future<Output = T> + 'static) -> T {
+    use dioxus::prelude::{component, rsx, spawn, use_hook, Element, VirtualDom};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    thread_local! {
+        static JOB: RefCell<Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>>> =
+            const { RefCell::new(None) };
+    }
+    #[component]
+    fn Probe() -> Element {
+        let job = JOB.with(|j| j.borrow_mut().take());
+        let _task = use_hook(move || job.map(spawn));
+        rsx! {}
+    }
+    let done: Rc<RefCell<Option<T>>> = Rc::new(RefCell::new(None));
+    let slot = done.clone();
+    JOB.with(|j| {
+        *j.borrow_mut() = Some(Box::pin(async move {
+            let value = fut.await;
+            *slot.borrow_mut() = Some(value);
+        }));
+    });
+    let mut vdom = VirtualDom::new(Probe);
+    vdom.rebuild_in_place();
+    for _ in 0..500 {
+        if done.borrow().is_some() {
+            break;
+        }
+        let _ =
+            tokio::time::timeout(std::time::Duration::from_millis(10), vdom.wait_for_work()).await;
+    }
+    let value = done.borrow_mut().take();
+    value.expect("the send context was built within the bound")
+}
+
+/// The send path (`build_send_context`, what a message is built from): the context names p-1 and
+/// the active project is p-2, so no development state rides the send (#1168).
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn send_context_adds_no_uow_state_when_the_active_project_is_another() {
+    let server = wiremock::MockServer::start().await;
+    mount_send_path(&server, "p-1", "p-2").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let ctx = on_dioxus_runtime(super::build_send_context(true, String::new(), None)).await;
+    assert_eq!(
+        ctx.project_id(),
+        Some("p-1"),
+        "the context still names the open project"
+    );
+    assert!(
+        ctx.uow.is_empty(),
+        "another project's development state rode the send: {:?}",
+        ctx.uow
+    );
+}
+
+/// The twin on the send path: both name p-1, so the story's state is in the send.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn send_context_adds_the_uow_state_when_the_active_project_is_the_named_one() {
+    let server = wiremock::MockServer::start().await;
+    mount_send_path(&server, "p-1", "p-1").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let ctx = on_dioxus_runtime(super::build_send_context(true, String::new(), None)).await;
+    assert_eq!(ctx.project_id(), Some("p-1"));
+    assert_eq!(ctx.uow.len(), 1, "{:?}", ctx.uow);
+    assert_eq!(ctx.uow[0].story_id, "CAM-1");
 }
 
 // ── Tier-2: fetch_project_context GETs /api/projects/active/context ──

@@ -22,6 +22,7 @@ fn ready_and_moved(project: &SeededProject) {
     support::ready_to_inspect(project);
     let git = |args: &[&str]| {
         let out = Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .args(args)
             .current_dir(project.clone)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")

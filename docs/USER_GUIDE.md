@@ -63,7 +63,7 @@ paths the operator uses:
      a subprocess (`ClaudeCliDriver`). No key needed. Set `CAMERATA_LIVE_BUILD=1` to activate the
      live fleet.
    - **API path (OpenRouter or Anthropic API):** set an **OpenRouter API key** in Settings, or an
-     **Anthropic API key** in Settings (Chat backend, API). The Anthropic key saved in the app is
+     **Anthropic API key** in Settings (the Anthropic API Key row, always shown). The Anthropic key saved in the app is
      the one every model call uses, in the app and in the `camerata` command line, and a key the operator saves or replaces
      takes effect on the next call with no restart. The `ANTHROPIC_API_KEY`
      environment variable is only a fallback (for CI and existing `.env` setups) and is used only
@@ -160,9 +160,13 @@ If a project is set to **API** and no Anthropic API key is configured, AI steps 
 (scan, decomposition, clarification questions, story and design authoring, diagrams, mockups,
 escalation chat, code review) do not run and report why; they never fall back to the Claude Code
 subscription: the scan/audit page shows an **"AI review did not run"** banner explaining why, and
-the deterministic security floor still runs on its own. To unblock it, add an **Anthropic API
-Key** in **Settings** (stored in the OS keychain, never in files or the repo; it takes effect on
-the next run, no restart needed) or switch that project's backend back to **CLI**.
+the deterministic security floor still runs on its own. This applies to a run that asked for the AI
+review. An inspection set to **Deterministic checks only** asks for none, so a project with no key
+still runs it, the run ends **complete** with no failed part and no banner, and **Export product**
+builds its package; the report says the AI review was not requested. To unblock it, add an **Anthropic API
+Key** in **Settings** (the row is always there, whatever the Chat backend is; the pre-flight links
+to it when the key is missing; the key is stored in the OS keychain, never in files or the repo; it
+takes effect on the next run, no restart needed) or switch that project's backend back to **CLI**.
 
 **Chat backend (a separate, global setting).** One global toggle in **Settings**, labeled **Chat
 backend**, controls only the project-less chat assistant (the chatbox that lives outside any
@@ -215,39 +219,47 @@ so `secrets.d.js` stays out.
 
 The other forms a secret takes stay out as well:
 
-- **Secret folders.** Every file below `.ssh`, `.gnupg` or `.aws`, below a folder named `secret`,
-  `secrets`, `credential` or `credentials`, below a dot folder holding one of those words
-  (`.secrets`), below a folder whose name ends in one (`k8s-secrets`; a copy marker or number at
-  the end does not count, so `secrets_backup` and `credentials_2024` are secret folders too) or
-  pairs one with an environment name (`secrets-prod`), and below a dot folder named for a key or
-  token (`.keys`, `.api-keys`), whatever the file is called. Below any other folder whose name
-  holds "secret" or "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no
-  source code extension stay out as unsure and source files are copied, so a folder about secrets
-  keeps its code. A plain folder named for keys (`keys`, `api-keys`, `signing_keys`) works the
-  same way: `keys/acme.json` and `keys/server.pem` stay out and `keys/mod.rs` is copied. A
-  `tokens` folder is copied, because design tokens (`tokens/colors.json`) are a build input, but
-  a file in it whose own name meets a rule (`tokens/api_token.txt`) still stays out. A folder
-  whose name is not valid text cannot be checked, so its files stay out.
+- **Secret folders.** Every file below `.ssh`, `.gnupg` or `.aws` (with a joined digit read as
+  the same name), below a folder named `secret`, `secrets`, `credential` or `credentials`, below
+  a dot folder holding one of those words (`.secrets`), below a folder whose name ends in one
+  (`k8s-secrets`; a copy marker or number at the end does not count, so `secrets_backup` and
+  `credentials_2024` are secret folders too) or pairs one with an environment name
+  (`secrets-prod`, `secrets-prod2`) and below a dot folder named for a key or token (`.keys`,
+  `.api-keys`), whatever the file is called. Below any other folder whose name holds "secret" or
+  "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no source code extension
+  stay out as unsure and source files are copied, so a folder about secrets keeps its code. A
+  plain folder named for keys (`keys`, `api-keys`, `signing_keys`) works the same way:
+  `keys/acme.json` and `keys/server.pem` stay out and `keys/mod.rs` is copied. A `tokens` folder
+  is copied, because design tokens (`tokens/colors.json`) are a build input, but a file in it
+  whose own name meets a rule (`tokens/api_token.txt`) still stays out. A folder whose name is
+  not valid text cannot be checked, so its files stay out.
 - **Key or token names.** A file with `key`, `keys`, `token`, `tokens`, `apikey` or `apikeys` as a
   word of its name and no source code extension (`api_key.sh`, `deploy-token.sh`, a bare `token`,
   `service-account-key.json`). A source file with one of those words as a dotted part or beside an
-  environment name (`prod.token.js`, `prod-token.js`) stays out as unsure; `token.rs` and
-  `cache_key.rs` are copied. A source file named for a kind of key or token stays out as unsure:
-  `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
-  `service`, `account`, `secret`, `ssh`, `jwt`, `client`, `session` or `oauth` right before `key`,
-  `keys`, `token` or `tokens`, or joined to it (`api_key.py`, `access_token.js`, `private-key.ts`,
-  `authtoken.js`, `secret_key.py`, `ssh_key.py`, `client_token.js`, `session_token.py`,
-  `oauth_token.py`). A word after it is not a qualifier, so `token_auth.py`, `token_client.js`
-  and `token.service.ts` are copied, and so are `client.js` and `session_store.py`. A digit
-  joined to one of these words does not hide it (`api_key2.txt`, `token2.txt`, `oauth2_token.py`
-  and the folder `secrets2` are read as the word; `token2.rs` is copied). Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
-  `id_ecdsa_sk` and `id_ed25519_sk`, also with a suffix after a separator (`id_rsa.bak`,
-  `id_ed25519_work`, `id_rsa~`); a name ending in `.pub` is copied. `.env` files are `.env` and
-  `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`),
-  direnv's `.envrc` (also with a suffix), any file with the `env` extension (`prod.env`,
-  `app.env`) and a name with a dotted `env` part followed only by environment names, copy
-  markers or numbers (`prod.env.bak`, `prod.env~`, `app.env.local`, `app.env.production`);
-  `.envoy.yml`, `env.ts`, `README.env.md` and `app.env.example` are copied.
+  environment name (`prod.token.js`, `prod-token.js`, `token-prod2.js`) stays out as unsure;
+  `token.rs` and `cache_key.rs` are copied. A source file named for a kind of key or token stays
+  out as unsure: `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`,
+  `bearer`, `service`, `account`, `secret`, `ssh`, `jwt`, `client`, `session`, `oauth`,
+  `encryption` or `id` (or a plural of one), right before `key`, `keys`, `token` or `tokens`, or
+  joined to it (`api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`,
+  `secret_key.py`, `ssh_key.py`, `client_token.js`, `session_token.py`, `sessions_token.py`,
+  `oauth_token.py`, `encryption_key.py`, `id_token.py`). A word after it is not a qualifier, so
+  `token_auth.py`, `token_client.js` and `token.service.ts` are copied, and so are `client.js`
+  and `session_store.py`. A digit joined to one of these words does not hide it (`api_key2.txt`,
+  `token2.txt`, `oauth2_token.py`, `secrets-prod2.js` and the folders `secrets2` and
+  `secrets-prod2` are read as the word; `token2.rs` is copied). A digit joined to an exact name
+  counts as the same name (`.env2`, `id_rsa2`), while `id_rsa2.pub` is copied. Private SSH keys
+  are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `id_ecdsa_sk` and `id_ed25519_sk`, also with
+  a suffix after a separator (`id_rsa.bak`, `id_ed25519_work`, `id_rsa~`) or a joined digit
+  (`id_rsa2`); a name ending in `.pub` is copied. `.env` files are `.env` and `.env` with any
+  suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`), direnv's
+  `.envrc` (also with a suffix), any file with the `env` extension (`prod.env`, `app.env`), a
+  name with a dotted `env` part followed only by environment names, copy markers or numbers
+  (`prod.env.bak`, `prod.env~`, `app.env.local`, `app.env.production`) or by a common non-source
+  suffix (`app.env.test`, `app.env.ci`, `app.env.save`, `app.env.txt`) and a name that starts
+  with `env` followed by an environment or copy word (`env.local`, `env.prod`, `env.backup`);
+  `.envoy.yml`, `env.ts`, `environment.ts`, `env`, `README.env.md` and `app.env.example` are
+  copied.
 - **Separators.** Every character that is not a letter or digit separates words as a dot does
   (`-`, `_`, a space, `~`, `+`, brackets and wide or no-break spaces): a source file whose name
   ends in `secret`, `secrets`, `credential` or `credentials` after one (`prod-secrets.js`,
@@ -488,9 +500,15 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    This holds for a first save too: when nothing is saved yet but another project reads the
    repository from the workspace's own checkout (`<workspace root>/acme/widgets`), picking a
    different clone asks the same way. When no project reads the repository from anywhere, nothing is
-   asked. The same confirm appears on **Resolve…** on the repo health panel, on **Select existing
-   clone...** in the **Link this project's repo** dialog and on **Link to this folder...** in the
-   Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
+   asked. Another project counts as having the repository when it lists it, when its saved onboarding draft
+   lists it or when any inspection of that project covers it. A project made on the Inspection
+   screen lists no repositories, and Browse alone stores nothing for it: its draft is saved once the
+   scan of the repository has run and its results show (**Propose rules**), so that is the moment it
+   starts to count. A project that browsed a folder but never scanned is not counted yet, so a
+   folder change made in another project does not name it. A project that never touched the
+   repository is never named. The same confirm appears on **Resolve…** on
+   the repo health panel, on **Select existing clone...** in the **Link this project's repo**
+   dialog and on **Link to this folder...** in the Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
    picker with the reason. While a pick is being checked and saved its buttons are off, so a double
    click saves once.
 
@@ -510,8 +528,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repository is not offered that repository's root: it says the folder is a different repo and
    names that repository's origin.
    Starting a new repository from scratch never takes over a name already in use: if the name
-   already has a saved folder, or another project has a repository with that name, Camerata refuses
-   it before anything is created and asks for another name.
+   already has a saved folder, or another project has a repository with that name (listed, in its
+   saved draft or in one of its inspections), Camerata refuses it before anything is created and
+   asks for another name.
 
    **Already-onboarded guard:** if the operator points at a repo this project has already onboarded, Camerata
    **refuses with an error** rather than silently re-running. Onboarding is a one-time act per repo;
@@ -893,12 +912,31 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repository (it has a submodule, or a new folder holds its own repository, for example), it
    rescans that repository in full and says so; it never rescans only part of it. A repository
    with a submodule is always rescanned in full: its own settings can hide a change inside the
-   submodule.
+   submodule. A file the clone marks "assume unchanged" or "skip worktree" (`git update-index`) is
+   hidden from git's own change list, so "Rescan changes" counts every such file as changed and reads
+   it again, whether or not it was edited: an edit to it is never missed. The cost is that each such file is reviewed on every rescan, and a clone with any such file never answers "Nothing changed". A clone whose index holds a
+   sparse folder (a sparse checkout with a sparse index) is rescanned in full and says so.
 
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved
-   by an earlier version of Camerata on a clean tree still resumes; one saved while the tree had
-   uncommitted changes is refused with a message saying so (start it again instead).
+   by an earlier version of Camerata did not record which folder its repository path led to. It
+   is read only while that path has no symbolic link in it; when the path goes through a link
+   today, it is refused, naming the path (start a new run). On a path with no link, a run saved
+   on a clean tree still resumes, and one saved while the tree had uncommitted changes is refused
+   with a message saying so (start it again instead). A run saved by a development build that
+   recorded untracked files by name only resumes when the tree has no untracked file; with one it
+   is refused, because whether it was edited cannot be told. An earlier version never recorded
+   the files in a submodule, so a run it saved of a repository with a submodule is refused, even
+   when nothing changed: a new inspection is needed. The same holds for a repository with files
+   marked "assume-unchanged" or "skip-worktree" (git's own switches for files it should not look
+   at, which a sparse checkout also sets): git never reports an edit to one, so Camerata reads
+   each by its content when it checks the tree, and a run saved by an earlier version, which did
+   not, is refused while the repository has any, with their count (start a new run). A resume is
+   refused when such a file was edited, deleted or added since the run, as it is for any other
+   file. A repository cut down with a "sparse index" (`git sparse-checkout init --sparse-index`)
+   cannot be read by Camerata's tree check, so a run on it is never resumed: start a new run. The same rules apply to a rerun
+   (`--rerun-deterministic`), a recheck (`--recheck-saved`) and the app's **Run what remains**,
+   including its preview.
 
    Other parts of the app still use the git on this computer when it is there: deleting a
    repository's source from disk and the connected repository's branches, commits and pushes.
@@ -1538,7 +1576,9 @@ of whatever the cursor is on (a node or a place).
   `Confirmed on 11-04: 280 sites covered, 3 left out. "reason"`.
 - **A summary edit** needs a reason ("Why the model's summary was wrong (required)"). Saving gives
   "Summary saved. It replaces the model's summary in the review and the exports." When the model's summary changed after the operator's edit, the node shows "Your edit (stale, the
-  model's summary changed): <the operator's text>" and the edit does not apply silently.
+  model's summary changed): <the operator's text>" and the edit does not apply silently. A
+  sub-group made by a split has its own summary, edited the same way, and editing a summary again
+  replaces your earlier text.
 
 **Markers (the chips on a row).** Each one has a hover text. In the order the screen draws them:
 
@@ -1582,17 +1622,37 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   from it is checked against it (the package records that row, and the release gate checks the same
   one). When the row heading the place is held or needs a decision of its own (Critical or unsure),
   **Only this rule here** is written on that row by name, the ruling its hold needs; the plan line
-  says so. The plan line names the rules a ruling about one rule leaves "Still open,
+  says so. **Nothing is wrong at this place, for any rule** rules on that held row by name as well,
+  alone or beside the place record, so the row does not stay held. A rule you added at the place with **Add a finding** takes part in a decision at that place like any other rule there. If a finding is added at the place after you opened its prompt (in another tab, say), committing is refused with "This place changed since you opened it: 1 row added. Look again and decide." and the screen reads the place again. The refused place record writes nothing. When the row heading the place is held, its own ruling by name is written first and stands: the message says so and Undo takes it back. The plan line names the rules a ruling about one rule leaves "Still open,
   each as a problem of its own", and the rules a whole-place ruling leaves for their own ruling
   ("Left open: ..."). The severity read is the one the row shows, so a severity you set counts. A
-  rule already ruled out at the place keeps its ruling when you rule on the place again. The server
+  rule already ruled out at the place keeps its ruling when you rule the place out again, or when
+  you choose Confirmed or Tech debt from a promoted row (the prompt does not list it then). When the
+  first row still heads the place, Confirmed and Tech debt write every row the prompt plans to
+  write, one ruled out before included. The server
   refuses a closing place ruling over several rules that does not say it is about the whole place, a
   whole-place ruling over a High or Critical rule or at a place headed by one (the refusal names the
   rule and its severity) and a whole-place ruling made on anything but a place; the release gate
   refuses a package whose records say otherwise. **Apply to them too** is never offered for a False
   positive or an Ignored at a place: it is about the rules it names, so a rule you decided on its
   own keeps its own decision (decide it by name to change it). Confirm and
-  Tech debt are not closing and still cover every ticked rule.
+  Tech debt are not closing and still cover every ticked rule. One exception: **Confirmed**,
+  **Tech debt** or **Nothing is wrong at this place, for any rule** on a row that is held and heads
+  its place (a critical carrier, with or without merged duplicates, or a Medium or lower held row
+  for the whole-place answer) is a ruling on that row by name, with the reason you type, because
+  its hold needs a ruling on the row itself; the plan line says so. When the place also carries open rules
+  you left ticked, the decision writes those rules at the place and also rules on the held row by
+  name, with the same reason; the plan line names that second record, and the undo bar counts it.
+  Undo takes back both records, the place record first. If the place record is refused after the
+  held row was ruled on, the prompt closes, the held row reads decided, Undo is offered for it and
+  the message says the place record was not written; press the decision again to write it. If Undo
+  takes back the place record but the held row's ruling is refused, the message says so and Undo
+  stays available for the held row. After such a decision **Apply to them too** is not offered
+  when the held row is among the rows that kept their own decision, because the action would write
+  a record on it and replace the ruling you typed; decide the other kept rows by name. A held row
+  that does not head the place stays left out, a merged duplicate keeps its merge and a head that
+  is not held (for example a critical row
+  already decided by name) writes no record of its own.
 - **The promoted row.** Once the row that headed a place is ruled out by name, the rules left open
   there show as ONE row in the Queue, the tree and the row's detail: the next rule in the place's
   own order heads the place, with "+N also match" for the others, which now say "carried by" that
@@ -2254,7 +2314,7 @@ This is the order of a paid run, with every control the scan screen shows.
 |---|---|
 | **Audit model** | The model for the scan passes of this run (hint: "Faster models finish sooner; stronger models catch more."). Wins over the project's Audit model for this run only. |
 | **Calibration model** | The model for stage 1 of this run ("Recalibrates severity + flags low-confidence findings. Default = the scan model; pick a stronger one for cheap-scan-plus-smart-verify."). Also wins for this run only. Not used by the agent finder. |
-| **What to scan** | Two checkboxes, both on by default: **AI architectural review** and **Deterministic scans (floor + linters)**. Untick AI for a free, token-free pass. At least one must be ticked; unticking both runs both. |
+| **What to scan** | Two checkboxes, both on by default: **AI architectural review** and **Deterministic scans (floor + linters)**. Untick AI for a free, token-free pass. At least one must be ticked; unticking both runs both. With **Checks to run** on **Deterministic checks only** no key is needed: the run calls no model, plans no AI review part, ends complete and its package exports. |
 | **Scan mode** | A select: **Default (batch on the API backend, else parallel)**, **Parallel (real time)**, **Sequential (real time, slower, gentlest)**, **Background job (walk away, default mode)** or **Batch (50% off, async, API key required)**. The app picks for the scan's size and marks it "✓ auto-selected for this scan's size": Background job for more than one repo or more than 150 files, otherwise Default. The agent finder is not batched (each piece is a live conversation). |
 | **Full scan** | Tick **Re-scan every file (ignore the incremental cache)**. Off by default: a re-scan sends only files changed since the last scan and reuses the rest. The first scan is full regardless. It has no effect when the finder is Agent: an Agent run always reviews every file. |
 | **Spend limit (USD)** | Required for a client inspection; optional when **Client engagement** is off, where blank is "no limit". See step 4. A value that is not a positive amount is refused with "The spend limit "x" is not a positive dollar amount. Enter a number such as 25, or clear the field for no limit." A leading `$` and thousands commas are accepted. The pre-flight (step 3a) suggests a limit. |
@@ -2267,7 +2327,7 @@ checkbox) to inspect against."
 
 **3a. The pre-flight before Start.** The panel headed **Pre-flight** shows what
 `camerata inspect --plan-only` prints for the same inspection, worked out by the server with no model
-call and no credential read: the lines and the files admitted, each repo's files left out by reason,
+call (the one credential it looks at is whether an Anthropic API key is saved, never its value): the lines and the files admitted, each repo's files left out by reason,
 the projected cost (projected, API prices), the suggested spend limit (the one `camerata count
 --estimate` gives: 1.5 times its full-scan figure), the spend limit the run would go under and every
 warning (a file over the read limit is one). **The plan as the command line prints it** opens the full
@@ -2280,12 +2340,20 @@ would be refused, with the reason shown in the panel:
 - a spend limit under the projection, refused as the command line refuses it: "This inspection did not
   start. The pre-flight says a real run would refuse to go on: the spend limit is under the
   projection..." followed by the amount a limit must reach.
+- no Anthropic API key saved, on a project whose Backend is **API** with the AI review on: "This
+  inspection needs an Anthropic API key and none is saved. Add the Anthropic API key in Settings,
+  then start again. Nothing was sent to a model." The panel shows the **Go to the Anthropic API key**
+  button under it: it opens Settings with the **Anthropic API Key** row in view and its field ready
+  to type in. Paste the key and press **Save**; press **Inspect** again and the pre-flight no longer
+  names it. A project on **CLI** needs no key, and neither does a run with the AI review off.
 
 Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) closes the
 pre-flight, so the inspection sent is always the one the pre-flight was shown for; press Inspect again.
-**Back** closes it without sending anything. The server makes the same two checks when a start reaches
-it (`POST /api/onboard/audit/start`, the only scan start), so a start from
-any client is refused the same way. The pre-flight itself is `POST /api/onboard/plan`, with the same
+**Back** closes it without sending anything. The server makes the two spend checks again when a start
+reaches it (`POST /api/onboard/audit/start`, the only scan start), so a start from any client is
+refused the same way. It has no check of its own for the Anthropic API key: on the API backend with
+the AI review on and no key saved, a start that does not come through the pre-flight goes ahead with
+the AI review off and shows the "AI review did not run" banner with the reason. The pre-flight itself is `POST /api/onboard/plan`, with the same
 body as a start.
 
 **3. The pre-flight estimate** (the audit-cost box above the button, before any model call).
@@ -3583,20 +3651,25 @@ When the chat is focused on a finding, it reads everything the review holds abou
 
 ### What the assistant can see
 
-A **"What this assistant can see"** strip at the top of the panel lists its context sources and whether each is currently loaded:
+A **"What this assistant can see"** strip at the top of the panel lists its context sources and whether each is currently loaded. The assistant does not send whole documents with every question. It keeps a short **directory** of what it can read (each source split into pieces, each piece with a one-line description and its size), and a small, cheap **router model** reads your question and the directory and picks the few pieces to fetch. Only those pieces go to the answering model with your question. The strip and the directory come from one registry, so they always list the same sources. The sources are:
 
-1. **Technical reference** (`docs/TECHNICAL.md`), baked in at compile time: how Camerata works.
-2. **User guide** (`docs/USER_GUIDE.md`), baked in at compile time: flows, how-to steps, feature descriptions.
-3. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session): every rule with its domain, scope, enforcement kind (mechanical, architectural, structured or prose, or "kind not stated") and alternatives, so a question such as "which of my rules are architectural?" is answered from the rule's own field.
-4. **Development state**, fetched from `GET /api/uow` and refreshed each turn: every Unit of Work with its lifecycle stage, gate/bounce status and sign-off state, so a "where are we at" question returns a real cross-project status report.
+1. **The operator docs** (the technical reference, the user guide, the client package guide and the other documents under `docs/` that describe the product), baked in at compile time and split by heading.
+2. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session), split by domain: every rule with its domain, scope, enforcement kind (mechanical, architectural, structured or prose, or "kind not stated") and alternatives, so a question such as "which of my rules are architectural?" is answered from the rule's own field.
+3. **Development state**, fetched from `GET /api/uow` and refreshed each turn: every Unit of Work with its lifecycle stage, gate/bounce status and sign-off state.
 
-More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Scan results (active project, live)**, **Selected rules** (from the onboarding draft) and **Project ruleset (committed)**. A **see more** toggle expands the strip. A row without its data reads "(none yet)" or "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and the chat adds that row's focused context (above) to the rest of its context.
+More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Inspection results** (the active project), **Selected rules** (from the onboarding draft), **Project ruleset (committed)** and **Project learnings** (the approved entries of the project's memory; proposed and archived ones are not shared, and the row is absent when there are none). Learnings follow the same client-material rule as the other project rows. A row without its data reads "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and that row's focused context (above) always goes with the question.
+
+**The router.** The router model is a setting (**Chat router model** in Settings, default Claude Haiku 5.5). If the router call fails, does not answer within 20 seconds or returns something unusable, the app picks pieces by a plain keyword match against the directory and the answer starts with a line saying so, so the chat never goes dead. The answering model can ask for more once: if the pieces it got do not answer the question, it names more pieces from the directory and the app fetches them for one more try. The model picker in the chat header always decides the answering model once you have picked one in this chat; until then the router may choose a model by the question's difficulty. A piece that holds client material follows the project's Backend rule: on a client engagement whose Backend is CLI the chat cannot send, and such pieces are neither listed to the router nor fetched. The answer cites the pieces it used.
+
+**Earlier turns.** The assistant does not resend the whole conversation with each question. When a turn finishes, the app makes one small extra model call to write a short summary of it (about 60 words), on the **Chat router model**, so it is counted in usage like any model call and adds no setting. The summary is kept with the turn and is not written again. A new question carries the last two turns whole and the earlier ones as their summaries; when a question needs an earlier turn in full, the assistant fetches it by its id (`turn:1`, `turn:2` and so on). If the summary call fails, the turn's first 60 words are used and marked "summary unavailable, first lines shown", so the chat never fails because of it. On a client engagement whose Backend may not carry client material, no summary call is made and the first words are used.
+
+**Chat context budget.** A setting (Settings, **Chat context budget**, default 60,000 tokens, accepted from 16,000 to 400,000) caps what the app adds to one question: the fixed instructions, the directory and the fetched pieces together. A number outside that range is refused with a sentence that names the range; leave the field blank for the default. A piece that does not fit is left out and the answer says so. The directory itself is held to half of the budget by a test, so growing documents or a large inspection cannot break the chat. If the server still refuses a question as too large, the chat says whose doing it is: when the question alone is over the budget it shows the server's text; when the earlier turns of the chat are the bulk it says the chat is too long and to start a new one; otherwise it says "This is a Camerata bug: the assistant's context grew past its limit. Please report it." and names this setting.
 
 **The panel's controls.** A model select at the top of the panel and a badge naming the backend in use. While a project is open the select shows that project's **Chat model** (the row of the Settings lane) and a pick saves it there; on the projects home it shows and saves the global **Chat assistant model** of Settings. The input box takes **Enter to send** and **Shift+Enter for a new line**. **Send** sends, **New chat** clears the conversation. A reply shows **+ Add to learnings**, which adds that reply to the active project's memory as an approved decision entry (the line "Added to project memory." confirms it; "No active project, or the add failed." says why not). When the chosen model is an OpenRouter model, a provider sub-selector appears under the header. While the model works the panel shows "thinking...". A failed call shows a line starting with a warning sign and the reason. On the projects home the chat's backend is the global **Chat backend** setting. While a project is open the chat follows that project's own **Backend**, the same rule its inspection follows: a client engagement whose Backend is CLI cannot send, and the panel says so before the operator types ("This project is a client engagement: the chat runs only on the API, like the project's inspection. Set this project's Backend to API in its Settings, or turn off Client engagement there.").
 
-**Chat input limit.** Every question is checked against a limit on the tokens it sends to the model, estimated at four bytes a token: the guides, the open project's layers, the row asked about and the earlier turns together. The built-in default is 500,000, above the roughly 400,000 the two guides alone come to. Over the limit the chat sends nothing and says by how much: "This question would send about N tokens to the model, M over the chat's limit of C tokens per question, so nothing was sent. Start a new chat to drop the earlier turns, ask about less at once, or raise the limit in Settings (Chat input limit)." The limit is in the cross-project Settings (§17).
+**Chat input limit.** Every question is checked against a limit on the tokens it sends to the model, estimated at four bytes a token: the instructions, the directory, the fetched pieces, the row asked about and the earlier turns together. The built-in default is 500,000. The chat context budget above keeps a normal question far below it. Over the limit the chat sends nothing and says by how much: "This question would send about N tokens to the model, M over the chat's limit of C tokens per question, so nothing was sent. Start a new chat to drop the earlier turns, ask about less at once, or raise the limit in Settings (Chat input limit)." The limit is in the cross-project Settings (§17).
 
-The technical reference, user guide and rules catalog form a stable prefix that is cached for cheap reuse; the development snapshot refreshes each turn.
+Each question's prompt leads with the fixed instructions and the directory, then the fetched pieces; the development snapshot and the project's other sections are read fresh each turn. With no project open the chat sends only the guides and the rules catalog and the server checks that. On a client engagement whose Backend is CLI the project's name is withheld as well.
 
 ### Honesty guardrail
 
@@ -4321,7 +4394,10 @@ In the app, **Run what remains** shows the plan with "Cannot resume now:" and th
 Everything else is the saved run's.
 
 A resume refuses, in plain words, when its stored answers would no longer fit: the repository is at
-another commit; a file was edited or added; the models or the rules differ; or this is another
+another commit; a file was edited or added (an untracked file, one not yet added to git, counts by
+its content too, so editing it between attempts refuses the resume, though git itself shows no
+change; a file inside a submodule counts by its content too, whatever the submodule's `ignore`
+setting, and so does a link or a file put where a submodule was); the repository's folder leads to another folder than the one the run read (a link moved); the models or the rules differ; or this is another
 build of Camerata (the build that starts an inspection must finish it: a different commit, a build
 with uncommitted changes where the run began clean, or changed prompts or rule library all refuse). It also refuses while another process works on the same run. A run that is
 already complete says so and does nothing.
@@ -4338,6 +4414,13 @@ pattern is refused with the pattern and the name to write instead.
 name it.
 The saved `--export` is kept as typed: a resume from another folder with no `--export` writes the
 package relative to the folder it runs in, so give `--export` as a full path or again on the resume.
+
+When `--repo` is, or goes through, a symbolic link, the run also records the folder the link led to
+when it started. That folder stays one the client files may not name, whatever the link does later.
+If the link is moved to another folder before a resume, a rerun or a recheck, it is refused, naming
+the link and both folders: point the link back, or start a new run. A run saved by an older build
+did not record that folder: it is accepted only while its saved `--repo` path has no link in it,
+and refused, naming the path, when the path goes through a link today (start a new run).
 
 **`--repo` must be the repository's own folder, never a folder inside it.** git reads a subfolder
 (`src/api` inside a clone of `acme/widgets`, say) as the whole repository, so an inspection of it
@@ -4956,8 +5039,12 @@ scopes.
 
 - **OpenRouter API key**: for API-path model access. Stored in the system keychain; shown masked.
 - **Anthropic API key**: needed by any project whose own Backend is set to **API** (see below), and
-  by the chat assistant when the **Chat backend** is set to API. Stored in the system keychain;
-  shown masked. A key saved or replaced here is used by the very next call, in the app and in the
+  by the chat assistant when the **Chat backend** is set to API. Its row, **Anthropic API Key**, is
+  always in Settings, in the cross-project section, whatever the Chat backend is: a new project
+  runs inspections on the API, so the key is not hidden until the backend is switched. Stored in
+  the system keychain; shown masked. When an inspection needs the key and none is saved, the
+  pre-flight names it and its **Go to the Anthropic API key** button opens Settings with the row in
+  view and the cursor in its field; Start stays off until the key is saved. A key saved or replaced here is used by the very next call, in the app and in the
   `camerata` command line, with no restart. The `ANTHROPIC_API_KEY` environment variable is only a
   fallback when no key is saved here.
 - **GitHub token**: for push, PR and Issues operations. Stored in the system keychain; shown masked.
@@ -4967,6 +5054,15 @@ scopes.
   on any project's scan, alternative recommendations, rescans or governed dev loop: those always
   read that project's own Backend setting, described next. While a project is open the chat reads
   that project's Backend as well.
+- **Chat context budget**: the most tokens the app adds to one chat question (§8). Type a whole
+  number from 16,000 to 400,000 and **Save**, or leave it blank and **Save** to go back to the
+  built-in default (60,000). Any other number shows an error toast naming the range and saves
+  nothing. The line under the field reads "Now: N tokens. Built-in default: N." Messages: "Chat
+  context budget saved.", "Could not save the chat context budget."
+- **Chat router model**: the model that picks what to fetch for each chat question (§8). Type a
+  model id and **Save**, or leave it blank and **Save** to go back to the built-in default. The
+  line under the field reads "Now: MODEL. Built-in default: MODEL." Messages: "Chat router model
+  saved.", "Could not save the chat router model."
 - **Chat input limit**: the most tokens one chat question may send to the model (§8). Type a whole
   number and **Save**, or leave it blank and **Save** to go back to the built-in default (400,000).
   The line under the field reads "Now: N tokens per question. Built-in default: 500000." Messages:
@@ -4979,7 +5075,7 @@ scopes.
 
 #### The credential rows and the other cross-project controls (in screen order)
 
-- **Credential rows** (OpenRouter API Key, GitHub Token, Anthropic API Key). Each shows **Saved:
+- **Credential rows** (Anthropic API Key, OpenRouter API Key, GitHub Token), all always shown. Each shows **Saved:
   <first four characters>...** or **Not set**, a password field ("Paste value here..." or "Enter new
   value to update"), **Save** and, when saved, **Remove** (hover: "Remove the saved value. A value
   saved here takes precedence over the environment variable."). The full value is write-only: only
@@ -4993,7 +5089,7 @@ scopes.
   check the server connection." On any error the Anthropic picker falls back to the built-in Claude
   list, so it is never empty.
 - **Chat backend** (CLI or API): §0. With API and no key: "The chat needs an Anthropic API key to run
-  on the API backend. Until one is saved below, the chat will not run, it does not fall back to CLI."
+  on the API backend. Until one is saved above, the chat will not run, it does not fall back to CLI."
 - **Data safety** (OpenRouter only): two buttons, **SAFE MODE** and **TESTING MODE**. "Safe mode
   restricts every OpenRouter request to providers that neither train on nor retain your prompts. This
   is the only mode safe for client repositories." Turning safe mode off asks first ("This sends
@@ -5635,7 +5731,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | Message or symptom | What it means | What to do |
 |---|---|---|
 | "Scan not run" or "Scan blocked", with "Add an Anthropic API key in Settings, or enable "Allow Claude CLI (personal subscription)" for this project, to run this scan." | The scan could not start; the usual cause is an API backend with no key saved. | Add the Anthropic API key in Settings. The "Allow Claude CLI" checkbox the message names no longer exists: the choice is now the project's **Backend** (CLI or API) in Settings, and CLI is for the operator's own development with **Client engagement** off. Camerata never falls back to the CLI silently. |
-| "AI review did not run" (with a reason) | The AI part was blocked (no key, or the project is API only). The deterministic floor still ran. | Fix the reason (usually add the key), re-run the audit. |
+| "AI review did not run" (with a reason) | The AI part was asked for and blocked (no key, or the project is API only). The deterministic floor still ran. A run set to **Deterministic checks only** never shows this: it asks for no AI review, ends complete and exports. | Fix the reason (usually add the key), re-run the audit. |
 | "AI review failed" | The AI pass hit a hard failure (a bad model id, an API or login error). | Check the model id and the key or CLI setup, then re-run. |
 | "Scan failed: The background scan stopped before it could finish..." | The background job died. | Check the backend setup, then retry the scan. |
 | "This is a client engagement, so it runs only on the Anthropic API under Anthropic's commercial terms. The `cli` backend ... is refused for client work. Nothing was read and no model was called." | A client engagement with the CLI backend. | Set the project's Backend to API with a key, or (own development only) turn **Client engagement** off. |
@@ -5773,6 +5869,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Settings (cross-project) | Credential rows: **Save**, **Remove** | 0, 17 |
 | Settings (cross-project) | **Refresh models** (OpenRouter, Anthropic) | 17 |
 | Settings (cross-project) | Chat backend CLI or API, Chat assistant model, Chat input limit | 0, 8, 17 |
+| Settings (cross-project) | Chat context budget, Chat router model: **Save** | 8, 17 |
 | Settings (cross-project) | Data safety **SAFE MODE** or **TESTING MODE** | 17 |
 | Settings (cross-project) | Background Animation: Animate, Preview | 17 |
 | Settings (project) | **Backend** CLI or API | 0, 17 |
@@ -5842,3 +5939,4 @@ above. A control not listed has its own heading in the section named for its scr
 | Routines | Templates, form, **Add routine**, Start or Stop, Run now, Set up | 18 |
 | Docs | **User Guide**, **Technical** | 2 |
 | Chat panel | Model select, **Send**, **New chat**, **+ Add to learnings**, context strip, see more | 8 |
+| Chat panel | A question on a seeded project and a question on the projects home: answers that cite a section, no 413 | 8 |

@@ -14,6 +14,12 @@ pub(super) struct ChatResp {
 pub(super) struct Turn {
     pub(super) role: &'static str, // "you" | "ai"
     pub(super) text: String,
+    /// The stored summary of the finished exchange this turn closes (an "ai" turn); `None` until
+    /// it is made (#1136).
+    pub(super) summary: Option<String>,
+    /// The project this turn ran under (`None` when it named none), so it never rides a request
+    /// that names another project (#1136).
+    pub(super) project: Option<String>,
 }
 
 // ── network helpers ───────────────────────────────────────────────────────────
@@ -251,6 +257,12 @@ pub(super) async fn add_chat_learning(text: &str) -> bool {
 pub(super) struct ChatHistoryTurn {
     pub(super) role: &'static str,
     pub(super) content: String,
+    /// The stored summary of the exchange this entry closes; kept local, never sent to the server.
+    #[serde(skip)]
+    pub(super) summary: Option<String>,
+    /// The project the exchange ran under; kept local, never sent to the server.
+    #[serde(skip)]
+    pub(super) project: Option<String>,
 }
 
 /// Build the history payload from the current turns signal.
@@ -263,29 +275,61 @@ pub(super) fn turns_to_history(turns: &[Turn]) -> Vec<ChatHistoryTurn> {
         .map(|t| ChatHistoryTurn {
             role: if t.role == "you" { "user" } else { "assistant" },
             content: t.text.clone(),
+            summary: t.summary.clone(),
+            project: t.project.clone(),
         })
         .collect()
 }
 
-/// One chat turn: build the context fresh (project layers only when a project is open), build
-/// the system prompt from it, and send it naming the same project. Both send paths call this.
+/// One chat turn: build the context fresh (project layers only when a project is open), route the
+/// question through the directory and send only the picked pieces, naming the same project. Both
+/// send paths call this.
 pub(super) async fn run_turn(
     project_open: bool,
     catalog: String,
     finding: Option<FindingContext>,
     prompt: &str,
-    model: &str,
+    choice: ModelChoice,
     history: Vec<ChatHistoryTurn>,
-) -> Result<ChatResp, String> {
+) -> TurnRun {
     let ctx = build_send_context(project_open, catalog, finding).await;
-    send_chat(
-        prompt,
-        model,
-        &ctx.system_prompt(),
-        ctx.project_id(),
-        history,
-    )
-    .await
+    let settings = fetch_router_settings().await;
+    let reply = routed_turn(&HttpCaller, &ctx, &settings, &choice, prompt, history).await;
+    TurnRun {
+        reply,
+        ctx,
+        settings,
+    }
+}
+
+/// What one chat turn leaves behind: the reply, and the context and settings it ran with (the
+/// summary call that follows reuses them instead of fetching again).
+pub(super) struct TurnRun {
+    pub(super) reply: Result<ChatResp, String>,
+    ctx: ChatContext,
+    settings: RouterSettings,
+}
+
+impl TurnRun {
+    /// The project this turn ran under (the one its request named), or `None`.
+    pub(super) fn project(&self) -> Option<String> {
+        self.ctx.project_id().map(str::to_string)
+    }
+
+    /// The summary of this finished turn (#1136): one small call on the Chat router model through
+    /// `/api/chat`, so usage counts it. A failed reply is not worth a call and gets the fixed
+    /// rule, as does any failed summary call.
+    pub(super) async fn summary(&self, question: &str, reply_text: &str) -> String {
+        let turn = super::turn_summary::TurnRecord {
+            user: question.to_string(),
+            assistant: reply_text.to_string(),
+            summary: None,
+        };
+        if self.reply.is_err() {
+            return super::turn_summary::fallback_summary(&turn);
+        }
+        super::turn_summary::summary_for(&HttpCaller, &self.ctx, &self.settings, &turn).await
+    }
 }
 
 pub(super) async fn send_chat(

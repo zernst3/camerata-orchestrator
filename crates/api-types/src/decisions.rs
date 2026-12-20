@@ -338,6 +338,16 @@ pub fn restored_keys(decisions: &[Decision]) -> HashSet<&str> {
         .collect()
 }
 
+/// The words every refusal of a node decision made over a stale screen contains (#1215): the
+/// server writes its message with them and the app reads them to close the prompt and refresh.
+pub const MEMBERS_CHANGED_FRAGMENT: &str = "changed since you opened it";
+
+/// Whether `message` is the server's refusal of a node decision over rows added since the screen
+/// was drawn.
+pub fn is_members_changed(message: &str) -> bool {
+    message.contains(MEMBERS_CHANGED_FRAGMENT)
+}
+
 // ── Requests and responses ────────────────────────────────────────────────────────────────
 
 /// `POST /api/projects/:id/decisions` with one new decision.
@@ -382,6 +392,13 @@ pub struct NewDecisionReq {
     /// was out of date. Ignored on a group decision, where the server links each row itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
+    /// Node scope: every member key of the node the screen showed when the reviewer decided
+    /// (#1215). The server works the members out when the request arrives, from the tree the
+    /// screens show; a row added since (another tab, another reviewer) is a member the reviewer
+    /// never saw, so a request whose list lacks a member is refused and the screen looks again.
+    /// Required on a node decision: absent is refused. Not read on a site decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_members: Option<Vec<String>>,
 }
 
 /// One disposition as the UI's onboarding draft held it. The states and buckets are the strings
@@ -681,11 +698,42 @@ mod tests {
         assert!(standing.is_unresolved());
     }
 
+    /// #1215: the screen's list of members rides in `seen_members`, and the words the server's
+    /// refusal ends with are the ones the app looks for.
+    #[test]
+    fn the_member_list_is_on_the_wire_and_the_refusal_is_recognised() {
+        let mut new: NewDecisionReq = serde_json::from_value(serde_json::json!({
+            "scope": { "node": "place:abc" },
+            "state": "confirmed",
+            "reason": "r",
+            "seen_members": ["k1", "k2"]
+        }))
+        .unwrap();
+        assert_eq!(
+            new.seen_members,
+            Some(vec!["k1".to_string(), "k2".to_string()])
+        );
+        assert_eq!(
+            serde_json::to_value(&new).unwrap()["seen_members"],
+            serde_json::json!(["k1", "k2"])
+        );
+        new.seen_members = None;
+        assert!(serde_json::to_value(&new)
+            .unwrap()
+            .get("seen_members")
+            .is_none());
+        assert!(is_members_changed(
+            "This place changed since you opened it: 1 row added. Look again and decide."
+        ));
+        assert!(!is_members_changed("This decision needs a reason."));
+    }
+
     /// The response and request bodies the routes exchange, pinned field by field. A rename here
     /// is a change to what the UI sends and reads and must be made on purpose.
     #[test]
     fn the_route_bodies_wire_shapes_are_pinned() {
         let new = NewDecisionReq {
+            seen_members: None,
             replaces: None,
             ruling_scope: None,
             scope: Scope::Node("rule:SEC-1".into()),

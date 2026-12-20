@@ -1066,8 +1066,27 @@ mod tests {
         dir
     }
 
+    /// The `-c` settings every git call of a test fixture starts with (#1208): no auto `gc`, no
+    /// maintenance run, no fsmonitor, so nothing runs in the background under `.git`. A copy of
+    /// `camerata_server::test_git::DETERMINISTIC_GIT` (this crate cannot depend on the server).
+    const DETERMINISTIC_GIT: [&str; 12] = [
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "gc.autoDetach=false",
+        "-c",
+        "maintenance.auto=false",
+        "-c",
+        "maintenance.autoDetach=false",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.untrackedCache=false",
+    ];
+
     fn init_git_repo(dir: &Path) {
         let status = std::process::Command::new("git")
+            .args(DETERMINISTIC_GIT)
             .current_dir(dir)
             .args(["init", "-q"])
             .status()
@@ -1075,11 +1094,13 @@ mod tests {
         assert!(status.success());
         // A repo-scoped identity so tests never depend on global git config.
         std::process::Command::new("git")
+            .args(DETERMINISTIC_GIT)
             .current_dir(dir)
             .args(["config", "user.email", "test@example.com"])
             .status()
             .unwrap();
         std::process::Command::new("git")
+            .args(DETERMINISTIC_GIT)
             .current_dir(dir)
             .args(["config", "user.name", "Test"])
             .status()
@@ -1088,6 +1109,7 @@ mod tests {
 
     fn git(dir: &Path, args: &[&str]) -> std::process::Output {
         std::process::Command::new("git")
+            .args(DETERMINISTIC_GIT)
             .current_dir(dir)
             .args(args)
             .output()

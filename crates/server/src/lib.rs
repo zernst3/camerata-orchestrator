@@ -2008,6 +2008,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/settings/chat-model", post(set_chat_model))
         .route("/api/settings/chat-backend", post(set_chat_backend_handler))
         .route("/api/settings/chat-input-cap", post(set_chat_input_cap))
+        .route(
+            "/api/settings/chat-context-budget",
+            post(set_chat_context_budget),
+        )
+        .route(
+            "/api/settings/chat-router-model",
+            post(set_chat_router_model),
+        )
         // Pass 2 (provider-safety UI): the settings-panel "Data safety" toggle + pin.
         .route(
             "/api/settings/provider-policy",
@@ -2448,6 +2456,14 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     let swept = camerata_api_types::claude_cli::sweep_leftover_empty_cwds();
     if swept > 0 {
         println!("removed {swept} leftover empty working folder(s) from an earlier run");
+    }
+    // A scan's private copy of a repository (its mirror) is removed when the scan ends. A process
+    // killed while its tools run skips that, so the copy of the client's source would outlive it
+    // until some later scan swept it: remove what a dead process left, keeping the mirror of any
+    // run still alive. Before anything here starts a scan.
+    let swept = scan_mirror::sweep_leftover_at_start().await;
+    if swept > 0 {
+        println!("removed {swept} leftover scan mirror folder(s) from an earlier run");
     }
     let state = AppState::from_env();
 
@@ -5778,6 +5794,9 @@ mod app_preflight_plan_tests;
 
 #[cfg(test)]
 mod app_job_stack_tests;
+
+#[cfg(test)]
+mod det_only_no_key_tests;
 
 #[cfg(test)]
 mod restart_spend_tests;

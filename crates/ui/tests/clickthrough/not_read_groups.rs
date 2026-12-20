@@ -35,6 +35,7 @@ fn add_not_read_files(project: &SeededProject) {
     std::fs::write(dir.join("font.woff2"), b"wOF2").expect("a made-up font");
     let git = |args: &[&str]| {
         let out = Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .args(args)
             .current_dir(dir)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")

@@ -1,0 +1,11 @@
+#!/bin/sh
+# The Chrome the test image hands the click-throughs and the visual check (CAMERATA_CHROME).
+#
+# It starts the pinned Chrome for Testing that scripts/ci-install-chrome.sh put under
+# /opt/chrome-for-testing, with Chrome's own sandbox off: inside a container Chrome cannot make the
+# user namespace its sandbox needs unless the container runs with extra privileges, and the
+# container itself is the sandbox (a throwaway process tree with only the repository mounted).
+# `exec` keeps the process id, so the harness's watchdogs kill Chrome itself and not a shell.
+set -eu
+chrome=$(ls /opt/chrome-for-testing/*/browser/chrome)
+exec "$chrome" --no-sandbox "$@"

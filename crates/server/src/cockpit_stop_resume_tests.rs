@@ -169,6 +169,7 @@ pub(crate) struct Rig {
 
 fn git(dir: &std::path::Path, args: &[&str]) {
     let out = std::process::Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .current_dir(dir)
         .args(args)
         .output()
