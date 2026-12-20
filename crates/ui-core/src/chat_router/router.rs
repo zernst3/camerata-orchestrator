@@ -265,6 +265,54 @@ pub struct Assembled {
     pub dropped: Vec<String>,
 }
 
+const NOTE_OPEN: &str = "NOTE: these pieces were not included because the chat context budget is \
+                         full: ";
+const NOTE_CLOSE: &str = ". Say so if the answer needs them.\n";
+
+/// The note that names the pieces left out, kept inside what is left of `budget` after `used`
+/// bytes of prompt: the ids that fit are named and the rest are counted ("and 40 more"), so a
+/// long doc cannot push the prompt past the budget with its own note. `None` when `dropped` is
+/// empty or not even the shortest note fits (the caller still returns every dropped id).
+fn dropped_note(dropped: &[String], budget: u64, used: usize) -> Option<String> {
+    if dropped.is_empty() {
+        return None;
+    }
+    // `estimate_tokens` is the byte count over four, rounded up, so this many bytes fit.
+    let room = usize::try_from(budget.saturating_mul(4))
+        .unwrap_or(usize::MAX)
+        .saturating_sub(used);
+    let shell = NOTE_OPEN.len() + NOTE_CLOSE.len();
+    let mut named = String::new();
+    let mut shown = 0;
+    for id in dropped {
+        let separator = if shown == 0 { 0 } else { 2 };
+        let left = dropped.len() - shown - 1;
+        // Keep the room for the count that closes the list when ids are left out.
+        let tail = if left == 0 {
+            0
+        } else {
+            2 + " and  more".len() + left.to_string().len()
+        };
+        if shell + named.len() + separator + id.len() + tail > room {
+            break;
+        }
+        if shown > 0 {
+            named.push_str(", ");
+        }
+        named.push_str(id);
+        shown += 1;
+    }
+    let left = dropped.len() - shown;
+    if left > 0 {
+        let more = format!(" and {left} more");
+        if shell + named.len() + more.len() > room {
+            return None;
+        }
+        named.push_str(&more);
+    }
+    Some(format!("{NOTE_OPEN}{named}{NOTE_CLOSE}"))
+}
+
 /// Build the system prompt from the fixed instructions, the directory and fetched pieces, never
 /// over `budget` estimated tokens. A piece that does not fit is dropped and named; a first piece
 /// that alone is too large is cut to fit.
@@ -301,12 +349,8 @@ pub fn assemble(directory: &str, fixed: &str, pieces: &[FetchedPiece], budget: u
             dropped.push(p.id().to_string());
         }
     }
-    if !dropped.is_empty() {
-        system.push_str(&format!(
-            "NOTE: these pieces were not included because the chat context budget is full: {}. \
-             Say so if the answer needs them.\n",
-            dropped.join(", ")
-        ));
+    if let Some(note) = dropped_note(&dropped, budget, system.len()) {
+        system.push_str(&note);
     }
     Assembled {
         system,
