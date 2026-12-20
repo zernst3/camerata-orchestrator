@@ -20,7 +20,7 @@ run-name: "#${{ inputs.issue }} | ${{ inputs.provider == 'openrouter' && inputs.
 #   report    runs only after a failure: labels the issue, comments and logs the failure (below).
 #   publish   no environment, no key. contents/pull-requests/issues: write. Checks the bundle only
 #             adds commits after the base commit the agent started from (the base may have moved), pushes ONLY agent/<issue>-<run>, opens a DRAFT pull
-#             request and comments the tokens and cost on the issue. A fix round (base = this issue's agent
+#             request and comments the tokens (no cost, #1530) on the issue. A fix round (base = this issue's agent
 #             branch with one open bot PR) instead fast-forwards that branch and comments on that PR: one PR per story.
 #
 # Every action is pinned to a full commit SHA, the version in the trailing comment.
@@ -254,7 +254,7 @@ jobs:
       # into this step's env only for that provider, and the Anthropic key only for the other one.
       # `--max-budget-usd` is still passed, but Claude Code prices by its own table for Anthropic
       # models, so for an openrouter run the money cap is the OpenRouter key's own credit limit and
-      # the cost shown may be wrong; the OpenRouter dashboard is the source.
+      # the usage comment shows tokens only; the OpenRouter dashboard is the source.
       #
       # Tools: Bash, Read, Edit, Write, Glob and Grep only (`--tools` removes every other built-in,
       # WebFetch and WebSearch included; `--disallowedTools` names those two again). Bash still has

@@ -91,8 +91,8 @@ auth, try dropping `ANTHROPIC_AUTH_TOKEN` and keeping only the helper, or the re
 
 **Cost.** `--max-budget-usd` is still passed, but Claude Code prices by its own table for Anthropic
 models and may not price a DeepSeek model correctly. For an openrouter run the money cap is the
-OpenRouter key's own credit limit, the cost in the usage comment may be wrong (the comment says so)
-and the OpenRouter dashboard is the source for what was spent.
+OpenRouter key's own credit limit, the usage comment carries token counts only (no cost, see "Tokens
+and cost per feature") and the OpenRouter dashboard is the source for what was spent.
 
 **Warning from OpenRouter's page.** Claude Code is optimized for Anthropic models and may not work
 correctly with others.
@@ -225,8 +225,8 @@ the first event.
 - `tool <name>: ...` for Bash (the first 100 characters of the command), Edit, Write and MultiEdit
   (the file path, cut at 100). Read, Grep and Glob print nothing.
 - `ERROR <tool>: ...` when a tool result is an error (the first 160 characters of its text).
-- `done: <subtype>, <turns> turns, <duration>, cost $<n> (client estimate)` at the end. The cost is
-  Claude Code's own estimate, as in the usage comment.
+- `done: <subtype>, <turns> turns, <duration>, cost $<n> (client estimate)` at the end. This line is
+  the job log only; the public usage comment carries token counts and no cost.
 
 Every line is masked: `@`, `%40` and the full-width at sign become `[at]`, so an address in a command
 or an error never reaches the log, and line breaks and control characters become spaces. `##[` becomes `# #[`, because the runner may read that older command form anywhere in a line. GitHub masks
@@ -452,10 +452,11 @@ PR whose section is missing, empty or without exactly one valid verdict gets no 
 (fail closed: an unfinished review never looks approved); the run is red and the usage comment names
 it. Every `@` in model text gets a zero-width space after it, so a mention pings nobody.
 
-**The cost line.** One more comment on the first PR, `Agent review usage`, with the model, input,
-output, cache read and cache write tokens, the turns and the cost, summed over every session
-(`scripts/agent-review-usage.sh`, which reuses `agent-build-report.sh`). The cost is Claude Code's
-own estimate, not the bill. It is posted on every path: a withheld output, a dead agent and a
+**The usage comment (tokens only).** One more comment on the first PR, `Agent review usage`, with the
+model, input, output, cache read and cache write tokens and the turns, summed over every session
+(`scripts/agent-review-usage.sh`, which reuses `agent-build-report.sh`). It carries no cost and no
+currency figure, because the comment is public (owner ruling of 2026-12-20, #1530); the estimate is
+written to the job log only. It is posted on every path: a withheld output, a dead agent and a
 missing section all still get it.
 
 **Trust model.** The gate job has read permissions only; the agent job has the key and no GitHub
@@ -536,7 +537,11 @@ the pre-review fixes block is. A fix round is
 `max_budget_usd=50` and `base` set to the PR's branch.
 
 **What stops it.** An issue labeled `needs-po`, `prereview-stuck` or `autopilot-hold` is skipped. So
-is an issue with a build queued or running. The pass labels an issue `autopilot-hold` (for the
+is an issue with a build queued or running. The `cloud` label (#1530) means the story runs in a
+subscription session: the pass dispatches no first round, no fix round and writes no brief for an
+issue that carries it (checks and reviews of its PR go on), and an issue that carries both `cloud`
+and `agent-build` is refused: `autopilot-hold` with the reason "carries both cloud and agent-build",
+until one of the two labels comes off. The pass labels an issue `autopilot-hold` (for the
 owner) instead of a third attempt at the same step for the same head, when a brief would carry a
 leak or hardware string (names that must never appear in this public repository come only from the
 optional secret `AUTOPILOT_LEAK_EXTRA`, one extended regex), when a review run ends with no comment, when a verdict cannot be read and
@@ -546,8 +551,10 @@ parse skips that PR for the pass; the lists the whole pass needs fail the run.
 **Settings.** The repository variable `AUTOPILOT` is the kill switch: the job runs only while it is
 exactly `on` (`gh variable set AUTOPILOT --body off` stops it). `AUTOPILOT_MAX_BUILDS` (default 4)
 holds new builds while that many agent builds are queued or running. `AUTOPILOT_PAID_CAP` (default 25)
-holds paid reviews once that many were started in the last 24 hours. `MAX_ROUNDS` (default 6) caps the fix rounds of one
-story: a seventh brief labels the issue `autopilot-hold` instead. A head whose commit date is in the
+holds paid reviews once that many were started in the last 24 hours. `MAX_ROUNDS` (default 3) is the one round
+limit (owner ruling of 2026-12-20, #1530): round 1 is the first build, rounds 2 and 3 are fix rounds,
+and a brief for round 4 is never written. The issue gets `autopilot-hold` and `cloud` instead, so the
+story moves to a subscription session in the same PR. The paid review limit stays at 3. A head whose commit date is in the
 future is held (every per-head count is time since that date). A first round takes `queue:night` off
 the issue before it is dispatched, so a story whose PR merged never gets a second first round.
 
@@ -892,9 +899,12 @@ next agent job.
 ## Tokens and cost per feature
 
 After the run, `publish` comments on the issue with the model, the input, output, cache read and
-cache write tokens, the turns and the cost in USD, read from the JSON result (`modelUsage` summed
-over models so subagents count; `total_cost_usd` for the cost). The cost is Claude Code's own
-estimate, not the bill; the Anthropic console has the bill. The comment is posted on every path:
+cache write tokens and the turns, read from the JSON result (`modelUsage` summed over models so
+subagents count). The comment carries token counts only: no cost and no currency figure, because the
+issue and the PR are public (owner ruling of 2026-12-20, #1530). `scripts/agent-build-report.sh` still
+reads `total_cost_usd` and prints it to the job log as `agent-build-report: cost <n> (client estimate,
+job log only)`; it is Claude Code's own estimate, not the bill, and the provider's console has the
+bill. The same holds for the review usage comment. The comment is posted on every path:
 when the agent made no commits, when it failed or timed out (the comment then says so and gives the
 exit code) and when the push or the PR creation failed.
 

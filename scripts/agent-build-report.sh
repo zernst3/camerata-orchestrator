@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Prints the token and cost comment for an agent run, from Claude Code's JSON result.
+# Prints the token usage comment for an agent run, from Claude Code's JSON result. The comment
+# carries token counts only: no cost, no currency figure (the comment is public). The cost estimate is
+# still computed and goes to stderr, which is the job log, one line starting "agent-build-report: cost".
 #
 #   scripts/agent-build-report.sh <result.json> <model> [provider]
 #
@@ -9,10 +11,9 @@
 # input, not the file. No text from the file reaches the comment.
 #
 # Tokens come from `modelUsage` summed over every model (the whole run, subagents included); the
-# plain `usage` object leaves subagents out and is the fallback. The cost is `total_cost_usd`, a
-# client-side estimate, not the bill. With provider openrouter the model is a deepseek/ slug, shown
-# only when it matches the gate's pattern, and the comment says the cost may be wrong (Claude Code
-# prices by its own table) and that the OpenRouter key's credit limit is the money cap. Tested by scripts/test-agent-build-publish.sh. Bash 3.2.
+# plain `usage` object leaves subagents out and is the fallback. The log line reads `total_cost_usd`,
+# a client-side estimate, not the bill. With provider openrouter the model is a deepseek/ slug, shown
+# only when it matches the gate's pattern. Tested by scripts/test-agent-build-publish.sh. Bash 3.2.
 
 set -euo pipefail
 
@@ -33,6 +34,9 @@ if [ ! -s "$result" ] || ! jq -e 'type == "object"' "$result" > /dev/null 2>&1; 
   exit 0
 fi
 
+# The estimate, for the job log only (a number, coerced like every other field).
+jq -r '"agent-build-report: cost " + (((.total_cost_usd? // 0) | (tonumber? // 0) | if . < 0 then 0 else . end) | tostring) + " (client estimate, job log only)"' "$result" >&2 || true
+
 jq -r --arg model "$model_line" --arg provider "$provider" '
   def num: ((tonumber? // 0) | if . < 0 then 0 else . end);
   def tok: (try (. | num | floor) catch 0);
@@ -50,9 +54,8 @@ jq -r --arg model "$model_line" --arg provider "$provider" '
     + "\n- Cache read tokens: " + ($cr | tostring)
     + "\n- Cache write tokens: " + ($cw | tostring)
     + "\n- Turns: " + (((.num_turns? // 0) | tok) | tostring)
-    + "\n- Cost (USD, client estimate): " + (((.total_cost_usd? // 0) | num) | tostring)
     + "\n- Result: " + $sub
     + (if $provider == "openrouter"
-       then "\n\nThe cost shown may be wrong: Claude Code prices by its own table for Anthropic models, not for this one. The money cap for this run is the OpenRouter key'"'"'s own credit limit, and the OpenRouter dashboard is the source for what was spent."
-       else "\n\nThe cost is Claude Code'"'"'s own estimate from a bundled price table, not the bill." end)
+       then "\n\nThis run used an OpenRouter model. The money cap for this run is the OpenRouter key'"'"'s own credit limit, and the OpenRouter dashboard is the source for what was spent."
+       else "" end)
 ' "$result"

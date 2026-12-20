@@ -8,7 +8,8 @@
 # exit 1 writes a brief of only the blocking hits, run with no token); pre-review dispatch, CHANGES
 # and APPROVE; UI checks missing; the paid review, its 24 hour cap and a paid CHANGES brief; MAX_BUILDS;
 # a leak string holds the issue; an unreadable answer does nothing; DRY writes nothing; only the
-# newest PR of an issue counts; a step done twice holds; the night queue in rank order.
+# newest PR of an issue counts; a step done twice holds; the night queue in rank order; the round limit
+# of 3 (round 4 held with autopilot-hold and cloud); the cloud label guard.
 # Leaves the temp folder.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -195,13 +196,13 @@ grep -qxF -- "api -X POST repos/o/r/actions/workflows/ci.yml/dispatches -f ref=$
 scenario redtwice
 red_twice
 jq -n '{number: 700, user: {login: "zernst3"}, labels: [{name: "agent-build"}, {name: "refined"}],
-  body: "<!-- prereview-fixes:start -->\n## ROUND 9 FIXES for PR 1\n<!-- prereview-fixes:end -->\n\n## ROUND 3 FIXES for PR 1400\n\nOld."}' > "$S/issue.json"
+  body: "<!-- prereview-fixes:start -->\n## ROUND 9 FIXES for PR 1\n<!-- prereview-fixes:end -->\n\n## ROUND 2 FIXES for PR 1400\n\nOld."}' > "$S/issue.json"
 ap
-if [ -f "$S/patched.md" ] && [ "$(head -n 1 "$S/patched.md")" = "## ROUND 4 FIXES for PR 1500 (autopilot, head aaaaaaaaa)" ] \
+if [ -f "$S/patched.md" ] && [ "$(head -n 1 "$S/patched.md")" = "## ROUND 3 FIXES for PR 1500 (autopilot, head aaaaaaaaa)" ] \
   && grep -q 'error\[E0425\]: cannot find value' "$S/patched.md" && grep -q 'failing jobs: Tests (shard 1)' "$S/patched.md" \
   && ! grep -q 'Process completed' "$S/patched.md" && grep -q 'list it under `Not done`' "$S/patched.md" \
-  && grep -q '^\*\*Test scope:\*\*' "$S/patched.md" && grep -q '^## ROUND 3 FIXES for PR 1400' "$S/patched.md" && wrote "$FIX_ROUND"; then
-  pass "CI red twice: ROUND 4 brief (rounds inside the pre-review block not counted) and a fix round"
+  && grep -q '^\*\*Test scope:\*\*' "$S/patched.md" && grep -q '^## ROUND 2 FIXES for PR 1400' "$S/patched.md" && wrote "$FIX_ROUND"; then
+  pass "CI red twice: ROUND 3 brief (rounds inside the pre-review block not counted) and a fix round"
 else
   fail "CI red twice did not write the brief and dispatch the fix round"
 fi
@@ -587,12 +588,67 @@ jq -n '{commit: {committer: {date: "2099-01-01T00:00:00Z"}}}' > "$S/commit.json"
 ap
 wrote "labels[]=autopilot-hold" && ! wrote "agent-review.yml" && ! wrote "agent-build.yml" && pass "a future head date: held, nothing dispatched" || fail "a future-dated head was acted on"
 
-# ---- a story past MAX_ROUNDS rounds is held instead of briefed
+# ---- one round limit of 3 (#1530): round 3 still runs, round 4 is held with autopilot-hold and cloud
+grep -q '^MAX_ROUNDS="${MAX_ROUNDS:-3}"$' "$AP" && pass "MAX_ROUNDS defaults to 3" || fail "MAX_ROUNDS does not default to 3"
 scenario maxrounds
 red_twice
-jq -n '{number: 700, user: {login: "zernst3"}, labels: [], body: "## ROUND 6 FIXES for PR 1500 (autopilot, head ccccccccc)\n\nx"}' > "$S/issue.json"
+jq -n '{number: 700, user: {login: "zernst3"}, labels: [{name: "agent-build"}], body: "## ROUND 3 FIXES for PR 1500 (autopilot, head ccccccccc)\n\nx"}' > "$S/issue.json"
 ap
-[ ! -f "$S/patched.md" ] && ! wrote agent-build.yml && wrote "labels[]=autopilot-hold" && pass "ROUND 7 past MAX_ROUNDS 6: held, no brief, no round" || fail "a round past MAX_ROUNDS went out"
+[ ! -f "$S/patched.md" ] && ! wrote agent-build.yml && wrote "700/labels -f labels[]=autopilot-hold" && wrote "700/labels -f labels[]=cloud" \
+  && pass "ROUND 4 past MAX_ROUNDS 3: held with autopilot-hold and cloud, no brief, no round" || fail "a round past MAX_ROUNDS went out or was not labelled cloud"
+scenario round3
+red_twice
+jq -n '{number: 700, user: {login: "zernst3"}, labels: [{name: "agent-build"}], body: "## ROUND 2 FIXES for PR 1500 (autopilot, head ccccccccc)\n\nx"}' > "$S/issue.json"
+ap
+[ "$(head -n 1 "$S/patched.md" 2> /dev/null)" = "## ROUND 3 FIXES for PR 1500 (autopilot, head aaaaaaaaa)" ] && wrote "$FIX_ROUND" && ! wrote "labels[]=cloud" && ! wrote "labels[]=autopilot-hold" \
+  && pass "ROUND 3 is still briefed and run, with no hold" || fail "round 3 was held or not run"
+scenario maxrounds-dry
+red_twice
+jq -n '{number: 700, user: {login: "zernst3"}, labels: [{name: "agent-build"}], body: "## ROUND 3 FIXES for PR 1500 (autopilot, head ccccccccc)\n\nx"}' > "$S/issue.json"
+ap DRY=true
+no_writes && grep -q "DRY would label #700 cloud" "$S/out.txt" && pass "DRY names the cloud label for a round-limit hold and writes nothing" || fail "DRY did not plan the cloud label"
+
+# ---- the cloud label (#1530): the autopilot dispatches no build and no fix round for an issue that
+# carries it, and refuses an issue that carries both cloud and agent-build
+scenario cloud-fix
+red_twice
+jq -n '{number: 700, user: {login: "zernst3"}, labels: [{name: "cloud"}, {name: "refined"}], body: "Do the thing."}' > "$S/issue.json"
+ap
+[ ! -f "$S/patched.md" ] && ! wrote agent-build.yml && ! wrote "labels[]=autopilot-hold" && grep -q "cloud" "$S/out.txt" \
+  && pass "cloud: red twice writes no brief and dispatches no fix round" || fail "a cloud issue got a brief or a fix round"
+scenario cloud-prereview
+jq -n '{number: 700, user: {login: "zernst3"}, labels: [{name: "cloud"}], body: "x"}' > "$S/issue.json"
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"
+ap
+! wrote agent-build.yml && [ ! -f "$S/patched.md" ] && pass "cloud: a pre-review CHANGES dispatches no fix round" || fail "a cloud issue got a fix round after a pre-review"
+scenario cloud-paid
+jq -n '{number: 700, user: {login: "zernst3"}, labels: [{name: "cloud"}], body: "x"}' > "$S/issue.json"
+{ pre_comment 11 "$H" APPROVE; comment 12 "Automated review (opus, API)" "Head: $H
+
+Must-fix:
+1. a thing
+
+VERDICT: CHANGES 1" "$RECENT"; } | jq -s . > "$S/comments.json"
+ap
+! wrote agent-build.yml && [ ! -f "$S/patched.md" ] && pass "cloud: a paid CHANGES writes no brief and dispatches no fix round" || fail "a cloud issue got a fix round after a paid review"
+scenario cloud-both
+red_twice
+jq -n '{number: 700, user: {login: "zernst3"}, labels: [{name: "cloud"}, {name: "agent-build"}], body: "x"}' > "$S/issue.json"
+ap
+wrote "700/labels -f labels[]=autopilot-hold" && ! wrote agent-build.yml && [ ! -f "$S/patched.md" ] && grep -q "both cloud and agent-build" "$S/out.txt" \
+  && pass "cloud and agent-build together: held with a reason, nothing dispatched" || fail "an issue with cloud and agent-build was not refused"
+scenario cloud-both-held
+red_twice
+jq -n '{number: 700, user: {login: "zernst3"}, labels: [{name: "cloud"}, {name: "agent-build"}, {name: "autopilot-hold"}], body: "x"}' > "$S/issue.json"
+ap
+no_writes && pass "cloud and agent-build already held: the label is not written again" || fail "a held cloud issue was written to again"
+scenario cloud-night
+echo '[]' > "$S/pulls.json"
+jq -n '[{number: 904, user: {login: "zernst3"}, labels: [{name: "queue:night"}, {name: "refined"}, {name: "agent-build"}, {name: "cloud"}]},
+        {number: 903, user: {login: "zernst3"}, labels: [{name: "queue:night"}, {name: "refined"}, {name: "agent-build"}]}]' > "$S/night.json"
+ap MAX_BUILDS=2
+wrote "904/labels -f labels[]=autopilot-hold" && ! wrote "issue=904" && ! wrote "DELETE repos/o/r/issues/904/labels/queue:night" && wrote "issue=903" \
+  && pass "cloud: the night queue refuses cloud plus agent-build, holds it, and still starts the next entry" || fail "the night queue started or ignored a cloud entry"
 
 # ---- a bad AUTOPILOT_LEAK_EXTRA pattern reads as a leak (fail closed)
 scenario leakbad
