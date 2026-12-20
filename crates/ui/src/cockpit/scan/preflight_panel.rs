@@ -77,12 +77,11 @@ pub(in crate::cockpit) struct RepoAdmissionView {
     pub left_out: Vec<LeftOutView>,
 }
 
-/// The full-scan estimate's suggested spend limit.
-#[derive(Clone, PartialEq, Debug, Default, serde::Deserialize)]
-pub(in crate::cockpit) struct FullScanView {
-    #[serde(default)]
-    pub limit: f64,
-}
+/// What the suggested spend limit is, said under it so a suggestion beside a different projected
+/// figure is not a puzzle (#1202).
+const SUGGESTED_LIMIT_NOTE: &str = "The suggested limit is half again as much as the larger of \
+     the projected cost and the lowest limit this check accepts, rounded up to the cent and never \
+     under one cent.";
 
 /// The plan, as the server sends it.
 #[derive(Clone, PartialEq, Debug, Default, serde::Deserialize)]
@@ -95,8 +94,13 @@ pub(in crate::cockpit) struct PlanView {
     pub total_lines: usize,
     #[serde(default)]
     pub projected_usd: Option<f64>,
+    /// The limit the pre-flight suggests, which its own check accepts (#1202). `None` from a
+    /// server that did not send one: the panel says so and does not guess a figure.
     #[serde(default)]
-    pub full_scan: FullScanView,
+    pub suggested_limit_usd: Option<f64>,
+    /// Why the server suggests none, when it knows (a model with no list price).
+    #[serde(default)]
+    pub suggested_limit_none_reason: Option<String>,
     #[serde(default)]
     pub limit_usd: Option<f64>,
     #[serde(default)]
@@ -291,7 +295,20 @@ pub(in crate::cockpit) fn PreflightPanel(
                                 None => rsx! { "Projected cost: not available (a model has no list price)" },
                             }
                         }
-                        li { "Suggested spend limit: ${plan.full_scan.limit:.2}" }
+                        match plan.suggested_limit_usd {
+                            Some(usd) => rsx! {
+                                li { "Suggested spend limit: ${usd:.2}" }
+                                li { class: "preflight-note", "{SUGGESTED_LIMIT_NOTE}" }
+                            },
+                            None => rsx! {
+                                li { class: "preflight-note",
+                                    match &plan.suggested_limit_none_reason {
+                                        Some(why) => rsx! { "Suggested spend limit: none, because {why}" },
+                                        None => rsx! { "Suggested spend limit: not available (the server sent none)" },
+                                    }
+                                }
+                            },
+                        }
                         li {
                             match plan.limit_usd {
                                 Some(usd) => rsx! { "Spend limit: ${usd:.2}" },

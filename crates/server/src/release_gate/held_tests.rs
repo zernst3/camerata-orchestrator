@@ -22,7 +22,7 @@ fn second_row(path: &str, line: usize) -> Finding {
         path: path.to_string(),
         line,
         rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
-        severity: "high".to_string(),
+        severity: "medium".to_string(),
         snippet: format!("format!(\"select {{}}\", x{line})"),
         detail: "Raw SQL \u{2014} The query is built from the request.".to_string(),
         ..Finding::default()

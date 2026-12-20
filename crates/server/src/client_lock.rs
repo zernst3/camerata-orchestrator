@@ -229,7 +229,7 @@ impl ClientTooling {
     }
 }
 
-/// One model a run used, by role (`the scan`, `calibration`, ...).
+/// One model a run used, by role (`the inspection`, `calibration`, ...).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelRole {
     pub role: String,

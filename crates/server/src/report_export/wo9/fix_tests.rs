@@ -77,7 +77,7 @@ fn reviewed_of(
 /// [`reviewed_of`] for a test that releases the package: the rows the gate wants decided in person
 /// (critical or unsure) carry a decision, which the other tests leave out so a place stays open.
 fn reviewed_for_release(sealed: &SealedReport) -> ReviewedReport {
-    reviewed_of(sealed, &with_critical_and_unsure_decided(sealed, &[]))
+    reviewed_of(sealed, &with_major_and_unsure_decided(sealed, &[]))
 }
 
 fn options() -> ReportOptions {

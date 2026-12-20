@@ -72,13 +72,13 @@
           "client_suppressions_found": 0
         },
         "review": {
-          "reviewed_in_person": 4,
+          "reviewed_in_person": 5,
           "review_budget": 20,
-          "every_critical_and_unsure_decided": true
+          "every_major_and_unsure_decided": true
         }
       },
       "entries": 357,
-      "sha256": "8c962afc20324cd4c4a5a7952cbfd678b3a6a47a981b0ff4ade9b6d0dd7b82bf"
+      "sha256": "118484b56da91f134745eb5091fd2c9fb10666e47d50b519af9d15117869970d"
     },
     "inspection": {
       "counts": {
@@ -152,18 +152,18 @@
           "client_suppressions_found": 0
         },
         "review": {
-          "reviewed_in_person": 4,
+          "reviewed_in_person": 5,
           "review_budget": 20,
-          "every_critical_and_unsure_decided": true
+          "every_major_and_unsure_decided": true
         }
       },
       "entries": 387,
-      "sha256": "f6269b4ad3a43715631d46a80146e1daf24c79775b0446f2467e696098038497"
+      "sha256": "4dc639d9a900311b84afc083e701e666f0de287312d7d9baf1d674a161e5e72e"
     },
     "workbook": {
       "counts": null,
       "entries": 670,
-      "sha256": "93f50df0d6137b4f9f7969e57e5858863c94173052336fb17299a0d3baed44a9"
+      "sha256": "c8bd7547135645e5f3c468b938ac158df1f8dde93e13b2b19afc63bf76b3508f"
     }
   },
   "rehearsal_full": {
@@ -241,11 +241,11 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 200,
-          "every_critical_and_unsure_decided": true
+          "every_major_and_unsure_decided": false
         }
       },
       "entries": 1105,
-      "sha256": "5d36e47dc9ee461b3972cbe30e0e020d2715be497abb2ad2d6095c52a94823c3"
+      "sha256": "c14ac4240ba1b74e670c23874ca9adbc3f9517c7e67589a2d324042f080ca9f6"
     },
     "inspection": {
       "counts": {
@@ -321,16 +321,16 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 200,
-          "every_critical_and_unsure_decided": true
+          "every_major_and_unsure_decided": false
         }
       },
       "entries": 3321,
-      "sha256": "bdfdfea406db658d4b38af7aee252bef74810ca8c6ca3a10ad66b1afec7d86f2"
+      "sha256": "f5c4edb2d24e5b7697f7c067586d63bb9828bebc62ed2d49c3d858f83c2b3e74"
     },
     "workbook": {
       "counts": null,
       "entries": 3612,
-      "sha256": "9475858ab0a999a708835e18d978f1d81c224beaaa3dc7a90a5b62d6776bf792"
+      "sha256": "81cfff07512365720da46cf1b9795f326c7f576382d5ecff2ced0877ecf529c3"
     }
   },
   "saved_older_run": {
@@ -408,11 +408,11 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_critical_and_unsure_decided": true
+          "every_major_and_unsure_decided": false
         }
       },
       "entries": 140,
-      "sha256": "69f29f1927e3311f0cb5da7da8ee2795efda25cc7d3e7dd82ca4ff95ebaf5279"
+      "sha256": "635072eacd043d3c296c99771d4e7669b69854a3433d8784769ce9f7270975df"
     },
     "inspection": {
       "counts": {
@@ -488,7 +488,7 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_critical_and_unsure_decided": true
+          "every_major_and_unsure_decided": false
         }
       },
       "entries": 114,
@@ -497,7 +497,7 @@
     "workbook": {
       "counts": null,
       "entries": 124,
-      "sha256": "790cf4e9f0b3fa4510e229e0e6f0c1e299a6e69c30475e480d2c4a87176cd7a6"
+      "sha256": "da331076424cd0577837ba5accef04659613354b6386009e2cac8e37ce859290"
     }
   },
   "saved_recorded_run": {
@@ -575,11 +575,11 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_critical_and_unsure_decided": true
+          "every_major_and_unsure_decided": false
         }
       },
       "entries": 143,
-      "sha256": "0db523198d65badbe76aaa761f34a5f48078c6f43846b757c294c3ce7243d2bc"
+      "sha256": "d72af9d800c359283a5def7aa394cf47b8695a6c7b7bdfb017d44705f15c6b44"
     },
     "inspection": {
       "counts": {
@@ -655,7 +655,7 @@
         "review": {
           "reviewed_in_person": 0,
           "review_budget": 20,
-          "every_critical_and_unsure_decided": true
+          "every_major_and_unsure_decided": false
         }
       },
       "entries": 117,
@@ -664,7 +664,7 @@
     "workbook": {
       "counts": null,
       "entries": 125,
-      "sha256": "ff02b64eecd536e1f80a364e90d8e1a4a443a2c7110b629b0981a43fc15990b2"
+      "sha256": "9eeaded719ca52c7c66f0593760a9eb47a566c7778dffa22103ce35d8a138f1d"
     }
   }
 }

@@ -140,25 +140,10 @@ impl EscalationReason {
         )
     }
 
-    /// The reasons that go past the budget at high severity as well as critical (R-3): the
-    /// flaws that cost a client most when they are missed. Unauthenticated reach is not among
-    /// them: the group reviewer gives it to anything a logged-out caller touches, and a high one
-    /// still has to win a slot.
-    pub fn is_severe_at_high(self) -> bool {
-        matches!(
-            self,
-            Self::SecretExposure
-                | Self::DataLoss
-                | Self::CrossTenant
-                | Self::AuthorizationBypass
-                | Self::Injection
-        )
-    }
-
-    /// The reasons that may exceed the budget by default (D5, R-3): the severe reasons (unauthenticated
-    /// reach at critical severity; secret exposure, data loss, cross-tenant access,
-    /// authorization bypass and injection at critical or high) and `evidence_unverified`,
-    /// because the release gate refuses that row without a decision anyway.
+    /// The reasons that may exceed the budget by default (D5): the severe reasons (unauthenticated
+    /// reach, secret exposure, data loss, cross-tenant access, authorization bypass and
+    /// injection, each at critical or high) and `evidence_unverified`, because the release gate
+    /// refuses that row without a decision anyway.
     pub fn default_over_budget_set() -> Vec<EscalationReason> {
         vec![
             Self::UnauthenticatedReach,
@@ -172,8 +157,9 @@ impl EscalationReason {
     }
 
     /// Whether a candidate with this reason and severity may go over the budget under the
-    /// project's `allowed` set: the reason must be in the set and the severity critical, or high
-    /// for the reasons of [`Self::is_severe_at_high`].
+    /// project's `allowed` set: the reason must be in the set and the severity critical or high, a
+    /// major problem (#1133: a high goes past the budget the way a critical does; R-3 once held
+    /// unauthenticated reach at high inside the budget).
     /// `evidence_unverified` is always allowed, at any severity, whatever the stored set says: the
     /// release gate refuses that row without a decision, and a project file written before the
     /// settings route refused such a set can still hold one.
@@ -181,9 +167,9 @@ impl EscalationReason {
         if self == Self::EvidenceUnverified {
             return true;
         }
-        let severe_enough = severity.eq_ignore_ascii_case("critical")
-            || (self.is_severe_at_high() && severity.eq_ignore_ascii_case("high"));
-        allowed.contains(&self) && severe_enough
+        let major =
+            severity.eq_ignore_ascii_case("critical") || severity.eq_ignore_ascii_case("high");
+        allowed.contains(&self) && major
     }
 }
 
@@ -1054,8 +1040,8 @@ mod tests {
     #[test]
     fn only_the_severe_reasons_and_unverified_evidence_may_exceed_the_budget() {
         let set = EscalationReason::default_over_budget_set();
-        // R-3: secret exposure, data loss, cross-tenant access, authorization bypass and
-        // injection go past the budget at high as well as critical.
+        // Secret exposure, data loss, cross-tenant access, authorization bypass and injection go
+        // past the budget at high as well as critical.
         for reason in [
             EscalationReason::SecretExposure,
             EscalationReason::DataLoss,
@@ -1068,10 +1054,10 @@ mod tests {
             assert!(!reason.may_exceed_budget("medium", &set), "{reason:?}");
             assert!(!reason.may_exceed_budget("critical", &[]), "{reason:?}");
         }
-        // Unauthenticated reach stays at critical: the group reviewer gives it to anything a
-        // logged-out caller touches.
+        // #1133: a high goes past the budget the way a critical does, so unauthenticated reach
+        // does at high too.
         assert!(EscalationReason::UnauthenticatedReach.may_exceed_budget("critical", &set));
-        assert!(!EscalationReason::UnauthenticatedReach.may_exceed_budget("high", &set));
+        assert!(EscalationReason::UnauthenticatedReach.may_exceed_budget("high", &set));
         assert!(EscalationReason::EvidenceUnverified.may_exceed_budget("low", &set));
         assert!(!EscalationReason::ConflictingVerdicts.may_exceed_budget("critical", &set));
         // A project can narrow the set.
@@ -1124,6 +1110,37 @@ mod tests {
             candidates[1].over_budget_reason,
             Some(EscalationReason::EvidenceUnverified)
         );
+    }
+
+    /// #1133: a major problem is one rated critical or high, and a high goes past the budget for
+    /// every reason a critical does. A reason that keeps a critical inside the budget keeps a high
+    /// there too, and a medium still has to win a slot.
+    #[test]
+    fn a_high_goes_past_the_budget_for_every_reason_a_critical_does() {
+        let set = EscalationReason::default_over_budget_set();
+        for reason in EscalationReason::ALL {
+            assert_eq!(
+                reason.may_exceed_budget("high", &set),
+                reason.may_exceed_budget("critical", &set),
+                "{reason:?}"
+            );
+        }
+        // A high with unauthenticated reach, the one reason that is not severe at high, takes no
+        // slot of the budget and still goes past it.
+        let mut candidates = vec![
+            cand("a", EscalationReason::SecretExposure, "critical", 1),
+            cand("b", EscalationReason::UnauthenticatedReach, "high", 2),
+            cand("c", EscalationReason::UnauthenticatedReach, "medium", 3),
+        ];
+        let mut budget = EscalationBudget::compute(1.0, 1, 0);
+        re_mark(&mut candidates, &mut budget, &set);
+        assert!(candidates[0].escalated, "inside the budget");
+        assert!(candidates[1].escalated, "a high goes past the budget");
+        assert_eq!(
+            candidates[1].over_budget_reason,
+            Some(EscalationReason::UnauthenticatedReach)
+        );
+        assert!(!candidates[2].escalated, "a medium stays below the line");
     }
 
     #[test]
@@ -1343,9 +1360,17 @@ mod tests {
                 "a held {severity} row does not rise"
             );
         }
-        // Not held, a high unauthenticated reach still has to win a slot.
+        // Not held, a high unauthenticated reach the operator took out of the set still has to win
+        // a slot: only the set lets an open row past the budget. (In the set, a high goes past it
+        // as a critical does, #1133:
+        // `a_high_goes_past_the_budget_for_every_reason_a_critical_does`.)
         let row = cand("open", EscalationReason::UnauthenticatedReach, "high", 2);
-        assert!(!full_budget_then(row, &set).escalated);
+        let without_reach: Vec<EscalationReason> = set
+            .iter()
+            .copied()
+            .filter(|r| *r != EscalationReason::UnauthenticatedReach)
+            .collect();
+        assert!(!full_budget_then(row, &without_reach).escalated);
     }
 
     #[test]

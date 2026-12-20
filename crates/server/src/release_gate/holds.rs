@@ -73,13 +73,13 @@ pub fn hold_set(reviewed: &ReviewedReport) -> HoldSet {
     hold_set_with(reviewed, None)
 }
 
-/// [`hold_set`] read with the rule corpus, so the rows a rule raises to critical at export are
-/// among the rows awaiting a ruling, as the export panel lists them.
+/// [`hold_set`] read with the rule corpus, so the rows a rule raises to high or critical at export
+/// are among the rows awaiting a ruling, as the export panel lists them.
 pub fn hold_set_with(
     reviewed: &ReviewedReport,
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> HoldSet {
-    let shown = crate::xlsx_export::shown_critical_site_ids_of(reviewed, corpus);
+    let shown = crate::xlsx_export::shown_major_site_ids_of(reviewed, corpus);
     let gate = gate_holds_with_shown(reviewed, &shown.ids);
     let awaiting_a_ruling: std::collections::BTreeSet<String> = gate
         .held
@@ -99,7 +99,7 @@ pub fn hold_set_with(
         reviewed.engine_check(),
     ));
     kept_out_of_a_batch.extend(awaiting_a_ruling.iter().cloned());
-    // A critical or unsure row is decided by name, decided already or not: a group record would
+    // A major or unsure row is decided by name, decided already or not: a group record would
     // overwrite the decision made in person.
     kept_out_of_a_batch.extend(
         reviewed
@@ -138,26 +138,27 @@ pub struct NodeKeepOut {
     pub kept_own: std::collections::HashSet<String>,
 }
 
-/// The rows a decision on `node_id` must leave out. Every critical or unsure row, as the gate
-/// reads it (stored, or critical only at export under `corpus`), is one the reviewer decides by
-/// name; the gate's own functions say which ([`needs_decision::needs_own_decision_keys`]).
+/// The rows a decision on `node_id` must leave out. Every major (critical or high) or unsure row,
+/// as the gate reads it (stored, or major only at export under `corpus`), is one the reviewer
+/// decides by name; the gate's own functions say which
+/// ([`needs_decision::needs_own_decision_keys`]).
 ///
-/// For a rule, an area or a place that is [`HoldSet::kept_out_of_a_batch`] plus the rows critical
-/// only at export. For a Fix or a rule group (#611) the critical and unsure rows are no longer
-/// left out: the reviewer is shown them with the node and the decision covers them, unless
-/// another check holds the row (unverified evidence, junk, split out, merged, restored, an Engine
-/// Check No) or it is an outlier of its group.
+/// For a rule, an area or a place that is [`HoldSet::kept_out_of_a_batch`] plus the rows major only
+/// at export. For a Fix or a rule group (#611) the major and unsure rows are no longer left out:
+/// the reviewer is shown them with the node and the decision covers them, unless another check
+/// holds the row (unverified evidence, junk, split out, merged, restored, an Engine Check No) or it
+/// is an outlier of its group.
 ///
-/// A row the reviewer decided on the row itself is never changed by a group decision, whatever
-/// its severity: it is left out too, and named in [`NodeKeepOut::kept_own`] unless another rule
-/// above already keeps it out for good.
+/// A row the reviewer decided on the row itself is never changed by a group decision, whatever its
+/// severity: it is left out too, and named in [`NodeKeepOut::kept_own`] unless another rule above
+/// already keeps it out for good.
 pub fn kept_out_for_node(
     reviewed: &ReviewedReport,
     node_id: &str,
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> NodeKeepOut {
     let set = hold_set(reviewed);
-    let shown = crate::xlsx_export::shown_critical_site_ids_of(reviewed, corpus);
+    let shown = crate::xlsx_export::shown_major_site_ids_of(reviewed, corpus);
     let findings = &reviewed.report().findings;
     let needs = needs_decision::needs_own_decision_keys(findings, &shown.keys);
     let mut others = if !needs_decision::is_fix_scope(node_id) {
@@ -176,17 +177,10 @@ pub fn kept_out_for_node(
         kept.extend(
             set.reasons
                 .iter()
-                .filter(|(_, why)| {
-                    why.iter().any(|(r, _)| {
-                        !matches!(
-                            r,
-                            HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision
-                        )
-                    })
-                })
+                .filter(|(_, why)| why.iter().any(|(r, _)| !r.needs_own_decision()))
                 .map(|(key, _)| key.clone()),
         );
-        // A critical or unsure row the group reviewer or the engine marked an outlier of its
+        // A major or unsure row the group reviewer or the engine marked an outlier of its
         // group: the reviewer decides it by name. The server enforces it, whatever the request
         // lists in `except`, so a request that names no exception never covers one.
         if let Some(tree) = reviewed.report().tree.as_ref() {
@@ -223,16 +217,16 @@ pub fn kept_out_for_node(
 /// Every row the release gate refuses for `reviewed`, by kind. Rows are in the order of the
 /// report's rows within each kind, kinds in the order the gate runs its checks.
 pub fn gate_holds(reviewed: &ReviewedReport) -> ExportGateView {
-    gate_holds_with_shown(reviewed, &std::collections::HashSet::new())
+    gate_holds_with_shown(reviewed, &std::collections::HashMap::new())
 }
 
-/// [`gate_holds`], and also every row the exports SHOW at critical (`shown_critical`, the Row ids
-/// of [`crate::xlsx_export::shown_critical_site_ids_of`]) whatever its stored severity says: the
-/// release gate holds those rows to a decision, so the panel and the review screens list them
-/// too (#615).
+/// [`gate_holds`], and also every row the exports SHOW at critical or high (`shown_major`, the Row
+/// ids of [`crate::xlsx_export::shown_major_site_ids_of`] with their tier) whatever its stored
+/// severity says: the release gate holds those rows to a decision, so the panel and the review
+/// screens list them too (#615, #1133).
 pub fn gate_holds_with_shown(
     reviewed: &ReviewedReport,
-    shown_critical: &std::collections::HashSet<String>,
+    shown_major: &std::collections::HashMap<String, needs_decision::Why>,
 ) -> ExportGateView {
     let findings = &reviewed.report().findings;
     let discarded = &reviewed.report().discarded;
@@ -270,28 +264,11 @@ pub fn gate_holds_with_shown(
             }),
     );
 
-    // Outside review item 2: a critical row and an unsure row need a decision of their own. A row
-    // another check already lists is listed once, under that check's reason: one decision clears
-    // both.
-    let mut listed: std::collections::HashSet<String> =
-        rows.iter().map(|r| r.key.clone()).collect();
-    let shown_refs: std::collections::HashSet<&str> =
-        shown_critical.iter().map(String::as_str).collect();
-    for (f, why) in needs_decision::undecided_as_shown(findings, reviewed, &shown_refs) {
-        if listed.insert(f.site_key.clone()) {
-            let reason = match why {
-                needs_decision::Why::Critical => HoldReason::CriticalWithoutDecision,
-                needs_decision::Why::Unsure => HoldReason::UnsureWithoutDecision,
-            };
-            rows.push(held_row(f, reason, ""));
-        }
-    }
-
     // Merges and group decisions are checked against the decision records the package prints.
     let records = decision_rows(reviewed);
     let by_key: HashMap<&str, &Finding> =
         findings.iter().map(|f| (f.site_key.as_str(), f)).collect();
-    let merged_without_decision = findings
+    let merged_without_decision: Vec<HeldRow> = findings
         .iter()
         .filter_map(|f| merged_target(f).map(|target| (f, target)))
         .filter(|(f, target)| {
@@ -304,6 +281,29 @@ pub fn gate_holds_with_shown(
             held_row(f, HoldReason::MergedWithoutDecision, label)
         })
         .collect();
+
+    // Outside review item 2 and #1133: a major row and an unsure row need a decision of their
+    // own. A row another check already lists (a merge with no decision record included) is listed
+    // once, under that check's reason: one decision clears both.
+    let mut listed: std::collections::HashSet<String> = rows
+        .iter()
+        .chain(&merged_without_decision)
+        .map(|r| r.key.clone())
+        .collect();
+    let shown_refs: std::collections::HashMap<&str, needs_decision::Why> = shown_major
+        .iter()
+        .map(|(id, why)| (id.as_str(), *why))
+        .collect();
+    for (f, why) in needs_decision::undecided_as_shown(findings, reviewed, &shown_refs) {
+        if listed.insert(f.site_key.clone()) {
+            let reason = match why {
+                needs_decision::Why::Critical => HoldReason::CriticalWithoutDecision,
+                needs_decision::Why::High => HoldReason::HighWithoutDecision,
+                needs_decision::Why::Unsure => HoldReason::UnsureWithoutDecision,
+            };
+            rows.push(held_row(f, reason, ""));
+        }
+    }
 
     let by_site_id: HashMap<String, &str> = findings
         .iter()
