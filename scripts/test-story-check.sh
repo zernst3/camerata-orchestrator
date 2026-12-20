@@ -3,6 +3,8 @@
 # pull request that passes. Throwaway git repositories and a stub gh on PATH: nothing is
 # downloaded or built. Kept to bash 3.2.
 set -u
+# python3 below must not leave byte-code in the tree (scripts/test-python-bytecode.sh checks this).
+export PYTHONDONTWRITEBYTECODE=1
 HERE="$(cd "$(dirname "$0")" && pwd)"
 S="${STORY_CHECK:-$HERE/story-check.sh}"
 T="$(mktemp -d)"
