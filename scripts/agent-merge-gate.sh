@@ -835,8 +835,13 @@ while read -r br sha; do
   finish_branch "$br" "$sha" || rc=1
 done < "$work/gate-branches.txt"
 if [ "$start_new" = 1 ]; then
-  if [ -n "$ours" ]; then
-    say "a gate batch was in flight (${in_flight:-$ours}); this run starts no new batch"
+  # in_flight names a batch of this gate still on origin after the finish (waiting, or started over);
+  # ours without it is one this run ended (landed, red, timed out). Either way no new batch here: one
+  # batch per run, and the next dispatched run starts the next.
+  if [ -n "$in_flight" ]; then
+    say "a gate batch is in flight ($in_flight); this run starts no new batch"
+  elif [ -n "$ours" ]; then
+    say "this run ended the gate batch $ours; the next dispatched run starts a new batch"
   else
     start_batch 0 || rc=1
   fi
