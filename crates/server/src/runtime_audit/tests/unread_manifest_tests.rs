@@ -272,3 +272,62 @@ fn a_workspace_folder_without_a_package_json_shows_nothing() {
         vec![(Product::React, Some(NOT_DIRECT_REASON.to_string()))]
     );
 }
+
+// ─── one project file refused for depth, the other unreadable ────────────────
+
+/// A `pyproject.toml` or `Pipfile` nested past the TOML depth limit (#990).
+fn too_deep_project_file(tail: &str) -> String {
+    let limit = camerata_ai_detect::toml_guard::MAX_TOML_NESTING;
+    format!(
+        "deep = {}1{}\n{tail}",
+        "[".repeat(limit + 1),
+        "]".repeat(limit + 1)
+    )
+}
+
+/// The combination only the merge of #990 and #1114 creates: one Python project file is refused
+/// for its depth and its sibling cannot be parsed. The file nobody read for depth counts as
+/// listing Django (fail closed), so Django stays checked as a direct dependency and the refused
+/// file is named as not read; no "could not be read" Coverage line is added, because the
+/// framework is not left unsure by the unreadable sibling. Either file may be the deep one.
+#[test]
+fn one_project_file_too_deep_and_the_other_unreadable_keeps_django_checked_and_names_the_deep_one()
+{
+    let deep = too_deep_project_file("[project]\ndependencies = [\"requests\"]\n");
+    let pyproject_deep = repo(&[
+        ("pyproject.toml", &deep),
+        ("Pipfile", BROKEN_TOML),
+        ("Pipfile.lock", PIPFILE_LOCK),
+    ]);
+    let found = detect::detect_declarations(
+        pyproject_deep.path(),
+        &crate::onboard::scope::RepoScope::none(),
+    );
+    assert_eq!(found.too_deep, ["pyproject.toml"]);
+    assert!(
+        found.unsure_direct.is_empty(),
+        "the framework is not left unsure: {:?}",
+        found
+            .unsure_direct
+            .iter()
+            .map(|u| &u.unread)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(reasons(&pyproject_deep), vec![(Product::Django, None)]);
+
+    let pipfile_deep = repo(&[
+        ("pyproject.toml", BROKEN_TOML),
+        (
+            "Pipfile",
+            &too_deep_project_file("[packages]\nrequests = \"*\"\n"),
+        ),
+        ("Pipfile.lock", PIPFILE_LOCK),
+    ]);
+    let found = detect::detect_declarations(
+        pipfile_deep.path(),
+        &crate::onboard::scope::RepoScope::none(),
+    );
+    assert_eq!(found.too_deep, ["Pipfile"]);
+    assert!(found.unsure_direct.is_empty());
+    assert_eq!(reasons(&pipfile_deep), vec![(Product::Django, None)]);
+}

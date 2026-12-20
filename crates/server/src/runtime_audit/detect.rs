@@ -1126,10 +1126,42 @@ impl SiblingReader<'_> {
     /// valid TOML is unreadable, never absent (#1114). A file nested too deep is not parsed: it
     /// reads as [`Beside::TooDeep`], never as absent, and is named in [`Detected::too_deep`].
     fn toml_beside(&self, dir: &Path, name: &str) -> Beside<toml::Table> {
+        self.parsed_beside(dir, name, "TOML", |text| {
+            match camerata_ai_detect::toml_guard::parse_table(text) {
+                Ok(doc) => Parsed::Doc(doc),
+                Err(refused) if refused.is_too_deep() => Parsed::TooDeep,
+                Err(_) => Parsed::Invalid,
+            }
+        })
+    }
+
+    /// `dir/name` parsed as JSON. A file that is there but not valid JSON is unreadable, never
+    /// absent (#1114).
+    fn json_beside(&self, dir: &Path, name: &str) -> Beside<serde_json::Value> {
+        self.parsed_beside(dir, name, "JSON", |t| match serde_json::from_str(t) {
+            Ok(doc) => Parsed::Doc(doc),
+            Err(_) => Parsed::Invalid,
+        })
+    }
+
+    /// The one place a sibling's text becomes a [`Beside`]: text that does not parse is
+    /// unreadable (#1114), text refused for its depth is [`Beside::TooDeep`] and named in
+    /// [`Detected::too_deep`] (#990), and a file that was not read stays as it was.
+    fn parsed_beside<T>(
+        &self,
+        dir: &Path,
+        name: &str,
+        format: &str,
+        parse: impl FnOnce(&str) -> Parsed<T>,
+    ) -> Beside<T> {
         match self.beside(dir, name) {
-            Beside::Read(text) => match camerata_ai_detect::toml_guard::parse_table(&text) {
-                Ok(doc) => Beside::Read(doc),
-                Err(refused) if refused.is_too_deep() => {
+            Beside::Read(text) => match parse(&text) {
+                Parsed::Doc(doc) => Beside::Read(doc),
+                Parsed::Invalid => Beside::Unreadable(format!(
+                    "{} is not valid {format}",
+                    relative_name(self.root, dir, name)
+                )),
+                Parsed::TooDeep => {
                     if let Ok(rel) = dir.join(name).strip_prefix(self.root) {
                         self.too_deep
                             .borrow_mut()
@@ -1137,43 +1169,22 @@ impl SiblingReader<'_> {
                     }
                     Beside::TooDeep
                 }
-                Err(_) => Beside::Unreadable(format!(
-                    "{} is not valid TOML",
-                    relative_name(self.root, dir, name)
-                )),
             },
             Beside::Absent => Beside::Absent,
             Beside::Unreadable(why) => Beside::Unreadable(why),
             Beside::TooDeep => Beside::TooDeep,
         }
     }
+}
 
-    /// `dir/name` parsed as JSON. A file that is there but not valid JSON is unreadable, never
-    /// absent (#1114).
-    fn json_beside(&self, dir: &Path, name: &str) -> Beside<serde_json::Value> {
-        self.parsed_beside(dir, name, "JSON", |t| serde_json::from_str(t).ok())
-    }
-
-    fn parsed_beside<T>(
-        &self,
-        dir: &Path,
-        name: &str,
-        format: &str,
-        parse: impl FnOnce(&str) -> Option<T>,
-    ) -> Beside<T> {
-        match self.beside(dir, name) {
-            Beside::Read(text) => match parse(&text) {
-                Some(doc) => Beside::Read(doc),
-                None => Beside::Unreadable(format!(
-                    "{} is not valid {format}",
-                    relative_name(self.root, dir, name)
-                )),
-            },
-            Beside::Absent => Beside::Absent,
-            Beside::Unreadable(why) => Beside::Unreadable(why),
-            Beside::TooDeep => Beside::TooDeep,
-        }
-    }
+/// What a parser made of a sibling's text, for [`SiblingReader::parsed_beside`].
+enum Parsed<T> {
+    /// It parsed.
+    Doc(T),
+    /// It is not valid in its format.
+    Invalid,
+    /// It is nested past the depth limit and was not parsed (#990).
+    TooDeep,
 }
 
 /// `dir/name` relative to `root`, with forward slashes (the name alone if it is not under it).
