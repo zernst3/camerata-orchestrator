@@ -346,7 +346,8 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     let mut attempt = resume_attempt;
                     attempt.set(None);
                     super::propose::show_resumed_report(&repos, resume_state).await;
-                    if let Some(failure) = attempt.peek().clone() {
+                    let failed = attempt.peek().clone();
+                    if let Some(failure) = failed {
                         resume_failure.set(Some((repos.clone(), failure)));
                         attempt.set(None);
                     }
@@ -389,7 +390,8 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 }
             }
             if !state.show(result, &repos) {
-                if let Some(failure) = state.failure.peek().clone() {
+                let failed = state.failure.peek().clone();
+                if let Some(failure) = failed {
                     resume_failure.set(Some((repos, failure)));
                 }
                 state.failure.set(None);

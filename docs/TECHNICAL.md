@@ -2429,9 +2429,12 @@ report names, which the server echoes as asked) and the server's own words
 The resume path ("Run what remains" in `onboard.rs`) fetches the same report through
 `propose::show_resumed_report`, which puts the result on the screen with the same
 `ProposeState::show` the button uses. Before this round it dropped a failure silently
-(`scan_repos(..).ok()`); now a refusal or an unreadable repository shows its sentence and Retry under
-**Propose rules**, and a partial report shows the note. `scan_repos` in `wire.rs` is gone: every
-caller goes through `propose_rules`.
+(`scan_repos(..).ok()`); now a refusal or an unreadable repository shows its sentence and Retry, and a
+partial report shows the note. `OnboardView` hands `show_resumed_report` its own `ProposeState`
+(`resume_state`, whose failure signal is `resume_attempt`) and moves a failure from there into
+`resume_failure`, so the sentence and Retry are the resume notice that also hands the running job back
+(section 14, #1188), not the one under **Propose rules**. `scan_repos` in `wire.rs`
+is gone: every caller goes through `propose_rules`.
 
 A failure changes nothing else: the `scan` signal and the saved onboarding draft are left as they
 were, so every rule chosen before it is still chosen. The one `start_propose` handler serves both
@@ -14025,7 +14028,8 @@ hid the offer behind the restored rules. `ResultOnScreen` (a context `OnboardVie
 report: then their own **Incomplete** banner carries **Run what remains** for that run and the panel
 stays away, so one screen never has two. The panel is also kept away while a job runs
 (`active_audit_job`). The resume path (`start_saved_job`) proposes the rules the results are drawn over with
-`propose::propose_rules`, not `scan_repos(..).ok()`: a failure is kept with its repositories in
+`propose::show_resumed_report` (the same fetch as `propose_rules`, with a partial report's note), not
+`scan_repos(..).ok()`: a failure is kept with its repositories in
 `resume_failure` and drawn as `ProposeFailureNotice` (the failure mapping of #1187,
 `camerata_ui_core::propose_failure`) with a **Retry** that asks again; the job runs on meanwhile and
 ends in the saved inspection either way. With the failure still up when the job ends, nothing is
