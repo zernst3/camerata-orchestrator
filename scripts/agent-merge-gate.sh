@@ -299,16 +299,29 @@ fi
 # counts. jq: the comment's third line, or "".
 HEAD3='(.body // "" | split("\n") | map(sub("\r$"; "")) | .[2] // "")'
 
+# Whether the approval of the reviewed head carries to the PR's head (approval_carry in
+# agent-review-lib.sh): the head branch and the base branch are fetched first, and the head must be
+# fetched at the sha the PR names. Prints approval_carry's line; non-zero unless it carries.
+carry_to() { # reviewed-head head head-ref base-ref
+  local no="approval of $1 does not carry to $2"
+  if ! fetch_ref "$3" || [ "$(git rev-parse "refs/remotes/origin/$3" 2> /dev/null)" != "$2" ]; then
+    echo "$no: check 1 failed: the head branch could not be fetched at the head (could not be computed)"; return 1
+  fi
+  fetch_ref "$4" || { echo "$no: check 1 failed: the base branch $4 could not be fetched (could not be computed)"; return 1; }
+  approval_carry "$1" "$2" "$(git rev-parse "refs/remotes/origin/$4" 2> /dev/null)"
+}
+
 # --- readiness of one PR: prints `<word> <reason>`, the word one of
 #   ready <tries>  ready; tries is 1 when it was in a red batch at this head (it goes alone)
 #   hold           the gate already failed with this head too often: hold its issue
 #   not            refused for a reason only a new head or the owner changes (a marker may be left)
 #   wait           refused for now (an answer that could not be read, the precheck status)
-# It writes $work/p-<n>.* for the caller: .bot (the bot's comments), .paidhead (exists when a paid
+# It writes $work/p-<n>.* for the caller: .bot (the bot's comments), .carry (the line saying that the
+# approval of an earlier head carries to this one, approval_carry), .paidhead (exists when a paid
 # review of this head exists, so the autopilot would start the gate for it), .timeouts.
 ready_pr() { # pr-number [pr-json-file: a fresh copy of the PR; default: the open PR list]
-  local n="$1" pj="$work/p-$1" ref head base issue labels first want precheck rf_sha rf tries timeouts
-  rm -f "$pj.paidhead" "$pj.timeouts"
+  local n="$1" pj="$work/p-$1" ref head base issue labels first want precheck rf_sha rf tries timeouts reviewed carried
+  rm -f "$pj.paidhead" "$pj.timeouts" "$pj.carry"
   if [ -n "${2:-}" ]; then
     cp "$2" "$pj.json" || { echo "wait the PR is unreadable"; return; }
   else
@@ -341,10 +354,20 @@ ready_pr() { # pr-number [pr-json-file: a fresh copy of the PR; default: the ope
   [ -s "$pj.paid" ] || { echo "not no paid review"; return; }
   first="$(jq -r '.first' "$pj.paid")"
   case "$first" in *"HEAD MOVED"*) echo "not the latest paid review says HEAD MOVED"; return ;; esac
-  [ "$(jq -r "$HEAD3" "$pj.paid")" = "Head: $head" ] || { echo "not the latest paid review is not for the head ${head:0:9} (its line 3 is not Head: ${head:0:9}...)"; return; }
+  # Its Head: line names the head it read. Another head's approval counts only when it carries to this
+  # head: everything since is a clean merge of the base branch and the change is the same (carry_to).
+  reviewed="$(jq -r "$HEAD3" "$pj.paid" | sed -n 's/^Head: \([0-9a-f]\{40\}\)$/\1/p')"
+  [ -n "$reviewed" ] || { echo "not the latest paid review is not for the head ${head:0:9} (its line 3 is not Head: ${head:0:9}...)"; return; }
   jq -r '.body' "$pj.paid" | tr -d '\r' > "$pj.paid.md"
   ! grep -qxF "needs fable final" "$pj.paid.md" || { echo "not needs a Fable final review"; return; }
   [ "$(body_verdict < "$pj.paid.md")" = APPROVE ] || { echo "not the latest paid review is not one clean VERDICT: APPROVE"; return; }
+  if [ "$reviewed" != "$head" ]; then
+    # Only a clean approval is weighed. A head it is weighed for gets a not-ready marker like a head
+    # with a paid review of its own, so the gate says which check failed.
+    : > "$pj.paidhead"
+    if ! carried="$(carry_to "$reviewed" "$head" "$ref" "$base")"; then echo "not the $carried"; return; fi
+    echo "$carried" > "$pj.carry"
+  fi
   # The autopilot reruns the precheck when its status is not success, so this is not a marker.
   api_get "repos/$REPO/commits/$head/statuses?per_page=100" "$pj.st" || { echo "wait statuses unreadable"; return; }
   precheck="$(jq -r '[.[] | select(.context == "agent-precheck")][0].state // "missing"' "$pj.st")"
@@ -421,7 +444,9 @@ build_batch() {
     head="$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .head.sha' "$work/pulls.json")"
     issue="$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .head.ref' "$work/pulls.json")"; issue="${issue#agent/}"; issue="${issue%%-*}"
     case "$verdict" in
-      ready\ *) echo "${verdict#ready } $n" >> "$work/ready.txt" ;;
+      ready\ *)
+        echo "${verdict#ready } $n" >> "$work/ready.txt"
+        [ ! -s "$work/p-$n.carry" ] || say "PR $n: $(cat "$work/p-$n.carry")" ;;
       hold\ *) hold "$issue" "PR $n: ${verdict#hold }" ;;
       not\ *)
         say "PR $n: not ready: ${verdict#not }"
@@ -667,6 +692,8 @@ close_landed() {
     printf 'Landed on `%s` as %s (squashed from head `%s`). CI (full suite), UI checks and Script tests were green at `%s` on `%s`:\n\n' \
       "$FEAT" "$commit" "$head" "$gate_sha" "$gate_branch" > "$work/ok.md"
     cat "$work/checks.md" >> "$work/ok.md"
+    # The review was of an earlier head: say why it counted (written by the re-check before the landing).
+    [ ! -s "$work/p-$n.carry" ] || { echo; echo "The $(cat "$work/p-$n.carry")."; } >> "$work/ok.md"
     gate_comment "$n" "$head" landed "$work/ok.md"
     write_api "close PR $n" -X PATCH "repos/$REPO/pulls/$n" -f state=closed || ok=1
     jq -r --arg repo "$REPO" --arg bot "$BOT" --arg i "$issue" --argjson n "$n" '.[] | select(.number < $n
@@ -735,7 +762,10 @@ finish_branch() { # branch sha
         else verdict="$(ready_pr "$n" "$work/now-$n.json")"; fi
         case "$verdict" in wait\ *) [ "$try" = 2 ] || { say "PR $n: ${verdict#wait }; reading it again"; sleep "$RETRY_PAUSE"; } ;; *) break ;; esac
       done
-      case "$verdict" in ready\ *) ;; *) moved="$moved $n"; say "PR $n is no longer ready: $verdict" ;; esac
+      case "$verdict" in
+        ready\ *) [ ! -s "$work/p-$n.carry" ] || say "PR $n: $(cat "$work/p-$n.carry")" ;;
+        *) moved="$moved $n"; say "PR $n is no longer ready: $verdict" ;;
+      esac
     done < "$work/batch.txt"
     if [ -n "$moved" ]; then
       say "PR$moved moved, closed or no longer ready while the checks ran"
