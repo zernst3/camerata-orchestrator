@@ -142,18 +142,40 @@ statuses_at() { # sha
 
 # The state of one workflow file among the runs: "<state>|<run id>". The latest run (then the latest
 # attempt) of that file decides, so an earlier failed attempt never counts against a green later one.
-# Matches the workflow file (the run name can be a custom run-name), whatever the event. A UI checks
-# run that a label other than review:approve started ran no job and is left out (UI_NOT_RUN_PREFIX,
-# agent-review-lib.sh, #1529), so it can neither stand in for a real run nor hide one.
+# Matches the workflow file (the run name can be a custom run-name), whatever the event.
 workflow_state() { # runs-json file
-  printf '%s' "$1" | jq -r --arg f "$2" --arg np "$UI_NOT_RUN_PREFIX" '
-    [ .[] | select(((.path // "") | sub("@.*$"; "") | split("/") | last) == $f)
-      | select((.display_title // "") | startswith($np) | not) ]
+  printf '%s' "$1" | jq -r --arg f "$2" '
+    [ .[] | select(((.path // "") | sub("@.*$"; "") | split("/") | last) == $f) ]
     | sort_by(.created_at, .id, (.run_attempt // 0)) | last
     | if . == null then "missing|"
       elif .status != "completed" then "running (" + (.status // "unknown") + ")|" + (.id | tostring)
       elif .conclusion == "success" then "success|" + (.id | tostring)
       else "red (" + (.conclusion // "unknown") + ")|" + (.id | tostring) end'
+}
+
+# The state of the UI checks at a head (#1529), as "<state>|<run id>". Like workflow_state, the latest
+# run decides, except that a completed run which ran no job (ui_run_state not-run: a label other than
+# review:approve started it) is passed over for the run before it. A green run counts only when its UI
+# checks job ran green in it. Read from the runs' JOBS alone, never from a run's name, which a commit
+# message or a PR title can set. Returns 1 when the jobs of a run it needs cannot be read.
+ui_checks_state() { # runs-json
+  local ids id st concl kind
+  ids="$(printf '%s' "$1" | jq -r --arg f "$UI_CHECKS_FILE" '
+    [ .[] | select(((.path // "") | sub("@.*$"; "") | split("/") | last) == $f) ]
+    | sort_by(.created_at, .id, (.run_attempt // 0)) | reverse | .[]
+    | "\(.id) \(.status // "unknown") \(.conclusion // "none")"')" || return 1
+  while read -r id st concl; do
+    [ -n "${id:-}" ] || continue
+    if [ "$st" != completed ]; then echo "running (${st})|${id}"; return 0; fi
+    kind="$(ui_run_state "$id")" || return 1
+    case "$kind" in
+      not-run) continue ;;
+      ran) if [ "$concl" = success ]; then echo "success|${id}"; else echo "red (${concl})|${id}"; fi ;;
+      *) if [ "$concl" = success ]; then echo "red (the run ${id} ran no UI checks job)|${id}"; else echo "red (${concl})|${id}"; fi ;;
+    esac
+    return 0
+  done <<< "$ids"
+  echo "missing|"
 }
 
 # The state of one commit status context: the newest status of that context decides.
@@ -521,7 +543,12 @@ for n in $prs; do
   i=0
   while [ "$i" -lt "${#wf_files[@]}" ]; do
     label="${wf_labels[$i]}"; file="${wf_files[$i]}"; i=$((i + 1))
-    hs="$(workflow_state "$head_runs" "$file")"; hstate="${hs%%|*}"; hid="${hs#*|}"
+    if [ "$file" = "$UI_CHECKS_FILE" ]; then
+      hs="$(ui_checks_state "$head_runs")" || refuse "could not read the jobs of a UI checks run at the head of #${n}"
+    else
+      hs="$(workflow_state "$head_runs" "$file")"
+    fi
+    hstate="${hs%%|*}"; hid="${hs#*|}"
     bs="$(workflow_state "$base_runs" "$file")"; base_lines="${base_lines}${label}: ${bs%%|*}"$'\n'
     required=no
     if [ "$file" = "$ALWAYS_REQUIRED_FILE" ] || grep -qxF "$file" <<< "$base_files"; then required=yes; fi
@@ -535,16 +562,6 @@ for n in $prs; do
     if [ "$MODEL" = prereview ] && [ "$file" = "$UI_CHECKS_FILE" ] && [[ "$head_ref" =~ $agent_branch_re ]]; then
       head_lines="${head_lines}${label}: ${hstate} (not required for a pre-review: they run after it approves)"$'\n'
       continue
-    fi
-    # A green UI checks run counts only when its UI checks job ran green in it (#1529): a run whose job
-    # was skipped can read as green, and it ran no click-through.
-    if [ "$hstate" = success ] && [ "$file" = "$UI_CHECKS_FILE" ]; then
-      ui_rc=0; ui_run_ran "$hid" || ui_rc=$?
-      case "$ui_rc" in
-        0) ;;
-        1) hstate="red (the run ${hid} ran no UI checks job)" ;;
-        *) refuse "could not read the jobs of the UI checks run ${hid} at the head of #${n}" ;;
-      esac
     fi
     head_lines="${head_lines}${label}: ${hstate}"$'\n'
     if [ "$hstate" != success ]; then

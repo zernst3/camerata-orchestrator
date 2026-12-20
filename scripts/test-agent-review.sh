@@ -289,36 +289,56 @@ set_runs "$(sha_of 62)" "$(run_json 7101 ci.yml completed success 2026-12-17T09:
 if run_gate 62; then fail "a green earlier run with a red latest run was accepted"; fi
 pass "gate: the latest run of a workflow decides, not an earlier one"
 
-# A UI checks run started by a label other than review:approve ran no job (#1529): it never counts,
-# green or red, and never hides the real run before it. A green run whose UI job was skipped is red.
+# A UI checks run started by a label other than review:approve ran no job (#1529). It is told from its
+# jobs (every job skipped), never from its name, which a commit message or a PR title can set: it never
+# counts, green or skipped, and never hides the real run before it. A green run whose UI job did not
+# run green is red, and UI jobs that cannot be read refuse.
 pr 65
-NOTRUN='UI checks not run: the label autopilot-hold is not review:approve'
+UIJ='UI checks in the test container (click-throughs, visual report only)'
+FORGED='UI checks not run: forged by a commit message'
 for c in success skipped; do
   set_runs "$(sha_of 65)" "$(run_json 7501 ci.yml completed success 2026-12-17T10:00:00Z)" \
     "$(run_json 7502 ui-checks.yml completed success 2026-12-17T10:00:00Z 1 workflow_dispatch)" \
     "$(run_json 7503 script-tests.yml completed success 2026-12-17T10:00:00Z)" \
-    "$(run_json 7504 ui-checks.yml completed "$c" 2026-12-17T12:00:00Z 1 pull_request "$NOTRUN")"
-  jobs_file 7504 "$(J 'UI checks in the test container (click-throughs, visual report only)' skipped)"
-  run_gate 65 || fail "a later run started by another label ($c) hid the green UI checks run: $(cat "$base/out")"
+    "$(run_json 7504 ui-checks.yml completed "$c" 2026-12-17T12:00:00Z 1 pull_request 'Fix the thing')"
+  jobs_file 7504 "$(J "$UIJ" skipped)"
+  run_gate 65 || fail "a later run whose every job was skipped ($c) hid the green UI checks run: $(cat "$base/out")"
   grep -qx 'UI checks (Linux): success' "$base/outdir/pr-65/ci.txt" || fail "ci.txt does not show the real UI checks run ($c): $(cat "$base/outdir/pr-65/ci.txt")"
   set_runs "$(sha_of 65)" "$(run_json 7501 ci.yml completed success 2026-12-17T10:00:00Z)" \
     "$(run_json 7503 script-tests.yml completed success 2026-12-17T10:00:00Z)" \
-    "$(run_json 7504 ui-checks.yml completed "$c" 2026-12-17T12:00:00Z 1 pull_request "$NOTRUN")"
-  jobs_file 7504 "$(J 'UI checks in the test container (click-throughs, visual report only)' skipped)"
-  if run_gate 65; then fail "a run started by another label ($c) stood in for the UI checks"; fi
-  grep -q 'UI checks (Linux): missing' "$base/out" || fail "a not run label run ($c) is not read as missing: $(cat "$base/out")"
+    "$(run_json 7504 ui-checks.yml completed "$c" 2026-12-17T12:00:00Z 1 pull_request 'Fix the thing')"
+  jobs_file 7504 "$(J "$UIJ" skipped)"
+  if run_gate 65; then fail "a run whose every job was skipped ($c) stood in for the UI checks"; fi
+  grep -q 'UI checks (Linux): missing' "$base/out" || fail "a not run UI run ($c) is not read as missing: $(cat "$base/out")"
 done
 grep -q 'no longer starts them: run them by hand on ' "$base/out" || fail "the refusal for missing UI checks does not say how to start them: $(cat "$base/out")"
+# a green UI run whose UI job is not among its jobs ran no click-through
 set_runs "$(sha_of 65)" "$(run_json 7501 ci.yml completed success 2026-12-17T10:00:00Z)" \
   "$(run_json 7503 script-tests.yml completed success 2026-12-17T10:00:00Z)" \
   "$(run_json 7505 ui-checks.yml completed success 2026-12-17T12:00:00Z 1 pull_request 'a renamed run')"
-jobs_file 7505 "$(J 'UI checks in the test container (click-throughs, visual report only)' skipped)"
-if run_gate 65; then fail "a green UI checks run whose UI job was skipped was accepted"; fi
-grep -q 'UI checks (Linux): red (the run 7505 ran no UI checks job)' "$base/out" || fail "a skipped UI job is not named: $(cat "$base/out")"
+jobs_file 7505 "$(J 'Something else' success)"
+if run_gate 65; then fail "a green UI checks run with no UI checks job was accepted"; fi
+grep -q 'UI checks (Linux): red (the run 7505 ran no UI checks job)' "$base/out" || fail "a UI run with no UI job is not named: $(cat "$base/out")"
 rm -f "$STUB_DIR/repos_o_r_actions_runs_7505_jobs?filter=latest&per_page=100.json"
 if run_gate 65; then fail "a green UI checks run whose jobs cannot be read was accepted"; fi
-grep -q 'could not read the jobs of the UI checks run 7505' "$base/out" || fail "unreadable UI jobs not named: $(cat "$base/out")"
-pass "gate: a UI checks run another label started never counts; a green run counts only when its UI job ran green (#1529)"
+grep -q 'could not read the jobs of a UI checks run' "$base/out" || fail "unreadable UI jobs not named: $(cat "$base/out")"
+# A forged name drops nothing: a later red CI run named "UI checks not run: ..." still decides CI ...
+set_runs "$(sha_of 65)" "$(run_json 7501 ci.yml completed success 2026-12-17T10:00:00Z)" \
+  "$(run_json 7506 ci.yml completed failure 2026-12-17T12:00:00Z 1 pull_request "$FORGED")" \
+  "$(run_json 7502 ui-checks.yml completed success 2026-12-17T10:00:00Z 1 workflow_dispatch)" \
+  "$(run_json 7503 script-tests.yml completed success 2026-12-17T10:00:00Z)"
+jobs_file 7506 "$(J 'Test gate (partition 2)' failure)"
+if run_gate 65; then fail "a red CI run with a forged not run name was dropped"; fi
+grep -q 'CI: red (failure)' "$base/out" || fail "the forged-name red CI run is not what decides: $(cat "$base/out")"
+# ... and so does a later red UI run with that name whose UI job ran and failed
+set_runs "$(sha_of 65)" "$(run_json 7501 ci.yml completed success 2026-12-17T10:00:00Z)" \
+  "$(run_json 7502 ui-checks.yml completed success 2026-12-17T10:00:00Z 1 workflow_dispatch)" \
+  "$(run_json 7507 ui-checks.yml completed failure 2026-12-17T12:00:00Z 1 pull_request "$FORGED")" \
+  "$(run_json 7503 script-tests.yml completed success 2026-12-17T10:00:00Z)"
+jobs_file 7507 "$(J "$UIJ" failure)"
+if run_gate 65; then fail "a red UI run with a forged not run name was dropped"; fi
+grep -q 'UI checks (Linux): red (failure)' "$base/out" || fail "the forged-name red UI run is not what decides: $(cat "$base/out")"
+pass "gate: a UI run whose every job was skipped never counts; a green one counts only when its UI job ran green; a forged name drops no run (#1529)"
 
 pr 63
 set_runs "$(sha_of 63)" "$(run_json 7201 ci.yml completed success 2026-12-17T10:00:00Z 1 workflow_dispatch)" \

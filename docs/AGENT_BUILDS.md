@@ -332,11 +332,16 @@ fix round. Now a pull request push starts no UI checks run and runs the light se
 
 The paid review's own `review:approve` label is set with the workflow token, which starts no workflow,
 so it starts no run; on an agent PR the UI checks already ran at that head. Any other label starts a
-UI checks run that runs no job, named `UI checks not run: ...` (`UI_NOT_RUN_PREFIX` in
-`scripts/agent-review-lib.sh`). The review gate and the autopilot leave such a run out of every count,
-so it can neither stand in for a real run nor hide one, and the review gate counts a green UI checks
-run only when its UI checks job ran green in it (`ui_run_ran`; a run whose job was skipped can read as
-green). What gates is unchanged: the review gate requires CI green at the head (the light set on an
+UI checks run that runs no job, named `UI checks not run: ...` for people. The scripts never read
+that name: a run's name (`display_title`) can be a commit message or a PR title, which the branch
+writes, so a name match could drop a red CI run or hide a red UI run. They read the run's jobs
+(`ui_run_state` in `scripts/agent-review-lib.sh`): a completed `ui-checks.yml` run whose every job was
+skipped is not run, and the review gate (`ui_checks_state`) and the autopilot leave it out of their
+counts, so it can neither stand in for a real run nor hide one. Only `ui-checks.yml` runs are looked
+at; every other workflow's runs count as before, whatever their name. The review gate counts a green
+UI checks run only when its UI checks job ran green in it (a run whose job was skipped can read as
+green), and refuses when the jobs of a run it needs cannot be read; the autopilot skips the PR for
+that pass. What gates is unchanged: the review gate requires CI green at the head (the light set on an
 agent head, the full suite on any other) and the UI checks green before a paid review, and the merge
 gate requires the full CI and the UI checks on its gate branch. On a head that is not an agent's
 nothing starts the UI checks or the full suite before its review: start them by hand on the PR's

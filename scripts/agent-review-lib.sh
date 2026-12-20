@@ -130,22 +130,26 @@ red_first_state() { # head sha
 }
 
 # A UI checks run that a label other than review:approve started runs no job (ui-checks.yml on the
-# integration branch, #1529), and its run-name starts with this. The review gate and the autopilot
-# leave such a run out of every count of runs at a head: it is never a UI checks run, green or red.
-UI_NOT_RUN_PREFIX='UI checks not run: '
-# The UI checks job's name (ui-checks.yml). A green UI checks run counts for the review gate only when
-# this job ran in it and succeeded (ui_run_ran).
+# integration branch, #1529). It is told from its JOBS only, never from its name: a run's name
+# (display_title) can be a commit message or a PR title, which the branch writes. The review gate and
+# the autopilot leave a not run UI checks run out of every count at a head, and apply that to
+# ui-checks.yml runs alone. The UI checks job's name in ui-checks.yml:
 UI_JOB_PREFIX='UI checks in the test container'
 
-# Whether a completed, green UI checks run really ran its UI checks job: exit 0 when a job whose name
-# starts with UI_JOB_PREFIX succeeded in it, 1 when none did (a run whose job was skipped, which GitHub
-# can report as green), 2 when the jobs cannot be read or are not a job list.
-ui_run_ran() { # run-id
+# What a completed UI checks run did, from its jobs. Prints one word:
+#   ran      a job whose name starts with UI_JOB_PREFIX succeeded in it
+#   not-run  it has jobs and every one of them was skipped (a label other than review:approve)
+#   other    anything else: the UI job failed, was cancelled or is missing, or the run has no job
+# Returns 1 (prints nothing) when the jobs cannot be read or are not a job list.
+ui_run_state() { # run-id
   local raw
-  raw="$(gh api --paginate "repos/${REPO}/actions/runs/${1}/jobs?filter=latest&per_page=100")" || return 2
-  printf '%s' "$raw" | jq -s -e 'all(.[]; type == "object" and (.jobs | type) == "array") and length > 0' > /dev/null 2>&1 || return 2
-  printf '%s' "$raw" | jq -s -e --arg p "$UI_JOB_PREFIX" 'any(.[].jobs[]; ((.name // "") | startswith($p)) and .conclusion == "success")' > /dev/null 2>&1 || return 1
-  return 0
+  raw="$(gh api --paginate "repos/${REPO}/actions/runs/${1}/jobs?filter=latest&per_page=100")" || return 1
+  printf '%s' "$raw" | jq -s -r -e --arg p "$UI_JOB_PREFIX" 'if length > 0 and all(.[]; type == "object" and (.jobs | type) == "array") then
+      [.[].jobs[]] as $j
+      | if any($j[]; ((.name // "") | startswith($p)) and .conclusion == "success") then "ran"
+        elif ($j | length) > 0 and all($j[]; .conclusion == "skipped") then "not-run"
+        else "other" end
+    else error("not a job list") end' 2> /dev/null
 }
 
 # A merge gate `Merge gate: not ready` marker (scripts/agent-merge-gate.sh) stops the autopilot starting

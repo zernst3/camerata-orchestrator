@@ -128,6 +128,7 @@ api repos/o/r/commits/$H	commit.json
 *repos/o/r/issues/1500/comments*	comments.json
 *repos/o/r/issues?state=open&labels=queue*	night.json
 *repos/o/r/actions/runs/9002/jobs*	jobs.json
+*repos/o/r/actions/runs/*/jobs*	uijobs.json
 run view 9002 *	log.txt
 *repos/o/r/issues/*/events*	events.json
 *actions/artifacts?name=red-first-result-*	artifacts.json
@@ -135,6 +136,8 @@ api repos/o/r --jq .id	repoid.txt
 ROUTES
   echo 123 > "$S/repoid.txt"
   echo '[]' > "$S/events.json"; echo '{"artifacts": []}' > "$S/artifacts.json"
+  # the jobs of any other run: a UI checks run whose UI checks job ran green (#1529)
+  echo '{"jobs": [{"name": "UI checks in the test container (click-throughs, visual report only)", "conclusion": "success"}]}' > "$S/uijobs.json"
 }
 route_first() { # pattern file: put a route ahead of the defaults
   { printf '%s\t%s\n' "$1" "$2"; cat "$S/routes"; } > "$S/routes.new" && mv "$S/routes.new" "$S/routes"
@@ -275,22 +278,44 @@ scenario noui
 { run_obj 1 ci.yml completed success "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 5 ui-checks.yml completed action_required "$RECENT" pull_request; } | wrap_runs > "$S/runs.json"
 ap
 wrote "actions/workflows/ui-checks.yml/dispatches -f ref=$BR" && ! wrote agent-review.yml && pass "no UI checks run at the head: dispatched, no review" || fail "missing UI checks were not dispatched"
-# A UI checks run started by a label other than review:approve ran no job (#1529): green or skipped,
-# it is not a UI checks run at the head, so the UI checks are dispatched and no review starts.
+# A UI checks run started by a label other than review:approve ran no job (#1529). It is told from its
+# jobs (every job skipped), never from its name, which a commit message or a PR title can set: green or
+# skipped, such a run is not a UI checks run at the head, so the UI checks are dispatched, no review.
+echo '{"jobs": [{"name": "UI checks in the test container (click-throughs, visual report only)", "conclusion": "skipped"}]}' > "$base/notrun-jobs.json"
 for c in success skipped; do
   scenario "uinotrun$c"
   { run_obj 1 ci.yml completed success "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"
-    run_obj 5 ui-checks.yml completed "$c" "$RECENT" pull_request | jq '. + {display_title: "UI checks not run: the label autopilot-hold is not review:approve"}'; } | wrap_runs > "$S/runs.json"
+    run_obj 5 ui-checks.yml completed "$c" "$RECENT" pull_request | jq '. + {display_title: "Fix the thing"}'; } | wrap_runs > "$S/runs.json"
+  cp "$base/notrun-jobs.json" "$S/notrun.json"; route_first "*repos/o/r/actions/runs/5/jobs*" notrun.json
   ap
   wrote "actions/workflows/ui-checks.yml/dispatches -f ref=$BR" && ! wrote agent-review.yml \
-    && pass "a run another label started ($c) is not a UI checks run: dispatched, no review" || fail "a not run UI checks run ($c) counted as the UI checks"
+    && pass "a UI run whose every job was skipped ($c) is not a UI checks run: dispatched, no review" || fail "a not run UI checks run ($c) counted as the UI checks"
 done
-# a real run of any event keeps counting, whatever its name
+# A forged name changes nothing: a UI run named "UI checks not run: ..." whose UI job ran green counts,
+# and so does a green CI run with that name (the exclusion is for ui-checks.yml runs, by their jobs).
+FORGED='UI checks not run: forged by a commit message'
 scenario uinamed
 { run_obj 1 ci.yml completed success "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"
-  run_obj 5 ui-checks.yml completed success "$RECENT" pull_request | jq '. + {display_title: "UI checks on 1500/merge"}'; } | wrap_runs > "$S/runs.json"
+  run_obj 5 ui-checks.yml completed success "$RECENT" pull_request | jq --arg t "$FORGED" '. + {display_title: $t}'; } | wrap_runs > "$S/runs.json"
 ap
-! wrote "ui-checks.yml" && wrote agent-review.yml && pass "a green review:approve UI run counts" || fail "a green review:approve UI run did not count"
+! wrote "ui-checks.yml" && wrote agent-review.yml && pass "a green UI run with a forged not run name still counts" || fail "a forged name dropped a green UI run"
+scenario ciforged
+{ run_obj 1 ci.yml completed success "$RECENT" | jq --arg t "$FORGED" '. + {display_title: $t}'
+  run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
+ap
+! wrote "ci.yml" && wrote agent-review.yml && pass "a green CI run with a forged not run name still counts: CI is not dispatched again" || fail "a forged name dropped a CI run"
+scenario ciforgedred
+{ run_obj 9001 ci.yml completed failure "$RECENT" | jq --arg t "$FORGED" '. + {display_title: $t}'
+  run_obj 9002 ci.yml completed failure "$RECENT" | jq --arg t "$FORGED" '. + {display_title: $t}'
+  run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
+ap
+wrote "$FIX_ROUND" && ! wrote "workflows/ci.yml/dispatches" \
+  && pass "CI red twice under a forged not run name: a fix round, CI not dispatched again" || fail "red CI runs with a forged name were dropped: $(cat "$S/writes.log")"
+# the jobs of a completed UI run cannot be read: the PR is skipped, nothing is dispatched
+scenario uijobsunread
+route_first "*repos/o/r/actions/runs/3/jobs*" FAIL
+ap
+no_writes && grep -q 'jobs of UI checks run 3 are unreadable' "$S/out.txt" && pass "unreadable UI run jobs: the PR is skipped" || fail "unreadable UI run jobs were not fail closed: $(cat "$S/out.txt")"
 # UI checks run only after the pre-review of the head approved it (owner, 2026-12-18): with no
 # pre-review yet, missing or red UI checks are not dispatched and the pre-review is
 scenario uiwait
