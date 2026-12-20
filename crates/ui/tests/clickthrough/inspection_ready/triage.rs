@@ -11,17 +11,24 @@
 use serde_json::Value;
 
 use crate::full_app::INSPECTION;
-use crate::support::{get_json, js_str, Seed, Stack};
+use crate::support::{get_json, js_str, Seed, Stack, Strip};
 use crate::token;
 
 /// The rule whose sub-group the test triages.
 const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
+
+/// The hold on a critical or high with no decision (#1133): deciding the row is what clears it, so
+/// the row is one the reviewer decides in the tree like any other. Rows held for any other reason
+/// are left alone.
+const MAJOR_HOLD: &str = "critical_without_decision";
 
 /// One site the test decides, as the server lists it.
 struct Row {
     place: String,
     key: String,
     state: Option<&'static str>,
+    /// Held as a critical with no decision: deciding it takes it off the strip's Held count.
+    held: bool,
 }
 
 /// The state a server row is in, in the strip's vocabulary (`None` is undecided).
@@ -39,7 +46,7 @@ fn state_of(row: &Value) -> Option<&'static str> {
 }
 
 /// The sub-group node of `RULE` the inspection made, and the rows the reviewer can decide in it
-/// (held rows and merged rows are left alone).
+/// (rows held for another reason and merged rows are left alone).
 fn decidable_rows(stack: &Stack) -> (String, Vec<Row>) {
     let tree = get_json(&format!("{}/review/tree", stack.api));
     let subgroup = tree["nodes"]
@@ -58,11 +65,12 @@ fn decidable_rows(stack: &Stack) -> (String, Vec<Row>) {
         .as_array()
         .expect("rows")
         .iter()
-        .filter(|r| r["held"].is_null())
+        .filter(|r| r["held"].is_null() || r["held"] == MAJOR_HOLD)
         .map(|r| Row {
             place: format!("{}:{}", r["path"].as_str().unwrap(), r["line"]),
             key: r["site_key"].as_str().unwrap().to_string(),
             state: state_of(r),
+            held: !r["held"].is_null(),
         })
         .filter(|r| r.state != Some("merged"))
         .collect();
@@ -92,6 +100,14 @@ fn open_tree(stack: &Stack, subgroup: &str, sites: usize) {
 /// Put the cursor on the site at `place` and wait for its detail.
 fn open_site_row(stack: &Stack, place: &str) {
     stack.open_site_detail(place);
+}
+
+/// The strip after `row` moved to `to`: the bucket moves by one and, for a held row, so does Held.
+fn shifted(expected: &mut Strip, row: &Row, to: &str) {
+    expected.shift(row.state, to);
+    if row.held {
+        expected.held -= 1;
+    }
 }
 
 /// The newest record of the decisions file.
@@ -144,7 +160,7 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
     // Keep: one click on Confirmed, no reason asked.
     open_site_row(&stack, &keep.place);
     stack.click("#site-detail-decide-confirmed", "Confirmed");
-    expected.shift(keep.state, "confirmed");
+    shifted(&mut expected, keep, "confirmed");
     stack.assert_shell_counts(&expected);
     let rec = last_decision(&stack);
     assert_eq!(rec["state"], "confirmed", "{rec}");
@@ -192,7 +208,7 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
                 "{label} asks no reason"
             );
         }
-        expected.shift(row.state, state);
+        shifted(&mut expected, row, state);
         stack.assert_shell_counts(&expected);
         let rec = last_decision(&stack);
         assert_eq!(rec["state"], state, "{} {rec}", row.place);
@@ -218,7 +234,7 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
             js_str(&source.place)
         ),
     );
-    expected.shift(source.state, "merged");
+    shifted(&mut expected, source, "merged");
     stack.assert_shell_counts(&expected);
     assert_eq!(
         stack.js("T.count('.site-row')").as_u64().unwrap(),

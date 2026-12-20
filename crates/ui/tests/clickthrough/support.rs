@@ -1946,7 +1946,15 @@ if (!window.__layoutProbe) {
   window.__layoutProbe = true;
   window.__layout = [];
   const t0 = performance.now();
+  window.__layoutT0 = t0;
   let last = '';
+  const scrolls = (el) => {
+    const out = [];
+    for (let a = el; a; a = a.parentElement) {
+      if (a.scrollHeight > a.clientHeight + 1 && a.scrollTop) out.push((a.id || a.className || a.tagName) + '=' + Math.round(a.scrollTop));
+    }
+    return out.join(';') || 'none';
+  };
   const box = (el) => {
     if (!el) return 'absent';
     const r = el.getBoundingClientRect();
@@ -1956,7 +1964,7 @@ if (!window.__layoutProbe) {
     const pane = document.querySelector('.site-detail');
     const now = 'pane ' + box(pane) + ' confirmed ' + box(document.getElementById('site-detail-decide-confirmed')) +
       ' merge ' + box(document.querySelector('.site-detail-merge')) +
-      ' page-scroll ' + Math.round(window.scrollY) + ' pane-scroll ' + (pane ? Math.round(pane.scrollTop) : '-') +
+      ' page-scroll ' + Math.round(window.scrollY) + ' scrolled-ancestors ' + (pane ? scrolls(pane) : '-') +
       ' lines ' + (pane ? pane.querySelectorAll('.site-detail-line').length : 0);
     if (now !== last && window.__layout.length < 200) {
       window.__layout.push(Math.round(performance.now() - t0) + 'ms ' + now);
@@ -1974,7 +1982,14 @@ if (!window.__followProbe) {
   window.__followed = 0;
   const original = Element.prototype.scrollIntoView;
   Element.prototype.scrollIntoView = function (...args) {
-    if (this.classList && this.classList.contains('focused')) window.__followed += 1;
+    if (this.classList && this.classList.contains('focused')) {
+      window.__followed += 1;
+      if (window.__layout && window.__layoutT0 !== undefined && window.__layout.length < 200) {
+        const r = this.getBoundingClientRect();
+        window.__layout.push(Math.round(performance.now() - window.__layoutT0) + 'ms FOLLOW on ' + this.tagName +
+          '.' + this.className + ' at ' + [r.left, r.top, r.width, r.height].map(Math.round).join(','));
+      }
+    }
     return original.apply(this, args);
   };
 }
