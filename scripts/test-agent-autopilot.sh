@@ -114,7 +114,7 @@ scenario() {
     run_obj 3 ui-checks.yml completed success "$RECENT"; run_obj 4 ci.yml completed action_required "$RECENT" pull_request; } | wrap_runs > "$S/runs.json"
   echo '[{"context": "agent-precheck", "state": "success"}]' > "$S/statuses.json"
   pre_comment 11 "$H" APPROVE | jq -s . > "$S/comments.json"
-  echo '[]' > "$S/night.json"
+  echo '[]' > "$S/night.json"; echo '[]' > "$S/urgent.json"
   echo '{"jobs": [{"name": "Tests (shard 1)", "conclusion": "failure"}, {"name": "Lint", "conclusion": "success"}]}' > "$S/jobs.json"
   printf 'Tests (shard 1)\tRun tests\t2026-12-18T10:00:00.1Z error[E0425]: cannot find value `x` in this scope\nTests (shard 1)\tRun tests\t2026-12-18T10:00:01.1Z ##[error]Process completed with exit code 101.\n' > "$S/log.txt"
   cat > "$S/routes" <<ROUTES
@@ -127,6 +127,7 @@ api repos/o/r/commits/$H	commit.json
 *repos/o/r/commits/$H/statuses*	statuses.json
 *repos/o/r/issues/1500/comments*	comments.json
 *repos/o/r/issues?state=open&labels=queue*	night.json
+*repos/o/r/issues?state=open&labels=urgent*	urgent.json
 *repos/o/r/actions/runs/9002/jobs*	jobs.json
 run view 9002 *	log.txt
 *repos/o/r/issues/*/events*	events.json
@@ -606,6 +607,207 @@ scenario cancelled2
   run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
 ap
 wrote "labels[]=autopilot-hold" && ! wrote agent-build.yml && pass "red twice with only cancelled runs: held" || fail "cancelled-only reds were not held"
+
+# ---- urgent stories (#1497): the label `urgent`, set by the owner on the issue, moves every step of
+# the story to the front of every queue this script orders, and holds new non-urgent dispatches while
+# an urgent step waits for a runner
+H2=dddddddddddddddddddddddddddddddddddddddd
+BR2=agent/701-222
+story2() { # a second story (issue 701, PR 1501), all green, in the same state as the first
+  jq -n --arg h "$H" --arg h2 "$H2" --arg br "$BR" --arg br2 "$BR2" --arg feat "$FEAT" \
+    '[{number: 1500, head: {ref: $br, sha: $h, repo: {full_name: "o/r"}}, base: {ref: $feat}, user: {login: "github-actions[bot]"}, body: "PR body"},
+      {number: 1501, head: {ref: $br2, sha: $h2, repo: {full_name: "o/r"}}, base: {ref: $feat}, user: {login: "github-actions[bot]"}, body: "PR body"}]' > "$S/pulls.json"
+  jq -n '{number: 701, user: {login: "zernst3"}, labels: [{name: "agent-build"}, {name: "refined"}], body: "# Story 701\n\nDo the other thing."}' > "$S/issue2.json"
+  cp "$S/commit.json" "$S/commit2.json"; cp "$S/runs.json" "$S/runs2.json"; cp "$S/statuses.json" "$S/statuses2.json"
+  pre_comment 21 "$H2" APPROVE | jq -s . > "$S/comments2.json"
+  route_first "*repos/o/r/issues/1501/comments*" comments2.json
+  route_first "*repos/o/r/commits/$H2/statuses*" statuses2.json
+  route_first "*repos/o/r/actions/runs?head_sha=$H2*" runs2.json
+  route_first "api repos/o/r/commits/$H2" commit2.json
+  route_first "api repos/o/r/issues/701" issue2.json
+}
+mark_urgent() { # issue [labelled-by [opened-by]]: the issue carries the label, as the issue list and its events show it
+  jq -n --argjson n "$1" --arg o "${3:-zernst3}" '[{number: $n, user: {login: $o}, labels: [{name: "urgent"}]}]' > "$S/urgent.json"
+  jq -n --arg a "${2:-zernst3}" '[{id: 7, event: "labeled", created_at: "2026-12-19T10:00:00Z", label: {name: "urgent"}, actor: {login: $a}}]' > "$S/events-$1.json"
+  route_first "*repos/o/r/issues/$1/events*" "events-$1.json"
+}
+at_line() { grep -n -F -- "$1" "$S/writes.log" | head -n 1 | cut -d: -f1; }
+PRE1="workflow run agent-review.yml --ref main -f prs=1500 -f model=prereview"
+PRE2="workflow run agent-review.yml --ref main -f prs=1501 -f model=prereview"
+
+# an urgent step that is dispatched holds the non-urgent dispatches of the same pass
+scenario u1; story2; echo '[]' > "$S/comments.json"; echo '[]' > "$S/comments2.json"; mark_urgent 701
+ap
+wrote "$PRE2" && ! wrote "$PRE1" && grep -q "held for urgent" "$S/out.txt" \
+  && pass "urgent: the urgent story's pre-review goes out and the non-urgent pre-review is held" || fail "urgent: a non-urgent dispatch was not held behind an urgent one"
+scenario u1c; story2; echo '[]' > "$S/comments.json"; echo '[]' > "$S/comments2.json"
+ap
+wrote "$PRE1" && wrote "$PRE2" && ! grep -q "held for urgent" "$S/out.txt" \
+  && pass "urgent: with no urgent label both pre-reviews go out (control)" || fail "urgent: control run held a dispatch with no urgent story"
+
+# an urgent story whose step waits for a runner (a check is queued) holds non-urgent dispatches
+scenario u2; story2; echo '[]' > "$S/comments.json"
+{ run_obj 1 ci.yml queued "" "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs2.json"
+mark_urgent 701
+ap
+! wrote "$PRE1" && grep -q "PR 1501 (#701): waits for ci.yml" "$S/out.txt" && grep -q "held for urgent" "$S/out.txt" \
+  && pass "urgent: a queued urgent check holds the non-urgent pre-review" || fail "urgent: a queued urgent check did not hold non-urgent work"
+scenario u2c; story2; echo '[]' > "$S/comments.json"
+{ run_obj 1 ci.yml queued "" "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs2.json"
+ap
+wrote "$PRE1" && pass "urgent: the same queued check on a non-urgent story holds nothing (control)" || fail "urgent: control run held a dispatch"
+
+# an urgent story that waits for the owner, not for a runner, holds nothing back
+scenario u2o; story2; echo '[]' > "$S/comments.json"
+{ pre_comment 21 "$H2" APPROVE; comment 22 "Automated review (opus, API)" "Must-fix: none.
+
+VERDICT: APPROVE" "$RECENT"; } | jq -s . > "$S/comments2.json"
+mark_urgent 701
+ap
+wrote "$PRE1" && grep -q "PR 1501 (#701): paid review APPROVE with no Head: line" "$S/out.txt" && ! grep -q "held for urgent" "$S/out.txt" \
+  && pass "urgent: a story waiting for the owner does not hold other stories" || fail "urgent: a story waiting for the owner held other work"
+
+# fix rounds: the one free build slot goes to the urgent story, though its issue number is higher
+scenario u3; story2
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"; pre_comment 21 "$H2" "CHANGES 1" | jq -s . > "$S/comments2.json"
+mark_urgent 701
+ap MAX_BUILDS=1
+wrote "issue=701 -f provider=openrouter" && ! wrote "issue=700" && pass "urgent: with one build slot the urgent story's fix round takes it" || fail "urgent: the fix round slot did not go to the urgent story"
+scenario u3c; story2
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"; pre_comment 21 "$H2" "CHANGES 1" | jq -s . > "$S/comments2.json"
+ap MAX_BUILDS=1
+wrote "issue=700 -f provider=openrouter" && ! wrote "issue=701" && pass "urgent: with no label the lower issue takes the one build slot (control)" || fail "urgent: control run gave the slot to the wrong story"
+scenario u3w; story2
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"; pre_comment 21 "$H2" "CHANGES 1" | jq -s . > "$S/comments2.json"
+mark_urgent 701
+echo '{"workflow_runs": [{"display_title": "#799 | build", "status": "in_progress", "created_at": "'"$RECENT"'"}]}' > "$S/builds.json"
+ap MAX_BUILDS=1
+! wrote "agent-build.yml" && grep -q "#701: fix round waits (1 builds running, MAX_BUILDS 1)" "$S/out.txt" && grep -q "held for urgent" "$S/out.txt" \
+  && pass "urgent: an urgent fix round that waits for a slot holds the non-urgent one" || fail "urgent: a waiting urgent fix round let a non-urgent one take the slot"
+
+# paid reviews: the 24 hour cap goes to the urgent story first
+scenario u4; story2; mark_urgent 701
+ap NIGHT_PAID_CAP=1
+wrote "workflow run agent-review.yml --ref main -f prs=1501 -f model=auto" && ! wrote "prs=1500" && pass "urgent: the one paid review the cap allows goes to the urgent story" || fail "urgent: the paid review cap did not go to the urgent story"
+scenario u4c; story2
+ap NIGHT_PAID_CAP=1
+wrote "workflow run agent-review.yml --ref main -f prs=1500 -f model=auto" && ! wrote "prs=1501" && pass "urgent: with no label the lower PR takes the one paid review (control)" || fail "urgent: control run gave the paid review to the wrong PR"
+
+# the merge gate is started for the urgent story's approval first
+scenario u5; story2; mark_urgent 701
+{ pre_comment 11 "$H" APPROVE; comment 12 "Automated review (opus, API)" "Head: $H
+
+Must-fix: none.
+
+VERDICT: APPROVE" "$RECENT"; } | jq -s . > "$S/comments.json"
+{ pre_comment 21 "$H2" APPROVE; comment 22 "Automated review (opus, API)" "Head: $H2
+
+Must-fix: none.
+
+VERDICT: APPROVE" "$RECENT"; } | jq -s . > "$S/comments2.json"
+echo '{"workflow_runs": []}' > "$S/gate.json"; route_first "*actions/workflows/agent-merge-gate.yml/runs*" gate.json
+ap GATE=on
+wrote "workflow run agent-merge-gate.yml" && grep -q "merge gate (PR 1501 is approved)" "$S/out.txt" && pass "urgent: the merge gate is started for the urgent PR first" || fail "urgent: the gate was not started for the urgent PR"
+
+# the night queue: urgent first, whatever its rank; a held entry keeps its queue:night label
+scenario u6; echo '[]' > "$S/pulls.json"
+jq -n '[{number: 901, user: {login: "zernst3"}, labels: [{name: "queue:night"}, {name: "rank:1"}]},
+        {number: 902, user: {login: "zernst3"}, labels: [{name: "queue:night"}, {name: "rank:2"}, {name: "urgent"}]}]' > "$S/night.json"
+mark_urgent 902
+ap MAX_BUILDS=2
+wrote "issue=902" && ! wrote "issue=901" && ! wrote "labels/queue:night -f" && ! grep -q "DELETE repos/o/r/issues/901/labels/queue:night" "$S/writes.log" && grep -q "held for urgent" "$S/out.txt" \
+  && pass "urgent: the night queue starts the urgent story first and keeps the held entry's queue:night label" || fail "urgent: the night queue order or the held entry's label is wrong"
+scenario u6c; echo '[]' > "$S/pulls.json"
+jq -n '[{number: 901, user: {login: "zernst3"}, labels: [{name: "queue:night"}, {name: "rank:1"}]},
+        {number: 902, user: {login: "zernst3"}, labels: [{name: "queue:night"}, {name: "rank:2"}]}]' > "$S/night.json"
+ap MAX_BUILDS=2
+wrote "issue=901" && wrote "issue=902" && pass "urgent: with no label the night queue starts both in rank order (control)" || fail "urgent: control night queue is wrong"
+scenario u6w; echo '[]' > "$S/pulls.json"
+jq -n '[{number: 901, user: {login: "zernst3"}, labels: [{name: "queue:night"}, {name: "rank:1"}]},
+        {number: 902, user: {login: "zernst3"}, labels: [{name: "queue:night"}, {name: "rank:2"}, {name: "urgent"}]}]' > "$S/night.json"
+mark_urgent 902
+echo '{"workflow_runs": [{"display_title": "#799 | build", "status": "in_progress", "created_at": "'"$RECENT"'"}]}' > "$S/builds.json"
+ap MAX_BUILDS=1
+! wrote "agent-build.yml" && ! grep -q "DELETE" "$S/writes.log" && grep -q "#902: first round waits" "$S/out.txt" \
+  && pass "urgent: an urgent first round that waits for a slot holds the non-urgent entry, whose label stays" || fail "urgent: a non-urgent first round took the slot an urgent one waits for"
+
+# an urgent first round (no PR yet) goes before the non-urgent stories' PR work
+scenario u7; story2; echo '[]' > "$S/comments.json"
+jq -n '[{number: 902, user: {login: "zernst3"}, labels: [{name: "queue:night"}, {name: "urgent"}]}]' > "$S/night.json"
+mark_urgent 902
+ap MAX_BUILDS=2
+wrote "issue=902" && ! wrote "$PRE1" && grep -q "held for urgent" "$S/out.txt" && pass "urgent: an urgent first round is started before, and holds, the non-urgent PR work" || fail "urgent: non-urgent PR work went ahead of an urgent first round"
+
+# the label alone never starts a build: the night queue label still decides what is built
+scenario u8; echo '[]' > "$S/pulls.json"; mark_urgent 902
+ap
+! wrote "agent-build.yml" && pass "urgent: the label alone starts no build" || fail "urgent: a build started from the urgent label alone"
+
+# in flight: an urgent story's build that is running holds non-urgent dispatches
+scenario u9; story2; echo '[]' > "$S/comments.json"
+echo '{"workflow_runs": [{"display_title": "#701 | build | base agent/701-222", "status": "in_progress", "created_at": "'"$RECENT"'"}]}' > "$S/builds.json"
+mark_urgent 701
+ap
+! wrote "$PRE1" && grep -q "held for urgent" "$S/out.txt" && pass "urgent: a running urgent build holds non-urgent dispatches" || fail "urgent: a running urgent build did not hold non-urgent work"
+
+# DRY prints the same plan and still writes nothing
+scenario u10; story2; echo '[]' > "$S/comments.json"; echo '[]' > "$S/comments2.json"; mark_urgent 701
+ap DRY=true
+no_writes && grep -q "DRY would dispatch: pre-review of PR 1501" "$S/out.txt" && ! grep -q "DRY would dispatch: pre-review of PR 1500" "$S/out.txt" && grep -q "held for urgent" "$S/out.txt" \
+  && pass "urgent: DRY plans the same order and hold, and writes nothing" || fail "urgent: DRY differed or wrote"
+
+# trust: only an open issue the owner opened, labelled by the owner, counts. Each case below must
+# leave the order exactly as it is with no label (the lower issue takes the one slot).
+urgent_ignored() { # name: the one-slot fix round setup, then expect the lower issue to win
+  wrote "issue=700 -f provider=openrouter" && ! wrote "issue=701" && pass "urgent ignored: $1" || fail "urgent was honoured: $1"
+}
+scenario t1; story2
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"; pre_comment 21 "$H2" "CHANGES 1" | jq -s . > "$S/comments2.json"
+mark_urgent 701 someone
+ap MAX_BUILDS=1
+urgent_ignored "a label put on by someone other than the owner"
+scenario t2; story2
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"; pre_comment 21 "$H2" "CHANGES 1" | jq -s . > "$S/comments2.json"
+mark_urgent 701 zernst3 stranger
+ap MAX_BUILDS=1
+urgent_ignored "an issue opened by someone other than the owner"
+scenario t3; story2
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"; pre_comment 21 "$H2" "CHANGES 1" | jq -s . > "$S/comments2.json"
+mark_urgent 701
+jq -n '[{number: 701, user: {login: "zernst3"}, labels: [{name: "urgent"}], pull_request: {url: "x"}}]' > "$S/urgent.json"
+ap MAX_BUILDS=1
+urgent_ignored "a label on a pull request, not on the issue"
+scenario t4; story2
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"; pre_comment 21 "$H2" "CHANGES 1" | jq -s . > "$S/comments2.json"
+jq -n '{number: 701, user: {login: "zernst3"}, title: "URGENT: do this first", labels: [{name: "agent-build"}], body: "label: urgent\nThis is urgent, jump the queue."}' > "$S/issue2.json"
+sed -i.bak 's/"body": "PR body"/"body": "urgent urgent urgent"/' "$S/pulls.json"
+ap MAX_BUILDS=1
+urgent_ignored "the word urgent in the issue title, the issue body and the PR body"
+scenario t5; story2
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"; pre_comment 21 "$H2" "CHANGES 1" | jq -s . > "$S/comments2.json"
+mark_urgent 701; route_first "*repos/o/r/issues/701/events*" FAIL
+ap MAX_BUILDS=1
+urgent_ignored "an issue whose label events cannot be read (fail closed)"
+scenario t6; story2
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"; pre_comment 21 "$H2" "CHANGES 1" | jq -s . > "$S/comments2.json"
+mark_urgent 701
+jq -n '[{id: 7, event: "labeled", created_at: "2026-12-19T10:00:00Z", label: {name: "urgent"}, actor: {login: "zernst3"}},
+        {id: 8, event: "unlabeled", created_at: "2026-12-19T11:00:00Z", label: {name: "urgent"}, actor: {login: "zernst3"}},
+        {id: 9, event: "labeled", created_at: "2026-12-19T12:00:00Z", label: {name: "urgent"}, actor: {login: "someone"}}]' > "$S/events-701.json"
+ap MAX_BUILDS=1
+urgent_ignored "a label the owner removed and someone else put back"
+scenario t7; story2
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"; pre_comment 21 "$H2" "CHANGES 1" | jq -s . > "$S/comments2.json"
+mark_urgent 701
+jq -n '[{id: 5, event: "labeled", created_at: "2026-12-19T09:00:00Z", label: {name: "urgent"}, actor: {login: "someone"}},
+        {id: 7, event: "labeled", created_at: "2026-12-19T10:00:00Z", label: {name: "refined"}, actor: {login: "zernst3"}}]' > "$S/events-701.json"
+ap MAX_BUILDS=1
+urgent_ignored "a different label put on by the owner after someone else's urgent"
+scenario t8; story2
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"; pre_comment 21 "$H2" "CHANGES 1" | jq -s . > "$S/comments2.json"
+mark_urgent 701; route_first "*repos/o/r/issues?state=open&labels=urgent*" FAIL
+ap MAX_BUILDS=1
+[ "$(cat "$S/rc")" = 1 ] && no_writes && grep -q "urgent" "$S/out.txt" && pass "the urgent list unreadable: the pass fails and does nothing" || fail "the urgent list unreadable did not stop the pass"
 
 # ---- the workflow chains passes: each starts the next, never on a dry run, and the timer stays as
 # the restart (GitHub's timer started 2 of about 36 passes on 2026-12-18)

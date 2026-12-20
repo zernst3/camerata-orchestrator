@@ -527,7 +527,8 @@ the owner in this repository, one step per pass:
    dispatch GitHub refuses (the workflow disabled) is not tried again in that pass. It leaves no run
    and no comment, so nothing counts it toward a hold. The same goes for a refused check dispatch.
 4. Issues labeled `queue:night`, `refined` and `agent-build` with no open agent PR get a first round on
-   `feat/audit-report-export`, lowest `rank:<n>` label first, then by issue number.
+   `feat/audit-report-export`, urgent stories first (see "Urgent stories"), then the lowest `rank:<n>`
+   label, then by issue number.
 
 A fix brief goes at the top of the issue as `## ROUND <N> FIXES for PR <pr> (autopilot, head <sha9>)`,
 written once per PR and head, only on issues the owner opened. Model and log text in it is escaped as
@@ -550,6 +551,48 @@ holds paid reviews once that many were started in the last 24 hours. `MAX_ROUNDS
 story: a seventh brief labels the issue `autopilot-hold` instead. A head whose commit date is in the
 future is held (every per-head count is time since that date). A first round takes `queue:night` off
 the issue before it is dispatched, so a story whose PR merged never gets a second first round.
+
+### Urgent stories
+
+An issue labeled `urgent` jumps the queue, and so does every step of its story (the checks, the
+pre-review, the fix rounds, the paid review and the merge gate), because the pass works per issue. The
+label is the only way to mark one. It counts only when all of these hold (`urgent_issues` in
+`scripts/agent-review-lib.sh`): the issue is open, is not a pull request and was opened by the owner;
+it carries the label now; and the latest `labeled` event for `urgent` names the owner as the actor.
+Text never marks a story urgent: not the word in an issue or PR title, body or comment, not a label on
+a pull request, not a label put on by the Actions bot or by anyone but the owner (or put back by
+someone else after the owner took it off). An issue whose label events cannot be read is not urgent;
+an issue list that cannot be read ends the pass, so nothing is dispatched out of order.
+
+What the label changes, in every queue the scripts order:
+
+- **Pass order.** Each pass steps the PRs of urgent stories first, then the urgent entries of the night
+  queue, then every other PR, then the rest of the night queue. So an urgent story's check, pre-review,
+  fix round or paid review is dispatched before any other, and it gets the free build slot
+  (`AUTOPILOT_MAX_BUILDS`) and the paid review cap (`AUTOPILOT_PAID_CAP`) first. In the night queue
+  urgent comes before `rank:<n>`.
+- **Hold.** While an urgent story has a step waiting for a runner, the pass dispatches nothing for a
+  story that is not urgent and prints `held for urgent`, so the next free runner goes to the urgent step.
+  A step is waiting when a check, review or build of the urgent story is queued or running; when the
+  pass has just dispatched one; or when it could not (no free build slot, the paid cap, the merge gate
+  queued for it). A story waiting for the owner (a paid APPROVE with no `Head:` line, a Fable final,
+  `needs-po`, `autopilot-hold`) holds nothing, so one urgent story the owner has not answered never
+  stalls the rest. A held first round keeps its `queue:night` label and is started on a later pass.
+  The hold is on dispatching: a status, a brief or a label still gets written.
+- **Merge gate.** The gate takes the urgent PRs first in a batch, then the oldest. A PR that was red in
+  a batch once goes alone. When an urgent PR is ready, only the urgent PRs compete for that place, so a
+  non-urgent retry never goes ahead of an urgent PR that has not been tried. The gate reads the same urgent list
+  and fails closed (nothing pushed) when it cannot be read.
+
+The label never starts a build: `queue:night` still decides what is built, and `urgent` only moves it up.
+Adding the label also makes a gate `not ready` marker stale (a label changed), so a head the gate
+refused is looked at again.
+
+GitHub's own queue for hosted runners cannot be reordered from here. The concurrency documentation
+describes a first in, first out queue and no priority, so a run that is already queued stays where it
+is. Priority comes from what the pass chooses to dispatch, and the hold above keeps non-urgent work
+from joining the queue ahead of the urgent step. Not done: cancelling queued non-urgent check runs
+while an urgent step waits; the pass would have to cancel its own dispatches and dispatch them again.
 
 **The token.** The job holds `contents: read` only. Both gates require the owner as the actor, so the
 pass dispatches and writes with the secret `AUTOPILOT_TOKEN`: a fine-grained token of the owner for
@@ -576,7 +619,8 @@ stacked PRs from before one PR per story), and:
 - Red first is success when the issue is labeled `check:script`, by the review gate's own rule
   (`red_first_state` in `scripts/agent-review-lib.sh`; a stacked round uses its first round's head).
 
-The newest PR per issue is taken, oldest issue first, up to `GATE_MAX_BATCH` (repository variable,
+The newest PR per issue is taken, urgent stories first (the issue labeled `urgent` by the owner, see
+"Urgent stories" under the autopilot) and then the oldest issue, up to `GATE_MAX_BATCH` (repository variable,
 default 4, at most 8). A PR with a paid review of its current head that is not ready gets a
 `Merge gate: not ready` comment for that head (with `Head:` on its third line), and the autopilot does
 not start the gate for that head again while the marker holds. Most reasons clear without a new head,
