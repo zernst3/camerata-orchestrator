@@ -162,6 +162,11 @@ else
         "light set" | "full suite") first_line="${first_line} | CI: ${ci_kind}" ;;
       esac
     fi
+    # A fix or merge round names the earlier head its round diff started from (#1480). Only a sha is taken.
+    if [ -n "${INPUT_DIR:-}" ] && [ -s "${INPUT_DIR}/pr-${n}/prev-head-sha.txt" ]; then
+      prev_head="$(head -n1 "${INPUT_DIR}/pr-${n}/prev-head-sha.txt" 2> /dev/null | tr -d '\r' || true)"
+      if [[ "$prev_head" =~ ^[0-9a-f]{40}$ ]]; then first_line="${first_line} | earlier head: ${prev_head}"; fi
+    fi
     if [ -n "${INPUT_DIR:-}" ] && [ -s "${INPUT_DIR}/allow-red-reason.txt" ]; then
       first_line="${first_line} | allow_red: $(head -c 300 "${INPUT_DIR}/allow-red-reason.txt" | head -n1 | iconv -c -f UTF-8 -t UTF-8 | sed "s/@/@${zwsp}/g")"
     fi

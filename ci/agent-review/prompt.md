@@ -23,9 +23,11 @@ environments, credentials or keys, and never reach the network.
 - That folder has one `pr-<n>` folder per PR: `meta.txt` (base branch, head sha, age, linked
   issues), `title.txt`, `body.md` (the PR body), `brief-<issue>.md` (each linked issue's body: that
   is the brief the PR must do; a one-line note instead when the issue was left out),
-  `round-kind.txt` (`first round`, `fix round N` or `merge round`) and, in a fix or merge round,
-  `round-diff.patch` (the new head against the previous round's head: review this first),
-  `earlier-reviews.md` (the review comments of the issue's earlier PRs), `issue-<issue>-comments.md`
+  `round-kind.txt` (`first round`, `fix round in this PR against <sha>`, `fix round N` or
+  `merge round`, with a reason in brackets when the round diff or its size is not trusted) and, in a
+  fix or merge round, `round-diff.patch` (the new head against the previous round's head: review this
+  first), `earlier-reviews.md` (the earlier verdict of a fix round pushed onto this PR, then the review
+  comments of the issue's earlier PRs), `issue-<issue>-comments.md`
   and `comments.md` (round history and earlier reviews; a line
   `comment by <login> left out` stands for a comment from anyone but the owner or the Actions bot),
   `ci.txt` (the workflow results, statuses and checks at the head sha), `base-ci.txt` (the same
@@ -50,10 +52,11 @@ environments, credentials or keys, and never reach the network.
 5. No em dashes and no serial commas in any text the PR adds (code comments, docs, messages, the PR
    body). No client or prospect names, no pricing and no absolute path from a person's home folder
    in anything public.
-6. A round-N PR closes every must-fix from the earlier rounds. Each round is a new PR, so the earlier
-   verdicts are in `earlier-reviews.md` (the review comments of the issue's earlier PRs; a one-line
-   `no earlier reviews` when there are none), with the issue comments and `comments.md` as more
-   history.
+6. A round-N PR closes every must-fix from the earlier rounds. A fix round is pushed onto the same
+   PR, so the earlier verdict is the first section of `earlier-reviews.md` (`Earlier round in this
+   PR`, naming the head it reviewed); an older story had a PR per round, whose review comments follow
+   (a one-line `no earlier reviews` when there are none), with the issue comments and `comments.md`
+   as more history.
    In a fix round, check each earlier must-fix first and say for each whether it is fixed.
    Check each numbered must-fix against the diff, one by one.
 7. The PR merges cleanly: read `merge-tree.txt`. If it reports a conflict, name the conflicting

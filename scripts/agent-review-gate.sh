@@ -238,6 +238,36 @@ keep_trusted_review_comments() {
       end'
 }
 
+# The earlier round of a fix round pushed onto the same PR (#1480): the latest verdict the Actions bot
+# posted on this PR for another head. A verdict is a bot comment whose first line starts with
+# "Automated review (" (a paid review) or, only when the run is itself a pre-review, "Pre-review (" (a
+# pre-review is never an earlier round of a paid review, #1419), whose first line does not say HEAD MOVED
+# (that review was not counted) and whose line 3 is exactly "Head: <40 hex>" (where publish writes it;
+# the same line anywhere else is model text). A comment by anyone else is ignored, whatever it says.
+# Prints the head sha of that verdict and writes its body to body-file, or prints nothing when there is
+# none. Fails (returns 1) when the comments cannot be read or are not a comment list: the caller then
+# reviews a first round (fail closed).
+earlier_verdict_in_pr() { # pr current-head-sha pre-reviews-count(yes|no) body-file
+  local raw sel head
+  raw="$(gh api --paginate "repos/${REPO}/issues/${1}/comments")" || return 1
+  sel="$(printf '%s' "$raw" | jq -s -c -e --arg head "$2" --arg pre "$3" 'if length > 0 and all(.[]; type == "array")
+      and all(.[][]; type == "object")
+    then [.[][] | select((.user.login // "") == "github-actions[bot]")
+          | ((.body // "") | tostring | gsub("\r"; "") | split("\n")) as $l
+          | ($l[0] // "") as $first
+          | select(($first | startswith("Automated review (")) or ($pre == "yes" and ($first | startswith("Pre-review ("))))
+          | select(($first | contains("HEAD MOVED")) | not)
+          | select(($l[1] // "") == "" and (($l[2] // "") | test("^Head: [0-9a-f]{40}$")))
+          | {id: (.id // 0), at: (.created_at // ""), head: ($l[2] | .[6:]), body: (.body // "")}
+          | select(.head != $head)]
+         | sort_by(.at, .id) | [last]
+    else error("not a comment list") end' 2> /dev/null)" || return 1
+  head="$(printf '%s' "$sel" | jq -r '.[0].head // ""')" || return 1
+  [ -z "$head" ] || [[ "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+  printf '%s' "$sel" | jq -r '.[0].body // ""' > "$4" || return 1
+  printf '%s\n' "$head"
+}
+
 one_line() { # name value
   case "$2" in *$'\n'* | *$'\r'*) refuse "$1 must be one line" ;; esac
 }
@@ -420,11 +450,38 @@ for n in $prs; do
       fable_why="label ${fable_label} on issue #${i}"
     fi
   done
+  # The earlier round inside this PR (#1480): with one PR per story a fix round pushes onto the same PR,
+  # so the latest earlier verdict of the Actions bot on it (see earlier_verdict_in_pr) is the previous
+  # round. A pre-review run counts earlier pre-reviews and paid reviews; a paid review counts paid ones.
+  # Comments that cannot be read or parsed give a first round, on the first-round model (fail closed):
+  # never a fix round with no must-fix list, and never the Replaces PR or ROUND N FIXES path below, which
+  # would skip a verdict this PR may hold.
+  count_pre=no; [ "$MODEL" != prereview ] || count_pre=yes
+  same_head=""; same_unreadable=no
+  if same_head="$(earlier_verdict_in_pr "$n" "$head_sha" "$count_pre" "${dir}/earlier-verdict.md")"; then
+    if [ -n "$same_head" ]; then
+      {
+        echo "## Earlier round in this PR #${n} (head ${same_head})"
+        echo
+        echo "The latest verdict of the Actions bot on this PR for another head. Its must-fix list is the one to check."
+        echo
+        cat "${dir}/earlier-verdict.md"
+        echo
+        if [ "$earlier_found" = yes ]; then cat "${dir}/earlier-reviews.md"; fi
+      } > "${dir}/earlier-reviews.new"
+      mv "${dir}/earlier-reviews.new" "${dir}/earlier-reviews.md"
+      earlier_found=yes
+    fi
+  else
+    same_head=""; same_unreadable=yes
+  fi
+  rm -f "${dir}/earlier-verdict.md"
   if [ "$earlier_found" = no ]; then echo "no earlier reviews" > "${dir}/earlier-reviews.md"; fi
 
-  # What kind of round is this (#1422)? A merge round (a new PR that says it replaces an earlier one)
-  # counts as a fix round and is diffed against the replaced PR's last head; so is a PR whose issue has a
-  # ROUND N FIXES section (N of 2 or more), against the latest earlier PR of that issue.
+  # What kind of round is this (#1422)? A fix round in this PR (above) is diffed against the head of its
+  # earlier verdict. Otherwise a merge round (a new PR that says it replaces an earlier one) counts as a
+  # fix round and is diffed against the replaced PR's last head; so is a PR whose issue has a ROUND N
+  # FIXES section (N of 2 or more), against the latest earlier PR of that issue.
   # A merge round is recognised only by a line that is exactly "Replaces PR <n>" (a trailing period
   # allowed) in the body of a PR opened by the bot or the owner; prose that happens to say "replaces"
   # is not one.
@@ -432,8 +489,12 @@ for n in $prs; do
   if printf '%s' "$pr_json" | pr_qualifies "$owner"; then
     replaced="$(printf '%s' "$pr_json" | jq -r '.body // ""' | tr -d '\r' | grep -E '^Replaces PR [0-9]{1,9}\.?$' | head -n 1 | grep -oE '[0-9]+' || true)"
   fi
-  round_kind="first round"; prev_pr=""
-  if [ -n "$replaced" ] && [ "$replaced" != "$n" ]; then
+  round_kind="first round"; prev_pr=""; prev_sha=""
+  if [ "$same_unreadable" = yes ]; then
+    round_kind="first round (the comments of #${n} could not be read or parsed to find an earlier round, so the first-round model reviews it all)"
+  elif [ -n "$same_head" ]; then
+    round_kind="fix round in this PR against ${same_head}"; prev_pr="$n"; prev_sha="$same_head"
+  elif [ -n "$replaced" ] && [ "$replaced" != "$n" ]; then
     round_kind="merge round"; prev_pr="$replaced"
   elif [ -n "$fix_round" ]; then
     if [ "$prev_cand" -gt 0 ]; then
@@ -444,11 +505,13 @@ for n in $prs; do
   fi
   round_ok=no
   if [ -n "$prev_pr" ]; then
-    prev_json="$(gh api "repos/${REPO}/pulls/${prev_pr}")" || refuse "could not read the previous round PR #${prev_pr} of #${n}"
-    printf '%s' "$prev_json" | pr_qualifies "$owner" \
-      || refuse "#${n} says it replaces PR #${prev_pr}, which is not a PR of this repository opened by the Actions bot or ${owner}"
-    prev_sha="$(printf '%s' "$prev_json" | jq -r '.head.sha // empty')"
-    [[ "$prev_sha" =~ ^[0-9a-f]{40}$ ]] || refuse "the previous round PR #${prev_pr} of #${n} has an odd head sha"
+    if [ "$prev_pr" != "$n" ]; then
+      prev_json="$(gh api "repos/${REPO}/pulls/${prev_pr}")" || refuse "could not read the previous round PR #${prev_pr} of #${n}"
+      printf '%s' "$prev_json" | pr_qualifies "$owner" \
+        || refuse "#${n} says it replaces PR #${prev_pr}, which is not a PR of this repository opened by the Actions bot or ${owner}"
+      prev_sha="$(printf '%s' "$prev_json" | jq -r '.head.sha // empty')"
+      [[ "$prev_sha" =~ ^[0-9a-f]{40}$ ]] || refuse "the previous round PR #${prev_pr} of #${n} has an odd head sha"
+    fi
     # The round's line count is trusted only when it is the diff the reviewer reads: the previous head must
     # be an ancestor of this head (then the compare's three dots and the round diff's two dots agree), and
     # the answer must hold every file (the API lists 300 at most). Otherwise the more thorough review runs.
@@ -459,9 +522,7 @@ for n in $prs; do
                   ($f | map(select(.filename | test($t) | not)) | map((.additions // 0) + (.deletions // 0)) | add // 0 | tostring)]
                | join(" ")
           else error("not a compare result") end' 2> /dev/null)" || cmp_out=""
-    printf '%s\n' "$prev_pr" > "${dir}/prev-pr.txt"
-    printf '%s\n' "$prev_sha" > "${dir}/prev-head-sha.txt"
-    untrusted=""
+    untrusted=""; ancestor=no
     if [ -z "$cmp_out" ]; then
       untrusted="the compare of the previous head with this head could not be read"
     else
@@ -470,9 +531,21 @@ for n in $prs; do
         untrusted="the previous head is not an ancestor of this head (compare status ${cmp_status})"
       elif [ "$cmp_behind" != 0 ]; then
         untrusted="the previous head is not an ancestor of this head (behind by ${cmp_behind})"
-      elif [ "$cmp_files" -ge 300 ]; then
-        untrusted="the compare lists ${cmp_files} files, the API's limit of 300, so the count may be short"
+      else
+        ancestor=yes
+        if [ "$cmp_files" -ge 300 ]; then
+          untrusted="the compare lists ${cmp_files} files, the API's limit of 300, so the count may be short"
+        fi
       fi
+    fi
+    # A round diff needs the previous head in the review checkout. Another PR's head is fetched by its
+    # number; a same-PR earlier head is not (refs/pull/<n>/head is this head now), so it is only there as
+    # an ancestor of this head: with no proven ancestry there is no round diff, only the must-fix list.
+    if [ "$prev_pr" != "$n" ] || [ "$ancestor" = yes ]; then
+      printf '%s\n' "$prev_pr" > "${dir}/prev-pr.txt"
+      printf '%s\n' "$prev_sha" > "${dir}/prev-head-sha.txt"
+    else
+      untrusted="${untrusted}; so there is no round diff"
     fi
     if [ -n "$untrusted" ]; then
       round_kind="${round_kind} (line count not trusted: ${untrusted}; the first-round model is used)"

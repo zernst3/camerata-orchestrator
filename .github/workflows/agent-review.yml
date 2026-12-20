@@ -211,11 +211,15 @@ jobs:
             [[ "$want" =~ ^[0-9a-f]{40}$ ]] || { echo "bad head sha for #${n}" >&2; exit 1; }
             [[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$ ]] || { echo "bad base for #${n}" >&2; exit 1; }
             git fetch --no-tags origin "+refs/pull/${n}/head:refs/review/pr-${n}"
-            # A fix or merge round: the previous round's head too, for the round diff.
+            # A fix or merge round of another PR: that PR's head too, for the round diff. A fix round in
+            # the same PR fetches nothing more: its earlier head is an ancestor of the head just fetched,
+            # and refs/pull/<n>/head is that head now, not the earlier one (#1480).
             if [ -f "${INPUT_DIR}/pr-${n}/prev-pr.txt" ]; then
               prev="$(tr -d '\n' < "${INPUT_DIR}/pr-${n}/prev-pr.txt")"
               [[ "$prev" =~ ^[0-9]{1,9}$ ]] || { echo "bad previous PR for #${n}" >&2; exit 1; }
-              git fetch --no-tags origin "+refs/pull/${prev}/head:refs/review/prev-${n}"
+              if [ "$prev" != "$n" ]; then
+                git fetch --no-tags origin "+refs/pull/${prev}/head:refs/review/prev-${n}"
+              fi
             fi
             git fetch --no-tags origin "+refs/heads/${base}:refs/remotes/origin/${base}"
             got="$(git rev-parse "refs/review/pr-${n}")"
