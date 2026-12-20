@@ -15,7 +15,7 @@ pub fn sql_row(path: &str, line: usize) -> Finding {
         path: path.to_string(),
         line,
         rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
-        severity: "high".to_string(),
+        severity: "medium".to_string(),
         snippet: format!("format!(\"select {{}}\", x{line})"),
         detail: "Raw SQL \u{2014} The query is built from the request.".to_string(),
         ..Finding::default()
@@ -31,13 +31,10 @@ pub fn sealed_of(n: usize) -> SealedReport {
     report.seal()
 }
 
-/// `records`, and a site decision for every row the release gate wants decided in person (shown at
-/// critical severity, or marked unsure) that none of them decides already. A fixture about
-/// something else (places, fixes) clears the gate with these.
-pub fn with_critical_and_unsure_decided(
-    sealed: &SealedReport,
-    records: &[Decision],
-) -> Vec<Decision> {
+/// `records`, and a site decision for every row the release gate wants decided in person (a major
+/// problem shown at critical or high severity, or a row marked unsure) that none of them decides
+/// already. A fixture about something else (places, fixes) clears the gate with these.
+pub fn with_major_and_unsure_decided(sealed: &SealedReport, records: &[Decision]) -> Vec<Decision> {
     let mut all = records.to_vec();
     for (i, f) in sealed.findings.iter().enumerate() {
         if crate::release_gate::needs_decision::why(f).is_none() {
@@ -150,7 +147,7 @@ pub fn dependency_row() -> Finding {
         path: "package.json".to_string(),
         line: 1,
         rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
-        severity: "high".to_string(),
+        severity: "medium".to_string(),
         snippet: "lodash@4.17.0".to_string(),
         detail: "GHSA-test: prototype pollution".to_string(),
         ..Finding::default()

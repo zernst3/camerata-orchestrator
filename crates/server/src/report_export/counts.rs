@@ -58,11 +58,13 @@ pub struct ReviewCounts {
     /// How many places the review budget allows a person to read: from the review tree. `None`
     /// for a report with no review tree.
     pub review_budget: Option<usize>,
-    /// No finding shown at critical severity and no finding the finder was unsure of lacks a
-    /// reviewer's decision of its own. The release gate refuses a package where this is false, so
-    /// a client package states what a person read only when it is true
-    /// ([`crate::release_gate::needs_decision`]).
-    pub every_critical_and_unsure_decided: bool,
+    /// No major finding (shown at critical or high severity, #1133) and no finding the finder was
+    /// unsure of lacks a reviewer's decision of its own. Renamed from
+    /// `every_critical_and_unsure_decided` when the highs came in; the old key is still read. The
+    /// release gate refuses a package where this is false, so a client package states what a person
+    /// read only when it is true ([`crate::release_gate::needs_decision`]).
+    #[serde(alias = "every_critical_and_unsure_decided")]
+    pub every_major_and_unsure_decided: bool,
 }
 
 /// Rows: for the reconciliation line and the tool files only, never a client headline.
@@ -303,7 +305,7 @@ pub fn report_counts(
         },
     );
     counts.review.review_budget = report.tree.as_ref().map(|t| t.budget.budget);
-    counts.review.every_critical_and_unsure_decided =
+    counts.review.every_major_and_unsure_decided =
         crate::release_gate::needs_decision::undecided(&report.findings, reviewed)
             .next()
             .is_none();

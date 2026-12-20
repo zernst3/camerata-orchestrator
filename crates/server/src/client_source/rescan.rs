@@ -295,6 +295,27 @@ fn changed_paths_blocking(
             entry.path(&index)
         ));
     }
+    // A tracked file the index marks assume-unchanged or skip-worktree is never looked at by the
+    // status below (gix-status skips such an entry whatever is on disk), so an edit to it would
+    // keep its old findings (#1154). Each one is named as changed and the scan reads it, which
+    // costs one read and can only add work. A path in conflict has one entry per stage: it is one
+    // file. A sparse folder (one entry for every file under it, which are not on disk) cannot be
+    // listed file by file, so the delta is refused and the repository is scanned in full.
+    let hidden = gix::index::entry::Flags::ASSUME_VALID | gix::index::entry::Flags::SKIP_WORKTREE;
+    for entry in index
+        .entries()
+        .iter()
+        .filter(|e| e.flags.intersects(hidden))
+    {
+        if entry.mode.is_sparse() {
+            return Err(format!(
+                "the index holds the sparse folder {}, and the files in it cannot be listed one \
+                 by one",
+                entry.path(&index)
+            ));
+        }
+        paths.insert(path_text(entry.path(&index))?);
+    }
     // Uncommitted edits and new files count as changed too: the scan reads the working tree.
     let status = repo
         .status(gix::progress::Discard)

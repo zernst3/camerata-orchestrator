@@ -308,7 +308,8 @@ async fn matching_member_lists_write_and_an_extra_entry_is_harmless() {
     let (status, value) = post_decision_raw(&app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
-    assert_eq!(done.decision.applies_to.len(), 3);
+    // SEC-1 is High, so the place decision leaves it for its own decision (#1133).
+    assert_eq!(done.decision.applies_to.len(), 2);
 
     // Another place decision, with a key the server lacks in the list.
     let (state, app, pid, _entry, place) = place_project(three_rule_place());
@@ -320,7 +321,7 @@ async fn matching_member_lists_write_and_an_extra_entry_is_harmless() {
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
     assert_eq!(
         done.decision.applies_to.len(),
-        3,
+        2,
         "the extra entry covers nothing"
     );
     assert!(!state.decisions.active(&pid).is_empty());
@@ -433,16 +434,40 @@ async fn place_with_an_added_high_row() -> (
     (state, app, pid, entry, place, added_key)
 }
 
-/// "This rule" is ruled a false positive where the added High row heads the place: the route
+/// A place of two Low scan rows (SEC-2 and SEC-3) and a reviewer-added Medium SEC-9, so the
+/// added row heads the place and a place ruling may close it (#1133 leaves a High row out).
+async fn place_with_an_added_medium_row() -> (
+    AppState,
+    axum::Router,
+    String,
+    InspectionEntry,
+    crate::review_tree::PlaceNode,
+    String,
+) {
+    let rows: Vec<Finding> = three_rule_place()
+        .into_iter()
+        .filter(|f| f.rule_id != "SEC-1")
+        .map(|mut f| {
+            f.severity = "low".to_string();
+            f
+        })
+        .collect();
+    let (state, app, pid, entry, _sealed_place) = place_project(rows);
+    let added_key = add_finding(&state, &pid, &entry, "SEC-9", "medium", 9);
+    let place = reviewed_place_of(&state, &pid, &entry, &added_key);
+    (state, app, pid, entry, place, added_key)
+}
+
+/// "This rule" is ruled a false positive where the added row heads the place: the route
 /// checks it against that head, the package records the added row as the carrier, and the gate
 /// passes it.
 #[tokio::test]
 async fn a_closing_ruling_at_an_added_head_has_the_same_head_in_the_route_the_package_and_the_gate()
 {
-    let (state, app, pid, entry, place, added_key) = place_with_an_added_high_row().await;
+    let (state, app, pid, entry, place, added_key) = place_with_an_added_medium_row().await;
     assert_eq!(
         place.carrier, added_key,
-        "the reviewed place is headed by the added High row"
+        "the reviewed place is headed by the added Medium row"
     );
     // The two scan rows are ruled on by name first, so only the added row is left to rule on.
     let (sec2, sec3) = (key_of_rule(&entry, "SEC-2"), key_of_rule(&entry, "SEC-3"));
@@ -764,25 +789,24 @@ async fn discarding_a_split_after_its_node_decision_is_undone_goes_through() {
 
 // ── a ruling from a promoted head, and from a head that is not promoted ───────────────────────
 
-/// A place of three rules where SEC-1 is closed by a place ruling, so SEC-2 heads the place (the
-/// prompt does not draw SEC-1). `state` is then ruled from that promoted head; SEC-1 must keep
-/// its ruling.
+/// A place of three rules where SEC-1 is closed by name, so SEC-2 heads the place (the prompt
+/// does not draw SEC-1). `state` is then ruled from that promoted head; SEC-1 must keep its
+/// ruling.
 async fn promoted_head_leaves_a_closed_row_alone(state: DecisionState) {
-    use camerata_api_types::decisions::RulingScope;
     let (state_, app, pid, entry, place) = place_project(three_rule_place());
     let (a, b, c) = (
         key_of_rule(&entry, "SEC-1"),
         key_of_rule(&entry, "SEC-2"),
         key_of_rule(&entry, "SEC-3"),
     );
-    let mut first = node_req(
-        &place,
-        DecisionState::FalsePositive,
-        "the input is a constant",
-    );
-    first.except = vec![b.clone(), c.clone()];
-    first.ruling_scope = Some(RulingScope::ThisRule);
-    let (status, value) = post_decision(&state_, &app, &pid, first).await;
+    // SEC-1 is High, so it is ruled out by name; a place ruling leaves it out (#1133).
+    let (status, value) = post_decision(
+        &state_,
+        &app,
+        &pid,
+        req(&a, DecisionState::FalsePositive, "the input is a constant"),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let (status, value) = post_decision(
         &state_,
@@ -810,11 +834,11 @@ async fn promoted_head_leaves_a_closed_row_alone(state: DecisionState) {
     assert_eq!(
         latest_on_a.state,
         DecisionState::FalsePositive,
-        "the row closed by the place keeps its ruling: {active:#?}"
+        "the row closed earlier keeps its ruling: {active:#?}"
     );
 }
 
-/// The place list under a promoted head holds the rows closed by an earlier place ruling, though
+/// The place list under a promoted head holds the rows closed by an earlier ruling, though
 /// the prompt does not draw them. A Confirmed ruling from that head leaves them alone.
 #[tokio::test]
 async fn a_confirmed_ruling_from_the_promoted_head_leaves_a_row_closed_by_the_place_alone() {

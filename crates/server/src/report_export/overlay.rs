@@ -131,6 +131,10 @@ pub struct ReviewedReport {
     history: Vec<Decision>,
     applied: Vec<AppliedEdit>,
     stale: Vec<StaleEditNote>,
+    /// The text each node field held in the reviewed tree before any node text edit: the model's
+    /// text for a sealed node, the split's own text for a node a split made. A node text edit's
+    /// `fingerprint_at_edit` is the hash of this text (review UI spec U4).
+    base_node_texts: HashMap<(String, EditField), String>,
     superseded: Vec<SupersededNote>,
     merges: Vec<MergeNote>,
     /// How closely each row was reviewed, by site key (design 3B item 3). Computed in
@@ -156,6 +160,15 @@ impl ReviewedReport {
     /// The rows an export reads: the sealed set with the overlay applied.
     pub fn report(&self) -> &SealedReport {
         &self.report
+    }
+
+    /// This reviewed report with the text a run saved before PR 1123 in today's words
+    /// ([`SealedReport::in_todays_words`]). Decisions, edits and keys are unchanged.
+    pub(crate) fn in_todays_words(&self) -> ReviewedReport {
+        ReviewedReport {
+            report: self.report.in_todays_words(),
+            ..self.clone()
+        }
     }
 
     /// What the Engine Check store holds about this run: the release gate holds every site the
@@ -196,6 +209,15 @@ impl ReviewedReport {
     /// The edits that were NOT applied because their site is gone or changed.
     pub fn stale_edits(&self) -> &[StaleEditNote] {
         &self.stale
+    }
+
+    /// The base text a tree node field held in the reviewed tree before any node text edit: the
+    /// model's text for a sealed node, the split's own text for a node a split made. `None` when
+    /// the reviewed tree has no such node.
+    pub fn node_base_text(&self, key: &str, field: EditField) -> Option<&str> {
+        self.base_node_texts
+            .get(&(key.to_string(), field))
+            .map(String::as_str)
     }
 
     /// The reviewer-added findings an engine row took the key of. Not in the rows; kept here.
@@ -375,6 +397,7 @@ pub fn apply_overlay_with_standards(
     let mut stale: Vec<StaleEditNote> = Vec::new();
     let mut merges: Vec<MergeNote> = Vec::new();
     let mut superseded: Vec<SupersededNote> = Vec::new();
+    let mut base_node_texts: HashMap<(String, EditField), String> = HashMap::new();
     let dispositions = crate::decisions::wire_dispositions(&records);
 
     let report = sealed.overlaid(|r| {
@@ -470,9 +493,12 @@ pub fn apply_overlay_with_standards(
             }
         }
         // The reviewer's node summaries replace the model's, after the tree is in its final
-        // shape (a rebuild or a split would otherwise carry the model's text over them).
+        // shape (a rebuild or a split would otherwise carry the model's text over them). The base
+        // text is the tree's text before any node text edit.
+        base_node_texts = r.tree.as_ref().map_or_else(HashMap::new, node_base_texts);
         if !summary_edits.is_empty() {
-            let (done, old) = apply_summary_edits(r.tree.as_mut(), &summary_edits);
+            let (done, old) =
+                apply_summary_edits(r.tree.as_mut(), &summary_edits, &base_node_texts);
             applied.extend(done);
             stale.extend(old);
         }
@@ -497,6 +523,7 @@ pub fn apply_overlay_with_standards(
         history: decisions.to_vec(),
         applied,
         stale,
+        base_node_texts,
         superseded,
         merges,
         levels,
@@ -794,21 +821,41 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
     out
 }
 
-/// The fingerprint a node summary edit is made against: the hash of the model summary it replaced
-/// (review UI spec U4). A rerun that writes a different summary for the node changes it, so the
-/// edit loads as stale like any other.
-pub fn summary_fingerprint(model_summary: &str) -> String {
-    camerata_api_types::fingerprint::fingerprint("node-summary", model_summary)
+/// The base text of every node field in `tree`: the text the tree holds before any node text edit.
+fn node_base_texts(tree: &ReviewTree) -> HashMap<(String, EditField), String> {
+    tree.nodes
+        .iter()
+        .flat_map(|n| {
+            [
+                (EditField::Summary, n.summary.clone()),
+                (EditField::WhyBusiness, n.why_business.clone()),
+                (EditField::WhyTechnical, n.why_technical.clone()),
+            ]
+            .into_iter()
+            .map(|(field, text)| ((n.id.clone(), field), text.unwrap_or_default()))
+            .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
-/// Apply the reviewer's node summary edits to the tree (spec U4). An edit applies only while the
-/// model summary it replaced still hashes to its `fingerprint_at_edit`; a rerun that wrote a
-/// different summary leaves it stale, shown beside the model's text and not applied. Edits are
-/// applied in the order written and the later one wins; each is judged against the MODEL's
-/// summary, so an earlier edit never makes a later one stale.
+/// The fingerprint a node text edit is made against: the hash of the base text of the node field
+/// in the reviewed tree before any node text edit (review UI spec U4): the model's text for a
+/// sealed node, the split's own text for a node a split made. A rerun that writes a different
+/// summary for the node changes it, so the edit loads as stale like any other.
+pub fn summary_fingerprint(text: &str) -> String {
+    camerata_api_types::fingerprint::fingerprint("node-summary", text)
+}
+
+/// Apply the reviewer's node text edits to the tree (spec U4). An edit applies only while the base
+/// text of its node field hashes to its `fingerprint_at_edit`: the text the reviewed tree held
+/// before any node text edit (the model's text for a sealed node, the split's own text for a node
+/// a split made). A rerun that wrote a different summary leaves it stale, shown beside the base
+/// text and not applied. Edits are applied in the order written and the later one wins; each is
+/// judged against that base text, so an earlier edit never makes a later one stale.
 fn apply_summary_edits(
     tree: Option<&mut ReviewTree>,
     edits: &[&Edit],
+    base: &HashMap<(String, EditField), String>,
 ) -> (Vec<AppliedEdit>, Vec<StaleEditNote>) {
     let mut applied = Vec::new();
     let mut stale = Vec::new();
@@ -824,23 +871,8 @@ fn apply_summary_edits(
         }
         return (applied, stale);
     };
-    // The MODEL's text of each node and field, which an edit's fingerprint is judged against.
-    let model: HashMap<(String, EditField), String> = tree
-        .nodes
-        .iter()
-        .flat_map(|n| {
-            [
-                (EditField::Summary, n.summary.clone()),
-                (EditField::WhyBusiness, n.why_business.clone()),
-                (EditField::WhyTechnical, n.why_technical.clone()),
-            ]
-            .into_iter()
-            .map(|(field, text)| ((n.id.clone(), field), text.unwrap_or_default()))
-            .collect::<Vec<_>>()
-        })
-        .collect();
     for e in edits {
-        let current = model.get(&(e.key.clone(), e.field));
+        let current = base.get(&(e.key.clone(), e.field));
         let matches =
             current.is_some_and(|text| summary_fingerprint(text) == e.fingerprint_at_edit);
         if !matches {
