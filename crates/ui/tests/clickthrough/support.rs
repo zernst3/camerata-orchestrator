@@ -1136,10 +1136,7 @@ impl Stack {
     /// (what the place carries, what it duplicates) after, so the page is then let to settle.
     #[allow(dead_code)]
     pub fn open_site_detail(&self, place: &str) {
-        self.install_follow_probe();
-        let before_follow = self.js("window.__followed").as_u64().unwrap_or(0);
-        let before = self.mark();
-        self.click(".site-row .col-loc", place);
+        let after = self.press_row(".site-row .col-loc", place);
         self.wait_for(
             "the detail pane",
             &format!(
@@ -1147,11 +1144,28 @@ impl Stack {
                 js_str(place)
             ),
         );
-        self.wait_for(
-            "the page to follow the cursor to its row",
-            &format!("window.__followed > {before_follow}"),
-        );
-        self.settle(before, &[]);
+        after.wait(self);
+    }
+
+    /// Click the first tree row matching `selector` and `text` and say what to wait for before
+    /// the pane is pressed: [`AfterRowPress::wait`] waits for the page's follow-scroll and lets the
+    /// page settle. Call it after the test's own wait for the pane to show (#1193).
+    #[allow(dead_code)]
+    pub fn press_row(&self, selector: &str, text: &str) -> AfterRowPress {
+        let after = self.begin_row_press();
+        self.click(selector, text);
+        after
+    }
+
+    /// Note where the page stands just before a tree row is pressed by other means (a script that
+    /// picks one of several twins), for [`AfterRowPress::wait`] (#1193).
+    #[allow(dead_code)]
+    pub fn begin_row_press(&self) -> AfterRowPress {
+        self.install_follow_probe();
+        AfterRowPress {
+            followed: self.js("window.__followed").as_u64().unwrap_or(0),
+            mark: self.mark(),
+        }
     }
 
     /// Type `value` into the first field matching `selector`, replacing what it held, and wait
@@ -1954,6 +1968,23 @@ impl Strip {
 // ── The page helpers ──────────────────────────────────────────────────────────────────────
 
 /// Installed into the page after each load. `T.mark` tags the element a real click then targets.
+/// What a tree row press waits on once its pane shows (see [`Stack::press_row`]).
+pub struct AfterRowPress {
+    followed: u64,
+    mark: usize,
+}
+
+impl AfterRowPress {
+    /// Wait for the page's follow-scroll to have run since the press, then let the page settle.
+    pub fn wait(&self, stack: &Stack) {
+        stack.wait_for(
+            "the page to follow the cursor to its row",
+            &format!("window.__followed > {}", self.followed),
+        );
+        stack.settle(self.mark, &[]);
+    }
+}
+
 /// Counts the `scrollIntoView` calls the app makes on a focused row (its follow-the-cursor scroll),
 /// in `window.__followed`. Installed once per page load.
 const FOLLOW_PROBE_JS: &str = r#"

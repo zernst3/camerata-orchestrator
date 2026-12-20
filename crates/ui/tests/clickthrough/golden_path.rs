@@ -409,7 +409,7 @@ fn step_6_review_and_decide(stack: &Stack, path: &Path) {
             .js("T.count('.site-row.row-held:has(.dec-unresolved)')")
             .as_u64()
             .unwrap_or(0);
-        stack.click(".site-row.row-held:has(.dec-unresolved) .col-loc", "");
+        let after = stack.press_row(".site-row.row-held:has(.dec-unresolved) .col-loc", "");
         // The pane of the row just picked, not the one of the row decided before it: only the
         // picked row reads Unresolved.
         stack.wait_for(
@@ -417,6 +417,7 @@ fn step_6_review_and_decide(stack: &Stack, path: &Path) {
             "!!document.querySelector('.site-detail') && \
              /Decision\\s*Unresolved/.test(document.querySelector('.site-detail').innerText)",
         );
+        after.wait(stack);
         let place = stack.js_string(
             "(document.querySelector('.site-detail .site-detail-where, .site-detail') || \
              {innerText: ''}).innerText.match(/src\\/[\\w\\/.]+:\\d+/g)?.[0] || ''",
@@ -524,6 +525,7 @@ fn open_the_row_of(stack: &Stack, rule: &str, place: &str) {
         .as_u64()
         .unwrap_or(0);
     for i in 0..rows {
+        let after = stack.begin_row_press();
         stack.js(&format!(
             "T.all('.site-row').filter(r => (r.querySelector('.col-loc') || r).textContent.includes({}))[{i}]\
              .querySelector('.col-loc').click()",
@@ -536,6 +538,7 @@ fn open_the_row_of(stack: &Stack, rule: &str, place: &str) {
                 js_str(place)
             ),
         );
+        after.wait(stack);
         // The pane's stack line names the row's own rule between two `>`; a carrier's pane also
         // lists the rules that match at its place, so the rule's name alone is not enough.
         if stack.js_bool(&format!(
