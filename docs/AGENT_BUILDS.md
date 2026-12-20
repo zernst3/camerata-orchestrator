@@ -390,7 +390,12 @@ only outside that block, so model text can never forge a round. Only issues the
    bot (a `Pre-review (` comment from anyone else is ignored), is for the exact head sha and has
    exactly one well formed `VERDICT: APPROVE` line. No pre-review, a CHANGES one, one for an older
    head or one whose verdict does not parse is refused by the gate, which names the pre-review it
-   found or says none.
+   found or says none. One exception (#1560): an APPROVE of an older head counts for the current head
+   when the approval carries across a clean merge of the base branch, by the same rule and the same
+   function as the merge gate (see "Approval across a clean base merge" under Merge gate). The review
+   gate fetches the head branch and the base branch for it (and unshallows the checkout first), logs
+   `#<n>: the pre-review's approval of <R> carries to <H>: clean base merge` and otherwise refuses with
+   the check that failed.
 
 Two things stop the loop. A pre-review that writes an `OWNER QUESTION:` line labels the issue
 `needs-po`; the gate refuses a pre-review on such an issue until the label is lifted by hand. And the
@@ -581,13 +586,40 @@ stacked PRs from before one PR per story), and:
   PR, the label `review:approve` on it, and no hold label on its issue (an issue the owner opened);
 - the latest paid review (`Automated review (` by the Actions bot) has `Head: <current head>` as its
   third line, where the publisher writes it (the same line in the reviewer's own text does not count),
-  no `HEAD MOVED`, no `needs fable final` line and exactly one `VERDICT: APPROVE`;
+  or a `Head:` line whose approval carries to the current head (below), and has no `HEAD MOVED`, no
+  `needs fable final` line and exactly one `VERDICT: APPROVE`;
 - the latest `agent-precheck` status at the head is success;
 - Red first is success when the issue is labeled `check:script`, by the review gate's own rule
   (`red_first_state` in `scripts/agent-review-lib.sh`; a stacked round uses its first round's head).
 
+**Approval across a clean base merge (owner, 2026-12-20; #1560).** Merging the base branch into a PR
+after its review moves the head, and the change the review read is still the change that lands. So an
+approval of reviewed head R carries to the current head H when all three checks hold, each computed
+with git on the fetched head and base branches (`approval_carry` in `scripts/agent-review-lib.sh`,
+used by both phases of the gate and by the review gate), never read from comment text:
+
+1. R is an ancestor of H, and every commit reachable from H and not from R (base branch commits left
+   out) is a merge of exactly two parents whose second parent is on the base branch. Anything else (a
+   force push, an extra commit of its own, a merge of another branch, nothing but base commits) fails.
+2. Each of those merges needed no manual resolution: `git merge-tree --write-tree` of its two parents
+   reports no conflict and its tree equals the merge commit's tree. A resolved conflict and an evil
+   merge (an edit slipped into a clean merge) both fail.
+3. The PR's own change is identical: the diff from `merge-base(base, R)` to R and the diff from
+   `merge-base(base, H)` to H have the same added and removed lines per file. This is an exact
+   comparison of `git diff -U0 --no-renames --text` with hunk headers and index lines dropped, not
+   `git patch-id --stable`: patch-id ignores whitespace, so it would carry an approval past a change
+   to indentation or trailing spaces, which matters in YAML, Makefiles and Python. Dropping the hunk
+   headers lets the lines move (the base grew above them) without failing the check.
+
+It fails closed: a sha or a branch that cannot be read or fetched counts as a failed check 1. A
+failure is the reason in the `Merge gate: not ready` comment, for example `approval of <R> does not
+carry to <H>: check 2 failed: merge <sha> needed a conflict resolution`. When it carries, the log of
+the batch and the landed comment say `approval of <R> carries to <H>: clean base merge`. Every other
+rule above still holds for the latest paid review and the head.
+
 The newest PR per issue is taken, oldest issue first, up to `GATE_MAX_BATCH` (repository variable,
-default 4, at most 8). A PR with a paid review of its current head that is not ready gets a
+default 4, at most 8). A PR with a paid review of its current head (or an approval of an older head
+that does not carry) that is not ready gets a
 `Merge gate: not ready` comment for that head (with `Head:` on its third line), and the autopilot does
 not start the gate for that head again while the marker holds. Most reasons clear without a new head,
 so a marker goes stale (`gate_marker_state` in `scripts/agent-review-lib.sh`, one rule for the gate and

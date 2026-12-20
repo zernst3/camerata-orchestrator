@@ -593,9 +593,15 @@ scenario mevunread; set_pr 1501 agent/701-1 "$FEAT"; pr_obj 1501 agent/701-1 "$F
 printf '*repos/o/r/issues/1501/events*\tFAIL\n' >> "$S/routes"
 : > "$S/bodies.md"; gate
 [ ! -s "$S/bodies.md" ] && grep -q "could not be read; no new marker" "$S/out.txt" && pass "label events unreadable: no new marker" || { fail "a marker written on an unreadable answer"; cat "$S/out.txt" >&2; }
-scenario nomarker; set_pr 1501 agent/701-1 "$FEAT"; done_prs; paid 1 "$(sha_of agent/700-1)" | jq -s . > "$S/comments-1501.json"
+scenario nomarker; set_pr 1501 agent/701-1 "$FEAT"; done_prs; paid 1 "$(sha_of agent/700-1)" "CHANGES 1" | jq -s . > "$S/comments-1501.json"
 gate
 [ ! -s "$S/bodies.md" ] && pass "a head with no paid review of its own gets no marker" || fail "a marker on a head the autopilot would not start the gate for"
+# An APPROVE of another head is weighed for a carry (#1560): it does not carry (the other head is not an
+# ancestor), so one not-ready marker says which check failed.
+scenario nocarrymark; set_pr 1501 agent/701-1 "$FEAT"; done_prs; paid 1 "$(sha_of agent/700-1)" | jq -s . > "$S/comments-1501.json"
+gate
+[ "$(grep -c '^Merge gate: not ready' "$S/bodies.md")" = 1 ] && grep -q "does not carry to $(sha_of agent/701-1): check 1 failed" "$S/bodies.md" \
+  && pass "an approval of another head that does not carry: one not-ready marker naming the failed check" || { fail "no marker for an approval that does not carry"; cat "$S/out.txt" >&2; }
 scenario wait1; set_pr 1501 agent/701-1 "$FEAT"; done_prs; echo '[{"context": "agent-precheck", "state": "pending"}]' > "$S/statuses.json"
 gate
 [ ! -s "$S/bodies.md" ] && pass "a precheck status not yet success leaves no marker (the autopilot reruns the precheck)" || fail "a marker for a precheck status"
@@ -804,6 +810,71 @@ gate_once; before="$(feat_tip)"
 gate_once GATE_EVENT=workflow_run AUTOPILOT_LEAK_EXTRA='story 701'
 [ "$(feat_tip)" = "$before" ] && wrote "issues/701/labels -f labels[]=autopilot-hold" && ! grep -q "story 701" "$S/last.txt" "$S/bodies.md" "$S/writes.log" \
   && pass "the name check at the finish: a hit lands nothing and holds the story" || { fail "the finish landed past the name check"; cat "$S/last.txt" >&2; }
+
+# ---- an approval carries across a clean merge of the base branch (#1560), checked with git
+# carry_case kind: PR 1501 (or 1503 for `conflict`) gets a paid APPROVE of its branch's head R, then the
+# branch moves to a head H made the `kind` way, and the PR names H.
+carry_case() {
+  local br=agent/701-1 pr=1501 w="$S/w"
+  [ "$1" != conflict ] || { br=agent/703-1; pr=1503; }
+  R="$(sha_of "$br")"
+  gitq clone -q "$S/origin.git" "$w"
+  gitq -C "$w" checkout -q -B c "origin/$br"
+  case "$1" in
+    clean) gitq -C "$w" merge -q --no-edit "origin/$FEAT" ;;
+    extra) gitq -C "$w" merge -q --no-edit "origin/$FEAT"; echo more >> "$w/s701.txt"; gitq -C "$w" commit -q -am "one more" ;;
+    other) gitq -C "$w" merge -q --no-edit origin/agent/702-1 ;;
+    rewrite) gitq -C "$w" commit -q --amend -m "story 701, rewritten"; gitq -C "$w" merge -q --no-edit "origin/$FEAT" ;;
+    evil) gitq -C "$w" merge -q --no-commit --no-ff "origin/$FEAT"; echo "not reviewed" >> "$w/s701.txt"; gitq -C "$w" add . ; gitq -C "$w" commit -q --no-edit ;;
+    conflict) gitq -C "$w" merge -q --no-edit "origin/$FEAT"; printf 'one\nOURS\nTHEIRS\n' > "$w/base.txt"; gitq -C "$w" add . ; gitq -C "$w" commit -q --no-edit ;;
+    samechange)
+      # The base branch makes the same change first, so the merge is clean but the PR's own change is
+      # now empty: not the change that was reviewed.
+      gitq -C "$w" checkout -q -B f "origin/$FEAT"; echo "story 701" > "$w/s701.txt"; gitq -C "$w" add . ; gitq -C "$w" commit -q -m "the same file on feat"
+      gitq -C "$w" push -q origin "f:refs/heads/$FEAT"; gitq -C "$w" fetch -q origin; gitq -C "$w" checkout -q c
+      gitq -C "$w" merge -q --no-edit "origin/$FEAT" ;;
+  esac
+  H="$(git -C "$w" rev-parse HEAD)"
+  gitq -C "$w" push -q -f origin "c:refs/heads/$br"
+  set_pr "$pr" "$br" "$FEAT"; done_prs
+  paid 1 "$R" | jq -s . > "$S/comments-$pr.json"
+}
+scenario carry; carry_case clean
+before="$(feat_tip)"; gate
+if [ "$(rc)" = 0 ] && [ "$(feat_tip)" != "$before" ] && wrote "pulls/1501 -f state=closed" \
+  && grep -q "approval of $R carries to $H: clean base merge" "$S/out.txt" && grep -q "approval of $R carries to $H: clean base merge" "$S/bodies.md" \
+  && git --git-dir="$S/origin.git" show "$(feat_tip):s701.txt" | grep -q "story 701" && ! grep -q '^Merge gate: not ready' "$S/bodies.md"; then
+  pass "a clean merge of the base after the approval: the approval carries, the log and the landed comment say so, it lands"
+else
+  fail "a clean base merge did not carry the approval"; cat "$S/out.txt" >&2
+fi
+no_carry() { # name check-number
+  local before; before="$(feat_tip)"; gate
+  if [ "$(rc)" = 0 ] && [ "$(feat_tip)" = "$before" ] && ! wrote dispatches && [ -z "$(gate_branches)" ] \
+    && grep -q "^Merge gate: not ready" "$S/bodies.md" && grep -q "does not carry to $H: check $2 failed" "$S/bodies.md" && ! grep -q " carries to " "$S/out.txt"; then
+    pass "no carry: $1 (check $2 failed, said in the not-ready marker)"
+  else
+    fail "the approval carried, or the wrong check was named, although $1"; cat "$S/out.txt" >&2
+  fi
+}
+scenario carryconflict; carry_case conflict; no_carry "a merge with a conflict resolution" 2
+scenario carryextra; carry_case extra; no_carry "an extra commit that is not a merge" 1
+scenario carryother; carry_case other; no_carry "a merge of a branch that is not the base" 1
+scenario carryrewrite; carry_case rewrite; no_carry "a force-pushed rewrite of the reviewed head" 1
+scenario carryevil; carry_case evil; no_carry "an evil merge that edits a file" 2
+scenario carrysame; carry_case samechange; no_carry "a clean merge after which the PR's own change is not the one reviewed" 3
+# Nothing else loosens: a carried approval is still only an approval when the review is a clean APPROVE,
+# and the base branch must be readable.
+scenario carrychanges; carry_case clean; paid 1 "$R" "CHANGES 1" | jq -s . > "$S/comments-1501.json"
+before="$(feat_tip)"; gate
+[ "$(feat_tip)" = "$before" ] && ! wrote dispatches && ! grep -q "carries to" "$S/out.txt" \
+  && pass "a clean base merge does not turn a paid CHANGES into an approval" || { fail "a CHANGES review carried"; cat "$S/out.txt" >&2; }
+scenario carrynobase; carry_case clean
+jq -c '.base.ref = "agent/701-0"' "$S/pulls.lines" > "$S/x" && mv "$S/x" "$S/pulls.lines"; done_prs
+jq '.base.ref = "agent/701-0"' "$S/pull-1501.json" > "$S/x" && mv "$S/x" "$S/pull-1501.json"
+before="$(feat_tip)"; gate
+[ "$(feat_tip)" = "$before" ] && ! wrote dispatches && grep -q "does not carry to $H: check 1 failed: the base branch agent/701-0 could not be fetched" "$S/bodies.md" \
+  && pass "the base branch cannot be read: no carry (fail closed), the marker says so" || { fail "a carry with an unreadable base"; cat "$S/out.txt" >&2; }
 
 # ---- the workflow
 if [ -f "$WF" ]; then

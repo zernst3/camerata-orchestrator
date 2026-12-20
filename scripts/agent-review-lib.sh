@@ -168,3 +168,86 @@ gate_marker_state() { # pr issue head marker-created-at bot-comments-json ({firs
   case $? in 0) echo "stale: a newer Red first result"; return 0 ;; 1) ;; *) return 1 ;; esac
   echo fresh
 }
+
+# Whether an approval of the reviewed head R carries to the current head H (#1560, owner 2026-12-20):
+# only when everything that happened since R is a clean merge of the PR's base branch, and the PR's own
+# change is the same. Read with git alone, never from comment text, in a checkout that holds R, H and
+# the base branch tip B (the caller fetches them). All three checks must hold:
+#   1. R is an ancestor of H (no rewrite, no force push), and every commit reachable from H but from
+#      neither R nor B is a merge of exactly two parents whose second parent is reachable from B: no
+#      other commit, no squash, no merge of another branch.
+#   2. Each of those merges needed no hand: `git merge-tree --write-tree` of its two parents reports no
+#      conflict and gives exactly the merge's own tree (a resolved conflict or an edit inside the merge,
+#      an evil merge, gives another tree).
+#   3. The PR's own change is identical: per file, the diff merge-base(B, R)..R and the diff
+#      merge-base(B, H)..H add and remove exactly the same lines, byte for byte and in the same order
+#      (change_lines). Not `git patch-id --stable`: it ignores whitespace, so a change of indentation
+#      alone would compare equal. Only the hunk headers (line numbers, which a base merge moves) and the
+#      `index` lines (blob ids, which differ once the base content around the change differs) are left
+#      out; file names, modes and every added or removed line are compared.
+# Prints `approval of <R> carries to <H>: clean base merge` and returns 0, or prints
+# `approval of <R> does not carry to <H>: check <n> failed: <why>` and returns 1. Anything that cannot be
+# computed fails the check it belongs to (fail closed). Kept to bash 3.2.
+approval_carry() { # reviewed-head head base-tip
+  local r="$1" h="$2" b="$3" no c parents p1 p2 out rc want x
+  no="approval of $r does not carry to $h"
+  for x in "$r" "$h" "$b"; do
+    [[ "$x" =~ ^[0-9a-f]{40}$ ]] || { echo "$no: check 1 failed: a sha could not be read"; return 1; }
+  done
+  [ "$r" != "$h" ] || { echo "$no: check 1 failed: the reviewed head is the head (nothing to carry)"; return 1; }
+  git cat-file -e "$h^{commit}" 2> /dev/null && git cat-file -e "$b^{commit}" 2> /dev/null \
+    || { echo "$no: check 1 failed: the head or the base branch tip is not in this checkout (could not be computed)"; return 1; }
+  # Check 1: R is an ancestor of H, and what came after it is base merges only.
+  git merge-base --is-ancestor "$r" "$h" > /dev/null 2>&1
+  case $? in
+    0) ;;
+    1) echo "$no: check 1 failed: the reviewed head is not an ancestor of the head (a rewrite or a force push)"; return 1 ;;
+    *) echo "$no: check 1 failed: whether the reviewed head is an ancestor of the head could not be computed"; return 1 ;;
+  esac
+  out="$(git rev-list "$h" "^$r" "^$b" 2> /dev/null)" || { echo "$no: check 1 failed: the commits since the review could not be listed"; return 1; }
+  [ -n "$out" ] || { echo "$no: check 1 failed: no merge of the base branch since the review"; return 1; }
+  for c in $out; do
+    parents="$(git rev-list --parents -n 1 "$c" 2> /dev/null)" || { echo "$no: check 1 failed: the parents of ${c:0:12} could not be read"; return 1; }
+    set -- $parents
+    [ "$#" = 3 ] || { echo "$no: check 1 failed: commit ${c:0:12} is not a merge of two parents"; return 1; }
+    git merge-base --is-ancestor "$3" "$b" > /dev/null 2>&1
+    case $? in
+      0) ;;
+      1) echo "$no: check 1 failed: merge ${c:0:12} merges ${3:0:12}, which is not on the base branch"; return 1 ;;
+      *) echo "$no: check 1 failed: whether merge ${c:0:12} merges the base branch could not be computed"; return 1 ;;
+    esac
+  done
+  # Check 2: each merge is exactly what git makes of its two parents, with no conflict.
+  for c in $out; do
+    parents="$(git rev-list --parents -n 1 "$c")"
+    set -- $parents; p1="$2"; p2="$3"
+    x="$(git merge-tree --write-tree "$p1" "$p2" 2> /dev/null)"; rc=$?
+    case $rc in
+      0) ;;
+      1) echo "$no: check 2 failed: merge ${c:0:12} needed a conflict resolution"; return 1 ;;
+      *) echo "$no: check 2 failed: the merge of the parents of ${c:0:12} could not be computed"; return 1 ;;
+    esac
+    want="$(git rev-parse "$c^{tree}" 2> /dev/null)" || { echo "$no: check 2 failed: the tree of ${c:0:12} could not be read"; return 1; }
+    [ "$(printf '%s\n' "$x" | head -n 1)" = "$want" ] \
+      || { echo "$no: check 2 failed: merge ${c:0:12} is not the plain merge of its parents (it was resolved or edited by hand)"; return 1; }
+  done
+  # Check 3: the PR's own change, before and after.
+  local mr mh
+  mr="$(git merge-base "$b" "$r" 2> /dev/null)" && mh="$(git merge-base "$b" "$h" 2> /dev/null)" \
+    || { echo "$no: check 3 failed: a merge base with the base branch could not be computed"; return 1; }
+  x="$(change_lines "$mr" "$r")" || { echo "$no: check 3 failed: the reviewed change could not be read"; return 1; }
+  want="$(change_lines "$mh" "$h")" || { echo "$no: check 3 failed: the change at the head could not be read"; return 1; }
+  [ "$x" = "$want" ] || { echo "$no: check 3 failed: the PR's own change is not the one reviewed"; return 1; }
+  echo "approval of $r carries to $h: clean base merge"
+}
+
+# The added and removed lines of a diff, per file, in order: the diff with its hunk headers and its
+# `index` lines left out. Diffed as text, with no rename detection, no external diff and no textconv,
+# with one fixed algorithm, so two diffs of the same change compare equal however the files around it
+# moved. A diff header line only ever starts one of these ways at column 0; content lines start with
+# `+`, `-` or `\`.
+change_lines() { # from to
+  git -c core.quotePath=true diff --no-color --no-renames --no-ext-diff --no-textconv --text --diff-algorithm=myers -U0 "$1" "$2" \
+    | grep -v -E '^(@@ |index [0-9a-f]+\.\.[0-9a-f]+)'
+  [ "${PIPESTATUS[0]}" = 0 ]
+}
