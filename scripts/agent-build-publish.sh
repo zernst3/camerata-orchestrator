@@ -52,6 +52,11 @@ trap 'rm -f "$report" "$body" "$fix_body" "$fix_comment"' EXIT
 fix_round=no
 fix_pr=""
 fix_pr_base=""
+# A new pull request never targets a previous round's branch (#1545): that PR closes and strands this
+# one on a dead base. The branch already holds the earlier rounds' commits, so it targets the
+# integration branch instead.
+pr_target="$BASE"
+case "$BASE" in agent/*) pr_target="${FIRST_BASE:-feat/audit-report-export}" ;; esac
 decide_round() {
   local pulls count
   [[ "$ISSUE" =~ ^[0-9]{1,9}$ ]] || return 0
@@ -191,7 +196,7 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
           add_note "Fix round: ${branch} now ends at ${tip}, on pull request ${fix_pr}, but the comment on that pull request could not be posted."
         fi
         pr_number="$fix_pr"
-      elif pr_url="$(gh pr create --repo "$REPO" --draft --base "$BASE" --head "$branch" \
+      elif pr_url="$(gh pr create --repo "$REPO" --draft --base "$pr_target" --head "$branch" \
         --title "Agent build for issue #${ISSUE}" --body-file "$body")"; then
         add_note "Draft pull request: ${pr_url}"
         pr_number="${pr_url##*/}"

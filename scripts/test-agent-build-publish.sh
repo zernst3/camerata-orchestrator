@@ -166,7 +166,9 @@ BASE=agent/6-444 publish || fail "publish on an agent base failed: $(cat "$base/
 [ "$(red_first_ref)" = "$BASE" ] || fail "an agent-branch base did not dispatch red-first.yml on feat: $(red_first_ref)"
 [ "$(red_first_ref)" != agent/6-444 ] || fail "red-first.yml was dispatched on the build's base input"
 [ "$(red_first_ref)" != agent/7-555 ] || fail "red-first.yml was dispatched on the agent branch"
-grep -qF '[--base] [agent/6-444]' "$base/gh.log" || fail "test setup: the PR was not based on the agent branch"
+# #1545: a new PR is never opened on a previous round's branch (that closes and strands it); it targets feat
+grep -qF '[--base] [agent/6-444]' "$base/gh.log" && fail "the PR was opened on the previous round's branch, a chain"
+grep -qF "[--base] [$BASE]" "$base/gh.log" || fail "the PR of a round on an agent base was not opened against $BASE"
 # a main base dispatches on main
 reset_origin
 MAIN_START="$(git rev-parse origin/main)"; FEAT_START="$START"; START="$MAIN_START"
@@ -544,7 +546,7 @@ fix_setup; echo '[]' > "$base/pulls.json"
 fix_publish || fail "no open PR: publish failed: $(cat "$base/out")"
 [ "$(origin_ref "$FIX")" = "$FIX_START" ] || fail "no open PR: $FIX was changed"
 [ "$(origin_ref agent/7-555)" = "$FIX_TIP" ] || fail "no open PR: the new branch was not pushed"
-grep -qF "[pr] [create] [--repo] [o/r] [--draft] [--base] [$FIX] [--head] [agent/7-555]" "$base/gh.log" || fail "no open PR: no new draft PR"
+grep -qF "[pr] [create] [--repo] [o/r] [--draft] [--base] [$BASE] [--head] [agent/7-555]" "$base/gh.log" || fail "no open PR: no new draft PR, against $BASE and not against $FIX"
 grep -q '\[pr\] \[comment\]' "$base/gh.log" && fail "no open PR: a PR was commented"
 grep -qF "No open pull request on $FIX" "$base/comments.log" || fail "no open PR: the note does not say why a new PR was opened"
 

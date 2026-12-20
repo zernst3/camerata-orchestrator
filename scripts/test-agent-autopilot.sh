@@ -38,8 +38,11 @@ cat > "$base/bin/gh" <<'STUB'
 args="$*"
 printf '%s\n' "$args" >> "$STUB_DIR/gh.log"
 # STUB_REFUSE_WORKFLOW=<file>: a dispatch of that workflow is refused, as GitHub refuses a disabled one.
-case "$args" in *"workflow run ${STUB_REFUSE_WORKFLOW:-none} "* | *"workflows/${STUB_REFUSE_WORKFLOW:-none}/dispatches"*)
-  echo "HTTP 422: Workflow is disabled" >&2; exit 1 ;; esac
+# STUB_REFUSE_MSG changes the answer (the 422 for a base whose workflow has no workflow_dispatch trigger).
+for w in ${STUB_REFUSE_WORKFLOW:-none}; do
+  case "$args" in *"workflow run $w "* | *"workflows/$w/dispatches"*)
+    echo "${STUB_REFUSE_MSG:-HTTP 422: Workflow is disabled}" >&2; exit 1 ;; esac
+done
 if [ "$1" = workflow ]; then
   printf '%s\n' "$args" >> "$STUB_DIR/writes.log"
   case "$args" in *scope=light*) [ -z "${STUB_REFUSE_LIGHT:-}" ] || exit 1 ;; esac
@@ -49,6 +52,8 @@ case " $args " in
   *" -X "*)
     case "$args" in *"inputs[scope]=light"*) [ -z "${STUB_REFUSE_LIGHT:-}" ] || exit 1 ;; esac
     case " $args " in *" -X DELETE "*) [ -z "${STUB_FAIL_DELETE:-}" ] || exit 1 ;; esac
+    # STUB_FAIL_UPDATE=<message>: update-branch is logged, then refused (GitHub answers 422 on a conflict).
+    case "$args" in *"/update-branch"*) if [ -n "${STUB_FAIL_UPDATE:-}" ]; then printf '%s\n' "$args" >> "$STUB_DIR/writes.log"; echo "$STUB_FAIL_UPDATE" >&2; exit 1; fi ;; esac
     printf '%s\n' "$args" >> "$STUB_DIR/writes.log"
     for a in "$@"; do case "$a" in body=@*) cp "${a#body=@}" "$STUB_DIR/patched.md" ;; esac; done
     exit 0 ;;
@@ -60,6 +65,7 @@ while IFS="$tab" read -r pat file; do
   case "$args" in
     $pat)
       [ "$file" != FAIL ] || exit 1
+      [ "$file" != NOTFOUND ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
       cat "$STUB_DIR/$file"; exit 0 ;;
   esac
 done < "$STUB_DIR/routes"
@@ -152,6 +158,23 @@ red_twice() { # CI red twice at the head, the others green
     run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
 }
 FIX_ROUND="workflow run agent-build.yml --ref main -f issue=700 -f provider=openrouter -f openrouter_model=$MODEL -f max_turns=150 -f max_budget_usd=50 -f base=$BR"
+
+# A stacked base (#1545): the branch exists and an open PR has it as its head (live), or has none (gone
+# or closed), as the base-state reads show it.
+live_base() { # base
+  jq -n --arg b "$1" '[{number: 1400, state: "open", head: {ref: $b}}]' > "$S/basepr.json"
+  echo '{"name": "x"}' > "$S/branch.json"
+  route_first "*repos/o/r/pulls?head=o:$1&state=all*" basepr.json; route_first "api repos/o/r/branches/$1" branch.json
+}
+closed_base() { # base state (closed or merged)
+  jq -n --arg b "$1" --arg st "$2" '[{number: 1400, state: "closed", merged_at: (if $st == "merged" then "2026-12-19T10:00:00Z" else null end), head: {ref: $b}}]' > "$S/basepr.json"
+  echo '{"name": "x"}' > "$S/branch.json"
+  route_first "*repos/o/r/pulls?head=o:$1&state=all*" basepr.json; route_first "api repos/o/r/branches/$1" branch.json
+}
+gone_base() { route_first "api repos/o/r/branches/$1" NOTFOUND; }
+stranded_pr() { jq --arg b "$1" '.[0].base.ref = $b' "$S/pulls.json" > "$S/p2" && mv "$S/p2" "$S/pulls.json"; }
+RETARGET="-X PATCH repos/o/r/pulls/1500 -f base=$FEAT"
+UPDATE="-X PUT repos/o/r/pulls/1500/update-branch -f expected_head_sha=$H"
 
 # ---- the kill switch and the token fail closed
 scenario off
@@ -456,6 +479,7 @@ ap STUB_REFUSE_WORKFLOW=ci.yml; ap STUB_REFUSE_WORKFLOW=ci.yml; ap STUB_REFUSE_W
 # ---- the precheck's merge check: a chained round is checked against the integration branch
 scenario prechain
 jq '.[0].base.ref = "agent/700-100"' "$S/pulls.json" > "$S/p2" && mv "$S/p2" "$S/pulls.json"
+live_base agent/700-100
 echo '[]' > "$S/statuses.json"
 ap
 grep -q "^precheck origin/agent/700-100 $H .* merge=origin/$FEAT$" "$S/gh.log" && grep -q "refs/heads/$FEAT:refs/remotes/origin/$FEAT" "$S/gh.log" \
@@ -662,6 +686,61 @@ scenario cancelled2
   run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
 ap
 wrote "labels[]=autopilot-hold" && ! wrote agent-build.yml && pass "red twice with only cancelled runs: held" || fail "cancelled-only reds were not held"
+
+# ---- PRs stranded on a closed base branch (#1545): retarget onto FIRST_BASE and update the branch
+for kind in gone closed merged; do
+  scenario "strand-$kind"
+  stranded_pr agent/699-100
+  case "$kind" in gone) gone_base agent/699-100 ;; *) closed_base agent/699-100 "$kind" ;; esac
+  ap
+  retarget_line="$(grep -n -F -- "$RETARGET" "$S/writes.log" | head -n 1 | cut -d: -f1)"; update_line="$(grep -n -F -- "$UPDATE" "$S/writes.log" | head -n 1 | cut -d: -f1)"
+  [ -n "$retarget_line" ] && [ -n "$update_line" ] && [ "$retarget_line" -lt "$update_line" ] && ! wrote "workflow run" && ! wrote "/dispatches" && ! wrote "force" \
+    && pass "stranded ($kind base): retargeted onto $FEAT, then the branch updated (a merge, no dispatch, no force)" || { fail "a PR on a $kind base was not retargeted and updated"; cat "$S/out.txt" >&2; }
+done
+scenario strand-dry
+stranded_pr agent/699-100; gone_base agent/699-100
+ap DRY=true
+no_writes && grep -q "DRY would retarget PR 1500" "$S/out.txt" && pass "stranded: DRY says what it would retarget and writes nothing" || fail "DRY retargeted or said nothing"
+scenario strand-live
+stranded_pr agent/699-100; live_base agent/699-100
+{ run_obj 1 ci.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
+ap
+! wrote "$RETARGET" && ! wrote "update-branch" && pass "a PR on a live stacked base is left alone" || fail "a PR on a live stacked base was retargeted"
+scenario strand-unread
+stranded_pr agent/699-100
+ap
+no_writes && grep -q "base agent/699-100 could not be read" "$S/out.txt" && pass "a base that cannot be read: the PR is skipped, nothing written" || fail "an unreadable base was acted on"
+scenario strand-main
+ap
+! grep -q "branches/" "$S/gh.log" && pass "a PR on FIRST_BASE needs no base lookup" || fail "a PR on FIRST_BASE had its base looked up"
+scenario strand-conflict
+red_twice
+stranded_pr agent/699-100; gone_base agent/699-100
+jq -n '{number: 700, user: {login: "zernst3"}, labels: [{name: "agent-build"}], body: "Do it."}' > "$S/issue.json"
+ap STUB_FAIL_UPDATE="HTTP 422: merge conflict between base and head"
+wrote "$RETARGET" && wrote "$UPDATE" && [ "$(head -n 1 "$S/patched.md" 2> /dev/null)" = "## ROUND 2 FIXES for PR 1500 (autopilot, head aaaaaaaaa)" ] \
+  && grep -q "git merge origin/$FEAT" "$S/patched.md" && wrote "$FIX_ROUND" && ! wrote "/dispatches" \
+  && pass "stranded and conflicting: retargeted, then a fix round on its own branch, no checks dispatched" || { fail "a conflicting stranded PR got no fix round"; cat "$S/out.txt" >&2; }
+scenario strand-conflict-limit
+red_twice
+stranded_pr agent/699-100; gone_base agent/699-100
+jq -n '{number: 700, user: {login: "zernst3"}, labels: [{name: "agent-build"}], body: "## ROUND 3 FIXES for PR 1500 (autopilot, head ccccccccc)\n\nx"}' > "$S/issue.json"
+ap STUB_FAIL_UPDATE="HTTP 422: merge conflict between base and head"
+! wrote agent-build.yml && [ ! -f "$S/patched.md" ] && wrote "700/labels -f labels[]=autopilot-hold" && wrote "700/labels -f labels[]=cloud" \
+  && pass "stranded and conflicting: the fix round counts against the round limit" || fail "the conflict fix round ignored the round limit"
+scenario strand-update-fail
+stranded_pr agent/699-100; gone_base agent/699-100
+ap STUB_FAIL_UPDATE="HTTP 500: server error"
+[ ! -f "$S/patched.md" ] && ! wrote agent-build.yml && ! wrote "/dispatches" && grep -q "FAILED: update PR 1500" "$S/out.txt" \
+  && pass "update-branch fails for another reason: no brief, no dispatch, named in the pass" || fail "a failed update-branch was treated as a conflict"
+
+# a dispatch refused because the base has no workflow_dispatch trigger is named once, not retried blindly
+scenario nodispatch
+{ run_obj 1 ci.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
+ap STUB_REFUSE_WORKFLOW="script-tests.yml ui-checks.yml" STUB_REFUSE_MSG="HTTP 422: Workflow does not have 'workflow_dispatch' trigger"
+[ "$(grep -c "^agent-autopilot: .*workflow_dispatch" "$S/out.txt")" = 1 ] && grep -q "PR branch $BR: script-tests.yml has no workflow_dispatch trigger on its base" "$S/out.txt" && ! grep -q "FAILED to dispatch" "$S/out.txt" \
+  && [ "$(grep -c "script-tests.yml/dispatches\|ui-checks.yml/dispatches" "$S/gh.log")" = 1 ] \
+  && pass "no workflow_dispatch trigger: the PR and reason are named once and the other dispatches for it are not tried" || { fail "the missing-trigger refusal was repeated or retried"; cat "$S/out.txt" >&2; }
 
 # ---- the workflow chains passes: each starts the next, never on a dry run, and the timer stays as
 # the restart (GitHub's timer started 2 of about 36 passes on 2026-12-18)
