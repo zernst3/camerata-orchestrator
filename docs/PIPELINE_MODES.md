@@ -42,7 +42,9 @@ well, not to raise them.
 - **Fewer, larger test jobs.** The full suite's tests run in 2 partitions, not 4. Each partition job
   spent about 6.2 of its 19.6 minutes on setup, and the four ended well before the two long tests,
   so 2 partitions save 2 jobs and about 12 job-minutes per full run for about 2.5 more minutes of
-  wall time ([NEXTEST_GATE.md](NEXTEST_GATE.md)). A full CI run is now 15 jobs on a branch push (18
+  wall time ([NEXTEST_GATE.md](NEXTEST_GATE.md)). `main` keeps 4 partitions until #942's fix
+  (commit 0684f997 on the integration branch) reaches it, because 2 larger partitions expose that
+  race there; it then moves to 2. A full CI run is now 15 jobs on a branch push (18
   on a gate branch), at most 9 of them at once (11 on a gate branch).
 
 ## The lanes (off until the owner turns them on)

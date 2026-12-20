@@ -18,18 +18,26 @@
 #     (the run id, the job's name written out and its matrix value): no shared bound, the behaviour
 #     before #1569. `github.job` and `strategy.job-index` are empty there (so a group built from
 #     them made every job of a run wait for the one before), so the evaluator does not offer them;
-#   - the test suite is split into 2 partitions (NEXTEST_PARTITIONS equals the matrix).
+#   - the test suite is split into 2 partitions where #942's fix is in the tree
+#     (crates/server/src/jobs/end_hold.rs: the app scan job reads its end only after the run's lock
+#     is free), 4 where it is not (main until it arrives: 2 larger partitions expose that race).
+#     The matrix is 1..N and NEXTEST_PARTITIONS is N. Once the fix reaches main this check asks for 2.
 #
 # The groups are evaluated, not grepped: a small evaluator for the expression forms the workflows use
 # (literals, contexts, ==, !=, <=, >=, <, >, !, &&, || with GitHub's truthiness, format()) runs each
 # group for every event, several RUNNER_LANES values and every matrix entry. An expression it cannot
 # read fails the test. YAML is read with ruby (on the Mac and the macOS runner).
 #
-# WORKFLOW_DIR (default: this repository's .github/workflows) lets a test point it at a folder.
+# WORKFLOW_DIR (default: this repository's .github/workflows) lets a test point it at a folder;
+# EXPECT_PARTITIONS (default: 2 or 4, as above) sets the partition count it asks for.
 # Kept to bash 3.2.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 dir="${WORKFLOW_DIR:-$here/.github/workflows}"
+if [ -z "${EXPECT_PARTITIONS:-}" ]; then
+  if [ -f "$here/crates/server/src/jobs/end_hold.rs" ]; then EXPECT_PARTITIONS=2; else EXPECT_PARTITIONS=4; fi
+fi
+export EXPECT_PARTITIONS
 command -v ruby > /dev/null 2>&1 || { echo "FAIL: no ruby to read the workflows" >&2; exit 1; }
 
 ruby - "$dir" <<'RUBY'
@@ -218,19 +226,20 @@ end
 push_lanes = files.flat_map { |f| %w[push pull_request].flat_map { |ev| per_run[[f, ev]].keys } }.uniq.length
 fail!("one push with its pull request can hold #{push_lanes} lanes, more than 6") if push_lanes > 6
 
-# the test suite: 2 partitions, the matrix and NEXTEST_PARTITIONS agree
+# the test suite: EXPECT_PARTITIONS partitions, the matrix and NEXTEST_PARTITIONS agree
+want = Integer(ENV.fetch('EXPECT_PARTITIONS'))
 ci = wf['ci.yml']
 if ci
   parts = ci.dig('jobs', 'test', 'strategy', 'matrix', 'partition')
   envp = ci.dig('env', 'NEXTEST_PARTITIONS')
-  fail!("ci.yml: the test matrix is #{parts.inspect}, not [1, 2]") unless parts == [1, 2]
-  fail!("ci.yml: NEXTEST_PARTITIONS is #{envp.inspect}, not the matrix length 2") unless envp.to_s == '2'
+  fail!("ci.yml: the test matrix is #{parts.inspect}, not #{(1..want).to_a.inspect}") unless parts == (1..want).to_a
+  fail!("ci.yml: NEXTEST_PARTITIONS is #{envp.inspect}, not the matrix length #{want}") unless envp.to_s == want.to_s
 end
 
 if $fails.empty?
   puts "ok: #{n} lanes; #{POOL} - #{n} - #{BUILDS} builds - #{WARM} cache warm leaves #{left} for control jobs"
   puts "ok: one CI run holds at most 4 lanes, one push at most #{push_lanes}; pushes and dispatches never share a CI or UI lane"
-  puts "ok: RUNNER_LANES unset or not on gives every job a group of its own (no lanes); the suite runs in 2 partitions"
+  puts "ok: RUNNER_LANES unset or not on gives every job a group of its own (no lanes); the suite runs in #{want} partitions"
 else
   $fails.each { |m| $stderr.puts "FAIL: #{m}" }
   exit 1
