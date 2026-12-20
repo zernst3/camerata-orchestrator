@@ -1,5 +1,5 @@
 id = "CICD-SEMGREP-SECURITY-SCAN-1"
-version = 5
+version = 6
 title = "Run the Semgrep security suite in CI"
 domain = "ci-cd"
 layer = "universal"
@@ -39,7 +39,7 @@ url = "https://semgrep.dev/docs/semgrep-pro-vs-oss"
 title = "Semgrep Pro vs. open source: cross-file analysis and Pro rules"
 
 [decision]
-question = "Which Semgrep tier does the project run for its static security inspection: the free open-source Community Edition CLI, or the paid AppSec Platform / Pro with cross-file analysis and the Pro rule set?"
+question = "Which Semgrep tier does the project run for its static security analysis: the free open-source Community Edition CLI, or the paid AppSec Platform / Pro with cross-file analysis and the Pro rule set?"
 why = "Semgrep is a mature, deterministic static-analysis engine. Camerata composes it as a deterministic check source and enforces its findings at the gate and in the agent loop, rather than re-implementing the analysis. The tier choice is a real cost/coverage trade: Community Edition is free and runs anywhere (including the inspection preview), while the Pro platform adds cross-file taint tracking and a much larger curated rule set behind a per-seat license. Picking forces the project to own that trade explicitly instead of silently defaulting to one."
 
 [[option]]

@@ -1,5 +1,5 @@
 id = "CICD-DEPENDENCY-AUDIT-1"
-version = 5
+version = 6
 title = "Audit dependencies for known vulnerabilities (osv-scanner)"
 domain = "ci-cd"
 layer = "universal"
@@ -53,12 +53,12 @@ title = "OSV-Scanner usage: CLI flags, output formats, configuration"
 
 [decision]
 question = "Where and how often should dependency-vulnerability auditing run?"
-why = "Camerata does not build a scheduling or cadence engine. The cadence is a project decision: the team picks when the inspection fires, and the developer implements the cadence (cron job, PR trigger, in-loop or on-demand) when wiring CI. Four options cover the common patterns. The recommended default is a weekly scheduled CI job: low noise, catches newly-disclosed CVEs without blocking every PR. Higher-friction teams choose per-PR; teams wanting in-loop enforcement choose every-pass; automation-heavy teams may prefer on-demand."
+why = "Camerata does not build a scheduling or cadence engine. The cadence is a project decision: the team picks when the audit fires, and the developer implements the cadence (cron job, PR trigger, in-loop or on-demand) when wiring CI. Four options cover the common patterns. The recommended default is a weekly scheduled CI job: low noise, catches newly-disclosed CVEs without blocking every PR. Higher-friction teams choose per-PR; teams wanting in-loop enforcement choose every-pass; automation-heavy teams may prefer on-demand."
 
 [[option]]
 id = "dep-audit-weekly-ci"
 label = "Scheduled weekly CI job (recommended: low noise, catches newly-disclosed CVEs)"
-directive = """Run osv-scanner in CI as a scheduled weekly job, NOT on every PR. The inspection catches newly-disclosed CVEs that affect already-merged dependencies, which per-PR runs miss entirely. A weekly schedule is the standard cadence for dependency auditing: low noise, actionable findings, no per-PR friction. Pin an exact osv-scanner version (no ranges) and fail the job on findings at or above the chosen severity.
+directive = """Run osv-scanner in CI as a scheduled weekly job, NOT on every PR. The audit catches newly-disclosed CVEs that affect already-merged dependencies, which per-PR runs miss entirely. A weekly schedule is the standard cadence for dependency auditing: low noise, actionable findings, no per-PR friction. Pin an exact osv-scanner version (no ranges) and fail the job on findings at or above the chosen severity.
 
 Implementation (GitHub Actions example):
 
@@ -145,7 +145,7 @@ why = "The every-pass option maximizes coverage by running at both Layer 2 (in-l
 [[option]]
 id = "dep-audit-manual"
 label = "Manual / on-demand only (workflow_dispatch)"
-directive = """Run osv-scanner as a manual, on-demand workflow only (workflow_dispatch). No scheduled or PR-triggered runs; the team fires the inspection deliberately when they choose (before a release, after a dependency bump, etc.). Use this when automated checking is not yet appropriate (early-stage project, no CI budget, explicit opt-in culture). Pin an exact osv-scanner version (no ranges) and fail on findings at or above the chosen severity.
+directive = """Run osv-scanner as a manual, on-demand workflow only (workflow_dispatch). No scheduled or PR-triggered runs; the team fires the audit deliberately when they choose (before a release, after a dependency bump, etc.). Use this when automated checking is not yet appropriate (early-stage project, no CI budget, explicit opt-in culture). Pin an exact osv-scanner version (no ranges) and fail on findings at or above the chosen severity.
 
 Implementation (GitHub Actions example):
 

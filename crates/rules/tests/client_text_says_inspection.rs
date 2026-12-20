@@ -13,6 +13,10 @@
 //!   own table scan. The list is closed: new text that says "scan" for anything else fails here,
 //!   and the fix is to reword it, not to widen the list.
 //!
+//! A source title is not ours to reword: it is the title of the cited page (a vendor page or one
+//! of our own decision documents), quoted verbatim in the citation block. The scan gate skips
+//! it, and a test pins every cited decision document's title to the title the document carries.
+//!
 //! Identifiers are not text: a rule id, an option id and a `[[sources]].linter` keep their
 //! names (`CICD-SEMGREP-SECURITY-SCAN-1` stays), so those slots are skipped.
 
@@ -35,12 +39,9 @@ const OTHER_SCANS: &[(&str, &str)] = &[
         "osv-scan:",
         "the job id of the client's osv-scanner workflow",
     ),
-    (
-        "dependency vulnerability scanner by google",
-        "the title of the OSV-Scanner page cited as a source",
-    ),
     ("secret scan", "a secret scanner the client runs"),
     ("secret-scan", "a secret scanner the client runs"),
+    ("secret-literal scanner", "a secret scanner the client runs"),
     (
         "repository-wide scan finds",
         "a secret scanner the client runs",
@@ -118,7 +119,7 @@ fn offenders(corpus: &RuleSet) -> Vec<String> {
         for w in rescan_words(f.text) {
             out.insert(format!("{}: {}: says {w:?}", f.rule_id, f.loc));
         }
-        if is_identifier(&f.loc) {
+        if is_identifier(&f.loc) || f.external_title {
             continue;
         }
         for w in own_scans(f.text) {
@@ -197,4 +198,138 @@ async fn the_gate_reads_every_prose_field_and_skips_identifiers() {
             && !o.contains("source linter")),
         "an identifier slot was reported: {found:?}"
     );
+}
+
+#[tokio::test]
+async fn a_planted_scan_in_a_source_title_is_not_reported() {
+    // The planted source title says "scan": it is an external title, so the gate must not ask
+    // for it to be reworded. Only the rewrite ban (which reads every word) still sees it.
+    let (_dir, corpus) = common::load_planted("scan").await;
+    let found = offenders(&corpus);
+    assert!(
+        found.iter().all(|o| !o.contains("source `")),
+        "a source title was reported: {found:?}"
+    );
+}
+
+/// The first heading of a document.
+fn document_heading(doc: &str) -> String {
+    doc.lines()
+        .find_map(|l| l.strip_prefix("# "))
+        .expect("a document starts with a heading")
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_cited_document_keeps_the_title_it_carries() {
+    // A citation title must match its source. Rewording "Scan execution modes" to "Inspection
+    // execution modes" would cite a document that does not carry that name: a title may only say
+    // "inspection" when the cited document's own heading does.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (corpus, _) = load_corpus_lenient(&corpus_path()).await;
+    let mut checked = 0;
+    let mut scan_modes_title = None;
+    for rule in corpus.iter() {
+        for s in &rule.sources {
+            if !s.url.starts_with("docs/") {
+                continue;
+            }
+            let doc = std::fs::read_to_string(root.join(&s.url))
+                .unwrap_or_else(|e| panic!("{}: cited {} unreadable: {e}", rule.id.0, s.url));
+            let heading = document_heading(&doc).to_ascii_lowercase();
+            if s.title.to_ascii_lowercase().contains("inspection") {
+                assert!(
+                    heading.contains("inspection"),
+                    "{}: source title {:?} says inspection but {} is headed {heading:?}",
+                    rule.id.0,
+                    s.title,
+                    s.url
+                );
+            }
+            if s.url.ends_with("2026-06-16_scan_execution_modes.md") {
+                scan_modes_title = Some(s.title.clone());
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 10, "vacuity guard: checked {checked} citations");
+    let title = scan_modes_title.expect("a rule cites the scan execution modes decision");
+    assert!(
+        title.contains("Scan execution modes"),
+        "the citation of the scan execution modes decision was reworded: {title:?}"
+    );
+}
+
+#[test]
+fn the_document_heading_is_its_first_heading() {
+    assert_eq!(
+        document_heading("intro\n# Scan execution modes: two axes\n\nbody"),
+        "Scan execution modes: two axes"
+    );
+}
+
+/// Rules about a tool the CLIENT runs in their own CI. "Inspection" is Camerata's own run, so
+/// these rules must not call the client's job an inspection. Each entry: rule id, phrases the
+/// rule's text must not contain, phrases it must contain.
+#[allow(clippy::type_complexity)]
+const CLIENT_TOOLING: &[(&str, &[&str], &[&str])] = &[
+    (
+        "CICD-DEPENDENCY-AUDIT-1",
+        &[
+            "the inspection fires",
+            "the inspection catches",
+            "fires the inspection",
+        ],
+        &[
+            "the team picks when the audit fires",
+            "the audit catches newly-disclosed",
+            "fires the audit deliberately",
+        ],
+    ),
+    (
+        "CICD-SEMGREP-SECURITY-SCAN-1",
+        &["static security inspection"],
+        &["static security analysis"],
+    ),
+    (
+        "PROC-CI-MIGRATION-HYGIENE-1",
+        &["migration-lint step that inspects"],
+        &["migration-lint step that checks"],
+    ),
+    (
+        "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1",
+        &["secret-literal search"],
+        &["secret-literal scanner"],
+    ),
+    (
+        "SEC-NO-VENDOR-TOKEN-1",
+        &["automated services index"],
+        &["automated credential-hunting services index"],
+    ),
+];
+
+#[tokio::test]
+async fn text_about_the_clients_own_tooling_does_not_call_it_an_inspection() {
+    let (corpus, _) = load_corpus_lenient(&corpus_path()).await;
+    for (rule_id, banned, required) in CLIENT_TOOLING {
+        let text: String = client_reaching_fields(&corpus)
+            .iter()
+            .filter(|f| f.rule_id == *rule_id)
+            .map(|f| f.text.to_ascii_lowercase())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!text.is_empty(), "{rule_id} is not in the corpus");
+        for phrase in *banned {
+            assert!(
+                !text.contains(&phrase.to_ascii_lowercase()),
+                "{rule_id}: {phrase:?} names the client's own tooling an inspection"
+            );
+        }
+        for phrase in *required {
+            assert!(
+                text.contains(&phrase.to_ascii_lowercase()),
+                "{rule_id}: expected {phrase:?}"
+            );
+        }
+    }
 }

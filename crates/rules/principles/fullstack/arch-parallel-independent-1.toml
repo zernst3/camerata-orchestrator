@@ -1,5 +1,5 @@
 id = "ARCH-PARALLEL-INDEPENDENT-1"
-version = 5
+version = 6
 title = "Independent concurrent calls in any code path run in parallel, not sequentially"
 domain = "fullstack"
 layer = "universal"
@@ -11,7 +11,7 @@ verification = "grounded"
 
 [[sources]]
 url = "docs/decisions/2026-06-16_scan_execution_modes.md"
-title = "Decision: Inspection execution modes: 'this is literally ARCH-PARALLEL-INDEPENDENT-1, our own rule' (explicitly cited)"
+title = "Decision: Scan execution modes: 'this is literally ARCH-PARALLEL-INDEPENDENT-1, our own rule' (explicitly cited)"
 
 [[sources]]
 url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function"

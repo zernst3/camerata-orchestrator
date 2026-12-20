@@ -322,19 +322,31 @@ are load-bearing and are quoted here from the source so the test is checkable, n
 
 Camerata's own work is an inspection, and running it again is a re-inspection. Every field a
 client or the operator can read says so: the title, the summary, the decision question and
-why, each option's label, directive, why, remediation, finding text and escalation condition,
-a source's title and a stack exception's note. None of them says "scan", "rescan" or
+why, each option's label, directive, why, remediation, finding text and escalation condition
+and a stack exception's note. None of them says "scan", "rescan" or
 "re-scan" for that work. Write "Verify by running the inspection again", "enforced by an
 inspection of the column declarations" and "an inspection time check", never "Verify by
 rescanning" or "enforced by a scan over".
 
 The gate is `crates/rules/tests/client_text_says_inspection.rs`. It reads every field of
-`client_reaching_fields` and fails on any word with the stem `scan` that sits outside a
+`client_reaching_fields` (but not a source title, see below) and fails on any word with the stem `scan` that sits outside a
 phrase of its closed `OTHER_SCANS` list. The list holds only names that belong to someone
 else: `osv-scanner`, GitHub's code scanning, a secret scanner, a database's own table scan and
 a method such as Go's `rows.Scan(`. Add a phrase only for such a name. Anything else gets
 reworded, because the list is the contract and not a place to park a word. A second test
 fails when a listed phrase is no longer used by any field.
+
+Whose run it is decides the word. "Inspection" is Camerata's run and nothing else. A rule about a
+tool the client runs in their own CI (the osv-scanner job, a Semgrep run, a migration lint)
+says "audit", "analysis" or "check" for it: "the team picks when the audit fires", never "when
+the inspection fires". `text_about_the_clients_own_tooling_does_not_call_it_an_inspection`
+holds the known cases and the wording that replaced them. Add a case there when a rewrite
+catches a new one.
+
+A source title is quoted from the cited page, so it is never reworded: the gate skips it, and
+`a_cited_document_keeps_the_title_it_carries` fails when a citation says "inspection" for a
+document headed otherwise (the decision "Scan execution modes" keeps that name in its
+citation).
 
 Identifiers keep their names: a rule id (`CICD-SEMGREP-SECURITY-SCAN-1`), an option id and a
 source's `linter` are data the engine and the client's files already hold, so the gate does

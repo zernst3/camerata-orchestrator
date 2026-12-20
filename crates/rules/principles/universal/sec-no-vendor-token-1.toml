@@ -1,5 +1,5 @@
 id = "SEC-NO-VENDOR-TOKEN-1"
-version = 5
+version = 6
 title = "Vendor credential tokens (AWS, GitHub, Slack, Stripe, Google, Anthropic, Supabase) are never hardcoded; they live in a secrets manager or environment variables"
 domain = "universal"
 layer = "universal"
@@ -77,7 +77,7 @@ finding_headline = "Your `<path>` file contains a live <secret-kind>."
 finding_detail = """
 Anyone with read access to this code (including anyone who has ever cloned this repository) can use this key to act as your application, which can mean full access to whatever service it authenticates against. The key was found in `<path>`, which is <gitignore-status> and is <history-status>. Rotate the key with the vendor immediately, then remove it from the repository and its git history.
 """
-why = "Vendor tokens in source are immediately exposed on push. Automated services index public GitHub in near-real time; rotations after an exposure are slower than the attacker's first request. The Supabase additions close a gap the original AWS/GitHub/Slack/Stripe/Google/Anthropic match-set didn't cover: a service_role JWT or an inline-password connection string is exactly as damaging as any other vendor secret, but neither has the fixed-length-alphanumeric-after-a-prefix shape the other vendors share, which is why the JWT arm needs the decode step and the connection-string arm needs its own dedicated pattern."
+why = "Vendor tokens in source are immediately exposed on push. Automated credential-hunting services index public GitHub in near-real time; rotations after an exposure are slower than the attacker's first request. The Supabase additions close a gap the original AWS/GitHub/Slack/Stripe/Google/Anthropic match-set didn't cover: a service_role JWT or an inline-password connection string is exactly as damaging as any other vendor secret, but neither has the fixed-length-alphanumeric-after-a-prefix shape the other vendors share, which is why the JWT arm needs the decode step and the connection-string arm needs its own dedicated pattern."
 
 [[option]]
 id = "commit-vendor-tokens-as-test-fixtures"
