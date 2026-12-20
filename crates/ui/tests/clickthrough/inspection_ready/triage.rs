@@ -23,10 +23,10 @@ const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
 const MAJOR_HOLD: &str = "critical_without_decision";
 
 /// One site the test decides, as the server lists it.
-struct Row {
-    place: String,
+pub(super) struct Row {
+    pub(super) place: String,
     key: String,
-    state: Option<&'static str>,
+    pub(super) state: Option<&'static str>,
     /// Held as a critical with no decision: deciding it takes it off the strip's Held count.
     held: bool,
 }
@@ -47,7 +47,7 @@ fn state_of(row: &Value) -> Option<&'static str> {
 
 /// The sub-group node of `RULE` the inspection made, and the rows the reviewer can decide in it
 /// (rows held for another reason and merged rows are left alone).
-fn decidable_rows(stack: &Stack) -> (String, Vec<Row>) {
+pub(super) fn decidable_rows(stack: &Stack) -> (String, Vec<Row>) {
     let tree = get_json(&format!("{}/review/tree", stack.api));
     let subgroup = tree["nodes"]
         .as_array()
@@ -80,7 +80,7 @@ fn decidable_rows(stack: &Stack) -> (String, Vec<Row>) {
 }
 
 /// Open the tree down to `subgroup` with a click on each chevron and wait for its rows.
-fn open_tree(stack: &Stack, subgroup: &str, sites: usize) {
+pub(super) fn open_tree(stack: &Stack, subgroup: &str, sites: usize) {
     for node in [
         "cat:injection".to_string(),
         format!("rule:{RULE}"),

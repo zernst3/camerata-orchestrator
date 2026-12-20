@@ -21,6 +21,9 @@ mod stop_resume;
 #[path = "inspection_ready/triage.rs"]
 mod triage;
 
+#[path = "inspection_ready/pane_holds_still.rs"]
+mod pane_holds_still;
+
 #[path = "inspection_ready/export.rs"]
 mod export;
 
