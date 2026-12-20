@@ -1117,6 +1117,24 @@ impl Stack {
             .unwrap_or_else(|| panic!("no dollar figure on {line:?}"))
     }
 
+    /// Put the cursor on the tree row at `place` (`path:line`) and wait for its detail to show and
+    /// for the page to settle: the detail draws its decision buttons first and the rest of the
+    /// pane (what the place carries, what it duplicates) after, and a press made while the buttons
+    /// are still moving would land on a neighbour (#1193).
+    #[allow(dead_code)]
+    pub fn open_site_detail(&self, place: &str) {
+        let before = self.mark();
+        self.click(".site-row .col-loc", place);
+        self.wait_for(
+            "the detail pane",
+            &format!(
+                "T.has('.site-detail .site-detail-where', {})",
+                js_str(place)
+            ),
+        );
+        self.settle(before, &[]);
+    }
+
     /// Type `value` into the first field matching `selector`, replacing what it held, and wait
     /// until the page shows the field holding it: the key presses reach the page after the call
     /// returns, so a press or a read made at once would see a half-typed or empty field (#1193).

@@ -85,14 +85,7 @@ pub fn clear_the_gate_in_the_tree(stack: &Stack) {
         open_to(stack, &nodes, node);
         let place = format!("{}:{}", row["path"].as_str().unwrap(), row["line"]);
         stack.wait_for("the sub-group's sites", "T.count('.site-row') > 0");
-        stack.click(".site-row .col-loc", &place);
-        stack.wait_for(
-            "the detail pane",
-            &format!(
-                "T.has('.site-detail .site-detail-where', {})",
-                js_str(&place)
-            ),
-        );
+        stack.open_site_detail(&place);
         let shares_its_place = stack.js_bool("T.has('.site-detail', 'Also matches at this place')");
         stack.click("#site-detail-decide-confirmed", "Confirmed");
         if shares_its_place {

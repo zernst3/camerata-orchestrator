@@ -91,14 +91,7 @@ fn open_tree(stack: &Stack, subgroup: &str, sites: usize) {
 
 /// Put the cursor on the site at `place` and wait for its detail.
 fn open_site_row(stack: &Stack, place: &str) {
-    stack.click(".site-row .col-loc", place);
-    stack.wait_for(
-        "the detail pane",
-        &format!(
-            "T.has('.site-detail .site-detail-where', {})",
-            js_str(place)
-        ),
-    );
+    stack.open_site_detail(place);
 }
 
 /// The newest record of the decisions file.
