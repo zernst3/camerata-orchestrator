@@ -19,8 +19,15 @@ case "$*" in
   "api repos/o/r/git/ref/heads/main") echo '{"ref":"refs/heads/main"}' ;;
   "api repos/o/r/git/ref/heads/claude/old-pr") echo '{"ref":"refs/heads/claude/old-pr"}' ;;
   "api repos/o/r/git/ref/heads/claude/old-base") echo '{"ref":"refs/heads/claude/old-base"}' ;;
-  # the base's test image script: present unless the test says this base predates it (#1449)
-  "api repos/o/r/contents/scripts/in-test-image.sh?ref=claude/old-base") echo "Not Found" >&2; exit 1 ;;
+  "api repos/o/r/git/ref/heads/claude/dir-base") echo '{"ref":"refs/heads/claude/dir-base"}' ;;
+  # the base's test image script: present unless the test says this base predates it (#1449). The
+  # real gh prints the 404 JSON body on STDOUT and exits 1, so the stub does the same: a gate that
+  # read a body without checking the type would take this error text for a file.
+  "api repos/o/r/contents/scripts/in-test-image.sh?ref=claude/old-base")
+    echo '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  # a DIRECTORY at that path: the contents API answers with a list of entries, not one object
+  "api repos/o/r/contents/scripts/in-test-image.sh?ref=claude/dir-base")
+    echo '[{"name":"image.sh","path":"scripts/in-test-image.sh/image.sh","type":"file"}]' ;;
   "api repos/o/r/contents/scripts/in-test-image.sh?ref="*) echo '{"type":"file"}' ;;
   "api repos/o/r/git/ref/heads/"*) echo "Not Found" >&2; exit 1 ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 9 ;;
@@ -148,12 +155,24 @@ grep -q 'dispatch from feat/audit-report-export' "$base/out" || fail "an old bas
 grep -q 'MERGE ROUND' "$base/out" || fail "an old base: the message does not name the MERGE ROUND brief"
 [ ! -e "$base/outdir/brief.md" ] || fail "an old base: the brief was written"
 SMOKE=true BASE=claude/old-base run_gate || fail "a smoke run on an old base was refused: $(cat "$base/out")"
+# The stub's missing-script answer is a 404 JSON body on stdout (as the real gh prints it), so a gate
+# that took any non-empty answer for the file would pass the old base: caught above, and the body is
+# never echoed into the refusal as if it were data.
+grep -q '"status":"404"' "$base/out" && fail "the 404 body was echoed into the refusal"
+# a directory at scripts/in-test-image.sh is not the script: refused like a missing one
+BASE=claude/dir-base run_gate && fail "a base with a DIRECTORY at scripts/in-test-image.sh was accepted"
+grep -q 'predates the test container' "$base/out" || fail "a directory at the script path: the refusal does not say the base predates the test container: $(cat "$base/out")"
+[ ! -e "$base/outdir/brief.md" ] || fail "a directory at the script path: the brief was written"
+SMOKE=true BASE=claude/dir-base run_gate || fail "a smoke run with a directory at the script path was refused: $(cat "$base/out")"
 run_gate || fail "a base with the script was refused: $(cat "$base/out")"
 
 # a MERGE ROUND brief must name the branch to merge, as the prompt reads it: the first line, a heading
 merge_ok() { # brief-first-line
   BRIEF="$1\nThe rest of the brief." issue zernst3 "$LABELS" open
   run_gate || fail "a merge round brief was refused: '$1': $(cat "$base/out")"
+  # the gate saves the branch it parsed beside the brief, so the agent step never reads the heading again
+  [ "$(cat "$base/outdir/merge-branch.txt" 2> /dev/null)" = "${2:-claude/old-pr}" ] \
+    || fail "a merge round brief: the parsed branch is not saved beside the brief ('$1'): '$(cat "$base/outdir/merge-branch.txt" 2> /dev/null)'"
 }
 merge_bad() { # label first-line
   BRIEF="$2\nThe rest of the brief." issue zernst3 "$LABELS" open
@@ -162,14 +181,26 @@ merge_bad() { # label first-line
   [ ! -e "$base/outdir/brief.md" ] || fail "$1: the brief was written"
 }
 merge_ok '# MERGE ROUND claude/old-pr'
+# the real heading of issue briefs (#1458): plain words before the branch, a PR number, `into feat` after,
+# and a literal <branch> placeholder in the template form. A parse that refuses every real heading fails here.
+merge_ok '## MERGE ROUND for PR 1123: merge origin/claude/old-pr into feat'
+merge_ok '## MERGE ROUND for PR 1123: merge origin/claude/old-pr into feat/audit-report-export'
+merge_ok '## Merge round for PR 1123: merge `origin/claude/old-pr` into feat.'
 merge_ok 'MERGE ROUND: origin/claude/old-pr'
 merge_ok '## MERGE ROUND (`claude/old-pr`)'
 merge_ok 'merge round claude/old-pr.'
 merge_bad "no branch at all" '# MERGE ROUND'
+# docs/AGENT_BUILDS.md: a first line that starts with "merge round" is read as a merge round, whatever
+# follows, so a prose line that opens with those words is refused for want of a branch
+merge_bad "prose that starts with merge round" 'Merge round the two tables into one.'
 merge_bad "only the PR number" '# MERGE ROUND #1133'
 merge_bad "words, no branch" '# MERGE ROUND of the old PR'
 merge_bad "a branch that does not exist" '# MERGE ROUND claude/not-there'
 merge_bad "the base itself" '# MERGE ROUND feat/audit-report-export'
+# a plain brief and an ordinary first line leave no saved branch behind
+issue zernst3 "$LABELS" open
+run_gate || fail "plain brief refused: $(cat "$base/out")"
+[ ! -e "$base/outdir/merge-branch.txt" ] || fail "an ordinary brief saved a merge branch"
 # only the FIRST line is read: a later mention is an ordinary brief, as the prompt says
 BRIEF='Build the thing.\nMERGE ROUND later in the text' issue zernst3 "$LABELS" open
 run_gate || fail "a brief that mentions MERGE ROUND on a later line was refused: $(cat "$base/out")"
