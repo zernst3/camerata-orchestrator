@@ -45,6 +45,24 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources \
  && ln -snf /usr/share/zoneinfo/UTC /etc/localtime \
  && echo UTC > /etc/timezone
 
+# apt retries a failed fetch (#1384). On 2026-12-17 the snapshot service answered 500, 502, 503 and
+# timeouts for single .deb files, and three agent builds ended on one failed fetch. Five tries is
+# apt's own default (3) plus two, which rides out a short outage without hiding a long one;
+# `Acquire::Retries::Delay` makes apt wait longer between tries (apt's configure-index: "whether to
+# backoff between retries"); the timeout ends a stalled fetch so it counts as a failure and is
+# retried. The https timeout is set too: the snapshot service redirects to https. One conf file,
+# written before the first apt call, so every later `apt-get` inherits it. Fail closed: when the
+# tries run out the step fails, and no other mirror is ever tried (that would break the pinned
+# snapshot date). scripts/ci-apt-deps.sh defaults to the same two numbers (a test checks it).
+ARG APT_RETRIES=5
+ARG APT_HTTP_TIMEOUT_SECONDS=30
+RUN printf '%s\n' \
+      "Acquire::Retries \"${APT_RETRIES}\";" \
+      "Acquire::Retries::Delay \"true\";" \
+      "Acquire::http::Timeout \"${APT_HTTP_TIMEOUT_SECONDS}\";" \
+      "Acquire::https::Timeout \"${APT_HTTP_TIMEOUT_SECONDS}\";" \
+    > /etc/apt/apt.conf.d/80-retries
+
 COPY ci-apt-deps.sh ci-install-chrome.sh ci-install-typst.sh rust-toolchain.toml /opt/image-build/
 
 # The snapshot service redirects to https and the bare image has no certificates yet, so the first
