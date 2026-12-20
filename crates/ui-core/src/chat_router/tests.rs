@@ -131,6 +131,45 @@ fn the_assembler_stays_under_the_budget_and_names_what_it_dropped() {
 }
 
 #[test]
+fn the_not_included_note_never_pushes_the_prompt_past_the_budget() {
+    // Hundreds of dropped pieces would make a note longer than the room kept for it: the list is
+    // cut ("and N more") so the whole prompt still fits, and `dropped` keeps every id.
+    let mut r = Registry::new();
+    r.add_source(Source::new(
+        "technical",
+        "T",
+        true,
+        false,
+        split_markdown("technical", "T.md", &doc(400), MAX_PIECE_TOKENS),
+    ))
+    .unwrap();
+    let ids: Vec<String> = r
+        .sources()
+        .iter()
+        .flat_map(|s| s.pieces().iter().map(|p| p.id().to_string()))
+        .collect();
+    let got = r.fetch(&ids, true);
+    for budget in [1_500_u64, 2_000, 3_000, 6_000] {
+        let out = assemble(
+            &r.directory_for_budget(true, budget),
+            "fixed",
+            got.pieces(),
+            budget,
+        );
+        assert!(
+            estimate_tokens(&out.system) <= budget,
+            "budget {budget}: {} tokens",
+            estimate_tokens(&out.system)
+        );
+        assert!(
+            out.dropped.len() > 100,
+            "the test needs many dropped pieces"
+        );
+        assert!(out.system.contains("not included"));
+    }
+}
+
+#[test]
 fn a_growing_doc_cannot_push_the_fixed_prompt_past_the_budget() {
     // The directory is the only thing always sent. A 2 MB doc adds directory lines, never body.
     let huge = doc(2_000);
