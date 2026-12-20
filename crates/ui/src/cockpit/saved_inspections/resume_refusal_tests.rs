@@ -236,3 +236,40 @@ async fn a_run_its_spend_limit_cannot_count_shows_the_refusal_and_a_switched_off
         "only the plan was asked for: {sent:?}"
     );
 }
+
+/// #1124: the offer for a run whose remaining cost is not known. The row is the server's own
+/// listing of the seeded run, and the offer reads "the cost of finishing it is not known", with
+/// no dollar figure in it, never "$0.00 more".
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_unpriced_saved_run_offers_not_known_and_never_a_dollar_figure() {
+    let state = tempfile::tempdir().expect("a state folder");
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+    let clone = clone_of_the_repository();
+    seed_unpriced_run(PROJECT, "acme/portal", clone.path())
+        .await
+        .expect("the seeded run");
+
+    let listed = camerata_server::run_store::list_inspections_in(
+        &camerata_server::run_store::runs_dir(),
+        |record| record.project_id.as_deref() == Some(PROJECT),
+    );
+    let rows: Vec<SavedInspection> =
+        serde_json::from_value(serde_json::to_value(&listed).expect("the listing serializes"))
+            .expect("the panel reads the server's rows");
+    assert_eq!(rows.len(), 1, "one saved run: {rows:?}");
+    ROWS.with(|r| *r.borrow_mut() = rows);
+
+    let mut vdom = VirtualDom::new(panel);
+    vdom.rebuild_in_place();
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains("This inspection did not finish"), "{html}");
+    assert!(
+        !html.contains("$0.00"),
+        "an unknown cost is never $0.00: {html}"
+    );
+    assert!(
+        html.contains("the cost of finishing it is not known"),
+        "{html}"
+    );
+}
