@@ -5291,7 +5291,7 @@ head is approved and again at the merge gate (owner, 2026-12-18).
 
 | Event | CI (`ci.yml`) | UI checks (`ui-checks.yml`) | Script tests and Red first |
 |---|---|---|---|
-| a push to a pull request into `main` (opened, synchronize, reopened) | the light set (`scripts/ci-scope.sh`, diffed against the PR's base) | no run | every push |
+| a push to a pull request into `main` (opened, synchronize, reopened) | the light set (`scripts/ci-scope.sh`, diffed against the PR's base) | no run | none (main has neither file) |
 | a push to a pull request into `feat/audit-report-export` | no `pull_request` run; the branch's own push run (the light set on `claude/**` and `cloud/**`, the full suite on other branches) or, for an agent round, the light set the autopilot dispatches | no run | every push |
 | a person labels the PR `review:approve` | no run | the full UI checks at the head | no run |
 | the pre-review of an agent head approves it | already green at the head (the light set) | dispatched once for that head by the autopilot | already green at the head |
