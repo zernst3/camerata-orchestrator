@@ -90,6 +90,23 @@ required_statuses="${REQUIRED_STATUSES:-$DEFAULT_REQUIRED_STATUSES}"
 allow_red="${ALLOW_RED:-false}"
 allow_red_reason="${ALLOW_RED_REASON:-}"
 
+# Whether a pre-review's approval of an earlier head carries to the head (approval_carry). The gate runs
+# in a checkout of this repository (a shallow one in the workflow): the history is fetched in full first,
+# then the head branch and the base branch, and the head branch must be at the head the PR names. Prints
+# approval_carry's line; non-zero unless it carries. Nothing here is from comment text but the sha.
+review_carry() { # reviewed-head head head-ref base-ref
+  local no="approval of $1 does not carry to $2"
+  git rev-parse --git-dir > /dev/null 2>&1 || { echo "$no: check 1 failed: no git checkout to read (could not be computed)"; return 1; }
+  if [ "$(git rev-parse --is-shallow-repository 2> /dev/null)" != false ]; then
+    git fetch -q --no-tags --unshallow origin > /dev/null 2>&1 || { echo "$no: check 1 failed: the history could not be fetched (could not be computed)"; return 1; }
+  fi
+  git fetch -q --no-tags origin "+refs/heads/$3:refs/carry/head" "+refs/heads/$4:refs/carry/base" > /dev/null 2>&1 \
+    || { echo "$no: check 1 failed: the head branch or the base branch $4 could not be fetched (could not be computed)"; return 1; }
+  [ "$(git rev-parse -q --verify refs/carry/head 2> /dev/null)" = "$2" ] \
+    || { echo "$no: check 1 failed: the head branch is not at the head (could not be computed)"; return 1; }
+  approval_carry "$1" "$2" "$(git rev-parse refs/carry/base)"
+}
+
 refuse() {
   echo "agent-review-gate: refused: $1" >&2
   exit 1
@@ -613,8 +630,10 @@ for n in $prs; do
     echo "linked issues: ${issues:-none}"
   } > "${dir}/meta.txt"
 
-  # A paid review starts only when the latest pre-review of this PR approved the exact head. Only the
-  # Actions bot's comments count, and a verdict that does not parse is not an approval.
+  # A paid review starts only when the latest pre-review of this PR approved the exact head, or approved
+  # an earlier head whose approval carries to this one: everything since is a clean merge of the base
+  # branch and the change is the same (#1560, approval_carry in agent-review-lib.sh, read with git).
+  # Only the Actions bot's comments count, and a verdict that does not parse is not an approval.
   if [ "$MODEL" != prereview ]; then
     pre_all="$(prereview_comments "$n")" || refuse "could not read the pre-reviews of #${n}"
     pre_body="$(printf '%s' "$pre_all" | jq -r 'if length == 0 then "" else .[-1].body // "" end')"
@@ -623,8 +642,14 @@ for n in $prs; do
     fi
     pre_head="$(printf '%s\n' "$pre_body" | sed -n 's/^Head: \([0-9a-f]\{40\}\)$/\1/p' | head -n 1)"
     pre_verdict="$(printf '%s\n' "$pre_body" | body_verdict)"
-    [ "$pre_head" = "$head_sha" ] || refuse "no paid review of #${n}: its latest pre-review read head ${pre_head:-unknown}, not ${head_sha} (it ended ${pre_verdict})"
-    [ "$pre_verdict" = APPROVE ] || refuse "no paid review of #${n}: its latest pre-review of this head ends ${pre_verdict}, not APPROVE"
+    if [ -n "$pre_head" ] && [ "$pre_head" != "$head_sha" ] && [ "$pre_verdict" = APPROVE ]; then
+      carried="$(review_carry "$pre_head" "$head_sha" "$head_ref" "$base_ref")" \
+        || refuse "no paid review of #${n}: its latest pre-review read head ${pre_head}, not ${head_sha}, and the ${carried}"
+      echo "#${n}: the pre-review's ${carried}"
+    else
+      [ "$pre_head" = "$head_sha" ] || refuse "no paid review of #${n}: its latest pre-review read head ${pre_head:-unknown}, not ${head_sha} (it ended ${pre_verdict})"
+      [ "$pre_verdict" = APPROVE ] || refuse "no paid review of #${n}: its latest pre-review of this head ends ${pre_verdict}, not APPROVE"
+    fi
   fi
 
   # Every result above is for head_sha. If the head moved while the gate read, none of it counts.
