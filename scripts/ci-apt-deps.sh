@@ -34,6 +34,18 @@ UPDATE_RETRIES=3
 # Seconds between updates. The shell test sets it to 0.
 RETRY_WAIT_SECS="${CI_APT_RETRY_WAIT_SECS:-10}"
 
+# apt's own retry of a failed fetch, passed to every apt-get call below (#1384). The same two
+# numbers as the ARGs in ci/test-image/Dockerfile (scripts/test-test-image-pins.sh checks they
+# match). apt waits longer between tries when Acquire::Retries::Delay is on.
+APT_RETRIES="${APT_RETRIES:-5}"
+APT_HTTP_TIMEOUT_SECONDS="${APT_HTTP_TIMEOUT_SECONDS:-30}"
+APT_OPTS=(
+  -o "Acquire::Retries=${APT_RETRIES}"
+  -o "Acquire::Retries::Delay=true"
+  -o "Acquire::http::Timeout=${APT_HTTP_TIMEOUT_SECONDS}"
+  -o "Acquire::https::Timeout=${APT_HTTP_TIMEOUT_SECONDS}"
+)
+
 # The listing is read whole before it is searched: `apt-cache policy | grep -q` closes the pipe at
 # the first match, the writer can die of SIGPIPE while it still has lines to write, and under
 # pipefail that read as "no candidate" on a healthy archive (seen in the test image's build, #1105).
@@ -53,7 +65,7 @@ update_until_archive_listed() {
       sleep "$RETRY_WAIT_SECS"
     fi
     # A failed update is retried like an incomplete one; whether the archive is listed decides.
-    sudo apt-get update || true
+    sudo apt-get "${APT_OPTS[@]}" update || true
     if archive_listed; then
       return 0
     fi
@@ -66,7 +78,7 @@ update_until_archive_listed() {
 }
 
 install_packages() {
-  sudo apt-get install -y --no-install-recommends "${PACKAGES[@]}"
+  sudo apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${PACKAGES[@]}"
 }
 
 update_until_archive_listed

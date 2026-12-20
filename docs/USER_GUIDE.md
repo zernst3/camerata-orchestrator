@@ -63,7 +63,7 @@ paths the operator uses:
      a subprocess (`ClaudeCliDriver`). No key needed. Set `CAMERATA_LIVE_BUILD=1` to activate the
      live fleet.
    - **API path (OpenRouter or Anthropic API):** set an **OpenRouter API key** in Settings, or an
-     **Anthropic API key** in Settings (Chat backend, API). The Anthropic key saved in the app is
+     **Anthropic API key** in Settings (the Anthropic API Key row, always shown). The Anthropic key saved in the app is
      the one every model call uses, in the app and in the `camerata` command line, and a key the operator saves or replaces
      takes effect on the next call with no restart. The `ANTHROPIC_API_KEY`
      environment variable is only a fallback (for CI and existing `.env` setups) and is used only
@@ -164,8 +164,9 @@ the deterministic security floor still runs on its own. This applies to a run th
 review. An inspection set to **Deterministic checks only** asks for none, so a project with no key
 still runs it, the run ends **complete** with no failed part and no banner, and **Export product**
 builds its package; the report says the AI review was not requested. To unblock it, add an **Anthropic API
-Key** in **Settings** (stored in the OS keychain, never in files or the repo; it takes effect on
-the next run, no restart needed) or switch that project's backend back to **CLI**.
+Key** in **Settings** (the row is always there, whatever the Chat backend is; the pre-flight links
+to it when the key is missing; the key is stored in the OS keychain, never in files or the repo; it
+takes effect on the next run, no restart needed) or switch that project's backend back to **CLI**.
 
 **Chat backend (a separate, global setting).** One global toggle in **Settings**, labeled **Chat
 backend**, controls only the project-less chat assistant (the chatbox that lives outside any
@@ -218,39 +219,47 @@ so `secrets.d.js` stays out.
 
 The other forms a secret takes stay out as well:
 
-- **Secret folders.** Every file below `.ssh`, `.gnupg` or `.aws`, below a folder named `secret`,
-  `secrets`, `credential` or `credentials`, below a dot folder holding one of those words
-  (`.secrets`), below a folder whose name ends in one (`k8s-secrets`; a copy marker or number at
-  the end does not count, so `secrets_backup` and `credentials_2024` are secret folders too) or
-  pairs one with an environment name (`secrets-prod`), and below a dot folder named for a key or
-  token (`.keys`, `.api-keys`), whatever the file is called. Below any other folder whose name
-  holds "secret" or "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no
-  source code extension stay out as unsure and source files are copied, so a folder about secrets
-  keeps its code. A plain folder named for keys (`keys`, `api-keys`, `signing_keys`) works the
-  same way: `keys/acme.json` and `keys/server.pem` stay out and `keys/mod.rs` is copied. A
-  `tokens` folder is copied, because design tokens (`tokens/colors.json`) are a build input, but
-  a file in it whose own name meets a rule (`tokens/api_token.txt`) still stays out. A folder
-  whose name is not valid text cannot be checked, so its files stay out.
+- **Secret folders.** Every file below `.ssh`, `.gnupg` or `.aws` (with a joined digit read as
+  the same name), below a folder named `secret`, `secrets`, `credential` or `credentials`, below
+  a dot folder holding one of those words (`.secrets`), below a folder whose name ends in one
+  (`k8s-secrets`; a copy marker or number at the end does not count, so `secrets_backup` and
+  `credentials_2024` are secret folders too) or pairs one with an environment name
+  (`secrets-prod`, `secrets-prod2`) and below a dot folder named for a key or token (`.keys`,
+  `.api-keys`), whatever the file is called. Below any other folder whose name holds "secret" or
+  "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no source code extension
+  stay out as unsure and source files are copied, so a folder about secrets keeps its code. A
+  plain folder named for keys (`keys`, `api-keys`, `signing_keys`) works the same way:
+  `keys/acme.json` and `keys/server.pem` stay out and `keys/mod.rs` is copied. A `tokens` folder
+  is copied, because design tokens (`tokens/colors.json`) are a build input, but a file in it
+  whose own name meets a rule (`tokens/api_token.txt`) still stays out. A folder whose name is
+  not valid text cannot be checked, so its files stay out.
 - **Key or token names.** A file with `key`, `keys`, `token`, `tokens`, `apikey` or `apikeys` as a
   word of its name and no source code extension (`api_key.sh`, `deploy-token.sh`, a bare `token`,
   `service-account-key.json`). A source file with one of those words as a dotted part or beside an
-  environment name (`prod.token.js`, `prod-token.js`) stays out as unsure; `token.rs` and
-  `cache_key.rs` are copied. A source file named for a kind of key or token stays out as unsure:
-  `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
-  `service`, `account`, `secret`, `ssh`, `jwt`, `client`, `session` or `oauth` right before `key`,
-  `keys`, `token` or `tokens`, or joined to it (`api_key.py`, `access_token.js`, `private-key.ts`,
-  `authtoken.js`, `secret_key.py`, `ssh_key.py`, `client_token.js`, `session_token.py`,
-  `oauth_token.py`). A word after it is not a qualifier, so `token_auth.py`, `token_client.js`
-  and `token.service.ts` are copied, and so are `client.js` and `session_store.py`. A digit
-  joined to one of these words does not hide it (`api_key2.txt`, `token2.txt`, `oauth2_token.py`
-  and the folder `secrets2` are read as the word; `token2.rs` is copied). Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
-  `id_ecdsa_sk` and `id_ed25519_sk`, also with a suffix after a separator (`id_rsa.bak`,
-  `id_ed25519_work`, `id_rsa~`); a name ending in `.pub` is copied. `.env` files are `.env` and
-  `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`),
-  direnv's `.envrc` (also with a suffix), any file with the `env` extension (`prod.env`,
-  `app.env`) and a name with a dotted `env` part followed only by environment names, copy
-  markers or numbers (`prod.env.bak`, `prod.env~`, `app.env.local`, `app.env.production`);
-  `.envoy.yml`, `env.ts`, `README.env.md` and `app.env.example` are copied.
+  environment name (`prod.token.js`, `prod-token.js`, `token-prod2.js`) stays out as unsure;
+  `token.rs` and `cache_key.rs` are copied. A source file named for a kind of key or token stays
+  out as unsure: `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`,
+  `bearer`, `service`, `account`, `secret`, `ssh`, `jwt`, `client`, `session`, `oauth`,
+  `encryption` or `id` (or a plural of one), right before `key`, `keys`, `token` or `tokens`, or
+  joined to it (`api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`,
+  `secret_key.py`, `ssh_key.py`, `client_token.js`, `session_token.py`, `sessions_token.py`,
+  `oauth_token.py`, `encryption_key.py`, `id_token.py`). A word after it is not a qualifier, so
+  `token_auth.py`, `token_client.js` and `token.service.ts` are copied, and so are `client.js`
+  and `session_store.py`. A digit joined to one of these words does not hide it (`api_key2.txt`,
+  `token2.txt`, `oauth2_token.py`, `secrets-prod2.js` and the folders `secrets2` and
+  `secrets-prod2` are read as the word; `token2.rs` is copied). A digit joined to an exact name
+  counts as the same name (`.env2`, `id_rsa2`), while `id_rsa2.pub` is copied. Private SSH keys
+  are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `id_ecdsa_sk` and `id_ed25519_sk`, also with
+  a suffix after a separator (`id_rsa.bak`, `id_ed25519_work`, `id_rsa~`) or a joined digit
+  (`id_rsa2`); a name ending in `.pub` is copied. `.env` files are `.env` and `.env` with any
+  suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`), direnv's
+  `.envrc` (also with a suffix), any file with the `env` extension (`prod.env`, `app.env`), a
+  name with a dotted `env` part followed only by environment names, copy markers or numbers
+  (`prod.env.bak`, `prod.env~`, `app.env.local`, `app.env.production`) or by a common non-source
+  suffix (`app.env.test`, `app.env.ci`, `app.env.save`, `app.env.txt`) and a name that starts
+  with `env` followed by an environment or copy word (`env.local`, `env.prod`, `env.backup`);
+  `.envoy.yml`, `env.ts`, `environment.ts`, `env`, `README.env.md` and `app.env.example` are
+  copied.
 - **Separators.** Every character that is not a letter or digit separates words as a dot does
   (`-`, `_`, a space, `~`, `+`, brackets and wide or no-break spaces): a source file whose name
   ends in `secret`, `secrets`, `credential` or `credentials` after one (`prod-secrets.js`,
@@ -491,9 +500,15 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    This holds for a first save too: when nothing is saved yet but another project reads the
    repository from the workspace's own checkout (`<workspace root>/acme/widgets`), picking a
    different clone asks the same way. When no project reads the repository from anywhere, nothing is
-   asked. The same confirm appears on **Resolve…** on the repo health panel, on **Select existing
-   clone...** in the **Link this project's repo** dialog and on **Link to this folder...** in the
-   Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
+   asked. Another project counts as having the repository when it lists it, when its saved onboarding draft
+   lists it or when any inspection of that project covers it. A project made on the Inspection
+   screen lists no repositories, and Browse alone stores nothing for it: its draft is saved once the
+   scan of the repository has run and its results show (**Propose rules**), so that is the moment it
+   starts to count. A project that browsed a folder but never scanned is not counted yet, so a
+   folder change made in another project does not name it. A project that never touched the
+   repository is never named. The same confirm appears on **Resolve…** on
+   the repo health panel, on **Select existing clone...** in the **Link this project's repo**
+   dialog and on **Link to this folder...** in the Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
    picker with the reason. While a pick is being checked and saved its buttons are off, so a double
    click saves once.
 
@@ -513,8 +528,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repository is not offered that repository's root: it says the folder is a different repo and
    names that repository's origin.
    Starting a new repository from scratch never takes over a name already in use: if the name
-   already has a saved folder, or another project has a repository with that name, Camerata refuses
-   it before anything is created and asks for another name.
+   already has a saved folder, or another project has a repository with that name (listed, in its
+   saved draft or in one of its inspections), Camerata refuses it before anything is created and
+   asks for another name.
 
    **Already-onboarded guard:** if the operator points at a repo this project has already onboarded, Camerata
    **refuses with an error** rather than silently re-running. Onboarding is a one-time act per repo;
@@ -896,7 +912,10 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repository (it has a submodule, or a new folder holds its own repository, for example), it
    rescans that repository in full and says so; it never rescans only part of it. A repository
    with a submodule is always rescanned in full: its own settings can hide a change inside the
-   submodule.
+   submodule. A file the clone marks "assume unchanged" or "skip worktree" (`git update-index`) is
+   hidden from git's own change list, so "Rescan changes" counts every such file as changed and reads
+   it again, whether or not it was edited: an edit to it is never missed. The cost is that each such file is reviewed on every rescan, and a clone with any such file never answers "Nothing changed". A clone whose index holds a
+   sparse folder (a sparse checkout with a sparse index) is rescanned in full and says so.
 
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved
@@ -1557,7 +1576,9 @@ of whatever the cursor is on (a node or a place).
   `Confirmed on 11-04: 280 sites covered, 3 left out. "reason"`.
 - **A summary edit** needs a reason ("Why the model's summary was wrong (required)"). Saving gives
   "Summary saved. It replaces the model's summary in the review and the exports." When the model's summary changed after the operator's edit, the node shows "Your edit (stale, the
-  model's summary changed): <the operator's text>" and the edit does not apply silently.
+  model's summary changed): <the operator's text>" and the edit does not apply silently. A
+  sub-group made by a split has its own summary, edited the same way, and editing a summary again
+  replaces your earlier text.
 
 **Markers (the chips on a row).** Each one has a hover text. In the order the screen draws them:
 
@@ -1601,7 +1622,8 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   from it is checked against it (the package records that row, and the release gate checks the same
   one). When the row heading the place is held or needs a decision of its own (Critical or unsure),
   **Only this rule here** is written on that row by name, the ruling its hold needs; the plan line
-  says so. A rule you added at the place with **Add a finding** takes part in a decision at that place like any other rule there. If a finding is added at the place after you opened its prompt (in another tab, say), committing is refused with "This place changed since you opened it: 1 row added. Look again and decide." and the screen reads the place again. The refused place record writes nothing. When the row heading the place is held, its own ruling by name is written first and stands: the message says so and Undo takes it back. The plan line names the rules a ruling about one rule leaves "Still open,
+  says so. **Nothing is wrong at this place, for any rule** rules on that held row by name as well,
+  alone or beside the place record, so the row does not stay held. A rule you added at the place with **Add a finding** takes part in a decision at that place like any other rule there. If a finding is added at the place after you opened its prompt (in another tab, say), committing is refused with "This place changed since you opened it: 1 row added. Look again and decide." and the screen reads the place again. The refused place record writes nothing. When the row heading the place is held, its own ruling by name is written first and stands: the message says so and Undo takes it back. The plan line names the rules a ruling about one rule leaves "Still open,
   each as a problem of its own", and the rules a whole-place ruling leaves for their own ruling
   ("Left open: ..."). The severity read is the one the row shows, so a severity you set counts. A
   rule already ruled out at the place keeps its ruling when you rule the place out again, or when
@@ -1614,10 +1636,11 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   refuses a package whose records say otherwise. **Apply to them too** is never offered for a False
   positive or an Ignored at a place: it is about the rules it names, so a rule you decided on its
   own keeps its own decision (decide it by name to change it). Confirm and
-  Tech debt are not closing and still cover every ticked rule. One exception: **Confirmed** or
-  **Tech debt** on a row that is held and heads its place (a critical carrier, with or without
-  merged duplicates) is a ruling on that row by name, with the reason you type, because its hold
-  needs a ruling on the row itself; the plan line says so. When the place also carries open rules
+  Tech debt are not closing and still cover every ticked rule. One exception: **Confirmed**,
+  **Tech debt** or **Nothing is wrong at this place, for any rule** on a row that is held and heads
+  its place (a critical carrier, with or without merged duplicates, or a Medium or lower held row
+  for the whole-place answer) is a ruling on that row by name, with the reason you type, because
+  its hold needs a ruling on the row itself; the plan line says so. When the place also carries open rules
   you left ticked, the decision writes those rules at the place and also rules on the held row by
   name, with the same reason; the plan line names that second record, and the undo bar counts it.
   Undo takes back both records, the place record first. If the place record is refused after the
@@ -2304,12 +2327,17 @@ checkbox) to inspect against."
 
 **3a. The pre-flight before Start.** The panel headed **Pre-flight** shows what
 `camerata inspect --plan-only` prints for the same inspection, worked out by the server with no model
-call and no credential read: the lines and the files admitted, each repo's files left out by reason,
-the projected cost (projected, API prices), the suggested spend limit (the one `camerata count
---estimate` gives: 1.5 times its full-scan figure), the spend limit the run would go under and every
+call (the one credential it looks at is whether an Anthropic API key is saved, never its value): the lines and the files admitted, each repo's files left out by reason,
+the projected cost (projected, API prices), the suggested spend limit, the spend limit the run would go under and every
 warning (a file over the read limit is one). **The plan as the command line prints it** opens the full
-text. **Start inspection** is off while the pre-flight is worked out and when the server says the start
-would be refused, with the reason shown in the panel:
+text. The suggested limit is 1.5 times the larger of the run's projection and the lowest limit the check
+accepts, rounded up to the cent and never under one cent, so typing it into **Spend limit** never gets the
+refusal "resume with a spend limit of at least". When a model the run uses has no list price, no limit
+can be enforced, so the panel says "Suggested spend limit: none, because" and names the model without
+showing a figure. (`camerata count --estimate` keeps its own figure, 1.5 times its full-scan estimate, which is
+on the earlier engine's basis and which the check may not accept.) **Start inspection** is off while the
+pre-flight is worked out and when the server says the start would be refused, with the reason shown in
+the panel:
 
 - a client inspection with a blank spend limit: "This client inspection did not start: it needs a
   spend limit. Enter a spend limit above zero in US dollars (the pre-flight suggests one), then start
@@ -2317,12 +2345,20 @@ would be refused, with the reason shown in the panel:
 - a spend limit under the projection, refused as the command line refuses it: "This inspection did not
   start. The pre-flight says a real run would refuse to go on: the spend limit is under the
   projection..." followed by the amount a limit must reach.
+- no Anthropic API key saved, on a project whose Backend is **API** with the AI review on: "This
+  inspection needs an Anthropic API key and none is saved. Add the Anthropic API key in Settings,
+  then start again. Nothing was sent to a model." The panel shows the **Go to the Anthropic API key**
+  button under it: it opens Settings with the **Anthropic API Key** row in view and its field ready
+  to type in. Paste the key and press **Save**; press **Inspect** again and the pre-flight no longer
+  names it. A project on **CLI** needs no key, and neither does a run with the AI review off.
 
 Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) closes the
 pre-flight, so the inspection sent is always the one the pre-flight was shown for; press Inspect again.
-**Back** closes it without sending anything. The server makes the same two checks when a start reaches
-it (`POST /api/onboard/audit/start`, the only scan start), so a start from
-any client is refused the same way. The pre-flight itself is `POST /api/onboard/plan`, with the same
+**Back** closes it without sending anything. The server makes the two spend checks again when a start
+reaches it (`POST /api/onboard/audit/start`, the only scan start), so a start from any client is
+refused the same way. It has no check of its own for the Anthropic API key: on the API backend with
+the AI review on and no key saved, a start that does not come through the pre-flight goes ahead with
+the AI review off and shows the "AI review did not run" banner with the reason. The pre-flight itself is `POST /api/onboard/plan`, with the same
 body as a start.
 
 **3. The pre-flight estimate** (the audit-cost box above the button, before any model call).
@@ -4083,9 +4119,10 @@ reuses the previous findings and costs less than the estimate.
 
 `camerata inspect --plan-only` prints the same figures without starting: what a real run would admit
 (files and lines, and the files left out by reason), the pieces, the pre-flight, the full-scan
-estimate with its suggested spend limit (the figures `camerata count --estimate` prints), the spend
-limit it would run under and every warning, then exits non-zero when a real run would refuse (a limit
-under the projection). It makes no model call, reads no credential and saves nothing. The app's
+estimate (the figures `camerata count --estimate` prints), the suggested spend limit for this run
+(a figure its own check accepts), the spend limit it would run under and every warning, then exits
+non-zero when a real run would refuse (a limit under the projection). It makes no model call, reads
+no credential and saves nothing. The app's
 pre-flight (§3c step 3a) is the same computation.
 
 To put a ceiling on a run, add `--max-cost-usd 25`. The run stops BETWEEN passes once its actual
@@ -5018,8 +5055,12 @@ scopes.
 
 - **OpenRouter API key**: for API-path model access. Stored in the system keychain; shown masked.
 - **Anthropic API key**: needed by any project whose own Backend is set to **API** (see below), and
-  by the chat assistant when the **Chat backend** is set to API. Stored in the system keychain;
-  shown masked. A key saved or replaced here is used by the very next call, in the app and in the
+  by the chat assistant when the **Chat backend** is set to API. Its row, **Anthropic API Key**, is
+  always in Settings, in the cross-project section, whatever the Chat backend is: a new project
+  runs inspections on the API, so the key is not hidden until the backend is switched. Stored in
+  the system keychain; shown masked. When an inspection needs the key and none is saved, the
+  pre-flight names it and its **Go to the Anthropic API key** button opens Settings with the row in
+  view and the cursor in its field; Start stays off until the key is saved. A key saved or replaced here is used by the very next call, in the app and in the
   `camerata` command line, with no restart. The `ANTHROPIC_API_KEY` environment variable is only a
   fallback when no key is saved here.
 - **GitHub token**: for push, PR and Issues operations. Stored in the system keychain; shown masked.
@@ -5050,7 +5091,7 @@ scopes.
 
 #### The credential rows and the other cross-project controls (in screen order)
 
-- **Credential rows** (OpenRouter API Key, GitHub Token, Anthropic API Key). Each shows **Saved:
+- **Credential rows** (Anthropic API Key, OpenRouter API Key, GitHub Token), all always shown. Each shows **Saved:
   <first four characters>...** or **Not set**, a password field ("Paste value here..." or "Enter new
   value to update"), **Save** and, when saved, **Remove** (hover: "Remove the saved value. A value
   saved here takes precedence over the environment variable."). The full value is write-only: only
@@ -5064,7 +5105,7 @@ scopes.
   check the server connection." On any error the Anthropic picker falls back to the built-in Claude
   list, so it is never empty.
 - **Chat backend** (CLI or API): §0. With API and no key: "The chat needs an Anthropic API key to run
-  on the API backend. Until one is saved below, the chat will not run, it does not fall back to CLI."
+  on the API backend. Until one is saved above, the chat will not run, it does not fall back to CLI."
 - **Data safety** (OpenRouter only): two buttons, **SAFE MODE** and **TESTING MODE**. "Safe mode
   restricts every OpenRouter request to providers that neither train on nor retain your prompts. This
   is the only mode safe for client repositories." Turning safe mode off asks first ("This sends

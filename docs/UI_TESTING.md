@@ -230,7 +230,20 @@ save or copy is waited on through the platform's call log (`Stack::wait_for_plat
 that fails on a refusal while it waits for a save reads only error toasts (`.toast.error`),
 never every toast (#1230): the boot warning or an info toast from an earlier step can still be up,
 and the success toast shows as soon as the save is done. Never
-widen `PATIENCE` to get a test through: a wait that runs out is a bug to find.
+widen `PATIENCE` to get a test through: a wait that runs out is a bug to find. A wait whose page
+text cannot say why it ran out (a run that may be live, failed or never started) can carry a
+failure report: `Stack::wait_for_reporting` takes a closure that runs once, only on the failing
+path, and its text is appended to the panic (`clickthrough_det_only_no_key.rs` prints the server's
+run statuses this way).
+
+**Build the click-throughs from a clean tree.** `crates/server/build.rs` records
+`CAMERATA_GIT_DIRTY=1` when `git status --porcelain` is not empty (untracked files count), and a
+client inspection refuses to start on a dirty build ("This copy of Camerata was built with changes
+that are not committed"). The tests that seed a client engagement (`clickthrough_det_only_no_key`
+and others that start one) then see their run fail at once and wait out `PATIENCE` for a Review
+that never shows. The flag is set when the build script last ran, which includes a change of HEAD.
+Commit or remove local changes before the build, and keep byte-code out of the tree
+(`.gitignore` ignores `__pycache__/` and `*.pyc`, and `scripts/test-python-bytecode.sh` pins it).
 
 **Adding a story's seed and screen.** A story extends the harness from its own test file, with no
 change to `support.rs` or `app_server.rs`; `story_extension.rs` is the worked example.
@@ -412,7 +425,7 @@ Colima) and on GitHub's arm64 Linux runners (`ubuntu-24.04-arm`), and under emul
 | What | How |
 |---|---|
 | Base image | `ubuntu:24.04` by digest. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. It is fetched from `mirror.gcr.io` (Google's Docker Hub mirror, same digest) because Docker Hub throttles GitHub's runners. |
-| Packages | apt reads a dated snapshot of Ubuntu's archive (`APT_SNAPSHOT` in the Dockerfile), not the live archive, so a rebuild installs the same versions. The list is `scripts/ci-apt-deps.sh`, the same one the CI jobs use, so it also installs the CJK and emoji fonts the page text can fall back to. |
+| Packages | apt reads a dated snapshot of Ubuntu's archive (`APT_SNAPSHOT` in the Dockerfile), not the live archive, so a rebuild installs the same versions. apt retries a failed fetch. `APT_RETRIES` is 5 by default, which means five retries (six attempts), with apt's delay between them. `APT_HTTP_TIMEOUT_SECONDS` sets a timeout of 30. When the retries run out the build fails. It never falls back to another mirror. The list is `scripts/ci-apt-deps.sh`, the same one the CI jobs use, so it also installs the CJK and emoji fonts the page text can fall back to. |
 | Browser | Chrome for Testing, the version the baselines were approved with (`baselines/CHROME_VERSION`). `scripts/ci-install-chrome.sh` checks the zip against a pinned SHA-256 and a pinned MD5 (Google's own recorded hash of the object) and checks that the binary reports the pinned version. Any difference fails the build and installs nothing. |
 | Rust | The toolchain is pinned by **version only**: the channel in `rust-toolchain.toml`, with its components. rustup checks each component against that release's manifest, but the image holds no checksum of its own for it. `rustup-init` is pinned by a versioned URL and a SHA-256 (`RUSTUP_VERSION` and `RUSTUP_INIT_SHA256_AARCH64` in the Dockerfile). The CI job needs no Rust toolchain on the runner itself, so nothing outside the image is unpinned. |
 | typst | `scripts/ci-install-typst.sh`, checked against a pinned SHA-256 (the export click-through reads a PDF). |
@@ -499,7 +512,7 @@ Colima) and on GitHub's arm64 Linux runners (`ubuntu-24.04-arm`), and under emul
 | What | How |
 |---|---|
 | Base image | `ubuntu:24.04` by digest. `scripts/in-test-image.sh` refuses to build while the digest is a placeholder and prints the digest the tag resolves to, to review and pin. It is fetched from `mirror.gcr.io` (Google's Docker Hub mirror, same digest) because Docker Hub throttles GitHub's runners. |
-| Packages | apt reads a dated snapshot of Ubuntu's archive (`APT_SNAPSHOT` in the Dockerfile), not the live archive, so a rebuild installs the same versions. The list is `scripts/ci-apt-deps.sh`, the same one the CI jobs use, so it also installs the CJK and emoji fonts the page text can fall back to. |
+| Packages | apt reads a dated snapshot of Ubuntu's archive (`APT_SNAPSHOT` in the Dockerfile), not the live archive, so a rebuild installs the same versions. apt retries a failed fetch. `APT_RETRIES` is 5 by default, which means five retries (six attempts), with apt's delay between them. `APT_HTTP_TIMEOUT_SECONDS` sets a timeout of 30. When the retries run out the build fails. It never falls back to another mirror. The list is `scripts/ci-apt-deps.sh`, the same one the CI jobs use, so it also installs the CJK and emoji fonts the page text can fall back to. |
 | Browser | Chrome for Testing, the version the baselines were approved with (`baselines/CHROME_VERSION`). `scripts/ci-install-chrome.sh` checks the zip against a pinned SHA-256 and a pinned MD5 (Google's own recorded hash of the object) and checks that the binary reports the pinned version. Any difference fails the build and installs nothing. |
 | Rust | The toolchain is pinned by **version only**: the channel in `rust-toolchain.toml`, with its components. rustup checks each component against that release's manifest, but the image holds no checksum of its own for it. `rustup-init` is pinned by a versioned URL and a SHA-256 (`RUSTUP_VERSION` and `RUSTUP_INIT_SHA256_AARCH64` in the Dockerfile). The CI job needs no Rust toolchain on the runner itself, so nothing outside the image is unpinned. |
 | typst | `scripts/ci-install-typst.sh`, checked against a pinned SHA-256 (the export click-through reads a PDF). |

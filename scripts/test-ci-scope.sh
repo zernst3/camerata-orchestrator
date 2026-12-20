@@ -166,6 +166,62 @@ for message in "Fix the thing [full ci]" "Fix the thing
   want_full "the commit message marker"
 done
 
+# --- agent branches (#1448): the light set only for a dispatch with scope=light on agent/** ---
+agent_scope() { CI_SCOPE_INPUT="${1-light}" scope workflow_dispatch "${2:-refs/heads/agent/story-1}" "${3:-a commit}"; }
+change agentleaf; echo '// x' >> crates/a/src/lib.rs; commit agentleaf
+agent_scope light
+want_light "a b c e" "a b c" "a dispatch with scope=light on an agent branch"
+grep -q 'a b c e' "$log" || fail "the agent light run does not print the crate list: $(cat "$log")"
+grep -qx 'count=4' "$out" || fail "the agent light run does not write count=4: $(cat "$out")"
+grep -qx 'Crate count: 4' "$log" || fail "the agent light run does not print the crate count: $(cat "$log")"
+# an empty answer on an agent ref is full, never light with no crate (#1448); a cloud branch keeps its old answer
+change agentdoc; echo more >> docs/G.md; commit agentdoc
+agent_scope light
+want_full "an agent dispatch whose change reaches no crate"
+grep -qx 'count=0' "$out" || fail "a full answer does not write count=0: $(cat "$out")"
+push_scope
+want_light "" "" "a cloud push whose change reaches no crate is still light"
+grep -qx 'count=0' "$out" || fail "a light answer with no crate does not write count=0: $(cat "$out")"
+git checkout -q -B claude/agentleaf-again feat/audit-report-export; echo '// x' >> crates/a/src/lib.rs; commit leaf-again
+git checkout -q -B agent/story-1 claude/agentleaf-again
+agent_scope light refs/heads/agent/story-1 "Fix the thing [full ci]"
+want_light "a b c e" "a b c" "[full ci] on an agent branch is ignored"
+agent_scope light refs/heads/agent/story-1 "Fix the thing
+
+[FULL CI]"
+want_light "a b c e" "a b c" "[FULL CI] on an agent branch is ignored"
+for input in full "" LIGHT light-ish " light"; do
+  agent_scope "$input"
+  want_full "an agent dispatch with scope='$input'"
+done
+for ref in refs/heads/feat/audit-report-export refs/heads/main refs/heads/feat/gate-1 refs/heads/claude/x refs/heads/cloud/x \
+  refs/heads/agentx/y refs/heads/agent/ refs/heads/feat/agent/x refs/tags/agent/x refs/pull/1/merge; do
+  agent_scope light "$ref"
+  want_full "scope=light on $ref"
+done
+CI_SCOPE_INPUT=light scope push refs/heads/agent/story-1
+want_full "a push with scope=light set on an agent ref"
+CI_SCOPE_INPUT=light scope pull_request refs/heads/agent/story-1
+want_full "a pull request with scope=light set on an agent ref"
+# every fail-closed case still gives full on an agent ref
+for path in Cargo.toml Cargo.lock .github/workflows/ci.yml scripts/ci-thing.sh scripts/thing-the-workflow-runs.sh; do
+  change agentglobal; echo '# x' >> "$path"; commit agentglobal
+  agent_scope light
+  want_full "an agent dispatch with a change to $path"
+done
+change agentnew; mkdir -p crates/zzz; echo x > crates/zzz/new.rs; commit agentnew
+agent_scope light
+want_full "an agent dispatch with a file under crates/ in no workspace member"
+change agentbroken; echo 'this is not toml [' >> crates/a/Cargo.toml; commit agentbroken
+agent_scope light
+want_full "an agent dispatch with a manifest cargo cannot read"
+git checkout -q -B agent/same feat/audit-report-export
+agent_scope light
+want_full "an agent dispatch with no change since the merge base"
+: > "$out"
+CI_SCOPE_INPUT=light CI_SCOPE_EVENT=workflow_dispatch CI_SCOPE_REF=refs/heads/agent/story-1 CI_SCOPE_MESSAGE=x CI_SCOPE_BASE=origin/no-such-branch "$S" "$out" > "$log" 2>&1 || fail "ci-scope.sh exited non-zero"
+grep -q '^mode=full' "$out" || fail "an agent dispatch with a base that is not there was not full: $(cat "$out")"
+
 # --- the base: missing, or no change at all ---
 scope push refs/heads/claude/x "a commit" origin/no-such-branch
 want_full "a base that is not there"
@@ -177,5 +233,36 @@ want_full "no change since the merge base"
 cd "$base"
 scope push refs/heads/claude/x
 want_full "not a git checkout"
+
+# --- the workflow text (#1448): the input, the scope job's condition, the heavy jobs and govern ---
+WF="$here/../.github/workflows/ci.yml"
+[ -f "$WF" ] || fail "no ci.yml at $WF"
+job_block() { awk -v j="  $1:" '$0 == j { p = 1; next } p && /^  [a-z0-9-]+:$/ { exit } p' "$WF"; }
+inputs_block="$(awk '/^  workflow_dispatch:/ { p = 1; next } p && /^[a-z]/ { exit } p' "$WF")"
+printf '%s\n' "$inputs_block" | grep -q 'scope:' || fail "workflow_dispatch has no scope input"
+printf '%s\n' "$inputs_block" | grep -q 'default: full' || fail "the scope input does not default to full"
+printf '%s\n' "$inputs_block" | grep -q -- '- light' || fail "the scope input has no light value"
+printf '%s\n' "$inputs_block" | grep -q -- '- full' || fail "the scope input has no full value"
+scope_job="$(job_block scope)"
+printf '%s\n' "$scope_job" | grep -q "github.event_name == 'workflow_dispatch'" || fail "the scope job does not run for a dispatch"
+printf '%s\n' "$scope_job" | grep -q "inputs.scope == 'light'" || fail "the scope job's condition does not read inputs.scope"
+printf '%s\n' "$scope_job" | grep -q "startsWith(github.ref, 'refs/heads/agent/')" || fail "the scope job's condition does not name agent/**"
+printf '%s\n' "$scope_job" | grep -q 'CI_SCOPE_INPUT: ${{ inputs.scope }}' || fail "the scope job does not pass the input to ci-scope.sh"
+for j in rehearsal export-scale strict-frontier; do
+  blk="$(job_block "$j")"
+  for part in "startsWith(github.ref, 'refs/heads/feat/gate-')" "github.ref == 'refs/heads/main'" "github.event_name == 'pull_request'" "github.event_name == 'workflow_dispatch'"; do
+    printf '%s\n' "$blk" | grep -qF "$part" || fail "the $j job's condition lacks: $part"
+  done
+done
+govern="$(job_block govern)"
+# the crate count reaches the review gate through a step name of the light job (a job's steps are in the jobs API)
+printf '%s\n' "$scope_job" | grep -q 'count: ${{ steps.scope.outputs.count }}' || fail "the scope job does not output the crate count"
+job_block changed-crates | grep -qF -- 'name: "Light set crates: ${{ needs.scope.outputs.count }}"' || fail "the changed-crates job has no step named with the crate count"
+# the decision is scripts/ci-govern.sh (tested with fixtures by scripts/test-ci-govern.sh); the step only feeds it
+printf '%s\n' "$govern" | grep -q './scripts/ci-govern.sh' || fail "govern does not run scripts/ci-govern.sh"
+for v in 'RESULTS: ${{ toJSON(needs) }}' 'MODE: ${{ needs.scope.outputs.mode }}' 'EVENT: ${{ github.event_name }}' 'REF: ${{ github.ref }}'; do
+  printf '%s\n' "$govern" | grep -qF "$v" || fail "govern does not pass $v to ci-govern.sh"
+done
+printf '%s\n' "$govern" | grep -q 'HEAVY' && fail "govern still decides the heavy jobs in the workflow"
 
 echo "ci-scope tests passed in $base"
