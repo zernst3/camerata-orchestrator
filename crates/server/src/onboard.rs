@@ -16,6 +16,7 @@
 //! are re-exported here so `crate::onboard::X` paths remain stable.
 
 // ── Submodules ──────────────────────────────────────────────────────────────────
+pub mod ai_call_map;
 pub mod architectural;
 pub mod audit;
 pub mod clone_advisory;
@@ -805,6 +806,7 @@ pub struct RepoStack {
     pub chain_libraries: Vec<String>,
 }
 
+pub use ai_call_map::{AiCallMap, RepoAiMap, RepoAiMapState};
 /// One piece of evidence that a repo builds on a model API, and its kind (#370, #723). Defined in
 /// the pure `camerata-ai-detect` crate, which stack detection calls for every file; re-exported
 /// here so the JSON shape of `RepoStack::ai_signals` and every caller stay the same.
@@ -1253,6 +1255,12 @@ pub struct ScanReport {
     /// `#[serde(default)]` so a report persisted before this field existed still deserializes.
     #[serde(default)]
     pub ledger: crate::scan_ledger::ScanLedger,
+    /// The AI call map of every repo the inspection read, with the file kinds it does not read
+    /// (#1132). Additive: a report saved before the map existed loads as
+    /// [`ai_call_map::AiCallMap::NotBuilt`], which reads as "the map was not built", never as "no
+    /// model calls".
+    #[serde(default)]
+    pub ai_call_map: ai_call_map::AiCallMap,
 }
 
 impl ScanReport {
@@ -1545,6 +1553,7 @@ impl ScanReport {
             failed_passes: Vec::new(),
             discarded: Vec::new(),
             ledger: crate::scan_ledger::ScanLedger::new(),
+            ai_call_map: Default::default(),
         }
     }
 
@@ -1588,6 +1597,7 @@ impl ScanReport {
             failed_passes: Vec::new(),
             discarded: Vec::new(),
             ledger: crate::scan_ledger::ScanLedger::new(),
+            ai_call_map: Default::default(),
         }
     }
 
@@ -2613,6 +2623,8 @@ pub async fn audit_repos_with_llm_controlled(
     let mut lang_lines_total: std::collections::BTreeMap<String, usize> =
         std::collections::BTreeMap::new();
     let mut volume_by_repo: Vec<RepoVolume> = Vec::new();
+    // #1132: the AI call map of each repo read, saved on the report.
+    let mut ai_repo_maps: Vec<RepoAiMap> = Vec::new();
     let mut repos_ok = Vec::new();
     let mut notes = extra_notes;
     // Per-rule alternative recommendations, accumulated across every repo this scan touches
@@ -2843,6 +2855,17 @@ pub async fn audit_repos_with_llm_controlled(
                 noise_lines,
                 ai_manifests,
             )) => {
+                // #1132: the files the walk named and did not hand over, for the AI call map's
+                // coverage statement. Counted here, before any of the lists is consumed.
+                let walk_skipped_for_map = skipped_oversize.len()
+                    + skipped_beyond_cap.len()
+                    + skipped_unreadable.len()
+                    + skipped_long_line.len()
+                    + skipped_too_deep.len()
+                    + too_deep_on_disk.len()
+                    + excluded_by_agreement.len()
+                    + generated.len()
+                    + excluded_noise;
                 // #924: every file read for the inspection, the reference files and the long-line
                 // files: what a model can be shown.
                 key_values.record_files(spec, &files);
@@ -3179,6 +3202,14 @@ pub async fn audit_repos_with_llm_controlled(
                 // below (P7) can read `repo_stack.frameworks` for THIS repo specifically.
                 let repo_stack = detect_stack_with_ai_manifests(spec, &files, &ai_manifests);
                 stacks.push(repo_stack.clone());
+                // #1132: the AI call map of this repo, built from the same files and the same
+                // stack detection, with no model call. Whatever the scan type: it is token free.
+                ai_repo_maps.push(ai_call_map::for_repo(
+                    spec,
+                    &files,
+                    &repo_stack,
+                    walk_skipped_for_map,
+                ));
                 // Deterministic security floor (always-on, every repo): ENFORCED findings.
                 // This is the non-deselectable critical floor, so it is NOT repo-scoped —
                 // hardcoded secrets / raw-SQL concat are unsafe in any code repo. It is
@@ -4342,6 +4373,7 @@ pub async fn audit_repos_with_llm_controlled(
     report.code_lines = code_lines_total;
     report.code_lines_by_language = finalize_language_breakdown(lang_lines_total);
     report.volume_by_repo = volume_by_repo;
+    report.ai_call_map = AiCallMap::from_repos(ai_repo_maps);
     report.actual_usage = Some(meter.snapshot());
     report.deep = deep_report;
     // The by-rule view (the repo scanned last wins, as it always did) and the full list, one

@@ -179,6 +179,7 @@ fn report(
         recommendations: HashMap::new(),
         failed_passes,
         ledger,
+        ai_call_map: Default::default(),
     }
 }
 

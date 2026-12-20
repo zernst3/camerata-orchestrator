@@ -13,9 +13,10 @@ fn written_before(map: &AiInventory, field: &str, version: u32) -> String {
 }
 
 #[test]
-fn the_schema_version_is_6() {
-    assert_eq!(SCHEMA_VERSION, 6);
-    assert_eq!(AiInventory::build(Found::default()).schema_version(), 6);
+fn the_schema_version_is_7() {
+    // 6 was #459 and #460; 7 is the coverage statement (#1132, `saved_maps_tests.rs`).
+    assert_eq!(SCHEMA_VERSION, 7);
+    assert_eq!(AiInventory::build(Found::default()).schema_version(), 7);
 }
 
 #[test]
