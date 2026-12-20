@@ -1101,8 +1101,8 @@ the warm run now saves the image it built the tree in and the agent job loads th
 
 `scripts/test-agent-build-cache.sh` covers the compile cache (above).
 `scripts/test-agent-build-trailer.sh` covers the commit trailer and the publish check's attribution rules.
-`scripts/test-agent-build-isolation.sh` proves that neither agent loads planted instructions, hooks,
-skills or MCP servers, and that each Claude process gets an empty HOME of its own (#1531). Its part
+`scripts/test-agent-build-isolation.sh` proves two things (#1531): neither agent loads planted
+instructions, hooks, skills or MCP servers; each Claude process gets an empty HOME of its own. Its part
 B runs the real Claude Code of the workflows' pin against a local fake API: install it with
 `npm install --prefix <folder> @anthropic-ai/claude-code@<pin>` and run
 `CLAUDE_BIN=<folder>/node_modules/.bin/claude bash scripts/test-agent-build-isolation.sh`.
