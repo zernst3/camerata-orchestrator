@@ -55,6 +55,35 @@ grep -q 'CAMERATA_TEST_IMAGE=${IMAGE_VERSION}' "$docker_file" || fail "the image
 grep -q 'CAMERATA_CHROME=/usr/local/bin/chrome-in-image' "$docker_file" || fail "CAMERATA_CHROME is not the wrapper"
 grep -q ':latest' "$docker_file" && fail "a :latest tag"
 
+scenario="apt-retries-a-failed-fetch"
+# The snapshot archive answered 500, 502, 503 and timeouts on 2026-12-17 and ended three agent
+# builds (#1384). Every apt call in the image inherits a conf file written before the first one:
+# a retry count, a timeout and apt's own delay between retries, each a build argument with a
+# default. Losing any of them fails here.
+retries_default="$(sed -n 's/^ARG APT_RETRIES=\([0-9][0-9]*\)$/\1/p' "$docker_file")"
+timeout_default="$(sed -n 's/^ARG APT_HTTP_TIMEOUT_SECONDS=\([0-9][0-9]*\)$/\1/p' "$docker_file")"
+[ -n "$retries_default" ] || fail "no ARG APT_RETRIES with a numeric default"
+[ -n "$timeout_default" ] || fail "no ARG APT_HTTP_TIMEOUT_SECONDS with a numeric default"
+[ "${retries_default:-0}" -ge 1 ] || fail "APT_RETRIES default is not at least 1"
+[ "${timeout_default:-0}" -ge 1 ] || fail "APT_HTTP_TIMEOUT_SECONDS default is not at least 1"
+grep -q '/etc/apt/apt.conf.d/80-retries' "$docker_file" || fail "no apt conf file /etc/apt/apt.conf.d/80-retries is written"
+grep -q 'Acquire::Retries \\"${APT_RETRIES}\\"' "$docker_file" || fail "the conf file does not set Acquire::Retries from APT_RETRIES"
+grep -q 'Acquire::Retries::Delay \\"true\\"' "$docker_file" || fail "the conf file does not turn on apt's delay between retries (Acquire::Retries::Delay)"
+grep -q 'Acquire::http::Timeout \\"${APT_HTTP_TIMEOUT_SECONDS}\\"' "$docker_file" || fail "the conf file does not set Acquire::http::Timeout from APT_HTTP_TIMEOUT_SECONDS"
+grep -q 'Acquire::https::Timeout \\"${APT_HTTP_TIMEOUT_SECONDS}\\"' "$docker_file" || fail "the conf file does not set Acquire::https::Timeout (the snapshot redirects to https)"
+conf_line="$(grep -n '/etc/apt/apt.conf.d/80-retries' "$docker_file" | head -n 1 | cut -d: -f1)"
+first_apt_line="$(grep -n 'apt-get' "$docker_file" | grep -v '^[0-9]*:#' | head -n 1 | cut -d: -f1)"
+if [ -n "$conf_line" ] && [ -n "$first_apt_line" ]; then
+  [ "$conf_line" -lt "$first_apt_line" ] || fail "the retry conf is written after the first apt-get (line $conf_line, apt-get at $first_apt_line)"
+fi
+# Fail closed: no fallback to another mirror when the retries run out.
+grep -Eq 'Acquire::Retries[^ ]* +\\?"0' "$docker_file" && fail "the conf file turns retries off"
+grep -q '|| apt-get\|apt-get .*|| true' "$docker_file" && fail "an apt-get in the Dockerfile falls back or ignores its failure"
+# The runner-side script reads the same two defaults, so the image and the runner never drift.
+deps="${root}/scripts/ci-apt-deps.sh"
+grep -q "APT_RETRIES:-${retries_default}}" "$deps" || fail "ci-apt-deps.sh does not default APT_RETRIES to the Dockerfile's ${retries_default}"
+grep -q "APT_HTTP_TIMEOUT_SECONDS:-${timeout_default}}" "$deps" || fail "ci-apt-deps.sh does not default APT_HTTP_TIMEOUT_SECONDS to the Dockerfile's ${timeout_default}"
+
 scenario="chrome-matches-the-baselines"
 approved="$(head -n 1 "${root}/crates/ui/tests/visual/baselines/CHROME_VERSION")"
 grep -q "VERSION=\"\${CI_CHROME_VERSION:-${approved}}\"" "${root}/scripts/ci-install-chrome.sh" || fail "ci-install-chrome.sh does not pin ${approved}"

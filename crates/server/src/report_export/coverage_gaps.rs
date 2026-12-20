@@ -484,7 +484,7 @@ fn file_limit_sentences(hits: &[FileCapHit]) -> Vec<String> {
         .map(|h| {
             let limit = group_digits(limit_of(h));
             format!(
-                "{} reached the {limit}-file limit, so the scan read the first {limit} files in \
+                "{} reached the {limit}-file limit, so the inspection read the first {limit} files in \
                  path order. {} {} not read for the inspection.",
                 h.repo,
                 h.not_scanned,
@@ -677,7 +677,7 @@ pub fn dependency_gaps(report: &crate::onboard::ScanReport) -> Vec<String> {
     // says so, because the audit never started.
     if report.provenance.osv_scanner_version.is_none() {
         gaps.push(
-            "Dependency audit (osv-scanner) did not run in this scan, so known vulnerable \
+            "Dependency audit (osv-scanner) did not run in this inspection, so known vulnerable \
              dependencies were not checked."
                 .to_string(),
         );

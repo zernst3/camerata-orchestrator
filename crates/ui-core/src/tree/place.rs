@@ -221,7 +221,7 @@ pub fn place_plan(
             let why = if m.decided_alone {
                 LeftOutWhy::KeptOwn
             } else {
-                LeftOutWhy::Held("critical or unsure, needs a decision of its own".to_string())
+                LeftOutWhy::Held("major or unsure, needs a decision of its own".to_string())
             };
             plan.left_out.push((m.rule, why));
         } else if matches!(m.decision, Some(DecisionState::MergedInto(_))) {
@@ -255,10 +255,10 @@ fn is_high_or_critical(rule: &CarriedRuleView) -> bool {
 ///   written and the other rules stay open (the request says `this_rule`);
 /// * `whole_place == true`: the reviewer's ticks apply, except that a carried rule rated High or
 ///   Critical is left out whatever the ticks say (it needs a ruling by name); the request says
-///   `whole_place`.
+///   `whole_place`. A held head is ruled on by name too, alone or beside the place record.
 ///
 /// Any other state (Confirm, tech debt) leaves nothing unremediated and keeps the old ticks and
-/// no scope.
+/// no scope. A held head is ruled on by name for those states too (#1200).
 pub fn place_plan_ruling(
     carrier: &SiteRow,
     state: &DecisionState,
@@ -268,30 +268,12 @@ pub fn place_plan_ruling(
     use camerata_api_types::decisions::RulingScope;
     if !state.is_closing() {
         let mut plan = place_plan(carrier, state, unticked);
-        // #1200: Confirmed (and Tech debt) is a ruling too. A held head (the carrier, with or
-        // without merged duplicates) needs a ruling on the row itself, by name, so the decision
-        // there writes that row's own record. Only a head that is HELD (`held`, the server's own hold): a critical
-        // head with a decision of its own needs no ruling, and a held member that is not the head
-        // stays left out.
         let by_name_state = matches!(
             state,
             DecisionState::Confirmed | DecisionState::TechDebtNow | DecisionState::TechDebtLater
         );
-        if by_name_state && carrier.held.is_some() && plan.excluded_held.contains(&carrier.site_key)
-        {
-            if plan.keys.is_empty() {
-                rule_on_a_left_out_head_by_name(&mut plan, carrier);
-            } else {
-                // The place decision also writes other ticked rules: the head is ruled on by name
-                // in a second record, so the row Confirmed was pressed on does not stay held. It
-                // stays in the place record's `except` (a place record never covers a held row).
-                if let Some(at) = plan.left_out.iter().position(|(r, why)| {
-                    r.rule_id == carrier.rule_id && matches!(why, LeftOutWhy::Held(_))
-                }) {
-                    let (rule, _) = plan.left_out.remove(at);
-                    plan.head_by_name = Some((carrier.site_key.clone(), rule));
-                }
-            }
+        if by_name_state {
+            rule_on_a_held_head_by_name(&mut plan, carrier);
         }
         return plan;
     }
@@ -315,8 +297,39 @@ pub fn place_plan_ruling(
     plan.ruling_scope = Some(scope);
     if scope == RulingScope::ThisRule {
         rule_on_a_left_out_head_by_name(&mut plan, carrier);
+    } else {
+        rule_on_a_held_head_by_name(&mut plan, carrier);
+        if plan.by_name.is_some() {
+            // A site decision is about one rule: the whole-place record writes nothing here.
+            plan.ruling_scope = Some(RulingScope::ThisRule);
+        }
     }
     plan
+}
+
+/// A place plan leaves out a head the server holds (`held`, not `needs_own_decision`, which is
+/// true for a decided critical row too). For a ruling state that does not close (#1200) or a
+/// whole-place closing ruling (#1207), rule on that head by name: alone it becomes the plan's
+/// site decision (`by_name`), and beside other written rules it becomes a second record
+/// (`head_by_name`) that stays in the place record's `except`, so the row the reviewer pressed
+/// the button on does not stay held. A held member that is not the head, a merged member and a
+/// head decided alone stay left out.
+fn rule_on_a_held_head_by_name(plan: &mut BatchPlan, head: &SiteRow) {
+    if head.held.is_none() || !plan.excluded_held.contains(&head.site_key) {
+        return;
+    }
+    if plan.keys.is_empty() {
+        rule_on_a_left_out_head_by_name(plan, head);
+        return;
+    }
+    if let Some(at) = plan
+        .left_out
+        .iter()
+        .position(|(r, why)| r.rule_id == head.rule_id && matches!(why, LeftOutWhy::Held(_)))
+    {
+        let (rule, _) = plan.left_out.remove(at);
+        plan.head_by_name = Some((head.site_key.clone(), rule));
+    }
 }
 
 /// "Only this rule here" on a row a place decision leaves out (held, needing a decision of its
@@ -612,6 +625,19 @@ mod tests {
         c.needs_own_decision = true;
         let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
         assert_eq!(plan.keys, vec!["key3".to_string()], "{plan:?}");
+    }
+
+    /// #1133: a rule left out because the gate needs its own decision says "major or unsure".
+    #[test]
+    fn a_rule_left_out_for_its_own_decision_says_major_or_unsure() {
+        let mut c = carrier();
+        c.carries[0].needs_own_decision = true;
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert!(
+            plan.left_out.iter().any(|(_, why)| *why
+                == LeftOutWhy::Held("major or unsure, needs a decision of its own".to_string())),
+            "{plan:?}"
+        );
     }
 
     /// A place decision never changes a rule the reviewer decided on the row itself, whatever its

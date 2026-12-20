@@ -15,8 +15,17 @@ or filtered out. Only the runner and the scheduling change.
   `claude/**`, and on pull requests into `main`. A branch outside these prefixes gets no run,
   so `batch_ready.sh` reports it NOT_READY and it cannot join a batch. A pull request into the
   integration branch gets its run from the branch push on the same commit, not a second one. A
-  new push cancels the same branch's older run. Gate branches (`feat/gate-*`), the integration
-  branch and `main` keep every run, because the push gate waits on that exact run. A push to a
+  new push cancels the same branch's older run. When a pull request is merged or closed,
+  `.github/workflows/cancel-on-close.yml` cancels its branch's queued and running runs of every
+  workflow, since nobody will merge that commit and the runs only hold runners (the arm64 pool is
+  small, about five jobs at once by observation, shared by agent builds and UI checks). The shell
+  is `scripts/ci-cancel-on-close.sh`, tested by `scripts/test-ci-cancel-on-close.sh`. Exceptions:
+  a pull request from a fork, a reopened pull request, a head branch shared with another open
+  pull request, and runs created after the close are left alone; a close without merge also
+  leaves push-event runs alone, because a reopen restarts only pull-request workflows. GitHub does
+  not run pull-request workflows while the pull request has a merge conflict, so a branch closed
+  while it conflicts with its base is not covered and its runs finish on their own. Gate branches
+  (`feat/gate-*`), the integration branch and `main` keep every run, because the push gate waits on that exact run. A push to a
   cloud builder branch (`claude/**`, `cloud/**`) runs the light set, not the full suite; see
   [The light set on cloud builder branches](#the-light-set-on-cloud-builder-branches) (#1047).
 - **CI.** `.github/workflows/ci.yml` runs each gate as its own job, in parallel. One `build` job
@@ -32,7 +41,9 @@ or filtered out. Only the runner and the scheduling change.
 - **Script tests.** A second workflow, `.github/workflows/script-tests.yml`, runs the shell tests
   of the repository's own scripts, every `scripts/test-*.sh`, in its job "Script tests
   (scripts/test-*.sh)" (#1022). It runs on every pull request into `main` and the integration
-  branch and on every push to those two branches. `scripts/ci-script-tests.sh` finds the tests by
+  branch and on every push to those two branches. It also takes a manual dispatch, which agent builds
+  use to start it on their own branch (#1345); `scripts/test-workflow-dispatch-triggers.sh` keeps that
+  trigger on this workflow, `ci.yml` and `ui-checks.yml`. `scripts/ci-script-tests.sh` finds the tests by
   the glob, so a new script test runs with no workflow edit; it runs every test even after one
   fails, and it fails when any test fails or when the glob finds none. The job runs on macOS,
   where most of the scripts it tests (the disk guard, the weekly sweep) run, and downloads
@@ -50,19 +61,22 @@ since the last push, clippy, nextest and `cargo test --doc`. Every change is pus
 throwaway branch first, and the gate pushes the real branch only when CI is green for that exact
 commit. There are two full size rehearsals (`#[ignore]`d wall time harnesses), the command
 line's (`scan_rehearsal_e2e`) and the app's routes (`app_rehearsal_e2e`, which also checks its
-export against the command line's); each runs alone. The command line's runs in CI too, as the
-`rehearsal` job ("Full size rehearsal") on its own runner from the test archive, with
-`--run-ignored only`; its JUnit file is named `rehearsal-junit`, outside `junit-*`, because the
-count proof compares only tests that are not ignored. It once failed there (#631): its spend
-figures then depended on the lint tools on the machine's `PATH`, which the Mac had and the runner
-did not. Since #587 and #719 they come from the rig's own fixture tools, so every machine gets the
-same figures (see TECHNICAL.md, "Where the full size runs"). The app's full size rehearsal runs only
-in the local gate.
+export against the command line's); each runs alone. Both run in CI too, as the `rehearsal` job
+("Full size rehearsal") on its own runner, one `cargo test` per rehearsal, the exact
+`gate step full-size-rehearsal` commands (#1258); they build on that runner rather than run from
+the test archive, so the command is the allowlist's own. The command line's once failed there
+(#631): its spend figures then depended on the lint tools on the machine's `PATH`, which the Mac
+had and the runner did not. Since #587 and #719 they come from the rig's own fixture tools, so
+every machine gets the same figures (see TECHNICAL.md, "Where the full size runs").
 
-Every wall time ignore is run by a named step of the local gate, and the step's commands are the
+Every wall time ignore is run by a named step of the gate, and the step's commands are the
 `gate step` lines of [`.config/test-ignore-allowlist.txt`](../.config/test-ignore-allowlist.txt):
-`full-size-rehearsal` (the two rehearsals) and `30000-row-export` (the 30,000-row workbook and
-PDF export, which stays local for its several GB of memory). The compiled-PDF key check (a key
+`full-size-rehearsal` (the two rehearsals, the `rehearsal` job) and `30000-row-export` (the
+30,000-row workbook and PDF export, the `export-scale` job on its own runner for its several GB
+of memory; before #1258 nothing ran it). `scripts/test-ci-workflow-steps.sh`, one of the script
+tests in `script-tests.yml`, fails when a `gate step` command is in no workflow, so a new row with
+no runner breaks the build. The clippy job also lints the click-through build
+(`--features liveview-review`), which the workspace run leaves out. The compiled-PDF key check (a key
 printed only in a compiled report PDF is refused, `release_gate::evasion_tests`) is not ignored
 and has no step: it takes about two seconds, every CI test job installs the pinned typst
 (`scripts/ci-install-typst.sh`) and it runs in the partitions with the rest of the suite (#832).
@@ -137,6 +151,17 @@ between the two (the repository-wide source checks in `cli`, `server`, `llm`, `r
 `test-env`), the self-measurement gate, the clean container inspection, the full size
 rehearsal, the count proof, `cargo deny` and the strict frontier. All of them run on the gate
 branch before code lands.
+
+## The `deny` job installs a pinned binary, with no Docker
+
+The `deny` job runs `scripts/ci-install-cargo-deny.sh`, which downloads the cargo-deny release
+binary from GitHub and checks it against a pinned version and SHA-256 before unpacking it, the
+way nextest is installed. It replaced EmbarkStudios/cargo-deny-action, which built a Docker image
+from Docker Hub, where the pull limit turned gates red with no code at fault (#1257). The job
+then runs `cargo deny --all-features --log-level warn check advisories licenses sources`, the
+command the action ran. To bump cargo-deny, change the version and the checksum in the script
+together, taking the checksum from the release page. `scripts/test-ci-install-cargo-deny.sh`
+proves a wrong checksum and an archive with no binary both install nothing.
 
 ## Why the partitions extract into the checkout
 
