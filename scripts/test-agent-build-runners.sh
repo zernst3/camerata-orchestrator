@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Shell test for the runner of each job in .github/workflows/agent-build.yml (#1269): the agent job
 # runs the builder's Rust tests in the amd64 test image, so it runs on the x86 pool
-# (ubuntu-24.04); the gate and publish jobs run no Rust tests and stay on the arm64 pool.
+# (ubuntu-24.04); the gate, publish and report jobs run no Rust tests and run on ubuntu-latest
+# (x64, owner 2026-12-18), so no job of this workflow uses the arm64 pool any more.
 # It reads the file only, starts nothing.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -14,14 +15,15 @@ runner_of() {
   awk -v job="  $1:" '
     $0 == job { in_job = 1; next }
     in_job && /^  [a-z_-]+:$/ { in_job = 0 }
-    in_job && /^    runs-on:/ { sub(/^    runs-on: */, ""); print; exit }' "$wf"
+    in_job && /^    runs-on:/ { sub(/^    runs-on: */, ""); sub(/ *#.*$/, ""); print; exit }' "$wf"
 }
 
 [ "$(runner_of agent)" = "ubuntu-24.04" ] || fail "the agent job runs on '$(runner_of agent)', want ubuntu-24.04 (x86)"
-[ "$(runner_of gate)" = "ubuntu-24.04-arm" ] || fail "the gate job runs on '$(runner_of gate)', want ubuntu-24.04-arm"
-[ "$(runner_of publish)" = "ubuntu-24.04-arm" ] || fail "the publish job runs on '$(runner_of publish)', want ubuntu-24.04-arm"
+for job in gate publish report; do
+  [ "$(runner_of "$job")" = "ubuntu-latest" ] || fail "the $job job runs on '$(runner_of "$job")', want ubuntu-latest"
+done
 # No job may use a runner this test does not know: a new job must say where it runs.
-[ "$(grep -c '^    runs-on:' "$wf")" -eq 3 ] || fail "the workflow does not have exactly three runs-on lines"
+[ "$(grep -c '^    runs-on:' "$wf")" -eq 4 ] || fail "the workflow does not have exactly four runs-on lines"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2

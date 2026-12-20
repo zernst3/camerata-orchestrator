@@ -8,17 +8,20 @@ run-name: "#${{ inputs.issue }} | ${{ inputs.provider == 'openrouter' && inputs.
 # never `pull_request_target`, so nothing a stranger writes on a public repository starts it.
 # How to dispatch, what the gate checks, the trust model and the cost cap: docs/AGENT_BUILDS.md.
 #
-# Three jobs, credentials split so no job holds both a model key and a write token:
+# Four jobs, credentials split so no job holds both a model key and a write token:
 #
 #   gate      no environment, no key. contents: read, issues: read. Checks the issue's author, its
 #             `agent-build` and `refined` labels and the dispatching actor (scripts/agent-build-gate.sh), and
 #             saves the issue BODY (never a comment) as the brief.
-#   agent     environment agent-pilot (the key), contents: read. The agent process gets
+#   agent     environment agent-pilot (the key), contents: read and actions: read (only the compile
+#             cache download step uses the token; see the permissions comment below). The agent process gets
 #             ANTHROPIC_API_KEY and no GitHub token in its environment. It builds in the pinned test container, commits
 #             on a local branch and hands over a git bundle, a summary and the JSON result.
+#   report    runs only after a failure: labels the issue, comments and logs the failure (below).
 #   publish   no environment, no key. contents/pull-requests/issues: write. Checks the bundle only
 #             adds commits after the base commit the agent started from (the base may have moved), pushes ONLY agent/<issue>-<run>, opens a DRAFT pull
-#             request and comments the tokens and cost on the issue.
+#             request and comments the tokens and cost on the issue. A fix round (base = this issue's agent
+#             branch with one open bot PR) instead fast-forwards that branch and comments on that PR: one PR per story.
 #
 # Every action is pinned to a full commit SHA, the version in the trailing comment.
 #
@@ -84,7 +87,7 @@ concurrency:
 jobs:
   gate:
     name: Gate (author, label, actor)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest # x64: a short job that only runs git, jq and gh; the arm pool is for builds (owner, 2026-12-18)
     timeout-minutes: 5
     permissions:
       contents: read
@@ -127,7 +130,14 @@ jobs:
     # The agent's own wall clock; the turn and dollar caps below stop a run sooner.
     timeout-minutes: 180
     environment: agent-pilot
+    # actions: read is for ONE step, "Download the compile cache": reading another run's artifacts
+    # needs it (`gh run download`). A job's permissions cannot be narrower per step, so the job's
+    # token carries it, and it is passed only to that step's environment; the agent process runs
+    # under `env -i`. The repository is public, so run and artifact data is readable by anyone, and
+    # actions: read adds no write. A separate download job would need a second 6 GB hop through an
+    # artifact of this run to avoid it. This job holds no write permission at all.
     permissions:
+      actions: read
       contents: read
     steps:
       # The workflow's own ref: the trusted scripts and prompt. Never the base branch's copies.
@@ -159,21 +169,82 @@ jobs:
             "${CLAUDE_CODE_VERSION}"*) ;;
             *) echo "expected ${CLAUDE_CODE_VERSION}" >&2; exit 1 ;;
           esac
-      - name: Build or load the test image
+      # The compile cache (docs/AGENT_BUILDS.md, "Compile cache"). This job never saves anything and
+      # uses no cache action. The warm workflow (agent-cache-warm.yml, run on main, building feat's
+      # head, no agent) uploads the compiled tree and a digest manifest as artifacts of its OWN run,
+      # which only that run can write; an agent run could write a cache entry on main, so a cache
+      # is not a channel to trust. This job downloads both from the latest successful warm run on
+      # main, unpacks the tree into a staging folder and keeps it only when its digest equals the
+      # manifest's. Any other case deletes everything downloaded and builds cold. A problem here
+      # never fails the build, except when an unverified tree cannot be deleted (then the run stops
+      # before the agent starts). The download step alone gets the token.
+      - name: Download the compile cache from the warm run
+        id: download
+        if: ${{ !inputs.smoke }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          started="$(date +%s)"
+          rc=0
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" fetch "$REPO" "${RUNNER_TEMP}/cache-dl" || rc=$?
+          echo "seconds=$(( $(date +%s) - started ))" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+      # The prebuilt test image (#1449). The warm run uploads the image it built the tree in, with a
+      # manifest of its tag, sha256 and architecture. The image is kept only when the tag equals the
+      # one THIS base computes (`in-test-image.sh tag`), the architecture is this runner's and the tar's
+      # sha256 matches; it is then put where the base's own in-test-image.sh loads from. Any other case
+      # deletes it and the next step builds the image as before. No token here.
+      - name: Check the prebuilt test image
+        id: image
         if: ${{ !inputs.smoke }}
         working-directory: work
-        run: ./scripts/in-test-image.sh image
+        shell: bash
+        run: |
+          set -o pipefail
+          archive_dir="${RUNNER_TEMP}/image-archive"
+          # An old base has no script: answer "build"; the next step then fails by name.
+          if [ ! -f ./scripts/in-test-image.sh ]; then
+            echo "- prebuilt test image: build, this base predates the test container (no scripts/in-test-image.sh); the image step fails by name" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          want_tag="$(./scripts/in-test-image.sh tag)"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" image-check "${RUNNER_TEMP}/cache-dl" "$want_tag" "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" host-arch)" "$archive_dir" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build or load the test image
+        if: ${{ !inputs.smoke }}
+        # Every build starts from feat, which has the script. An old base has none and fails here,
+        # loudly: the report job says so. The trusted script runs the base's own in-test-image.sh in
+        # the work tree. With a checked image it loads from the folder; if that load fails the loaded
+        # tag is removed, the folder is deleted and the image is built. A failed build fails the step.
+        shell: bash
+        run: |
+          set -o pipefail
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" image-load "${GITHUB_WORKSPACE}/work" "${RUNNER_TEMP}/image-archive" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify and unpack the compile cache
+        if: ${{ !inputs.smoke }}
+        env:
+          DOWNLOAD_SECONDS: ${{ steps.download.outputs.seconds || 0 }}
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" install "${RUNNER_TEMP}/cache-dl/tree/tree.tar.gz" "${RUNNER_TEMP}/cache-dl/manifest/manifest.txt" "${GITHUB_WORKSPACE}/work/target/test-image" "$DOWNLOAD_SECONDS" >> "$GITHUB_STEP_SUMMARY"
       - name: Prepare the branch
         working-directory: work
         env:
           ISSUE: ${{ inputs.issue }}
           RUN_ID: ${{ github.run_id }}
+          PROVIDER: ${{ inputs.provider }}
+          ATTRIBUTION_MODEL: ${{ inputs.provider == 'openrouter' && inputs.openrouter_model || inputs.model }}
         run: |
-          git config user.name "camerata-agent"
-          git config user.email "noreply@anthropic.com"
+          git config user.name "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-name "$PROVIDER" "$ATTRIBUTION_MODEL")"
+          [ -n "$(git config user.name)" ] || { echo "the commit author name could not be built" >&2; exit 1; }
+          git config user.email "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-email "$PROVIDER" "$ATTRIBUTION_MODEL")"
+          [ -n "$(git config user.email)" ] || { echo "the commit author address could not be built" >&2; exit 1; }
           git checkout -b "agent/${ISSUE}-${RUN_ID}"
           mkdir -p .agent-out
           echo ".agent-out/" >> .git/info/exclude
+          # The precheck is copied from the trusted checkout, because the base the agent builds on
+          # may not have the script yet. The prompt tells the agent to run this copy.
+          cp "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-precheck.sh" .agent-out/agent-build-precheck.sh
           git rev-parse HEAD > "${RUNNER_TEMP}/start-sha"
       # The one step that holds the key. `env -i` hands the agent process an empty environment plus
       # a short allow list, so no GITHUB_TOKEN or GH_TOKEN reaches its environment. That is NOT a
@@ -195,9 +266,19 @@ jobs:
       # (both in milliseconds, documented in the Claude Code env vars page) lift the Bash tool's
       # 2 minute default and 10 minute ceiling to 60 minutes, for a cold build in the container.
       #
-      # `timeout` ends claude at 150 minutes (SIGINT, then SIGKILL after 60 s), before the job's
-      # 180, so the steps after this one always run and the usage comment is always posted. This
-      # step never fails by itself: the last step of the job fails the run from the exit code.
+      # The run log: claude prints stream-json (the full stream is kept in STREAM_FILE in the runner's
+      # temp folder and is NOT uploaded) and scripts/agent-build-progress.sh turns it into a few short,
+      # masked lines (turn counts, Bash, Edit and Write calls, errors, the end) and writes the last
+      # `result` event to RESULT_JSON, the same object `--output-format json` printed, so publish and
+      # the usage comment read it as before.
+      #
+      # `timeout` ends claude after AGENT_LIMIT_MINUTES (SIGINT, then SIGKILL after 60 s), before
+      # the job's 180, so the steps after this one always run and the usage comment is always
+      # posted. This step never fails by itself: the last step of the job fails the run from the
+      # exit code. The same value gives the agent its deadline (AGENT_DEADLINE_EPOCH, Unix seconds,
+      # through `env -i`), so the prompt can tell it when to stop starting test runs (#1407). The
+      # commit trailer is built here too (AGENT_COMMIT_TRAILER) and the builder only copies it
+      # (#1399). If either cannot be built the agent does not start.
       - name: Run the agent
         working-directory: work
         env:
@@ -212,8 +293,11 @@ jobs:
           BRIEF: ${{ runner.temp }}/brief/brief.md
           PROMPT_FILE: ${{ github.workspace }}/trusted/ci/agent-build/prompt.md
           RESULT_JSON: ${{ runner.temp }}/agent-result.json
+          STREAM_FILE: ${{ runner.temp }}/agent-stream.jsonl
           STDERR_FILE: ${{ runner.temp }}/agent-stderr.txt
           STATUS_FILE: ${{ runner.temp }}/agent-exit-code
+          # The run's time limit in minutes: the one place the number lives.
+          AGENT_LIMIT_MINUTES: "150"
         run: |
           set +e
           if [ "$PROVIDER" = openrouter ]; then
@@ -221,6 +305,7 @@ jobs:
             MODEL_NAME="DeepSeek via OpenRouter (${OPENROUTER_MODEL})"
             MODEL_TEXT="$MODEL_NAME"
             CLAUDE_MODEL="$OPENROUTER_MODEL"
+            TRAILER_MODEL="$OPENROUTER_MODEL"
             # Under --bare, Anthropic auth is strictly ANTHROPIC_API_KEY or an apiKeyHelper given
             # through --settings (claude --help, 2.1.345). The helper prints the key from the env.
             AUTH_ARGS=(--settings '{"apiKeyHelper":"printf %s \"$OPENROUTER_API_KEY\""}')
@@ -241,12 +326,30 @@ jobs:
             esac
             MODEL_TEXT="${MODEL_NAME} (${MODEL})"
             CLAUDE_MODEL="$MODEL"
+            TRAILER_MODEL="$MODEL"
             AUTH_ARGS=()
             PROVIDER_ENV=(ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY")
           fi
-          # The first line of the prompt names the files to read first and the model for the trailer:
+          # The commit trailer is built here, from the provider and the model, by the one script the
+          # publish check also uses. The builder only copies it. Fail closed, like the cargo env below.
+          AGENT_COMMIT_TRAILER="$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" commit "$PROVIDER" "$TRAILER_MODEL")"
+          if [ -z "$AGENT_COMMIT_TRAILER" ]; then
+            echo "the commit trailer could not be built from the provider and the model; not starting the agent" >&2
+            echo 1 > "$STATUS_FILE"
+            exit 0
+          fi
+          # The deadline the agent sees: now plus the one limit, in Unix seconds.
+          case "$AGENT_LIMIT_MINUTES" in '' | *[!0-9]*) AGENT_DEADLINE_EPOCH="" ;; *)
+            AGENT_DEADLINE_EPOCH="$(( $(date +%s) + AGENT_LIMIT_MINUTES * 60 ))" ;;
+          esac
+          case "$AGENT_DEADLINE_EPOCH" in '' | *[!0-9]*)
+            echo "the deadline could not be computed; not starting the agent without it" >&2
+            echo 1 > "$STATUS_FILE"
+            exit 0 ;;
+          esac
+          # The first line of the prompt names the files to read first and the exact trailer line:
           # --bare skips the automatic loading of CLAUDE.md, so nothing is loaded for you.
-          HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in the repository root first. The model running is ${MODEL_TEXT}: use it in the Co-Authored-By trailer."
+          HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in the repository root first. The model running is ${MODEL_TEXT}. When you commit, end every commit with exactly this line and no other attribution: ${AGENT_COMMIT_TRAILER}"
           if [ "$SMOKE" = true ]; then
             PROMPT="Reply with the single word ok. Use no tool and change no file. (Smoke run: do not read any file.)"
             INPUT=/dev/null
@@ -254,10 +357,21 @@ jobs:
             PROMPT="${HEAD_LINE} Then build what the issue brief on stdin asks for, following your appended rules."
             INPUT="$BRIEF"
           fi
-          timeout --signal=INT --kill-after=60 150m \
+          # The cargo env (RUSTFLAGS, CARGO_TERM_COLOR, CI) comes from the one script the warm
+          # workflow uses too, so the compile cache is built with the same flags the agent runs with.
+          if ! CARGO_ENV_TEXT="$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-cache-key.sh" env)" || [ -z "$CARGO_ENV_TEXT" ]; then
+            echo "the shared cargo env could not be read; not starting the agent without RUSTFLAGS" >&2
+            echo 1 > "$STATUS_FILE"
+            exit 0
+          fi
+          CARGO_ENV=()
+          while IFS= read -r line; do CARGO_ENV+=("$line"); done <<< "$CARGO_ENV_TEXT"
+          timeout --signal=INT --kill-after=60 "${AGENT_LIMIT_MINUTES}m" \
           env -i \
-            PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb CI=true \
-            CARGO_TERM_COLOR=always RUSTFLAGS="-D warnings" \
+            PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb \
+            AGENT_DEADLINE_EPOCH="$AGENT_DEADLINE_EPOCH" \
+            AGENT_COMMIT_TRAILER="$AGENT_COMMIT_TRAILER" \
+            "${CARGO_ENV[@]}" \
             BASH_DEFAULT_TIMEOUT_MS=3600000 BASH_MAX_TIMEOUT_MS=3600000 \
             "${PROVIDER_ENV[@]}" \
             claude --bare -p "$PROMPT" \
@@ -266,7 +380,7 @@ jobs:
               --effort high \
               --max-turns "$MAX_TURNS" \
               --max-budget-usd "$MAX_BUDGET_USD" \
-              --output-format json \
+              --output-format stream-json --verbose \
               --tools "Bash,Read,Edit,Write,Glob,Grep" \
               --allowedTools "Bash,Read,Edit,Write,Glob,Grep" \
               --disallowedTools "WebFetch" "WebSearch" \
@@ -274,8 +388,11 @@ jobs:
               --permission-prompts none \
               --no-session-persistence \
               --append-system-prompt-file "$PROMPT_FILE" \
-              < "$INPUT" > "$RESULT_JSON" 2> "$STDERR_FILE"
-          echo "$?" > "$STATUS_FILE"
+              < "$INPUT" 2> "$STDERR_FILE" \
+            | tee "$STREAM_FILE" \
+            | "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-progress.sh" "$RESULT_JSON"
+          # The first command of the pipeline is claude's (through timeout and env).
+          echo "${PIPESTATUS[0]}" > "$STATUS_FILE"
           echo "claude exited with $(cat "$STATUS_FILE")"
           exit 0
       # Runs whatever way the agent ended (a failure, a time limit), so a paid run always leaves
@@ -341,13 +458,17 @@ jobs:
     needs: [gate, agent]
     # Runs after a failed agent too: the usage comment is always posted.
     if: ${{ always() && needs.gate.result == 'success' }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest # x64: a short job that only runs git, jq and gh; the arm pool is for builds (owner, 2026-12-18)
     timeout-minutes: 15
     # No environment and no model key. This job never runs agent code: it reads a bundle with git.
     permissions:
       contents: write
       pull-requests: write
       issues: write
+      # Only to dispatch ci.yml on the agent branch after the draft PR is opened.
+      actions: write
+      # Only to record the agent-precheck commit status on the pushed head (REST: Create a commit status).
+      statuses: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -381,8 +502,10 @@ jobs:
           SUMMARY: ${{ runner.temp }}/agent-out/pr-summary.md
           RESULT_JSON: ${{ runner.temp }}/agent-out/result.json
         run: |
-          git config user.name "camerata-agent"
-          git config user.email "noreply@anthropic.com"
+          git config user.name "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-name "$PROVIDER" "$MODEL")"
+          [ -n "$(git config user.name)" ] || { echo "the commit author name could not be built" >&2; exit 1; }
+          git config user.email "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-email "$PROVIDER" "$MODEL")"
+          [ -n "$(git config user.email)" ] || { echo "the commit author address could not be built" >&2; exit 1; }
           WITHHELD=false
           WITHHELD_CAUSE=found
           OUTPUT_MISSING=false
@@ -395,3 +518,50 @@ jobs:
           AGENT_EXIT="$(head -c 8 "${OUT}/exit-code.txt" 2> /dev/null || echo 999)"
           export START_SHA AGENT_EXIT WITHHELD WITHHELD_CAUSE OUTPUT_MISSING
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-publish.sh"
+      # A good run clears the failure label an earlier run left on this issue.
+      - name: Clear the failure label
+        if: ${{ success() && !inputs.smoke && needs.agent.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-failure-report.sh" clear
+
+  # Reports a failed run on its issue. `failure()` is true when a job this one needs failed or hit
+  # its timeout, and false when the user cancels the run, which is not a failure to report. The gate
+  # must have passed: a gate refusal (wrong author, a pull request number) is the dispatcher's input
+  # error, already in the run's own summary, and must not label some other issue. The job holds
+  # only issues: write and actions: read, no key and no environment, and runs no agent code: the
+  # error tail is read from the key-scanned agent-out artifact, never from raw logs.
+  report:
+    name: Report (failed run)
+    needs: [gate, agent, publish]
+    if: ${{ failure() && !inputs.smoke && needs.gate.result == 'success' }}
+    runs-on: ubuntu-latest # x64: a short job that only runs git, jq and gh; the arm pool is for builds (owner, 2026-12-18)
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          sparse-checkout: scripts/agent-build-failure-report.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-out
+          path: ${{ runner.temp }}/agent-out
+        continue-on-error: true
+      - name: Label the issue, comment and log the failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue }}
+          RUN_ID: ${{ github.run_id }}
+          OUT: ${{ runner.temp }}/agent-out
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-failure-report.sh" fail
