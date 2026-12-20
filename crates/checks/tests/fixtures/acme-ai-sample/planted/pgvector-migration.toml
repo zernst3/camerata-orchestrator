@@ -1,0 +1,7 @@
+# #460: pgvector found in a migration is listed, with access not determined.
+id = "pgvector-migration"
+issue = 460
+file = "py-service/migrations/0001_vectors.sql"
+marker = "planted: pgvector-migration"
+expect = "not determined"
+reason = "access is not determined"

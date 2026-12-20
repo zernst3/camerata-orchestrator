@@ -714,32 +714,40 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   (`AuthTokenService.ts` is `QualifiedKeyOrTokenName`, `localStorageKeys.ts` is
   `UnsureKeyOrTokenName`), accepted on review round 1 of PR 1015. `names::words` splits on every ASCII character that is not a letter
   or digit, and `meaningful_words` drops `COPY_MARKER_WORDS` (`copy`, `bak`, `backup`, `old`,
-  `orig`, `tmp`, `swp`) and words of digits at the end. **Digits (#1026).** Every check of a
-  word against `SECRET_WORDS`, `KEY_OR_TOKEN_WORDS`, `KEY_QUALIFIERS`, `QUALIFIED_WORDS` or
-  `KEY_FOLDER_WORDS` goes through `names::is_one_of`, which reads the word without the digits
-  joined to its end (`base_word`; a word of digits only is kept), and a joined qualifier may carry
-  digits before the key word (`is_joined_qualified_word`): `api_key2.txt` and `token2.txt` are
-  `KeyOrTokenNamedFile`, `api_key2.py` and `oauth2_token.py` are `QualifiedKeyOrTokenName`,
-  `prod-secrets2.js` is `SeparatedSecretName`, and the folder `secrets2` is a `SecretFolder`
-  (pinned as the weaker rule before #1026). `key2value.txt`, `monkey2.txt` and `token2.rs` are
-  copied. The exact-name rules (`.env`, `.envrc`, `SSH_KEY_NAMES`) read a joined digit as part of
-  the name, as pinned on PR 949, so `id_rsa2.md`, `.envrc2.md` and `prod.env2` are copied. On the
-  folded name: `EnvFile` is `.env`
+  `orig`, `tmp`, `swp`) and words of digits at the end. **Digits (#1026, PR 1033 review).** Every
+  check of a word against `SECRET_WORDS`, `KEY_OR_TOKEN_WORDS`, `KEY_QUALIFIERS`,
+  `QUALIFIED_WORDS`, `KEY_FOLDER_WORDS`, `ENVIRONMENT_WORDS` or `COPY_MARKER_WORDS` goes through
+  `names::is_one_of`, which reads the word without the digits joined to its end (`base_word`; a
+  word of digits only is kept), and a joined qualifier may carry digits before the key word
+  (`is_joined_qualified_word`): `api_key2.txt` and `token2.txt` are `KeyOrTokenNamedFile`,
+  `api_key2.py` and `oauth2_token.py` are `QualifiedKeyOrTokenName`, `prod-secrets2.js` is
+  `SeparatedSecretName`, `secrets-prod2.js` and `token-prod2.js` stay out beside their
+  environment word and the folders `secrets2`, `secrets-prod2` and `secrets_backup2` are
+  `SecretFolder`. `key2value.txt`, `monkey2.txt` and `token2.rs` are copied. A digit joined to an
+  exact name counts as the same name (the product owner's ruling on the PR 1033 review):
+  `.env2`, `.envrc2`, `prod.env2`, `id_rsa2` and `.netrc2` stay out like `.env`, `.envrc`,
+  `prod.env`, `id_rsa` and `.netrc` (`is_name_with_suffix` skips digits after the name and
+  `is_exact_name` accepts digits after it; `.ssh2`, `.gnupg2` and `.aws2` folders stay secret
+  folders), while `id_rsa2.pub` is copied. On the folded name: `EnvFile` is `.env`
   followed by the end or a character that is not a letter or digit (`is_name_with_suffix`:
   `.env-production`, `.env~`, `.env copy`; `.envoy.yml` is copied), and since #1004 direnv's
   `.envrc` the same way (`.envrc.local`) and any name with the `env` extension (`prod.env`,
   `app.env`; checked last, so `secret.env` keeps `SecretNamedFile`); since #1026
-  `is_dotted_env_name` also reads a part after a dot that is `env` followed only by words of
-  `ENVIRONMENT_WORDS` or `COPY_MARKER_WORDS` and numbers, after any separator (`prod.env.bak`,
-  `prod.env~`, `app.env.local`, `app.env.production`, `prod.env (1)`, `app.env-staging`), while
-  any other word after it keeps the name copied (`README.env.md`, `app.env.example`,
-  `config.env.ts`); `SSH_KEY_NAMES` widens
-  `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix
-  (`id_rsa.bak`, `id_ed25519_work`), unless the name ends in `.pub`. `credential` counts as
-  `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in `SECRET_WORDS`
-  (`gcp-credential.json`, `aws.credential.js`). `separated_secret_name` reads the other
-  separators as a dot: a first part whose meaningful words end in a word of `SECRET_WORDS`, with
-  no code role word in it (`prod-secrets.js`, `aws_credentials.py`, `prod-secrets (1).js`;
+  `is_dotted_env_name` also reads a part at or after a dot that is `env` followed only by words
+  of `ENVIRONMENT_WORDS` or `COPY_MARKER_WORDS` and numbers, after any separator (`prod.env.bak`,
+  `prod.env~`, `app.env.local`, `app.env.production`, `prod.env (1)`, `app.env-staging`). Since
+  the PR 1033 review a suffix that is not a source code extension or a word of
+  `ENV_TEMPLATE_WORDS` (`md`, `example`, `sample`, `template`, `dist`, `defaults`, `tpl`) is an
+  env file too (`app.env.test`, `app.env.ci`, `app.env.save`, `app.env.txt`), while `README.env.md`,
+  `app.env.example`, `app.env.sample`, `prod.env.js` and `config.env.ts` stay copied. When `env`
+  comes first it counts only with an environment or copy word after it (`env.local`, `env.prod`,
+  `env.backup`), so a bare `env` and `environment.ts` stay copied; `SSH_KEY_NAMES` widens
+  `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix (`id_rsa.bak`,
+  `id_ed25519_work`) or a joined digit (`id_rsa2`), unless the name ends in `.pub`. `credential`
+  counts as `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in
+  `SECRET_WORDS` (`gcp-credential.json`, `aws.credential.js`). `separated_secret_name` reads the
+  other separators as a dot: a first part whose meaningful words end in a word of `SECRET_WORDS`,
+  with no code role word in it (`prod-secrets.js`, `aws_credentials.py`, `prod-secrets (1).js`;
   `test_credentials.py` is copied), or any secret word beside one of `ENVIRONMENT_WORDS` (`prod`,
   `production`, `dev`, `development`, `staging`, `stage`, `local`, `live`, `qa`, `uat`, `preprod`,
   `sandbox`) is `SeparatedSecretName`, unsure; a name that only starts with a secret word or holds
@@ -748,18 +756,21 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   with no source code extension is `KeyOrTokenNamedFile` (`api_key.sh`, a bare `token`,
   `service-account-key.json`); on a source file, as or inside a dotted part or beside an
   environment word, it is `UnsureKeyOrTokenName` (`prod.token.js`, `prod-token.js`; `token.rs` and
-  `cache_key.rs` are copied). **Qualifiers (#1004).** On a source file, a word of `KEY_QUALIFIERS`
-  (`api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
-  `service`, `account`, and since the product owner's ruling on #1026 `secret`, `ssh`, `jwt`,
-  `client`, `session` and `oauth`: `secret_key.py`, `secretKey.js`, `api_secret_key.py`,
-  `ssh_key.py`, `jwt_key.ts`, `client_token.js`, `session_token.py`, `oauth_token.py`) right before `key`, `keys`, `token` or `tokens` within one dotted part of
-  the stem, or joined to it as one word, is `QualifiedKeyOrTokenName`, unsure
-  (`qualified_key_or_token_name`: `api_key.py`, `access_token.js`, `private-key.ts`,
-  `authtoken.js`, `apiKey.ts`, `api_key.service.ts`). A qualifier after the word or in another
+  `cache_key.rs` are copied). **Qualifiers (#1004, PR 1033 review).** On a source file, a word of
+  `KEY_QUALIFIERS` (`api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`,
+  `bearer`, `service`, `account`, since the product owner's ruling on #1026 `secret`, `ssh`,
+  `jwt`, `client`, `session` and `oauth` and since the PR 1033 review `encryption` and `id`:
+  `secret_key.py`, `secretKey.js`, `api_secret_key.py`, `ssh_key.py`, `jwt_key.ts`,
+  `client_token.js`, `session_token.py`, `oauth_token.py`, `encryption_key.py`, `id_token.py`)
+  right before `key`, `keys`, `token` or `tokens` within one dotted part of the stem, or joined
+  to it as one word, is `QualifiedKeyOrTokenName`, unsure (`qualified_key_or_token_name`:
+  `api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`, `apiKey.ts`,
+  `api_key.service.ts`). A plural qualifier reads as its singular (`is_qualifier_word`:
+  `sessions_token.py`, `sessionstoken.py`). A qualifier after the word or in another
   dotted part is not read (`token_auth.py`, `token.service.ts` and `TokenService.ts` are copied).
   A joined word (`privatekey`) on a file with no source code extension is a key word for
   `KeyOrTokenNamedFile`. `folder_rule` reads a folder name the same way: `.ssh`, `.gnupg` and
-  `.aws`, a secret word that is the whole name, in a dot folder, the last meaningful word or beside
+  `.aws` (with a joined digit read as the same name), a secret word that is the whole name, in a dot folder, the last meaningful word or beside
   an environment word (`secrets`, `.secrets`, `k8s-secrets`, `secrets_backup`, `credentials_2024`,
   `secrets-prod`), and a dot folder with a key or token word (`.keys`, `.api-keys`) give
   `SecretFolder`; any other folder name holding `secret` or `credential` (`secrets.d`,
@@ -3266,7 +3277,19 @@ both-false is only reachable by a hand-crafted call). `audit_repos` gates each p
 `run_ai_review == false` skips the ENTIRE AI review (no carried findings, no `ai_audit::audit_repo`,
 no deep tier) — **zero model calls / no tokens** (asserted by
 `deterministic_only_runs_floor_and_skips_ai`); `run_deterministic == false` skips the always-on
-floor (`audit_files`) AND `merge_scan_preview`. The UI exposes two checkboxes ("AI architectural
+floor (`audit_files`) AND `merge_scan_preview`. The compliance block (`BackendResolution::Blocked`,
+for example the API backend with no key) is recorded as `ai_blocked_reason`, and as a failed
+`AI_REVIEW_ALL_PASSES` part, only for a run that ASKED for the AI review (`ai_review_requested` in
+`audit_repos`, #1159). A deterministic-only run on a project with no key forces the review off the
+same way but plans no AI part: no block reason, no failed part, `incomplete_reasons()` empty, so
+the run is complete and the export gate and `require_complete_run` accept it; the semantic rules
+are recorded as not run with "AI/semantic review not requested this run". A run that asked for the
+review still fails closed with the block's own reason. Asserted by
+`blocked_resolution_with_the_ai_review_not_requested_is_a_complete_run`, its twins
+`blocked_resolution_with_the_ai_review_requested_still_fails_closed` and
+`a_deterministic_only_run_with_a_key_makes_no_model_call` (`onboard.rs`), the app job's
+`det_only_no_key_tests.rs` and the click-through `clickthrough_det_only_no_key`. A resume starts
+the same job body with the saved request, so it takes the same path. The UI exposes two checkboxes ("AI architectural
 review", "Deterministic scans (floor + linters)"), both default ON; the deep-tier toggle is hidden
 when AI review is off.
 
@@ -4356,6 +4379,12 @@ against a runaway bill, not a saving, so it fails loudly:
   agree (`verify_readme_provenance`). No cost number is exported;
   `tests/stage_telemetry_not_exported.rs` pins that the efficiency set and the cap
   record change nothing in `report.json` or `json/inspection.json`.
+  That test scans the export for the telemetry's figures and names. The export also carries
+  the build's commit hash (`engine_commit`), which a build chooses and no test controls, and a
+  hash can hold a probe's digits by chance (`4321`, #1067). The scan removes that one exact
+  hash before it looks, and nothing else, so every term is still searched for in the rest of
+  the export; two tests in the same file pin that a hash full of probe digits is not a leak
+  and that a real leak beside it is still found.
 - **Desktop app.** The scan settings have a "Spend limit (USD)" field (blank = none),
   sent as `max_cost_usd` on the audit request. A value that is not a positive number
   stops the scan from starting and says why. The results screen shows an
@@ -5492,7 +5521,8 @@ its failure report and its advisory.
 
 The order below is the order of `crates/server/src/onboard.rs` `audit_repos_with_llm_controlled`.
 A deterministic-only scan (`run_ai_review` false, or the compliance gate blocking the AI review)
-skips every model call in this table and keeps the free steps.
+skips every model call in this table and keeps the free steps. Only a blocked review that was asked
+for is a failed part (#1159); a deterministic-only run plans no AI part and ends complete.
 
 | Step | What it does | Model |
 |---|---|---|
@@ -5723,7 +5753,7 @@ shared helper.
 **Proofs.** `crates/cli/tests/inspect_clean_container_e2e.rs` runs the real binary with only basic
 utilities, a stand-in `claude` and recorders of "the user's own" tools on `PATH`; the CI job "Clean
 container inspection" (`scripts/ci-clean-container-inspection.sh`) runs it in a bare `ubuntu:24.04`
-image with no `python3`, `node`, `git`, `typst` or `ruff`, its PDF rendered by the official Typst
+image (fetched from `mirror.gcr.io`, Google's Docker Hub mirror, same digest, because Docker Hub throttles GitHub's runners) with no `python3`, `node`, `git`, `typst` or `ruff`, its PDF rendered by the official Typst
 release installed through its real pin. The real first-run download and checksum check is the
 on-demand `real_first_run_provision` test (`--ignored`, needs the network).
 
@@ -7842,6 +7872,42 @@ built binary in a workspace test (`Command::new` of a built binary, the shared o
 `// not a Camerata binary`. A spawn that leaves the folder unset on purpose carries the comment
 `// deliberately unsets the state folder` and an `env_remove` of the variable on the same command.
 
+The overrides have a tripwire of their own (#1134). `CAMERATA_STATE_DIR` skips the guard above, so
+a test that pointed it inside this machine's real state folders (the app data folder or the cache
+folder, worked out from `HOME` and the XDG variables, whatever the override says:
+`state_dir::real_state_folders`) would still write a run there. While a process is a test (a cargo
+test binary, or a binary that carries the marks described above), `state_dir::dir`, `cache_dir` and
+`search_dirs` refuse an override inside either real folder. A cargo test binary panics, so only the
+test that got there fails. A binary a test started prints one line (`[camerata] Refused:
+CAMERATA_STATE_DIR puts the state folder at ..., inside this machine's real state folder ...`) and
+exits with 86 before it reads or writes anything. `CAMERATA_DATA_DIR` is checked the same way
+against the real app data folder (`data_dir::data_dir`, `state_dir::real_app_data_folder`) with the
+same sentence naming `CAMERATA_DATA_DIR`; only the override is checked there, the default data
+folder is the data folder guard's. Every run the run store creates, resumes or lists asks
+`state_dir::dir` first (`run_store::runs_dir`), so a test cannot start a run in a real folder
+through the state override.
+
+The rule compares places, not spellings (`state_dir/place.rs`). Each path gets two forms: the
+spelled form (absolute, a relative path taken from the working folder, `.` and `..` folded in the
+text) and the resolved form (walked one component at a time, a link followed wherever the part so
+far exists, a `..` taken after the link as the system takes it, the rest kept as spelled, so a
+folder that does not exist yet is placed by its nearest existing ancestor). A path is refused when
+either of its forms is inside either form of a real folder, so `..`, a relative path and a link
+reach the same refusal as the plain path. Letter case is ignored on macOS only. Not detected: a
+hard link, a bind mount, a volume that ignores case other than the macOS default and a link made
+after the check. A real folder that is itself inside the temp folder (also compared as a place,
+so the temp folder's own link, macOS `/var` for `/private/var`, does not matter) is a made-up home
+a test built and is not refused. The rule is the pure function `state_dir::real_folder_hit`; it is
+handed `state_dir::under_test()` and answers none for a process that is not a test, so an
+operator who sets either variable to the real folder is never refused (a spawn test with none of
+the three marks proves it). A doctest is outside the guard: its executable is not a cargo test
+binary and carries no mark. No doctest touches the state folder or the data folder.
+
+The guard's own tests never touch a real folder: they build a stand-in (a made-up home in a temp
+folder, with `TMPDIR` pointed at a sibling folder so the home counts as outside the temp folder, as
+a real home does) in `run_store/tests/real_state_guard.rs` and
+`crates/cli/tests/spawned_binary_refuses_a_real_state_override.rs`.
+
 The per call system prompt files (`tmp/system-prompts/`) are disposable and stay in the cache
 folder. The key `<key>` is `<name>-<fnv32 of the
 canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` for several.
@@ -7865,7 +7931,7 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
 | `runs/<run-id>/rule-candidates.json` | the rule candidate list (section 6p): written beside `report.json` every time the report is saved. Operator-only, never in an export |
 | `runs/<run-id>/finder-rooms/`, `finder-traces/` | agent finder, CLI transport |
-| `scan-mirrors/` | the scan's private copies of each repository (`scan_mirror.rs`): every external tool runs on a mirror, never on the checkout. Removed after the scan; a test process gets a temp folder instead. Each run folder names the repository it copies in `source-path`, and deleting a checkout's source deletes its mirrors in every state folder (issue 717). The purge never follows a link (a linked `scan-mirrors` or staging folder, or any path resolving outside the state folder, is recorded as failed), skips a mirror whose scan is alive (`Skipped`) and records mirrors that name no repository and every `.state-removing-*` as one `UntraceableCopy` item holding a count; their paths go to the log only. Resume does not read an existing mirror, so none needs protecting from a purge |
+| `scan-mirrors/` | the scan's private copies of each repository (`scan_mirror.rs`): every external tool runs on a mirror, never on the checkout. Removed after the scan; a test process gets a temp folder instead. A scan killed outright (a crash, a force quit or a power loss) leaves its mirror behind, so `serve()` removes every leftover run folder at start (`scan_mirror::sweep_leftover_at_start`, whatever its age, before any scan can begin) and a later scan's mirror build removes run folders older than 24 hours (`sweep_stale`). Neither touches a mirror a live run holds: a folder this process holds (a registry of held run folders, since a restarted server may reuse the process id in the folder's name) or one named for another process that is still running. A folder named for this process's own id that it does not hold is a dead run's. `scan_mirror_kill_sweep_e2e` kills a real scan with SIGKILL while osv-scanner runs on its mirror and starts the real server. Each run folder names the repository it copies in `source-path`, and deleting a checkout's source deletes its mirrors in every state folder (issue 717). The purge never follows a link (a linked `scan-mirrors` or staging folder, or any path resolving outside the state folder, is recorded as failed), skips a mirror whose scan is alive (`Skipped`) and records mirrors that name no repository and every `.state-removing-*` as one `UntraceableCopy` item holding a count; their paths go to the log only. Resume does not read an existing mirror, so none needs protecting from a purge |
 | `.state-migration.lock`, `.state-migration.log`, `.state-migration-staging/` | the move from the cache folder: its lock, its record of moved entries and its staging folder (empty except during a copy) |
 | `.state-removing-*` (old folder only) | an old copy the move verified in the new folder and is removing; the next start finishes it |
 
@@ -8228,12 +8294,26 @@ counted lines.
 **`POST /api/onboard/plan`** (behind the source gate) returns the same plan for the inspection on the
 scan screen, fed from the active project the way the app's inspection job resolves it (the project's
 models, finder, exclusion list and baseline; the request's rules, mode and limit), as
-`{ ok, client_engagement, plan, start_refusal }` or `{ ok: false, error }`. It makes no model call and
-reads no credential: the backend is resolved as if a key were saved. The scan screen's **Inspect code
-against selected rules** opens its result as the **Pre-flight** panel (`cockpit/scan/preflight_panel.rs`);
-**Start inspection** there sends the inspection and is off while the plan loads and when
-`start_refusal` is set. Changing a run choice closes the panel, so the inspection sent is the one
-shown.
+`{ ok, client_engagement, plan, start_refusal, missing_credential }` or `{ ok: false, error }`. It makes
+no model call. The plan's figures are worked out as if a key were saved, and the route then looks at
+one thing only, whether the Anthropic API key is saved (`anthropic_api_key_present`, the resolver every
+model client uses: the app's keychain first, the environment as the fallback; the value is never read
+into the answer). When the project's Backend is `api`, the AI review is on and no key is saved,
+`missing_credential` is `{ name: "anthropic_api_key", label, message }` (`scan_plan::missing_key`),
+else `null`; it is separate from `start_refusal`, so a missing key and a spend refusal both show. The
+scan screen's **Inspect code against selected rules** opens its result as the **Pre-flight** panel
+(`cockpit/scan/preflight_panel.rs`); **Start inspection** there sends the inspection and is off while
+the plan loads and when `start_refusal` or `missing_credential` is set. A missing key shows its
+sentence and a **Go to the Anthropic API key** button, which sets `credentials::CredentialFocus` and
+opens Settings; the row (`credential-row-anthropic_api_key`) scrolls into view and its input takes
+focus once drawn. The Anthropic API Key row is in the always-shown credential list
+(`credentials::ALL_CREDENTIALS`), whatever the Chat backend is (#1185); the key's storage is unchanged. Changing a run choice closes the panel, so the inspection sent is the one
+shown. The missing key is checked by the plan route only: `POST /api/onboard/audit/start` has no key
+check of its own. With the API backend, the AI review on and no key, `audit_repos` resolves the
+backend to `Blocked`, switches the AI review off, runs the deterministic checks and puts the reason on
+the report's `ai_blocked_reason` (the "AI review did not run" banner); a run asking for the AI review
+alone stops with that reason. Plan and start therefore differ here on purpose: a refusal in the
+pre-flight, a partial result from a start that bypasses it.
 
 Exit code: 0 when a real run would start; 1 with the reason when it would refuse (a spend limit under
 the projection, a build with uncommitted changes on a client run, any validation or scope refusal, an
@@ -8243,7 +8323,8 @@ agent finder run with a current baseline and no `--full`, refused with the real 
 (one cut into several pieces, one with a file for each not-read reason a fixture can make) the plan's
 admitted files, its not-read counts per reason and its pieces, in order, must equal the real run's
 pieces and Coverage (#358).
-The API key is not looked up, so a missing key is not reported (a real run refuses without one).
+The command line's `--plan-only` does not look up the API key, so a missing key is not reported there
+(a real run refuses without one); the app's pre-flight does report it (above).
 
 ### `--rerun-deterministic`
 
@@ -8607,6 +8688,20 @@ rule. Rows of one finder problem are joined across files. Rows of different file
 captured value are compared through an inverted index (`VALUE_PAIR_CAP` 32 pair by pair, more along
 the chain).
 
+The scale test (`review_tree/scale_tests.rs`, #1174) proves this stays linear by counting, not by a
+clock. In test builds only, each of two places counts one comparison on a per-thread counter
+(`review_tree/work_count.rs`): a row looked at as the follower of another in `collapse_identical`,
+and a pair offered to the same-cause test in `cluster_rows`. A release build has neither counter nor
+call. The test runs a synthetic report at 7,500, 15,000 and 30,000 rows and holds each count to two
+checks: doubling the rows at most doubles the count plus a fixed allowance of 1,500 (the measured
+overshoot is 123 for the collapse and 1,167 for the grouping), and the second doubling adds at most
+2 percent more than twice what the first added, so a constant term cannot hide a quadratic. The
+count does not depend on the load of the machine. Scope: only those two loops are counted. The rest
+of `group_semantic`, `write_links` (its same-line pair loop is skipped for a line with
+`SAME_LINE_PAIR_CAP` (64) rows or more, so a constant bounds it), the tree assembly and the keying
+are not, and a quadratic loop added there is guarded only by the test's 120 s watchdog, which stops
+a hang and is never a speed check. A count over the whole pipeline is a separate follow-up.
+
 The rows connected by those pairs form components. Inside one rule node, a component of two or more
 rows becomes a rule group (`sub:<rule>/<n>`, ordinals handed out by `SubgroupAllocator`, so ids are
 unique across the repos of a scan); its cause is the strongest signal that held it together, its
@@ -8753,6 +8848,85 @@ So High A ruled out by name, then the whole place ruled on from the promoted Med
 the route and released by the gate, with `carrier` naming B on the second record (A on the first).
 `decisions/place_head_tests.rs` goes from the route through the real export to the real gate.
 
+- **Confirmed or Tech debt on a held head (#1200)**: `place_plan_ruling` for a non-closing state
+  calls `place_plan`; when the state is Confirmed, Tech debt now or Tech debt later and the head
+  row's own `held` is set (the server's hold, not `needs_own_decision`, which is true for a
+  decided critical row too), it applies `rule_on_a_left_out_head_by_name` as a ruling does, so the
+  plan writes the head's own site decision (`by_name`, no `ruling_scope`) and the prompt says so.
+  A held member that is not the head, a merged member and a head decided alone stay left out.
+  When the plan also writes other ticked rules (`keys` not empty), the head is not folded into
+  that record: `BatchPlan::head_by_name` holds its key and rule, `batch::head_by_name_request`
+  builds its site decision (same reason), and the head stays in the place record's `except`.
+  `commit_batch_partial` posts the head's decision first, then the place record. It answers both
+  ids; a place record refused after the head was written is a `CommitFailure` carrying the head's
+  id, on which the screen closes the prompt, arms Undo for the head's record and refreshes (a
+  second press then rebuilds the plan from the decided row and writes no second head record). The
+  undo bar counts `batch::committed_row_count` rows and revokes through `revoke_undo`: the place
+  record first, then `TreeUndo::also_revoke`. A refused later revoke is an `UndoFailure` saying the
+  place record was undone and naming what is left, and `TreeUndo::left_after_partial_undo` arms
+  Undo again for it. The server's apply-to-kept action takes no row list, so
+  `batch::kept_own_to_offer` answers an empty list (no offer) when the record's `kept_own` holds
+  the head ruled on by name. A decided critical row that a place plan leaves out is worded as
+  keeping its own decision (`LeftOutWhy::KeptOwn`), not as needing one. The failure message names
+  the pressed button (`batch::decision_button_label`).
+- **A whole-place ruling on a held head (#1207)**: `place_plan_ruling` applies the same by-name
+  step to the `whole_place` scope of a closing ruling (False positive, Ignored) when the head row's
+  own `held` is set and the plan leaves it out. Alone (every carried rule is High or Critical or
+  unticked), the plan is the head's site decision (`by_name`, `ruling_scope` `this_rule`). Beside
+  written carried rules, `head_by_name` holds the head's key and rule, the head stays in the place
+  record's `except` and `head_by_name_request` writes its site decision with the same reason. The
+  `this_rule` scope is unchanged. A High or Critical head never offers the whole-place answer.
+- **A node decision reads the reviewed tree (#1215)**: the decisions route used to take a
+  node's members from the sealed report's tree, which has neither the rows a reviewer added nor
+  the splits made, so a place decision where a reviewer-added finding sat had no member to write
+  and was refused (`empty_node`, "has no sites") whenever the scan's own rows were left out. It now
+  reads `reviewed.report().tree`, the tree the screens show, so an added finding is a member of its
+  place like any other row. Test: `place_head_tests::a_place_decision_writes_its_record_over_a_reviewer_added_finding`.
+- **The stale-view guard (#1215)**: because the members are worked out when the request arrives,
+  a row added after the screen was drawn would be covered under a reason written without seeing
+  it. `NewDecisionReq.seen_members` is the list of member keys the screen showed. A node decision
+  without it is refused (`422 members_not_sent`); one whose list lacks a member the server has is
+  refused (`409 members_changed`, "This place changed since you opened it: N row(s) added. Look
+  again and decide.", with Fix or group in place of place for those nodes) and the refused
+  request writes nothing. A held head's own ruling by name is posted before the place record
+  (#1200), so in that case it is written and stands, the screen takes the head-written message
+  (which still holds the refusal text) and Undo takes the head's record back.
+  A list entry the server lacks is fine: it can only make the decision cover less. A site
+  decision reads no list. The screens fill it from the rows they read: `BatchPlan.seen` is every
+  site key of the node's pages, and for a place `SiteRow.place_members` (the server's own
+  `PlaceNode.members` of the row's place), so the two sides count one list. The tree and the queue
+  recognise the refusal by `decisions::is_members_changed`, close the prompt, show the message and
+  read the review again. The app never decides a `fix:` node from a page of sites (a Fix has no
+  such page), so a client of the API that decides a Fix sends the list itself.
+- **Rows already ruled out at a place (#1215)**: a closing ruling at a place leaves alone the rows
+  already ruled out there (#333). A ruling that does not close (Confirmed, Tech debt) leaves them
+  alone only while the place is headed by a promoted row (`PlaceNode::head` differs from the
+  carrier), because the review view then hides them (`carried_now`) and the prompt never showed
+  them. While the stored carrier heads the place the prompt draws every member and plans to write
+  them, so the route writes them, even when every member is closed. A row ruled out by name or
+  edited alone is a kept-own row in every case.
+- **Split side effects of the reviewed read (#1215)**: a node made by a split is a decidable node
+  and a sealed sub-group that a split emptied is no longer one (`unknown_node`). Undo works by
+  record id and never reads a tree, so it clears a decision on a node whose split was later
+  discarded, the node record and every row it wrote. Apply-to-kept reads the reviewed tree for
+  "was this Fix split", as the decision route does, so a Fix that the screens show split by
+  repository (a row added in a second repository) is refused `fix_was_split` unless one
+  repository's Fix is named. Tests: `decisions::added_finding_guard_tests`.
+- **A node made by a split can have its text edited (#1220)**: the edit route used to read a node's
+  text from the sealed report's tree for the fingerprint, so a sub-group made by a split (which
+  exists only in the reviewed tree) was refused `unknown_node` while a decision on it was
+  accepted. The edit now reads `reviewed.report().tree`, the tree the screens show, and takes the
+  fingerprint of the node field's base text in the reviewed (post-split) tree before any node text
+  edit: the model's text for a sealed node, the split's own text for a node a split made. That is
+  the meaning saved `fingerprint_at_edit` values already had. `apply_summary_edits` judges each
+  edit against that base text, so an earlier edit never makes a later one stale and a later edit
+  replaces the text an earlier one wrote. Tests:
+  `edits::tests::a_node_made_by_a_split_can_have_its_summary_edited`,
+  `edits::tests::a_sealed_tree_node_can_have_its_summary_edited`,
+  `edits::tests::a_second_summary_edit_on_a_node_replaces_the_first`,
+  `edits::tests::an_old_edit_pair_fingerprinted_from_the_model_text_still_applies_its_second_edit`
+  and `edits::tests::discarding_an_earlier_summary_edit_leaves_the_later_one_applied`.
+
 - **Server** (`decisions/routes.rs`): `whole_place` on anything but a place node is refused (`409
   whole_place_needs_a_place`). A closing place decision leaves out, besides the held rows, every
   member whose live record already closes it (a rule ruled out by name keeps its ruling). Over what
@@ -8799,7 +8973,8 @@ the route and released by the gate, with `carrier` naming B on the second record
   the head is High or Critical (`may_rule_whole_place`, over `whole_place_blocked`). "Only this rule
   here" on a head a place decision leaves out (one that is held, needs a decision of its own or was
   decided on the row itself) is written on that row by name (`BatchPlan::by_name`: a site decision, the ruling its
-  hold needs), not as a place record that would write nothing.
+  hold needs), not as a place record that would write nothing. A whole-place closing ruling on a
+  held head rules on that row by name too, alone or beside the place record (#1207).
 
 ### Site key (`crates/api-types/src/site_key.rs`)
 
@@ -9277,7 +9452,7 @@ Functions with no name. Express-style files register many anonymous handlers sid
 
 What still changes an id on purpose: reordering two calls in one function swaps their ids. A new call above an existing one in the same function shifts the existing one's ordinal. Changing a handler's route or method gives its calls new ids, like a rename. Any change to the inputs bumps `IDENTITY_VERSION`, which every map records, so a later delta compares ids only between maps of the same version (`AiInventory::ids_comparable_with`). `the_identity_rule_is_pinned` holds the rule to a value computed outside Rust.
 
-**Versions.** Every map records `schema_version` (its JSON shape) and `identity_version` (the id rule). Adding a fact with a default needs no bump; renaming or removing a field, changing a field's type, adding a field with no default, adding an enum value or adding a field whose default reads as "complete" (an empty list of what was left out) bumps `SCHEMA_VERSION`. The last case is the owner's ruling on PR 1044: an older reader drops a field it does not know, so it would read such a map as complete; the bump makes it refuse the map instead. Reading a map (`AiInventory::from_json`, or any serde reader, through `#[serde(try_from)]`) refuses one written with a newer schema or identity version than the build knows, and one holding a "pending" id (an entry the build never assigned). An older map loads. The identity version is still 1. The schema version is 5 since #835 added the `unread` list; it was 4 when #998 added the `video` and `ocr` operations (6u); it was 3 when #836 added the `image`, `speech`, `transcription`, `translation` and `moderation` operations, and 2 when #786 added `worker` to `Runtime` (6z1). Nothing stored a version 1 or 2 map, since the map is not wired into the scan yet. The backward-compatibility rule starts with the wire-up (#835): from then on a change to the map is additive or carries a version bump, with a test that loads a map of the older version (the PO approved the kind names and schema 3 on PR 961, and on PR 1020 asked for a saved version 3 map to keep loading). `ai_app/inventory/saved_maps_tests.rs` loads `crates/checks/tests/fixtures/ai-map/schema-v3-acme-ai-sample.json`, the sample app's map as the version 3 build wrote it (generated, never edited), and holds its ids to the ids this build gives the same calls. The `unread` list is `#[serde(default)]`, so a map written before it reads as having no unread file; its default reads as "every file was read", so it carries the bump to 5, and `a_version_4_reader_refuses_a_map_this_build_writes` holds that a reader pinned to version 4 refuses a map this build writes (`MapReadError::NewerSchema`).
+**Versions.** Every map records `schema_version` (its JSON shape) and `identity_version` (the id rule). Adding a fact with a default needs no bump; renaming or removing a field, changing a field's type, adding a field with no default, adding an enum value or adding a field whose default reads as "complete" (an empty list of what was left out) bumps `SCHEMA_VERSION`. The last case is the owner's ruling on PR 1044: an older reader drops a field it does not know, so it would read such a map as complete; the bump makes it refuse the map instead. Reading a map (`AiInventory::from_json`, or any serde reader, through `#[serde(try_from)]`) refuses one written with a newer schema or identity version than the build knows, and one holding a "pending" id (an entry the build never assigned). An older map loads. The identity version is still 1. The schema version is 6 since #459 and #460 (PRs 1093 and 1050): #460 added `ToolRef.kind` and the map's `vector_stores_status`, which reads as not extracted in an older map (6z3). It was 5 when #835 added the `unread` list, 4 when #998 added the `video` and `ocr` operations (6u); it was 3 when #836 added the `image`, `speech`, `transcription`, `translation` and `moderation` operations, and 2 when #786 added `worker` to `Runtime` (6z1). Nothing stored a version 1 or 2 map, since the map is not wired into the scan yet. The backward-compatibility rule starts with the wire-up (#835): from then on a change to the map is additive or carries a version bump, with a test that loads a map of the older version (the PO approved the kind names and schema 3 on PR 961, and on PR 1020 asked for a saved version 3 map to keep loading). `ai_app/inventory/saved_maps_tests.rs` loads `crates/checks/tests/fixtures/ai-map/schema-v3-acme-ai-sample.json`, the sample app's map as the version 3 build wrote it (generated, never edited), and holds its ids to the ids this build gives the same calls. The `unread` list is `#[serde(default)]`, so a map written before it reads as having no unread file; its default reads as "every file was read", so it carries the bump to 5, and `a_version_4_reader_refuses_a_map_this_build_writes` holds that a reader pinned to version 4 refuses a map this build writes (`MapReadError::NewerSchema`).
 
 **Determinism.** `AiInventory::build` sorts entries by file, then line, then column (then by content, for two entries at one position), assigns the ordinals and ids and then sorts and de-duplicates every list inside each entry. Building the same input twice, or in any order, gives byte-identical JSON (`to_json`).
 
@@ -9350,7 +9525,7 @@ The owner is asked to confirm this order on the pull request.
 
 ## 6u. Model call sites and model ids (#458)
 
-**What it is.** The deterministic extractor that answers "which models does this product call" from the code alone: every call to a model SDK in JavaScript, TypeScript and Python, with its library, provider, operation and model id. It builds the call sites of the AI surface map (6r); the call context extractor (#786, 6z1) then fills each call's runtime, and every other section stays "not extracted" for the stories that fill it. It lives in `crates/checks/src/model_calls/`, a module of its own so the `ai_app/` folder that other AI stories edit stays untouched. `model_call_inventory(repo, domain)` is the entry point, and with `AiAppDomain`, `ModelCallInventory`, `UnreadFile` and `MAX_MODEL_ID_CHARS` the whole public surface; the SDK table is crate-private. `ModelCallExtractor` implements the registry's `AiExtractor` and is crate-private. Since #835 it fills the registry's `call_sites` slot, and `model_call_inventory` is the registry run behind the domain gate: every registered extractor in slot order (the call sites, then the runtime, 6z1), each file read once. The registry's extractor list (`registered_extractors`, `EXTRACTOR_SLOTS`) and the `ai_app::extractors` module are crate-private, so outside the crate no map with call sites can be built without the gate. The inspection does not call it yet (6r).
+**What it is.** The deterministic extractor that answers "which models does this product call" from the code alone: every call to a model SDK in JavaScript, TypeScript and Python, with its library, provider, operation and model id. It builds the call sites of the AI surface map (6r); the call context extractor (#786, 6z1) then fills each call's runtime and the tools and stores extractor (#460, 6z3) adds the vector stores and fills each call's tools and the stores it retrieves from; every other section stays "not extracted" for the stories that fill it. It lives in `crates/checks/src/model_calls/`, a module of its own so the `ai_app/` folder that other AI stories edit stays untouched. `model_call_inventory(repo, domain)` is the entry point, and with `AiAppDomain`, `ModelCallInventory`, `UnreadFile` and `MAX_MODEL_ID_CHARS` the whole public surface; the SDK table is crate-private. `ModelCallExtractor` implements the registry's `AiExtractor` and is crate-private. Since #835 it fills the registry's `call_sites` slot, and `model_call_inventory` is the registry run behind the domain gate: every registered extractor in slot order (the call sites, then the tools and stores, 6z3, then the runtime, 6z1), each file read once. The registry's extractor list (`registered_extractors`, `EXTRACTOR_SLOTS`) and the `ai_app::extractors` module are crate-private, so outside the crate no map with call sites can be built without the gate. The inspection does not call it yet (6r).
 
 **The gate and absence.** It runs only when the `ai-app` domain is armed: the caller passes `AiAppDomain::Armed` or `NotArmed`, the decision stack detection made (#370), rather than the extractor deciding again. Not armed returns `None`: a repository with no AI library has no inventory, not an empty section. Armed with no call site gives an empty map.
 
@@ -9662,6 +9837,44 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 **Planted cases.** Twelve key files with `issue = 786` in the sample app (and `vite-app/index.html`, the Vite entry that makes `vite-app/` a single-page app), each with the runtime it expects (`runtime = "..."`) or the words its not determined reason must hold (`reason = "..."`): the monorepo pair (`next-site/` with an app router and its undetermined component, `vite-app/` whose `src/components/` and `src/lib/` calls are browser code), `vite-ssr/` (Vite with Express, not a single-page app), a `pages/api` route, a shared helper imported only by an API route (server, the negative twin for "a server-only client library in a shared file is not browser code"), a helper imported from both sides, a Supabase function through a Deno `npm:` import, a BullMQ worker with its worker thread twin, a Celery task and a plain Python file. `extractors/call_context/tests.rs` builds the map through `model_call_inventory` and holds each case to its key.
 
 **Known limits.** A file's runtime is the runtime of every call in it: a Celery tasks module that also holds a helper the web app calls reads as a worker for both. Python scripts and management commands read as server code. Cloudflare Workers and other edge platforms beyond Supabase and Netlify are not recognized by path (left so by the EM ruling on PR 908). The Gemini case of the browser rule (#810) treats a worker as server code too. The browser rule (#371) reads the same decision, so its findings in a monorepo's sibling packages and in single-page apps (Defects where they were `NotAssessed`) change with this part.
+
+## 6z2. The AI rules calibration run (#754)
+
+**What it is.** One test runs every AI rule over the keyed sample app (`acme-ai-sample`) and the no-AI sample app (`acme-no-ai-sample`) and pins the result, so a rule that starts to miss a planted case, fires on a twin or moves a line breaks the build. It is `crates/checks/tests/ai_rules_calibration.rs`, with what it reads in `tests/ai_calibration/mod.rs` and the run in `tests/ai_calibration/run.rs`; the pinned result is `crates/checks/tests/fixtures/ai-calibration/expected.json`. No model is called: every AI rule is deterministic (owner clarification on #369), so the issue's live paid run has no AI rule to spend on until the model judgment of #728 exists.
+
+**Every AI rule is in it.** The rules come from three places, so a new rule is in the run whichever lands first: the corpus's `ai-app` domain (read from the bundled `principles/` TOML), every registered checker answering an `AI-APP-` id or an `ai-app` corpus id (the pattern rules) and every registered map check (`ai_app::registry::CHECK_SLOTS`, where #726 and #727 register). A rule with no entry in `expected.json` fails, naming the rule. A corpus rule no deterministic check answers fails, and so does a checker id that is not an `ai-app` corpus rule.
+
+**What each rule is held to.** Every planted finding fires as exactly one row of the rule at its marker line, and that row is a defect; every planted `not determined` case is exactly one not-assessed row (or, for a map check, one coverage note at the entry) and never a finding in its file, so a rule that starts reporting a planted line twice fails, naming the case; every negative twin's file has no row of the rule; no row lands where nothing is planted; every finding's severity is inside the rule's corpus `min_severity` to `max_severity`; and the rule reports nothing on the no-AI sample (which the AI checkers do read: `the_ai_checkers_read_the_no_ai_sample`). Each failure names the rule. The planted cases are read loosely from the key (id, rule id, file, marker, expect), so a field a later story adds does not break the run; `ai_app::sample_tests` keeps the strict reading. A rule case of the key whose rule id is not an AI rule in this build (a misspelled id, or a rule that has not landed) fails, naming the case and the rule (`cases_outside_the_run`), so a planted case nobody judges cannot hide a miss.
+
+**Two views that must agree.** The checkers run as the scan reads a repository (every file, `onboard::architectural`) and as the gates read it (the pruned interest walk and the files the checkers name, `NativeArchCheckRunner` and `camerata-check`). Map checks run over the AI surface map built from the scan's view through the public path the inspection uses: `model_calls::model_call_inventory`, armed by the same stack detection the scan runs (`camerata_ai_detect::ai_signals`), then `registry::run_checks`. On an app the `ai-app` domain is not armed on there is no map, so no map check runs there. A file the map leaves unread (or a map the registry refuses, which names every candidate file unread) fails the run, since an unread file would read as clean. Key cases with `expect = "entry"` or `"no entry"` are map cases, outside the rule run.
+
+**What is pinned.** For each rule: what answers it (`pattern checker` or `map check`), its severity bounds, whether the scan sends it to a model (`sent_to_model`: false when `all_checker_rule_ids` holds it, the set the scan takes out of the model prompt), each fire (case, file, line, severity and the other corpus rules its text names, so a double report pointed elsewhere is pinned too), each not-assessed case and each quiet twin. To write it again, run the test with `CAMERATA_WRITE_AI_CALIBRATION=1`; it refuses when `CI` is set and writes only when every rule holds its key, so writing never pins a miss or a false alarm.
+
+**The run today.** One AI rule, `AI-APP-NO-BROWSER-PROVIDER-CALLS-1`: five fires (the SDK switch, the switch with a public key, which points to `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`, a fetch, an axios call and a keyed Gemini client), one not-assessed case (a keyed Gemini client in a shared helper) and nine quiet twins, all at `high` inside its `high` to `critical` bounds, nothing on the no-AI sample and not sent to a model. #754 added the axios pair (`AxiosAsk.tsx`, a bound request with the URL and an `Authorization` header, and its twin `AxiosRelay.tsx`, a call to the app's own endpoint with the provider URL only in the body), because the axios shape had no planted case.
+
+**Known limit.** A map check answers its rule only on the map, and the map is not wired into the scan yet (#835), so until then the scan still sends a map-check rule to a model and its entry pins `sent_to_model: true`.
+
+## 6z3. Tools and vector stores (#460)
+
+**What it is.** The AI map's tools and vector stores, read deterministically from the code: which tools each model call gives a model, which vector stores the code opens and whether it reads or writes them and which stores a call retrieves from. A tool or store the code does not settle is never dropped: it is set not determined with a plain reason. The extractor is `crates/checks/src/ai_app/extractors/tools_and_stores.rs` with its folder of the same name, registered in its own slot (issue 460) and run by the registry with the call sites (#835): `locate` adds the stores and every file the store scan could not read to `Found::unread`, so the map's `unread` list names it, and `enrich` fills each call's `tools` and `vector_stores`. `locate` keeps its scan for `enrich`, so each store file is parsed once; `enrich` takes it only for the same repository view and scans again otherwise, so a kept scan never fills another repository's map.
+
+**Tools.** For each call site the tool list the call passes: `tools` (and OpenAI's older `functions`, Anthropic's `mcp_servers`, a Gemini `config`), as a list, a Vercel AI SDK object keyed by tool name or a same-file name that holds one. For a call that makes a model object (a LangChain chat model, a Gemini `GenerativeModel`) it is the tools the file binds to it: `bind_tools`, `bindTools`, `bind(tools=...)`, LlamaIndex's `predict_and_call` and `chat_with_tools` and the agent factories (`create_react_agent`, `create_agent`, `initialize_agent`, `createReactAgent` and the rest of `tool_shapes.rs`). Each tool is a `ToolRef`: its name as the model sees it, where it is defined and its `kind` (`function`, `mcp server` or `provider tool`, part of saved map version 6, below). A tool is named from an object that spells it out (`name`, `function.name`, an MCP entry's `name` or `server_label`, Gemini function declarations and its `google_search` style keys), a same-file Python function (its name, or the one `@tool("...")` gives it), a tool made by a call that names it (`tool(fn, { name })`, `Tool(name=...)`, `from_function(func=f)`) or a same-file class with a `name` attribute. `write_capable` stays not determined: the inventory records names and places, and the AI rules judge what a tool does.
+
+**Set at runtime.** A list from a parameter, a call's result or a name assigned twice is "tools set at runtime, not enumerated", with its line; the tools seen beside it stay in the list. So is a list (or a request object holding one) used anywhere but a tool slot, the store side's rule (`tools/uses.rs`): a name's value counts only when every use reads it into a request's tool key (`tools=tools`, `{ tools }`, also inside a list literal or a `+` there), a binder's or an agent factory's tool slot or a new list held by a name that is itself read only so (`more = base + [x]`). Passed to another function (`register_default_tools(tools)`), aliased and grown (`t = tools; t.append(x)`), kept on an object (`self.tools = tools`), returned, grown in place (`push`, an index assignment), exported or a Python module-level list another file imports: the reason names the line or the other file. A tool imported from another file names the module; one whose name the code does not state says so. A call that cannot take tools (an embedding, an image, a transcription) and a call that passes none have a complete, empty list, so the section never invents a line.
+
+**Vector stores.** `store_table.rs` lists the store libraries #370 detects, each row checked against the library's source with the date: Pinecone, Chroma, Qdrant and Weaviate in both languages (and the legacy `weaviate-ts-client`, whose uses are all not followed) and the LangChain store classes (`langchain_pinecone`, `langchain_chroma`, `langchain_qdrant`, `langchain_weaviate`, `langchain_postgres`, `langchain_community.vectorstores` and the `@langchain/*` packages). A row names the client constructors, the calls that open an index or collection (with the argument that names it), the client calls that touch one by name (Qdrant's `search("docs", ...)`) and the methods of an opened store: read (`query`, `similarity_search`, `as_retriever` and what a retriever does), write (`upsert`, `add`, `delete`, creating or deleting the store), neutral (statistics) and narrowing (`namespace`, `with_tenant`). One entry per library and name across the repository, so a store written by an ingest job and read by a chat route is one entry with access `read and write`. Its location is the first call that opens it. A method the row does not list, a store handed to another function or a client kept on `self` makes the access not determined, never a guess. An index name from a parameter, an import or a name assigned twice is not determined with the reason. A file that imports a store module but makes no client the table reads still gets an entry, not determined (a type-only import makes none). pgvector is listed from a migration (a path holding `migrat` or `alembic/versions/`) that runs `CREATE EXTENSION vector`, as "pgvector", access not determined: the code reaches it through SQL, which the inventory does not follow. A file nested too deeply to read is named in `ModelCallInventory::unread` with the reason that its stores were not extracted, as the call-site extractor does for its files.
+
+**Tool kinds.** A tool the product's code defines is a `function`. A vendor-defined tool (an Anthropic or OpenAI `type`, a Gemini `Tool` field, a Vercel provider factory such as `openai.tools.webSearchPreview()`) takes its kind from `tool_types.rs`, a reviewed table with each row's source, checked 2026-12-12: the Anthropic tool reference's "Execution" column, the `openai` Python SDK 3.68.0 tool definitions and the `google-genai` 3.9.0 `Tool` fields (the OpenAI and Google docs hosts could not be reached from the build session). A tool the vendor runs (web search, web fetch, code execution, file search, image generation, Google Search) is a `provider tool`. A tool the vendor only defines and the product's own code runs (Anthropic's `bash`, `text_editor`, `computer` and `memory`, OpenAI's `local_shell`, `computer_use_preview` and `apply_patch`, Gemini's `computer_use`) is a `function`: a shell on the product's host is never labeled something the provider runs. Anthropic's `mcp_toolset` is an `mcp server`: it names an MCP server the client configures, whose tools neither the vendor nor the product runs. OpenAI's `shell` follows its `environment.type` (`local` or a container). Any other type keeps its name with `kind` not determined: "the tool type `X` is not in the reviewed list". A Vercel tool set entry is followed to its same-file value; an import or an unsettled name leaves its kind not determined.
+
+**Which stores a call retrieves from.** A generation or agent call lists the stores read in its own function. The link is only that close: a read in another function whose results reach the call is not followed, so in a repository with any store the list is not determined (with the stores seen). In a repository with no store at all every call's list is complete and empty, unless a file that may hold a store could not be read: then every list is not determined and names the file. A write in the same function is not a retrieval. The map's own store list carries `vector_stores_status`: complete when the extractor read every file that may hold a store, not determined with the reason otherwise.
+
+**Names only.** Tool and store names are literals copied from the client's code (the exception 6r names). They are bounded at 128 characters, and a name that looks like a key, a token or an address (`://`, a known key prefix, a long run of letters and digits) is not determined, never copied. No endpoint, URL, key or host is read: the extractor reads only the name positions of the table and the name fields of a tool. Reasons follow the same rule: a reason names a place (file and line) and plain names only, never the code's own text. A call is named by its callee's last name (the result of `buildRequest(...)`), a field read by the field's name, a module by its specifier only when that is not an address (a URL import, a scheme-relative `//host/...` import and an absolute path `/...` read "another module"); anything else reads "a value the code computes". `tests/secrets.rs` pins it: a made-up key and URL in the client options, an MCP server entry, a name position, a call's arguments, a field read, a URL import, a scheme-relative import and the callee a model object is passed to never reach the map's JSON.
+
+**Saved map version 6.** `ToolRef.kind` and the map's `vector_stores_status` are part of schema version 6 with #459's prompt changes (owner approved 2026-12-12). A map from before version 6 reads its tools' kinds and its store list as not extracted, never as "no stores".
+
+**Known limits.** Imports are not followed into other files (the same default as 6u). MCP servers in config files (`.mcp.json`) are not read, since no SDK in the call table reads them. The Claude Agent SDK and OpenAI Agents SDK are not in the call table, so their tools wait for their call sites. Raw SQL stores and the embedding model are out of scope (#460).
+
+**Planted cases.** Six key files with `issue = 460` in the sample app: three tools passed to one call, one of which runs a shell command (`js-service/src/support-agent.ts`, for the rules of #375), its twin with no tools (`js-service/src/plain-reply.js`), a tool list built from plugins at runtime (`py-service/app/plugin_agent.py`), a Chroma collection written by an ingest job (`py-service/app/ingest/help_center.py`) and read by a chat route whose model call retrieves from it (`py-service/app/routes/help_chat.py`) and a pgvector migration. A key file states the tools (`tools = [...]`), the store and its access (`store`, `access`) or the stores a call retrieves from (`stores = [...]`). `extractors/tools_and_stores/tests/` runs everything through the entry point, a case and a twin that yields nothing per library and language. These cases are not call-site cases, so the twin rule of #835 (every call-site case has a `no entry` twin beside it, `is_call_site_case` in `model_calls/tests/sample_twins.rs`) leaves them out.
 
 ## 7. Persistence
 
@@ -11162,8 +11375,8 @@ processes whose current folder has been removed.
 | The dependency files osv-scanner and the code tools are given (what `git ls-files -z` gave in `scan_mirror.rs`) | `scan_mirror.rs` `dependency_files` | the same index read, so a committed lockfile under `vendor/` is given and an untracked or ignored one is not |
 | The code view of a finding at the inspected commit (what `git ls-tree -z <sha> -- <path>` and `git cat-file blob <sha>:<path>` gave) | `onboard/finding_context.rs` `read_git_blob_at` | `find_commit`, then the tree walked one stored name at a time (a name git's command line would read as a pathspec, such as `:colon.rs`, is that file: the earlier `ls-tree` missed it), a regular file only (mode 100644 or 100755), the size from `find_header` before `find_blob`. An object that cannot be read is "file not found", never an empty file |
 | The references to a symbol beside a finding (what `git grep -z -n -w -I -F --no-recurse-submodules` gave) | `onboard/symbol_search.rs` `grep_output` | the commit's tree (`traverse().breadthfirst`, sorted to git's path order) or the index read from the working tree; the `diff` attribute from `attributes_only`; git grep's binary rule and whole-word loop in process; git grep's output bytes, so the parser, caps and redaction are unchanged |
-| The resume's tree check (what `git rev-parse HEAD`, `git status --porcelain -z --untracked-files=all` and `git diff HEAD` gave) | `run_store/tree_state.rs` `tree_state` | `head_id` and `status(...).into_iter` with every untracked file and no rename pairing; a versioned digest (`tree-v2:`): per path its two status codes and the working tree's version (kind, executable bit under `core.fileMode`, a hash of the bytes or link target, a submodule's checked-out commit and whether a tracked file in it changed, git diff's `-dirty`; an untracked file inside a submodule changes its status code only). It changes exactly when the git output digest did. A digest saved before (bare hex) is recognised: the one of a clean tree is re-read as clean, any other is refused in plain words (git's bytes cannot be rebuilt). A repository that is there but cannot be read is refused, never compared |
-| The delta rescan's changed files (what `git diff --name-status -z -M <inspected> HEAD` and `git status --porcelain -z --untracked-files=all` gave) | `client_source/rescan.rs` `changed_paths` | `diff_tree_to_tree` between the two commits' trees and `status` with every untracked file. Renames are not paired: a rename is its deletion and its addition, the same two paths `-M` names. A submodule that changed between the commits, any submodule in the index and an untracked folder or nested repository are refused: each is one folder path to git, while the reader reads every file under it, so a list naming the folder would count those files as unchanged. Any submodule in the index is refused, not only a changed one, because a status follows the repository's own settings (`ignore = dirty`, `untracked` or `all` in `.gitmodules`, `diff.ignoreSubmodules`) and reads a nested submodule with its own, so it can hide an edit inside one. A repository with a submodule is therefore always rescanned in full |
+| The resume's tree check (what `git rev-parse HEAD`, `git status --porcelain -z --untracked-files=all` and `git diff HEAD` gave) | `run_store/tree_state.rs` `tree_state` | `head_id` and `status(...).into_iter` with every untracked file and no rename pairing; a versioned digest. Version 2 (`tree-v2:`): per path its two status codes and the working tree's version (kind, executable bit under `core.fileMode`, a hash of the bytes or link target, a submodule's checked-out commit and whether a tracked file in it changed, git diff's `-dirty`; an untracked file inside a submodule changes its status code only). It changes exactly when the git output digest did. Version 3 (`tree-v3:`, written since #987) adds the content of every untracked path, every submodule's own version 3 digest and the content of every tracked file the index marks assume-unchanged or skip-worktree (#1131), so it is stricter than git (see "The resume's tree digest is versioned" below). A digest saved before (bare hex) is recognised: the one of a clean tree is re-read as clean, any other is refused in plain words (git's bytes cannot be rebuilt). A repository that is there but cannot be read is refused, never compared |
+| The delta rescan's changed files (what `git diff --name-status -z -M <inspected> HEAD` and `git status --porcelain -z --untracked-files=all` gave) | `client_source/rescan.rs` `changed_paths` | `diff_tree_to_tree` between the two commits' trees and `status` with every untracked file. Renames are not paired: a rename is its deletion and its addition, the same two paths `-M` names. A submodule that changed between the commits, any submodule in the index and an untracked folder or nested repository are refused: each is one folder path to git, while the reader reads every file under it, so a list naming the folder would count those files as unchanged. Any submodule in the index is refused, not only a changed one, because a status follows the repository's own settings (`ignore = dirty`, `untracked` or `all` in `.gitmodules`, `diff.ignoreSubmodules`) and reads a nested submodule with its own, so it can hide an edit inside one. A repository with a submodule is therefore always rescanned in full. Every tracked file whose index entry carries `ASSUME_VALID` or `SKIP_WORKTREE` is named as changed whatever the status says (#1154): gix-status skips such an entry, so an edit to it would keep its old findings. Each is read again, edited or not, and that read is not free: the file is in the changed set, so every rescan pays an AI review of each flagged file, and a clone with any flagged file never reports "Nothing changed" (`anything_differs` is set). It can only add work, never miss an edit (a conflict's stages are one path; a submodule is refused earlier). Always reading was ruled over comparing content first, because a comparison could carry stale findings forward when an edit made while the file was hidden is later reverted. A sparse folder entry in a sparse index is one path for many files that are not on disk, so it refuses the delta and the repository is rescanned in full |
 
 HTTPS goes through gitoxide's reqwest transport: reqwest 0.13 (the major gitoxide pins, beside
 the workspace's 0.12) with `rustls-no-provider`, and `remote.rs` installs rustls' ring provider
@@ -11245,11 +11458,69 @@ changes, a subfolder, paths with spaces, a staged file, a staged rename, an unst
 untracked files and an ignored one. It also checks that the rescan refuses, and so the folder is
 read in full, for a submodule (an edit inside it under each `ignore` setting and
 `diff.ignoreSubmodules`, a submodule replaced by a file, a staged removal and a staged pointer
-move) and for an untracked nested repository. Git configuration is isolated on both sides
+move) and for an untracked nested repository. `client_source/rescan_hidden_index_tests.rs` covers the
+flagged files (#1154): an edited, a deleted and an untouched file under each of assume-unchanged and
+skip-worktree, the unmarked twin and a real sparse checkout in cone mode with a sparse index, which refuses the delta. Git configuration is isolated on both sides
 (`test_git::isolated_git_config`: an empty home, no system configuration, no `GIT_CONFIG_*`
 variables), so a machine's global excludes file or LFS filter cannot change an answer. These tests
 need a system git to compare against: where none is installed they print `SKIPPED` and return
 (never marked ignored).
+
+**A git fixture is quiet (#1208).** A test that starts git through a literal spawn
+(`Command::new("git")`, std or tokio, or `camerata_test_env::offline_command("git")`) passes
+`test_git::DETERMINISTIC_GIT` (`gc.auto=0`, `gc.autoDetach=false`, `maintenance.auto=false`,
+`maintenance.autoDetach=false`, `core.fsmonitor=false` and `core.untrackedCache=false`) right after
+the spawn, before the subcommand. Without them a commit's automatic maintenance may run detached
+(git 2.47 and later do so): the detached run takes `.git/objects/maintenance.lock` and removes it a
+moment after the commit has returned. That is the cause of the random `NotFound` in
+`a_repository_link_moved_to_another_folder_is_refused`, and it is proven: on CI (git 2.56.1) with the
+fixture on git's default settings the test failed with `copy_folder failed: copy
+<tmp>/acme-api-first/.git/objects/maintenance.lock: No such file or directory`, the copy having listed
+the lock and found it gone. A sandbox with git 2.43 never shows it (there the maintenance run is
+synchronous), so a fixture that passes on a laptop proves nothing about it.
+
+- **Covered.** Test code in `camerata-server`, `camerata` (the command line crate), `camerata-ui` and
+  `camerata-checks` (which keeps its own copy of the constant, as it cannot depend on the server): the
+  shared fixtures (`test_git::git`, `tree_state_tests::system`) and every test that spawns git itself.
+- **Exempt, by name.** A `--version` probe (it makes no repository), product code, and
+  `tests/git_env_isolation.rs` (it tests how the product isolates git from `GIT_*` variables; its one
+  call is a plain read). Three security tests keep one plain `git status` each, marked
+  `quiet-git-exempt(fsmonitor-control)`: the control step of
+  `the_dev_loop_revert_never_runs_the_repositorys_fsmonitor_command`,
+  `recording_the_commit_never_runs_the_repositorys_fsmonitor_command` and
+  `worktree_diff_from_base_never_runs_the_repositorys_fsmonitor_command`. The control shows that the
+  repository's fsmonitor command WOULD fire under an ordinary git, and `-c core.fsmonitor=false` would
+  switch that off. Each control ASSERTS that the command ran (`test_git::assert_fsmonitor_control_ran`
+  checks the marker file it creates). The only skip is a git binary that does not run `core.fsmonitor`
+  commands at all (`test_git::git_runs_fsmonitor_commands` probes that, with the one other marker, in
+  `test_git.rs`), and never under CI: with the `CI` variable set a missing marker panics. A test
+  (`test_git::tests::on_ci_the_probe_finds_a_git_that_runs_fsmonitor_commands`) asserts under CI that
+  the probe is true, so it cannot rot into an always-skip. The scan refuses a marked spawn that
+  carries `DETERMINISTIC_GIT` or `core.fsmonitor`. The exemptions are
+  pinned: each of the four listed files (the three tests' files and `test_git.rs`) carries exactly one
+  marker and no other file carries any, which the scan's self-test counts, so a second marker, or one
+  in another file, fails until `EXEMPT_MARKS` in the scan and this list are changed together.
+- **The scan.** `camerata-test-env/tests/quiet_git_fixtures.rs` fails when a literal git spawn in test
+  code has neither the constant nor an exemption. An unmarked spawn passes only with the constant
+  itself: a bare `-c core.fsmonitor=false` or a `git config core.fsmonitor <hook>` is loud. Test code is: a file under `tests/` or
+  `test_support/`, or named `*_test.rs`, `*_tests.rs`, `tests_*.rs`, `test_*.rs`, `test.rs`, `tests.rs`
+  or `test_support.rs`; a file declared by `#[cfg(test)] mod name;` (and the modules it declares in
+  turn); and, in any other file, everything from the first `#[cfg(test)]` item (a module of any name
+  and indent, or a function) or `#[test]` function.
+- **What the scan cannot see.** A spawn through a variable, an alias or a function
+  (`Command::new(program)`, `use Command as Cmd`, a helper in another crate that names git itself):
+  route test git through `test_git::git` or a literal spawn. Git started through a shell
+  (`sh -c "git commit"`) or a script. Git that the product code under test starts (greenfield, seed
+  and the workspace commands run `git commit` themselves). Whether the settings come before the
+  subcommand (it only checks that they are in the lines after the spawn).
+- **Guards beside it.** `run_store/fixture_git_tests.rs` checks, from git's own trace
+  (`GIT_TRACE2_EVENT`), that every top-level fixture call carries the settings and that no
+  `maintenance --detach` run starts, and watches `.git` for 400 ms after the fixture returns for a file
+  that appears or vanishes. It also checks (Linux) that no process is left in the fixture's folders.
+  The trace test needs the git of a CI runner to bite: on git 2.43 it passes even on the default
+  settings.
+- **The copy.** `tree_moves_tests::copy_folder` names the step and the path of any failure and skips
+  nothing: a vanished file is a fixture bug to cure at its source, never to step over.
 
 **Speed.** `perf_history_and_stamp_beside_the_system_git` in `onboard/git_reads_tests.rs` is an
 on-demand harness (`CAMERATA_PERF_REPO`, `CAMERATA_PERF_PATHS`, `--ignored`) that times the history
@@ -11282,22 +11553,102 @@ was not found and falls back to the stored snippet with its reason, the referenc
 `unavailable` (never an empty list) and the tree check refuses the resume, naming the
 repository and why it could not be read.
 
-**The resume's tree digest is versioned** (#735). A saved run stores a digest of each repo's tree
-at its start and end. Runs saved before #735 hold a SHA-256 of git's own output bytes (bare hex,
-version 1); the gitoxide reader writes `tree-v2:<hex>`. `tree_state::compare` reads either: a
-version 2 digest is compared as is; the version 1 digest of an empty status and an empty diff (a
+**The resume's tree digest is versioned** (#735, #987). A saved run stores a digest of each repo's
+tree at its start and end. Runs saved before #735 hold a SHA-256 of git's own output bytes (bare
+hex, version 1); runs saved between #735 and #987 hold `tree-v2:<hex>`, which names an untracked
+file by its path only, as git's status does, so an untracked file edited between attempts left it
+unchanged and a resume went ahead on code the run never read. The reader now writes
+`tree-v3:<hex>` (#987, a stricter guard than git): version 2's input and, for every untracked
+path, its content (kind, executable bit under `core.fileMode`, a hash of the bytes read as a stream
+or of the link target; an untracked folder entry, entry by entry; an untracked repository inside
+the tree, which git names as one folder, its commit and its own version 3 digest). Every
+submodule in the index adds its own version 3 digest, whatever its `ignore` setting (#987 review
+round 3): the status follows `ignore` in `.gitmodules` (a file in the client's own tree) and
+`diff.ignoreSubmodules`, which can hide an edit inside a submodule or the whole submodule, and reads
+a nested submodule with its own settings, so the reader goes through the index itself and reads
+each submodule's repository with the same reader, at every level. A tracked edit and an untracked
+file inside a submodule both count by content. A submodule that is not what the index records is
+named in the changed paths. A real folder with no `.git` at a submodule's path counts by its
+files (an empty one, as a clone leaves a submodule it did not fetch, is unchanged). Tested in
+`run_store/tree_submodule_tests.rs` for `ignore = untracked | dirty | all`, `diff.ignoreSubmodules`
+and a nested submodule hidden by its own setting. A submodule's path is read without following a link (#987 review round 2): a link or a file
+in its place counts by its target or its bytes, and a folder on the way to it that is a link now
+counts by that link's target. Followed, a link back into the tree (`sub` linked to `.`) opened the
+outer repository, whose status names the submodule again, and a file in a submodule's place was
+never read, so editing it was no change. Ignored files still never count, and an untracked file that cannot be read makes the tree
+unread, which is refused. One pass computes both version 2 and version 3. `tree_state::compare`
+reads every version: a version 3 digest is compared as is; a version 2 digest is compared with the
+tree's version 2 digest now, then read under the content rule: it matches only when the tree has no
+untracked file now, and with one it is refused ("repository R has untracked files (not yet added to
+git), and run <id> was made by an earlier version of Camerata that recorded untracked files by name
+only, so whether one was edited since cannot be told; start a new run"), never called a change.
+A version 1 or version 2 digest is refused whenever the index holds a submodule, changed or not
+(EM ruling on #987 review round 4, as `client_source/rescan.rs` does): neither recorded the files
+in a submodule, only git's view of one (a commit and whether it is dirty, or nothing at all under an
+`ignore` setting), so a resume cannot prove nothing in it changed. The refusal says a new inspection
+is needed: "repository R has a submodule, and run <id> was made by an earlier version of Camerata
+that did not record the files in a submodule, so whether one changed since cannot be told. A new
+inspection is needed: start a new run". Tested in `tree_submodule_tests.rs` for both versions, with
+and without an `ignore` setting.
+**Assume-unchanged and skip-worktree files (#1131).** `gix-status` skips an index entry marked
+assume-unchanged (`git update-index --assume-unchanged`) or skip-worktree (`--skip-worktree`, which a
+sparse checkout sets), whatever is on disk, as git does. So an edit to such a tracked file was
+invisible to the tree check in every digest version, and a resume went ahead over a changed file.
+Version 3 now goes through the index after the submodules and, for every non-submodule entry whose
+flags hold `ASSUME_VALID` or `SKIP_WORKTREE` (a path in conflict once, not once per stage), adds
+`flagged`, the path and what is on disk there (`flagged_content`): absent, a link's target or a
+file's kind and bytes, read as a stream without following a link; a folder on the way that is a link
+now counts by that link's target. A skip-worktree file a sparse checkout left off the disk is
+`absent`, a content like any other, so it resumes while it stays off the disk and refuses when it
+appears. A flagged file that cannot be read makes the tree unread, which is refused. Because the
+content joins the digest, a file flagged or unflagged after the run is a change too. Version 2 keeps
+git's view, so it is untouched: a version 1 or version 2 digest recorded none of this content, and
+is refused (`Compared::EarlierFormFlagged`, before the version 2 and version 1 comparisons) while the
+index holds any such file, edited or not: "repository R has N tracked files marked assume-unchanged
+or skip-worktree, which git never looks at, and run <id> was made by an earlier version of Camerata
+that did not record their content, so whether one changed since cannot be told; start a new run"
+(`1 tracked file` for one). Tested in `run_store/tree_flagged_tests.rs`: one test per flag (flag set,
+run made, file edited: refused), the same order the other way (run made, then flag set and file
+edited: refused), the twins (flagged and unchanged, or written again with the same bytes: resumes;
+a skip-worktree file off the disk resumes until it appears) and a version 1 and a version 2 run
+over two flagged files (refused with the count) against the same runs once the flags are taken off
+(resume). A flagged file deleted after the run is a change too (its content goes from bytes to
+absent), and a flagged file inside a submodule counts through the nested digest, because
+`repository_content` reads the submodule with the same reader; both are tested, each with a twin
+(put back as it was, or left alone: resumes). A real `git sparse-checkout` in cone mode is tested
+both ways. Without a sparse index, git marks each file out of the cone skip-worktree and takes it
+off the disk, so the files count as absent: the unchanged checkout resumes, and a file that appears
+out of the cone is refused. With `--sparse-index`, the folder out of the cone is one directory entry,
+and gitoxide's status cannot diff such an index ("Cannot diff indices that contain sparse
+entries"): the tree is read as unread, which is refused before any comparison, so no resume goes
+ahead on a sparse index, changed or not (fail closed; the status fails the same way on every
+version, so this is not new).
+Version 2 never shipped in a client release, so client runs meet only versions 1 and 3. A run
+holding a version 1 or version 2 digest was saved before #897 and recorded no folder, so it reaches
+these comparisons only through the folder rule for such runs (refusal 3a below: its saved path has
+no link in it now). The version 1
+digest of an empty status and an empty diff (a
 clean tree, or a folder git could not read) matches a tree that is clean now (or still in no
 repository); any other version 1 digest is refused ("had uncommitted changes when run ... was
 made, and an earlier version of Camerata recorded them in a form this version cannot compare;
 start a new run"), because git's diff bytes cannot be rebuilt without git. So a run saved on a
-clean tree resumes across the upgrade, and one saved with changes is run again instead.
-`run_store/tree_state_tests.rs` holds the reader to git: over twenty-two tree states made in one
+clean tree, on a path with no link in it, resumes across the upgrade, and one saved with changes
+is run again instead. `run_store/tree_moves_tests.rs` builds version 1 and version 2 runs as a
+build before #897 wrote `run.json` (no `resolved` field) and resumes them through
+`open_for_resume`.
+`run_store/tree_state_tests.rs` holds the reader to git: over twenty-three tree states made in one
 repository with a submodule (an edit, a second edit, the edit put back, untracked files, an
-ignored file and folder, a staged file, an edit staged, another version staged with the working
-file kept, a mode change, a deletion, a staged deletion with the file left untracked, the
-submodule moved to another commit, that move staged, an untracked file inside the submodule, an
-edit inside it, both taken back, a file replaced by a link) two states share a version 2 digest
-exactly when they share the git digest, and the clean flag and changed paths agree. It also tests
+untracked file edited, an ignored file and folder, a staged file, an edit staged, another version
+staged with the working file kept, a mode change, a deletion, a staged deletion with the file left
+untracked, the submodule moved to another commit, that move staged, an untracked file inside the
+submodule, that file edited, an edit inside it, both taken back, a file replaced by a link) two
+states share a version 2 digest exactly when they share the git digest, two states share a version
+3 digest exactly when they share the git digest and the content of every untracked file git lists
+(the submodule's included), and the clean flag and changed paths agree.
+`run_store/tree_moves_tests.rs` resumes a run, edits an untracked file and is refused naming it,
+then resumes again with the file put back; reads version 2 digests (a tracked edit resumes, an
+untracked file is refused in the words above); and counts an untracked repository inside the tree
+by its content (an edit, a new file and a commit inside it each change version 3, never version 2). It also tests
 the reading of version 1 digests, refuses a repository that cannot be read (a garbage index, a
 `.git` file naming a gitdir that does not exist: before #735 the first resumed and the second was
 refused as "at commit (none)") and resumes a run in a child with an empty `PATH`.
@@ -11336,7 +11687,7 @@ and reachable on the current machine, so path issues are surfaced immediately.
 
 **Override-aware resolution and the link endpoint.** `workspace::resolve_repo_dir(override, root, repo)` is the one resolution primitive: the per-repo path override wins, else `<workspace_root>/<owner>/<repo>`, else `None`. Both the Workspace status path (`checkout_status_resolved`) and the readiness/health path (`repo_resolution`) build on it, and both count a folder as the repo's clone only when it is a git checkout whose `origin` matches `owner/repo`, compared with `eq_ignore_ascii_case` on the parsed `owner/repo` (the same invariant `validate_link_target` enforces; a mismatch there was the stuck-paused bug). `checkout_status_resolved` never hard-fails on a missing workspace root: a repo can resolve via its override alone. `POST /api/projects/:id/repos/:repo/link` (handler `link_repo`) is the "link an existing clone" path: it calls `validate_link_target` (folder is a git clone AND its `origin` matches the repo) and records the folder as a per-repo override via `settings.set_repo_path` ONLY on success, returning the freshly derived readiness; on any failure it returns 400 with the reason and records nothing. It never clones.
 
-**The repo path rule (#788).** `crates/server/src/repo_path_rule.rs` decides which local folder may be saved for a repository, following the PO ruling of 2026-12-05. (1) A folder inside a repository is refused: `enclosing_root_blocking` runs `gix::discover` from the picked folder and compares the repository's working folder (its git dir for a bare repository) with the pick, both canonicalized; when they differ the pick is inside a repository. `POST /api/git/detect-repo` and `POST /api/repo-path` answer `{ ok: false, code: "inside_repository", repo, root, message }`, where `repo` is the name the root itself would get and `message` is the PO's notice. A repository nested in another (its own `.git`) is its own root and is accepted. When a repository is there but cannot be read, the pick is refused with `code: "repo_path_unchecked"` and the reason (fail closed). (2) `settings.repo_paths` holds one folder per repository for every project on the machine, so a save never silently changes the folder another project reads. `projects_affected` takes the folder the repository resolves to now: the saved folder, or, with nothing saved, the workspace default `<workspace_root>/<owner>/<repo>` when `repo_resolution` finds it a checkout of the repository (with nothing resolving, a first save asks nothing; clearing when nothing is saved changes nothing). When the new path names a different folder (or clears a saved one) and a project other than the request's `project` lists the repository (in `repos` or `onboarded`), `check_save` answers `{ ok: false, code: "confirm_change", repo, projects, message }` and nothing is saved. The request's `confirm: true` (the app's **Change for all**) saves it. Rule 2 holds on every route that saves a folder: `POST /api/repo-path` (onboarding browse, **Resolve…**), `POST /api/onboard/greenfield` (below) and `POST /api/projects/:id/repos/:repo/link` (the readiness gate's **Select existing clone...**, the Workspace's **Link to this folder...**). The link route runs `validate_link_target` first, then `check_link` (the same `check_save` with the route's project left out of the list); its refusals carry `error` too, with 409 for `confirm_change` and 400 for the others, and its body takes an optional `confirm`. In the app, `RepoPicker` (onboarding, sent the open project) and `RepoHealthPanel` (**Resolve…**, sent its project) show either answer under the picker through `PathNoticeView`, and the readiness gate's `ResolveModal` and the Workspace's `RepoCard` show the link's `LinkOutcome::Confirm` through it too: **Use <name> instead** re-runs the pick on the root through the normal rules (the already-onboarded guard included), **Change for all** re-sends with `confirm`, **Cancel** sends nothing. A `repo_path_unchecked` answer on the onboarding browse is shown as a refusal under the picker (`RepoDetect::Refused`). While a pick's round trip runs its buttons are disabled and a second click is dropped, so a double click sends one save. In **Resolve…** the button is offered only when the enclosing repository is the one being resolved, so another repository's root is never saved as this one's folder. A `project` the request names must be the open project (`state.projects.active()`): any other id is refused with `code: "project_not_active"` before anything is read, since it would hide that project from the confirm. `RepoPicker` drops its notice when the open project changes, so a confirm shown for one project is never sent for another. A saved folder that is broken (unreadable) counts as a folder, so it asks; an unreadable workspace default checkout counts as nothing resolving (`default_checkout` returns `None`), so a first save then asks nothing. The greenfield scaffold (`onboard_greenfield`) takes a free-text name, so before it writes anything `greenfield_name_in_use` refuses (`ok: false`, a plain sentence, fail closed) a name that already has a saved folder or that a project other than the open one lists in `repos` or `onboarded` (compared without case); a fresh name scaffolds as before and sets its folder. The link route needs the folder's own `.git` (`validate_link_target`), so it never saves a subfolder. The edges are pinned by route tests (`repo_path_rule/tests/edges.rs`): a `.git` file whose `gitdir:` target is missing answers `repo_path_unchecked` and saves nothing; a symlink to a subfolder is refused naming the real root and a symlink to the root is accepted (discovery is physical and both sides are canonicalized); a folder whose `.git` is a file (a submodule or a linked worktree) is its own root. Round 3 pins: a greenfield name in use is refused with nothing written (`a_greenfield_name_with_a_saved_folder_is_refused_before_anything_is_written`, `a_greenfield_name_another_project_lists_is_refused_and_a_fresh_name_is_not`) and a save naming a project that is not the open one is refused (`a_save_naming_a_project_that_is_not_the_open_one_is_refused`). Settings keys for saved folders are case sensitive while the project match is not: a save under another casing makes a second key and asks nothing (no folder another project reads changes).
+**The repo path rule (#788).** `crates/server/src/repo_path_rule.rs` decides which local folder may be saved for a repository, following the PO ruling of 2026-12-05. (1) A folder inside a repository is refused: `enclosing_root_blocking` runs `gix::discover` from the picked folder and compares the repository's working folder (its git dir for a bare repository) with the pick, both canonicalized; when they differ the pick is inside a repository. `POST /api/git/detect-repo` and `POST /api/repo-path` answer `{ ok: false, code: "inside_repository", repo, root, message }`, where `repo` is the name the root itself would get and `message` is the PO's notice. A repository nested in another (its own `.git`) is its own root and is accepted. When a repository is there but cannot be read, the pick is refused with `code: "repo_path_unchecked"` and the reason (fail closed). (2) `settings.repo_paths` holds one folder per repository for every project on the machine, so a save never silently changes the folder another project reads. `projects_affected` takes the folder the repository resolves to now: the saved folder, or, with nothing saved, the workspace default `<workspace_root>/<owner>/<repo>` when `repo_resolution` finds it a checkout of the repository (with nothing resolving, a first save asks nothing; clearing when nothing is saved changes nothing). When the new path names a different folder (or clears a saved one) and a project other than the request's `project` has the repository (`project_has_repo`, #1160: it lists it in `repos` or `onboarded`, or its saved onboarding draft lists it in `scan.repos`, or any of its inspections audited it, compared without case; a project made on the Inspection screen keeps `repos` empty, so the draft and the inspections are what mark it; the draft is saved by the scan results screen, so a project counts once its scan has run (**Propose rules**), not after Browse alone, which writes only the machine-wide `settings.repo_paths` and a local UI signal: a project that browsed a folder and never scanned is not counted, and covering it needs new stored data, an owner question), `check_save` answers `{ ok: false, code: "confirm_change", repo, projects, message }` and nothing is saved. The request's `confirm: true` (the app's **Change for all**) saves it. Rule 2 holds on every route that saves a folder: `POST /api/repo-path` (onboarding browse, **Resolve…**), `POST /api/onboard/greenfield` (below) and `POST /api/projects/:id/repos/:repo/link` (the readiness gate's **Select existing clone...**, the Workspace's **Link to this folder...**). The link route runs `validate_link_target` first, then `check_link` (the same `check_save` with the route's project left out of the list); its refusals carry `error` too, with 409 for `confirm_change` and 400 for the others, and its body takes an optional `confirm`. In the app, `RepoPicker` (onboarding, sent the open project) and `RepoHealthPanel` (**Resolve…**, sent its project) show either answer under the picker through `PathNoticeView`, and the readiness gate's `ResolveModal` and the Workspace's `RepoCard` show the link's `LinkOutcome::Confirm` through it too: **Use <name> instead** re-runs the pick on the root through the normal rules (the already-onboarded guard included), **Change for all** re-sends with `confirm`, **Cancel** sends nothing. A `repo_path_unchecked` answer on the onboarding browse is shown as a refusal under the picker (`RepoDetect::Refused`). While a pick's round trip runs its buttons are disabled and a second click is dropped, so a double click sends one save. In **Resolve…** the button is offered only when the enclosing repository is the one being resolved, so another repository's root is never saved as this one's folder. A `project` the request names must be the open project (`state.projects.active()`): any other id is refused with `code: "project_not_active"` before anything is read, since it would hide that project from the confirm. `RepoPicker` drops its notice when the open project changes, so a confirm shown for one project is never sent for another. A saved folder that is broken (unreadable) counts as a folder, so it asks; an unreadable workspace default checkout counts as nothing resolving (`default_checkout` returns `None`), so a first save then asks nothing. The greenfield scaffold (`onboard_greenfield`) takes a free-text name, so before it writes anything `greenfield_name_in_use` refuses (`ok: false`, a plain sentence, fail closed) a name that already has a saved folder or that a project other than the open one has (`project_has_repo`: `repos`, `onboarded`, its draft or an inspection; compared without case); a fresh name scaffolds as before and sets its folder. The link route needs the folder's own `.git` (`validate_link_target`), so it never saves a subfolder. The edges are pinned by route tests (`repo_path_rule/tests/edges.rs`): a `.git` file whose `gitdir:` target is missing answers `repo_path_unchecked` and saves nothing; a symlink to a subfolder is refused naming the real root and a symlink to the root is accepted (discovery is physical and both sides are canonicalized); a folder whose `.git` is a file (a submodule or a linked worktree) is its own root. Round 3 pins: a greenfield name in use is refused with nothing written (`a_greenfield_name_with_a_saved_folder_is_refused_before_anything_is_written`, `a_greenfield_name_another_project_lists_is_refused_and_a_fresh_name_is_not`) and a save naming a project that is not the open one is refused (`a_save_naming_a_project_that_is_not_the_open_one_is_refused`). Settings keys for saved folders are case sensitive while the project match is not: a save under another casing makes a second key and asks nothing (no folder another project reads changes). #1160 pins (`repo_path_rule/tests/other_projects.rs`): a project whose draft lists the repository, and one whose inspection audited it with `repos` empty, are named in the confirm on both the link route and `POST /api/repo-path` (the inspection match ignores case); a project that has only other repositories in its draft and inspections is not named, nor is the project the pick is for; a greenfield name another project's inspection audited is refused. The click-through `crates/ui/tests/clickthrough/subfolder_refuse.rs` (`a_project_that_scanned_the_repository_is_named_in_the_confirm_though_it_lists_no_repos`) builds the second project through the Inspection screen (a project made with `repos: []`, **Browse for a local repo folder…**, then **Propose rules**), waits for its draft to be stored, then picks another clone in Acme Portal and sees the confirm name the second project and **Change for all** save. Whether the first inspection should also fill `repos` is a data-shape question left to the owner (see the PR of #1160); the count does not depend on it.
 
 **A saved folder that is not its repository's root (#834).** The first rule above stops new saves, but a folder saved before it can be inside its repository, and git (`gix::discover`, so `detect_remote_repo`) reads such a folder as the whole repository, so repo health used to show it resolved. `workspace::repo_resolution` now runs `repo_path_rule::enclosing_root_blocking` on a saved folder (the override, not the workspace default) that exists, before any origin check: when the root is elsewhere the row is unresolved with `code: "not_repo_root"`, `root` (the canonical root) and the reason "the saved folder <path> is inside the repository at <root>, not its root. Resolve it to <root>."; when the check cannot run the row is unresolved with that reason (fail closed). `RepoResolution` carries `code` and `root` (both `null` otherwise), so `GET /api/projects/:id/repo-health`, `GET /api/projects/:id/readiness` (which then pauses the project) and the post-save resolution of `POST /api/repo-path` all have them. An inspection (`resolve_local_sources`, used by `/api/onboard/scan`, the audits and the preflight) already refused a folder without its own `.git`; its reason now names the root through the same check ("<path> is inside the repository at <root>, not its root. Resolve it to <root>"), so the refusal, and with `allow_partial` the report's not-inspected entry, say what to do. In the app, `RepoHealthPanel` draws such a row with `.repo-health-not-root` (`camerata_ui_core::readiness::not_root_text`, naming the saved folder and the root) and the heading hint `NOT_ROOT_HINT`, with **Resolve…** as for any unresolved row; the readiness gate's `ResolveModal` draws `.readiness-repo-not-root` in place of the "no local match" prompt (the ui-core `RepoResolution` has `root`). **Resolve…** and **Select existing clone...** save through `check_save` and `check_link`, so the #788 confirm applies. The root is offered only when it is this repository: `workspace::root_is_repo_blocking` reads the root's origin first, and a folder inside a different repository keeps the reason "that folder is a different repo (origin: <owner/repo>)" (an inspection says "<path>: that folder is a different repo (origin: <owner/repo>)"), with no `code` or `root`. Tests: `repo_path_rule/tests/saved_subfolder.rs` (routes), `cockpit/scan/repo_picker_tests/not_root.rs` and `readiness_gate/not_root_tests.rs` (real components) and the click-through `crates/ui/tests/clickthrough/saved_subfolder.rs`.
 
@@ -12816,6 +13167,88 @@ inspection settings (`Stage::Chat`) or by a pick in the chat box while the proje
 (`persist_chat_choice` with the project id). `resolve_chat_model_for_project` resolves: the request's
 model, the project's role, the app-level `chat_model`, `DEFAULT_MODEL`.
 
+**The chat router (#1136).** The chat no longer sends whole docs. `camerata_ui_core::chat_router` is the
+headless core: `Registry` (sources registered once, each with pieces: an id, a one-line description,
+the body and a client-material flag), `split_markdown` (cuts a doc at `##` and `###` headings, never
+inside a code fence, parts of at most `MAX_PIECE_TOKENS`), `Registry::directory_for_budget` (every
+piece with its description and size; when that passes half of the budget the largest source is listed
+by group, then by one line, and naming a source id gets the best keyword matches inside it),
+`Registry::fetch` (the only maker of `FetchedPiece`, which `assemble` is the only consumer of, so
+content cannot reach the prompt from anywhere else; a client-material piece is refused when the chat
+may not send it), `parse_router_reply`, `keyword_pick` (the deterministic fallback), `choose_model`
+(the chat header's pick always wins), `parse_followup` (`[[fetch: id, id]]`, `FOLLOWUP_FETCH_CAP` = 1)
+and `assemble` (never over the budget; a piece that does not fit is dropped and named). The follow-up
+cap counts pieces, not ids: `routed_turn` expands the named ids (a group id into its pieces, a source
+id into its best matches) and keeps at most `FOLLOWUP_MAX_PIECES` = 3 of them, then the client rule
+and the budget apply as for any piece.
+The UI crate registers its sources in `chat/registry_build.rs` (`ChatContext::registry`): the docs in
+`CHAT_DOCS` (every file under `docs/` is there or in `CHAT_DOCS_EXCLUDED` with a reason, held by
+`every_file_in_docs_is_registered_or_excluded_with_a_reason`), the rules catalog by domain, and the
+project's development state, pulled issues, inspection results, selected rules, ruleset, learnings and
+focused finding. The learnings (#112, project memory) are the `approved` entries of the project's
+`memory`, read by `fetch_learnings` (`chat/context_layers.rs`) from the existing
+`GET /api/projects/active` (no new endpoint; proposed and archived entries are never read). They
+register as the `learnings` source: one piece per learning (`learning:<mem-id>`), grouped by kind
+(`learnings:<kind>`) so a crowded directory lists four groups instead of every entry, marked client
+material when the project is a client engagement, and absent (no source, no panel row) when there
+are none. The panel rows (`ChatContext::rows`) are generated from the same registry. `chat/routed_turn.rs`
+runs a turn through a `ChatCaller` (the real one posts to `/api/chat`): the router call on the
+`chat_router_model` setting (counted in usage like any model call), the fetch, the answer and at most
+one follow-up. The router call has a fixed time-out, `ROUTER_TIMEOUT` (built from
+`ROUTER_TIMEOUT_SECS` = 20 seconds, `crates/ui/src/chat/routed_turn.rs`); a router that has not
+answered by then counts as a failed call and the question falls back to the labelled keyword pick.
+Settings: `chat_context_budget` (default `DEFAULT_CHAT_CONTEXT_BUDGET` = 60,000;
+`POST /api/settings/chat-context-budget`) and `chat_router_model` (default `DEFAULT_ROUTER_MODEL`;
+`POST /api/settings/chat-router-model`), both read in `GET /api/settings`. The budget accepts
+`MIN_CHAT_CONTEXT_BUDGET` = 16,000 to `MAX_CHAT_CONTEXT_BUDGET` = 400,000 tokens (the top stays
+below the server's 500,000 default input limit, so a request the app allowed is never refused by the
+server). `validate_chat_context_budget` is the one check: the route answers 400 with a sentence that
+names the range for any other number, the Settings field checks it before posting, and a stored value
+outside the range (an older settings file) reads as the default (`effective_chat_context_budget`).
+Not yet in the registry:
+per-finding server lookups for a very large inspection (the inspection section is split into
+pieces of the section the server already caps).
+
+**Turn summaries (#1136, `crates/ui/src/chat/turn_summary.rs`).** The conversation's earlier turns
+no longer ride whole. When a turn finishes, `TurnRun::summary` makes one small call through
+`ChatCaller` (so `/api/chat`, counted in usage) on the existing `chat_router_model` setting (no new
+setting or endpoint) with `SUMMARY_SYSTEM`: about 60 words, facts and decisions, no client code text
+beyond what the turn showed. The text is stored on the answer's `Turn::summary` (`store_summary`) and
+travels in `ChatHistoryTurn::summary` (`#[serde(skip)]`, never sent to the server), so it is never
+computed twice (`summary_for` returns a stored summary with no call). The next question pairs the
+history into exchanges (`history_to_records`); the last `WHOLE_TURNS` (2) ride whole as history, and
+every earlier exchange is a piece `turn:<n>` (1-based, absolute) in the `turn` source of
+`ChatContext::registry` (description = its summary, body = the whole exchange), so the router can pick
+one and the answering model can fetch it with `[[fetch: turn:<n>]]`. The summaries also ride in the
+system prompt (`earlier_turns_block`), newest first, within 20% of the Chat context budget; older ones
+stay in the directory only. `fallback_summary` is the fixed rule: the turn's first 60 words labelled
+"summary unavailable, first lines shown". It is used when the call fails or returns nothing, when the
+reply was an error, when a stored summary is missing at send time (a send before the call came back;
+no call is made then), and, for a client engagement on a backend that may not carry client material
+(`!ChatContext::client_allowed`), instead of a call. The `turn` source is client material when the
+project is a client engagement, so it follows the same refusal as the other client pieces. Tests:
+`tests_turn_summary.rs` and `tests_history_budget.rs` (a 50-turn chat of about 2,000 tokens a turn
+stays under the 60,000 budget). The `turn` source id is in `PROJECT_FREE_SOURCE_IDS` (the chat's own turns carry no project data); `learnings` is not, so a chat with no project cannot send project learnings. **Turn scope.** Each turn records the project its request named (`Turn::project`, `ChatHistoryTurn::project`, `#[serde(skip)]`). `scope_history` (`turn_summary.rs`) runs at the top of `routed_turn` and for the panel: an exchange that ran under a project rides only a request naming that same project, so when the send-time context could not be read (the request names no project) none of the project's turns go out as pieces, as summaries or as whole history. An exchange that ran under no project rides anywhere. The panel's `ChatContext` gets the same filtered turns, so "What this assistant can see" lists "Earlier turns of this chat (n)" exactly when the directory does. `fetch_learnings` takes the context's project id and returns nothing, with the reason logged, when `GET /api/projects/active` answers a different project. The development state follows the same rule (#1168). `fetch_uow_snapshot(project_id)` reads `GET /api/development/context` (falling back to `GET /api/uow`) and then reads `GET /api/projects/active`. It adds the state only when that active project is the context's project id. The check is the shared guard `active_project_for` (`chat/context_layers.rs`), which `fetch_learnings` also uses. A read that does not confirm the project adds nothing and logs one line that names the reader and the reason. The reason says whether the read failed or whether the active project is missing or is another project. The check runs after the read, so it refuses a switch that happened during the read but does not prevent one. The development context response carries no project id, so a server-side id would close that window; the follow-up is zernst3/camerata-orchestrator#1218.
+
+**The chat on the projects home.** A request that names no project may carry only the shipped docs
+and the rules catalog. The server's `chat_lock` checks the system prompt's `=== ` header lines by
+structure: a header `=== <id> (<description>) ===` passes only when `<id>` is a source id in
+`camerata_ui_core::chat_router::PROJECT_FREE_SOURCE_IDS` or a piece of one (`<source>:<rest>`); the
+project sources (`state`, `issues`, `inspection`, `selected-rules`, `ruleset`, `finding`), any other id,
+a lookalike prefix and a header with no id are refused with 409 before any model is called. The UI
+holds a test that every source `ChatContext::registry()` makes with no project open is in that list, so
+a new doc cannot break the home screen chat. The project's name is client text on a client engagement,
+so `fixed_instructions_for` leaves it out (and says the project's material is withheld) wherever the
+Backend rule withholds client material.
+
+When the server refuses an answer with 413, `blame_for_refusal` in `crates/ui/src/chat/routed_turn.rs`
+decides whose fault it is. It reads the HTTP status (the error starts with `backend error 413`), never
+a "413" inside the text. Three cases in order: the typed question alone is over the Chat context budget
+(the server's text is shown unchanged); the earlier turns alone are over the budget (the chat says it
+is too long and to start a new chat); otherwise the app's own context grew too large, and the chat says
+"This is a Camerata bug", names the Chat context budget setting with its current value and does not
+repeat the server's advice to ask about less. Any other error is returned as it was.
+
 **The per-question input limit.** `Settings::chat_input_token_cap` (app settings, `None` means
 `DEFAULT_CHAT_INPUT_TOKEN_CAP` = 500,000, raised from 400,000 when the two guides passed it; `POST /api/settings/chat-input-cap`, read back in
 `GET /api/settings` as `chat_input_token_cap` and `chat_input_token_cap_default`). The `chat`
@@ -13075,7 +13508,7 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
     still stops the run (no money figure is in the export).
 
 - **Browser click-throughs** (`crates/ui/tests/clickthrough.rs`, run by `scripts/clickthrough.sh`
-  on the Mac gate, not in CI): the real app in a headless Google Chrome against a server seeded by
+  on the Mac gate and, in the pinned test container (`ci/test-image/`, `scripts/in-test-image.sh`), on the UI checks job, `.github/workflows/ui-checks.yml`, #1105; not a required check): the real app in a headless Google Chrome against a server seeded by
   `camerata seed-review`, clicked like a person, through the liveview build (`camerata-ui liveview`,
   feature `liveview-review`, never in a release build). The default mount serves only the review
   lanes of one project, against `camerata-server` as a process. The whole-app mount
@@ -13227,7 +13660,8 @@ The three patterns:
   tokio clock (`with_no_test_deadline_the_timer_of_the_bound_stops_the_call`), where the bound
   passes in virtual time with no real wait.
 - **A counted bound** where the property is a count (the Fix counts cache: three shells, one walk
-  of the report).
+  of the report; the review tree scale test, #1174, where the count of comparisons at 7,500, 15,000
+  and 30,000 rows replaces the 3.5 times timing ratio, see section 6l).
 - **A work meter** when the test truly measures speed (`review_view/work_meter.rs`). While the
   measured work runs, a second thread repeats a fixed reference unit (string building, hashing and
   sorting, none of the product's code) and counts the units it finishes. The check is that count:
@@ -13236,6 +13670,9 @@ The three patterns:
   (about 10,300 when quiet, the old 60 s bound's headroom over 27 s). Load slows both threads over
   the same window, so it moves the count far less than the wall time; code that does more work
   raises the count whatever the load. The wall time is printed for the log and never asserted.
+  The meter's own test (40 units of work count fewer than 80) compares the medians of five
+  interleaved pairs, so one window stalled by the scheduler on a loaded runner cannot flip it
+  (#1102); a meter that stopped following the work still fails every time.
   Thread CPU time was the other candidate; the workspace forbids `unsafe` and has no crate that
   reads it, and a reference measured before or after a single long first read sees other load.
 
@@ -13595,12 +14032,46 @@ cockpit; each refusal is a plain sentence naming what differs). In the order the
    never ask a model, and they record both builds (section 6k). The run's pin itself is never
    rewritten, so a normal resume on another build stays refused.
 3. A repository of the saved run is not part of this one.
+3a. **A repository's folder leads elsewhere (#897).** A run records the folder each repo's path
+   led to when it started, every link followed (`RepoRecord::resolved`, from
+   `TreeState::resolved`). The check (`run_store::check_repo_folder`, called by
+   `check_repo_trees`, so a resume, a rerun, a recheck and the cockpit's **Run what remains** all
+   make it) refuses a repo that would be read in another folder now: "repository R was read in
+   the folder A when run <id> was made (its path was P), and it would be read in B now: a link in
+   its path was moved, or the repository moved. Point it back at A, or start a new run". A link
+   moved to a second clone of the same commit passes the tree digest, but the run never read that
+   clone. A path that leads to no folder now is refused the same way. A run saved before #897
+   recorded no folder (no `resolved`). Owner ruling on PR 1053: it is accepted only when its saved
+   path has no link in it now (the path resolves to itself, compared by `Path` components), and
+   nothing is recorded for it; the commit and digest checks then follow, so a version 1 run passes
+   only on a clean tree. One whose path goes through a link today is refused, naming the path:
+   "run <id> was saved before Camerata recorded the folder each repository path leads to, and the
+   path of repository R, P, goes through a link now (it leads to B), so whether that is the folder
+   the run read cannot be told. Start a new run". The rule is in `check_repo_trees`, so a resume,
+   a rerun (`open_for_rerun`), the cockpit's preview (`preview_resume`) and both tree checks of
+   `--recheck-saved` (`run_store/recheck.rs`) follow it. Tested both ways in
+   `run_store/tree_moves_tests.rs` on records written as the earlier build wrote them.
+   A nested repository is read only at its own folder (#987 review): `tree_state::repository_content`
+   refuses a repository whose working folder is not the folder it was asked about, because opening
+   searches upward and an empty `.git` folder or a `.git` file naming a missing gitdir would
+   otherwise open the outer repository again (an endless recursion through a staged submodule).
+   Such a tree is unread and refused. A nested repository is never opened through a link either
+   (round 2): `repository_content` refuses a path that is a link, and `submodule_content` reads a
+   link or a file at a submodule's path by its target or its bytes (`tree_moves_tests.rs`).
 4. **A repository's commit differs:** "repository R is at commit C now; run <id> was made at commit D.
    Check out that commit to resume it, or start a new run".
-5. **The files changed.** The tree's digest (status and diff) must equal the one at the start of the
-   run or the one at the end of its last attempt (the inspection's own build step can leave files
-   behind): "repository R has changes that were not there when run <id> was made (an edited or new
-   file); put the tree back as it was, or start a new run".
+5. **The files changed.** The tree's digest (status, diff and the content of every untracked file;
+   see "The resume's tree digest is versioned") must equal the one at the start of the run or the
+   one at the end of its last attempt (the inspection's own build step can leave files behind):
+   "repository R has changes that were not there when run <id> was made (an edited or new file);
+   put the tree back as it was, or start a new run". An untracked file edited between attempts is
+   such a change (#987), and so is an edit to a tracked file marked assume-unchanged or
+   skip-worktree, which git's status never reports and the digest reads by content (#1131). A run
+   saved with a version 1 or version 2 digest is refused instead, with the count of such files,
+   while the index holds any ("repository R has N tracked files marked assume-unchanged or
+   skip-worktree, which git never looks at, and run <id> was made by an earlier version of Camerata
+   that did not record their content, so whether one changed since cannot be told; start a new
+   run").
 5a. **Excluded by agreement differs.** The list is a part of the run: its stored replies cover the files that list left out.
 6. **The models or mode differ.** The scan, calibration and fix models, the backend and the mode must
    equal the saved ones (resolved ids, so a changed built-in default is noticed). The group review
@@ -13635,6 +14106,19 @@ folder P, which is not there now, so the run cannot be resumed, rerun or recheck
 back where it was or start a new run". `--repo ..` keeps the name `repo`: joined, its last part is
 still `..`, which names nothing. The saved `--export` is kept as typed, not joined: a resume from
 another folder with no `--export` writes the package relative to the folder it runs in.
+
+**A `--repo` reached through a symbolic link (#897).** The saved folder is joined, not resolved, so
+it may go through a link. The run also records, in `run.json`, the folder each repo folder led to
+when it started, every link followed (`repos[].resolved`). The release gate is given both forms as
+operator roots, with the folder each leads to at export added by the gate itself
+(`repo_folders::operator_roots`): the saved folder, the folders read as the attempt started
+(`repo_folders::resolved_folders`, read right after `pinned`) and the folders the run recorded
+(`repo_folders::recorded_folders`); a recheck passes the saved and recorded ones. So the folder the
+run read stays covered when the link is moved, even during a run. A resume, a rerun or a recheck
+whose link was moved is refused by refusal 3a below, naming the link and both folders.
+`run_store/tree_moves_tests.rs` and `cli/tests/inspect_repo_root_on_resume.rs` move a link to a
+second clone of the same commit between start and resume; `repo_folders_tests.rs` moves one after
+the start and checks the gate's roots.
 
 A resume is also refused for a run started in the other place: a cockpit run is resumed in the
 cockpit (**Run what remains**), a command line run with `--resume`. `--resume latest` picks the newest

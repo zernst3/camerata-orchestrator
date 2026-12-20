@@ -41,6 +41,7 @@ fn track_non_utf8_name(dest: &Path, name: &[u8], content: &[u8]) {
     use std::io::Write as _;
     use std::os::unix::ffi::OsStrExt as _;
     let mut child = std::process::Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
         .current_dir(dest)
         .args(["hash-object", "-w", "--stdin"])
         .stdin(std::process::Stdio::piped())
@@ -53,6 +54,7 @@ fn track_non_utf8_name(dest: &Path, name: &[u8], content: &[u8]) {
     let mut arg: Vec<u8> = format!("100644,{blob},").into_bytes();
     arg.extend_from_slice(name);
     let out = std::process::Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
         .current_dir(dest)
         .args(["update-index", "--add", "--cacheinfo"])
         .arg(std::ffi::OsStr::from_bytes(&arg))
@@ -67,6 +69,7 @@ fn track_non_utf8_name(dest: &Path, name: &[u8], content: &[u8]) {
 
 fn git(dest: &Path, args: &[&str]) {
     let out = std::process::Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
         .current_dir(dest)
         .args(args)
         .output()

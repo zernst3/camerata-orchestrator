@@ -131,6 +131,7 @@ fn the_dependency_files_come_from_the_index_with_no_git_on_path() {
 /// trimmed, when it succeeds.
 fn system(dir: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .current_dir(dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -397,6 +398,7 @@ fn gitoxide_reads_the_repository_as_the_system_git_does() {
 /// form of those that are not, both sorted.
 fn git_listed(root: &Path) -> (Vec<String>, Vec<String>) {
     let out = Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .current_dir(root)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(["ls-files", "-z"])

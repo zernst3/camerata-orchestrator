@@ -1,0 +1,277 @@
+//! Tests for the chat router (#1136): the registry, the directory, the budget, the router reply,
+//! the keyword fallback and the follow-up fetch.
+
+use super::*;
+
+fn doc(n: usize) -> String {
+    let mut s = String::from("# Title\n\nintro\n");
+    for i in 0..n {
+        s.push_str(&format!(
+            "\n## Section {i}\n\n{}\n\n### Sub {i}\n\nsub body {i} about widgets\n",
+            "body text ".repeat(50)
+        ));
+    }
+    s
+}
+
+fn registry_with(client: bool) -> Registry {
+    let mut r = Registry::new();
+    r.add_source(Source::new(
+        "technical",
+        "Technical reference",
+        true,
+        false,
+        split_markdown("technical", "TECHNICAL.md", &doc(3), MAX_PIECE_TOKENS),
+    ))
+    .unwrap();
+    r.add_source(Source::new(
+        "scan",
+        "Inspection results",
+        true,
+        client,
+        vec![PieceSpec::new(
+            "scan:totals",
+            "Inspection totals by severity",
+            "critical: 3\nhigh: 4",
+        )],
+    ))
+    .unwrap();
+    r
+}
+
+#[test]
+fn a_markdown_doc_splits_by_heading_and_keeps_every_byte() {
+    let text = doc(4);
+    let pieces = split_markdown("technical", "TECHNICAL.md", &text, MAX_PIECE_TOKENS);
+    assert!(pieces.len() >= 8, "got {}", pieces.len());
+    let joined: String = pieces.iter().map(|p| p.body()).collect();
+    assert_eq!(joined.len(), text.len());
+    assert!(pieces.iter().all(|p| !p.description().contains('\n')));
+}
+
+#[test]
+fn a_hash_line_inside_a_code_fence_is_not_a_heading() {
+    let text = "## Real\n\n```\n## not a heading\n```\n\nafter\n";
+    let pieces = split_markdown("d", "D.md", text, MAX_PIECE_TOKENS);
+    assert_eq!(pieces.len(), 1);
+}
+
+#[test]
+fn an_oversized_section_is_cut_into_parts_under_the_piece_cap() {
+    let big = format!("## Big\n\n{}", "line of text here\n".repeat(5_000));
+    let pieces = split_markdown("d", "D.md", &big, 1_000);
+    assert!(pieces.len() > 5);
+    assert!(pieces.iter().all(|p| estimate_tokens(p.body()) <= 1_100));
+}
+
+#[test]
+fn duplicate_piece_ids_are_refused() {
+    let mut r = Registry::new();
+    let p = || PieceSpec::new("x", "d", "b");
+    r.add_source(Source::new("a", "A", true, false, vec![p()]))
+        .unwrap();
+    assert!(r
+        .add_source(Source::new("b", "B", true, false, vec![p()]))
+        .is_err());
+}
+
+#[test]
+fn the_panel_is_generated_from_the_registry_and_the_directory_lists_the_same_sources() {
+    let r = registry_with(false);
+    let rows = r.panel_rows();
+    assert_eq!(
+        rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(),
+        vec!["Technical reference", "Inspection results"]
+    );
+    let dir = r.directory(true);
+    for s in r.sources() {
+        for p in s.pieces() {
+            assert!(dir.contains(p.id()), "directory misses {}", p.id());
+        }
+    }
+}
+
+#[test]
+fn a_client_piece_is_neither_listed_nor_fetched_when_the_chat_may_not_send_it() {
+    let r = registry_with(true);
+    let dir = r.directory(false);
+    assert!(!dir.contains("scan:totals"));
+    let got = r.fetch(&["scan:totals".to_string()], false);
+    assert!(got.pieces().is_empty());
+    assert_eq!(got.refused(), &["scan:totals".to_string()]);
+    let ok = r.fetch(&["scan:totals".to_string()], true);
+    assert_eq!(ok.pieces().len(), 1);
+}
+
+#[test]
+fn an_unknown_id_is_reported_not_invented() {
+    let r = registry_with(false);
+    let got = r.fetch(&["nope".to_string()], true);
+    assert!(got.pieces().is_empty());
+    assert_eq!(got.unknown(), &["nope".to_string()]);
+}
+
+#[test]
+fn the_assembler_stays_under_the_budget_and_names_what_it_dropped() {
+    let r = registry_with(false);
+    let ids: Vec<String> = r
+        .sources()
+        .iter()
+        .flat_map(|s| s.pieces().iter().map(|p| p.id().to_string()))
+        .collect();
+    let got = r.fetch(&ids, true);
+    let out = assemble(&r.directory(true), "fixed", got.pieces(), 400);
+    assert!(
+        estimate_tokens(&out.system) <= 400,
+        "{}",
+        estimate_tokens(&out.system)
+    );
+    assert!(!out.dropped.is_empty());
+    assert!(out.system.contains("not included"));
+}
+
+#[test]
+fn a_growing_doc_cannot_push_the_fixed_prompt_past_the_budget() {
+    // The directory is the only thing always sent. A 2 MB doc adds directory lines, never body.
+    let huge = doc(2_000);
+    assert!(huge.len() > 1_000_000);
+    let mut r = Registry::new();
+    r.add_source(Source::new(
+        "technical",
+        "T",
+        true,
+        false,
+        split_markdown("technical", "T.md", &huge, MAX_PIECE_TOKENS),
+    ))
+    .unwrap();
+    let dir = r.directory(true);
+    assert!(
+        !directory_over_share(&dir, DEFAULT_CHAT_CONTEXT_BUDGET),
+        "directory {} tokens",
+        estimate_tokens(&dir)
+    );
+}
+
+#[test]
+fn router_reply_parses_ids_and_model_from_fenced_json() {
+    let r = registry_with(false);
+    let reply = "Sure:\n```json\n{\"pieces\":[\"scan:totals\",\"ghost\"],\"model\":\"m1\"}\n```";
+    let pick = parse_router_reply(reply, &r).unwrap();
+    assert_eq!(pick.piece_ids, vec!["scan:totals".to_string()]);
+    assert_eq!(pick.model.as_deref(), Some("m1"));
+}
+
+#[test]
+fn router_reply_that_is_not_json_or_names_only_unknown_ids_is_unusable() {
+    let r = registry_with(false);
+    assert!(parse_router_reply("I think the docs", &r).is_err());
+    assert!(parse_router_reply("{\"pieces\":[\"ghost\"]}", &r).is_err());
+    assert!(parse_router_reply("{\"pieces\":[]}", &r).is_ok());
+}
+
+#[test]
+fn the_keyword_fallback_is_deterministic_and_finds_the_matching_section() {
+    let r = registry_with(false);
+    let a = keyword_pick(&r, "tell me about widgets in sub 1", true, 3);
+    let b = keyword_pick(&r, "tell me about widgets in sub 1", true, 3);
+    assert_eq!(a, b);
+    assert!(!a.is_empty());
+    assert!(a.iter().any(|id| id.contains("sub-1")), "{a:?}");
+}
+
+#[test]
+fn the_header_model_always_beats_the_router_model() {
+    let allowed = vec!["m-cheap".to_string(), "m-strong".to_string()];
+    assert_eq!(
+        choose_model(Some("hdr"), Some("m-cheap"), &allowed, "dflt"),
+        "hdr"
+    );
+    assert_eq!(
+        choose_model(None, Some("m-strong"), &allowed, "dflt"),
+        "m-strong"
+    );
+    assert_eq!(
+        choose_model(None, Some("unknown"), &allowed, "dflt"),
+        "dflt"
+    );
+    assert_eq!(choose_model(None, None, &allowed, "dflt"), "dflt");
+}
+
+#[test]
+fn a_follow_up_request_is_parsed_capped_and_stripped_from_the_answer() {
+    let r = registry_with(false);
+    let ans = "Need more. [[fetch: scan:totals, technical:ghost, scan:totals]]";
+    let f = parse_followup(ans, &r).unwrap();
+    assert_eq!(f.piece_ids, vec!["scan:totals".to_string()]);
+    assert_eq!(strip_followup(ans).trim(), "Need more.");
+    assert!(parse_followup("no marker", &r).is_none());
+    assert_eq!(FOLLOWUP_FETCH_CAP, 1);
+}
+
+#[test]
+fn only_registry_pieces_can_reach_the_assembler() {
+    // `FetchedPiece` has no public constructor: the only way to get one is `Registry::fetch`.
+    let src = include_str!("registry.rs");
+    assert!(!src.contains("pub fn new_fetched"));
+}
+
+// ── #1136 round 2: the budget range and the project-free headers ──────────────────────────
+
+#[test]
+fn the_budget_accepts_only_sixteen_thousand_to_four_hundred_thousand_or_blank() {
+    assert_eq!(validate_chat_context_budget(None), Ok(None));
+    assert_eq!(validate_chat_context_budget(Some(16_000)), Ok(Some(16_000)));
+    assert_eq!(
+        validate_chat_context_budget(Some(400_000)),
+        Ok(Some(400_000))
+    );
+    for bad in [0, 1, 100, 15_999, 400_001, 500_000, u64::MAX] {
+        let why = validate_chat_context_budget(Some(bad)).expect_err("refused");
+        assert!(why.contains("16,000") && why.contains("400,000"), "{why}");
+    }
+    assert_eq!(
+        effective_chat_context_budget(Some(100)),
+        DEFAULT_CHAT_CONTEXT_BUDGET
+    );
+    assert_eq!(effective_chat_context_budget(Some(20_000)), 20_000);
+    assert_eq!(
+        effective_chat_context_budget(None),
+        DEFAULT_CHAT_CONTEXT_BUDGET
+    );
+    // The top of the range stays below the server's default per-question limit.
+    const { assert!(MAX_CHAT_CONTEXT_BUDGET < 500_000) };
+}
+
+#[test]
+fn a_piece_header_is_project_free_only_for_a_known_source() {
+    for ok in [
+        "=== technical:1.0-x (Technical reference) ===",
+        "=== user-guide (a whole source) ===",
+        "=== rules:security (Governance rules) ===",
+        "=== turn:1 (Earlier turn 1) ===",
+        "  === architecture:3.2-y (indented) ===",
+    ] {
+        assert!(is_project_free_piece_header(ok), "{ok}");
+    }
+    for refused in [
+        "=== inspection:1 (Inspection results) ===",
+        "=== finding:focused (finding) ===",
+        "=== state:0.0-x (state) ===",
+        "=== selected-rules:1 (x) ===",
+        "=== ruleset:1 (x) ===",
+        "=== issues:1 (x) ===",
+        "=== learnings:note (x) ===",
+        "=== learning:mem-1 (x) ===",
+        "=== turns:1 (lookalike) ===",
+        "=== technical-x:1 (lookalike) ===",
+        "=== rulesx:1 (lookalike) ===",
+        "=== rules: (no piece) ===",
+        "=== LAYER 3c: SCAN ===",
+        "=== STORY ===",
+        "technical:1 (not a header)",
+        "===technical:1 (no space)",
+        "=== (nothing) ===",
+    ] {
+        assert!(!is_project_free_piece_header(refused), "{refused}");
+    }
+}

@@ -6,7 +6,12 @@
 //!
 //! ## What the assistant can see
 //!
-//! The unified system prompt is assembled in four layers, in this order:
+//! Since #1136 the prompt no longer carries whole docs. Every source registers once in
+//! `registry_build` (the one registry); a small router model reads the question and the directory
+//! and picks the pieces to fetch; only those pieces ride with the question. The panel is generated
+//! from the same registry. The older description below names the sources, not what is sent.
+//!
+//! The sources are, in this order:
 //!
 //! 1. **Technical reference** (`docs/TECHNICAL.md`, static, baked in at compile
 //!    time). How Camerata works: crates, modules, structs, algorithms.
@@ -46,13 +51,7 @@ use dioxus::prelude::*;
 
 use crate::md::md_to_html;
 
-// Layer 1: technical reference, baked in at compile time so it can't drift.
-// Grounded in docs/TECHNICAL.md — the canonical source for how Camerata works.
-const TECHNICAL_DOC: &str = include_str!("../../../docs/TECHNICAL.md");
-
-// Layer 1b: the user guide, baked in alongside the technical doc.
-// Grounded in docs/USER_GUIDE.md — flows, how-to steps, feature descriptions.
-const USER_GUIDE: &str = include_str!("../../../docs/USER_GUIDE.md");
+// The operator docs are baked in at compile time and registered in `registry_build::CHAT_DOCS`.
 
 // The model selector's data shapes + option-group building now live in the framework-agnostic core
 // (RUST-HEADLESS-CORE-1); this crate is the Dioxus adapter that renders them.
@@ -60,9 +59,17 @@ use camerata_ui_core::models::{chat_model_groups, ModelOption, ModelsResp};
 
 mod context_layers;
 mod prompt;
+mod registry_build;
+mod routed_turn;
+mod settings_fields;
+pub(crate) mod turn_summary;
 mod wire;
 pub use context_layers::*;
 pub(crate) use prompt::*;
+pub(crate) use registry_build::*;
+pub(crate) use routed_turn::*;
+pub(crate) use settings_fields::ChatRouterSettings;
+pub(crate) use turn_summary::*;
 pub(crate) use wire::*;
 
 // ── component ─────────────────────────────────────────────────────────────────
@@ -245,14 +252,18 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
             ctx_res.restart();
         }
     });
+    // The project the chat context names (#1168). A memo, so the development-state read below
+    // depends on the id alone: the tick restarts `ctx_res` every 2.5 s, and a restart that names the
+    // same project changes nothing here (a memo notifies its readers only when its value changes).
+    let named_id = use_memo(move || ctx_res.read().clone().flatten().map(|c| c.project.id));
     let uow_res = use_resource(move || {
         let _ = refresh_tick();
         let open_project = project_open_sig();
+        let named = named_id();
         async move {
-            if open_project {
-                fetch_uow_snapshot().await
-            } else {
-                None
+            match (open_project, named) {
+                (true, Some(id)) => fetch_uow_snapshot(&id).await,
+                _ => None,
             }
         }
     });
@@ -314,6 +325,13 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
         finding_now.clone(),
     )
     .with_context_resolved(ctx_res.read().is_some());
+    // The panel lists the same sources as the directory, the earlier-turns source included: the
+    // turns that would ride a send now, filtered the same way (#1136).
+    let chat_ctx = {
+        let panel_history = scope_history(turns_to_history(&turns.read()), chat_ctx.project_id());
+        let records = history_to_records(&panel_history);
+        chat_ctx.with_turns(records)
+    };
     // Leaving the open project (back to the projects home) ends its conversation: clear the
     // transcript and the focused finding, whatever the state of the context fetch (every switch
     // from one project to another passes through the projects home). A failed or slow fetch
@@ -341,6 +359,12 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     let catalog_btn = rules_catalog;
     let project_open_kd = props.project_open;
     let project_open_btn = props.project_open;
+    // The models the router may choose between (the registry's), for the question's difficulty.
+    let allowed_kd: Vec<String> = models
+        .as_ref()
+        .map(|m| m.models.iter().map(|o| o.id.clone()).collect())
+        .unwrap_or_default();
+    let allowed_btn = allowed_kd.clone();
     let block_kd = send_block.clone();
     let block_btn = send_block.clone();
     // Marks for the mounted tests that drive the panel from another screen (#454).
@@ -525,6 +549,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                         value: "{draft}",
                         onkeydown: {
                             let catalog_kd2 = catalog_kd;
+                            let allowed_kd2 = allowed_kd;
                             let finding_kd = finding_now.clone();
                             move |e: Event<KeyboardData>| {
                                 if e.key() == Key::Enter && !e.modifiers().shift() {
@@ -535,10 +560,12 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         return;
                                     }
                                     let mdl = model();
+                                    let picked_in_header = user_override();
+                                    let allowed_send = allowed_kd2.clone();
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
                                     let history = turns_to_history(&turns.read());
-                                    turns.write().push(Turn { role: "you", text: prompt.clone() });
+                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None });
                                     draft.set(String::new());
                                     sending.set(true);
                                     let sent_generation = generation();
@@ -549,19 +576,32 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         // for the whole chat turn so the machine runs while the
                                         // assistant is thinking and stops when the reply returns.
                                         let _guard = crate::loading::LoadingGuard::new();
-                                        let reply = run_turn(
+                                        let run = run_turn(
                                             project_open_kd,
                                             catalog_send,
                                             finding_send,
                                             &prompt,
-                                            &mdl,
+                                            ModelChoice {
+                                                header_model: mdl,
+                                                header_override: picked_in_header,
+                                                allowed_models: allowed_send,
+                                            },
                                             history,
                                         )
                                         .await;
                                         sending.set(false);
                                         // Drop the reply if the conversation was cleared meanwhile.
+                                        if generation() != sent_generation {
+                                            return;
+                                        }
+                                        let reply_text = chat_reply_text(run.reply.clone());
+                                        let ai_index = turns.read().len();
+                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None, project: run.project() });
+                                        // The finished turn is summarized once and the summary is
+                                        // stored with it (#1136).
+                                        let summary = run.summary(&prompt, &reply_text).await;
                                         if generation() == sent_generation {
-                                            turns.write().push(Turn { role: "ai", text: chat_reply_text(reply) });
+                                            store_summary(&mut turns.write(), ai_index, summary);
                                         }
                                     });
                                 }
@@ -582,6 +622,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                             "data-test": send_mark,
                             onclick: {
                                 let catalog_btn2 = catalog_btn;
+                                let allowed_btn2 = allowed_btn;
                                 let finding_btn = finding_now;
                                 move |_| {
                                     let prompt = draft().trim().to_string();
@@ -589,10 +630,12 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         return;
                                     }
                                     let mdl = model();
+                                    let picked_in_header = user_override();
+                                    let allowed_send = allowed_btn2.clone();
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
                                     let history = turns_to_history(&turns.read());
-                                    turns.write().push(Turn { role: "you", text: prompt.clone() });
+                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None });
                                     draft.set(String::new());
                                     sending.set(true);
                                     let sent_generation = generation();
@@ -600,19 +643,32 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     let finding_send = finding_btn.clone();
                                     spawn(async move {
                                         let _guard = crate::loading::LoadingGuard::new();
-                                        let reply = run_turn(
+                                        let run = run_turn(
                                             project_open_btn,
                                             catalog_send,
                                             finding_send,
                                             &prompt,
-                                            &mdl,
+                                            ModelChoice {
+                                                header_model: mdl,
+                                                header_override: picked_in_header,
+                                                allowed_models: allowed_send,
+                                            },
                                             history,
                                         )
                                         .await;
                                         sending.set(false);
                                         // Drop the reply if the conversation was cleared meanwhile.
+                                        if generation() != sent_generation {
+                                            return;
+                                        }
+                                        let reply_text = chat_reply_text(run.reply.clone());
+                                        let ai_index = turns.read().len();
+                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None, project: run.project() });
+                                        // The finished turn is summarized once and the summary is
+                                        // stored with it (#1136).
+                                        let summary = run.summary(&prompt, &reply_text).await;
                                         if generation() == sent_generation {
-                                            turns.write().push(Turn { role: "ai", text: chat_reply_text(reply) });
+                                            store_summary(&mut turns.write(), ai_index, summary);
                                         }
                                     });
                                 }
@@ -655,4 +711,22 @@ mod focus_tests;
 #[cfg(test)]
 mod tests_context;
 #[cfg(test)]
+mod tests_history_budget;
+#[cfg(test)]
+mod tests_learnings;
+#[cfg(test)]
 mod tests_prompt;
+#[cfg(test)]
+mod tests_refusal;
+#[cfg(test)]
+mod tests_removed_intents;
+#[cfg(test)]
+mod tests_round2;
+#[cfg(test)]
+pub(crate) mod tests_router;
+#[cfg(test)]
+mod tests_settings_fields;
+#[cfg(test)]
+mod tests_turn_scope;
+#[cfg(test)]
+mod tests_turn_summary;

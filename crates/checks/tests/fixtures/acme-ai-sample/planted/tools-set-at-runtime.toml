@@ -1,0 +1,7 @@
+# #460: a tool list built at runtime is not enumerated, and says so.
+id = "tools-set-at-runtime"
+issue = 460
+file = "py-service/app/plugin_agent.py"
+marker = "planted: tools-set-at-runtime"
+expect = "not determined"
+reason = "tools set at runtime, not enumerated"

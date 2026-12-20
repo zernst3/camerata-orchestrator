@@ -22,15 +22,34 @@ const BOMBE_ENABLED_KEY: &str = "camerata.bombe.enabled";
 
 const OPENROUTER_API_KEY: &str = "openrouter_api_key";
 const GITHUB_TOKEN: &str = "github_token";
-/// The Anthropic API key credential. NOT in the always-shown [`ALL_CREDENTIALS`] list, it's
-/// revealed contextually inside [`ChatBackendSettings`] only when the `api` chat backend is
-/// selected. The same keychain entry is also read by any project set to the `api` backend.
-const ANTHROPIC_API_KEY: &str = "anthropic_api_key";
+/// The Anthropic API key credential. Always shown in [`ALL_CREDENTIALS`], whatever the Chat
+/// backend is (#1185): an inspection on the API backend needs it, and a new project runs on the
+/// API. The same keychain entry is read by the chat on the `api` backend and by any project set
+/// to the `api` backend. Where and how it is stored is unchanged.
+pub(crate) const ANTHROPIC_API_KEY: &str = "anthropic_api_key";
 
 const ALL_CREDENTIALS: &[(&str, &str)] = &[
+    (ANTHROPIC_API_KEY, "Anthropic API Key"),
     (OPENROUTER_API_KEY, "OpenRouter API Key"),
     (GITHUB_TOKEN, "GitHub Token"),
 ];
+
+/// The html id of one credential's row (its section), `credential-row-<name>`.
+pub(crate) fn credential_row_id(name: &str) -> String {
+    format!("credential-row-{name}")
+}
+
+/// The html id of one credential's input, `credential-input-<name>`.
+pub(crate) fn credential_input_id(name: &str) -> String {
+    format!("credential-input-{name}")
+}
+
+/// The credential a link asked Settings to bring into view (#1185): the pre-flight's link to the
+/// Anthropic API key sets it and opens Settings, and the row of that name scrolls into view and
+/// takes focus once it is drawn, then clears it. Provided by the cockpit; `None` where nothing
+/// provides it (an isolated render).
+#[derive(Clone, Copy)]
+pub(crate) struct CredentialFocus(pub Signal<Option<String>>);
 
 // ── API types ─────────────────────────────────────────────────────────────────
 
@@ -406,6 +425,36 @@ fn AnthropicModelsRefresh() -> Element {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
+/// One [`CredentialRow`] for every known credential ([`ALL_CREDENTIALS`]), set or not, in order.
+/// The Anthropic API key is one of them whatever the Chat backend is (#1185).
+#[component]
+fn CredentialRowList(
+    items: Vec<CredentialListItem>,
+    toasts: Signal<Vec<crate::toast::Toast>>,
+    on_saved: EventHandler<()>,
+) -> Element {
+    rsx! {
+        for (name, label) in ALL_CREDENTIALS.iter().copied() {
+            {
+                let item = items.iter().find(|i| i.name == name).cloned();
+                let is_set = item.as_ref().map(|i| i.is_set).unwrap_or(false);
+                let current_masked = item.and_then(|i| i.masked);
+                rsx! {
+                    CredentialRow {
+                        key: "{name}",
+                        name: name.to_string(),
+                        label: label.to_string(),
+                        is_set,
+                        current_masked,
+                        toasts,
+                        on_saved: move |_| on_saved.call(()),
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The "Settings → Credentials" panel. Renders one row per known credential:
 /// a label, a password input, and a Save button. When already set, shows the
 /// masked value and grays out the input placeholder.
@@ -418,6 +467,8 @@ pub fn CredentialsSettings() -> Element {
 
     // Fetch the current credential states from the backend.
     let mut creds_res = use_resource(fetch_credentials);
+    // Bumped when a key is saved or removed, so the Chat backend control reads the key again.
+    let mut revision = use_signal(|| 0u32);
 
     rsx! {
         div { class: "credentials-panel",
@@ -434,25 +485,14 @@ pub fn CredentialsSettings() -> Element {
                     p { class: "ink-soft warn", "Could not reach the server." }
                 },
                 Some(Some(items)) => rsx! {
-                    for (name, label) in ALL_CREDENTIALS.iter().copied() {
-                        {
-                            let item = items.iter().find(|i| i.name == name).cloned();
-                            let is_set = item.as_ref().map(|i| i.is_set).unwrap_or(false);
-                            let current_masked = item.and_then(|i| i.masked);
-                            rsx! {
-                                CredentialRow {
-                                    key: "{name}",
-                                    name: name.to_string(),
-                                    label: label.to_string(),
-                                    is_set,
-                                    current_masked,
-                                    toasts,
-                                    on_saved: move |_| {
-                                        creds_res.restart();
-                                    },
-                                }
-                            }
-                        }
+                    CredentialRowList {
+                        items: items.clone(),
+                        toasts,
+                        on_saved: move |_| {
+                            creds_res.restart();
+                            // The Chat backend control reads whether a key is present too.
+                            revision += 1;
+                        },
                     }
                 },
             }
@@ -464,10 +504,11 @@ pub fn CredentialsSettings() -> Element {
             crate::provider_safety::DataSafetySettings {}
 
             // ── Chat backend (CLI ⟷ API, chatbox only) ────────────────────
-            ChatBackendSettings {}
+            ChatBackendSettings { revision }
 
             // ── Chat input limit (per question, #454) ─────────────────────
             ChatInputCapSettings {}
+            crate::chat::ChatRouterSettings {}
 
             // ── Bombe animation settings ──────────────────────────────────
             BombeSettings {}
@@ -614,18 +655,20 @@ fn ChatInputCapSettings() -> Element {
 /// - **API** runs the chat via the Anthropic API and requires an Anthropic API key.
 ///
 /// Reads the current global chat backend + key presence from `GET /api/settings`, and writes
-/// the choice via `POST /api/settings/chat-backend`. When `api` is selected the Anthropic API
-/// key input is revealed inline (reusing [`CredentialRow`], stored in the keychain under
-/// `anthropic_api_key` — the same key any project set to `Api` also reads). When `api` is
-/// selected with no key present, the chat is blocked rather than silently falling back to CLI,
-/// so an inline warning is shown until a key is saved (pure view logic lives in
-/// `camerata_ui_core::backend`).
+/// the choice via `POST /api/settings/chat-backend`. The Anthropic API key row is not here: it
+/// is always shown with the other keys above, whatever this control says (#1185), stored in the
+/// keychain under `anthropic_api_key` (the same key any project set to `Api` also reads). When
+/// `api` is selected with no key present, the chat is blocked rather than silently falling back
+/// to CLI, so an inline warning points at that row until a key is saved (pure view logic lives in
+/// `camerata_ui_core::backend`). `revision` is bumped when a key is saved or removed, so the
+/// warning reads the key again.
 #[component]
-fn ChatBackendSettings() -> Element {
+fn ChatBackendSettings(revision: Signal<u32>) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
-    let mut settings_res = use_resource(fetch_backend_settings);
-    // The credentials list drives the revealed Anthropic key row's is_set/masked state.
-    let mut creds_res = use_resource(fetch_credentials);
+    let mut settings_res = use_resource(move || {
+        let _ = revision();
+        fetch_backend_settings()
+    });
     let mut saving = use_signal(|| false);
 
     // Snapshot the resource into an owned value so the read guard is dropped before the rsx
@@ -694,14 +737,6 @@ fn ChatBackendSettings() -> Element {
                 }
             };
 
-            // When API is selected, look up the Anthropic key credential's state from the
-            // credentials list so the revealed row shows the correct set/masked badge.
-            let anthropic_item = match &*creds_res.read() {
-                Some(Some(items)) => items.iter().find(|i| i.name == ANTHROPIC_API_KEY).cloned(),
-                _ => None,
-            };
-            let anthropic_is_set = anthropic_item.as_ref().map(|i| i.is_set).unwrap_or(false);
-            let anthropic_masked = anthropic_item.and_then(|i| i.masked);
             let show_api = selected == ProjectBackend::Api;
 
             rsx! {
@@ -719,27 +754,13 @@ fn ChatBackendSettings() -> Element {
                         {seg(ProjectBackend::Cli, "CLI")}
                         {seg(ProjectBackend::Api, "API")}
                     }
-                    // When API is selected: either reveal the key input (once we know the key
-                    // isn't present) or, if a key IS present, show the set/masked row. The
-                    // warning shows only while API is selected AND no key is present.
+                    // The key row is always shown above (#1185). While API is selected and no key
+                    // is present, the warning says where it is.
                     if show_api {
                         if warn {
                             p { class: "ink-soft warn backend-key-warning",
-                                "The chat needs an Anthropic API key to run on the API backend. Until one is saved below, the chat will not run, it does not fall back to CLI."
+                                "The chat needs an Anthropic API key to run on the API backend. Until one is saved above, the chat will not run, it does not fall back to CLI."
                             }
-                        }
-                        CredentialRow {
-                            name: ANTHROPIC_API_KEY.to_string(),
-                            label: "Anthropic API Key".to_string(),
-                            is_set: anthropic_is_set,
-                            current_masked: anthropic_masked,
-                            toasts,
-                            on_saved: move |_| {
-                                // Re-fetch both the key state (updates the row's badge) and the
-                                // backend settings (clears the `api_key_present` warning).
-                                creds_res.restart();
-                                settings_res.restart();
-                            },
                         }
                         // Feature A: live Anthropic `/v1/models` manual refresh, shown only
                         // while the API backend is selected (see the module doc above).
@@ -881,6 +902,28 @@ fn CredentialRow(
     let mut input_val = use_signal(String::new);
     let mut saving = use_signal(|| false);
     let mut removing = use_signal(|| false);
+    let row_id = credential_row_id(&name);
+    let input_id = credential_input_id(&name);
+
+    // A link that asked for this row (the pre-flight's, #1185): bring it into view and focus its
+    // input once it is drawn, then clear the request so a later visit does not jump again.
+    let focus = try_consume_context::<CredentialFocus>();
+    let focus_name = name.clone();
+    let focus_input_id = input_id.clone();
+    use_effect(move || {
+        let Some(CredentialFocus(mut wanted)) = focus else {
+            return;
+        };
+        if wanted().as_deref() != Some(focus_name.as_str()) {
+            return;
+        }
+        wanted.set(None);
+        let js = format!(
+            "var el = document.getElementById('{focus_input_id}'); \
+             if (el) {{ el.scrollIntoView({{ block: 'center' }}); el.focus(); }}"
+        );
+        let _ = document::eval(&js);
+    });
 
     let badge = if is_set {
         let masked_display = current_masked.as_deref().unwrap_or("(set)").to_string();
@@ -900,13 +943,14 @@ fn CredentialRow(
     };
 
     rsx! {
-        div { class: "credentials-field-section",
+        div { id: "{row_id}", class: "credentials-field-section",
             div { class: "credentials-field-header",
-                label { class: "credentials-label", "{label}" }
+                label { class: "credentials-label", r#for: "{input_id}", "{label}" }
                 {badge}
             }
             div { class: "credentials-input-row",
                 input {
+                    id: "{input_id}",
                     r#type: "password",
                     class: "credentials-input",
                     placeholder: "{placeholder}",
@@ -1601,8 +1645,9 @@ mod tests {
     // camerata_ui_core::backend; here we lock the label + loading scaffold.
     fn model_backend_harness() -> Element {
         use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+        let revision = use_signal(|| 0u32);
         rsx! {
-            ChatBackendSettings {}
+            ChatBackendSettings { revision }
         }
     }
 
@@ -1634,67 +1679,56 @@ mod tests {
         );
     }
 
-    // The Anthropic key input is revealed inside ChatBackendSettings ONLY when the `api`
-    // backend is selected. SSR keeps `use_resource` pending, so we can't drive the resolved
-    // branch here; instead we render the reveal sub-tree directly, a `CredentialRow` wired
-    // exactly as the API branch wires it (name `anthropic_api_key`, label "Anthropic API
-    // Key"), and, for the `cli` case, an empty tree. This locks the contract that the
-    // Anthropic key input appears for API and is absent for CLI.
+    // #1185: the Anthropic API key is one of the always-shown credentials, so its row shows
+    // whatever the Chat backend is. `CredentialRowList` takes no backend at all: nothing it draws
+    // depends on one.
+    #[test]
+    fn the_anthropic_key_is_one_of_the_always_shown_credentials() {
+        assert!(
+            ALL_CREDENTIALS
+                .iter()
+                .any(|(name, label)| *name == ANTHROPIC_API_KEY && *label == "Anthropic API Key"),
+            "ALL_CREDENTIALS: {ALL_CREDENTIALS:?}"
+        );
+    }
+
     #[component]
-    fn AnthropicKeyRevealProbe(backend: ProjectBackend) -> Element {
+    fn RowListProbe(items: Vec<CredentialListItem>) -> Element {
         let toasts = use_signal(Vec::<crate::toast::Toast>::new);
-        if backend == ProjectBackend::Api {
-            rsx! {
-                CredentialRow {
-                    name: ANTHROPIC_API_KEY.to_string(),
-                    label: "Anthropic API Key".to_string(),
-                    is_set: false,
-                    current_masked: None,
-                    toasts,
-                    on_saved: move |_| {},
-                }
-            }
-        } else {
-            rsx! {}
+        rsx! {
+            CredentialRowList { items, toasts, on_saved: move |_| {} }
         }
     }
 
-    fn anthropic_reveal_api_harness() -> Element {
-        rsx! {
-            AnthropicKeyRevealProbe { backend: ProjectBackend::Api }
-        }
-    }
-
-    fn anthropic_reveal_cli_harness() -> Element {
-        rsx! {
-            AnthropicKeyRevealProbe { backend: ProjectBackend::Cli }
-        }
+    fn render_rows(items: Vec<CredentialListItem>) -> String {
+        let mut vdom = VirtualDom::new_with_props(RowListProbe, RowListProbeProps { items });
+        vdom.rebuild_in_place();
+        dioxus_ssr::render(&vdom)
     }
 
     #[test]
-    fn anthropic_key_input_shown_when_backend_is_api() {
-        let mut vdom = VirtualDom::new(anthropic_reveal_api_harness);
-        vdom.rebuild_in_place();
-        let html = dioxus_ssr::render(&vdom);
+    fn the_anthropic_key_row_shows_with_its_input_and_not_set_when_no_key_is_saved() {
+        let html = render_rows(Vec::new());
+        assert!(html.contains("Anthropic API Key"), "html=\n{html}");
+        assert!(html.contains("Not set"), "html=\n{html}");
         assert!(
-            html.contains("Anthropic API Key"),
-            "the Anthropic key input is revealed for the API backend; html=\n{html}"
+            html.contains("id=\"credential-row-anthropic_api_key\""),
+            "the row has an id a link can name; html=\n{html}"
         );
-        // The revealed row is an actual credential input (password field + Save button).
         assert!(
-            html.contains("Save"),
-            "the key input has a Save button; html=\n{html}"
+            html.contains("id=\"credential-input-anthropic_api_key\""),
+            "its input has an id a link can focus; html=\n{html}"
         );
+        assert!(html.contains("Save"), "html=\n{html}");
     }
 
     #[test]
-    fn anthropic_key_input_hidden_when_backend_is_cli() {
-        let mut vdom = VirtualDom::new(anthropic_reveal_cli_harness);
-        vdom.rebuild_in_place();
-        let html = dioxus_ssr::render(&vdom);
-        assert!(
-            !html.contains("Anthropic API Key"),
-            "the Anthropic key input is NOT shown for the CLI backend; html=\n{html}"
-        );
+    fn the_anthropic_key_row_shows_the_masked_value_once_a_key_is_saved() {
+        let html = render_rows(vec![CredentialListItem {
+            name: ANTHROPIC_API_KEY.to_string(),
+            is_set: true,
+            masked: Some("sk-a••••".to_string()),
+        }]);
+        assert!(html.contains("Saved: sk-a••••"), "html=\n{html}");
     }
 }

@@ -216,6 +216,7 @@ fn git_repo(planted: bool) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(dir.path())
             .args(args)
             .output()
@@ -1678,6 +1679,7 @@ fn many_family_repo(n: usize) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(dir.path())
             .args(args)
             .output()
@@ -3552,6 +3554,7 @@ async fn a_checkout_that_moved_off_the_recorded_commit_is_not_searched() {
     )
     .unwrap();
     let out = std::process::Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .arg("-C")
         .arg(saved.repo.path())
         .args(["commit", "-q", "--allow-empty", "-m", "moved"])

@@ -6,8 +6,10 @@
 # Renders every gallery state at 1440 and 1000 wide with headless Chrome and compares each with
 # its approved baseline in crates/ui/tests/visual/baselines/. It needs the Chrome major version
 # and platform the baselines were approved with (baselines/CHROME_VERSION), so it runs in the
-# local release gate on macOS and not in GitHub CI (whose default `cargo test --workspace` does
-# not build this target; the comparison's unit tests in tests/visual_compare.rs do run there).
+# local release gate on macOS. GitHub CI's default `cargo test --workspace` does not build this
+# target (the comparison's unit tests in tests/visual_compare.rs do run there); the Linux UI
+# checks job runs it report-only against a Linux baseline set (scripts/ci-visual-linux.sh, #1105).
+# CAMERATA_VISUAL_BASELINES names another baseline folder to read (and, for visual-approve.sh, to write).
 # On a failure the actual and diff PNGs are written under target/visual-diff/. After a reviewed
 # change, re-approve with scripts/visual-approve.sh.
 #
