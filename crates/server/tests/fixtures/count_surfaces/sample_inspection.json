@@ -34,7 +34,7 @@
         "rule_id": "SUPABASE-RLS-ENABLED-1",
         "severity": "critical",
         "snippet": "create table public.profiles (\n  id uuid primary key references auth.users,\n  full_name text,\n  email text,\n  phone text\n);",
-        "detail": "The profiles table has no RLS: all member PII is publicly readable and writable with the anon key. No migration in the timeline ever enables Row Level Security on it, verified by replaying supabase/migrations in order. The anon (public) API key ships in the frontend bundle, so this is exploitable by anyone on the internet with no authentication. No evidence of RLS in the repository is not the same as RLS being disabled in production; confirm against the live database before remediation, since dashboard changes are not visible to a repository scan.",
+        "detail": "The profiles table has no RLS: all member PII is publicly readable and writable with the anon key. No migration in the timeline ever enables Row Level Security on it, verified by replaying supabase/migrations in order. The anon (public) API key ships in the frontend bundle, so this is exploitable by anyone on the internet with no authentication. No evidence of RLS in the repository is not the same as RLS being disabled in production; confirm against the live database before remediation, since dashboard changes are not visible in the repository.",
         "status": "active",
         "also_matches": [],
         "preview": false,
@@ -307,13 +307,13 @@
     "coverage_notes": [
       {
         "tool": "osv-scanner",
-        "message": "Dependency scan covers the npm ecosystem via package-lock.json. No manifest was found for other ecosystems.",
+        "message": "The dependency check covers the npm ecosystem via package-lock.json. No manifest was found for other ecosystems.",
         "repo": null,
         "tool_failed": false
       },
       {
         "tool": "osv-scanner",
-        "message": "Advisory data reflects the scan timestamp; re-run before remediation sign-off.",
+        "message": "Advisory data reflects the inspection timestamp; re-run before the remediation is reviewed.",
         "repo": null,
         "tool_failed": false
       }
@@ -394,6 +394,9 @@
     "ledger": {
       "rules": [],
       "stages": [],
+      "key_values": {
+        "state": "not_searched"
+      },
       "not_a_problem_notes": [],
       "input": {
         "files_scanned": 0,
@@ -409,10 +412,15 @@
           "not_text": 0,
           "excluded_by_agreement": 0,
           "long_line": 0,
+          "too_deeply_nested": 0,
           "generated": 0,
           "generated_unsearched": 0,
           "not_inspected_type": 0,
           "not_inspected_versions_only": 0,
+          "smart_contract": 0,
+          "unrecognized_type": 0,
+          "binary_file": 0,
+          "compiled_build": 0,
           "symlink": 0,
           "name_not_text": 0,
           "excluded_never_read": 0,
@@ -438,7 +446,8 @@
             "reference_files": 0
           }
         },
-        "file_cap_hits": []
+        "file_cap_hits": [],
+        "unrecognized_types": []
       },
       "path_hygiene": {
         "rows_total": 0,
@@ -483,46 +492,52 @@
     }
   },
   "dispositions": {
-    "harbor-portal\u0000apps/web/lib/analytics.ts\u000080d71f422df6bd51\u00000": {
-      "state": "FalsePositive",
-      "reason": "the token in the URL is a public, non-secret analytics write-key",
-      "bucket": "",
-      "confirmed_by_client": false
-    },
-    "harbor-portal\u0000supabase/migrations/20240301_init.sql\u0000adbea93de6d5d00f\u00000": {
-      "state": "Confirmed",
-      "reason": "read in person against the repository and confirmed",
-      "bucket": "",
-      "confirmed_by_client": false
-    },
-    "harbor-portal\u0000scripts/report.rs\u00001f7a91f9429eb91b\u00000": {
-      "state": "FalsePositive",
-      "reason": "internal reporting script, not a user-facing query path",
-      "bucket": "",
-      "confirmed_by_client": false
-    },
-    "harbor-portal\u0000apps/web/.env.production\u0000bfd70a70dc7ed901\u00000": {
-      "state": "Confirmed",
-      "reason": "read in person against the repository and confirmed",
-      "bucket": "",
-      "confirmed_by_client": false
-    },
     "harbor-edge-functions\u0000supabase/config.toml\u0000c4611026d40f4dad\u00000": {
       "state": "Confirmed",
       "reason": "read in person against the repository and confirmed",
-      "bucket": "",
-      "confirmed_by_client": false
-    },
-    "harbor-portal\u0000apps/web/app/(dashboard)/settings/billing/components/UpdatePaymentMethodForm.tsx\u000095b572e3f5e4f94a\u00000": {
-      "state": "Ignored",
-      "reason": "this looks like a defense-in-depth redirect only; primary authorization appears to run through RLS at the data layer, but that has not been confirmed with the client yet",
-      "bucket": "",
+      "bucket": "Later",
       "confirmed_by_client": false
     },
     "harbor-edge-functions\u0000supabase/functions/_shared/config.ts\u0000772b8608a8d1aba3\u00000": {
       "state": "FalsePositive",
       "reason": "test fixture constant, not a live credential",
-      "bucket": "",
+      "bucket": "Later",
+      "confirmed_by_client": false
+    },
+    "harbor-portal\u0000apps/web/.env.production\u0000bfd70a70dc7ed901\u00000": {
+      "state": "Confirmed",
+      "reason": "read in person against the repository and confirmed",
+      "bucket": "Later",
+      "confirmed_by_client": false
+    },
+    "harbor-portal\u0000apps/web/app/(dashboard)/settings/billing/components/UpdatePaymentMethodForm.tsx\u000095b572e3f5e4f94a\u00000": {
+      "state": "Ignored",
+      "reason": "this looks like a defense-in-depth redirect only; primary authorization appears to run through RLS at the data layer, but that has not been confirmed with the client yet",
+      "bucket": "Later",
+      "confirmed_by_client": false
+    },
+    "harbor-portal\u0000apps/web/lib/analytics.ts\u000080d71f422df6bd51\u00000": {
+      "state": "FalsePositive",
+      "reason": "the token in the URL is a public, non-secret analytics write-key",
+      "bucket": "Later",
+      "confirmed_by_client": false
+    },
+    "harbor-portal\u0000scripts/report.rs\u00001f7a91f9429eb91b\u00000": {
+      "state": "FalsePositive",
+      "reason": "internal reporting script, not a user-facing query path",
+      "bucket": "Later",
+      "confirmed_by_client": false
+    },
+    "harbor-portal\u0000supabase/migrations/20240301_init.sql\u0000adbea93de6d5d00f\u00000": {
+      "state": "Confirmed",
+      "reason": "read in person against the repository and confirmed",
+      "bucket": "Later",
+      "confirmed_by_client": false
+    },
+    "harbor-portal\u0000supabase/migrations/20240412_storage.sql\u0000cc4cc64d10cbc7ff\u00000": {
+      "state": "Confirmed",
+      "reason": "read in person against the repository and confirmed",
+      "bucket": "Later",
       "confirmed_by_client": false
     }
   }

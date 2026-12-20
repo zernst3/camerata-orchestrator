@@ -19,10 +19,11 @@
 //! # Lifecycle
 //!
 //! Built once per repository before its tools run. Removed by [`Mirror::finish`] when the
-//! repository's tools are done; [`Drop`] removes it on any other exit (a failure, a panic, or a
-//! stopped run, whose future is dropped). A process killed outright leaves its folder behind, so
-//! the next build sweeps stale run folders. Removal only ever touches a folder under the run's
-//! own folder ([`remove_mirror_dir`] refuses anything else).
+//! repository's tools are done; [`Drop`] removes it on any other exit (a failure, a panic or a
+//! stopped run, whose future is dropped). A process killed outright (a crash, a force quit or a
+//! power loss) leaves its folder behind, so two sweeps remove it: [`sweep_leftover_at_start`] when
+//! the server starts, and [`sweep_stale`] when a later scan builds a mirror. Removal only ever
+//! touches a folder under the run's own folder ([`remove_mirror_dir`] refuses anything else).
 //!
 //! Each run folder names the repository it copies in a `source-path` file ([`SOURCE_FILE`]),
 //! written before any file is copied, so deleting a client's source finds and removes the mirrors
@@ -53,6 +54,15 @@ const STALE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 const RUN_PREFIX: &str = "scan-";
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Names of the run folders whose [`Mirror`] this process holds right now. The start-up sweep
+/// keeps these: a process id in a folder's name cannot tell this process's live mirror from a
+/// dead process's that had the same id (a restarted server often has the same one).
+static HELD_RUNS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn held_runs() -> std::sync::MutexGuard<'static, Vec<String>> {
+    HELD_RUNS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Why a mirror could not be made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -527,23 +537,77 @@ pub fn sweep_stale(runs_root: &Path, max_age: Duration) {
         if !old || owner_is_alive(&name) {
             continue;
         }
-        let run_root = entry.path();
-        for sub in ["mirror", "mirror-target"] {
-            let _ = remove_mirror_dir(&run_root, &run_root.join(sub));
-        }
-        let _ = std::fs::remove_file(run_root.join(SOURCE_FILE));
-        let _ = std::fs::remove_dir(&run_root);
+        remove_run_folder(&entry.path());
     }
+}
+
+/// Remove run folder `run_root`: its mirror, its build output, its source note, then the folder
+/// when nothing else is in it. Best effort.
+fn remove_run_folder(run_root: &Path) {
+    for sub in ["mirror", "mirror-target"] {
+        let _ = remove_mirror_dir(run_root, &run_root.join(sub));
+    }
+    let _ = std::fs::remove_file(run_root.join(SOURCE_FILE));
+    let _ = std::fs::remove_dir(run_root);
+}
+
+/// Remove the mirrors a process that was killed left behind, when the server starts. Runs off the
+/// async runtime. Returns how many run folders were removed. See [`sweep_leftover`].
+pub async fn sweep_leftover_at_start() -> usize {
+    let runs = mirrors_root();
+    tokio::task::spawn_blocking(move || sweep_leftover(&runs))
+        .await
+        .unwrap_or(0)
+}
+
+/// Remove every run folder under `runs_root` (`scan-*`, whatever its age) that no live run holds.
+/// A folder is held when this process holds its [`Mirror`], or when the process id in its name is
+/// another process that is still running (a second server, or the command line, on the same state
+/// folder). A folder named for this process's own id that this process does not hold is a dead
+/// run's: the id was reused. Best effort; returns how many folders were removed.
+pub fn sweep_leftover(runs_root: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(runs_root) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(RUN_PREFIX) {
+            continue;
+        }
+        // The entry's own type: a link to a folder is not a run folder and is never followed.
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let ours = owner_pid(&name).is_some_and(|pid| pid == std::process::id().to_string());
+        let held = if ours {
+            held_runs().contains(&name)
+        } else {
+            owner_is_alive(&name)
+        };
+        if held {
+            continue;
+        }
+        let run_root = entry.path();
+        remove_run_folder(&run_root);
+        if !run_root.exists() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// The process id in run folder `name` (`scan-<pid>-...`), as the digits it is written with.
+fn owner_pid(name: &str) -> Option<&str> {
+    name.strip_prefix(RUN_PREFIX)
+        .and_then(|rest| rest.split('-').next())
+        .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// True when the process that made run folder `name` (`scan-<pid>-...`) is still running, so its
 /// mirror is in use and must not be swept.
 pub(crate) fn owner_is_alive(name: &str) -> bool {
-    let Some(pid) = name
-        .strip_prefix(RUN_PREFIX)
-        .and_then(|rest| rest.split('-').next())
-        .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-    else {
+    let Some(pid) = owner_pid(name) else {
         return false;
     };
     std::process::Command::new("kill")
@@ -776,6 +840,9 @@ impl Mirror {
         let root = run_root.join("mirror").join(&label);
         let target = run_root.join("mirror-target").join(&label);
         // From here on the guard removes whatever was made, on every exit.
+        if let Some(name) = run_root.file_name() {
+            held_runs().push(name.to_string_lossy().into_owned());
+        }
         let mirror = Self {
             run_root: run_root.clone(),
             root: root.clone(),
@@ -838,6 +905,14 @@ impl Drop for Mirror {
     fn drop(&mut self) {
         if let Err(e) = self.remove_now() {
             tracing::warn!("the scan's private repository copy was not removed: {e}");
+        }
+        // Released last: until here a start-up sweep in this process keeps the folder.
+        if let Some(name) = self.run_root.file_name() {
+            let name = name.to_string_lossy();
+            let mut held = held_runs();
+            if let Some(at) = held.iter().position(|h| *h == name) {
+                held.remove(at);
+            }
         }
     }
 }
@@ -1684,6 +1759,84 @@ mod tests {
             runs.join("other-folder/mirror/r").exists(),
             "a foreign folder was touched"
         );
+    }
+
+    /// The start-up sweep removes a dead run's folder whatever its age, counts it, and touches
+    /// nothing that is not a run folder.
+    #[cfg(unix)]
+    #[test]
+    fn the_start_up_sweep_removes_a_fresh_dead_run_and_nothing_else() {
+        let base = tempfile::tempdir().unwrap();
+        let runs = base.path().join("scan-mirrors");
+        for name in ["scan-999999999-1-1", "scan-999999998-2-1", "other-folder"] {
+            write(&runs.join(name), "mirror/r/a.js", "x");
+            write(&runs.join(name), "mirror-target/r/o", "x");
+        }
+        write(&runs.join("scan-999999999-1-1"), SOURCE_FILE, "/a/b\n");
+        // A file that merely has a run folder's name is not a folder to remove.
+        write(&runs, "scan-999999997-3-1", "not a folder");
+        assert_eq!(sweep_leftover(&runs), 2);
+        assert!(!runs.join("scan-999999999-1-1").exists());
+        assert!(!runs.join("scan-999999998-2-1").exists());
+        assert!(runs.join("other-folder/mirror/r/a.js").exists());
+        assert!(runs.join("scan-999999997-3-1").exists());
+        assert_eq!(sweep_leftover(&runs), 0, "nothing left to remove");
+        assert_eq!(sweep_leftover(&base.path().join("no-such-folder")), 0);
+    }
+
+    /// A run another live process holds is kept; so is a link named like a run folder, whose
+    /// target is not followed.
+    #[cfg(unix)]
+    #[test]
+    fn the_start_up_sweep_keeps_the_run_of_another_live_process_and_follows_no_link() {
+        let base = tempfile::tempdir().unwrap();
+        let runs = base.path().join("scan-mirrors");
+        // The parent of this process is another process, and it is running.
+        let other = format!("scan-{}-1-1", std::os::unix::process::parent_id());
+        write(&runs.join(&other), "mirror/r/a.js", "x");
+        let outside = base.path().join("outside");
+        write(&outside, "mirror/keep.js", "x");
+        std::os::unix::fs::symlink(&outside, runs.join("scan-999999999-1-1")).unwrap();
+        assert_eq!(sweep_leftover(&runs), 0);
+        assert!(runs.join(&other).join("mirror/r/a.js").exists());
+        assert!(
+            outside.join("mirror/keep.js").exists(),
+            "a link was followed"
+        );
+    }
+
+    /// A folder named for this process's own id is held only when this process holds its mirror.
+    /// One it does not hold is a dead run's (the id was reused), and goes; a held one stays until
+    /// the mirror is dropped.
+    #[cfg(unix)]
+    #[test]
+    fn the_start_up_sweep_keeps_a_mirror_this_process_holds_and_removes_a_reused_id() {
+        let (_outside, repo) = fixture();
+        let base = tempfile::tempdir().unwrap();
+        let runs = base.path().join("scan-mirrors");
+        let pid = std::process::id();
+        let held_name = format!("scan-{pid}-1-1");
+        let reused_name = format!("scan-{pid}-2-2");
+        write(&runs.join(&reused_name), "mirror/r/a.js", "x");
+        let mirror = Mirror::build_blocking(
+            repo.path(),
+            &["src/acme-ok.js".to_string()],
+            &runs.join(&held_name),
+            "acme/web",
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(sweep_leftover(&runs), 1, "only the reused id goes");
+        assert!(!runs.join(&reused_name).exists());
+        assert!(
+            mirror.path().join("src/acme-ok.js").exists(),
+            "a held mirror was swept"
+        );
+        drop(mirror);
+        assert!(!runs.join(&held_name).exists(), "dropping removes it");
+        // Released: the same name is now a dead run's.
+        write(&runs.join(&held_name), "mirror/r/a.js", "x");
+        assert_eq!(sweep_leftover(&runs), 1);
     }
 
     #[test]

@@ -1173,7 +1173,9 @@ fn a_rechecked_run_is_imported_beside_an_inspection_already_exported_from_the_ap
     let first = held_folder(&held_record_json(RUN), fixture_report());
     let app = app();
     let done = import_cli_run(&app.state, &request(&first.dir)).unwrap();
-    let critical = app
+    // An inspection exported from the app had every major row decided: the gate refuses a
+    // critical or high row with no decision (#1133).
+    let majors: Vec<String> = app
         .state
         .inspections
         .latest(&app.project_id)
@@ -1181,10 +1183,13 @@ fn a_rechecked_run_is_imported_beside_an_inspection_already_exported_from_the_ap
         .report
         .findings
         .iter()
-        .find(|f| f.severity == "critical")
+        .filter(|f| f.severity == "critical" || f.severity == "high")
         .map(|f| f.site_key.clone())
-        .unwrap();
-    decide(&app, &critical, crate::decisions::DecisionState::Confirmed);
+        .collect();
+    assert_eq!(majors.len(), 5, "the four high rows and the critical");
+    for key in &majors {
+        decide(&app, key, crate::decisions::DecisionState::Confirmed);
+    }
     let package = crate::inspections::PackageRecord {
         generated_at: "2026-11-29T00:00:00Z".to_string(),
         zip_sha256: "00".to_string(),

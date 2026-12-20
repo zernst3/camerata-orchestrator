@@ -1203,3 +1203,36 @@ fn a_failed_clippy_build_is_never_reported_clean() {
     // failed part: no resume can clear a missing library or a path dependency.
     assert!(!tool_invoked_and_failed(&err));
 }
+
+/// #1129: a preview row's detail is client text, and the report calls the work an inspection.
+#[test]
+fn a_preview_row_says_it_was_found_during_this_inspection() {
+    let with_message = super::parsers::preview_finding(
+        "me/api",
+        ScanTool::Ruff,
+        "q.py",
+        12,
+        "S608",
+        "warning",
+        "Possible SQL injection",
+    );
+    assert_eq!(
+        with_message.detail,
+        "Possible SQL injection (found by ruff during this inspection; not yet part of the CI \
+         pipeline)."
+    );
+    let bare = super::parsers::preview_finding(
+        "me/api",
+        ScanTool::Ruff,
+        "q.py",
+        12,
+        "S608",
+        "warning",
+        "",
+    );
+    assert_eq!(
+        bare.detail,
+        "Found by ruff during this inspection (S608). This check has not yet been added to the CI \
+         pipeline, so it does not block builds on its own yet."
+    );
+}
