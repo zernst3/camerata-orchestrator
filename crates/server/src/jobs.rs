@@ -641,13 +641,16 @@ impl JobStore {
     }
 
     /// The stop of job `id` is over (its body has ended and let go of the run's lock): a job that
-    /// reads `"stopping"` now reads `"cancelled"`. True when it switched.
+    /// reads `"stopping"` now reads `"cancelled"`, and the tests' end hooks see it under the same
+    /// lock as the change (#942). True when it switched.
     fn stopping_to_cancelled(&self, id: &str) -> bool {
         let mut switched = false;
         self.with(id, |job| {
             if job.status == job_status::STOPPING {
                 job.status = job_status::CANCELLED.to_string();
                 switched = true;
+                // Under the same lock as the change, so no reader sees the end before the hooks did.
+                self.ended(id, job);
             }
         });
         switched
@@ -666,25 +669,20 @@ impl JobStore {
         };
         let report = *report;
         let now_ms = now_epoch_ms();
-        let mut applied = false;
         self.with(id, |j| {
-            if job_status::is_stopped(&j.status) {
-                return;
+            if j.status != "cancelled" {
+                j.status = "done".to_string();
+                j.report = Some(report);
+                j.batch_id = None; // batch completed — id no longer informative
+                j.stage_progress = None;
+                // ROUTES-5: stamp completion time so latest_deep_report can pick the newest
+                // deep report within a project deterministically (not by HashMap order).
+                j.completed_at_ms = Some(now_ms);
             }
-            applied = true;
-            j.status = "done".to_string();
-            j.report = Some(report);
-            j.batch_id = None; // batch completed — id no longer informative
-            j.stage_progress = None;
-            // ROUTES-5: stamp completion time so latest_deep_report can pick the newest
-            // deep report within a project deterministically (not by HashMap order).
-            j.completed_at_ms = Some(now_ms);
+            // Under the same lock as the change, so no reader sees the end before the hooks did.
+            self.ended(id, j);
         });
-        // A stopped job reads its end when its stop is over, not here (#947).
-        if applied {
-            self.release_preview_corpus(id);
-            self.ended(id);
-        }
+        self.release_preview_corpus(id);
     }
 
     /// Fail the job with a reason.
@@ -697,19 +695,15 @@ impl JobStore {
         else {
             return;
         };
-        let mut applied = false;
         self.with(id, |j| {
-            if job_status::is_stopped(&j.status) {
-                return;
+            if j.status != "cancelled" {
+                j.status = "failed".to_string();
+                j.message = Some(message);
             }
-            applied = true;
-            j.status = "failed".to_string();
-            j.message = Some(message);
+            // Under the same lock as the change, so no reader sees the end before the hooks did.
+            self.ended(id, j);
         });
-        if applied {
-            self.release_preview_corpus(id);
-            self.ended(id);
-        }
+        self.release_preview_corpus(id);
     }
 
     /// Fail the job because its start was refused on a rule library that did not load in full
