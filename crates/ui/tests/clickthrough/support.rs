@@ -1971,7 +1971,29 @@ if (!window.__layoutProbe) {
     const r = el.getBoundingClientRect();
     return [r.left, r.top, r.width, r.height].map(Math.round).join(',');
   };
+  // Which element of the tree's list changed height (the list is above the pane, so a change
+  // there moves it): one line per element, naming it and its heights before and after.
+  const heights = new Map();
+  const listChanges = () => {
+    const out = [];
+    const els = document.querySelectorAll('.tree-left > *, .tree-region > *, .tree-region tr, .tree-region .tree-node');
+    for (const el of els) {
+      const h = Math.round(el.getBoundingClientRect().height);
+      const was = heights.get(el);
+      if (was !== undefined && was !== h) {
+        const name = el.tagName + '.' + String(el.className).split(' ').slice(0, 3).join('.');
+        out.push(name + ' "' + (el.textContent || '').trim().slice(0, 40) + '" ' + was + '->' + h);
+      }
+      heights.set(el, h);
+    }
+    return out;
+  };
   const frame = () => {
+    for (const change of listChanges()) {
+      if (window.__layout.length < 200) {
+        window.__layout.push(Math.round(performance.now() - t0) + 'ms LIST ' + change);
+      }
+    }
     const pane = document.querySelector('.site-detail');
     const now = 'pane ' + box(pane) + ' confirmed ' + box(document.getElementById('site-detail-decide-confirmed')) +
       ' merge ' + box(document.querySelector('.site-detail-merge')) +
