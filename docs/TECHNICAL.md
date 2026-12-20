@@ -7893,7 +7893,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | Command | What it does | Exit codes |
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). A `--repo` inside a repository is refused before the key lookup, naming the root, as for `inspect` (#995). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
-| `camerata run outside [--json]` | List the saved command line runs that sit outside every project (#906): no project records or lists them and none was imported. Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
+| `camerata run outside [--json]` | List the saved command line runs that sit outside every project (#906): no project records or lists them and none was imported. Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands; a run whose record cannot be read but that keeps a session list prints as "run record could not be read" (#997). The list is not counted, searched or filtered (the app's table does that, #1135). Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. A folder inside a repository is refused, naming the root ("<folder> is inside the repository at <root>, not its root. Run again with camerata count <root>", #995). | |
@@ -10358,13 +10358,22 @@ use first, so each row is one `delete_run_sessions` finds) and keeps a run start
 line (origin `Cli` or `Repeatability`) that records no project, that no project lists
 (`routes::run_belongs_to_project` false for every project, the inspections list's own test) and
 that `InspectionStore::find_run` does not find. A row carries the date, repositories, recorded
-backend (`backend_label`), origin, status and `SessionFiles`: `None` (no list), `Listed { listed,
+backend (`backend_label`), origin (`None`, and absent on the wire, for an unreadable run), status
+(`OutsideStatus`: the run's state, or `Unreadable`) and `SessionFiles`: `None` (no list), `Listed { listed,
 left }` (`left` counts the listed ids found in `present_session_ids`, which walks the Claude Code
 folder once per list with `purge::find_session_paths`'s rules: real project folders only, a plain
 `<id>.jsonl` file or a real `<id>` sidecar folder; `None` with no Claude Code folder) or
 `Unreadable` (a damaged list, never read as empty), with the one sentence
 (`session_files_line`) the app and the command line both print. `can_delete_source` is a list and
-not live; `can_import` is a `Cli` run not live (a repeatability pass has no report). Routes:
+not live; `can_import` is a `Cli` run not live (a repeatability pass has no report). A run folder
+whose `run.json` cannot be read (damaged, another layout version, or gone) but that keeps a session
+list is listed by `unreadable_row` (#997): id is the folder's name (it must be a run id), `started`,
+`repos` and `backend` are empty, `origin` is `None`, status `Unreadable`, `can_import` false and
+`can_delete_source` true unless a process holds the run; a folder with no list, or one the app
+imported, is left out. `delete_run_sessions` finds such a run (`find_run_dir` accepts a folder with
+a record or a session list) and deletes the sessions its list names; it skips the "belongs to a
+project" check only because the record that would say so cannot be read, and still refuses an
+imported run and a locked one. Dated rows come first, newest first, then the undated. Routes:
 `GET /api/inspections/outside`, and `POST /api/inspections/:id/import` (`import_outside_run`: the
 command line's `run_import::import_cli_run` on the app's own state, the run folder found in the
 same state folders, refusals with their `ImportRefusal::code` in the app's words
@@ -10375,18 +10384,34 @@ advice). The body is read as bytes: empty names no project, anything else must p
 `ImportBody` (`deny_unknown_fields`) or the route answers 400 `bad_request` and writes nothing, so
 a body that names a project is never read as one that names none. `camerata run outside [--json]` prints the same rows
 (`list_outside_runs_here`, `render_text`). The app shows them on the Projects home
-(`crates/ui/src/cockpit/outside_runs.rs`, `OutsideRunsPanel`), each row with the saved runs'
-`RunDeleteSource` (its `on_removed` makes the panel read the list again, and the row keeps its
-result line) and `RunImport` (its project choice is reset when it opens and on Cancel, and the
-select is bound to it). A run no project holds can only be refused here; the import that goes
+(`crates/ui/src/cockpit/outside_runs.rs`, `OutsideRunsPanel`) in one table (#1135): a
+`CamerataTable` (the console's chorale table, chorale-dioxus 0.3.0 as is) with the columns When,
+Folders or repositories, Status (badge), Backend, Session files (an integer, so it sorts as a
+number) and the actions, 50 rows a page (`view::PAGE_SIZE`, set on the `TableState`), selection on
+and every column but the actions sortable. What the table shows is decided in
+`camerata_ui_core::outside_runs::view` (pure, unit tested, no renderer): `OutsideQuery`
+(search, one status, one backend; the default is the complete runs), `visible` (filter, then newest
+first, undated last), `count_line` ("12 complete runs, 140 in all"), `backend_options`,
+`bulk_delete_plan` (of the selected ids only those still in the shown rows that offer Delete
+source; a selected row with no session is `skipped`), `delete_confirm_line` (one sentence for one
+or many, with the count) and `bulk_result_line`. The panel feeds the table `visible`'s rows with
+`set_rows` whenever the list or the query changes, which also clears the selection, so a row the
+filter hides is never deleted; chorale sorts and pages them. Each row's actions cell is
+`OutsideRowActions`, which reads the panel's `OutsideCtx` (a table cell renderer cannot hold the
+panel's signals): "Delete source" opens the one confirmation above the table (the same block serves
+one row and the bulk button), and `RunImport` (its project choice is reset when it opens and on
+Cancel, and the select is bound to it) is on a complete run only. A confirmed delete posts
+`/api/inspections/:id/delete-source` once per run, one after the other, then reads the list again. A run no project holds can only be refused here; the import that goes
 through is on the project's Inspection screen: `InspectionSummary.can_import` (origin `Cli`, not
 live; cleared by `GET /api/inspections` for a run already imported) puts the same `RunImport`, with
 the project fixed to the open one (`SavedInspections.project_id`), on the run's row, under
 **Saved runs with Claude Code session files** or, for a run with no sessions,
 `Offer::importable` ("Command line runs to import into this project"). Tests:
-`client_source/outside_runs_tests.rs`,
+`client_source/outside_runs_tests.rs`, `client_source/outside_unreadable_tests.rs`,
 `run_import/tests/app_import.rs`, `crates/cli/tests/run_outside_e2e.rs`,
-`crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`. Each `camerata repeatability` pass on the Claude Code backend is such a
+`crates/ui-core/src/outside_runs/view/tests.rs`,
+`crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`
+(the 500-run click-through: default view and count, search, status filter, bulk delete). Each `camerata repeatability` pass on the Claude Code backend is such a
 run (#907, origin `Repeatability`).
 `InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
 an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`

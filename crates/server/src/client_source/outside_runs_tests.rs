@@ -13,11 +13,13 @@ use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 use super::delete_project_tests::put_run_covering;
-use super::outside_runs::{list_outside_runs, render_text, OutsideRun, SessionFiles};
+use super::outside_runs::{
+    list_outside_runs, render_text, OutsideRun, OutsideStatus, SessionFiles,
+};
 use super::run_sessions::delete_run_sessions;
 use super::session_list_round2_tests::{list_sessions, session_file, S1, S2, S3};
 use super::test_support::{fixture, report_at, Fx, REPO};
-use crate::run_store::{InspectionStatus, RunOrigin};
+use crate::run_store::RunOrigin;
 
 /// A saved run with no project that inspected `name` in the folder `dir`, started from `origin`
 /// on `backend`. Returns its `run.json`.
@@ -75,8 +77,8 @@ async fn a_command_line_run_over_a_folder_in_no_project_is_listed_with_its_backe
     assert!(!got.started.is_empty());
     assert_eq!(got.backend, "cli");
     assert_eq!(got.backend_label, "Claude Code subscription");
-    assert_eq!(got.origin, RunOrigin::Cli);
-    assert_eq!(got.status, InspectionStatus::Complete);
+    assert_eq!(got.origin, Some(RunOrigin::Cli));
+    assert_eq!(got.status, OutsideStatus::Complete);
     assert_eq!(
         got.session_files,
         SessionFiles::Listed {
@@ -127,7 +129,7 @@ async fn only_runs_no_project_lists_are_listed() {
 
     assert_eq!(ids(&runs), vec!["run-bbbbbbbbbbb6", "run-bbbbbbbbbbb5"]);
     let pass = row(&runs, "run-bbbbbbbbbbb5");
-    assert_eq!(pass.origin, RunOrigin::Repeatability);
+    assert_eq!(pass.origin, Some(RunOrigin::Repeatability));
     assert!(
         !pass.can_import,
         "a repeatability pass has no report to import"
