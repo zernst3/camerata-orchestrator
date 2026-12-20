@@ -288,6 +288,20 @@ Nothing merges on a light run alone: the gate branch runs the full suite before 
 The `govern` job's decision (which jobs block, and the heavy jobs) is `scripts/ci-govern.sh`, tested with
 fixtures by `scripts/test-ci-govern.sh`.
 
+## The runner pool (#1569)
+
+Every hosted job of the account (builds, checks, reviews, the autopilot, the merge gate) shares one
+pool of 20 concurrent jobs on the GitHub Free plan, whatever the runner label. The measured load, how
+it is shared and the bound on the check workflows are in [PIPELINE_MODES.md](PIPELINE_MODES.md):
+
+- the full suite's tests run in 2 partitions, which saves 2 jobs a run;
+- the lanes (repository variable `RUNNER_LANES` set to `on`) keep the check workflows to 11 jobs at
+  once, which with 4 agent builds and the cache warm leaves 4 runners for the control jobs. They are
+  off until the owner turns them on, because they cost throughput.
+
+An agent build counts against the same 20. The autopilot (on `main`) starts at most
+`AUTOPILOT_MAX_BUILDS` builds and holds new dispatches while `AUTOPILOT_HEAVY_CAP` heavy runs are live.
+
 ## Tests
 
 `scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh` and `scripts/test-red-first.sh` run in the Script tests

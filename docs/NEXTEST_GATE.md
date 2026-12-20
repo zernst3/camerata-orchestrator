@@ -28,9 +28,15 @@ or filtered out. Only the runner and the scheduling change.
   (`feat/gate-*`), the integration branch and `main` keep every run, because the push gate waits on that exact run. A push to a
   cloud builder branch (`claude/**`, `cloud/**`) runs the light set, not the full suite; see
   [The light set on cloud builder branches](#the-light-set-on-cloud-builder-branches) (#1047).
+- **Two partitions (#1569).** Each partition job spends about 6.2 minutes on setup (free disk
+  space 1.8, system packages 0.4, the archive download 3.7) before 13.4 minutes of tests (medians
+  of 12 full runs, 2026-12-20). With four partitions they ended near minute 36 while the long tests
+  ended near minute 47, so the split bought no wall time and cost 2 jobs and about 12 job-minutes a
+  run on a 20-job account pool. Two partitions of about 33 minutes end with the long tests (the run
+  is about 2.5 minutes longer at most).
 - **CI.** `.github/workflows/ci.yml` runs each gate as its own job, in parallel. One `build` job
-  compiles the test binaries once (`cargo nextest archive`), four `test` jobs each run a
-  quarter of them from that archive (`--partition count:i/4`), and a `test-long` job runs the two
+  compiles the test binaries once (`cargo nextest archive`), two `test` jobs each run half of
+  them from that archive (`--partition count:i/2`; four until #1569, see below), and a `test-long` job runs the two
   very long tests, one runner each (the partitions exclude them by exact name, so every test runs exactly
   once). The `verify-tests` job proves it: `scripts/compare-test-lists.sh` checks the JUnit files
   of every shard against the names a plain `cargo test -- --list` prints, minus `#[ignore]`d
