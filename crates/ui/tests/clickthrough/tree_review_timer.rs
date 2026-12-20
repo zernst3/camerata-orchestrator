@@ -9,17 +9,19 @@
 //! The timer's clocks run on real time, moved forward at once by `Stack::move_review_clock`, so a
 //! known stretch of work sits before each decision and ten idle minutes take no time to pass.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use camerata_api_types::decisions::DecisionState;
+use camerata_api_types::review_view::SiteRow;
+use camerata_ui_core::tree::batch::batch_plan;
+use camerata_ui_core::tree::is_outlier;
 use headless_chrome::protocol::cdp::Emulation;
 use serde_json::Value;
 
 use super::queue_headers::{reach_saved_queue, QUEUE_CONTROLS};
 use super::support::{self, Stack};
-use super::{node_path_of, open_subgroup, token, Model};
-
-/// The rule whose sub-group the tests decide in, and its one sub-group.
-const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
+use super::{open_subgroup, token};
 
 /// The timer's state text, on the Tree lane's strip.
 const STATE: &str = ".review-strip .progress-timer-state";
@@ -71,53 +73,128 @@ fn decision_ms(log: &Value, key: &str) -> Option<u64> {
     log["review_rows"][key]["review_decision_ms"].as_u64()
 }
 
-/// The undecided, unheld, non-outlier site of [`RULE`] the single-row decision is made on, as
-/// (path, line).
-fn plain_site(model: &Model) -> (String, u64) {
-    let held = model.held();
-    let prior = model.prior_states();
-    let outliers = model.outliers();
-    let id = model
-        .subgroup_of_rule(RULE)
-        .into_iter()
-        .find(|m| !held.contains(m) && !prior.contains_key(m) && !outliers.contains(m))
-        .expect("the rule has a plain undecided row");
-    let site = model.site(&id);
-    (
-        site["path"].as_str().unwrap().to_string(),
-        site["line"].as_u64().unwrap(),
-    )
+/// Where the tests decide: a sub-group of the seeded inspection, one plain row in it, and the
+/// outliers its Confirm all ticks in. Picked from what the server holds when the test runs, so a
+/// change to the seed's prior decisions or held rows moves the pick and not the test.
+struct Pick {
+    category: String,
+    rule: String,
+    sub: String,
+    /// How many sites the sub-group holds.
+    rows: usize,
+    /// The plain row the single decision is made on, as `path:line`, and its site key.
+    place: String,
+    key: String,
+    /// How many outliers the sub-group shows a tick box for; the test ticks every one in.
+    outliers: usize,
 }
 
-/// The site key the server gives the site at `path:line` under `sub`.
-fn site_key_at(stack: &Stack, sub: &str, path: &str, line: u64) -> String {
-    let page = support::get_json(&format!("{}/review/sites?node={sub}&limit=500", stack.api));
-    page["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["path"] == path && r["line"] == line)
-        .and_then(|r| r["site_key"].as_str())
-        .expect("the site's key")
-        .to_string()
+/// A row a button in its detail decides at once: no decision (not even a stale one), not held,
+/// not an outlier, alone at its place, not thrown out or merged, and nothing the gate needs
+/// decided on the row itself.
+fn is_plain(row: &SiteRow) -> bool {
+    row.decision.is_none()
+        && row.stale_decision.is_none()
+        && row.new_since_decision.is_none()
+        && row.merged_into.is_none()
+        && row.held.is_none()
+        && row.carried_by.is_none()
+        && row.carries.is_empty()
+        && row.place_id.is_empty()
+        && row.thrown_out_reason.is_none()
+        && !row.needs_own_decision
+        && !row.decided_alone
+        && !is_outlier(row)
 }
 
-/// Open the rule's sub-group and put the cursor on the row at `path:line` (its detail opens).
-fn open_row(stack: &Stack, path: &str, line: u64) -> String {
-    let (cat, rule_node, sub, rows) = node_path_of(stack, RULE, path, line);
-    open_subgroup(stack, &cat, &rule_node, &sub, rows);
-    let place = format!("{path}:{line}");
-    stack.click(".site-row .col-loc", &place);
+/// The first sub-group (in the tree's order, under a rule under a category) with a plain row to
+/// decide alone and a group decision to make after it: the Confirm all the Tree plans for the
+/// sub-group, every outlier ticked in and that row decided, covers at least two rows. The row
+/// decided alone is one whose `path:line` no other row of the sub-group contains, so a click on
+/// its location lands on it.
+fn pick(stack: &Stack) -> Pick {
+    let tree = support::get_json(&format!("{}/review/tree", stack.api));
+    let nodes = tree["nodes"].as_array().expect("nodes");
+    let parent_of = |id: &str| -> Option<String> {
+        nodes
+            .iter()
+            .find(|n| n["id"] == id)
+            .and_then(|n| n["parent"].as_str())
+            .map(str::to_string)
+    };
+    let mut looked: Vec<String> = Vec::new();
+    for sub in nodes.iter().filter(|n| {
+        n["id"].as_str().is_some_and(|id| id.starts_with("sub:"))
+            && !n["thrown_out"].as_bool().unwrap_or(false)
+    }) {
+        let id = sub["id"].as_str().unwrap();
+        let Some(rule) = parent_of(id).filter(|r| r.starts_with("rule:")) else {
+            looked.push(format!("{id}: not under a rule"));
+            continue;
+        };
+        let Some(category) = parent_of(&rule).filter(|c| parent_of(c).is_none()) else {
+            looked.push(format!("{id}: {rule} is not under a top-level category"));
+            continue;
+        };
+        let page = support::get_json(&format!("{}/review/sites?node={id}&limit=500", stack.api));
+        let rows: Vec<SiteRow> =
+            serde_json::from_value(page["rows"].clone()).expect("the sub-group's rows");
+        let place = |r: &SiteRow| format!("{}:{}", r.path, r.line);
+        let ticked: BTreeSet<String> = rows
+            .iter()
+            .filter(|r| is_outlier(r))
+            .map(|r| r.site_key.clone())
+            .collect();
+        let found = rows.iter().filter(|r| is_plain(r)).find_map(|row| {
+            let here = place(row);
+            if rows.iter().filter(|o| place(o).contains(&here)).count() != 1 {
+                return None;
+            }
+            let rest: Vec<SiteRow> = rows
+                .iter()
+                .filter(|o| o.site_key != row.site_key)
+                .cloned()
+                .collect();
+            let plan = batch_plan(id, &DecisionState::Confirmed, &rest, &ticked);
+            (plan.keys.len() >= 2).then_some((row, here))
+        });
+        match found {
+            Some((row, here)) => {
+                return Pick {
+                    category,
+                    rule,
+                    sub: id.to_string(),
+                    rows: rows.len(),
+                    place: here,
+                    key: row.site_key.clone(),
+                    outliers: ticked.len(),
+                }
+            }
+            None => looked.push(format!(
+                "{id}: {} rows, {} plain, none with a group decision of two rows after it",
+                rows.len(),
+                rows.iter().filter(|r| is_plain(r)).count()
+            )),
+        }
+    }
+    panic!(
+        "the seeded inspection has no sub-group with a plain row and a group decision after it:\n{}",
+        looked.join("\n")
+    );
+}
+
+/// Open the picked sub-group and put the cursor on its plain row (its detail opens).
+fn open_row(stack: &Stack, at: &Pick) {
+    open_subgroup(stack, &at.category, &at.rule, &at.sub, at.rows);
+    stack.click(".site-row .col-loc", &at.place);
     stack.wait_for(
         "the row's detail",
         "T.count('.site-detail-actions .pane-dispose') > 0",
     );
-    sub
 }
 
 #[test]
 fn a_row_and_a_group_decided_in_the_tree_save_their_review_time_and_undo_takes_it_back() {
-    let model = Model::load();
     let stack = open_tree();
     assert_eq!(
         stack.text(STATE).trim(),
@@ -127,10 +204,10 @@ fn a_row_and_a_group_decided_in_the_tree_save_their_review_time_and_undo_takes_i
 
     // One row: the cursor on it opens its group and starts the timer; six seconds of work, then
     // Confirmed in its detail.
-    let (path, line) = plain_site(&model);
-    let sub = open_row(&stack, &path, line);
+    let at = pick(&stack);
+    let (sub, row_key) = (at.sub.clone(), at.key.clone());
+    open_row(&stack, &at);
     stack.wait_text(STATE, "Review timer running");
-    let row_key = site_key_at(&stack, &sub, &path, line);
     stack.move_review_clock(6_000);
     stack.click(".site-detail-actions .pane-dispose", "Confirmed");
     stack.wait_for("the undo bar", "T.has('.tree-undo-dock', 'Undo')");
@@ -144,14 +221,17 @@ fn a_row_and_a_group_decided_in_the_tree_save_their_review_time_and_undo_takes_i
     );
     assert_eq!(log["review_rows"][&row_key]["reviewed_by"], "operator");
 
-    // A group: Confirm all on the sub-group, its two outliers ticked in (one is held and stays
-    // out), nine seconds of work before it.
-    for _ in 0..2 {
+    // A group: Confirm all on the sub-group, every outlier ticked in (a held one stays out), nine
+    // seconds of work before it.
+    for _ in 0..at.outliers {
         stack.click(".site-row .col-tick input:not(:checked)", "");
     }
     stack.wait_for(
-        "both ticks to stick",
-        "T.count('.site-row .col-tick input:checked') === 2",
+        "every tick to stick",
+        &format!(
+            "T.count('.site-row .col-tick input:checked') === {}",
+            at.outliers
+        ),
     );
     stack.click(
         &format!(".tree-node[data-node=\"{}\"] .tree-label", token(&sub)),
@@ -252,12 +332,11 @@ fn a_row_and_a_group_decided_in_the_tree_save_their_review_time_and_undo_takes_i
 
 #[test]
 fn idle_minutes_in_the_tree_are_not_counted() {
-    let model = Model::load();
     let stack = open_tree();
-    let (path, line) = plain_site(&model);
-    let sub = open_row(&stack, &path, line);
+    let at = pick(&stack);
+    let row_key = at.key.clone();
+    open_row(&stack, &at);
     stack.wait_text(STATE, "Review timer running");
-    let row_key = site_key_at(&stack, &sub, &path, line);
 
     // Ten minutes with no key or click: the timer pauses by itself, and says why.
     stack.move_review_clock(600_000);
