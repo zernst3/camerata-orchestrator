@@ -2045,6 +2045,8 @@ report disclaimer and the PDF footer say "not an assurance" where they said "not
 certification", the Deep tier's stage is "Deep security review" (the app's tier label, its report viewer and
 its stage name `STAGE_DEEP` say the same), and the review tree labels the
 `arch-conformance` category "Architecture" as the PDF already did (its stored key is unchanged).
+The count surfaces drift test reads today's corpus version as the snapshot's own, since a rule
+wording change moves the corpus version (a provenance hash) and no count.
 
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 
@@ -5404,13 +5406,14 @@ warn tier (`GateReport::is_clean`). An internal package released with `release_i
 (`allow_incomplete` in `gate_report`) skips the checks that wait on a reviewer or on client facing
 text: reviewer decision on unverified evidence (7), on restored findings (9), on split-out problems
 (10), on flagged findings (11), on critical and unsure findings (12), on split rules (17), the junk
-content part of finding content (6), client text style (19), framework claim words (20) and the
-incomplete run refusal inside the manifest check (14). It still applies secrets, dataset set,
-dataset parity, row parity, counts, the
+content part of finding content (6), client text style (19), and the incomplete run refusal inside the
+manifest check (14). It still applies secrets, dataset set, dataset parity, row parity, counts, the
 tool claim part of finding content, decision records behind merged rows (8), confidentiality marking,
 the rest of the manifest check, provenance (with the rule that an internal README carries the
 provenance lines), unsynced reviewer changes (16), one fix per row, internal notes kept out and
 operator paths kept out.
+
+An internal package also skips framework claim words (20).
 
 **A rule corpus that did not load in full (#628).** Before anything is built,
 `build_product_package` refuses an inspection whose rule corpus did not load in full when it started:
