@@ -134,10 +134,12 @@ fn collapse_all_closes_every_group_and_expand_all_opens_them() {
 pub const QUEUE_CONTROLS: Seed = Seed::variant("base").then(save_the_inspection);
 
 fn save_the_inspection(project: &SeededProject) {
+    // The deviation rows are medium: the header's Confirm all is a group action, and a group
+    // action leaves a major row (critical or high) for a decision of its own (#1133).
     let deviation = |line: u32| {
         json!({
             "repo": "acme/portal", "path": "src/api.rs", "line": line, "rule_id": "API-1",
-            "severity": "high", "snippet": format!("route at {line}"), "detail": "A route.",
+            "severity": "medium", "snippet": format!("route at {line}"), "detail": "A route.",
             "status": "active", "kind": "deviation", "deviating_sites": 3,
             "assessed_sites": 40, "convention_label": "URI versioning"
         })

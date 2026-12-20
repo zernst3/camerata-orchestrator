@@ -1,5 +1,5 @@
 {
-  "about": "The clean variant: the base project after the reviewer has released every held row, so the release gate refuses nothing (the two critical secrets nobody had decided get a decision too) and the export panel shows its Export button. Each held row of the base variant gets the decision a reviewer would give it (the row the engine merged gets a recorded merge), and the Engine Check No on sql-11 is given its correction (the verdict is posted again with the correction named, replacing the uncorrected one).",
+  "about": "The clean variant: the base project after the reviewer has released every held row, so the release gate refuses nothing (the two critical secrets and the four highs nobody had decided get a decision too) and the export panel shows its Export button. Each held row of the base variant gets the decision a reviewer would give it (the row the engine merged gets a recorded merge), and the Engine Check No on sql-11 is given its correction (the verdict is posted again with the correction named, replacing the uncorrected one).",
   "decisions": [
     {
       "site": "sql-02",
@@ -35,6 +35,34 @@
       "reason": "the headline is a placeholder but the code is a real concatenation",
       "decided_by": "zach",
       "decided_at": "2026-11-03T10:03:00Z"
+    },
+    {
+      "site": "sql-04",
+      "state": "confirmed",
+      "reason": "the sort column of the request is pasted into the ORDER BY clause",
+      "decided_by": "zach",
+      "decided_at": "2026-11-03T10:06:00Z"
+    },
+    {
+      "site": "sql-08",
+      "state": "confirmed",
+      "reason": "the week number is pasted into the query text",
+      "decided_by": "zach",
+      "decided_at": "2026-11-03T10:07:00Z"
+    },
+    {
+      "site": "auth-04",
+      "state": "confirmed",
+      "reason": "the refund is queued before the role is checked",
+      "decided_by": "zach",
+      "decided_at": "2026-11-03T10:08:00Z"
+    },
+    {
+      "site": "sec-03",
+      "state": "confirmed",
+      "reason": "the storage key is in the source and has to be rotated",
+      "decided_by": "zach",
+      "decided_at": "2026-11-03T10:09:00Z"
     }
   ],
   "merges": [

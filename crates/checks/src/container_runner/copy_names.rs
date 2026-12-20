@@ -60,13 +60,32 @@ pub(super) const KEY_OR_TOKEN_WORDS: &[&str] =
 
 /// The words that name a kind of key or token when they come right before `key`, `keys`, `token`
 /// or `tokens`, or are joined to it (`api_key`, `access_token`, `privatekey`; #1004). The last
-/// six are the product owner's ruling on #1026 (`secret_key.py`, `ssh_key.py`, `jwt_key.ts`,
-/// `client_token.js`, `session_token.py`, `oauth_token.py`). Each word adds false refusals,
+/// six of the first group are the product owner's ruling on #1026 (`secret_key.py`, `ssh_key.py`,
+/// `jwt_key.ts`, `client_token.js`, `session_token.py`, `oauth_token.py`). `encryption` and `id`
+/// are the unlisted kinds from the PR 1033 review (`encryption_key.py`, `id_token.py`), and a
+/// plural qualifier reads as its singular (`sessions_token.py`). Each word adds false refusals,
 /// `client` and `session` most of all; the run names every file left out, says a failed phase
 /// likely broke because of a left-out source file and names the opt-in that lets it back in.
 pub const KEY_QUALIFIERS: &[&str] = &[
-    "api", "access", "auth", "private", "deploy", "signing", "master", "refresh", "bearer",
-    "service", "account", "secret", "ssh", "jwt", "client", "session", "oauth",
+    "api",
+    "access",
+    "auth",
+    "private",
+    "deploy",
+    "signing",
+    "master",
+    "refresh",
+    "bearer",
+    "service",
+    "account",
+    "secret",
+    "ssh",
+    "jwt",
+    "client",
+    "session",
+    "oauth",
+    "encryption",
+    "id",
 ];
 
 /// The key and token words a qualifier names a kind of (see [`KEY_QUALIFIERS`]).
@@ -239,7 +258,7 @@ pub(super) fn meaningful_words<'a>(words: &[&'a str]) -> Vec<&'a str> {
     let mut words = words.to_vec();
     while words
         .last()
-        .is_some_and(|w| COPY_MARKER_WORDS.contains(w) || w.chars().all(|c| c.is_ascii_digit()))
+        .is_some_and(|w| is_one_of(COPY_MARKER_WORDS, w) || w.chars().all(|c| c.is_ascii_digit()))
     {
         words.pop();
     }
