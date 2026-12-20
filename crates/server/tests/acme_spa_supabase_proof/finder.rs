@@ -576,6 +576,25 @@ fn a_missing_recording_reads_as_none() {
 }
 
 #[test]
+fn a_recording_that_reads_back_is_returned() {
+    let path = std::env::temp_dir().join(format!(
+        "camerata-acme-spa-supabase-recording-{}.json",
+        std::process::id()
+    ));
+    let recording = Recording {
+        app_digest: "digest".to_string(),
+        models: vec!["a model".to_string()],
+        rows: Vec::new(),
+    };
+    std::fs::write(&path, serde_json::to_string(&recording).unwrap()).unwrap();
+    let back = read_recording_at(&path).expect("the recording did not read back");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(back.app_digest, "digest");
+    assert_eq!(back.models, vec!["a model".to_string()]);
+    assert!(back.rows.is_empty());
+}
+
+#[test]
 #[should_panic(expected = "exists but does not read")]
 fn a_recording_that_exists_but_cannot_be_read_fails_the_test() {
     // The temporary folder exists and is a directory, so reading it as a file fails with an
