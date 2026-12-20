@@ -105,7 +105,7 @@ set -e
 [ "$status" -eq 2 ] || fail "no identity: exit $status, want 2"
 for want in "CAMERATA_APP_SIGN_IDENTITY is not set, so nothing was built" "Keychain Access" \
     "Create a Certificate" "Self Signed Root" "Code Signing" \
-    'CAMERATA_APP_SIGN_IDENTITY="Camerata Local Signing" scripts/build-app.sh'; do
+    'CAMERATA_APP_SIGN_IDENTITY="Camerata Dev" scripts/build-app.sh'; do
     printf '%s' "$msg" | grep -qF "$want" || fail "no identity: the steps do not say '$want': $msg"
 done
 [ ! -s "$log" ] || fail "no identity: something ran: $(cat "$log")"

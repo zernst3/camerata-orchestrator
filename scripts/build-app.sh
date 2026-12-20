@@ -92,16 +92,17 @@ if [ -z "$identity" ]; then
 build-app: CAMERATA_APP_SIGN_IDENTITY is not set, so nothing was built.
 
 The app is signed with a free self-signed code-signing certificate, so macOS keeps recognising it
-across rebuilds. Make the certificate once, by hand:
+across rebuilds. If you already made the "Camerata Dev" certificate for scripts/sign-dev.sh, use it
+and skip to the build. Otherwise make it once, by hand:
 
   1. Open Keychain Access (Applications > Utilities).
   2. Choose Keychain Access > Certificate Assistant > Create a Certificate.
-  3. Name: Camerata Local Signing. Identity Type: Self Signed Root. Certificate Type: Code Signing.
+  3. Name: Camerata Dev. Identity Type: Self Signed Root. Certificate Type: Code Signing.
      Click Create, then Done. It is saved in your login keychain.
 
 Then build with that name:
 
-  CAMERATA_APP_SIGN_IDENTITY="Camerata Local Signing" scripts/build-app.sh
+  CAMERATA_APP_SIGN_IDENTITY="Camerata Dev" scripts/build-app.sh
 
 The first build may ask once whether codesign may use the certificate's key: choose Always Allow.
 (For a throwaway test build only, CAMERATA_APP_SIGN_IDENTITY=- signs ad hoc: macOS then asks for

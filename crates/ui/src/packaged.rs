@@ -108,6 +108,32 @@ pub fn server_env(packaged: bool) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// The checkout this app was built from: the workspace root, two folders above this crate's
+/// manifest. The server reads its rule library from there in every build (`crates/rules`), so it
+/// is a folder the packaged app already depends on.
+pub fn built_checkout() -> Option<PathBuf> {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+}
+
+/// The folder a packaged app starts its server in: `checkout` when it is a folder that exists.
+/// An app opened from Finder runs in `/`, so a server started there would miss every file it
+/// reads relative to its folder (the shipped `.camerata/features.toml`, which keeps the SOC-2
+/// lens off). `None` for a `cargo run` (the server inherits the developer's folder, as before) and
+/// for a checkout that is gone (the server then starts where the app runs).
+pub fn server_dir(
+    packaged: bool,
+    checkout: Option<&Path>,
+    is_dir: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    if !packaged {
+        return None;
+    }
+    checkout.filter(|dir| is_dir(dir)).map(Path::to_path_buf)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,7 +144,7 @@ mod tests {
             "/Applications/Camerata.app/Contents/MacOS/camerata-ui"
         )));
         assert!(is_bundle_executable(Path::new(
-            "/Users/someone/target/app/Camerata.APP/Contents/MacOS/camerata-ui"
+            "/Users/auditor/target/app/Camerata.APP/Contents/MacOS/camerata-ui"
         )));
     }
 
@@ -146,12 +172,45 @@ mod tests {
     }
 
     #[test]
+    fn a_packaged_app_starts_its_server_in_the_checkout_it_was_built_from() {
+        let checkout = Path::new("/repo");
+        assert_eq!(
+            server_dir(true, Some(checkout), |_| true),
+            Some(PathBuf::from("/repo"))
+        );
+        assert_eq!(
+            server_dir(false, Some(checkout), |_| true),
+            None,
+            "cargo run"
+        );
+        assert_eq!(
+            server_dir(true, Some(checkout), |_| false),
+            None,
+            "the checkout is gone"
+        );
+        assert_eq!(server_dir(true, None, |_| true), None);
+    }
+
+    #[test]
+    fn the_built_checkout_holds_the_rule_library() {
+        let checkout = built_checkout().expect("two folders above the crate");
+        assert!(
+            checkout.join("crates").join("rules").is_dir(),
+            "{checkout:?}"
+        );
+        assert!(
+            checkout.join(".camerata").join("features.toml").is_file(),
+            "{checkout:?}"
+        );
+    }
+
+    #[test]
     fn the_finder_path_gains_the_install_folders_that_exist_in_order() {
-        let home = Path::new("/Users/someone");
+        let home = Path::new("/Users/auditor");
         let present = [
             "/opt/homebrew/bin",
             "/usr/local/bin",
-            "/Users/someone/.local/bin",
+            "/Users/auditor/.local/bin",
         ];
         let got = server_path(
             Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")),
@@ -162,7 +221,7 @@ mod tests {
             got.as_deref(),
             Some(
                 "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:\
-                 /Users/someone/.local/bin"
+                 /Users/auditor/.local/bin"
             )
         );
     }
