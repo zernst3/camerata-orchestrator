@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Fixture tests for scripts/ci-govern.sh (#1448), the decision of the `govern` job: which jobs of a
 # CI run are blocking. Needs jq. The script reads RESULTS (the job results as JSON), MODE (what the
 # scope job answered), EVENT and REF from the environment and exits 1 when a blocking job is not green.

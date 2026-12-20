@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for scripts/ci-install-cargo-deny.sh (#1257). `curl` is stubbed on PATH to copy a
 # small tar.gz that holds a fake `cargo-deny`, so nothing is downloaded. It proves the archive is
 # checked against the pinned SHA-256 before it is unpacked, that a wrong checksum prints the sum
