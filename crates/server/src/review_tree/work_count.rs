@@ -1,4 +1,4 @@
-//! A count of the pair tests the review tree makes, for the scale test (#1174).
+//! A count of the work the review tree makes, for the scale test (#1174).
 //!
 //! The scale test used to hold the time of 30,000 rows to 3.5 times the time of 15,000. A clock
 //! measures how long the test waited for a core as much as what the code costs, so the bound had
@@ -7,18 +7,26 @@
 //! compares each row with every other row shows at once, at any load.
 //!
 //! The count is per thread and exists in test builds only (the same shape as the parse count in
-//! `camerata_checks::extract::highlight`, #994): every call site is behind `#[cfg(test)]`, so a
-//! release build has no counter, no call and no cost.
+//! `camerata_checks::extract::highlight`, #994): every call site is behind `#[cfg(test)]` or the
+//! test-only `scale-counters` feature of `camerata-api-types`, so a release build has no counter,
+//! no call and no cost.
 //!
-//! Scope: two loops are counted, the collapse's follower comparison and the grouping's pair test
-//! (see [`Site`]). Nothing else in the review tree is: not the rest of `group_semantic`, not
-//! `write_links` (its same-line pair loop is skipped for a line with `SAME_LINE_PAIR_CAP` rows or
-//! more, so a constant bounds it), not the tree assembly and not the keying. A quadratic loop in
-//! any of those is guarded only by the 600 s watchdog on each pass in the scale test.
+//! Scope: every review tree stage that loops over rows or pairs has a [`Site`]: the collapse's
+//! follower comparison, the grouping's pair test, the rest of `group_semantic` (its row loops and
+//! the non-pair loops of `cluster_rows`), `write_links`, the tree assembly (`build_tree`,
+//! `resolve_rule_categories`, the Fix merge and the place merge, plus the lookup and export
+//! helpers named on [`Site::TreeAssembly`]) and the keying (`assign_site_keys`,
+//! `backfill_site_keys`, `site_keys_of` and the shared `camerata_api_types::site_key` helpers
+//! `site_keys` and `assign_ordinals` under the `scale-counters` feature). `backfill_site_keys` is
+//! called inside `group_semantic` and `build_tree`, so Keying ticks also come from those stages.
+//! Every tick also counts in the whole-pipeline total at [`TOTAL`].
 //!
-//! The grouping and the collapse run on the calling thread, so a test reads exactly the work its
-//! own call made, whatever else the test binary runs in parallel.
+//! Ticks are manual: a new loop is guarded only if its author adds a tick. The review tree stages
+//! run on the calling thread, so a test reads exactly the work its own call made, whatever else
+//! the test binary runs in parallel.
 
+//! A loop with no tick is guarded only by the 600 s watchdog on each pass in the scale test,
+//! which stops a hang and is never a speed check.
 use std::cell::Cell;
 
 /// The place in the code that makes a comparison. One count per place, so a quadratic loop in one
