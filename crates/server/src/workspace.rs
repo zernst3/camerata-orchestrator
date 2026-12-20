@@ -164,6 +164,20 @@ pub const GIT_NO_REPO_COMMANDS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 /// configuration keys it does not know), so there the setting changes nothing.
 pub const GIT_FOREGROUND_MAINTENANCE: [&str; 2] = ["-c", "maintenance.autoDetach=false"];
 
+/// The one place this crate names the `git` program, with [`GIT_FOREGROUND_MAINTENANCE`] before
+/// the subcommand so a commit or a fetch leaves no detached maintenance run behind (#1226).
+/// [`git_command`] and [`git_blocking_command`] both start from it, so a new call site that uses
+/// either cannot forget the setting (a scan test fails on any other spawn of `git`).
+///
+/// Defined before [`git_command`] so it sits above the first `#[cfg(test)]` item in this file
+/// (`test_seams::on_command` below): the quiet-git scan reads everything from that item onward as
+/// test code, and this spawn is product code.
+fn git_program() -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(GIT_FOREGROUND_MAINTENANCE);
+    cmd
+}
+
 /// THE ONE way this crate starts `git`: in `cwd`, killed if the future is dropped
 /// (ARCH-RESOURCE-LIFECYCLE-1), with the repository-redirecting variables removed
 /// ([`REPO_REDIRECTING_VARS`], and `GIT_CONFIG*` per [`GitEnv`]) and `GIT_OPTIONAL_LOCKS=0` so a
@@ -181,16 +195,6 @@ pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
     cmd.kill_on_drop(true);
     #[cfg(test)]
     test_seams::on_command(&mut cmd, mode);
-    cmd
-}
-
-/// The one place this crate names the `git` program, with [`GIT_FOREGROUND_MAINTENANCE`] before
-/// the subcommand so a commit or a fetch leaves no detached maintenance run behind (#1226).
-/// [`git_command`] and [`git_blocking_command`] both start from it, so a new call site that uses
-/// either cannot forget the setting (a scan test fails on any other spawn of `git`).
-fn git_program() -> std::process::Command {
-    let mut cmd = std::process::Command::new("git");
-    cmd.args(GIT_FOREGROUND_MAINTENANCE);
     cmd
 }
 
