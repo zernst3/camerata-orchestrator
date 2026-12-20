@@ -22,6 +22,7 @@ fn gate() -> Element {
     let screen = use_context_provider(|| Signal::new(CockpitScreen::Projects));
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     use_context_provider(|| Signal::new(None::<ScanReportView>));
+    use_context_provider(|| OpenedOnSavedInspection(Signal::new(false)));
     use_context_provider(|| Signal::new(CockpitView::Stories));
     use_context_provider(|| Signal::new(None::<String>));
     match screen() {
@@ -284,6 +285,91 @@ async fn open_lands_straight_on_a_finished_inspection_with_its_findings_and_revi
     assert!(
         saves.iter().all(|d| d["from_inspection"] == "insp-1"),
         "every save keeps the mark: {saves:?}"
+    );
+}
+
+/// The saved inspections the server lists for the open project: one later run that was
+/// interrupted, with parts left to run here.
+async fn list_an_interrupted_run(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/api/inspections"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "project_id": "p-1",
+            "inspections": [{
+                "id": "run-later", "started": "2026-12-02T10:00:00Z", "repos": ["me/api"],
+                "status": "interrupted", "origin": "cockpit", "remaining_parts": 3,
+                "estimate_usd": 0.2, "resumable_here": true, "reasons": []
+            }]
+        })))
+        .mount(server)
+        .await;
+}
+
+/// #1556: opening on the latest finished inspection does not hide a later run that needs
+/// attention. The saved-runs panel, with **Run what remains**, shows with the results.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_project_opened_on_its_inspection_still_offers_a_later_interrupted_run() {
+    let findings = serde_json::json!([
+        { "repo": "me/api", "path": "src/leak.rs", "line": 9, "rule_id": "R-B",
+          "severity": "critical", "snippet": "leak", "detail": "d", "status": "active",
+          "kind": "defect" },
+    ]);
+    let server = server_with_draft(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "scan": scan_with(&findings),
+        "audit": scan_with(&findings),
+        "audit_adopted": true,
+        "from_inspection": "insp-1",
+    })))
+    .await;
+    list_an_interrupted_run(&server).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(gate);
+    let mut w = Wired::default();
+    open_the_project(&mut vdom, &mut w).await;
+    pump(&mut vdom, &mut w, 1_500).await;
+
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains("id=\"review-open\""),
+        "the inspection's results are on screen: {}",
+        visible_text(&html)
+    );
+    assert!(
+        html.contains("Run what remains"),
+        "the later interrupted run is still offered: {}",
+        visible_text(&html)
+    );
+}
+
+/// The other side of the line above: a draft the operator is working through keeps the screen it
+/// had before #1556. Its own scan is in view, so the saved-runs panel is not shown over it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_operators_own_draft_does_not_show_the_saved_runs_panel_over_its_scan() {
+    let server = server_with_draft(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "scan": scan_with(&serde_json::json!([])),
+    })))
+    .await;
+    list_an_interrupted_run(&server).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(gate);
+    let mut w = Wired::default();
+    open_the_project(&mut vdom, &mut w).await;
+    w.click(&vdom, "continue-onboarding");
+    pump(&mut vdom, &mut w, 1_500).await;
+
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        !html.contains("Continue where you left off"),
+        "the prompt is gone: {html}"
+    );
+    assert!(
+        !html.contains("Run what remains"),
+        "an operator's scan in view hides the panel, as before: {}",
+        visible_text(&html)
     );
 }
 

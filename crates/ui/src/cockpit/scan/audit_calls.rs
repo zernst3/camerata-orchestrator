@@ -943,6 +943,16 @@ pub(crate) struct RuleFileProblemView {
 #[derive(Clone, Copy)]
 pub(crate) struct RuleFileFocus(pub Signal<Option<RuleFileProblemView>>);
 
+/// Whether the scan on the Inspection screen is a saved inspection the project opened on (#1556),
+/// not a scan the operator is working through. The saved-runs panel (an interrupted run to finish,
+/// a command line run to import) stays on screen then: opening on the latest finished inspection
+/// must not hide a later run that needs attention. Provided by the cockpit next to the scan it
+/// describes, so it survives leaving the screen and coming back as the scan does; set when the
+/// screen restores a draft marked `from_inspection`, cleared when a scan of the operator's own
+/// replaces it.
+#[derive(Clone, Copy)]
+pub(crate) struct OpenedOnSavedInspection(pub Signal<bool>);
+
 /// Forget the last start's failure when a new start (or a resume) begins: the failure banner's
 /// message and file, and the Rules screen's band for that file, so no band outlives the start
 /// that showed it.

@@ -527,11 +527,15 @@ pub fn ready_to_inspect(project: &SeededProject) {
         &format!("/api/projects/{id}/client-engagement"),
         &json!({ "client_engagement": false }),
     );
-    // The base seed holds a finished inspection, and a project with one opens on its results
-    // (#1556). An inspection started by a click starts from the setup screen, so the seed starts
-    // over after that inspection, as an operator does before a fresh one: Start over's own route,
-    // on the project, the way the app's dialog calls it.
-    project.post("/api/projects/active", &json!({ "id": id }));
+    start_over(project);
+}
+
+/// Start over after the seed's own finished inspection, as an operator does before a fresh one
+/// (Start over's own route, on the project, the way the app's dialog calls it). The base seed holds
+/// a finished inspection, and a project with one opens on its results (#1556); a test of an
+/// inspection started by a click starts from the setup screen.
+pub fn start_over(project: &SeededProject) {
+    project.post("/api/projects/active", &json!({ "id": project.project }));
     project.post("/api/onboard/draft/clear", &json!({}));
 }
 

@@ -62,9 +62,13 @@ fn copy_clone(from: &Path, to: &Path) {
     }
 }
 
+/// The base seed from the setup screen: its own inspection is behind a Start over (#1556), so the
+/// repository list starts empty.
+const FROM_SETUP: Seed = Seed::variant("base").then(super::support::start_over);
+
 #[test]
 fn a_subfolder_is_refused_with_a_notice_and_use_instead_picks_the_repository_root() {
-    let stack = Stack::open_app(Seed::Base);
+    let stack = Stack::open_app(FROM_SETUP);
     stack.open_project("Acme Portal", &INSPECTION);
     let picked = stack.clone.join("docs/notes");
     std::fs::create_dir_all(&picked).expect("a subfolder");
@@ -100,7 +104,7 @@ fn a_subfolder_is_refused_with_a_notice_and_use_instead_picks_the_repository_roo
 
 #[test]
 fn another_clone_of_a_repository_another_project_uses_asks_first_and_cancel_changes_nothing() {
-    let stack = Stack::open_app(Seed::Base);
+    let stack = Stack::open_app(FROM_SETUP);
     stack.open_project("Acme Portal", &INSPECTION);
     second_project(&stack.server);
     // Making a project opens it on the server. The page is still on Acme Portal, and the server

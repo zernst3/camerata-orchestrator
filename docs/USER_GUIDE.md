@@ -358,7 +358,9 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
   latest when there are several: the **Findings** heading, its kind tabs and the **Review** button,
   with no dialog and no other step (§3a). It goes on opening that way after the review is worked
   on. A finished inspection is not brought back over a **Start over** made after it finished, and
-  not while an inspection of the project is running.
+  not while an inspection of the project is running. A later run that needs attention (an
+  interrupted run with **Run what remains**, or a command line run to import) is still listed above
+  the results.
 - **Export** the open project: a single, **path-free** `camerata-project-<name>.json` containing
   that project's repos (`owner/repo`), ruleset, which repos are onboarded, its settings and the
   Run limits that travel (§17, Limits). It does **not** include local paths, the operator's

@@ -42,6 +42,8 @@ fn api_backend_no_key(project: &SeededProject) {
         &format!("/api/projects/{id}/client-engagement"),
         &json!({ "client_engagement": false }),
     );
+    // From the setup screen: the seed's own inspection is behind a Start over (#1556).
+    super::support::start_over(project);
 }
 
 /// Add the seeded repository, propose rules and press **Inspect code against selected rules**, as

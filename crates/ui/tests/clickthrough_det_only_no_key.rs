@@ -115,6 +115,8 @@ fn a_client_engagement_with_no_key(project: &SeededProject) {
         &format!("/api/projects/{id}/client-engagement"),
         &json!({ "client_engagement": true }),
     );
+    // From the setup screen: the seed's own inspection is behind a Start over (#1556).
+    support::start_over(project);
 }
 
 /// What the failure message says about the run when Review never shows: how many inspections the
