@@ -389,12 +389,12 @@ pub(super) fn preview_finding(
     let severity = severity.as_str();
     let detail = if message.is_empty() {
         format!(
-            "Found by {tool_name} during this scan ({rule_id}). This check has not yet been \
+            "Found by {tool_name} during this inspection ({rule_id}). This check has not yet been \
              added to the CI pipeline, so it does not block builds on its own yet."
         )
     } else {
         format!(
-            "{message} (found by {tool_name} during this scan; not yet part of the CI \
+            "{message} (found by {tool_name} during this inspection; not yet part of the CI \
              pipeline)."
         )
     };

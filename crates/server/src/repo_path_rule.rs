@@ -9,7 +9,9 @@
 //! 2. **Changing a repository's saved local folder is never silent.** The saved folder is one per
 //!    repository on this machine, shared by every project that has the repository. A change to the
 //!    folder another project reads (the saved one, or with nothing saved the workspace's own
-//!    checkout) is refused until the operator confirms it, naming those projects. Nothing is saved
+//!    checkout) is refused until the operator confirms it, naming those projects. A project counts
+//!    when it lists the repository, has it in its saved onboarding draft or has any inspection of
+//!    it (#1160: a project made on the Inspection screen keeps `repos` empty). Nothing is saved
 //!    on a refusal.
 //!
 //! The rule is enforced where a path is saved (`POST /api/repo-path` and the readiness gate's
@@ -21,6 +23,8 @@ use std::path::{Path, PathBuf};
 
 use axum::http::StatusCode;
 use serde_json::json;
+
+use camerata_app_core::project::Project;
 
 use crate::AppState;
 
@@ -210,14 +214,35 @@ pub async fn projects_affected(
         .list()
         .into_iter()
         .filter(|p| Some(p.id.as_str()) != for_project)
-        .filter(|p| {
-            p.repos
-                .iter()
-                .chain(p.onboarded.iter())
-                .any(|r| r.trim().eq_ignore_ascii_case(repo.trim()))
-        })
+        .filter(|p| project_has_repo(state, p, repo))
         .map(|p| p.name)
         .collect()
+}
+
+/// Whether `project` has `repo` (#1160), compared without case. The "never silent" rule protects
+/// every project that relies on the saved folder, so a project counts when ANY of these holds:
+/// its `repos` or `onboarded` list holds the repository, its saved onboarding draft lists it
+/// (`scan.repos`), or any of its inspections audited it. A project made on the Inspection screen
+/// keeps `repos` empty, so the draft and the inspections are what mark it. The rule leans toward
+/// asking: a needless confirm costs a click, a silent change can point a project at the wrong
+/// folder.
+pub fn project_has_repo(state: &AppState, project: &Project, repo: &str) -> bool {
+    let repo = repo.trim();
+    let same = |r: &str| r.trim().eq_ignore_ascii_case(repo);
+    if project
+        .repos
+        .iter()
+        .chain(project.onboarded.iter())
+        .any(|r| same(r))
+    {
+        return true;
+    }
+    let in_draft = state
+        .draft
+        .load(&project.id)
+        .and_then(|d| d.get("scan")?.get("repos")?.as_array().cloned())
+        .is_some_and(|repos| repos.iter().filter_map(|r| r.as_str()).any(same));
+    in_draft || state.inspections.any_audits(&project.id, repo)
 }
 
 /// Whether a new (greenfield) repository named `name` would take over a name already in use: one
@@ -226,13 +251,11 @@ pub async fn projects_affected(
 pub fn greenfield_name_in_use(state: &AppState, name: &str) -> Option<String> {
     let name = name.trim();
     let active = state.projects.active().map(|p| p.id);
-    let listed = state.projects.list().into_iter().any(|p| {
-        Some(&p.id) != active.as_ref()
-            && p.repos
-                .iter()
-                .chain(p.onboarded.iter())
-                .any(|r| r.trim().eq_ignore_ascii_case(name))
-    });
+    let listed = state
+        .projects
+        .list()
+        .into_iter()
+        .any(|p| Some(&p.id) != active.as_ref() && project_has_repo(state, &p, name));
     if state.settings.repo_path(name).is_some() || listed {
         return Some(format!(
             "A repository named {name} is already in use. Choose another name for the new repo."

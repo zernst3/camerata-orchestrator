@@ -538,25 +538,25 @@ pub fn render_pr_markdown(record: &UowEvidenceRecord) -> String {
         record.story_id, record.run_id, record.created_at, record.content_hash
     ));
 
-    // ── Sign-off status ──────────────────────────────────────────────────────
+    // ── Review status ────────────────────────────────────────────────────────
+    // #1107 (PO, 2026-12-12): a person reads "review", never "sign off", and the lines carry no
+    // dash. There is no `Controls satisfied` line: naming compliance controls as "satisfied" is a
+    // framework claim. The record keeps its control mapping; only the client-facing line went.
     if record.is_sign_off_blocked() {
-        out.push_str(":x: **Sign-off BLOCKED** — a critical security finding must be resolved before the architect can approve.\n\n");
+        out.push_str(
+            ":x: **Review blocked:** a critical security finding must be resolved first.\n\n",
+        );
     } else if let Some(so) = &record.sign_off {
         out.push_str(&format!(
-            ":white_check_mark: **Signed off** by `{}` at {} (run `{}`)",
+            ":white_check_mark: **Reviewed** by `{}` at {} (run `{}`)",
             so.by, so.ts, so.run_id
         ));
         if let Some(note) = &so.note {
-            out.push_str(&format!(" — {note}"));
+            out.push_str(&format!(". Note: {note}"));
         }
         out.push_str("\n\n");
-        let control_codes: Vec<&str> = so.controls.iter().map(|c| c.code.as_str()).collect();
-        out.push_str(&format!(
-            "_Controls satisfied: {}_\n\n",
-            control_codes.join(", ")
-        ));
     } else {
-        out.push_str(":hourglass: **Pending sign-off** — architect review required.\n\n");
+        out.push_str(":hourglass: **Waiting for review** by the architect.\n\n");
     }
 
     // ── Scoped security scan ─────────────────────────────────────────────────
@@ -567,7 +567,7 @@ pub fn render_pr_markdown(record: &UowEvidenceRecord) -> String {
             scan.files_scanned,
             scan.total_findings,
             if scan.has_critical {
-                " — **including CRITICAL findings that block sign-off**"
+                ", **including CRITICAL findings that block review**"
             } else {
                 ""
             }
@@ -810,6 +810,10 @@ pub fn scoped_audit(
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+#[path = "evidence_pr_comment_tests.rs"]
+mod pr_comment_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1093,12 +1097,12 @@ mod tests {
     }
 
     #[test]
-    fn render_pending_sign_off_when_no_sign_off() {
+    fn render_waiting_for_review_when_no_sign_off() {
         let r = UowEvidenceRecord::new("S-1", "r-1", "2026-06-20T00:00:00Z");
         let md = render_pr_markdown(&r);
         assert!(
-            md.contains("Pending sign-off"),
-            "must show pending when no sign-off"
+            md.contains("Waiting for review"),
+            "must show waiting when no sign-off"
         );
     }
 
@@ -1113,13 +1117,13 @@ mod tests {
         });
         let md = render_pr_markdown(&r);
         assert!(
-            md.contains("Sign-off BLOCKED"),
+            md.contains("Review blocked"),
             "must show blocked when critical finding"
         );
     }
 
     #[test]
-    fn render_shows_signed_off_by_when_present() {
+    fn render_shows_reviewed_by_when_present() {
         let mut r = UowEvidenceRecord::new("S-1", "r-1", "2026-06-20T00:00:00Z");
         let so = SignOff {
             ts: "2026-06-20T01:00:00Z".to_string(),
@@ -1129,8 +1133,8 @@ mod tests {
         };
         r.set_sign_off(&so);
         let md = render_pr_markdown(&r);
-        assert!(md.contains("Signed off"), "must show signed off");
-        assert!(md.contains("zach"), "must show who signed off");
+        assert!(md.contains("**Reviewed** by"), "must show reviewed");
+        assert!(md.contains("zach"), "must show who reviewed");
     }
 
     #[test]

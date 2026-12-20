@@ -127,6 +127,10 @@ const TOKENS_PER_CANDIDATE: u32 = 80;
 /// The pass name a failed batch is disclosed under (`FailedPass::pass`).
 pub const FAILED_PASS_NAME: &str = "clone-candidate judgment";
 
+/// Why no model judged the candidates when the run made no model call at all. Client text: it
+/// reaches the not-assessed row's `reason_detail` in the package's JSON.
+pub const DETERMINISTIC_ONLY_REASON: &str = "deterministic-only inspection";
+
 /// Resolve the model the clone judge runs on: the caller's explicit pick, else the fast tier's
 /// built-in primary (`camerata_fleet::tier::default_fast_model`, Haiku 5.5). Never the
 /// environment. Never the audit model by default: this is
@@ -219,7 +223,7 @@ pub struct JudgeRequest<'a> {
     /// to the closed question alone.
     pub corpus: Option<&'a camerata_rules::RuleSet>,
     /// Why no model is available, for the not-assessed row (`ai_blocked_reason` or
-    /// "deterministic-only scan"). Unused when a model is given.
+    /// [`DETERMINISTIC_ONLY_REASON`]). Unused when a model is given.
     pub unavailable_reason: &'a str,
 }
 
@@ -683,7 +687,7 @@ fn not_assessed_row(
             format!(
                 "{} candidate site groups for {id} were found by a deterministic search of the \
                  code, but the reviewed assessment that decides which of them are real did not \
-                 run in this scan ({}), so the rule is reported as not assessed rather than \
+                 run in this inspection ({}), so the rule is reported as not assessed rather than \
                  clean.",
                 counts.found, req.unavailable_reason
             ),
@@ -703,7 +707,7 @@ fn not_assessed_row(
             reason,
             unsettled_summary(counts),
             format!(
-                "{} of the {} candidate site groups for {id} were not settled in this scan: \
+                "{} of the {} candidate site groups for {id} were not settled in this inspection: \
                  {}. Those candidates are not reported, so the rule is reported as not fully \
                  assessed rather than clean.",
                 counts.unjudged + counts.over_cap,
@@ -722,7 +726,7 @@ fn not_assessed_row(
     }
     if counts.over_cap > 0 {
         parts.push(format!(
-            "{} were beyond the limit of {CLONE_JUDGE_MAX_PER_RULE} assessed per scan",
+            "{} were beyond the limit of {CLONE_JUDGE_MAX_PER_RULE} assessed per inspection",
             counts.over_cap
         ));
     }
@@ -738,7 +742,7 @@ fn not_assessed_row(
             counts.judged
         ),
         format!(
-            "{} of the {} candidate site groups for {id} were not assessed in this scan: \
+            "{} of the {} candidate site groups for {id} were not assessed in this inspection: \
              {summary}. Those candidates are not reported, so the rule is reported as not fully \
              assessed rather than clean.",
             counts.unjudged + counts.over_cap,
@@ -765,7 +769,7 @@ fn unsettled_clauses(counts: &JudgeCounts) -> Vec<String> {
     }
     if counts.over_cap > 0 {
         clauses.push(format!(
-            "{} were beyond the limit of {CLONE_JUDGE_MAX_PER_RULE} assessed per scan",
+            "{} were beyond the limit of {CLONE_JUDGE_MAX_PER_RULE} assessed per inspection",
             counts.over_cap
         ));
     }
@@ -902,8 +906,8 @@ pub fn partial_skip_reason(counts: &JudgeCounts) -> String {
         String::new()
     };
     format!(
-        "{FAILED_PASS_NAME} incomplete: {} of {} candidate sites were not assessed this scan \
-         (over the limit or no answer){held}",
+        "{FAILED_PASS_NAME} incomplete: {} of {} candidate sites were not assessed in this \
+         inspection (over the limit or no answer){held}",
         counts.coverage_gaps(),
         counts.found
     )
