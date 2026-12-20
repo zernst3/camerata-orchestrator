@@ -4,6 +4,9 @@
 
 #![allow(dead_code)]
 
+#[path = "seen_members.rs"]
+mod seen_members;
+
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -106,6 +109,10 @@ pub async fn call(
     uri: &str,
     body: Option<serde_json::Value>,
 ) -> (StatusCode, String) {
+    let body = match body {
+        Some(v) if method == "POST" => Some(seen_members::with_seen_members(app, uri, v).await),
+        other => other,
+    };
     let mut builder = Request::builder().method(method).uri(uri);
     let body = match body {
         Some(v) => {

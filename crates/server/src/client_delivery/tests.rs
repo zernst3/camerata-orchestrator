@@ -335,6 +335,7 @@ fn clone_on_disk(rig: &Rig, repo: &str) {
     let dir = crate::workspace::repo_dir(std::path::Path::new(&root), repo);
     std::fs::create_dir_all(&dir).unwrap();
     let ok = std::process::Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .args(["init", "-q"])
         .current_dir(&dir)
         .status()

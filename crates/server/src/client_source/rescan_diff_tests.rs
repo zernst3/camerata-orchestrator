@@ -14,6 +14,7 @@ use super::rescan::{changed_paths, parse_name_status_z, parse_porcelain_z};
 /// The system git in `dir`, with the test identity; raw stdout when it succeeds.
 fn system(dir: &Path, args: &[&str]) -> Vec<u8> {
     let out = Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .current_dir(dir)
         .args([
             "-c",

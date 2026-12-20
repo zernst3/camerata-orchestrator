@@ -20,9 +20,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 
-#[cfg(test)]
-use super::JobState;
-use super::{JobStore, ScanReport};
+use super::{JobState, JobStore, ScanReport};
 
 /// The end a job's body asked for while its end was held.
 #[derive(Debug, Clone)]
@@ -120,8 +118,12 @@ impl JobStore {
         EndHookGuard(key)
     }
 
-    /// The job `id` now reads its end: the tests' hooks see it.
-    pub(super) fn ended(&self, id: &str) {
+    /// The job `id` now reads its end: the tests' hooks see it. Called by [`Self::finish`] and
+    /// [`Self::fail`] inside the job store's lock, in the same critical section that writes the
+    /// end, so a reader that sees the end (a test polling the job's status) always finds every
+    /// hook already run (#942: a test that read its hooks' record right after the status could
+    /// miss the last entry). A hook must therefore never call the job store: its lock is held.
+    pub(super) fn ended(&self, id: &str, job: &JobState) {
         #[cfg(test)]
         {
             let key = self.store_key();
@@ -132,14 +134,12 @@ impl JobStore {
                 .filter(|(k, _)| *k == key)
                 .map(|(_, hook)| hook.clone())
                 .collect();
-            if let Some(job) = self.get(id) {
-                for hook in hooks {
-                    hook(id, &job);
-                }
+            for hook in hooks {
+                hook(id, job);
             }
         }
         #[cfg(not(test))]
-        let _ = id;
+        let _ = (id, job);
     }
 }
 
@@ -240,5 +240,37 @@ mod tests {
         );
         store.release_end(&id);
         assert_eq!(*seen.lock().unwrap(), vec!["done".to_string()]);
+    }
+
+    /// #942: the hooks run inside the job store's lock, in the same critical section that writes
+    /// the end, so no reader can see the end before every hook has run. A test that polled the
+    /// status and then read its hook's record once found the last entry missing.
+    #[test]
+    fn the_end_hooks_run_before_any_reader_can_see_the_end() {
+        for end in ["finish", "fail"] {
+            let store = JobStore::new();
+            let id = store.create("scan", None);
+            let lock_held: Arc<Mutex<Vec<bool>>> = Arc::default();
+            let _hook = {
+                let lock_held = lock_held.clone();
+                let watched = store.clone();
+                store.on_end_for_tests(Arc::new(move |_, _| {
+                    lock_held
+                        .lock()
+                        .unwrap()
+                        .push(watched.inner.try_lock().is_err());
+                }))
+            };
+            if end == "finish" {
+                store.finish(&id, report());
+            } else {
+                store.fail(&id, "the tool could not be provisioned");
+            }
+            assert_eq!(
+                *lock_held.lock().unwrap(),
+                vec![true],
+                "{end}: the hook ran once, while the end was still behind the store's lock"
+            );
+        }
     }
 }

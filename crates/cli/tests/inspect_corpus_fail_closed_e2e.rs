@@ -93,6 +93,7 @@ fn repo() -> tempfile::TempDir {
         ],
     ] {
         let out = camerata_test_env::offline_command("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dir.path())
             .args(args)
             .output()

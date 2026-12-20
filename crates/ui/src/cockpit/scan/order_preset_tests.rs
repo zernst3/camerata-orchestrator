@@ -437,6 +437,7 @@ async fn the_decision_transport_maps_refusals_and_failures_and_stamps_the_run() 
     // A server error is not a refusal: the store is unreachable and the change stays queued.
     let boom = transport
         .post(&camerata_api_types::decisions::NewDecisionReq {
+            seen_members: None,
             replaces: None,
             ruling_scope: None,
             scope: Scope::Site,

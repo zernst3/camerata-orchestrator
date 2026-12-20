@@ -3394,6 +3394,9 @@ pub fn prune_runs_in_with(
 }
 
 #[cfg(test)]
+#[path = "run_store/fixture_git_tests.rs"]
+mod fixture_git_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 #[path = "run_store/tree_flagged_tests.rs"]

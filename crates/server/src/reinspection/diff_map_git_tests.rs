@@ -29,6 +29,7 @@ fn with_rename_limit(n: u64) -> Limits {
 /// The system git in `dir` with the test identity, started offline; raw stdout.
 fn git(dir: &Path, args: &[&str]) -> Vec<u8> {
     let out = camerata_test_env::offline_command("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .current_dir(dir)
         .args([
             "-c",

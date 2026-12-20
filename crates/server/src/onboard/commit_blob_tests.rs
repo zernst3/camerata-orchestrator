@@ -35,6 +35,7 @@ fn runtime() -> tokio::runtime::Runtime {
 /// as bytes, when it succeeds.
 fn system(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .current_dir(dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
