@@ -601,6 +601,9 @@ mod rule_snapshots;
 mod state_tests;
 
 #[cfg(test)]
+mod opening_draft_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;

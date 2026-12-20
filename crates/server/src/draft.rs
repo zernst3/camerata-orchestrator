@@ -619,6 +619,66 @@ impl DraftStore {
         }
         self.flush(project_id);
     }
+
+    /// The draft a project with NO draft opens on, when it has a saved inspection that finished
+    /// at `finished_at` (#1556): `build` makes it ([`draft_from_inspection`]), and is called only
+    /// when it is the answer. `None` when:
+    /// - the project has a draft (that draft is the answer, and [`Self::adopt_audit`] gives it a
+    ///   finished run's review);
+    /// - the draft was discarded (Start over, a new scan, completion) at or after `finished_at`:
+    ///   the operator chose to begin again, and the old review is not brought back;
+    /// - a discard stamp exists and either time cannot be read (it cannot be shown the run is
+    ///   newer, so nothing is assumed).
+    ///
+    /// Nothing is stored: the screen that opens the inspection saves it as its own draft.
+    pub fn opening_draft(
+        &self,
+        project_id: &str,
+        finished_at: &str,
+        build: impl FnOnce() -> serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        {
+            let m = self.mem.lock().ok()?;
+            if m.contains_key(project_id) {
+                return None;
+            }
+            let stamp = m
+                .get(CLEARED_KEY)
+                .and_then(|c| c.get(project_id))
+                .and_then(|v| v.as_str());
+            if let Some(stamp) = stamp {
+                match (instant(finished_at), instant(stamp)) {
+                    (Some(done), Some(cleared)) if done > cleared => {}
+                    _ => return None,
+                }
+            }
+        }
+        Some(build())
+    }
+}
+
+/// The draft field naming the saved inspection a draft was opened from (#1556). The app opens such
+/// a project straight onto it: there is no unfinished onboarding to continue or throw away.
+pub const FROM_INSPECTION: &str = "from_inspection";
+
+/// A project's saved inspection as the draft its screen opens on (#1556): the report is both the
+/// scan the screen shows (`scan`: the repos, their stacks and the proposed rules) and the review
+/// (`audit`), exactly as saved. The scan is not trimmed: the screen judges a scan's shape (a scan
+/// with no findings, no file read and a message reads as a refused one), so a trimmed copy could
+/// show a finished inspection as "Scan blocked". `inspection_id` goes in [`FROM_INSPECTION`].
+/// `audit_adopted` marks the review as the inspection's, not the operator's, so a newer run of the
+/// same repos replaces it ([`DraftStore::adopt_audit`]).
+pub fn draft_from_inspection(
+    inspection_id: &str,
+    report: &crate::onboard::ScanReport,
+) -> serde_json::Value {
+    let report = serde_json::to_value(report).unwrap_or(serde_json::Value::Null);
+    serde_json::json!({
+        "scan": report.clone(),
+        "audit": report,
+        "audit_adopted": true,
+        FROM_INSPECTION: inspection_id,
+    })
 }
 
 /// Whether a draft file from before each project had its own (the shared file, its `.bak`, the

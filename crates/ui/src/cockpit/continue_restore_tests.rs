@@ -223,6 +223,70 @@ async fn continue_on_a_draft_that_got_its_review_back_lands_on_the_restored_revi
     );
 }
 
+/// #1556: a project with a finished saved inspection and no draft. The server answers the draft
+/// read with that inspection (`from_inspection`; its own test
+/// `a_finished_inspection_with_no_draft_is_the_draft_the_project_opens_on` pins that half), and
+/// Open lands straight on its Findings and the Review button: no "Onboarding in progress" prompt,
+/// no other step. The screen's save of the draft keeps the mark, so the next Open does the same.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn open_lands_straight_on_a_finished_inspection_with_its_findings_and_review() {
+    let findings = serde_json::json!([
+        { "repo": "me/api", "path": "src/leak.rs", "line": 9, "rule_id": "R-B",
+          "severity": "critical", "snippet": "leak", "detail": "d", "status": "active",
+          "kind": "defect" },
+    ]);
+    let server = server_with_draft(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "scan": scan_with(&serde_json::json!([])),
+        "audit": scan_with(&findings),
+        "audit_adopted": true,
+        "from_inspection": "insp-1",
+    })))
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(gate);
+    let mut w = Wired::default();
+    open_the_project(&mut vdom, &mut w).await;
+    pump(&mut vdom, &mut w, 1_500).await;
+
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        !html.contains("Onboarding in progress"),
+        "no prompt for a finished inspection: {html}"
+    );
+    let text = visible_text(&html);
+    assert!(
+        text.contains("1 repos 1 findings 1 high severity findings"),
+        "the inspection's findings are on screen: {text}"
+    );
+    assert!(text.contains("Findings"), "{text}");
+    assert!(
+        html.contains("id=\"review-open\""),
+        "the Review button is there: {text}"
+    );
+    assert!(
+        toast_messages().is_empty(),
+        "no error toast: {:?}",
+        toast_messages()
+    );
+
+    // The screen saved the draft, and the save keeps the inspection it was opened from.
+    let saves: Vec<serde_json::Value> = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/api/onboard/draft")
+        .filter_map(|r| serde_json::from_slice(&r.body).ok())
+        .collect();
+    assert!(!saves.is_empty(), "the screen saved its draft");
+    assert!(
+        saves.iter().all(|d| d["from_inspection"] == "insp-1"),
+        "every save keeps the mark: {saves:?}"
+    );
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn opening_a_project_whose_draft_cannot_be_read_says_so_and_does_not_pretend_nothing_is_saved(

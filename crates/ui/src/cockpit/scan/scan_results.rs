@@ -555,6 +555,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut custom_rules_w = custom_rules;
     let mut order_preset_w = order_preset;
     let mut draft_loaded = use_signal(|| false);
+    // The saved inspection this screen was opened from (#1556), kept in every save of the draft so
+    // the project goes on opening straight onto it. `None` for a draft the operator's scan began.
+    let mut opened_from = use_signal(|| Option::<String>::None);
     // Set when the saved draft could not be read: nothing is written over it from this screen.
     let mut draft_unreadable = use_signal(|| false);
     // The write-through bridge to the server's decision store. `bridge_ready` is set once the
@@ -637,6 +640,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             );
                         }
                         review_restore.restore(d.review_log.clone());
+                        opened_from.set(d.from_inspection.clone());
                         if d.audit.is_some() {
                             audit_w.set(d.audit);
                         }
@@ -756,6 +760,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 triage_view: tv,
                 order_preset: op,
                 review_log,
+                from_inspection: opened_from.peek().clone(),
             };
             if save_draft {
                 let queue = save_queue.clone();
