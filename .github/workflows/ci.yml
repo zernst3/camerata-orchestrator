@@ -38,6 +38,12 @@ name: CI
 # every job it ran before. The full suite on a cloud branch on demand: put `[full ci]` in the
 # pushed commit's message, or run this workflow by hand on the branch (workflow_dispatch).
 #
+# Pull requests (#1529). A pull request push (opened, synchronize, reopened) runs the light set too,
+# diffed against the PR's base branch: the full suite runs on the merge gate's branch, after a merge
+# and by hand. A paid review of a head that is not an agent's still requires the full suite at the
+# head (scripts/agent-review-gate.sh on main), so a light pull request run never stands in for it. A
+# label starts no CI run. Tested by scripts/test-ci-triggers.sh.
+#
 # Agent branches (#1448). A dispatch on `agent/**` with the input `scope=light` (publish asks for it)
 # gets the same light set; `scope=light` on any other ref is ignored and the run is full. `[full ci]`
 # is ignored on `agent/**` (builders write the messages); there the full suite comes only from a
@@ -53,9 +59,11 @@ on:
     branches: [main, "feat/**", "fix/**", "test/**", "chore/**", "docs/**", "integrate/**", "refactor/**", "perf/**", "release/**", "cloud/**", "claude/**"]
   # A pull request into feat/audit-report-export from one of the branches above already gets a
   # run from its push on the same commit; a second pull_request run doubled the queue on this
-  # account's runner limit (2026-11-30). Pull requests into main keep their own run.
+  # account's runner limit (2026-11-30). Pull requests into main keep their own run: the light set
+  # (#1529). No label type: a run with every job skipped would read as green.
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened]
   # The full suite on demand, on any branch: Actions tab, CI, "Run workflow", pick the branch. A
   # run asked for by hand is never the light set (#1047).
   workflow_dispatch:
@@ -179,14 +187,14 @@ jobs:
       - name: Clippy gate (liveview build)
         run: ./scripts/ci-gate.sh "Clippy gate (liveview build)" cargo clippy -p camerata-ui --all-targets --features liveview-review --locked -- -D warnings
 
-  # Light or full (#1047). Runs only for a push to a cloud builder branch; everywhere else it is
-  # skipped, and a skipped `scope` leaves its outputs empty, so every full suite job runs as
-  # before. scripts/ci-scope.sh answers `full` whenever it cannot work out the changed set, and
+  # Light or full (#1047). Runs only for a push to a cloud builder branch, an agent dispatch with
+  # scope=light and a pull request push (#1529); everywhere else it is skipped, and a skipped `scope`
+  # leaves its outputs empty, so every full suite job runs as before. scripts/ci-scope.sh answers `full` whenever it cannot work out the changed set, and
   # prints the changed files and the crate list into the log and the job summary. The full
   # history is fetched so the merge base with feat/audit-report-export can be found.
   scope:
     name: CI scope (light set or full suite)
-    if: (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/claude/') || startsWith(github.ref, 'refs/heads/cloud/'))) || (github.event_name == 'workflow_dispatch' && inputs.scope == 'light' && startsWith(github.ref, 'refs/heads/agent/'))
+    if: (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/claude/') || startsWith(github.ref, 'refs/heads/cloud/'))) || (github.event_name == 'workflow_dispatch' && inputs.scope == 'light' && startsWith(github.ref, 'refs/heads/agent/')) || (github.event_name == 'pull_request')
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
@@ -213,7 +221,8 @@ jobs:
           CI_SCOPE_REF: ${{ github.ref }}
           CI_SCOPE_MESSAGE: ${{ github.event.head_commit.message }}
           CI_SCOPE_INPUT: ${{ inputs.scope }}
-          CI_SCOPE_BASE: origin/feat/audit-report-export
+          # A pull request is diffed against its own base branch (#1529).
+          CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'origin/feat/audit-report-export' }}
         run: ./scripts/ci-scope.sh "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The light set's tests (#1047): the crates `scope` listed, built and tested in one job with

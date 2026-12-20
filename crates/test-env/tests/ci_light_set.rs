@@ -5,11 +5,13 @@
 //!    allowlist, format and clippy gates (no condition, as before), the `scope` job and the
 //!    changed crates' tests when `scope` answered light.
 //! 2. Every other job runs unless `scope` answered light. `scope` runs only for a push to a
-//!    cloud builder branch, so `feat/gate-*`, the integration branch, `main` and pull requests
-//!    into `main` run every job they ran before, and a `scope` that fails or cannot work out
-//!    the changed set gives the full suite (fail closed).
+//!    cloud builder branch, a `scope=light` dispatch on an agent branch (#1448) and a pull
+//!    request push (#1529: opened, synchronize or reopened; the workflow takes no label event), so
+//!    `feat/gate-*`, the integration branch, `main` and every hand run keep every job they ran
+//!    before, and a `scope` that fails or cannot work out the changed set gives the full suite
+//!    (fail closed).
 //! 3. `govern` still needs every gate it needed before, and trusts a light answer only for a
-//!    push to a cloud builder branch.
+//!    push to a cloud builder branch, an agent branch dispatch or a pull request's merge ref.
 //! 4. Neither the commit message nor a `scope` output is pasted into a command.
 //!
 //! The decision itself (which crates, when full) is `scripts/ci-scope.sh`, tested by
@@ -53,12 +55,13 @@ const BLOCKING_BEFORE: [&str; 13] = [
 
 const NOT_LIGHT: &str = "${{ !cancelled() && needs.scope.outputs.mode != 'light' }}";
 const BUILD_PASSED: &str = "${{ !cancelled() && needs.build.result == 'success' }}";
-/// `scope` runs for a push to a cloud builder branch, or (#1448) for a workflow_dispatch on an
-/// `agent/**` branch that asked for `scope=light`. Nothing else.
+/// `scope` runs for a push to a cloud builder branch, (#1448) for a workflow_dispatch on an
+/// `agent/**` branch that asked for `scope=light`, or (#1529) for a pull request push (the
+/// `pull_request` trigger takes only opened, synchronize and reopened, pinned below). Nothing else.
 const SCOPE_IF: &str = "(github.event_name == 'push' && (startsWith(github.ref, \
      'refs/heads/claude/') || startsWith(github.ref, 'refs/heads/cloud/'))) || \
      (github.event_name == 'workflow_dispatch' && inputs.scope == 'light' && \
-     startsWith(github.ref, 'refs/heads/agent/'))";
+     startsWith(github.ref, 'refs/heads/agent/')) || (github.event_name == 'pull_request')";
 /// The heavy informational jobs (#1448): they run only at the gate (feat/gate-*, main, a pull
 /// request into main or a run asked for by hand), and never in the light set.
 const HEAVY_JOBS: [&str; 3] = ["rehearsal", "export-scale", "strict-frontier"];
@@ -184,8 +187,8 @@ fn every_job_is_in_the_light_set_or_runs_unless_scope_answered_light() {
     assert_eq!(
         job_key(scope, "if").as_deref(),
         Some(SCOPE_IF),
-        "scope may run only for a push to a cloud builder branch or a scope=light dispatch on \
-         an agent branch"
+        "scope may run only for a push to a cloud builder branch, a scope=light dispatch on \
+         an agent branch or a pull request push"
     );
     assert!(
         scope.iter().any(|l| l.trim() == "fetch-depth: 0"),
@@ -230,11 +233,15 @@ fn govern_still_needs_every_gate_and_trusts_light_only_on_a_cloud_branch_push() 
     let script = fs::read_to_string(&script_path)
         .unwrap_or_else(|e| panic!("{} unreadable: {e}", script_path.display()));
     for wanted in [
-        // light is trusted only on a cloud branch push or an agent branch dispatch
+        // light is trusted only on a cloud branch push, an agent branch dispatch or a pull
+        // request's merge ref with a number (#1529)
         r#"if [ "$mode" = light ] && [ "$event" = push ]; then"#,
         "case \"$ref\" in refs/heads/claude/?* | refs/heads/cloud/?*) light=true ;; esac",
         r#"if [ "$mode" = light ] && [ "$event" = workflow_dispatch ]; then"#,
         "case \"$ref\" in refs/heads/agent/?*) light=true ;; esac",
+        r#"if [ "$mode" = light ] && [ "$event" = pull_request ]; then"#,
+        "    refs/pull/*/merge)",
+        "case \"$number\" in '' | *[!0-9]*) ;; *) light=true ;; esac ;;",
         r#"blocking='["paths","ignores","fmt","clippy","scope","changed-crates"]'"#,
         r#"select(. != "scope" and . != "changed-crates")"#,
     ] {
@@ -257,6 +264,9 @@ fn gate_branches_main_and_pull_requests_into_main_keep_their_runs() {
         .collect();
     let pr = on.iter().position(|l| *l == "  pull_request:").unwrap();
     assert_eq!(on[pr + 1], "    branches: [main]");
+    // #1529: a pull request push runs the light set, so the trigger takes no other activity. A
+    // label in particular must start no run: every job would be skipped and govern would read it.
+    assert_eq!(on[pr + 2], "    types: [opened, synchronize, reopened]");
     assert!(
         on.contains(&"  workflow_dispatch:"),
         "the full suite on demand needs workflow_dispatch"

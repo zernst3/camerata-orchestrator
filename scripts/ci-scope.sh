@@ -18,7 +18,9 @@
 #   CI_SCOPE_MESSAGE  the pushed head commit's message
 #   CI_SCOPE_BASE     the branch to diff against (default origin/feat/audit-report-export)
 #
-# The light set is only for a push to a cloud builder branch (`claude/**` or `cloud/**`). Its
+# The light set is only for a push to a cloud builder branch (`claude/**` or `cloud/**`), a
+# dispatch with scope=light on `agent/**` (#1448) and a pull request push, whose ref is
+# `refs/pull/<number>/merge` and whose base is the PR's base branch (#1529). Its
 # crates are every workspace crate with a file changed since the merge base with the
 # integration branch, every crate that depends on one of them (through normal and build
 # dependencies, transitively) and every crate whose tests use one of them (a dev-dependency).
@@ -76,8 +78,23 @@ if [ "$input" = light ]; then
     *) full "scope=light is only honoured for a dispatch on an agent/** branch, not '${event:-unknown}' on ${ref:-no ref}." ;;
   esac
 fi
-if [ "$agent_light" = no ]; then
-  [ "$event" = push ] || full "this is a '${event:-unknown}' run, not a push."
+# A pull request push (#1529; the workflow starts no pull_request run for a label): the light set on
+# the PR's merge ref, nothing else. The full suite runs on the merge gate's branch, after a merge and
+# by hand, and a paid review of a head that is not an agent's still requires it at the head.
+pr_light=no
+if [ "$agent_light" = no ] && [ "$event" = pull_request ]; then
+  case "$ref" in
+    refs/pull/*/merge)
+      number="${ref#refs/pull/}"; number="${number%/merge}"
+      case "$number" in
+        '' | *[!0-9]*) full "$ref is not a pull request's merge ref (refs/pull/<number>/merge)." ;;
+      esac
+      pr_light=yes ;;
+    *) full "$ref is not a pull request's merge ref (refs/pull/<number>/merge)." ;;
+  esac
+fi
+if [ "$agent_light" = no ] && [ "$pr_light" = no ]; then
+  [ "$event" = push ] || full "this is a '${event:-unknown}' run, not a push or a pull request."
   case "$ref" in
     refs/heads/claude/?* | refs/heads/cloud/?*) ;;
     *) full "$ref is not a cloud builder branch (claude/** or cloud/**)." ;;

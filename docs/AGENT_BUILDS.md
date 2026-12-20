@@ -273,7 +273,8 @@ agent branch.
 | a dispatch on `agent/**` with no input or `scope=full` | the full suite |
 | `scope=light` on any other ref or event | ignored: the run is full |
 | a push to `claude/**` or `cloud/**` | the light set, as before (#1047) |
-| `feat/gate-*`, `main`, a pull request into `main`, any hand-started run | the full suite, with the heavy informational jobs |
+| a pull request push into `main` (opened, synchronize, reopened) | the light set, diffed against the PR's base (#1529) |
+| `feat/gate-*`, `main`, any hand-started run | the full suite, with the heavy informational jobs |
 | a push to `feat/audit-report-export` itself, and every light run | no heavy informational jobs: the full-size rehearsals, the 30,000-row export and strict frontier |
 
 `[full ci]` in a commit message is ignored on `agent/**`: builders write those messages, so the marker
@@ -287,6 +288,31 @@ Nothing merges on a light run alone: the gate branch runs the full suite before 
 
 The `govern` job's decision (which jobs block, and the heavy jobs) is `scripts/ci-govern.sh`, tested with
 fixtures by `scripts/test-ci-govern.sh`.
+
+## When the UI checks run (#1529)
+
+The owner ruled on 2026-12-18 that rounds run light checks only, and the full UI checks run once a
+head is approved and again at the gate. `ui-checks.yml` (about 80 machine-minutes on the small arm64
+pool) therefore starts no run for a pull request opened, pushed to or reopened. It runs:
+
+| When | Run |
+|---|---|
+| a push to a pull request (opened, synchronize, reopened) | none |
+| a person labels the PR `review:approve` (`pull_request` labeled) | the full UI checks at the PR head |
+| the autopilot, once the pre-review of an agent head approved it | dispatched once for that head |
+| the merge gate, on its `feat/gate-*` branch | dispatched, required green before feat moves |
+| a push to `main` or `feat/audit-report-export`, a run started by hand | the full UI checks |
+| any other label | a run with no job, named `UI checks not run: ...` |
+
+A label the workflow token sets starts no workflow, so the paid review's own `review:approve` label
+starts none; on an agent PR the autopilot has already run the UI checks at that head. A run started
+by another label has a concurrency group of its own, so it never cancels a running approval run, and
+the review gate and the autopilot on `main` leave it out of their count. They tell it from its jobs
+(every job skipped), never from its name: a run's name can be a commit message or a PR title. A push after approval starts no run: the next approval of the new head runs the UI checks
+again. What gates is unchanged: the review gate requires the UI checks green at the head before a
+paid review, and the merge gate requires them green on its gate branch. `scripts/test-ci-triggers.sh`
+simulates each event against `ui-checks.yml` and `ci.yml` (with `scripts/workflow-sim.py`) and pins
+these rules, each against a mutant of the file.
 
 ## Tests
 

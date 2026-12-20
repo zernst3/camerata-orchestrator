@@ -21,7 +21,25 @@ name: UI checks (Linux)
 #
 # NOT a required check, and not one of the jobs `govern` (ci.yml) needs (owner, 2026-12-14). The
 # click-throughs become blocking only after the job has been green for about three gates; that is
-# a later owner call.
+# a later owner call. They do gate the review and the merge: the review gate requires a green run at
+# the head before a paid review, and the merge gate requires one on its gate branch.
+#
+# When it runs (#1529; owner, 2026-12-18: rounds run light checks, the full UI suite runs once a head
+# is approved and again at the gate). A push to a pull request (opened, synchronize, reopened) starts
+# NO run: about 80 machine-minutes on the small arm64 pool for every fix round push was most of the
+# queue. It runs:
+#   - when a person labels the PR review:approve (`pull_request` labeled; a label set by the
+#     workflow token starts no workflow, so the review run's own label does not start one);
+#   - when the autopilot dispatches it for an agent head its pre-review approved (once per head);
+#   - on the merge gate's branch (`feat/gate-*`, dispatched by the gate);
+#   - after each merge to main or the integration branch, and when started by hand.
+# Any other label starts a run whose job is skipped. Its name starts with `UI checks not run: ` for
+# people; the review gate and the autopilot on main (scripts/agent-review-gate.sh,
+# scripts/agent-autopilot.sh) tell such a run from its jobs (every job skipped), never from its name,
+# which a commit message or a PR title can set, and leave it out, so it can never stand in for a real
+# run. It has a concurrency
+# group of its own, so it never cancels a running approval run. A push after approval starts no run;
+# the next approval of the new head does. Tested by scripts/test-ci-triggers.sh.
 #
 # What stays on the Mac, and why (docs/UI_TESTING.md, "Test container"): keychain access, launchd
 # registration, code signing and the .dmg. None of them is in the click-through harness: every
@@ -44,17 +62,25 @@ name: UI checks (Linux)
 # main or the integration branch (or a run started by hand), never on a pull request.
 
 on:
+  # Only a label: no run for opened, synchronize or reopened (see the header).
   pull_request:
     branches: [main, feat/audit-report-export]
+    types: [labeled]
   # The integration branch and main are checked again after each merge.
   push:
     branches: [main, feat/audit-report-export]
+  # By hand, by the autopilot (an agent head its pre-review approved) and by the merge gate.
   workflow_dispatch:
 
-# A new push to a pull request cancels its older run; the integration branch and main keep every
-# run.
+# A run started by a label other than review:approve runs no job and says so in its name, for people
+# (the review gate and the autopilot read its jobs, not its name).
+run-name: "${{ github.event_name == 'pull_request' && github.event.label.name != 'review:approve' && format('UI checks not run: the label {0} is not review:approve', github.event.label.name) || format('UI checks on {0}', github.ref_name) }}"
+
+# A newer approval of a pull request cancels its older run; the integration branch and main keep
+# every run. A run started by another label gets a group of its own (its run id), so it can never
+# cancel a running approval run.
 concurrency:
-  group: ui-checks-${{ github.ref }}
+  group: ui-checks-${{ github.ref }}${{ (github.event_name == 'pull_request' && github.event.label.name != 'review:approve') && format('-not-run-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/feat/audit-report-export' && github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -67,6 +93,8 @@ env:
 jobs:
   ui-checks:
     name: UI checks in the test container (click-throughs, visual report only)
+    # On a pull request, only the review:approve label runs it (see the header).
+    if: github.event_name != 'pull_request' || github.event.label.name == 'review:approve'
     # GitHub's arm64 Linux runner: free on a public repository, 4 CPUs and 16 GB, and the image's
     # own architecture, so nothing runs under emulation.
     runs-on: ubuntu-24.04-arm
