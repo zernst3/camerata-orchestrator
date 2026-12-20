@@ -1117,12 +1117,27 @@ impl Stack {
             .unwrap_or_else(|| panic!("no dollar figure on {line:?}"))
     }
 
-    /// Put the cursor on the tree row at `place` (`path:line`) and wait for its detail to show and
-    /// for the page to settle: the detail draws its decision buttons first and the rest of the
-    /// pane (what the place carries, what it duplicates) after, and a press made while the buttons
-    /// are still moving would land on a neighbour (#1193).
+    /// Start counting the app's follow-the-cursor scrolls in `window.__followed` (idempotent).
+    #[allow(dead_code)]
+    pub fn install_follow_probe(&self) {
+        self.js(FOLLOW_PROBE_JS);
+    }
+
+    /// Put the cursor on the tree row at `place` (`path:line`) and wait for its detail to show,
+    /// for the page to have followed the cursor to the row and for the page to settle (#1193).
+    ///
+    /// The tree follows its cursor with `scrollIntoView` on the focused row, sent after the render
+    /// that draws the pane and run two animation frames later. On a slow machine that scroll lands
+    /// after the pane is drawn and moves the sticky pane under a pointer already aimed at its
+    /// buttons (the press guard then stops the press: the page moved after the last check). The
+    /// page's own follow is the real state change, so it is what is waited on: a probe counts the
+    /// `scrollIntoView` calls made on a focused row, and the pane is pressed only once one has run
+    /// since the click. The detail also draws its decision buttons first and the rest of the pane
+    /// (what the place carries, what it duplicates) after, so the page is then let to settle.
     #[allow(dead_code)]
     pub fn open_site_detail(&self, place: &str) {
+        self.install_follow_probe();
+        let before_follow = self.js("window.__followed").as_u64().unwrap_or(0);
         let before = self.mark();
         self.click(".site-row .col-loc", place);
         self.wait_for(
@@ -1131,6 +1146,10 @@ impl Stack {
                 "T.has('.site-detail .site-detail-where', {})",
                 js_str(place)
             ),
+        );
+        self.wait_for(
+            "the page to follow the cursor to its row",
+            &format!("window.__followed > {before_follow}"),
         );
         self.settle(before, &[]);
     }
@@ -1935,6 +1954,20 @@ impl Strip {
 // ── The page helpers ──────────────────────────────────────────────────────────────────────
 
 /// Installed into the page after each load. `T.mark` tags the element a real click then targets.
+/// Counts the `scrollIntoView` calls the app makes on a focused row (its follow-the-cursor scroll),
+/// in `window.__followed`. Installed once per page load.
+const FOLLOW_PROBE_JS: &str = r#"
+if (!window.__followProbe) {
+  window.__followProbe = true;
+  window.__followed = 0;
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (...args) {
+    if (this.classList && this.classList.contains('focused')) window.__followed += 1;
+    return original.apply(this, args);
+  };
+}
+"#;
+
 const HELPERS_JS: &str = r#"
 window.T = {
   all: (sel) => [...document.querySelectorAll(sel)],

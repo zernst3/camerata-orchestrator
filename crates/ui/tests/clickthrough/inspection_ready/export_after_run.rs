@@ -18,7 +18,7 @@ const CLEAN_INSPECT: Seed = Seed::Clean.then(crate::support::ready_to_inspect);
 
 /// Open the tree down to `node` (its category, rule and sub-group, from the tree the server
 /// lists), opening only what is shut.
-fn open_to(stack: &Stack, nodes: &[Value], node: &str) {
+pub(super) fn open_to(stack: &Stack, nodes: &[Value], node: &str) {
     let mut chain = vec![node.to_string()];
     while let Some(parent) = nodes
         .iter()
