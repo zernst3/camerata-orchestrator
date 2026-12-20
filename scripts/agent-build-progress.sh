@@ -16,12 +16,15 @@
 #   AGENT_PRICES_FILE     the prices JSON from scripts/agent-build-prices.sh (USD per token)
 #   AGENT_COST_CAP_USD    the cap; when the metered cost passes it the script sends SIGTERM to the
 #                         process id in AGENT_STOP_PID_FILE (once), and the last line reads
-#                         `done: stopped at the real cost cap ($x.xx of $y)`
+#                         `done: stopped at the real cost cap ($x.xx of $y)`. When the signal was
+#                         not sent (no process id, or the kill failed) the run goes on, so the last
+#                         line reads `done: passed the real cost cap ($x.xx of $y), the stop was
+#                         not sent (no_pid|failed)` and the result's own done line is kept above it
 #   AGENT_STOP_PID_FILE   a file holding the process id to stop (the workflow writes it before exec)
 #   AGENT_COST_FILE       written at the end: numbers only (cost, tokens, capped, stop signal)
 #   AGENT_COST_NOW        test hook: the clock in epoch seconds (the real clock when unset)
-# Each assistant message's usage is counted once by message.id (a repeated id adds only what grew),
-# priced at the price in effect now (weekday UTC windows can double it), and the every-10-turns line
+# Each assistant message's usage is counted once by message.id (a repeated id adds only what grew)
+# and priced at the price in effect now (weekday UTC windows can double it). The every-10-turns line
 # gains `, cost $x.xx`.
 #
 # Never printed: what the agent says, Read, Grep and Glob calls, file contents, tool output.
@@ -55,7 +58,7 @@ if [ -n "${AGENT_PRICES_FILE:-}" ]; then
   prices_json="$(jq -c 'if ([.prompt, .completion, .cache_read, .cache_write] | all(type == "number" and . >= 0))
     then {source: (.source | if . == "live" or . == "fallback" then . else "unknown" end),
           prompt, completion, cache_read, cache_write,
-          overrides: [(.overrides // [])[] | objects | select([.prompt, .completion, .cache_read, .cache_write] | all(type == "number"))]}
+          overrides: [(.overrides // [])[] | objects | select([.prompt, .completion, .cache_read, .cache_write] | all(type == "number" and . >= 0))]}
     else null end' "$AGENT_PRICES_FILE" 2> /dev/null)" || prices_json=null
   [ -n "$prices_json" ] || prices_json=null
   [ "$prices_json" != null ] || echo "agent-build-progress: the prices file is unusable, so there is no real cost meter" >&2
@@ -63,7 +66,11 @@ fi
 cap_json=null
 case "${AGENT_COST_CAP_USD:-}" in
   '') ;;
-  *) if [[ "$AGENT_COST_CAP_USD" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]]; then cap_json="$AGENT_COST_CAP_USD"; fi ;;
+  *) if [[ "$AGENT_COST_CAP_USD" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]]; then
+       cap_json="$AGENT_COST_CAP_USD"
+     else
+       echo "agent-build-progress: AGENT_COST_CAP_USD is not a number, so there is no real cost cap" >&2
+     fi ;;
 esac
 now_json=null
 if [[ "${AGENT_COST_NOW:-}" =~ ^[0-9]{1,12}$ ]]; then now_json="$AGENT_COST_NOW"; fi
@@ -123,6 +130,7 @@ foreach (inputs | {raw: ., e: (try fromjson catch null)}) as $in (
            | (if $cap != null and .cost > $cap and .stopmsg == null
               then .stopmsg = .nmsg | .coststop = .cost | .sig += ["S"] else . end)
            | .sig += ["K" + ({final_line: ($ts + "done: stopped at the real cost cap ($\((.coststop // .cost) | money) of $\($cap // 0 | money))"),
+                              unsent_line: ($ts + "done: passed the real cost cap ($\((.coststop // .cost) | money) of $\($cap // 0 | money)), the stop was not sent"),
                               cost_usd: (.cost * 10000 | round / 10000), input_tokens: .i, output_tokens: .o,
                               cache_read_tokens: .cr, cache_write_tokens: .cw, messages: .nmsg,
                               capped: (.stopmsg != null), cap_usd: $cap, stopped_after_message: .stopmsg,
@@ -156,7 +164,8 @@ foreach (inputs | {raw: ., e: (try fromjson catch null)}) as $in (
       | .res = $in.raw
       | (if $prices == null
          then .out += [$ts + "done: \($sub), \($nt) turns, \(mmss(if $dur > 0 then $dur else $el end)), cost $\($cost) (client estimate)"]
-         elif .stopmsg != null then .
+         elif .stopmsg != null then
+           .sig += ["D" + $ts + "done: \($sub), \($nt) turns, \(mmss(if $dur > 0 then $dur else $el end)), cost $\(.cost | money) (OpenRouter prices)"]
          else .out += [$ts + "done: \($sub), \($nt) turns, \(mmss(if $dur > 0 then $dur else $el end)), cost $\(.cost | money) (OpenRouter prices)"]
          end)
     else . end;
@@ -165,15 +174,19 @@ foreach (inputs | {raw: ., e: (try fromjson catch null)}) as $in (
 JQ
 
 # jq prints "P<line>" for a progress line, "R<raw result event>" for a result event, "K<json>" for
-# the meter's state after each assistant message and "S" once when the cap is passed; this loop
-# splits them. A jq that fails ends the loop, and the trap drains what is left.
+# the meter's state after each assistant message, "S" once when the cap is passed and "D<line>" for
+# the result's done line of a capped run (held: it is printed only when the stop was not sent, since a
+# sent stop ends the run with one done line); this loop splits them. A jq that fails ends the loop,
+# and the trap drains what is left.
 lastk=""
+held_done=""
 stop_signal=none
 while IFS= read -r line; do
   case "$line" in
     P*) printf '%s\n' "${line#P}" ;;
     R*) if [ -n "$result_file" ]; then printf '%s\n' "${line#R}" > "$result_file"; fi ;;
     K*) lastk="${line#K}" ;;
+    D*) held_done="${line#D}" ;;
     S)
       # Once. A missing or odd process id is recorded, never fatal: the run goes on and the
       # recorded cost says the stop was not sent.
@@ -192,10 +205,17 @@ if [ "$prices_json" != null ]; then
   [ -n "$lastk" ] || lastk='{"cost_usd":0,"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"messages":0,"capped":false,"stopped_after_message":null,"cost_at_stop":null,"final_line":""}'
   if [ -n "${AGENT_COST_FILE:-}" ]; then
     printf '%s' "$lastk" | jq --arg stop "$stop_signal" --argjson cap "$cap_json" --argjson prices "$prices_json" \
-      'del(.final_line) | .cap_usd = $cap | .price_source = $prices.source | .stop_signal = $stop' > "$AGENT_COST_FILE" 2> /dev/null || true
+      'del(.final_line, .unsent_line) | .cap_usd = $cap | .price_source = $prices.source | .stop_signal = $stop' > "$AGENT_COST_FILE" 2> /dev/null || true
   fi
   if [ "$(printf '%s' "$lastk" | jq -r '.capped' 2> /dev/null)" = true ]; then
-    printf '%s\n' "$(printf '%s' "$lastk" | jq -r '.final_line')"
+    if [ "$stop_signal" = sent ]; then
+      printf '%s\n' "$(printf '%s' "$lastk" | jq -r '.final_line')"
+    else
+      # The cap was passed and nothing was stopped: the run's own done line stays, and the last line
+      # says what happened. A stop that was not sent never reads as a stop.
+      if [ -n "$held_done" ]; then printf '%s\n' "$held_done"; fi
+      printf '%s (%s)\n' "$(printf '%s' "$lastk" | jq -r '.unsent_line')" "$stop_signal"
+    fi
   fi
 fi
 exit 0

@@ -47,7 +47,9 @@ run_prices "$base/models.json" deepseek/test-model "$base/p-live.json" || fail "
 [ "$(jq -r '.overrides | length' "$base/p-live.json")" = 6 ] || fail "the time windows were not kept"
 grep -q 'live' "$base/pout" || fail "the log does not say the prices are live"
 grep -q 'deepseek/test-model' "$base/pout" || fail "the log does not name the model"
-pass "prices: read live from the list, with the time windows, and logged"
+grep -q 'base prompt' "$base/pout" || fail "the log does not say these are the base prices: $(cat "$base/pout")"
+grep -q 'highest in a window: prompt \$0.3/M, completion \$1.2/M' "$base/pout" || fail "the log does not show the price a time window can reach: $(cat "$base/pout")"
+pass "prices: read live from the list with the time windows, and logged"
 
 HIGH_P="$(jq -r '.prompt' "$FALLBACK")"
 check_fallback() { # prices-file label
@@ -67,6 +69,25 @@ echo '{"data":[{"id":"deepseek/test-model","pricing":{"prompt":"free","completio
 run_prices "$base/oddlist.json" deepseek/test-model "$base/p-f4.json" || fail "a non-numeric price stopped the run"
 check_fallback "$base/p-f4.json" "odd price"
 [ "$(jq -r '.prompt >= 0.00000132' "$base/p-f1.json")" = true ] || fail "the fallback is not the highest known prompt price"
+# an override with a window bound or a price that is present but not a number at or above 0 is an odd
+# list: the fallback applies, never a window read as "all day" or a price read as the base price
+odd_override() { # label override-json
+  printf '{"data":[{"id":"deepseek/test-model","pricing":{"prompt":"0.00000015","completion":"0.0000006","input_cache_read":"0.000000003","overrides":[%s]}}]}\n' "$2" > "$base/odd-$1.json"
+  run_prices "$base/odd-$1.json" deepseek/test-model "$base/p-odd-$1.json" || fail "$1: an odd override stopped the run: $(cat "$base/pout")"
+  check_fallback "$base/p-odd-$1.json" "$1"
+}
+odd_override textstart '{"utc_days":["monday"],"utc_start":"01:00","utc_end":400,"prompt":"0.0000003","completion":"0.0000012"}'
+odd_override textend '{"utc_days":["monday"],"utc_start":100,"utc_end":"late","prompt":"0.0000003","completion":"0.0000012"}'
+odd_override negstart '{"utc_days":["monday"],"utc_start":-100,"utc_end":400,"prompt":"0.0000003","completion":"0.0000012"}'
+odd_override pastmidnight '{"utc_days":["monday"],"utc_start":100,"utc_end":2500,"prompt":"0.0000003","completion":"0.0000012"}'
+odd_override textprice '{"utc_days":["monday"],"utc_start":100,"utc_end":400,"prompt":"free","completion":"0.0000012"}'
+odd_override textcompletion '{"utc_days":["monday"],"utc_start":100,"utc_end":400,"prompt":"0.0000003","completion":"n/a"}'
+odd_override negprice '{"utc_days":["monday"],"utc_start":100,"utc_end":400,"prompt":"0.0000003","completion":"-0.0000012"}'
+odd_override negcache '{"utc_days":["monday"],"utc_start":100,"utc_end":400,"prompt":"0.0000003","input_cache_read":"-1"}'
+# a good override that leaves a price or a bound out is still live (an absent field is not an odd one)
+printf '{"data":[{"id":"deepseek/test-model","pricing":{"prompt":"0.00000015","completion":"0.0000006","overrides":[{"utc_days":["saturday"],"prompt":"0.0000003"}]}}]}\n' > "$base/okpartial.json"
+run_prices "$base/okpartial.json" deepseek/test-model "$base/p-okpartial.json" || fail "a partial override stopped the run"
+[ "$(jq -r .source "$base/p-okpartial.json")" = live ] || fail "a partial override was refused"
 echo '{}' > "$base/badfallback.json"
 if "$PRICES" "$base/missing.json" deepseek/test-model "$base/badfallback.json" "$base/p-none.json" > /dev/null 2>&1; then
   fail "a run with no live price and no usable fallback was allowed"
@@ -141,11 +162,42 @@ if kill -0 "$victim" 2> /dev/null; then kill "$victim" 2> /dev/null; wait "$vict
 [ "$(jq -r '.capped' "$base/m.cost")" = false ] || fail "a run under the cap is marked capped"
 pass "cap: a run under the cap is left alone"
 
-# no pid file: the cap is still recorded, and the script does not fail
+# no pid file: the cap is still recorded, the script does not fail and the log does not claim a stop
 rm -f "$base/nopid"
 AGENT_STOP_PID_FILE="$base/nopid" meter "$SAT" "$base/s1104.jsonl" 0.04
 [ "$(jq -r '.stop_signal' "$base/m.cost")" = no_pid ] || fail "a missing pid is not recorded: $(jq -c . "$base/m.cost")"
-pass "cap: a missing process id is recorded, not fatal"
+tail -n 1 "$base/m.out" | grep -q -E 'done: passed the real cost cap \(\$0\.05 of \$0\.04\), the stop was not sent \(no_pid\)$' || fail "the last line of a run whose stop was not sent is wrong: $(tail -n 1 "$base/m.out")"
+grep -q 'stopped at the real cost cap' "$base/m.out" && fail "a run whose stop was not sent says it was stopped"
+pass "cap: a missing process id is recorded and not fatal, and the last line says the stop was not sent"
+
+# a process id that no longer exists: the signal fails, and the log says so
+sleep 60 &
+gone=$!
+kill "$gone" 2> /dev/null; wait "$gone" 2> /dev/null || true
+echo "$gone" > "$base/gonepid"
+AGENT_STOP_PID_FILE="$base/gonepid" meter "$SAT" "$base/s1104.jsonl" 0.04
+[ "$(jq -r '.stop_signal' "$base/m.cost")" = failed ] || fail "a stale process id is not recorded as failed: $(jq -c . "$base/m.cost")"
+tail -n 1 "$base/m.out" | grep -q -E 'the stop was not sent \(failed\)$' || fail "the last line of a failed stop is wrong: $(tail -n 1 "$base/m.out")"
+# the run went on to its result event: its done line is kept, and comes before the cap line
+{ stream_1104; echo '{"type":"result","subtype":"success","num_turns":10,"duration_ms":60000,"total_cost_usd":15.23}'; } > "$base/scapres.jsonl"
+AGENT_STOP_PID_FILE="$base/nopid" meter "$SAT" "$base/scapres.jsonl" 0.04
+grep -q -E 'done: success, 10 turns, 01:00, cost \$0\.17 \(OpenRouter prices\)$' "$base/m.out" || fail "the result's done line was dropped when the stop was not sent: $(cat "$base/m.out")"
+tail -n 1 "$base/m.out" | grep -q 'the stop was not sent (no_pid)$' || fail "the cap line is not last: $(tail -n 1 "$base/m.out")"
+# the stop was sent: the cap line replaces the result's done line (one done line)
+sleep 60 &
+victim=$!
+echo "$victim" > "$base/pid"
+AGENT_STOP_PID_FILE="$base/pid" meter "$SAT" "$base/scapres.jsonl" 0.04
+wait "$victim" 2> /dev/null || true
+grep -c 'done:' "$base/m.out" | grep -qx 1 || fail "a stopped run has more than one done line: $(cat "$base/m.out")"
+pass "cap: a stop that failed or was not sent is said so, and the result's done line is kept"
+
+# the meter ignores an override price below 0 (the base price applies) and a bad cap says so
+jq '.overrides = [{"utc_days":["saturday","sunday","monday","tuesday","wednesday","thursday","friday"],"utc_start":null,"utc_end":null,"prompt":-1,"completion":-1,"cache_read":-1,"cache_write":-1}]' "$base/p-live.json" > "$base/p-neg.json"
+env AGENT_COST_NOW="$SAT" AGENT_PRICES_FILE="$base/p-neg.json" AGENT_COST_FILE="$base/neg.cost" "$PROGRESS" < "$base/s1104.jsonl" > /dev/null 2>&1
+[ "$(jq -r '.cost_usd' "$base/neg.cost")" = 0.1737 ] || fail "a negative override price lowered the cost: $(jq -r '.cost_usd' "$base/neg.cost")"
+env AGENT_COST_CAP_USD=abc AGENT_PRICES_FILE="$base/p-live.json" "$PROGRESS" < "$base/s1104.jsonl" 2>&1 > /dev/null | grep -q 'cost cap' || fail "a cap that is not a number turned the cap off without a word"
+pass "meter: a negative override price is ignored and a bad cap value is said on stderr"
 
 # the result file and the usage still work with the meter on, and a result event prints the metered cost
 { stream_1104; echo '{"type":"result","subtype":"success","num_turns":10,"duration_ms":60000,"total_cost_usd":15.23,"usage":{"input_tokens":1,"output_tokens":2}}'; } > "$base/sres.jsonl"
@@ -174,11 +226,33 @@ est="$(printf '%s\n' "$r" | grep -n -F -- 'client estimate' | head -1 | cut -d: 
 [ "$first" -lt "$est" ] || fail "the real cost is not shown before the client estimate"
 old="$("$REPORT" "$base/res.json" deepseek/test-model openrouter)"
 printf '%s\n' "$old" | grep -q -F -- 'OpenRouter prices at run time' && fail "a report with no cost file shows a real cost"
-# a capped run with no result event still reports its cost
-AGENT_STOP_PID_FILE="$base/nopid" meter "$SAT" "$base/s1104.jsonl" 0.04
+# the real cost is the first line of the list, before the model
+printf '%s\n' "$r" | sed -n '3p' | grep -q -F -- '- Cost (OpenRouter prices at run time)' || fail "the real cost is not the first bullet: $r"
+# the closing paragraph of a metered run names the metered cost, the cap and the dashboard as the
+# bill, and keeps the old "credit limit" and "may be wrong" text out
+printf '%s\n' "$r" | grep -q -F -- 'metered by this workflow' || fail "a metered run has no closing paragraph naming the meter: $r"
+printf '%s\n' "$r" | grep -q -F -- 'dashboard' || fail "a metered run does not name the dashboard as the bill: $r"
+printf '%s\n' "$r" | grep -q -F -- 'credit limit' && fail "a metered run still says the credit limit is the money cap: $r"
+printf '%s\n' "$r" | grep -q -F -- 'may be wrong' && fail "a metered run still says the cost may be wrong: $r"
+printf '%s\n' "$old" | grep -q -F -- 'credit limit' || fail "a run with no cost file lost the credit limit text: $old"
+# a capped run with no result event still reports its cost; the stop was sent in this one
+sleep 60 &
+victim=$!
+echo "$victim" > "$base/pid"
+AGENT_STOP_PID_FILE="$base/pid" meter "$SAT" "$base/s1104.jsonl" 0.04
+wait "$victim" 2> /dev/null || true
 rc="$("$REPORT" "$base/nonexistent.json" deepseek/test-model openrouter "$base/m.cost")"
 printf '%s\n' "$rc" | grep -q -F -- 'OpenRouter prices at run time' || fail "a run with no result file lost its metered cost: $rc"
-printf '%s\n' "$rc" | grep -q -i 'cost cap' || fail "a capped run does not say it was stopped by the cap: $rc"
+printf '%s\n' "$rc" | grep -q -F -- 'Stopped by the real cost cap' || fail "a capped run does not say it was stopped by the cap: $rc"
+# a capped run whose stop was not sent does not say it was stopped
+AGENT_STOP_PID_FILE="$base/nopid" meter "$SAT" "$base/s1104.jsonl" 0.04
+rn="$("$REPORT" "$base/res.json" deepseek/test-model openrouter "$base/m.cost")"
+printf '%s\n' "$rn" | grep -q -F -- 'Stopped by the real cost cap' && fail "a run whose stop was not sent is reported as stopped: $rn"
+printf '%s\n' "$rn" | grep -q -F -- 'the stop was not sent (no_pid)' || fail "a run whose stop was not sent does not say so: $rn"
+printf '%s\n' "$rn" | grep -q -F -- 'The run was not stopped by the cap' || fail "the report does not warn the run kept going: $rn"
+AGENT_STOP_PID_FILE="$base/gonepid" meter "$SAT" "$base/s1104.jsonl" 0.04
+rf="$("$REPORT" "$base/res.json" deepseek/test-model openrouter "$base/m.cost")"
+printf '%s\n' "$rf" | grep -q -F -- 'the stop was not sent (failed)' || fail "a failed stop is not reported: $rf"
 # a tampered cost file cannot put text in the comment
 echo '{"cost_usd":"$(rm -rf /) <b>","capped":true,"cap_usd":"x","input_tokens":"y"}' > "$base/evil.cost"
 re="$("$REPORT" "$base/res.json" deepseek/test-model openrouter "$base/evil.cost")"

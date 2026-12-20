@@ -98,6 +98,14 @@ ISSUE=7 RUN_ID=555 START_SHA="$START" OUT="$base/ws-out" RESULT_JSON="$base/resu
   STDERR_FILE="$base/stderr.txt" EXIT_CODE_FILE="$base/exit.txt" BRANCH_DIR="$base/repo" \
   "$COLLECT" > "$base/out" 2>&1 || fail "collect failed: $(cat "$base/out")"
 [ "$(git bundle list-heads "$base/ws-out/agent.bundle" | awk '{print $2}')" = "refs/heads/agent/7-555" ] || fail "collect bundle ref is not the branch name"
+[ ! -e "$base/ws-out/cost.json" ] || fail "collect wrote a cost file when the run had none"
+# the openrouter cost meter's file is copied into the artifact folder as cost.json (#1323)
+echo '{"cost_usd":0.1737,"capped":false,"stop_signal":"none"}' > "$base/agent-cost.json"
+mkdir "$base/ws-out-cost"
+ISSUE=7 RUN_ID=555 START_SHA="$START" OUT="$base/ws-out-cost" RESULT_JSON="$base/result.json" COST_FILE="$base/agent-cost.json" \
+  STDERR_FILE="$base/stderr.txt" EXIT_CODE_FILE="$base/exit.txt" BRANCH_DIR="$base/repo" \
+  "$COLLECT" > "$base/out" 2>&1 || fail "collect with a cost file failed: $(cat "$base/out")"
+cmp -s "$base/agent-cost.json" "$base/ws-out-cost/cost.json" || fail "collect did not copy the cost file to cost.json"
 cp "$base/ws-out/agent.bundle" "$base/a.bundle"
 git checkout -q "$BASE"; git branch -q -D scratch-other-branch agent/7-555
 
@@ -260,6 +268,13 @@ reset_origin; : > "$base/gh.log"
 STUB_FAIL_PR=1 publish && fail "failed PR creation ended green"
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "no comment after PR creation failed"
 tail -n 20 "$base/comments.log" | grep -q 'could not be opened' || fail "PR failure not named in the comment"
+# the cost meter's file reaches the usage comment: publish hands COST_JSON to the report (#1323)
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+PROVIDER=openrouter COST_JSON="$base/ws-out-cost/cost.json" publish || fail "publish with a cost file failed: $(cat "$base/out")"
+grep -qF 'Cost (OpenRouter prices at run time): $0.17' "$base/comments.log" || fail "the metered cost did not reach the usage comment: $(cat "$base/comments.log")"
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+PROVIDER=openrouter publish || fail "publish with no cost file failed: $(cat "$base/out")"
+grep -qF 'OpenRouter prices at run time' "$base/comments.log" && fail "a usage comment shows a metered cost with no cost file"
 # a failed dispatch of any one workflow warns, is named in the comment, does not fail the run and
 # does not stop the other two
 for bad in ci.yml ui-checks.yml script-tests.yml; do

@@ -55,8 +55,9 @@ Anthropic model. The facts come from OpenRouter's Claude Code integration page
 
 - The secret `OPENROUTER_API_KEY` in the `agent-pilot` environment (the same environment as the
   Anthropic key).
-- Make the key on OpenRouter with its own credit limit. That limit is the money cap for these runs
-  (see below). Rotate the key after the pilot.
+- Make the key on OpenRouter with its own credit limit. That limit is the last ceiling for these
+  runs; the money cap of a run is its `max_cost_usd` input (see "DeepSeek runs: the real cost meter
+  and cap" under "Cost and caps"). Rotate the key after the pilot.
 
 **How to dispatch**
 
@@ -91,10 +92,12 @@ auth, try dropping `ANTHROPIC_AUTH_TOKEN` and keeping only the helper, or the re
 `--bare`. The co-author trailer names the model, for example
 `DeepSeek via OpenRouter (<slug>)`.
 
-**Cost.** `--max-budget-usd` is still passed, but Claude Code prices by its own table for Anthropic
-models and may not price a DeepSeek model correctly. For an openrouter run the money cap is the
-OpenRouter key's own credit limit, the cost in the usage comment may be wrong (the comment says so)
-and the OpenRouter dashboard is the source for what was spent.
+**Cost.** `--max-budget-usd` is still passed (forced to 50 for an openrouter run), but Claude Code
+prices by its own table for Anthropic models and is wrong for a DeepSeek model, so it never decides.
+The money cap of an openrouter run is its `max_cost_usd` input, checked against the cost the
+workflow meters at OpenRouter's prices (see "DeepSeek runs: the real cost meter and cap" under
+"Cost and caps"). The OpenRouter key's own credit limit is the last ceiling, and the OpenRouter
+dashboard is the source for what was billed.
 
 **Warning from OpenRouter's page.** Claude Code is optimized for Anthropic models and may not work
 correctly with others.
@@ -171,7 +174,9 @@ the first event.
   (the file path, cut at 100). Read, Grep and Glob print nothing.
 - `ERROR <tool>: ...` when a tool result is an error (the first 160 characters of its text).
 - `done: <subtype>, <turns> turns, <duration>, cost $<n> (client estimate)` at the end. The cost is
-  Claude Code's own estimate, as in the usage comment.
+  Claude Code's own estimate, as in the usage comment. An openrouter run has a cost meter: its turn
+  lines gain `, cost $x.xx` and its done line shows the metered cost (see "DeepSeek runs: the real
+  cost meter and cap" under "Cost and caps").
 
 Every line is masked: `@`, `%40` and the full-width at sign become `[at]`, so an address in a command
 or an error never reaches the log, and line breaks and control characters become spaces. `##[` becomes `# #[`, because the runner may read that older command form anywhere in a line. GitHub masks
@@ -327,7 +332,7 @@ already be pasted into the issue body by the PO) and prefers the approach the br
 - The trusted scripts and the prompt come from the workflow's own ref, not from the base branch the
   agent builds on.
 
-## Cost cap
+## Cost and caps
 
 - The credit on the API key is prepaid with auto-reload off: that is the hard ceiling.
 - `--max-budget-usd` (input `max_budget_usd`, default 15, ceiling 50 in the gate) stops the run when
@@ -341,17 +346,19 @@ already be pasted into the issue body by the PO) and prefers the approach the br
 ### DeepSeek runs: the real cost meter and cap
 
 Claude Code prices every token at its own Anthropic table, so `--max-budget-usd` ends a long
-DeepSeek run at a made-up cost: one #1104 build was stopped at a "$15.23" estimate that was about
-$0.17 off-peak at OpenRouter's prices (430k input, 68k output and 22.8M cache-read tokens). For
-provider `openrouter` the workflow therefore meters the run itself:
+DeepSeek run at a made-up cost: one long build (#1104) was stopped at an estimate that was many times
+the cost at OpenRouter's prices for its token counts. For provider `openrouter` the workflow
+therefore meters the run itself:
 
 - **Prices.** The step "Read the model's prices" fetches OpenRouter's public models list
   (`https://openrouter.ai/api/v1/models`, no key is sent) and `scripts/agent-build-prices.sh` takes
   the pinned model's `prompt`, `completion` and `input_cache_read` prices, plus its weekday UTC
-  windows (`overrides`, where the price can double). The cache write price is the prompt price (the
-  list has no separate field). The log line names the model and the prices. If the fetch fails, the
-  list is odd or the model is missing, `ci/agent-build/openrouter-prices.json` is used: the HIGHEST
-  known price of each kind, no time windows, and the log says FALLBACK. A run never starts with no
+  windows (`overrides`, where the price can double). The cache write price is the list's
+  `input_cache_write` when it has one, else the prompt price. The log line names the model, the base
+  prices, the number of windows and the highest price any window has. If the fetch fails, the list
+  is odd (a price that is not a number, or a window bound or window price that is present but not a
+  number at or above 0) or the model is missing, `ci/agent-build/openrouter-prices.json` is used:
+  the HIGHEST known price of each kind, no time windows, and the log says FALLBACK. A run never starts with no
   price: with no usable fallback the step fails. Refresh the fallback from the list now and then; it
   only matters when a live read fails.
 - **Meter.** `scripts/agent-build-progress.sh` counts each assistant message's usage once by
@@ -360,10 +367,15 @@ provider `openrouter` the workflow therefore meters the run itself:
 - **Cap.** Input `max_cost_usd` (default 2, at most 10, openrouter only). When the metered cost
   passes it the script sends SIGTERM to the claude run (`timeout` passes it on); the last log line is
   `done: stopped at the real cost cap ($x.xx of $y)`. The run is red (claude exits non-zero) and the
-  commits made so far are still published. Claude Code's own `--max-budget-usd` is set to 50 for
+  commits made so far are still published. If the signal cannot be sent (the process id file is
+  missing or the process is gone) the run keeps going: the last log line then reads `done: passed the
+  real cost cap ($x.xx of $y), the stop was not sent (no_pid or failed)` and keeps the result's own
+  done line above it, and the usage comment says the run was not stopped by the cap. Claude Code's own `--max-budget-usd` is set to 50 for
   openrouter runs, so its wrong estimate never stops them. Anthropic runs are unchanged.
-- **Usage comment.** It leads with `Cost (OpenRouter prices at run time)`, says when the cap stopped
-  the run, and labels Claude Code's figure as Anthropic-priced and wrong for this model. The meter
+- **Usage comment.** It leads with `Cost (OpenRouter prices at run time)` as its first bullet, says
+  whether the cap stopped the run and labels Claude Code's figure as Anthropic-priced and wrong for
+  this model. Its closing paragraph names the metered cost, the cap and the OpenRouter dashboard as
+  the bill. The meter
   writes `cost.json` (numbers only) into the agent-out artifact; publish coerces it like the result.
   A run whose output the key scan withheld has no cost line.
 - Not covered: the clock for the price windows is the runner's, read when each event arrives, and the
@@ -388,7 +400,9 @@ next agent job.
 After the run, `publish` comments on the issue with the model, the input, output, cache read and
 cache write tokens, the turns and the cost in USD, read from the JSON result (`modelUsage` summed
 over models so subagents count; `total_cost_usd` for the cost). The cost is Claude Code's own
-estimate, not the bill; the Anthropic console has the bill. The comment is posted on every path:
+estimate, not the bill; the Anthropic console has the bill. For an openrouter run with a cost meter
+the comment leads with the metered cost and labels this estimate wrong for the model (see "DeepSeek
+runs: the real cost meter and cap" under "Cost and caps"). The comment is posted on every path:
 when the agent made no commits, when it failed or timed out (the comment then says so and gives the
 exit code) and when the push or the PR creation failed.
 

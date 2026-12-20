@@ -180,6 +180,17 @@ jobs:
           mkdir -p .agent-out
           echo ".agent-out/" >> .git/info/exclude
           git rev-parse HEAD > "${RUNNER_TEMP}/start-sha"
+      # Provider openrouter: the model's prices from OpenRouter's public list (no key is sent), or the
+      # pinned highest-price fallback. The log says which. A run never starts with no price.
+      - name: Read the model's prices
+        if: ${{ inputs.provider == 'openrouter' }}
+        env:
+          OPENROUTER_MODEL: ${{ inputs.openrouter_model }}
+          PRICES_FILE: ${{ runner.temp }}/agent-prices.json
+        run: |
+          curl -fsS --max-time 30 -o "${RUNNER_TEMP}/or-models.json" https://openrouter.ai/api/v1/models || echo "could not fetch the models list"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-prices.sh" "${RUNNER_TEMP}/or-models.json" "$OPENROUTER_MODEL" \
+            "${GITHUB_WORKSPACE}/trusted/ci/agent-build/openrouter-prices.json" "$PRICES_FILE"
       # The one step that holds the key. `env -i` hands the agent process an empty environment plus
       # a short allow list, so no GITHUB_TOKEN or GH_TOKEN reaches its environment. That is NOT a
       # sandbox: the agent is the runner user with sudo and docker, so it can reach the job's
@@ -213,17 +224,6 @@ jobs:
       # `timeout` ends claude at 150 minutes (SIGINT, then SIGKILL after 60 s), before the job's
       # 180, so the steps after this one always run and the usage comment is always posted. This
       # step never fails by itself: the last step of the job fails the run from the exit code.
-      # Provider openrouter: the model's prices from OpenRouter's public list (no key is sent), or the
-      # pinned highest-price fallback. The log says which. A run never starts with no price.
-      - name: Read the model's prices
-        if: ${{ inputs.provider == 'openrouter' }}
-        env:
-          OPENROUTER_MODEL: ${{ inputs.openrouter_model }}
-          PRICES_FILE: ${{ runner.temp }}/agent-prices.json
-        run: |
-          curl -fsS --max-time 30 -o "${RUNNER_TEMP}/or-models.json" https://openrouter.ai/api/v1/models || echo "could not fetch the models list"
-          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-prices.sh" "${RUNNER_TEMP}/or-models.json" "$OPENROUTER_MODEL" \
-            "${GITHUB_WORKSPACE}/trusted/ci/agent-build/openrouter-prices.json" "$PRICES_FILE"
       - name: Run the agent
         working-directory: work
         env:

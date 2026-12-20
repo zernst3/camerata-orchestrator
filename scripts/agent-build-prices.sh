@@ -6,11 +6,12 @@
 # <models.json> is OpenRouter's public models list (https://openrouter.ai/api/v1/models, no key),
 # fetched by the workflow before this runs; it may be missing, empty or not JSON. The model's
 # `pricing` gives USD per token for prompt, completion and input_cache_read (the cache write price
-# is the prompt price: the list has no separate field), and `pricing.overrides` the weekday UTC
-# windows with their own prices. Written to <out.json> (numbers only):
+# is `input_cache_write` when the list has one, else the prompt price), and `pricing.overrides` the
+# weekday UTC windows with their own prices. Written to <out.json> (numbers only):
 #   {source: live|fallback, model, prompt, completion, cache_read, cache_write, overrides: [...]}
-# When the list cannot be read, the model is not in it or a price is not a number, the pinned
-# fallback is used instead: ci/agent-build/openrouter-prices.json, the HIGHEST known price of each
+# When the list cannot be read, the model is not in it, a price is not a number or a time window has
+# a bound or a price that is present but not a number at or above 0 (a bound also at most 2400), the
+# pinned fallback is used instead: ci/agent-build/openrouter-prices.json, the HIGHEST known price of each
 # kind, with no time windows. The log line says which. A run never has no price: with neither a
 # live price nor a usable fallback this exits 1 and writes nothing. Tested by
 # scripts/test-agent-build-cost.sh. Needs jq. Bash 3.2.
@@ -33,6 +34,10 @@ live() {
     (first(.data[]? | select(.id == $model)) // null) as $m
     | if $m == null then error("the model is not in the list") else . end
     | ($m.pricing // {}) as $p
+    | ([($p.overrides // [])[] | objects
+        | (.utc_start, .utc_end | select(. != null) | num | select(. == null or . < 0 or . > 2400)),
+          (.prompt, .completion, .input_cache_read, .input_cache_write | select(. != null) | num | select(. == null or . < 0))]
+       | if length > 0 then error("a time window bound or a window price is present but not a usable number") else . end) as $_
     | ($p.prompt | num) as $pp
     | ($p.completion | num) as $pc
     | (($p.input_cache_read | num) // $pp) as $pr
@@ -66,4 +71,8 @@ else
   fi
 fi
 mv "$tmp" "$out"
-jq -r '"prices: \(.source) for \(.model): prompt $\(.prompt * 1e6 * 1000 | round / 1000)/M, completion $\(.completion * 1e6 * 1000 | round / 1000)/M, cache read $\(.cache_read * 1e6 * 1000 | round / 1000)/M, cache write $\(.cache_write * 1e6 * 1000 | round / 1000)/M, \(.overrides | length) time windows"' "$out"
+# The base prices, then the windows: a run that starts inside one is metered at that window's price,
+# so the line also names the highest prompt and completion price any window has.
+jq -r 'def m: . * 1e6 * 1000 | round / 1000;
+  "prices: \(.source) for \(.model): base prompt $\(.prompt | m)/M, completion $\(.completion | m)/M, cache read $\(.cache_read | m)/M, cache write $\(.cache_write | m)/M, \(.overrides | length) time windows"
+  + (if (.overrides | length) > 0 then " (highest in a window: prompt $\([.overrides[].prompt] | max | m)/M, completion $\([.overrides[].completion] | max | m)/M)" else "" end)' "$out"
