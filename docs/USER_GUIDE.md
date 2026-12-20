@@ -551,7 +551,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repository could be read (the sentence names it and says to check that its folder is still
    there). A failure Camerata cannot place still shows a sentence with what it saw, and Retry. The
    rules you had chosen before the failure stay chosen: a failed attempt changes nothing on the
-   screen or in the saved draft, and **Retry** proposes again without clearing your choices.
+   screen or in the saved draft, and **Retry** proposes again without clearing your choices. The
+   same notice shows when you press **Run what remains** on a saved inspection and its report cannot
+   be fetched, so a refusal is never silent there either. When you ask for several repositories and
+   some cannot be read, the rules still appear for the others and an amber note under the button
+   names each repository that was left out and why; fix its folder and press **Propose rules** again
+   to include it.
 
    **AI app.** A repo that builds on a model API (an AI library in a dependency file, a Deno
    import of a model SDK such as `npm:openai` or a string in the code naming a model provider's
@@ -5758,6 +5763,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Paused" (a dash on screen) "link this project's repo before you can run it." or "...N repos still need a local clone before this project can run." | A repo has no local folder. | Use **Link repo** or clone it (§5). |
 | "Can't reach the engine" | The local server is not answering on its port. | Restart the app. |
 | "Proposing rules could not start: no model key is set..." / "The model refused the request..." / "...the service could not be reached..." / "...took too long and was stopped..." / "No repository could be read..." (a red notice under **Propose rules**) | Propose rules failed for the cause the sentence names (§3). Nothing you chose was changed. | Do what the sentence says (add a key in Settings, check the connection, check the repository folder), then press **Retry**. A failure marked "does not recognise" shows what Camerata saw; send that to support if Retry fails again. |
+| "These rules come from the repositories that could be read. Not read: ..." (an amber note under **Propose rules**) | Some of the repositories you asked for could not be read; the rules shown are for the others. | Fix the folder of each repository the note names, then press **Propose rules** again. |
 | An amber pulsing "rate-limiting" badge on the usage meter | The provider is throttling; the request retries. | Wait; it clears when a request succeeds. |
 
 ### During and after a run

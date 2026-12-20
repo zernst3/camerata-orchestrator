@@ -86,3 +86,68 @@ fn failure_of_report(report: &ScanReportView, asked: usize) -> Option<ProposeFai
             .to_string(),
     ))
 }
+
+/// What the Inspection screen holds about the last Propose rules attempt: the proposal on screen,
+/// why an attempt failed, and the note for a proposal that left some repositories out.
+#[derive(Clone, Copy)]
+pub(super) struct ProposeState {
+    pub scan: Signal<Option<ScanReportView>>,
+    pub failure: Signal<Option<ProposeFailure>>,
+    pub partial: Signal<Option<String>>,
+}
+
+impl ProposeState {
+    /// Put what an attempt came back with on the screen: a report goes up (with a note naming the
+    /// repositories it left out, when it left some), a failure is shown with its Retry and the
+    /// proposal already on screen stays as it was. Returns whether the attempt succeeded.
+    pub(super) fn show(
+        &mut self,
+        result: Result<ScanReportView, ProposeFailure>,
+        asked: &[String],
+    ) -> bool {
+        match result {
+            Ok(report) => {
+                let missing =
+                    camerata_ui_core::propose_failure::missing_repos(asked, &report.repos);
+                self.partial.set(partial_note(&missing, &report));
+                self.scan.set(Some(report));
+                true
+            }
+            Err(failure) => {
+                self.failure.set(Some(failure));
+                false
+            }
+        }
+    }
+}
+
+/// The note for a proposal that left some of the repositories asked for out. A gated report is
+/// not a proposal and gets none.
+fn partial_note(missing: &[String], report: &ScanReportView) -> Option<String> {
+    if missing.is_empty() || report.gated {
+        return None;
+    }
+    Some(camerata_ui_core::propose_failure::partial_message(
+        missing,
+        report.message.as_deref(),
+    ))
+}
+
+/// The resume path's own fetch of the report (after "Run what remains" has started its job). It
+/// shows a failure like Propose rules does, so a refusal or an unreadable repository is never
+/// silent here either.
+pub(super) async fn show_resumed_report(repos: &[String], state: ProposeState) {
+    let _guard = crate::loading::LoadingGuard::new();
+    show_resumed_report_with(&reqwest::Client::new(), &crate::bff_base(), repos, state).await;
+}
+
+/// [`show_resumed_report`] with the client and the server address given, for a test.
+pub(super) async fn show_resumed_report_with(
+    client: &reqwest::Client,
+    base: &str,
+    repos: &[String],
+    mut state: ProposeState,
+) {
+    let result = propose_rules_with(client, base, repos).await;
+    state.show(result, repos);
+}

@@ -1056,6 +1056,8 @@ html, body {
 .onboard-path-d { font-size: 12px; color: var(--ink-soft); }
 .propose-failure { display: flex; gap: 12px; align-items: center; justify-content: space-between; background: rgba(220,38,38,0.10); border: 1px solid rgba(220,38,38,0.4); border-radius: 10px; padding: 10px 14px; margin-top: 10px; }
 .propose-failure-text { margin: 0; }
+.propose-partial { background: rgba(217,119,6,0.10); border: 1px solid rgba(217,119,6,0.4); border-radius: 10px; padding: 10px 14px; margin-top: 10px; }
+.propose-partial-text { margin: 0; }
 .onboard-gate { display: flex; gap: 10px; align-items: flex-start; background: rgba(202,138,4,0.10); border: 1px solid rgba(202,138,4,0.4); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
 .onboard-gate-dot { width: 8px; height: 8px; border-radius: 50%; background: #ca8a04; margin-top: 5px; flex: none; }
 .onboard-gate-h { font-weight: 700; font-size: 13px; color: #fbbf24; }

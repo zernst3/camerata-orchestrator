@@ -728,12 +728,6 @@ pub(in crate::cockpit) async fn post_ruling(
     }
 }
 
-pub(in crate::cockpit) async fn scan_repos(repos: &[String]) -> Option<ScanReportView> {
-    // The one caller that has no place to say why (the resume path, which shows its own report)
-    // keeps the old shape. Propose rules itself uses `propose::propose_rules` and shows the reason.
-    super::propose::propose_rules(repos).await.ok()
-}
-
 /// The persisted in-flight onboarding state (issue #27). Saved continuously so a brownfield
 /// onboarding survives an app restart — the architect doesn't re-scan to keep testing the
 /// post-scan features. The scan + audit (the expensive artifacts) plus the per-repo rule

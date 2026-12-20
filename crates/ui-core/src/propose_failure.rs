@@ -116,6 +116,39 @@ impl ProposeFailure {
     }
 }
 
+/// The repositories asked for that the report does not name: the ones that could not be read
+/// when some others could (a partial proposal). The server echoes each readable repository as it
+/// was asked for, so this is a plain difference, in the order asked, each once.
+pub fn missing_repos(asked: &[String], read: &[String]) -> Vec<String> {
+    let mut missing: Vec<String> = Vec::new();
+    for repo in asked {
+        if !read.contains(repo) && !missing.contains(repo) {
+            missing.push(repo.clone());
+        }
+    }
+    missing
+}
+
+/// The notice for a partial proposal: the rules shown came from the repositories that could be
+/// read, `missing` were not read, and `said` is the server's own account of why (it names each).
+/// Says inspection, never scan; ends with the way on.
+pub fn partial_message(missing: &[String], said: Option<&str>) -> String {
+    let names = match missing {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    let why = said
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!(" {s}."))
+        .unwrap_or_default();
+    format!(
+        "These rules come from the repositories that could be read. Not read: {names}.{why} \
+         Fix their folders, then press Propose rules again to include them."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +250,36 @@ mod tests {
     fn the_unreadable_repository_sentence_carries_the_servers_words() {
         let text = ProposeFailure::RepoUnreadable("acme/portal: not a folder".into()).message();
         assert!(text.contains("acme/portal: not a folder"), "{text}");
+    }
+
+    fn strings(of: &[&str]) -> Vec<String> {
+        of.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_missing_repositories_are_the_asked_ones_the_report_does_not_name() {
+        let asked = strings(&["acme/a", "acme/b", "acme/c", "acme/b"]);
+        let read = strings(&["acme/a"]);
+        assert_eq!(
+            missing_repos(&asked, &read),
+            strings(&["acme/b", "acme/c"]),
+            "in the order asked, each once"
+        );
+        assert!(missing_repos(&asked, &asked).is_empty());
+        assert!(missing_repos(&[], &read).is_empty());
+    }
+
+    #[test]
+    fn the_partial_notice_names_every_missing_repository_and_the_servers_reason() {
+        let said = "acme/b: scan failed (not a folder on this machine)";
+        let one = partial_message(&strings(&["acme/b"]), Some(said));
+        assert!(one.contains("acme/b"), "{one}");
+        assert!(one.contains(said), "the servers words are kept: {one}");
+        assert!(one.contains("Propose rules"), "it says what to do: {one}");
+        let two = partial_message(&strings(&["acme/b", "acme/c"]), None);
+        assert!(two.contains("acme/b and acme/c"), "{two}");
+        assert!(!two.contains(", and"), "no serial comma: {two}");
+        assert!(!two.to_lowercase().contains("scan"), "{two}");
+        assert!(!two.contains('\u{2014}'), "no em dash: {two}");
     }
 }
