@@ -27,11 +27,12 @@ fn key_of(line: usize) -> String {
     )
 }
 
-/// Three rows of one deviation rule, so the rule's group header offers **Confirm all 3**.
+/// Three rows of one deviation rule, so the rule's group header offers **Confirm all 3**. They are
+/// medium: a group action leaves a major row (critical or high) for a decision of its own (#1133).
 fn deviation_json(line: usize) -> serde_json::Value {
     serde_json::json!({
         "repo": "acme/api", "path": "src/a.rs", "line": line, "rule_id": "API-1",
-        "severity": "high", "snippet": format!("code at {line}"), "detail": "d",
+        "severity": "medium", "snippet": format!("code at {line}"), "detail": "d",
         "status": "active", "kind": "deviation", "deviating_sites": 3,
         "assessed_sites": 40, "convention_label": "URI versioning",
         "site_key": key_of(line),

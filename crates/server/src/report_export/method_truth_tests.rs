@@ -12,8 +12,8 @@ use crate::xlsx_export::vocabulary as v;
 const NOT_ASSESSED_LINE: &str =
     "Team, process and roadmap were not assessed; this inspection reads the code.";
 
-/// Three places under one rule: a critical the reviewer decided, a high and a medium nobody
-/// decided (below the review budget line).
+/// Three places under one rule: a critical, a high and a medium. Each test says which the
+/// reviewer decided; the rest are below the review budget line.
 fn mixed_report() -> crate::onboard::ScanReport {
     report_with(
         vec![
@@ -26,15 +26,28 @@ fn mixed_report() -> crate::onboard::ScanReport {
 }
 
 fn decided(report: &crate::onboard::ScanReport, line: usize) -> HashMap<String, DispositionWire> {
-    let row = report.findings.iter().find(|f| f.line == line).unwrap();
-    HashMap::from([(
-        finding_key(row),
-        DispositionWire {
-            state: "Confirmed".to_string(),
-            reason: "read it in person".to_string(),
-            ..DispositionWire::default()
-        },
-    )])
+    decided_at(report, &[line])
+}
+
+/// A confirmation of the rows at each of `lines`.
+fn decided_at(
+    report: &crate::onboard::ScanReport,
+    lines: &[usize],
+) -> HashMap<String, DispositionWire> {
+    lines
+        .iter()
+        .map(|line| {
+            let row = report.findings.iter().find(|f| f.line == *line).unwrap();
+            (
+                finding_key(row),
+                DispositionWire {
+                    state: "Confirmed".to_string(),
+                    reason: "read it in person".to_string(),
+                    ..DispositionWire::default()
+                },
+            )
+        })
+        .collect()
 }
 
 fn reviewed_cells(xlsx: &[u8]) -> usize {
@@ -55,8 +68,10 @@ fn reviewed_cells(xlsx: &[u8]) -> usize {
 
 #[test]
 fn a_reviewed_report_with_places_below_the_line_never_says_every_advisory_finding_was_reviewed() {
+    // The reviewer decided both major problems (the critical and the high, #1133); the medium is
+    // below the line.
     let report = mixed_report();
-    let dispositions = decided(&report, 1);
+    let dispositions = decided_at(&report, &[1, 2]);
     let sealed = report.seal();
     let reviewed = ReviewedReport::unreviewed(&sealed, &dispositions);
     let json = build_report_json(&reviewed, None, &empty_opts());
@@ -65,18 +80,19 @@ fn a_reviewed_report_with_places_below_the_line_never_says_every_advisory_findin
     let lower = note.to_ascii_lowercase();
     assert!(!lower.contains("every advisory finding"), "{note}");
     assert!(!lower.contains("dispositioned"), "{note}");
-    // The count is the workbook's: one place reviewed in person, two left to the engine.
+    // The count is the workbook's: two places reviewed in person, one left to the engine.
     let xlsx = crate::xlsx_export::build_workbook(&reviewed, None, &empty_opts()).unwrap();
     let in_person = reviewed_cells(&xlsx);
-    assert_eq!(in_person, 1);
+    assert_eq!(in_person, 2);
     assert!(
-        note.contains(&format!("I reviewed {in_person} place in person")),
+        note.contains(&format!("I reviewed {in_person} places in person")),
         "{note}"
     );
     assert!(
         note.contains(
-            "Every critical problem and every problem the review marked unsure was shown to me and \
-             decided, on its own or together with the other problems of its fix."
+            "Every major problem (each one rated critical or high) and every problem the review \
+             marked unsure was shown to me and decided, on its own or together with the other \
+             problems of its fix."
         ),
         "{note}"
     );
@@ -89,7 +105,7 @@ fn a_reviewed_report_with_places_below_the_line_never_says_every_advisory_findin
 }
 
 #[test]
-fn the_every_critical_clause_is_printed_only_when_the_gate_guarantees_it() {
+fn the_every_major_clause_is_printed_only_when_the_gate_guarantees_it() {
     // The reviewer decided the high; the critical is still undecided, so the gate would refuse
     // and the sentence must not claim it.
     let report = mixed_report();
@@ -98,6 +114,7 @@ fn the_every_critical_clause_is_printed_only_when_the_gate_guarantees_it() {
     let json = build_report_json(&reviewed, None, &empty_opts());
     let note = &json.methodology.ai_tier_note;
     assert!(note.contains("I reviewed 1 place in person"), "{note}");
+    assert!(!note.contains("Every major problem"), "{note}");
     assert!(!note.contains("Every critical problem"), "{note}");
 }
 
