@@ -791,8 +791,15 @@ gate_once GATE_EVENT=workflow_run AUTOPILOT_LEAK_EXTRA='story 701'
 # ---- the workflow
 if [ -f "$WF" ]; then
   on="$(awk '/^on:/ { p = 1; next } /^[a-z]/ { p = 0 } p' "$WF")"
-  printf '%s\n' "$on" | grep -q "workflow_dispatch:" && ! printf '%s\n' "$on" | grep -qE "^  (push|pull_request|pull_request_target|schedule|issue_comment):" \
-    && pass "workflow: dispatch only" || fail "workflow: another trigger"
+  printf '%s\n' "$on" | grep -q "workflow_dispatch:" && ! printf '%s\n' "$on" | grep -qE "^  (push|pull_request|pull_request_target|issue_comment):" \
+    && pass "workflow: no push, pull request or comment trigger" || fail "workflow: another trigger"
+  printf '%s\n' "$on" | grep -q '^  workflow_run:' && printf '%s\n' "$on" | grep -qF 'workflows: ["CI", "UI checks (Linux)", "Script tests"]' \
+    && printf '%s\n' "$on" | grep -qF 'types: [completed]' && printf '%s\n' "$on" | grep -qF 'branches: ["feat/gate-*"]' \
+    && printf '%s\n' "$on" | grep -q '^  schedule:' && grep -q 'GATE_EVENT: ${{ github.event_name }}' "$WF" \
+    && grep -q "github.event.workflow_run.head_repository.full_name == github.repository" "$WF" \
+    && pass "workflow: a finish run when a check completes on a gate branch (not from a fork) and on a schedule; the event passed" || fail "workflow: the finish triggers"
+  ! grep -E 'timeout-minutes: *[0-9]+' "$WF" | grep -qvE 'timeout-minutes: *([0-9]|[12][0-9]|30)$' \
+    && pass "workflow: no job or step allowed more than 30 minutes (none waits for CI)" || fail "workflow: a job long enough to wait for CI"
   grep -q "group: agent-merge-gate" "$WF" && grep -q "cancel-in-progress: false" "$WF" && pass "workflow: one gate at a time, never cancelled" || fail "workflow: concurrency"
   grep -q "^permissions: {}" "$WF" && grep -q "contents: write" "$WF" && grep -q "statuses: write" "$WF" && ! grep -q "secrets.AUTOPILOT_TOKEN" "$WF" \
     && pass "workflow: nothing by default; the job token writes; the owner's token is not used" || fail "workflow: permissions"

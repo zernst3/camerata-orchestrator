@@ -1,27 +1,37 @@
 name: Agent merge gate
 # Lands approved agent PRs on the integration branch with no Mac step (docs/AGENT_BUILDS.md, "Merge
-# gate (GitHub)"). One run of scripts/agent-merge-gate.sh: it takes the ready PRs (paid review APPROVE
-# for the current head, agent-precheck success, Red first where the story needs it, no hold label),
-# squashes up to GATE_MAX_BATCH of them onto feat/audit-report-export, pushes that to a new branch
-# feat/gate-<sha>, dispatches the full CI, UI checks and Script tests on it, waits for all three and
-# only then fast-forwards the integration branch to that exact sha. It makes no model call.
+# gate (GitHub)"). It runs scripts/agent-merge-gate.sh in two phases, so no job waits for CI (#1525):
+#   start:  takes the ready PRs (paid review APPROVE for the current head, agent-precheck success, Red
+#           first where the story needs it, no hold label), squashes up to GATE_MAX_BATCH of them onto
+#           feat/audit-report-export, records the batch on the gate head, pushes it to a new branch
+#           feat/gate-<sha>, dispatches the full CI, UI checks and Script tests on it and exits;
+#   finish: when one of those checks completes on a feat/gate-* branch, reads the recorded batch from
+#           git and the three runs at that exact head; does nothing while one still runs; all green,
+#           fast-forwards the integration branch to that sha; red or past the deadline, reports it.
+# Every run finishes first; only a dispatched run starts a new batch, and only when no batch is in
+# flight. It makes no model call.
 #
 # Started by the autopilot (scripts/agent-autopilot.sh) when it sees a paid APPROVE for a PR's
-# current head, or by hand from the Actions tab (`dry` prints the plan and changes nothing).
+# current head, or by hand from the Actions tab (`dry` prints the plan and changes nothing); by the
+# completion of a check on a gate branch; and every 30 minutes as a backstop (a finish only).
 #
 # Kill switch: a real run happens only while the repository variable GATE is exactly `on`
 # (gh variable set GATE --body off stops the next run). A dry run changes nothing and runs regardless.
 # GATE is read when a run starts, and the job token cannot read variables, so a run in flight is
 # stopped by disabling this workflow (gh workflow disable agent-merge-gate.yml): the script reads the
 # workflow's state right before its gate push and again right before the fast-forward. It stops
-# unless that is `active`. Cancelling the run stops it too; the last step then deletes its gate branch.
+# unless that is `active`. Cancelling a start stops it too; the last step then deletes its gate branch
+# unless its checks were dispatched (a finish run takes that one).
 #
 # Trust: the job token does every write (push, dispatch, comment, label, status). The integration
 # branch has no branch protection and no ruleset, so the job token may push it; the pushes are never
 # forced. Agent PRs cannot change `.github/` (the build's publish refuses it), which the job token
-# could not push. The owner's AUTOPILOT_TOKEN is not used here. Only the owner may start a run (the
-# script checks the actor and the triggering actor). The script and this file come from main; the
-# PRs' code is only merged with git and never run here (the checks run it, in their own jobs).
+# could not push. The owner's AUTOPILOT_TOKEN is not used here. Only the owner may dispatch a run (the
+# script checks the actor and the triggering actor). A workflow_run or scheduled run starts no new
+# batch: it only finishes one a dispatched run started, which the script reads from the gate branch
+# with git, never from the event; a check run from a fork is not taken at all (the job's `if`). The
+# script and this file come from main; the PRs' code is only merged with git and never run here (the
+# checks run it, in their own jobs).
 #
 # Every action is pinned to a full commit SHA, the version in the trailing comment.
 
@@ -32,11 +42,24 @@ on:
         description: "true: squash locally and print the plan; push, dispatch and write nothing"
         type: boolean
         default: false
+  # The finish: any of the three checks completing on a gate branch (the names of ci.yml, ui-checks.yml
+  # and script-tests.yml).
+  workflow_run:
+    workflows: ["CI", "UI checks (Linux)", "Script tests"]
+    types: [completed]
+    branches: ["feat/gate-*"]
+  # The backstop: a finish run every 30 minutes, for a check that never completes (its deadline) and in
+  # case a completion starts no run.
+  schedule:
+    - cron: "13,43 * * * *"
 
 # Nothing is granted by default; the job names what it needs.
 permissions: {}
 
-# One gate at a time; a run that starts while one runs waits, it never cancels it.
+# One gate at a time; a run that starts while one runs waits, it never cancels it. A newer run that
+# waits replaces an older one that waits (GitHub keeps one pending run per group): every run finishes
+# first and a finish is idempotent, so only a replaced dispatch is lost, and the autopilot's next pass
+# dispatches again.
 concurrency:
   group: agent-merge-gate
   cancel-in-progress: false
@@ -44,12 +67,14 @@ concurrency:
 jobs:
   gate:
     name: Merge gate
-    if: vars.GATE == 'on' || inputs.dry
+    if: >-
+      (vars.GATE == 'on' || inputs.dry)
+      && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    # The checks wait up to GATE_WAIT_MINUTES (240), and a moved branch starts them over at most
-    # twice; the script starts no attempt that could outrun GATE_BUDGET_MINUTES (330). The gate step
-    # stops at 340 minutes so the cleanup step still has time inside the job's 350.
-    timeout-minutes: 350
+    # No step waits for the checks: a start squashes, pushes and dispatches; a finish reads the runs
+    # once and lands or reports. The gate step stops at 20 minutes so the cleanup step still has time
+    # inside the job's 30.
+    timeout-minutes: 30
     permissions:
       contents: write
       actions: write
@@ -64,11 +89,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Merge gate
-        timeout-minutes: 340
+        timeout-minutes: 20
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           GATE: ${{ vars.GATE }}
+          GATE_EVENT: ${{ github.event_name }}
           GATE_MAX_BATCH: ${{ vars.GATE_MAX_BATCH }}
           GATE_WAIT_MINUTES: ${{ vars.GATE_WAIT_MINUTES }}
           AUTOPILOT_LEAK_EXTRA: ${{ secrets.AUTOPILOT_LEAK_EXTRA }}
@@ -79,10 +105,11 @@ jobs:
           # Each gate branch is written here before it is pushed, for the cleanup step.
           GATE_BRANCHES_FILE: ${{ runner.temp }}/gate-branches.txt
         run: bash scripts/agent-merge-gate.sh
-      # Drop the gate branches: the script deletes its gate branch on every exit it reaches, and this
-      # step covers the ones it does not (a cancelled run, a step or job timeout, a crash). It cancels
-      # the branch's runs that are still going and deletes the branch; a branch already gone is fine.
-      # It reads no PR and writes nothing else.
+      # Drop the gate branches: the script deletes its gate branch on every end of a batch, and this
+      # step covers a start it did not end (a cancelled run, a step or job timeout, a crash) before the
+      # three checks were dispatched. It cancels the branch's runs that are still going and deletes the
+      # branch; a branch already gone is fine. A branch whose checks were dispatched is left to the
+      # finish runs. It reads no PR and writes nothing else.
       - name: Drop the gate branches
         if: always()
         timeout-minutes: 8
