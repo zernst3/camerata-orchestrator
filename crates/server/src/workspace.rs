@@ -2838,6 +2838,7 @@ mod tests {
         // Build a tiny upstream repo with one commit on `main`.
         let g = |dir: &Path, args: &[&str]| {
             std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()
@@ -3040,6 +3041,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let g = |dir: &Path, args: &[&str]| {
             std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()
@@ -3127,6 +3129,7 @@ mod tests {
     fn init_repo_with_commit(dir: &Path) {
         let g = |args: &[&str]| {
             std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()
@@ -3681,6 +3684,7 @@ mod tests {
         // Make `clone` a real git repo so the janitor's git-worktree-list query
         // succeeds and the orphan is genuinely unregistered (not just "unknown").
         assert!(std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(&clone)
             .args(["init", "-q"])
             .status()
@@ -3722,6 +3726,7 @@ mod tests {
     fn ensure_disk_headroom_still_insufficient_names_zone_b_candidates_never_deletes() {
         let clone = isolated_empty_dir("t4-zone-b");
         assert!(std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(&clone)
             .args(["init", "-q"])
             .status()
@@ -3789,27 +3794,32 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         // Init git repo with an initial commit.
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["init"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.email", "t@t.com"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.name", "T"])
             .current_dir(&dir)
             .output()
             .await;
         std::fs::write(dir.join("README.md"), "hello").unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "."])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["commit", "-m", "init"])
             .current_dir(&dir)
             .output()
@@ -3826,27 +3836,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["init"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.email", "t@t.com"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.name", "T"])
             .current_dir(&dir)
             .output()
             .await;
         std::fs::write(dir.join("README.md"), "hello").unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "."])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["commit", "-m", "init"])
             .current_dir(&dir)
             .output()
@@ -3859,6 +3874,7 @@ mod tests {
         let _ = result; // we just check no error
                         // Verify the new file is now committed (git status clean).
         let status = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["status", "--porcelain"])
             .current_dir(&dir)
             .output()
@@ -3877,27 +3893,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["init"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.email", "t@t.com"])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["config", "user.name", "T"])
             .current_dir(&dir)
             .output()
             .await;
         std::fs::write(dir.join("f.txt"), "a").unwrap();
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "."])
             .current_dir(&dir)
             .output()
             .await;
         let _ = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["commit", "-m", "init"])
             .current_dir(&dir)
             .output()
@@ -3909,6 +3930,7 @@ mod tests {
             .unwrap();
         // Verify commit message.
         let log = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["log", "-1", "--pretty=%s"])
             .current_dir(&dir)
             .output()
@@ -3939,6 +3961,7 @@ mod tests {
             .expect("init + commit must succeed even with no global git identity");
 
         let status = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["status", "--porcelain"])
             .current_dir(dir.path())
             .output()
@@ -3950,6 +3973,7 @@ mod tests {
         );
 
         let log = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["log", "-1", "--pretty=%s"])
             .current_dir(dir.path())
             .output()
@@ -3958,6 +3982,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&log.stdout).contains("Initial scaffold (Camerata)"));
 
         let branch = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["rev-parse", "--abbrev-ref", "HEAD"])
             .current_dir(dir.path())
             .output()
@@ -3982,6 +4007,7 @@ mod tests {
             .expect("set_origin");
 
         let remote = tokio::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["remote", "get-url", "origin"])
             .current_dir(dir.path())
             .output()
@@ -4043,6 +4069,7 @@ mod tests {
     fn init_repo_with_origin(dir: &Path, origin: &str) {
         let g = |args: &[&str]| {
             std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()
@@ -4274,6 +4301,7 @@ mod tests {
         let dir = root.path().join("internal-tool");
         std::fs::create_dir_all(&dir).unwrap();
         let init = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(&dir)
             .args(["init", "-q", "-b", "main"])
             .output()
@@ -4373,6 +4401,7 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         let g = |args: &[&str]| {
             let out = std::process::Command::new("git")
+                .args(crate::test_git::DETERMINISTIC_GIT)
                 .current_dir(dir)
                 .args(args)
                 .output()

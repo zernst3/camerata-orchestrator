@@ -79,6 +79,7 @@ pub(super) fn ctx(run_id: &str) -> DecisionCtx<'_> {
 
 pub(super) fn node_req(node_id: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
     NewDecisionReq {
+        seen_members: None,
         replaces: None,
         ruling_scope: None,
         scope: Scope::Node(node_id.to_string()),
@@ -94,8 +95,22 @@ pub(super) fn node_req(node_id: &str, state: DecisionState, reason: &str) -> New
     }
 }
 
+/// [`node_req`] for a Fix or a place, with the members the screen showed: the tree's own list.
+/// (The review route lists the sites of the tree's other nodes; a Fix or a place has no such page.)
+pub(super) fn node_req_seen(
+    tree: &ReviewTree,
+    node_id: &str,
+    state: DecisionState,
+    reason: &str,
+) -> NewDecisionReq {
+    let mut req = node_req(node_id, state, reason);
+    req.seen_members = Some(tree.batch_members(node_id));
+    req
+}
+
 pub(super) fn site_req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
     NewDecisionReq {
+        seen_members: None,
         replaces: None,
         ruling_scope: None,
         scope: Scope::Site,
@@ -903,7 +918,82 @@ pub(super) fn app_with_project() -> (AppState, axum::Router, String) {
     (state, app, project.id)
 }
 
+/// Percent-encode one query value (node ids hold `:` and `/`).
+fn query_value(raw: &str) -> String {
+    raw.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            other => format!("%{other:02X}"),
+        })
+        .collect()
+}
+
+/// Fill `seen_members` on a node decision the way the app does (#1215): read the node's sites
+/// through the review route, every page, and send their keys. A site decision, or a body that
+/// already carries a list, is returned as it came.
+pub(super) async fn with_seen_members(
+    app: &axum::Router,
+    decisions_uri: &str,
+    mut body: serde_json::Value,
+) -> serde_json::Value {
+    let Some(node) = body["scope"]["node"].as_str().map(str::to_string) else {
+        return body;
+    };
+    if !body["seen_members"].is_null() {
+        return body;
+    }
+    // The review route lists the sites of the tree's own nodes. A Fix or a place is not one of
+    // them, and the app does not decide one from a list of sites: a test that decides one sends
+    // the list itself.
+    if node.starts_with(crate::review_tree::FIX_PREFIX)
+        || node.starts_with(crate::review_tree::PLACE_PREFIX)
+    {
+        return body;
+    }
+    let base = decisions_uri.trim_end_matches("/decisions");
+    let mut seen: Vec<String> = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut uri = format!("{base}/review/sites?node={}", query_value(&node));
+        if let Some(c) = &cursor {
+            uri.push_str(&format!("&cursor={}", query_value(c)));
+        }
+        let (status, page) = call_unfilled(app, "GET", &uri, None).await;
+        if status != StatusCode::OK {
+            // An unknown node: send an empty list; the route refuses the node first.
+            break;
+        }
+        for row in page["rows"].as_array().unwrap() {
+            seen.push(row["site_key"].as_str().unwrap().to_string());
+        }
+        match page["next_cursor"].as_str() {
+            Some(c) => cursor = Some(c.to_string()),
+            None => break,
+        }
+    }
+    body["seen_members"] = serde_json::json!(seen);
+    body
+}
+
+/// Send a request. A node decision carries the members the screen showed, read from the review
+/// route as the app reads them, so a test that does not mean to be stale is not.
 pub(super) async fn call(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+) -> (StatusCode, serde_json::Value) {
+    let body = match body {
+        Some(b) if method == "POST" && uri.ends_with("/decisions") => {
+            Some(with_seen_members(app, uri, b).await)
+        }
+        other => other,
+    };
+    call_unfilled(app, method, uri, body).await
+}
+
+/// Send a request exactly as given.
+pub(super) async fn call_unfilled(
     app: &axum::Router,
     method: &str,
     uri: &str,
@@ -1954,7 +2044,8 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req_seen(
+            tree,
             &place,
             DecisionState::Confirmed,
             "",
@@ -1963,7 +2054,12 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    let mut req = node_req(&place, DecisionState::Confirmed, "one secret, four rules");
+    let mut req = node_req_seen(
+        tree,
+        &place,
+        DecisionState::Confirmed,
+        "one secret, four rules",
+    );
     req.except = vec![unticked.clone()];
     let (status, body) = call(
         &app,
@@ -2001,7 +2097,8 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
         "{records:?}"
     );
     // A merge is never a place decision.
-    let mut merge = node_req(
+    let mut merge = node_req_seen(
+        tree,
         &place,
         DecisionState::MergedInto(carrier.clone()),
         "same thing",
@@ -2472,7 +2569,8 @@ async fn a_new_decision_on_the_former_multi_repo_fix_is_refused_and_one_on_a_rep
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req_seen(
+            &tree,
             &former,
             DecisionState::Confirmed,
             "all repos at once",
@@ -2488,7 +2586,8 @@ async fn a_new_decision_on_the_former_multi_repo_fix_is_refused_and_one_on_a_rep
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req_seen(
+            &tree,
             &tree.fixes[0].node_id(),
             DecisionState::Confirmed,
             "this repo",

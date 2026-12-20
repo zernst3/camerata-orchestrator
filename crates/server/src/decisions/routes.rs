@@ -252,7 +252,10 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 })
         }
         Scope::Node(node_id) => {
-            let Some(tree) = latest.report.tree.as_ref() else {
+            // The tree the screens show: the reviewed report's, which holds the rows the reviewer
+            // added and the splits made. The sealed tree lacks both, so a place with an added
+            // finding had no member to write (#1215).
+            let Some(tree) = reviewed.report().tree.as_ref() else {
                 return store_refusal(&DecisionStoreError::UnknownNode(node_id.clone()));
             };
             if !tree.is_decidable(node_id) {
@@ -269,9 +272,44 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 );
             }
             let members = tree.batch_members(node_id);
+            // The screen's own list of the members it showed (#1215): the members above are
+            // worked out now, from the tree the screens show, and a row added since the screen
+            // was drawn must not be covered unseen. A missing list is refused and so is a member the
+            // list lacks; the screen then looks again.
+            let Some(seen) = req.seen_members.as_ref() else {
+                return refusal(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "members_not_sent",
+                    "This decision did not say which rows the screen showed, so it was not \
+                     written. Look again and decide.",
+                );
+            };
+            let seen: std::collections::HashSet<&str> = seen.iter().map(String::as_str).collect();
+            let added = members
+                .iter()
+                .filter(|m| !seen.contains(m.as_str()))
+                .count();
+            if added > 0 {
+                let what = if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
+                    "place"
+                } else if node_id.starts_with(crate::review_tree::FIX_PREFIX) {
+                    "Fix"
+                } else {
+                    "group"
+                };
+                return refusal(
+                    StatusCode::CONFLICT,
+                    "members_changed",
+                    format!(
+                        "This {what} changed since you opened it: {added} {} added. Look again \
+                         and decide.",
+                        if added == 1 { "row" } else { "rows" }
+                    ),
+                );
+            }
             // Held rows are never covered by a batch: the gate needs a ruling on them by name,
             // and an inherited record would hide that nobody looked (spec U3). The one hold
-            // function reads the sealed report the gate reads (the junk mark and the engine's own
+            // function reads the reviewed report the gate reads (the junk mark and the engine's own
             // merges only exist there), and a row the reviewer merged stays out too: a merge is
             // never overwritten by a batch.
             let mut with_held = req.clone();
@@ -314,7 +352,12 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             // The row heading the place now: the first member, best first, with no closing ruling
             // (the promoted row once the carrier is ruled out by name), as the review view picks it.
             let mut head: Option<String> = None;
-            if node_id.starts_with(crate::review_tree::PLACE_PREFIX) && req.state.is_closing() {
+            // A closing ruling leaves alone the rows already ruled out at the place. A ruling
+            // that does not close does so only while the place is headed by a promoted row: the
+            // review view then hides the closed rows (`carried_now`), so the prompt never showed
+            // them and they must not be rewritten unseen. While the stored carrier heads the
+            // place the prompt draws every member and plans to write them, so they are written.
+            if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
                 let active = state.decisions.active(id);
                 let closed = camerata_api_types::decisions::live_by_key(&active);
                 let is_closed = |m: &str| {
@@ -325,17 +368,26 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 };
                 // The one meaning of the place's head (`PlaceNode::head`): the package records
                 // this same row as the ruling's carrier, and the gate checks it.
-                head = tree
-                    .place(node_id)
-                    .map(|p| p.head(&|m: &str| is_closed(m)).to_string());
-                with_held.except.extend(
-                    members
-                        .iter()
-                        .filter(|m| !with_held.except.contains(m))
-                        .filter(|m| is_closed(m))
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                );
+                let placed = tree.place(node_id).map(|p| {
+                    (
+                        p.head(&|m: &str| is_closed(m)).to_string(),
+                        p.carrier.clone(),
+                    )
+                });
+                let promoted = placed.as_ref().is_some_and(|(h, c)| h != c);
+                if req.state.is_closing() {
+                    head = placed.map(|(h, _)| h);
+                }
+                if req.state.is_closing() || promoted {
+                    with_held.except.extend(
+                        members
+                            .iter()
+                            .filter(|m| !with_held.except.contains(m))
+                            .filter(|m| is_closed(m))
+                            .cloned()
+                            .collect::<Vec<_>>(),
+                    );
+                }
             }
             // What the decision writes: the members not left out and not kept as decided alone.
             let written: Vec<&str> = members
@@ -692,7 +744,9 @@ pub(crate) async fn apply_to_kept(
     // A decision made on a Fix before it was split by repository covers every repository. The
     // explicit action acts on what the reviewer sees, so it names the per-repository Fix and
     // changes only that repository's rows (#611).
-    if let Some(tree) = latest.report.tree.as_ref() {
+    // The tree the screens show, as `decide` reads it: a tree stored before the split by
+    // repository is split on load, so both routes answer "was this Fix split" the same way.
+    if let Some(tree) = reviewed.report().tree.as_ref() {
         if tree.is_split_origin(&node_id) {
             let fix = body.and_then(|Json(b)| b.fix).unwrap_or_default();
             let bare = fix

@@ -200,6 +200,7 @@ fn stage_fixture(dest: &Path) {
     copy(&root, dest);
     let g = |args: &[&str]| {
         let out = camerata_test_env::offline_command("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dest)
             .args(args)
             .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
