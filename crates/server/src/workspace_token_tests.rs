@@ -715,3 +715,6 @@ async fn a_fast_forward_refused_for_another_reason_shows_gits_first_line() {
     assert_token_nowhere("index lock", &secret, root.path(), &second);
     assert_token_only_in_authorization("index lock", &secret, &remote, &logs.text());
 }
+
+#[path = "workspace_refresh_token_tests.rs"]
+mod refresh;
