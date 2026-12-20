@@ -228,6 +228,9 @@ pub async fn build_product_package_with_stem(
     options: &ReportOptions,
     stem: &str,
 ) -> anyhow::Result<ProductPackage> {
+    // Every member reads one copy with a saved run's old sentences in today's words (PR 1123:
+    // exporting an earlier inspection is a bar step, A10).
+    let reviewed = &reviewed.in_todays_words();
     let report = reviewed.report();
     // #628: no package from an inspection whose rule corpus did not load in full (a rule file
     // that did not parse, or no corpus folder). Its rules are short of the rules that did not
@@ -418,7 +421,7 @@ pub(crate) fn assemble_package(
     let critical_or_unsure_without_decision = needs_decision::critical_or_unsure_without_decision(
         &report.findings,
         reviewed,
-        &findings_export.shown_critical_site_ids(),
+        &findings_export.shown_major_site_ids(),
     );
 
     Ok(ProductPackage {
@@ -1149,6 +1152,9 @@ pub(crate) fn test_internal_incomplete_package() -> ProductPackage {
 mod counts_tests;
 
 #[cfg(test)]
+mod reviewed_wording_package_tests;
+
+#[cfg(test)]
 mod key_terms_diagram_tests;
 
 #[cfg(test)]
@@ -1206,6 +1212,9 @@ mod evidence_tests;
 
 #[cfg(test)]
 pub(crate) mod needs_decision_tests;
+
+#[cfg(test)]
+mod major_decision_tests;
 
 #[cfg(test)]
 mod tool_claim_tests;
