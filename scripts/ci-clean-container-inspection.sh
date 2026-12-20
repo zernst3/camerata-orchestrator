@@ -12,7 +12,9 @@
 set -euo pipefail
 
 # ubuntu:24.04, pinned by the digest Docker Hub served for that tag on 2026-11-30 (a tag can move).
-IMAGE="${CLEAN_CONTAINER_IMAGE:-ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b}"
+# Fetched from Google's Docker Hub mirror (mirror.gcr.io) because Docker Hub throttles anonymous
+# pulls from GitHub's runners; the digest pins the bytes, so the mirror cannot change them.
+IMAGE="${CLEAN_CONTAINER_IMAGE:-mirror.gcr.io/library/ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b}"
 TEST=inspect_clean_container_e2e
 TEST_NAME=a_clean_machine_completes_an_inspection_pdf_included_with_only_the_tooling_folder
 
