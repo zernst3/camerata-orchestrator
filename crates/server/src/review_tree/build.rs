@@ -27,6 +27,8 @@ const UNPLACED_LABEL: &str = "Not placed by the group reviewer";
 /// security-class row or a critical or high one is an escalation node, anything else is bulk.
 pub fn kind_of<'a>(mut rows: impl Iterator<Item = &'a Finding>) -> NodeKind {
     if rows.any(|f| {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         finding_class(f) == FindingClass::Security
             || matches!(f.severity.as_str(), "critical" | "high")
     }) {
@@ -42,6 +44,8 @@ pub fn kind_of<'a>(mut rows: impl Iterator<Item = &'a Finding>) -> NodeKind {
 pub fn resolve_rule_categories(placements: &[RulePlacement]) -> HashMap<String, String> {
     let mut votes: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
     for p in placements {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         *votes
             .entry(p.rule.as_str())
             .or_default()
@@ -51,9 +55,15 @@ pub fn resolve_rule_categories(placements: &[RulePlacement]) -> HashMap<String, 
     votes
         .into_iter()
         .map(|(rule, cats)| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             let best = cats
                 .iter()
-                .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+                .max_by(|a, b| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    a.1.cmp(b.1).then_with(|| b.0.cmp(a.0))
+                })
                 .map_or("cat:uncategorised", |(c, _)| *c);
             (rule.to_string(), best.to_string())
         })
@@ -151,7 +161,11 @@ fn merged_outliers<'a>(
         .map(|o| {
             o.outliers
                 .iter()
-                .filter(|x| members.contains(x.key.as_str()))
+                .filter(|x| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    members.contains(x.key.as_str())
+                })
                 .filter(|x| {
                     !(x.by == super::types::OutlierBy::Engine && is_derived_from_captures(x.reason))
                 })
@@ -160,7 +174,11 @@ fn merged_outliers<'a>(
         })
         .unwrap_or_default();
     for f in rows {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         for reason in engine_outlier_reasons(f) {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             out.push(Outlier {
                 key: f.site_key.clone(),
                 reason,
@@ -197,7 +215,11 @@ pub fn build_tree(
     tools: &ToolMap,
     run_id: &str,
 ) -> ReviewTree {
-    if findings.iter().any(|f| f.site_key.is_empty()) {
+    if findings.iter().any(|f| {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
+        f.site_key.is_empty()
+    }) {
         crate::inspections::backfill_site_keys(findings);
     }
     let n = findings.len();
@@ -206,6 +228,8 @@ pub fn build_tree(
     let mut placements: Vec<RulePlacement> = Vec::with_capacity(n);
     let mut row_sub: Vec<String> = Vec::with_capacity(n);
     for f in findings.iter() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let fresh = place_row(f, tools);
         // A row whose invented id was fitted to a library rule after it was placed (#616) leaves
         // the model-named node it was placed under: it is placed again, in the library rule's
@@ -239,6 +263,8 @@ pub fn build_tree(
     // Members of every sub-group, in row order.
     let mut subs: BTreeMap<(String, u32, String), Vec<usize>> = BTreeMap::new();
     for i in 0..n {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let rule = placements[i].rule.clone();
         subs.entry((rule, sub_ordinal(&row_sub[i]), row_sub[i].clone()))
             .or_default()
@@ -246,40 +272,87 @@ pub fn build_tree(
     }
 
     let prev_nodes: HashMap<String, TreeNode> = prev
-        .map(|t| t.nodes.iter().map(|n| (n.id.clone(), n.clone())).collect())
+        .map(|t| {
+            t.nodes
+                .iter()
+                .map(|n| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    (n.id.clone(), n.clone())
+                })
+                .collect()
+        })
         .unwrap_or_default();
     let group_reviewed = prev.is_some_and(|t| t.group_reviewed);
     let mut budget = prev.map(|t| t.budget).unwrap_or_default();
     // The candidates the group reviewer chose, for the rows that are still kept rows: a row the
     // seal threw out since is in a thrown-out node and is no longer asked about.
-    let kept_keys: BTreeSet<&str> = findings.iter().map(|f| f.site_key.as_str()).collect();
+    let kept_keys: BTreeSet<&str> = findings
+        .iter()
+        .map(|f| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            f.site_key.as_str()
+        })
+        .collect();
     let candidates: Vec<camerata_api_types::review::EscalationCandidate> = prev
         .map(|t| {
             t.candidates
                 .iter()
-                .filter(|c| kept_keys.contains(c.key.as_str()))
+                .filter(|c| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    kept_keys.contains(c.key.as_str())
+                })
                 .cloned()
                 .collect()
         })
         .unwrap_or_default();
     if prev.is_some_and(|t| t.candidates.len() != candidates.len()) {
         budget.candidates = candidates.len();
-        budget.escalated = candidates.iter().filter(|c| c.escalated).count();
+        budget.escalated = candidates
+            .iter()
+            .filter(|c| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                c.escalated
+            })
+            .count();
         budget.over_budget = budget.escalated.saturating_sub(budget.budget);
     }
 
     let mut sub_nodes: Vec<TreeNode> = Vec::new();
     for ((rule, ordinal, id), members) in &subs {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let keys: Vec<String> = members
             .iter()
-            .map(|&i| findings[i].site_key.clone())
+            .map(|&i| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                findings[i].site_key.clone()
+            })
             .collect();
-        let key_set: BTreeSet<&str> = keys.iter().map(String::as_str).collect();
+        let key_set: BTreeSet<&str> = keys
+            .iter()
+            .map(|k| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                k.as_str()
+            })
+            .collect();
         let mut rule_ids: Vec<String> = members
             .iter()
             .flat_map(|&i| {
-                std::iter::once(findings[i].rule_id.clone())
-                    .chain(findings[i].flagged_by.iter().map(|b| b.rule_id.clone()))
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                std::iter::once(findings[i].rule_id.clone()).chain(
+                    findings[i].flagged_by.iter().map(|b| {
+                        #[cfg(test)]
+                        super::work_count::tick(super::work_count::Site::TreeAssembly);
+                        b.rule_id.clone()
+                    }),
+                )
             })
             .collect();
         rule_ids.sort();
@@ -318,10 +391,22 @@ pub fn build_tree(
             parent: Some(rule.clone()),
             label,
             rule_ids,
-            kind: kind_of(members.iter().map(|&i| &findings[i])),
+            kind: kind_of(members.iter().map(|&i| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                &findings[i]
+            })),
             cause,
             members: keys.clone(),
-            outliers: merged_outliers(old, &key_set, members.iter().map(|&i| &findings[i])),
+            outliers: merged_outliers(
+                old,
+                &key_set,
+                members.iter().map(|&i| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    &findings[i]
+                }),
+            ),
             summary,
             summary_source,
             why_business: old.and_then(|o| o.why_business.clone()),
@@ -335,9 +420,13 @@ pub fn build_tree(
     let mut rule_nodes: BTreeMap<String, TreeNode> = BTreeMap::new();
     let mut rule_label: HashMap<&str, &str> = HashMap::new();
     for p in &placements {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         rule_label.insert(p.rule.as_str(), p.rule_label.as_str());
     }
     for s in &sub_nodes {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let rule = s.parent.clone().unwrap_or_default();
         let category = rule_category
             .get(&rule)
@@ -392,6 +481,8 @@ pub fn build_tree(
     };
     let mut category_nodes: BTreeMap<String, TreeNode> = BTreeMap::new();
     for r in rule_nodes.values_mut() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         r.rule_ids.sort();
         r.rule_ids.dedup();
         let category = r.parent.clone().unwrap_or_default();
@@ -415,12 +506,16 @@ pub fn build_tree(
     );
 
     for c in category_nodes.values_mut() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         c.rule_ids.sort();
         c.rule_ids.dedup();
     }
 
     // Write the place of every row.
     for i in 0..n {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let rule = placements[i].rule.clone();
         let category = rule_category
             .get(&rule)
@@ -433,9 +528,15 @@ pub fn build_tree(
         let primary = members
             .iter()
             .copied()
-            .max_by_key(|&i| primary_rank(&findings[i], n, i))
+            .max_by_key(|&i| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                primary_rank(&findings[i], n, i)
+            })
             .unwrap_or(members[0]);
         for &i in members {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             findings[i].group_role = if i == primary {
                 GroupRole::Primary
             } else {
@@ -531,6 +632,8 @@ fn thrown_out_nodes(
     // (category, reason) -> row indexes, in row order.
     let mut groups: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     for (i, f) in discarded.iter().enumerate() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let fresh = place_row(f, tools);
         let category = rule_category
             .get(&fresh.rule)
@@ -544,6 +647,8 @@ fn thrown_out_nodes(
     let mut slug_owner: HashMap<(String, String), String> = HashMap::new();
     let mut thrown_rule_ids: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for ((category, reason), members) in &groups {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let cat_name = category.strip_prefix("cat:").unwrap_or(category);
         let thrown_id = format!("{category}{THROWN_OUT_SUFFIX}");
         // Two different reasons whose words slug alike keep distinct ids.
@@ -554,6 +659,8 @@ fn thrown_out_nodes(
             .get(&(category.clone(), slug.clone()))
             .is_some_and(|owner| owner != reason)
         {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             n += 1;
             slug = format!("{base}-{n}");
         }
@@ -561,11 +668,19 @@ fn thrown_out_nodes(
         let sub_id = format!("sub:{cat_name}{THROWN_OUT_SUFFIX}/{slug}");
         let keys: Vec<String> = members
             .iter()
-            .map(|&i| discarded[i].site_key.clone())
+            .map(|&i| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                discarded[i].site_key.clone()
+            })
             .collect();
         let mut rule_ids: Vec<String> = members
             .iter()
-            .map(|&i| discarded[i].rule_id.clone())
+            .map(|&i| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                discarded[i].rule_id.clone()
+            })
             .collect();
         rule_ids.sort();
         rule_ids.dedup();
@@ -580,6 +695,8 @@ fn thrown_out_nodes(
             .extend(rule_ids.iter().cloned());
         let old = prev_nodes.get(&sub_id);
         for (k, &i) in members.iter().enumerate() {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
             discarded[i].group_path = vec![category.clone(), thrown_id.clone(), sub_id.clone()];
             discarded[i].group_role = if k == 0 {
                 GroupRole::Primary
@@ -606,6 +723,8 @@ fn thrown_out_nodes(
         });
     }
     for (category, rule_ids) in thrown_rule_ids {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let id = format!("{category}{THROWN_OUT_SUFFIX}");
         let old = prev_nodes.get(&id);
         out.rule_level.push(TreeNode {

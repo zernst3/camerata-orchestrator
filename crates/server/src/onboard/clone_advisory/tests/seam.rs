@@ -354,9 +354,9 @@ async fn no_model_emits_one_not_assessed_row_per_armed_rule_with_candidates_and_
             panic!();
         };
         assert_eq!(kind.reason, NotAssessedReason::PassFailed);
-        assert!(kind
-            .reason_detail
-            .contains("advisory judgment did not run (deterministic-only scan)"));
+        assert!(kind.reason_detail.contains(&format!(
+            "advisory judgment did not run ({DETERMINISTIC_ONLY_REASON})"
+        )));
         assert!(
             kind.reason_detail
                 .contains("candidate families found, 0 judged"),
@@ -628,4 +628,49 @@ async fn confirmed_findings_are_ranked_and_the_judge_input_lists_the_facts() {
         sent.contains("\"disagreements\":[{\"a\":\"20\",\"b\":\"25\""),
         "{sent}"
     );
+}
+
+/// #1129: the clone judgment's not-assessed rows and its ledger reason are client text (the
+/// workbook, the CSV and the JSON of a package), so they say "inspection", never "scan". Each
+/// outcome that writes one: a failed batch, a batch the model answered with no verdict, a
+/// failed batch with candidates over the cap and no model at all.
+#[tokio::test]
+async fn the_clone_judgments_client_text_never_says_scan() {
+    let all = discount_repo("0.2", "0.15");
+    let failing = StubJudge::new(|_, _| Err(anyhow::anyhow!("429 rate limited")));
+    let silent = StubJudge::new(|_, _| Ok(r#"{"verdicts": []}"#.to_string()));
+    let (many, over_cap) = synthetic_set(32, 7);
+    let mut outcomes = vec![
+        judge(Some(&failing), &all, set_for(&all, &[RULE])).await,
+        judge(Some(&silent), &all, set_for(&all, &[RULE])).await,
+        judge(Some(&failing), &many, over_cap).await,
+    ];
+    outcomes.push(judge(None, &all, set_for(&all, &[RULE])).await);
+
+    let mut texts = Vec::new();
+    for outcome in &outcomes {
+        for row in &outcome.not_assessed {
+            texts.push(row.snippet.clone());
+            texts.push(row.detail.clone());
+            if let Some(FindingKind::NotAssessed(kind)) = &row.kind {
+                texts.push(kind.reason_detail.clone());
+            }
+        }
+        let mut ledger = crate::scan_ledger::ScanLedger::default();
+        record_in_ledger(&mut ledger, "acme/shop", outcome);
+        texts.extend(
+            ledger
+                .rule(RULE.id())
+                .and_then(|entry| entry.skip_reason.clone()),
+        );
+    }
+    let joined = texts.join("\n");
+    assert!(
+        joined.matches("candidate site groups").count() >= 3
+            && joined.contains("beyond the limit")
+            && joined.contains("advisory judgment did not run"),
+        "anti-vacuity: every outcome wrote its text: {joined}"
+    );
+    let hits = crate::report_export::inspection_wording_tests::scan_words(&joined);
+    assert!(hits.is_empty(), "{hits:#?}");
 }

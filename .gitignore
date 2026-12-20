@@ -52,3 +52,9 @@ mutants.out*/
 
 # audio experiment assets
 docs/plans/*.mp3
+
+# Python byte-code. A python file imported by path (a script test, a one-off check) leaves an
+# untracked `__pycache__/`, which makes the working tree dirty; the server's build script then
+# records a dirty build, and a client inspection refuses to start on one.
+__pycache__/
+*.pyc
