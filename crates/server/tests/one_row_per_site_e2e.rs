@@ -148,7 +148,7 @@ async fn clone_rows() -> Vec<Finding> {
             set,
             judge_model: "stub-judge-model",
             corpus: None,
-            unavailable_reason: "deterministic-only scan",
+            unavailable_reason: camerata_server::onboard::clone_advisory::DETERMINISTIC_ONLY_REASON,
         },
         &mut VerdictCache::default(),
         None,

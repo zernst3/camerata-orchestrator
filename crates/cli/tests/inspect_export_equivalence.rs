@@ -94,13 +94,15 @@ fn fixture_report() -> ScanReport {
     report.gated = false;
     report.message = None;
     report.files_scanned = 5;
+    // Both rows are below high: the command line records no decisions, and the release gate
+    // refuses a major problem (critical or high, #1133) that has none.
     report.findings = vec![
         finding(
             "SEC-NO-HARDCODED-SECRETS-1",
             &repos[0],
             "src/config.rs",
             3,
-            "high",
+            "medium",
         ),
         finding(
             "ARCH-NO-SECRETS-IN-URL-1",
@@ -444,28 +446,16 @@ async fn a_saved_and_reloaded_report_exports_the_package_the_report_in_memory_ex
     }
 }
 
-/// How many rows the package's machine file `json/all-findings.json` carries as escalated.
-fn escalated_rows(zip: &[u8]) -> usize {
-    use std::io::Read;
-    let mut archive =
-        zip::ZipArchive::new(std::io::Cursor::new(zip.to_vec())).expect("must be a valid zip");
-    let mut file = archive
-        .by_name("json/all-findings.json")
-        .expect("the package carries json/all-findings.json");
-    let mut text = String::new();
-    file.read_to_string(&mut text).expect("read the file");
-    let rows: serde_json::Value = serde_json::from_str(&text).expect("the file is JSON");
-    rows.as_array()
-        .expect("an array of rows")
-        .iter()
-        .filter(|r| r["escalated"] == serde_json::Value::Bool(true))
-        .count()
-}
-
 /// The command line's export marks the escalation line again from the run's rules and settings
 /// before it builds the package, as the app's exports do. A saved line that left an uncited AI
-/// finding at high with a security reason below the line reads differently from the app's:
-/// here it is escalated in the client machine file.
+/// finding at high with a security reason below the line reads differently from the app's: the
+/// line the export marks escalates it.
+///
+/// #1133: a high is a major problem, and the command line records no decision, so the release
+/// gate now refuses this export and names the row; before #1133 the package was released and the
+/// row read as escalated in its machine file. The line is read where the export marks it
+/// ([`camerata_server::report_export::re_mark_line`], the call `build_product_export_bytes` makes
+/// before it builds the package), and the refusal shows the marked report reached the gate.
 #[tokio::test]
 async fn the_cli_export_marks_the_escalation_line_again_so_a_held_security_row_is_escalated() {
     use camerata_api_types::review::{
@@ -476,7 +466,8 @@ async fn the_cli_export_marks_the_escalation_line_again_so_a_held_security_row_i
         return;
     }
     let mut report = fixture_report();
-    // An AI finding no rule grounds: a confidence, and a rule id the corpus does not hold.
+    // An AI finding no rule grounds, at high: a confidence, and a rule id the corpus does not hold.
+    report.findings[0].severity = "high".to_string();
     report.findings[0].rule_id = "AI-UNGROUNDED-DEFECT-1".to_string();
     report.findings[0].confidence = Some("high".to_string());
     // A finished run compared the made-up id with the rule library (#742: an id with no decision
@@ -524,13 +515,25 @@ async fn the_cli_export_marks_the_escalation_line_again_so_a_held_security_row_i
         escalation_floor: 0,
         ..Default::default()
     };
-    let (_stem, zip) =
-        build_product_export_bytes(&report.clone().seal(), Some(&corpus), &review, CLIENT)
-            .await
-            .expect("the export assembles");
+    let sealed = report.clone().seal();
+    let marked = camerata_server::report_export::re_mark_line(&sealed, &review, Some(&corpus));
+    let candidates = &marked.tree.as_ref().expect("the marked tree").candidates;
     assert_eq!(
-        escalated_rows(&zip),
+        candidates.iter().filter(|c| c.escalated).count(),
         1,
-        "the uncited AI row at high with a security reason is escalated in the client machine file"
+        "the uncited AI row at high with a security reason is escalated by the line the export \
+         marks: {candidates:?}"
     );
+    let refused = build_product_export_bytes(&sealed, Some(&corpus), &review, CLIENT)
+        .await
+        .expect_err("an undecided high is not released (#1133)");
+    match &refused {
+        camerata::inspect_cmd::InspectError::ReleaseBlocked(failure) => {
+            let text = failure.to_string();
+            assert!(text.contains("src/config.rs line 3"), "{text}");
+            assert!(text.contains("shown at high severity"), "{text}");
+            assert!(text.contains("no reviewer decision"), "{text}");
+        }
+        other => panic!("expected the release to be blocked, got {other}"),
+    }
 }

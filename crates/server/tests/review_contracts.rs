@@ -117,15 +117,17 @@ fn key_at(f: &ReviewFixture, path: &str) -> String {
         .clone()
 }
 
-/// Decide, in person, every row the release gate holds for a missing decision on a critical or an
-/// unsure row: a group decision leaves those out, so a project that exports has each decided by
-/// name.
-async fn decide_critical_and_unsure(f: &ReviewFixture) {
+/// Decide, in person, every row the release gate holds for a missing decision on a major (critical
+/// or high, #1133) or an unsure row: a group decision leaves those out, so a project that exports
+/// has each decided by name.
+async fn decide_major_and_unsure(f: &ReviewFixture) {
     let gate: ExportGateView = get(f, "the export gate", "/review/export-gate").await;
     for held in gate.held.iter().filter(|h| {
         matches!(
             h.reason,
-            HoldReason::CriticalWithoutDecision | HoldReason::UnsureWithoutDecision
+            HoldReason::CriticalWithoutDecision
+                | HoldReason::HighWithoutDecision
+                | HoldReason::UnsureWithoutDecision
         )
     }) {
         let (status, text) = call(
@@ -407,6 +409,8 @@ async fn every_review_route_round_trips_into_the_ui_type() {
         HoldReason::MergedWithoutDecision,
         HoldReason::EngineCheckNoWithoutCorrection,
         HoldReason::CriticalWithoutDecision,
+        // The fixture's SQL rows are high: those with no decision are held (#1133).
+        HoldReason::HighWithoutDecision,
     ]
     .iter()
     .map(|r| format!("{r:?}"))
@@ -1345,8 +1349,11 @@ async fn a_node_decision_leaves_out_an_engine_check_no_that_nobody_has_corrected
         .cards
         .iter()
         .find(|c| {
+            // The SQL rows are high, so an undecided one is held for a decision of its own
+            // (#1133); a decision on its rule group still covers it (#611), so it is a plain row
+            // for this story.
             c.site.group_path.get(2) == Some(&f.sql_sub)
-                && c.site.held.is_none()
+                && matches!(c.site.held, None | Some(HoldReason::HighWithoutDecision))
                 && c.site.decision.is_none()
                 && !c.site.markers.contains(&Marker::Outlier)
         })
@@ -1521,7 +1528,7 @@ async fn after_a_budget_post_the_reviewed_report_and_the_product_export_agree_on
         assert_eq!(status, 200, "{uri}: {text}");
     }
 
-    decide_critical_and_unsure(&f).await;
+    decide_major_and_unsure(&f).await;
 
     // The inspection setup names the client, as an export needs.
     let (status, text) = call(
@@ -1789,7 +1796,7 @@ async fn every_editable_field_round_trips_from_the_details_request_into_every_ex
     )
     .await;
     assert_eq!(status, 200, "{text}");
-    decide_critical_and_unsure(&f).await;
+    decide_major_and_unsure(&f).await;
     let (status, text) = call(
         &f.app,
         "POST",
