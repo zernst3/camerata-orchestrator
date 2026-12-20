@@ -312,6 +312,23 @@ fn every_page_gets_its_animations_frozen_inside_the_head() {
     assert!(prepare_page("<p>no head</p>", "tree").starts_with("<style>"));
 }
 
+/// #1145: a page paints nothing until the capture reveals it, so it is drawn once, in its final
+/// layout, and never redrawn in place.
+#[test]
+fn every_page_is_hidden_until_the_capture_reveals_it() {
+    for screen in ["shell", "tree", "queue"] {
+        let page = prepare_page(HTML, screen);
+        assert_eq!(
+            page.matches("camerata-hide-until-ready").count(),
+            1,
+            "{screen}"
+        );
+        assert!(page.find(HIDE_STYLE_ID).unwrap() < page.find("</head>").unwrap());
+    }
+    assert!(prepare_page("<p>no head</p>", "tree").contains(HIDE_STYLE_ID));
+    assert!(HIDE_STYLE.contains(&format!("id=\"{HIDE_STYLE_ID}\"")));
+}
+
 #[test]
 fn a_page_off_the_shell_screen_gets_a_flat_background() {
     let page = prepare_page(HTML, "queue");
@@ -460,4 +477,30 @@ fn the_show_next_variant_slides_the_page_so_the_show_next_row_is_in_view() {
     assert!(!page.contains("var top"));
     assert!(script > head && script < page.find("</body>").unwrap());
     assert!(page.contains(&format!("height: {CAPTURE_HEIGHT}px")));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The baseline folder (#1105): the committed macOS set by default, another set on request
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn the_committed_baselines_are_used_unless_another_folder_is_named() {
+    let committed = PathBuf::from("crates/ui/tests/visual/baselines");
+    assert_eq!(
+        baselines_dir_from(&committed, None).unwrap(),
+        committed,
+        "no override must keep the committed set"
+    );
+    assert_eq!(
+        baselines_dir_from(&committed, Some("target/visual-linux-baselines".into())).unwrap(),
+        PathBuf::from("target/visual-linux-baselines")
+    );
+}
+
+#[test]
+fn an_empty_baseline_folder_name_is_refused_rather_than_read_as_the_default() {
+    let committed = PathBuf::from("crates/ui/tests/visual/baselines");
+    let err = baselines_dir_from(&committed, Some(String::new().into())).unwrap_err();
+    assert!(err.contains("CAMERATA_VISUAL_BASELINES"), "{err}");
+    assert!(err.contains("empty"), "{err}");
 }

@@ -267,6 +267,9 @@
           "new_since_decision": "null",
           "path": "string",
           "place_id": "string",
+          "place_members": [
+            "empty"
+          ],
           "possible_duplicate_of": {
             "group_id": "string",
             "hint": "string",
@@ -493,6 +496,9 @@
           "new_since_decision": "null",
           "path": "string",
           "place_id": "string",
+          "place_members": [
+            "empty"
+          ],
           "possible_duplicate_of": "null",
           "repo": "string",
           "review_flags": [
@@ -606,6 +612,9 @@
           "new_since_decision": "null",
           "path": "string",
           "place_id": "string",
+          "place_members": [
+            "empty"
+          ],
           "possible_duplicate_of": "null",
           "repo": "string",
           "review_flags": [
@@ -900,6 +909,9 @@
         "new_since_decision": "null",
         "path": "string",
         "place_id": "string",
+        "place_members": [
+          "empty"
+        ],
         "possible_duplicate_of": {
           "group_id": "string",
           "hint": "string",

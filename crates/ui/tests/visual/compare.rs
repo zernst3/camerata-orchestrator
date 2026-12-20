@@ -3,7 +3,7 @@
 //! default `cargo test`; `visual.rs` (behind the `visual-baselines` feature) drives Chrome with it.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use image::RgbaImage;
 
@@ -436,6 +436,24 @@ pub fn major(version: &str) -> &str {
     version.split('.').next().unwrap_or(version)
 }
 
+/// The folder the baselines are read from and approved into: `committed` (the macOS set in the
+/// repository), or the folder named by `CAMERATA_VISUAL_BASELINES` (#1105). The Linux CI job names
+/// a folder under `target/` so that its own renders never mix with the committed macOS set. An
+/// empty name is an error, never the default: a variable that was meant to point elsewhere must
+/// not silently read the committed set.
+pub fn baselines_dir_from(
+    committed: &Path,
+    requested: Option<std::ffi::OsString>,
+) -> Result<PathBuf, String> {
+    match requested {
+        None => Ok(committed.to_path_buf()),
+        Some(name) if name.is_empty() => {
+            Err("CAMERATA_VISUAL_BASELINES is set but empty; name a folder or unset it".to_string())
+        }
+        Some(name) => Ok(PathBuf::from(name)),
+    }
+}
+
 /// The platform half of `CHROME_VERSION`: fonts and anti-aliasing differ per OS and CPU.
 pub fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
@@ -495,13 +513,28 @@ pub const FREEZE_STYLE: &str = "<style>*, *::before, *::after { animation: none 
 pub const FLAT_BACKGROUND_STYLE: &str = "<style>html, body { background: #121110 !important; \
     background-image: none !important; }</style>";
 
+/// The id of [`HIDE_STYLE`]'s element: the capture removes it to reveal the page, and refuses a page
+/// that still has it.
+pub const HIDE_STYLE_ID: &str = "camerata-hide-until-ready";
+
+/// Added to every page: nothing on it paints until the capture removes this element, once the page
+/// is ready (#1145). Chrome draws a long page in tiles, and a tile drawn while the page was still
+/// taking shape kept stale pixels; repainting the page in place afterwards then left edge pixels
+/// drawn over earlier ones, two ways at random. A page that is hidden until it is final is drawn
+/// once, in its final layout, and never redrawn. Hiding changes no layout, so everything the
+/// capture waits on still holds. This changes the copy under `target/` only.
+pub const HIDE_STYLE: &str = "<style id=\"camerata-hide-until-ready\">*, *::before, *::after \
+    { visibility: hidden !important; }</style>";
+
 /// The page the test screenshots: `html` with `FREEZE_STYLE` (and, off the `shell` screen,
-/// `FLAT_BACKGROUND_STYLE`) added just before `</head>` (at the start when there is none).
+/// `FLAT_BACKGROUND_STYLE`) and `HIDE_STYLE` added just before `</head>` (at the start when there
+/// is none).
 pub fn prepare_page(html: &str, screen: &str) -> String {
     let mut style = FREEZE_STYLE.to_string();
     if screen != "shell" {
         style.push_str(FLAT_BACKGROUND_STYLE);
     }
+    style.push_str(HIDE_STYLE);
     match html.find("</head>") {
         Some(i) => format!("{}{style}{}", &html[..i], &html[i..]),
         None => format!("{style}{html}"),

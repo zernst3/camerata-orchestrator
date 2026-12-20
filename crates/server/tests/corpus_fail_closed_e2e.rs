@@ -22,6 +22,9 @@ use camerata_server::onboard::{Finding, ScanReport};
 use camerata_server::{router, AppState};
 use tower::ServiceExt;
 
+#[path = "common/seen_members.rs"]
+mod seen_members;
+
 /// The rule every row is reported under. Its file is the one that breaks.
 const RULE: &str = "MADE-UP-RAISED-1";
 
@@ -181,6 +184,7 @@ fn client_options() -> camerata_server::report_export::ReportOptions {
 /// A group decision on the rule group `group`.
 fn group_decision(group: &str) -> serde_json::Value {
     serde_json::to_value(NewDecisionReq {
+        seen_members: None,
         replaces: None,
         ruling_scope: None,
         scope: Scope::Node(group.to_string()),
@@ -203,6 +207,10 @@ async fn send(
     uri: &str,
     body: Option<serde_json::Value>,
 ) -> (StatusCode, serde_json::Value) {
+    let body = match body {
+        Some(b) if method == "POST" => Some(seen_members::with_seen_members(app, uri, b).await),
+        other => other,
+    };
     let mut req = Request::builder().method(method).uri(uri);
     if body.is_some() {
         req = req.header("content-type", "application/json");

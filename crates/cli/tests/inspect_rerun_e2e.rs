@@ -274,6 +274,7 @@ fn stage_fixture_with(dest: &Path, clones: bool) {
     }
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dest)
             .args(args)
             .output()
@@ -1142,6 +1143,7 @@ fn a_normal_inspection_the_gate_blocks_for_a_key_or_whose_zip_is_not_written_is_
                     ["commit", "-q", "-m", "a file named after a key"].as_slice(),
                 ] {
                     let out = std::process::Command::new("git")
+                        .args(camerata_server::test_git::DETERMINISTIC_GIT)
                         .current_dir(repo.path())
                         .args(args)
                         .output()
@@ -2014,6 +2016,7 @@ async fn saved_run_three_batches() -> ThreeBatchRun {
         &["commit", "-q", "-m", "clone families"][..],
     ] {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(repo.path())
             .args(g)
             .output()

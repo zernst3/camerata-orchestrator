@@ -1538,35 +1538,70 @@ pub(crate) fn TreeHost(
                     let api = api.clone();
                     let run = run_id();
                     spawn(async move {
-                        match commit_batch_recorded(&*api.writes, &plan, &reason, &run).await {
-                            Ok(recorded) => {
+                        match commit_batch_partial(&*api.writes, &plan, &reason, &run).await {
+                            Ok((recorded, also)) => {
                                 let decision_id = recorded.decision.id.clone();
-                                let offer = camerata_ui_core::tree::batch::offers_apply_after(
+                                let kept = camerata_ui_core::tree::batch::kept_own_to_offer(
                                     &recorded.decision,
+                                    &plan,
                                 );
+                                let offer = !kept.is_empty()
+                                    && camerata_ui_core::tree::batch::offers_apply_after(
+                                        &recorded.decision,
+                                    );
                                 kept_offer.set(offer.then(|| KeptOffer {
                                     decision_id: decision_id.clone(),
-                                    count: recorded.decision.kept_own.len(),
+                                    count: kept.len(),
                                 }));
                                 undo.set(Some(
                                     TreeUndo::for_batch(
                                         &decision_id,
-                                        plan.keys.len(),
+                                        camerata_ui_core::tree::batch::committed_row_count(
+                                            &plan, &also,
+                                        ),
                                         st,
                                         crate::cockpit::undo_clock::now_ms(epoch),
                                     )
-                                    .with_note(replaced_count_sentence(recorded.replaced)),
+                                    .with_note(replaced_count_sentence(recorded.replaced))
+                                    .with_also_revoke(
+                                        also,
+                                        &camerata_ui_core::tree::batch::head_rule_name(&plan),
+                                    ),
                                 ));
                                 state.write().ticked.retain(|k| !plan.keys.contains(k));
                                 prompt.set(None);
                                 after_write.call(());
                             }
-                            Err(message) => prompt.set(Some(TreePrompt::Batch {
+                            // The head's own record stands: close the prompt (a second press
+                            // would write it again), arm Undo for it and refresh the screen.
+                            Err(failure) if failure.head_written.is_some() => {
+                                let head_id = failure.head_written.unwrap_or_default();
+                                undo.set(Some(TreeUndo::for_site(
+                                    &head_id,
+                                    st,
+                                    crate::cockpit::undo_clock::now_ms(epoch),
+                                )));
+                                prompt.set(None);
+                                toast.call((crate::toast::ToastKind::Error, failure.message));
+                                after_write.call(());
+                            }
+                            // The place changed under the screen (#1215): say so, close the
+                            // prompt (its plan is out of date) and read the tree again.
+                            Err(failure)
+                                if camerata_api_types::decisions::is_members_changed(
+                                    &failure.message,
+                                ) =>
+                            {
+                                prompt.set(None);
+                                toast.call((crate::toast::ToastKind::Error, failure.message));
+                                after_write.call(());
+                            }
+                            Err(failure) => prompt.set(Some(TreePrompt::Batch {
                                 node,
                                 state: st,
                                 plan,
                                 reason,
-                                error: Some(message),
+                                error: Some(failure.message),
                                 ruling,
                             })),
                         }
@@ -1790,8 +1825,8 @@ pub(crate) fn TreeHost(
             let armed = entry.armed_at_ms;
             let api = api.clone();
             spawn(async move {
-                match api.writes.revoke_decision(&entry.decision_id).await {
-                    Ok(_) => {
+                match revoke_undo(&*api.writes, &entry).await {
+                    Ok(()) => {
                         // Only if the dock is still this one (another decision may have replaced it).
                         let current = undo.peek().clone();
                         if let Some(mut cur) = current.filter(|u| u.used && u.armed_at_ms == armed)
@@ -1801,7 +1836,19 @@ pub(crate) fn TreeHost(
                         }
                         after_write.call(());
                     }
-                    Err(e) => toast.call((crate::toast::ToastKind::Error, e.message)),
+                    Err(failure) => {
+                        // Half done: say which record was undone, arm Undo again for what is
+                        // left, and refresh the screen (the place record is gone).
+                        let left_dock = entry.left_after_partial_undo(
+                            &failure.left,
+                            crate::cockpit::undo_clock::now_ms(epoch),
+                        );
+                        if let Some(dock) = left_dock {
+                            undo.set(Some(dock));
+                            after_write.call(());
+                        }
+                        toast.call((crate::toast::ToastKind::Error, failure.message));
+                    }
                 }
             });
         }
@@ -2058,19 +2105,112 @@ pub(crate) async fn commit_batch(
 ) -> Result<String, String> {
     commit_batch_recorded(writes, plan, reason, run_id)
         .await
-        .map(|done| done.decision.id)
+        .map(|(done, _)| done.decision.id)
 }
 
 /// [`commit_batch`], answering the whole record: the screen reads which rows kept their own
 /// decision from it.
+///
+/// The second answer lists the ids of the other records the commit wrote (#1200: the head's own
+/// decision beside the place record), which the undo bar revokes after the place record.
+#[cfg(test)]
 pub(crate) async fn commit_batch_recorded(
     writes: &dyn camerata_ui::review_io::ReviewWrites,
     plan: &BatchPlan,
     reason: &str,
     run_id: &str,
-) -> Result<camerata_api_types::decisions::DecisionRecorded, String> {
-    let req = decision_request(plan, reason, run_id).map_err(|e| e.message().to_string())?;
-    writes.post_decision(req).await.map_err(|e| e.message)
+) -> Result<(camerata_api_types::decisions::DecisionRecorded, Vec<String>), String> {
+    commit_batch_partial(writes, plan, reason, run_id)
+        .await
+        .map_err(|f| f.message)
+}
+
+/// A commit that did not finish. `head_written` is the id of the held head's own record when it
+/// was written before the place record was refused: that record stands and the screen must read
+/// it (#1200).
+#[derive(Debug)]
+pub(crate) struct CommitFailure {
+    pub message: String,
+    pub head_written: Option<String>,
+}
+
+/// [`commit_batch_recorded`], telling a refusal that left the head's own record written from one
+/// that wrote nothing.
+pub(crate) async fn commit_batch_partial(
+    writes: &dyn camerata_ui::review_io::ReviewWrites,
+    plan: &BatchPlan,
+    reason: &str,
+    run_id: &str,
+) -> Result<(camerata_api_types::decisions::DecisionRecorded, Vec<String>), CommitFailure> {
+    let plain = |message: String| CommitFailure {
+        message,
+        head_written: None,
+    };
+    let req = decision_request(plan, reason, run_id).map_err(|e| plain(e.message().to_string()))?;
+    // #1200: a held head the place decision also rules on by name is written first, so a refusal
+    // of it leaves the place record unwritten. The record answered (and undone) is the place's.
+    let mut also = Vec::new();
+    if let Some(head) = camerata_ui_core::tree::batch::head_by_name_request(plan, reason, run_id)
+        .map_err(|e| plain(e.message().to_string()))?
+    {
+        let done = writes
+            .post_decision(head)
+            .await
+            .map_err(|e| plain(e.message))?;
+        also.push(done.decision.id);
+    }
+    match writes.post_decision(req).await {
+        Ok(recorded) => Ok((recorded, also)),
+        Err(e) if !also.is_empty() => {
+            let rule = camerata_ui_core::tree::batch::head_rule_name(plan);
+            Err(CommitFailure {
+                message: format!(
+                    "The ruling on {rule} was written, but the place record was not: {}. Undo takes back the ruling on {rule}. Press {} again to write the place record.",
+                    e.message.trim_end_matches('.'),
+                    camerata_ui_core::tree::batch::decision_button_label(&plan.state)
+                ),
+                head_written: also.pop(),
+            })
+        }
+        Err(e) => Err(plain(e.message)),
+    }
+}
+
+/// An undo that did not finish. `left` holds the ids of the records still in place (the first is
+/// revoked next) when the first revoke went through and a later one was refused.
+#[derive(Debug)]
+pub(crate) struct UndoFailure {
+    pub message: String,
+    pub left: Vec<String>,
+}
+
+/// Revoke what an undo bar stands for: its own record first (the place record), then every other
+/// record the same commit wrote (#1200). A refusal after the first revoke says plainly which
+/// records were undone and which were not, and names the ones left so Undo can be pressed again.
+pub(crate) async fn revoke_undo(
+    writes: &dyn camerata_ui::review_io::ReviewWrites,
+    entry: &camerata_ui_core::tree::batch::TreeUndo,
+) -> Result<(), UndoFailure> {
+    writes
+        .revoke_decision(&entry.decision_id)
+        .await
+        .map_err(|e| UndoFailure {
+            message: e.message,
+            left: Vec::new(),
+        })?;
+    for (at, id) in entry.also_revoke.iter().enumerate() {
+        if let Err(e) = writes.revoke_decision(id).await {
+            return Err(UndoFailure {
+                message: format!(
+                    "The place record was undone. The ruling on {} was not: {}.",
+                    entry.also_rule,
+                    e.message.trim_end_matches('.')
+                ),
+                left: entry.also_revoke[at..].to_vec(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Record the edit of a node's summary (spec U4).

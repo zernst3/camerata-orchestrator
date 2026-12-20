@@ -127,6 +127,7 @@ fn clone_of(data: &Path, repository: &str) -> PathBuf {
 /// and date.
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
         .args(args)
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

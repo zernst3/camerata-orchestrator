@@ -179,6 +179,24 @@ pub fn get_json(url: &str) -> Value {
     })
 }
 
+/// GET `url` as JSON, or `None` when it cannot be had in two seconds (no answer, an error status
+/// or a body that is not JSON): for a failure message, which must never panic or hang while it
+/// is being built. Only some click-through binaries use it (support.rs is shared).
+#[allow(dead_code)]
+pub fn try_get_json(url: &str) -> Option<Value> {
+    runtime().block_on(async {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .ok()?;
+        let resp = client.get(url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        serde_json::from_str(&resp.text().await.ok()?).ok()
+    })
+}
+
 /// GET `url`, returning the status and the body text.
 pub fn get_status(url: &str) -> (u16, String) {
     runtime().block_on(async {
@@ -1129,6 +1147,13 @@ impl Stack {
     /// Wait until `expr` is true in the page. On timeout, panic with what the page said, so the
     /// failure reads as an assertion about the screen.
     pub fn wait_for(&self, what: &str, expr: &str) {
+        self.wait_for_reporting(what, expr, |_| String::new());
+    }
+
+    /// [`Self::wait_for`], and on timeout the failure also carries what `report` says about the
+    /// state the page cannot show (for example the server's view of a run). `report` runs once,
+    /// only on the failing path, so a passing wait costs nothing more.
+    pub fn wait_for_reporting(&self, what: &str, expr: &str, report: impl FnOnce(&Self) -> String) {
         let start = Instant::now();
         loop {
             if self.js_bool(expr) {
@@ -1136,8 +1161,9 @@ impl Stack {
             }
             if start.elapsed() > PATIENCE {
                 let text = self.page_text();
+                let extra = report(self);
                 panic!(
-                    "timed out waiting for {what} ({expr}). The page said:\n{}\n--- liveview log ---\n{}",
+                    "timed out waiting for {what} ({expr}). The page said:\n{}\n--- liveview log ---\n{}{extra}",
                     text.chars().take(2500).collect::<String>(),
                     read_log(self._logs.path(), "liveview.err")
                 );
@@ -1371,16 +1397,28 @@ impl Stack {
 
     /// What the server's own files hold, as one string per file (the decisions file, the edits).
     pub fn store(&self, name: &str) -> Value {
-        let path = self
-            .data
-            .path()
-            .join("seed/camerata")
-            .join(name)
-            .join(format!("{}.json", self.project));
+        let path = self.store_path(name);
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
         serde_json::from_str(&text)
             .unwrap_or_else(|e| panic!("{} is not JSON: {e}", path.display()))
+    }
+
+    /// [`Self::store`], or `None` when the file is missing or not JSON: for a failure message,
+    /// which must not panic again while it is being built. Only some binaries use it.
+    #[allow(dead_code)]
+    pub fn try_store(&self, name: &str) -> Option<Value> {
+        let text = std::fs::read_to_string(self.store_path(name)).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    /// Where the seeded data folder keeps the store `name` for this project.
+    fn store_path(&self, name: &str) -> PathBuf {
+        self.data
+            .path()
+            .join("seed/camerata")
+            .join(name)
+            .join(format!("{}.json", self.project))
     }
 
     /// A hash-like fingerprint of every file in the server's data folder, to prove a gesture
@@ -1514,6 +1552,7 @@ fn link_repo(api: &str, data: &Path, repo: &str, files: &[(&str, &str)]) -> Path
     std::fs::create_dir_all(&dir).expect("a clone folder");
     let git = |args: &[&str]| {
         let out = Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .args(args)
             .current_dir(&dir)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")

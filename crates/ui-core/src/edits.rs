@@ -715,6 +715,7 @@ fn decision_request(
     run_id: &str,
 ) -> NewDecisionReq {
     NewDecisionReq {
+        seen_members: None,
         // The stale decision the reviewer saw on the row: the server records the link and
         // refuses the decision if the row no longer has that one waiting (#798).
         replaces: replaces::pending_stale_id(row),

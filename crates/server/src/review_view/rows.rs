@@ -373,6 +373,10 @@ impl<'a> ReviewComposer<'a> {
                 .place_of(key)
                 .map(PlaceNode::node_id)
                 .unwrap_or_default(),
+            place_members: self
+                .place_of(key)
+                .map(|p| p.members.clone())
+                .unwrap_or_default(),
             carries: self.carried_rule_views(key),
             carried_by: self.carried_by_view(key),
             stage1: self.stage1_view(f),

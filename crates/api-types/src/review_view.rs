@@ -485,6 +485,11 @@ pub struct SiteRow {
     /// alone at its place. Deciding the place writes a record for every rule it covers.
     #[serde(default)]
     pub place_id: String,
+    /// Every site key at this place, as the server counts them when a place decision arrives
+    /// (empty when the row is alone at its place). The screen sends them back with the decision
+    /// so the server can tell a row added since from one the reviewer saw (#1215).
+    #[serde(default)]
+    pub place_members: Vec<String>,
     /// The rules of the other rows at this place, when this row is the one that carries them.
     #[serde(default)]
     pub carries: Vec<CarriedRuleView>,
