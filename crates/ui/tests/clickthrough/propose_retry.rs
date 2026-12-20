@@ -66,34 +66,49 @@ fn what_was_chosen(draft: &serde_json::Value) -> serde_json::Value {
     })
 }
 
-/// Wait until the screen has saved an onboarding draft and stopped changing what it holds (it
-/// saves once when the proposal arrives and again when the recommended selection is applied), and
-/// return what was chosen in it.
-fn settled_draft(stack: &Stack) -> serde_json::Value {
+/// How many times the screen has asked the server to save the onboarding draft (the saves the
+/// request log shows since `mark`).
+fn draft_saves_since(stack: &Stack, mark: usize) -> usize {
+    stack
+        .requests_since(mark)
+        .iter()
+        .filter(|r| r.method == "POST" && r.path() == "/api/onboard/draft")
+        .count()
+}
+
+/// How many times the screen asked the server to clear the saved draft since `mark`.
+fn draft_clears_since(stack: &Stack, mark: usize) -> usize {
+    stack
+        .requests_since(mark)
+        .iter()
+        .filter(|r| r.method == "POST" && r.path() == "/api/onboard/draft/clear")
+        .count()
+}
+
+/// Wait for the screen to save the draft that holds the proposal, and return what was chosen in
+/// it. The wait is on the request log and on the draft the server holds, never on a stretch of
+/// time: the screen saves when the proposal arrives (the selection still empty) and again once
+/// the recommended rules are selected, so the draft is ready when the log shows a save since
+/// `mark` and the server's copy holds a selection. `mark` is taken before the press that
+/// proposes the rules.
+fn saved_draft_with_selection(stack: &Stack, mark: usize) -> serde_json::Value {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let mut last = serde_json::Value::Null;
-    let mut same = 0;
     loop {
+        let saved = draft_saves_since(stack, mark);
         let draft = saved_draft(stack);
-        let now = if draft.is_null() {
-            serde_json::Value::Null
-        } else {
-            what_was_chosen(&draft)
-        };
-        if !now.is_null() && now == last {
-            same += 1;
-            if same >= 4 {
-                return now;
-            }
-        } else {
-            same = 0;
-            last = now;
+        let selected = draft["repo_selection"]
+            .as_object()
+            .is_some_and(|by_repo| by_repo.values().any(|ids| ids != &json!([])));
+        if saved > 0 && selected {
+            return what_was_chosen(&draft);
         }
         assert!(
             std::time::Instant::now() < until,
-            "the saved onboarding draft never settled: {last}"
+            "the screen never saved the proposal's draft with its selection (saves since the press: \
+             {saved}); the server holds: {}",
+            draft["repo_selection"]
         );
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        std::thread::sleep(std::time::Duration::from_millis(40));
     }
 }
 
@@ -203,13 +218,14 @@ fn saved_draft(stack: &Stack) -> serde_json::Value {
 #[test]
 fn the_rules_on_screen_and_the_saved_draft_survive_a_failed_propose_and_its_retry() {
     let stack = with_the_repository_added();
+    let first_press = stack.mark();
     stack.click(".onboard-cta", "Propose rules");
     stack.wait_for(
         "the proposed rules",
         "T.count('[data-tour=\"run-inspection\"]') > 0",
     );
-    // The screen saves the draft as the operator works: wait until it holds the proposal.
-    let before = settled_draft(&stack);
+    // The screen saves the draft as the operator works: wait for the save that holds the proposal.
+    let before = saved_draft_with_selection(&stack, first_press);
     assert!(
         before["repo_selection"].is_object() && before["proposed_rules"].is_array(),
         "the draft holds the proposal and its selection: {}",
@@ -218,25 +234,57 @@ fn the_rules_on_screen_and_the_saved_draft_survive_a_failed_propose_and_its_retr
 
     // Propose again, and it fails: the notice shows and nothing the operator had is lost.
     stack.app_server().scan_faults.fail_next(503, "{}");
+    let failed_press = stack.mark();
     stack.click(".onboard-cta", "Propose rules");
     stack.wait_text(".propose-failure-text", "could not be reached");
     assert!(
         stack.js_bool("T.count('[data-tour=\"run-inspection\"]') > 0"),
         "the proposed rules are still on screen"
     );
+    // The handler clears the draft (if it ever does) before it asks the server, so by the time the
+    // notice is up the draft is final: read it once, and check the log for a clear.
+    assert_eq!(
+        draft_clears_since(&stack, failed_press),
+        0,
+        "a failed Propose rules asked the server to clear the saved draft"
+    );
     assert_same_choices(
-        &settled_draft(&stack),
+        &what_was_chosen(&saved_draft(&stack)),
         &before,
         "after the failed Propose rules",
     );
 
     // Retry succeeds, and the draft still holds what was chosen.
+    let retry_press = stack.mark();
     stack.click(".propose-retry", "Retry");
     stack.wait_for(
         "the notice to go",
         "T.count('.propose-failure') === 0 && !document.querySelector('.onboard-cta[disabled]')",
     );
     assert!(stack.js_bool("T.count('[data-tour=\"run-inspection\"]') > 0"));
-    assert_same_choices(&settled_draft(&stack), &before, "after the retry");
+    assert_eq!(
+        draft_clears_since(&stack, retry_press),
+        0,
+        "a Retry asked the server to clear the saved draft"
+    );
+    // The retry's proposal may be saved again (the screen saves when a proposal arrives): wait for
+    // the draft to hold what was chosen, naming what differs if it never does.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let now = what_was_chosen(&saved_draft(&stack));
+        if ["repos", "proposed_rules", "repo_selection", "chosen"]
+            .into_iter()
+            .all(|k| now[k] == before[k])
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "after the retry the saved draft never held what was chosen:\nbefore: {}\nnow: {}",
+            before["repo_selection"],
+            now["repo_selection"]
+        );
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
     stack.assert_no_model_calls();
 }

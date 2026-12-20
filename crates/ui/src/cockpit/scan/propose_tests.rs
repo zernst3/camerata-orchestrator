@@ -223,3 +223,151 @@ mod notice {
         assert!(retry_tag(&html).contains("disabled"), "{html}");
     }
 }
+
+// ── The resume path (Run what remains) shows a failed proposal too ────────────────────────
+
+mod resume {
+    use super::super::onboard::{ProposeFailureNotice, ProposePartialNotice};
+    use super::super::propose::{show_resumed_report_with, ProposeState};
+    use camerata_ui_core::propose_failure::ProposeFailure;
+    use dioxus::prelude::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[derive(Clone, PartialEq, Props)]
+    struct Case {
+        base: String,
+        repos: Vec<String>,
+    }
+
+    /// The Inspection screen's three signals and the notice, with the resume fetch running once.
+    fn harness(case: Case) -> Element {
+        let state = ProposeState {
+            scan: use_signal(|| None),
+            failure: use_signal(|| Option::<ProposeFailure>::None),
+            partial: use_signal(|| Option::<String>::None),
+        };
+        use_hook(|| {
+            spawn(async move {
+                show_resumed_report_with(&reqwest::Client::new(), &case.base, &case.repos, state)
+                    .await;
+            })
+        });
+        rsx! {
+            if state.scan.read().is_some() {
+                p { class: "proposed", "proposed" }
+            }
+            if let Some(failure) = state.failure.read().clone() {
+                ProposeFailureNotice { failure, busy: false, on_retry: move |_| {} }
+            }
+            if let Some(said) = state.partial.read().clone() {
+                ProposePartialNotice { said }
+            }
+        }
+    }
+
+    /// The screen after the resume fetch has answered.
+    async fn screen_after_resume(answer: serde_json::Value, repos: &[&str]) -> String {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/onboard/scan"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(&server)
+            .await;
+        let case = Case {
+            base: server.uri(),
+            repos: repos.iter().map(|r| r.to_string()).collect(),
+        };
+        let mut vdom = VirtualDom::new_with_props(harness, case);
+        vdom.rebuild_in_place();
+        for _ in 0..100 {
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_millis(20), vdom.wait_for_work())
+                    .await;
+            let _ = vdom.render_immediate_to_vec();
+            let html = dioxus_ssr::render(&vdom);
+            if html.contains("propose-failure") || html.contains("class=\"proposed\"") {
+                return html;
+            }
+        }
+        dioxus_ssr::render(&vdom)
+    }
+
+    #[tokio::test]
+    async fn a_blocked_report_on_resume_shows_the_servers_reason_and_a_retry() {
+        let why = "Cannot inspect 1 of 1 repositories: acme/portal (/work/acme-portal is not a local git clone).";
+        let html = screen_after_resume(
+            serde_json::json!({
+                "repos": ["acme/portal"], "files_scanned": 0, "findings": [],
+                "proposed_rules": [], "gated": false, "blocked": true, "message": why
+            }),
+            &["acme/portal"],
+        )
+        .await;
+        assert!(html.contains("role=\"alert\""), "{html}");
+        assert!(html.contains("data-cause=\"refused\""), "{html}");
+        assert!(html.contains("is not a local git clone"), "{html}");
+        assert!(html.contains(">Retry<"), "{html}");
+        assert!(
+            !html.contains("class=\"proposed\""),
+            "no report was shown: {html}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_report_naming_no_repository_on_resume_shows_why_and_a_retry() {
+        let html = screen_after_resume(
+            serde_json::json!({
+                "repos": [], "files_scanned": 0, "findings": [], "proposed_rules": [],
+                "gated": false, "message": "acme/portal: scan failed (not a folder on this machine)"
+            }),
+            &["acme/portal"],
+        )
+        .await;
+        assert!(html.contains("data-cause=\"repo_unreadable\""), "{html}");
+        assert!(html.contains("not a folder on this machine"), "{html}");
+        assert!(html.contains(">Retry<"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn a_report_on_resume_is_shown_with_no_notice() {
+        let html = screen_after_resume(
+            serde_json::json!({
+                "repos": ["acme/portal"], "files_scanned": 3, "findings": [],
+                "proposed_rules": [], "gated": false
+            }),
+            &["acme/portal"],
+        )
+        .await;
+        assert!(html.contains("class=\"proposed\""), "{html}");
+        assert!(!html.contains("propose-failure"), "{html}");
+        assert!(!html.contains("propose-partial"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn a_partial_report_on_resume_names_the_repositories_it_left_out() {
+        let html = screen_after_resume(
+            serde_json::json!({
+                "repos": ["acme/portal"], "files_scanned": 3, "findings": [],
+                "proposed_rules": [], "gated": false,
+                "message": "acme/billing: scan failed (not a folder on this machine)"
+            }),
+            &["acme/portal", "acme/billing"],
+        )
+        .await;
+        assert!(
+            html.contains("class=\"proposed\""),
+            "the rules are still shown: {html}"
+        );
+        assert!(html.contains("propose-partial"), "{html}");
+        assert!(html.contains("Not read: acme/billing."), "{html}");
+        assert!(
+            html.contains("not a folder on this machine"),
+            "the servers reason: {html}"
+        );
+        assert!(
+            !html.contains("propose-failure"),
+            "a partial proposal is not a failure: {html}"
+        );
+    }
+}
