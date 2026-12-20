@@ -1615,7 +1615,15 @@ impl ScanReport {
     /// follows its target to the target's final key, and the tree is rebuilt from the rows
     /// ([`Self::attach_tree`]). Safe to call again.
     pub fn assign_site_keys(&mut self) {
-        let before: Vec<String> = self.findings.iter().map(|f| f.site_key.clone()).collect();
+        let before: Vec<String> = self
+            .findings
+            .iter()
+            .map(|f| {
+                #[cfg(test)]
+                crate::review_tree::work_count::tick(crate::review_tree::work_count::Site::Keying);
+                f.site_key.clone()
+            })
+            .collect();
         crate::inspections::backfill_site_keys(&mut self.findings);
         // A10: the rows the engine threw out are addressable too (a later decision, the Engine
         // Check), so they carry a site key of their own.
@@ -1623,11 +1631,17 @@ impl ScanReport {
         let moved: std::collections::HashMap<String, String> = before
             .iter()
             .zip(&self.findings)
-            .filter(|(old, f)| !old.is_empty() && **old != f.site_key)
+            .filter(|(old, f)| {
+                #[cfg(test)]
+                crate::review_tree::work_count::tick(crate::review_tree::work_count::Site::Keying);
+                !old.is_empty() && **old != f.site_key
+            })
             .map(|(old, f)| (old.clone(), f.site_key.clone()))
             .collect();
         if !moved.is_empty() {
             for f in &mut self.findings {
+                #[cfg(test)]
+                crate::review_tree::work_count::tick(crate::review_tree::work_count::Site::Keying);
                 if let Some(link) = f.possible_duplicate_of.as_mut() {
                     if let Some(new_key) = moved.get(&link.key) {
                         link.key.clone_from(new_key);
