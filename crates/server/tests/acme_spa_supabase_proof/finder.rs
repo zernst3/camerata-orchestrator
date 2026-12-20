@@ -602,6 +602,36 @@ fn a_recording_that_exists_but_cannot_be_read_fails_the_test() {
     let _ = read_recording_at(&std::env::temp_dir());
 }
 
+/// The recording a replay needs. A missing one fails, naming what is missing: the replay never
+/// passes with no recording.
+fn require_recording(recording: Option<Recording>) -> Recording {
+    match recording {
+        Some(recording) => recording,
+        None => panic!(
+            "{RECORDING} does not exist yet, so the finder-only checks are not proven on a live \
+             model. The first live recording is a paid run on `--backend cli` and needs the \
+             owner's yes; this module's doc says how to make it."
+        ),
+    }
+}
+
+#[test]
+fn a_present_recording_is_returned_to_the_replay() {
+    let recording = Recording {
+        app_digest: "digest".to_string(),
+        models: Vec::new(),
+        rows: Vec::new(),
+    };
+    let returned = require_recording(Some(recording));
+    assert_eq!(returned.app_digest, "digest");
+}
+
+#[test]
+#[should_panic(expected = "does not exist yet")]
+fn a_missing_recording_fails_the_replay_when_it_is_forced_to_run() {
+    let _ = require_recording(None);
+}
+
 /// A row that quotes `value` in its code and its detail, as a live row on the hardcoded key would.
 fn row_quoting(value: &str) -> Row {
     Row {
@@ -657,13 +687,7 @@ fn a_recording_that_holds_another_service_role_value_is_refused() {
 #[tokio::test]
 #[ignore = "needs recorded/finder-replies.json from a live run"]
 async fn the_recorded_finder_replies_find_each_planted_defect_and_spare_each_twin() {
-    let Some(recording) = read_recording() else {
-        panic!(
-            "{RECORDING} does not exist yet, so the finder-only checks are not proven on a live \
-             model. The first live recording is a paid run on `--backend cli` and needs the \
-             owner's yes; this module's doc says how to make it."
-        );
-    };
+    let recording = require_recording(read_recording());
     let staged = staged_app();
     assert_eq!(
         recording.app_digest,
