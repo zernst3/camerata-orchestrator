@@ -17,7 +17,8 @@ use super::*;
 use camerata_server::onboard::ScanReport;
 
 /// The client-facing line for semgrep not having run.
-const SEMGREP_LINE: &str = "The semgrep static-analysis checks did not fully run this scan";
+const SEMGREP_LINE: &str =
+    "The semgrep static-analysis checks did not fully run in this inspection";
 /// The reason each semgrep-backed rule carries.
 const TAINT_REASON: &str = "commodity taint pass did not run";
 /// The disclosure of the withheld `cargo clippy`.

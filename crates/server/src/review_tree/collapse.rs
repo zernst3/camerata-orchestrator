@@ -270,6 +270,8 @@ pub fn collapse_identical(mut findings: Vec<Finding>, tools: &ToolMap) -> Collap
         members.sort_by_key(|&i| (findings[i].line, i));
         for (k, &a) in members.iter().enumerate() {
             for &b in members[k + 1..].iter().take(MAX_FOLLOWERS) {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::CollapseFollower);
                 if findings[b].line.abs_diff(findings[a].line) > SEMANTIC_MERGE_WINDOW {
                     break;
                 }

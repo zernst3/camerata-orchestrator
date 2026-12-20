@@ -159,6 +159,7 @@ pub mod run_plan;
 pub mod run_store;
 mod run_target;
 pub mod runtime_audit;
+pub(crate) mod saved_words;
 pub mod scan_cache;
 mod scan_cli_version;
 pub mod scan_mirror;
@@ -2460,6 +2461,14 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     let swept = camerata_api_types::claude_cli::sweep_leftover_empty_cwds();
     if swept > 0 {
         println!("removed {swept} leftover empty working folder(s) from an earlier run");
+    }
+    // A scan's private copy of a repository (its mirror) is removed when the scan ends. A process
+    // killed while its tools run skips that, so the copy of the client's source would outlive it
+    // until some later scan swept it: remove what a dead process left, keeping the mirror of any
+    // run still alive. Before anything here starts a scan.
+    let swept = scan_mirror::sweep_leftover_at_start().await;
+    if swept > 0 {
+        println!("removed {swept} leftover scan mirror folder(s) from an earlier run");
     }
     let state = AppState::from_env();
 
@@ -5059,7 +5068,7 @@ impl ModelRecord {
     /// scan pass, calibration and the clone judge, each only when present.
     pub fn with_models_from(mut self, provenance: &crate::onboard::ScanProvenance) -> Self {
         self.models = [
-            ("the scan", &provenance.audit_model),
+            ("the inspection", &provenance.audit_model),
             ("calibration", &provenance.calibration_model),
             ("the clone judge", &provenance.clone_judge_model),
         ]

@@ -138,6 +138,83 @@ fn another_clone_of_a_repository_another_project_uses_asks_first_and_cancel_chan
     stack.assert_no_model_calls();
 }
 
+/// A project made with no repositories, the way the Projects home makes it: it lists none until
+/// something adds them (#1160).
+const INSPECTED_ONLY: &str = "Smoke AI";
+
+/// Wait until the server holds a saved draft of the open project that lists `repo` (the scan
+/// results screen saves it a moment after the scan lands).
+fn wait_for_saved_draft_of(stack: &Stack, repo: &str) {
+    let start = std::time::Instant::now();
+    loop {
+        let draft = get_json(&format!("{}/api/onboard/draft", stack.server));
+        let listed = draft["scan"]["repos"]
+            .as_array()
+            .is_some_and(|repos| repos.iter().any(|r| r == repo));
+        if listed {
+            return;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "the draft never listed {repo}: {draft}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_project_that_scanned_the_repository_is_named_in_the_confirm_though_it_lists_no_repos() {
+    // #1160. The second project goes through the real Inspection screen: Browse to the
+    // repository's folder, then Propose rules (the scan; its results screen saves the draft). It
+    // lists no repos. Then, in Acme Portal, picking another clone asks first, naming it.
+    let stack = Stack::open_app(Seed::Inspect);
+    let (status, body) = post_json(
+        &format!("{}/api/projects", stack.server),
+        &json!({ "name": INSPECTED_ONLY, "repos": [] }),
+    );
+    assert_eq!(status, 200, "{body}");
+    stack.reload();
+    stack.open_project(INSPECTED_ONLY, &INSPECTION);
+    stack.script_platform(&json!({ "folders": [stack.clone] }));
+    stack.click("[data-tour='repo-add']", "");
+    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
+    stack.click(".onboard-cta", "Propose rules");
+    stack.wait_text(
+        "[data-tour='run-inspection']",
+        "Inspect code against selected rules",
+    );
+    wait_for_saved_draft_of(&stack, "acme/portal");
+
+    // Back to Projects and into Acme Portal, which has the same repository.
+    stack.click(".cockpit-nav-tab", "\u{2190} Projects");
+    stack.open_project("Acme Portal", &INSPECTION);
+    let before = saved_folder(&stack);
+    let other = stack.data.path().join("elsewhere/acme-portal");
+    copy_clone(&stack.clone, &other);
+
+    stack.script_platform(&json!({ "folders": [other] }));
+    stack.click("button", BROWSE);
+    stack.wait_text(
+        ".repo-path-notice",
+        &format!("This changes the local folder of acme/portal for: {INSPECTED_ONLY}."),
+    );
+    assert_eq!(
+        saved_folder(&stack),
+        before,
+        "the folder changed before the confirm"
+    );
+    stack.click(".repo-path-notice button", "Change for all");
+    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
+    assert_eq!(
+        Path::new(&saved_folder(&stack))
+            .canonicalize()
+            .expect("the saved folder is on disk"),
+        root_of(&other),
+        "Change for all saved the clone picked"
+    );
+    stack.assert_no_model_calls();
+}
+
 // ── The readiness gate: **Select existing clone…** ──────────────────────────────────────────
 
 /// The project, paused: the seed's clone was moved away (an unplugged drive, say), so the saved

@@ -69,7 +69,7 @@ pub(crate) fn report_with(extra: Finding) -> ScanReport {
     report
 }
 
-fn decided(row: &Finding, state: &str) -> HashMap<String, DispositionWire> {
+pub(crate) fn decided(row: &Finding, state: &str) -> HashMap<String, DispositionWire> {
     HashMap::from([(
         finding_key(row),
         DispositionWire {
@@ -161,8 +161,9 @@ fn an_unsure_medium_passes_once_it_carries_a_decision() {
 }
 
 #[test]
-fn a_high_or_a_sure_medium_with_no_decision_is_not_forced() {
-    // The base report already holds an undecided high; add a sure medium beside it.
+fn a_sure_medium_with_no_decision_is_not_forced() {
+    // The base report's row is a medium; add a sure medium beside it. (A high is a major problem
+    // and is forced like a critical, #1133: `major_decision_tests.rs`.)
     let mut sure_medium = unsure_medium();
     sure_medium.needs_review = false;
     sure_medium.confidence = Some("high".to_string());
@@ -339,9 +340,12 @@ fn a_row_the_exports_show_at_critical_through_a_rule_floor_needs_a_decision() {
         kind: Some(camerata_api_types::audit::FindingKind::Defect),
         ..Finding::default()
     };
-    let sealed = report_with(row).seal();
+    let report = report_with(row);
+    // The base report's high is decided, so the floor row is the only one the gate holds.
+    let base_high = decided(&report.findings[0], "Confirmed");
+    let sealed = report.seal();
     let options = client_options();
-    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &base_high);
     let json = build_report_json(&reviewed, Some(&set), &options);
     let data = render_data_json(&json).expect("data.json renders");
     let package = assemble_package(
@@ -353,7 +357,12 @@ fn a_row_the_exports_show_at_critical_through_a_rule_floor_needs_a_decision() {
     )
     .expect("the package assembles");
     assert_eq!(
-        package.findings_export.shown_critical_site_ids().len(),
+        package
+            .findings_export
+            .shown_major_site_ids()
+            .values()
+            .filter(|why| **why == needs_decision::Why::Critical)
+            .count(),
         1,
         "the rule floor shows the row at critical"
     );
@@ -367,7 +376,7 @@ fn a_row_the_exports_show_at_critical_through_a_rule_floor_needs_a_decision() {
     );
 }
 
-fn node_record(
+pub(crate) fn node_record(
     key: &str,
     state: camerata_api_types::decisions::DecisionState,
     id: &str,
@@ -499,6 +508,13 @@ pub(crate) fn package_of_reviewed(
 }
 
 /// The base report's high row at src/db.rs, with an edit applied to it.
+/// The gate tests' base report with its one row rated high, as the severity edits here start from.
+fn high_base() -> crate::onboard::ScanReport {
+    let mut report = scan_report();
+    report.findings[0].severity = "high".to_string();
+    report
+}
+
 fn base_row_edited(
     field: EditField,
     old: &str,
@@ -508,7 +524,7 @@ fn base_row_edited(
     crate::report_export::ReviewedReport,
     Edit,
 ) {
-    let sealed = scan_report().seal();
+    let sealed = high_base().seal();
     let row = sealed_row(&sealed, "src/db.rs");
     let edit = edit_on(1, &row, field, old, new);
     let reviewed =
@@ -581,16 +597,19 @@ fn an_edit_of_another_field_is_not_a_decision() {
 /// A discarded severity edit is not applied, so it decides nothing.
 #[test]
 fn a_discarded_severity_edit_is_not_a_decision() {
-    let sealed = scan_report().seal();
+    let sealed = high_base().seal();
     let row = sealed_row(&sealed, "src/db.rs");
     let mut edit = edit_on(1, &row, EditField::Severity, "high", "critical");
     edit.discarded_at = Some(EDIT_AT.to_string());
     let reviewed = crate::report_export::apply_overlay(&sealed, &[], &[edit], &[]);
-    // The row is still high, and still not forced.
-    assert!(
+    // The row is still high (a major problem) and still undecided: the gate forces it (#1133).
+    let undecided: Vec<(String, needs_decision::Why)> =
         needs_decision::undecided(&reviewed.report().findings, &reviewed)
-            .next()
-            .is_none()
+            .map(|(f, why)| (f.path.clone(), why))
+            .collect();
+    assert_eq!(
+        undecided,
+        vec![("src/db.rs".to_string(), needs_decision::Why::High)]
     );
     assert_eq!(sealed_row(reviewed.report(), "src/db.rs").severity, "high");
 }
@@ -1052,7 +1071,7 @@ fn second_critical() -> Finding {
 }
 
 /// The undecided rows of `reviewed`, as their paths.
-fn undecided_paths(reviewed: &crate::report_export::ReviewedReport) -> Vec<String> {
+pub(crate) fn undecided_paths(reviewed: &crate::report_export::ReviewedReport) -> Vec<String> {
     let mut paths: Vec<String> = needs_decision::undecided(&reviewed.report().findings, reviewed)
         .map(|(f, _)| f.path.clone())
         .collect();
@@ -1076,7 +1095,7 @@ fn two_critical_keys(sealed: &ScanReport) -> (String, String) {
 
 /// A node decision on `node_id` that covers `covered` and leaves `left_out` out, with the
 /// per-site record it writes for each covered row.
-fn group_decision(
+pub(crate) fn group_decision(
     node_id: &str,
     covered: &[&str],
     left_out: &[&str],
@@ -1237,13 +1256,17 @@ fn a_row_shown_critical_only_at_export_is_listed_as_held() {
             .collect()
     };
     assert!(reasons(&holds::gate_holds(&reviewed)).is_empty());
-    let shown = std::collections::HashSet::from([crate::report_export::site_id(&key)]);
+    let shown = std::collections::HashMap::from([(
+        crate::report_export::site_id(&key),
+        needs_decision::Why::Critical,
+    )]);
     assert_eq!(
         reasons(&holds::gate_holds_with_shown(&reviewed, &shown)),
         vec![HoldReason::CriticalWithoutDecision]
     );
     // The gate's own check agrees: it refuses the same row.
-    let shown_refs: std::collections::HashSet<&str> = shown.iter().map(String::as_str).collect();
+    let shown_refs: std::collections::HashMap<&str, needs_decision::Why> =
+        shown.iter().map(|(id, why)| (id.as_str(), *why)).collect();
     let problems = needs_decision::critical_or_unsure_without_decision(
         &reviewed.report().findings,
         &reviewed,
@@ -1267,11 +1290,23 @@ fn a_rule_floor_makes_a_stored_medium_defect_shown_critical() {
     row.kind = Some(camerata_api_types::audit::FindingKind::Defect);
     let sealed = report_with(row).seal();
     let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
-    let shown = crate::xlsx_export::shown_critical_site_ids_of(&reviewed, Some(&set));
-    assert_eq!(shown.keys.len(), 1, "{shown:?}");
+    let floor_key = sealed
+        .findings
+        .iter()
+        .find(|f| f.rule_id == "FLOOR-1")
+        .unwrap()
+        .site_key
+        .clone();
+    let shown = crate::xlsx_export::shown_major_site_ids_of(&reviewed, Some(&set));
+    assert!(shown.keys.contains(&floor_key), "{shown:?}");
+    assert_eq!(
+        shown.ids.get(&crate::report_export::site_id(&floor_key)),
+        Some(&needs_decision::Why::Critical),
+        "{shown:?}"
+    );
     assert!(
-        crate::xlsx_export::shown_critical_site_ids_of(&reviewed, None)
+        !crate::xlsx_export::shown_major_site_ids_of(&reviewed, None)
             .keys
-            .is_empty()
+            .contains(&floor_key)
     );
 }
