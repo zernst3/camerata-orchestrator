@@ -73,29 +73,40 @@ pub(crate) fn metered<R>(work: impl FnOnce() -> R) -> Metered<R> {
     })
 }
 
+/// `count` reference units, the measured work of the meter's own test.
+fn reference_work(count: usize) {
+    for _ in 0..count {
+        black_box(reference_unit());
+    }
+}
+
 #[test]
 fn the_meter_counts_more_units_for_more_work() {
     // The same work twice over costs about twice the units: the count follows the work.
-    let once = metered(|| {
-        for _ in 0..40 {
-            black_box(reference_unit());
-        }
-    });
-    let twice = metered(|| {
-        for _ in 0..80 {
-            black_box(reference_unit());
-        }
-    });
+    //
+    // One pair can flip on a loaded runner: the scheduler can stall one thread through most of
+    // one window and not the other (#1102 saw 78 units for 40 and 54 for 80). So the pairs run
+    // interleaved, five times, and the medians are compared. A stall would have to hit three of
+    // the five windows the same way to flip them, while a meter that stopped following the work
+    // still fails every time.
+    const PAIRS: usize = 5;
+    let mut once = Vec::with_capacity(PAIRS);
+    let mut twice = Vec::with_capacity(PAIRS);
+    for _ in 0..PAIRS {
+        once.push(metered(|| reference_work(40)).units);
+        twice.push(metered(|| reference_work(80)).units);
+    }
+    once.sort_unstable();
+    twice.sort_unstable();
+    let once_median = once[PAIRS / 2];
+    let twice_median = twice[PAIRS / 2];
     assert!(
-        twice.units > once.units,
-        "{} units for 40, {} for 80",
-        once.units,
-        twice.units
+        twice_median > once_median,
+        "medians: {once_median} units for 40, {twice_median} for 80 (all {once:?} and {twice:?})"
     );
     // Work of 40 reference units is not counted as nothing or as thousands.
     assert!(
-        (4..=400).contains(&once.units),
-        "{} units for 40",
-        once.units
+        (4..=400).contains(&once_median),
+        "median {once_median} units for 40 (all {once:?})"
     );
 }

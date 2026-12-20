@@ -116,6 +116,7 @@ pub fn commit_file(repo: &Path, rel: &str, text: &str) {
         &["commit", "-q", "-m", "a deeply nested file"][..],
     ] {
         let out = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(repo)
             .args(args)
             .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")

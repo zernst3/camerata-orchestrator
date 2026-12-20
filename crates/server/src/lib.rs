@@ -2457,6 +2457,14 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     if swept > 0 {
         println!("removed {swept} leftover empty working folder(s) from an earlier run");
     }
+    // A scan's private copy of a repository (its mirror) is removed when the scan ends. A process
+    // killed while its tools run skips that, so the copy of the client's source would outlive it
+    // until some later scan swept it: remove what a dead process left, keeping the mirror of any
+    // run still alive. Before anything here starts a scan.
+    let swept = scan_mirror::sweep_leftover_at_start().await;
+    if swept > 0 {
+        println!("removed {swept} leftover scan mirror folder(s) from an earlier run");
+    }
     let state = AppState::from_env();
 
     // OpenRouter model-registry refresh, trigger 1 of 3 (startup). The other two are the
@@ -5786,6 +5794,9 @@ mod app_preflight_plan_tests;
 
 #[cfg(test)]
 mod app_job_stack_tests;
+
+#[cfg(test)]
+mod det_only_no_key_tests;
 
 #[cfg(test)]
 mod restart_spend_tests;

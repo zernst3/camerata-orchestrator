@@ -131,6 +131,7 @@ fn seed(
         .record_site(
             pid,
             &NewDecisionReq {
+                seen_members: None,
                 replaces: None,
                 ruling_scope: None,
                 scope: Scope::Site,

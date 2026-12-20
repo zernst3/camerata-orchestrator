@@ -115,6 +115,7 @@ fn stage_fixture(dest: &Path) {
     copy_dir_recursive(&root, dest);
     let g = |args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .current_dir(dest)
             .args(args)
             .output()

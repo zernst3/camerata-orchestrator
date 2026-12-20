@@ -86,6 +86,7 @@ fn delimiter_token(req: &LlmRequest) -> Option<String> {
 
 fn git(dest: &Path, args: &[&str]) {
     let out = std::process::Command::new("git")
+        .args(camerata_server::test_git::DETERMINISTIC_GIT)
         .current_dir(dest)
         .args(args)
         .output()
