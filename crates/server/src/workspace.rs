@@ -8,11 +8,13 @@
 //!
 //! Git is driven by shelling out to the system `git` (the desktop dev tool assumes
 //! git is installed, which gets the user's credentials/SSH config for free). The exception is
-//! [`clone_or_pull`], the clone and update the readiness gate runs (#1197): it runs in process
-//! (gitoxide) and hands the token over in memory, so it is on no command line. The other network
-//! commands here (fetch / push for a branch) inject the token via an `x-access-token` URL into
-//! the transient command, and the persisted `origin` is the tokenless URL so the secret never
-//! lands in `.git/config` on disk.
+//! [`clone_or_pull`], the clone and update the readiness gate runs, and [`refresh_resolved`], the
+//! update "Clone / update all repos" runs on a repository that is already linked (#1197): both
+//! run in process (gitoxide) through [`update_existing_clone`] or the clone engine and hand the
+//! token over in memory, so it is on no command line. The other network commands here (fetch /
+//! push for a branch) inject the token via an `x-access-token` URL into the transient command,
+//! and the persisted `origin` is the tokenless URL so the secret never lands in `.git/config` on
+//! disk.
 
 use std::path::{Path, PathBuf};
 
@@ -515,23 +517,10 @@ pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout
     let remote_url = github_remote_url(repo);
 
     if is_git_repo(&dir) {
-        // Fetch in process, then fast-forward only (never clobber local work; a dirty or
-        // diverged tree just stays as it is and is reported). A fetch that failed and a branch
-        // that could not move forward are both said in the status, not swallowed: the clone is
-        // then NOT current and its line never says `clean`.
-        let fetched = fetch_all_branches_reporting(&dir, repo, &remote_url, secret.as_ref()).await;
-        let fast_forward = match &fetched {
-            Ok(branches) => Some(fast_forward_current_branch(&dir, branches).await),
-            Err(_) => None,
-        };
+        let failure = update_existing_clone(&dir, &remote_url, repo, secret.as_ref()).await;
         let mut status = checkout_status(root, repo).await;
-        match (fetched, fast_forward) {
-            (Err(why), _) => status.detail = detail_not_updated(&status.detail, &why),
-            (Ok(_), Some(FastForwardOutcome::NotUpdated(reason))) => {
-                status.detail =
-                    detail_not_updated(&status.detail, &format!("not updated: {reason}"));
-            }
-            (Ok(_), _) => {}
+        if let Some(why) = failure {
+            status.detail = detail_not_updated(&status.detail, &why);
         }
         status.detail = scrub(&status.detail, secret.as_ref());
         return status;
@@ -551,6 +540,27 @@ pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout
     match clone_repo(job, CloneProgress::new()).await {
         Ok(_) => checkout_status(root, repo).await,
         Err(e) => RepoCheckout::error(root, repo, scrub(&e.message(), secret.as_ref())),
+    }
+}
+
+/// Bring the existing clone at `dir` up to date from GitHub with the token in memory only
+/// (#1197): fetch in process against the tokenless `remote_url`, then fast-forward only (never
+/// clobber local work; a dirty or diverged tree just stays as it is). `None` when the clone is now
+/// current. `Some` is the sentence that says it was not updated and why (a fetch that failed or a
+/// branch that could not move forward), so the caller's status line never says `clean` for it.
+/// The one update path of [`clone_or_pull`] and [`refresh_resolved`].
+async fn update_existing_clone(
+    dir: &Path,
+    remote_url: &str,
+    repo: &str,
+    secret: Option<&Token>,
+) -> Option<String> {
+    match fetch_all_branches_reporting(dir, repo, remote_url, secret).await {
+        Err(why) => Some(why),
+        Ok(branches) => match fast_forward_current_branch(dir, &branches).await {
+            FastForwardOutcome::Updated => None,
+            FastForwardOutcome::NotUpdated(reason) => Some(format!("not updated: {reason}")),
+        },
     }
 }
 
@@ -684,11 +694,13 @@ fn fast_forward_failure_reason(branch: &str, stderr: &str, diverged: bool) -> St
 }
 
 /// Refresh an ALREADY-RESOLVED repo checkout (an override path or the standard workspace layout
-/// that already passed origin validation) by fast-forward pulling its current branch from an
-/// authenticated origin URL. Used by "Clone / update all repos" so a repo that's already
-/// linked/cloned actually gets updated instead of just being re-reported as-is. Best-effort: a
-/// diverged/detached/offline branch just falls through to reporting the live status below —
-/// `pull_branch` is `--ff-only`, so this never clobbers local work.
+/// that already passed origin validation) by bringing its current branch up to date from GitHub.
+/// Used by "Clone / update all repos" so a repo that's already linked/cloned actually gets
+/// updated instead of just being re-reported as-is. The update is [`update_existing_clone`], the
+/// same one the gate clone runs: in process, the token in memory only and on no command line
+/// (#1197), fast-forward only so local work is never clobbered. A clone that was not updated (a
+/// refused token, an unreachable host, a diverged or detached branch) says so and why in its
+/// status line and is never reported as `clean`. Every sentence is scrubbed of the token.
 pub async fn refresh_resolved(dir: &Path, repo: &str, token: &str) -> RepoCheckout {
     // Nothing to pull from GitHub for a repo outside it; report the folder as it stands.
     if let Err(e) = require_github_repo(repo) {
@@ -702,30 +714,32 @@ pub async fn refresh_resolved(dir: &Path, repo: &str, token: &str) -> RepoChecko
         };
     }
     let path_str = dir.to_string_lossy().into_owned();
+    let secret = Token::new(token);
+    let failure = update_existing_clone(dir, &github_remote_url(repo), repo, secret.as_ref()).await;
     let branch = git(Some(dir), &["rev-parse", "--abbrev-ref", "HEAD"])
         .await
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    if let Some(b) = &branch {
-        let _ = pull_branch(dir, repo, b, token).await;
-    }
     let dirty = git(Some(dir), &["status", "--porcelain"])
         .await
         .map(|o| !o.stdout.is_empty())
         .unwrap_or(false);
-    let detail = match (&branch, dirty) {
+    let mut detail = match (&branch, dirty) {
         (Some(b), true) => format!("on {b} · uncommitted changes"),
         (Some(b), false) => format!("on {b} · clean"),
         (None, _) => "cloned".to_string(),
     };
+    if let Some(why) = failure {
+        detail = detail_not_updated(&detail, &why);
+    }
     RepoCheckout {
         repo: repo.to_string(),
         cloned: true,
         path: path_str,
         branch,
         dirty,
-        detail,
+        detail: scrub(&detail, secret.as_ref()),
     }
 }
 

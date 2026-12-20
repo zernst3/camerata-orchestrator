@@ -2442,9 +2442,12 @@ token: a clone that holds it is discarded.
 
 `workspace::clone_or_pull` (the readiness gate's clone, and the one behind Clone / update all repos
 and the apply step) uses this module since #1197: a repository that is not on disk goes through
-`clone_repo`, one that is goes through `update::fetch_all_branches_reporting` and then
-`fast_forward_current_branch` (`git merge --ff-only refs/remotes/origin/<branch>`, local, given no
-token). So the token is on no command line, in no environment variable and in no URL on this path. A
+`clone_repo`, one that is goes through `workspace::update_existing_clone`, which runs
+`update::fetch_all_branches_reporting` and then `fast_forward_current_branch` (`git merge --ff-only
+refs/remotes/origin/<branch>`, local, given no token). `workspace::refresh_resolved`, which Clone /
+update all repos runs for a repository that is already linked (an override path or the standard
+layout), goes through the same `update_existing_clone`, so that half of the button keeps the token
+off the command line too and says `not updated` and why instead of keeping `clean`. So the token is on no command line, in no environment variable and in no URL on this path. A
 failed update is said in the checkout's status line (`... not updated`) and its line never keeps
 `clean`. The fast-forward follows the checked-out branch's namesake on `origin`; the old command
 followed the remote's default branch. A branch `origin` did not advertise in this fetch is left as
@@ -2456,8 +2459,8 @@ is and the status says `not updated: <reason>`: divergence is decided by `git me
 --is-ancestor`, never by searching git's message, which lists the paths it would overwrite (a file
 named `docs/divergence.md` is reported as uncommitted changes). Any other refusal shows git's first
 line after it is scrubbed of the token. The other network steps of
-`workspace.rs` (`pull_branch`, `fetch_branch`, push) still put the token in the address of the one
-`git` command. In a test build `github_remote_url` maps the plain
+`workspace.rs` (`pull_branch` behind the git pull route, `fetch_branch`, `fetch_all`, push) still put
+the token in the address of the one `git` command. In a test build `github_remote_url` maps the plain
 address through `workspace::test_seams::rewrite_remote` to a `TestRemote`;
 `test_seams::started_commands` records every command line and environment value `workspace::git`
 set, so a test can search them.
@@ -2475,7 +2478,9 @@ clone, the pull, a bad address, refused credentials, an unreachable host, an exi
 branch with no namesake on origin, a detached HEAD, a branch that cannot be read, a diverged branch,
 uncommitted changes to a file named `docs/divergence.md`, a refused merge that falls back to git's
 first line, each return of `fast_forward_failure_reason`, an old clone whose `.git/config` holds the
-token and a repository the remote answers 404 for),
+token and a repository the remote answers 404 for; `workspace_refresh_token_tests.rs` searches the same
+places after `refresh_resolved` updates a linked clone, is refused the token and finds the host
+unreachable, with every other https address sent to a closed local port),
 `add_by_url/*_tests.rs` (engine, store, routes), the component tests in
 `repo_address_tests.rs` and the click-through `crates/ui/tests/clickthrough/add_by_url.rs` (a clone from
 a local test remote, then each error, each checked for a left-behind folder and for the made-up token in
@@ -11428,8 +11433,8 @@ and SSH config for free).
 
 Token safety: `authed_url` (for transient branch fetch, pull and push) embeds the
 `x-access-token` in the URL but is never written to `.git/config`. `clean_url`
-(the token-free HTTPS remote) is what persists on disk. `clone_or_pull` does not use
-`authed_url`: it clones and fetches in process and hands the token over in memory (#1197, see
+(the token-free HTTPS remote) is what persists on disk. `clone_or_pull` and `refresh_resolved` do not use
+`authed_url`: they clone and fetch in process and hand the token over in memory (#1197, see
 "Adding a repository by GitHub address").
 
 Key functions:
