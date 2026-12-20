@@ -307,8 +307,8 @@ pool) therefore starts no run for a pull request opened, pushed to or reopened. 
 A label the workflow token sets starts no workflow, so the paid review's own `review:approve` label
 starts none; on an agent PR the autopilot has already run the UI checks at that head. A run started
 by another label has a concurrency group of its own, so it never cancels a running approval run, and
-the review gate and the autopilot on `main` leave every run named `UI checks not run: ` out of their
-count. A push after approval starts no run: the next approval of the new head runs the UI checks
+the review gate and the autopilot on `main` leave it out of their count. They tell it from its jobs
+(every job skipped), never from its name: a run's name can be a commit message or a PR title. A push after approval starts no run: the next approval of the new head runs the UI checks
 again. What gates is unchanged: the review gate requires the UI checks green at the head before a
 paid review, and the merge gate requires them green on its gate branch. `scripts/test-ci-triggers.sh`
 simulates each event against `ui-checks.yml` and `ci.yml` (with `scripts/workflow-sim.py`) and pins

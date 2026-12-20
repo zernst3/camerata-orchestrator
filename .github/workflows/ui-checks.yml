@@ -33,9 +33,11 @@ name: UI checks (Linux)
 #   - when the autopilot dispatches it for an agent head its pre-review approved (once per head);
 #   - on the merge gate's branch (`feat/gate-*`, dispatched by the gate);
 #   - after each merge to main or the integration branch, and when started by hand.
-# Any other label starts a run whose job is skipped. Its name starts with `UI checks not run: ` and
-# the review gate and the autopilot leave a run with that name out (scripts/agent-review-gate.sh,
-# scripts/agent-autopilot.sh on main), so it can never stand in for a real run. It has a concurrency
+# Any other label starts a run whose job is skipped. Its name starts with `UI checks not run: ` for
+# people; the review gate and the autopilot on main (scripts/agent-review-gate.sh,
+# scripts/agent-autopilot.sh) tell such a run from its jobs (every job skipped), never from its name,
+# which a commit message or a PR title can set, and leave it out, so it can never stand in for a real
+# run. It has a concurrency
 # group of its own, so it never cancels a running approval run. A push after approval starts no run;
 # the next approval of the new head does. Tested by scripts/test-ci-triggers.sh.
 #
@@ -70,8 +72,8 @@ on:
   # By hand, by the autopilot (an agent head its pre-review approved) and by the merge gate.
   workflow_dispatch:
 
-# A run started by a label other than review:approve runs no job and says so in its name: the review
-# gate and the autopilot leave out every run whose name starts with `UI checks not run: `.
+# A run started by a label other than review:approve runs no job and says so in its name, for people
+# (the review gate and the autopilot read its jobs, not its name).
 run-name: "${{ github.event_name == 'pull_request' && github.event.label.name != 'review:approve' && format('UI checks not run: the label {0} is not review:approve', github.event.label.name) || format('UI checks on {0}', github.ref_name) }}"
 
 # A newer approval of a pull request cancels its older run; the integration branch and main keep

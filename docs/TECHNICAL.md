@@ -5299,7 +5299,8 @@ head is approved and again at the merge gate (owner, 2026-12-18).
 | a push to `main` or `feat/audit-report-export`, a run started by hand | the full suite | the full UI checks | yes |
 
 Any other label starts a UI checks run that runs no job and is named `UI checks not run: ...`; the
-review gate and the autopilot never count it. A label starts no CI run. What gates is unchanged: the
+review gate and the autopilot never count it. They tell it from its jobs (every job skipped), never
+from its name, which a commit message or a PR title can set, and only among `ui-checks.yml` runs. A label starts no CI run. What gates is unchanged: the
 review gate requires CI green at the head (the light set on an agent head, the full suite on any
 other) and the UI checks green before a paid review, and the merge gate requires the full CI and the
 UI checks on its gate branch. `scripts/test-ci-triggers.sh` pins the triggers.
