@@ -2196,6 +2196,10 @@ pub(in crate::cockpit) fn FindingsTable(
         }
     });
 
+    // Whether the release gate has been read. A group decision (a header's Confirm all, the
+    // toolbar, the stacked view) decides nothing until it has (#615), so this is what a test (or
+    // a reader of the page) waits on before pressing one (#1394).
+    let gate_read = held_ctx.is_some_and(|h| *h.loaded.read());
     rsx! {
         // Everything the reviewer works in (strip, toolbar, table, pane) is one review surface:
         // key and click activity inside it is what the review timer counts (the bridge in
@@ -2203,7 +2207,10 @@ pub(in crate::cockpit) fn FindingsTable(
         //
         // (The palette's Ctrl+K / Cmd+K is not heard here: the review bridge hears it at the
         // document, so it works anywhere on the results screen. See `review.rs`.)
-        div { style: "display: contents", "data-review-surface": "true",
+        div {
+            style: "display: contents",
+            "data-review-surface": "true",
+            "data-gate-read": "{gate_read}",
         // REMOVED, design §9.5: the two-swatch findings key ("Security findings
         // (deterministic, stop-the-line)" / "Architectural findings (everything else)").
         //

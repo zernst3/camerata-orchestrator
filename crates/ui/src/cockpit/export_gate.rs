@@ -307,15 +307,6 @@ pub(crate) fn ExportGateHost(
 ) -> Element {
     // Read the context outside the hook: a hook may not be called inside another hook's closure.
     let shared = try_use_context::<ReviewApi>();
-    let api = use_hook(|| {
-        shared.unwrap_or_else(|| {
-            ReviewApi::http_for(
-                &crate::bff_base(),
-                project_id.clone(),
-                inspection.as_deref(),
-            )
-        })
-    });
     let door = try_use_context::<DoorRequest>();
     let refresh = try_use_context::<ShellRefresh>();
     let held = try_use_context::<HeldRows>();
@@ -329,38 +320,55 @@ pub(crate) fn ExportGateHost(
     // leaves the line alone.
     let mut tree = use_signal(|| Option::<TreeView>::None);
     let mut tree_error = use_signal(|| Option::<String>::None);
-    // Read the gate now and again whenever a decision is written (the tree bumps the counter).
-    use_effect(move || {
-        if let Some(r) = refresh {
-            let _ = r.0.read();
-        }
-        let api = api.clone();
-        spawn(async move {
-            match api.reads.export_gate().await {
-                Ok(g) => {
-                    let blocked = g.is_blocked();
-                    gate.set(g);
-                    loaded.set(true);
-                    if blocked {
-                        // A failed read drops the tree it had: an old tree may name rows the gate
-                        // no longer holds. The panel says why there is none.
-                        match api.reads.tree().await {
-                            Ok(t) => {
-                                tree.set(Some(t));
-                                tree_error.set(None);
-                            }
-                            Err(e) => {
-                                tree.set(None);
-                                tree_error.set(Some(e.message));
+    // Read the gate now and again whenever a decision is written (the tree bumps the counter), and
+    // again when the project or the inspection it reads changes. The reader is built for the
+    // project it reads, each time: this host can be drawn before the app knows the project's id
+    // (an empty one), and a reader built then would read `/api/projects//review/export-gate` for
+    // good, so the table (whose group decisions wait for this read) would be refused for good
+    // (#1394).
+    use_effect(use_reactive(
+        (&project_id, &inspection),
+        move |(project_id, inspection)| {
+            if let Some(r) = refresh {
+                let _ = r.0.read();
+            }
+            let api = match shared.clone() {
+                Some(api) => api,
+                // No project yet: there is nothing to read. The read happens once the id is known.
+                None if project_id.is_empty() => return,
+                None => ReviewApi::http_for(
+                    &crate::bff_base(),
+                    project_id.clone(),
+                    inspection.as_deref(),
+                ),
+            };
+            spawn(async move {
+                match api.reads.export_gate().await {
+                    Ok(g) => {
+                        let blocked = g.is_blocked();
+                        gate.set(g);
+                        loaded.set(true);
+                        if blocked {
+                            // A failed read drops the tree it had: an old tree may name rows the gate
+                            // no longer holds. The panel says why there is none.
+                            match api.reads.tree().await {
+                                Ok(t) => {
+                                    tree.set(Some(t));
+                                    tree_error.set(None);
+                                }
+                                Err(e) => {
+                                    tree.set(None);
+                                    tree_error.set(Some(e.message));
+                                }
                             }
                         }
                     }
+                    // A failed read leaves the last answer in place but no longer trusted.
+                    Err(_) => loaded.set(false),
                 }
-                // A failed read leaves the last answer in place but no longer trusted.
-                Err(_) => loaded.set(false),
-            }
-        });
-    });
+            });
+        },
+    ));
     let table_keys = held.and_then(|h| h.table_keys.read().clone());
     rsx! {
         ExportGate {

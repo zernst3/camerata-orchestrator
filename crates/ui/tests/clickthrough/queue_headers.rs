@@ -184,7 +184,16 @@ fn save_the_inspection(project: &SeededProject) {
 
 /// Open the saved inspection's Queue.
 fn open_saved_queue() -> Stack {
-    let stack = Stack::open_app(QUEUE_CONTROLS);
+    queue_of(Stack::open_app(QUEUE_CONTROLS))
+}
+
+/// [`open_saved_queue`] on a stack that was opened some other way (for the pin below).
+///
+/// It returns once the release gate has been read. A group decision (Confirm all on a header)
+/// reads the gate first and decides nothing without it (#615), so a press before the read lands
+/// is refused with a toast and the rows stay: that was the flake in #1394. The page says when the
+/// read has landed (`data-gate-read`), so this waits for that and for nothing else.
+fn queue_of(stack: Stack) -> Stack {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     // The saved draft asks whether to carry on with it.
@@ -197,6 +206,10 @@ fn open_saved_queue() -> Stack {
     stack.wait_for(
         "the deviation rule's header",
         "T.count('.queue-hdr[data-rule=\"API-1\"]') > 0",
+    );
+    stack.wait_for(
+        "the release gate's read",
+        "T.count('[data-gate-read=\"true\"]') > 0",
     );
     stack
 }
@@ -425,6 +438,25 @@ fn confirm_all_on_the_header_moves_the_rules_rows_out_of_unresolved() {
         stack.js_bool("document.body.innerText.includes('Confirmed 3')"),
         "the Confirmed view counts the three rows: {}",
         stack.page_text()
+    );
+    stack.assert_no_model_calls();
+}
+
+/// #1394: the active project's read lands late (here 8 seconds, as on the loaded test container).
+/// The Queue draws, and its export panel with it, before the app knows the project's id. The
+/// panel's release gate read must still go to the project once the id is known, so that Confirm all
+/// (which decides nothing until the gate has been read) works once [`queue_of`] returns.
+#[test]
+fn confirm_all_works_when_the_active_project_read_lands_late() {
+    let stack = queue_of(Stack::open_app_holding(
+        QUEUE_CONTROLS,
+        "projects/active",
+        std::time::Duration::from_secs(8),
+    ));
+    stack.click("[data-control=\"queue-hdr-confirm-all\"]", "");
+    stack.wait_for(
+        "the rule's rows left Unresolved",
+        "T.count('.queue-hdr[data-rule=\"API-1\"]') === 0",
     );
     stack.assert_no_model_calls();
 }
