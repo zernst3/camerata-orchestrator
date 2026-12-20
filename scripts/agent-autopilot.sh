@@ -41,8 +41,19 @@
 # closed), REPO (default GITHUB_REPOSITORY), AGENT_OPENROUTER_MODEL (the deepseek/ slug for builds),
 # GATE (the merge gate's kill switch: `on` lets a pass start it),
 # MAX_BUILDS (4: no new build while this many agent builds are queued or running), NIGHT_PAID_CAP (25:
-# no paid review once this many were started in the last 24 hours), DRY (true: print, change nothing),
+# no paid review once this many were started in the last 24 hours), HEAVY_CAP (8: no build, review or
+# check dispatched while this many heavy runs are queued or running, see below), DRY (true: print,
+# change nothing),
 # OWNER (zernst3), FIRST_BASE (feat/audit-report-export), PRECHECK (the precheck script path).
+#
+# The heavy-run cap (#1546): every GitHub-hosted job of the account draws on one pool of concurrent
+# jobs (20 on the Free plan), whatever its runner label, so a pass and the merge gate wait behind any
+# burst of builds and checks. A heavy run is any run queued, pending or in progress in this repository
+# except the autopilot's and the merge gate's own. While HEAVY_CAP or more are live the pass
+# dispatches no check, review or build (each waits for a later pass) and still records statuses,
+# writes briefs and starts the merge gate. Each dispatch in the pass counts as one more. Live runs
+# that cannot be read hold every heavy dispatch of the pass. Runs started by a push, a pull request
+# or a person are not the autopilot's to hold; they count toward the cap but are not capped by it.
 # Tested by scripts/test-agent-autopilot.sh (gh, git and the precheck stubbed). Bash 3.2.
 
 set -uo pipefail
@@ -54,6 +65,7 @@ OWNER="${OWNER:-zernst3}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 MAX_BUILDS="${MAX_BUILDS:-4}"
 NIGHT_PAID_CAP="${NIGHT_PAID_CAP:-25}"
+HEAVY_CAP="${HEAVY_CAP:-8}"
 MAX_ROUNDS="${MAX_ROUNDS:-6}"
 FIRST_BASE="${FIRST_BASE:-feat/audit-report-export}"
 PRECHECK="${PRECHECK:-$here/agent-build-precheck.sh}"
@@ -75,6 +87,7 @@ fi
 [[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "agent-autopilot: REPO is not owner/name" >&2; exit 1; }
 [[ "$MAX_BUILDS" =~ ^[0-9]{1,3}$ ]] || { echo "agent-autopilot: MAX_BUILDS must be a whole number" >&2; exit 1; }
 [[ "$NIGHT_PAID_CAP" =~ ^[0-9]{1,4}$ ]] || { echo "agent-autopilot: NIGHT_PAID_CAP must be a whole number" >&2; exit 1; }
+[[ "$HEAVY_CAP" =~ ^[0-9]{1,3}$ ]] || { echo "agent-autopilot: HEAVY_CAP must be a whole number" >&2; exit 1; }
 case "${DRY:-false}" in
   true | 1) dry=1 ;;
   false | 0 | "") dry=0 ;;
@@ -171,6 +184,30 @@ busy="$(jq '[.[] | select(.status != "completed")] | length' "$work/builds.json"
 paid24="$(jq --arg s "$since24" '[.[] | (.display_title | capture("^review #[0-9 ,#]+ [|] (?<m>[a-z]+)$")) as $c
   | select($c.m != "prereview" and .created_at >= $s)] | length' "$work/reviews.json")" || exit 1
 
+# The heavy runs live in the repository (see HEAVY_CAP above); empty when they cannot be read. One
+# read per status; a run that moved between two reads counts once.
+heavy=""
+: > "$work/live.list"
+for st in queued pending in_progress; do
+  if api_runs "repos/$REPO/actions/runs?status=$st&per_page=100" "$work/live-$st.json"; then
+    echo "$work/live-$st.json" >> "$work/live.list"
+  else
+    : > "$work/live.list"; break
+  fi
+done
+if [ "$(grep -c . "$work/live.list")" = 3 ]; then
+  heavy="$(jq -s '[.[][] | select((.path // "" | split("/") | last | split("@") | first) as $f
+    | ["agent-autopilot.yml", "agent-merge-gate.yml"] | index($f) | not)] | unique_by(.id) | length' \
+    "$work/live-queued.json" "$work/live-pending.json" "$work/live-in_progress.json" 2> /dev/null)" || heavy=""
+  [[ "$heavy" =~ ^[0-9]+$ ]] || heavy=""
+fi
+[ -n "$heavy" ] || echo "agent-autopilot: the live runs could not be read; no check, review or build is dispatched in this pass" >&2
+heavy_room() { # what: 0 while the heavy-run cap leaves room for one more dispatch
+  if [ -z "$heavy" ]; then say "$1 waits (the live runs could not be read, so the runner headroom is unknown)"; return 1; fi
+  if [ "$heavy" -ge "$HEAVY_CAP" ]; then say "$1 waits (heavy runs queued or running: $heavy, HEAVY_CAP $HEAVY_CAP)"; return 1; fi
+  return 0
+}
+
 issue_building() { # issue: an agent build for it is queued or running
   jq -e --arg p "#$1 |" 'any(.[]; .status != "completed" and (.display_title | startswith($p)))' "$work/builds.json" > /dev/null
 }
@@ -191,8 +228,9 @@ fix_round() { # issue branch head-date why
   local done_before
   done_before="$(builds_on_base "$1" "$2" "$3")" || { say "#$1: builds could not be counted; skipped"; return 1; }
   if [ "$done_before" -ge 2 ]; then hold "$1" "two fix rounds on $2 already ran for this head"; return 1; fi
+  heavy_room "#$1: fix round on $2" || return 1
   dispatch "fix round for #$1 on $2 ($4)" agent-build.yml --ref main -f issue="$1" -f provider=openrouter \
-    -f openrouter_model="$build_model" -f max_turns=150 -f max_budget_usd=50 -f base="$2" && busy=$((busy + 1))
+    -f openrouter_model="$build_model" -f max_turns=150 -f max_budget_usd=50 -f base="$2" && { busy=$((busy + 1)); heavy=$((heavy + 1)); }
 }
 
 # Model or log text made safe to put in the issue body: a marker line is dropped (it could end or
@@ -438,7 +476,10 @@ process_pr() { # issue pr branch head base
   done
   if [ -n "$waiting" ]; then say "PR $pr (#$i): waits for$waiting"; return; fi
   if [ -n "$missing$rerun" ]; then
-    for wf in $missing $rerun; do dispatch_check "$wf" "$branch"; done
+    for wf in $missing $rerun; do
+      heavy_room "$wf on $branch" || break
+      dispatch_check "$wf" "$branch" && heavy=$((heavy + 1))
+    done
     return
   fi
   if [ -n "$red2" ]; then
@@ -461,7 +502,10 @@ process_pr() { # issue pr branch head base
         wf="${entry%%:*}"; runs_red="${entry#*:}"; runs_red="${runs_red%%:*}"
         if [ "$runs_red" -ge 3 ]; then hold "$i" "$wf red three times at ${head:0:9}, every error line the mirror or the network"; return; fi
       done
-      for entry in $red2; do dispatch_check "${entry%%:*}" "$branch"; done
+      for entry in $red2; do
+        heavy_room "${entry%%:*} on $branch" || break
+        dispatch_check "${entry%%:*}" "$branch" && heavy=$((heavy + 1))
+      done
       return
     fi
     # The precheck hits go in the same round when its status is not success.
@@ -505,7 +549,8 @@ process_pr() { # issue pr branch head base
       hold "$i" "two pre-review runs for PR $pr ended with no pre-review of ${head:0:9}"
       return
     fi
-    dispatch "pre-review of PR $pr (#$i)" agent-review.yml --ref main -f prs="$pr" -f model=prereview
+    heavy_room "PR $pr (#$i): pre-review" || return
+    dispatch "pre-review of PR $pr (#$i)" agent-review.yml --ref main -f prs="$pr" -f model=prereview && heavy=$((heavy + 1))
     return
   fi
   case "$pre_v" in
@@ -556,7 +601,8 @@ process_pr() { # issue pr branch head base
   if [ "$paid_after" -ge 1 ]; then hold "$i" "a paid review run for PR $pr ended with no review comment"; return; fi
   if [ "$npaid" -ge 3 ]; then hold "$i" "3 paid reviews of PR $pr used and not approved"; return; fi
   if [ "$paid24" -ge "$NIGHT_PAID_CAP" ]; then say "PR $pr (#$i): paid review waits ($paid24 in 24 hours, NIGHT_PAID_CAP $NIGHT_PAID_CAP)"; return; fi
-  dispatch "paid review (auto) of PR $pr (#$i)" agent-review.yml --ref main -f prs="$pr" -f model=auto && paid24=$((paid24 + 1))
+  heavy_room "PR $pr (#$i): paid review" || return
+  dispatch "paid review (auto) of PR $pr (#$i)" agent-review.yml --ref main -f prs="$pr" -f model=auto && { paid24=$((paid24 + 1)); heavy=$((heavy + 1)); }
 }
 
 # The newest PR per issue: this repository, the Actions bot or the owner, head agent/<issue>-...
@@ -586,6 +632,7 @@ if api_list "repos/$REPO/issues?state=open&labels=queue%3Anight,refined,agent-bu
     if [ -z "$build_model" ]; then say "#$i: no first round: AGENT_OPENROUTER_MODEL is not a deepseek/ slug"; continue; fi
     if [ "$busy" -ge "$MAX_BUILDS" ]; then say "#$i: first round waits ($busy builds running, MAX_BUILDS $MAX_BUILDS)"; continue; fi
     if [ "$(builds_on_base "$i" "$FIRST_BASE" "$since24")" -ge 2 ]; then hold "$i" "two first rounds in 24 hours opened no PR"; continue; fi
+    heavy_room "#$i: first round" || continue
     # The label comes off before the dispatch (fail closed): a story whose PR later merges or closes
     # keeps its issue open, and with the label still on it would get a second first round.
     if [ "$dry" != 1 ]; then
@@ -593,14 +640,15 @@ if api_list "repos/$REPO/issues?state=open&labels=queue%3Anight,refined,agent-bu
         || { say "#$i: queue:night could not be removed; no first round"; continue; }
     fi
     dispatch "first round for #$i on $FIRST_BASE" agent-build.yml --ref main -f issue="$i" -f provider=openrouter \
-      -f openrouter_model="$build_model" -f max_turns=150 -f max_budget_usd=50 -f base="$FIRST_BASE" && busy=$((busy + 1))
+      -f openrouter_model="$build_model" -f max_turns=150 -f max_budget_usd=50 -f base="$FIRST_BASE" && { busy=$((busy + 1)); heavy=$((heavy + 1)); }
   done < "$work/night.txt"
 else
   say "night queue unreadable; no first rounds"
 fi
 
 [ -n "$actions" ] || actions="- nothing to do"$'\n'
-printf 'agent-autopilot summary (%s builds running, %s paid reviews in 24 hours%s):\n%s' "$busy" "$paid24" "$([ "$dry" = 1 ] && echo ', DRY')" "$actions"
+printf 'agent-autopilot summary (%s builds running, %s paid reviews in 24 hours, %s heavy runs live of HEAVY_CAP %s%s):\n%s' \
+  "$busy" "$paid24" "${heavy:-unknown}" "$HEAVY_CAP" "$([ "$dry" = 1 ] && echo ', DRY')" "$actions"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   { echo "### Agent autopilot$([ "$dry" = 1 ] && echo ' (dry run)')"; echo; printf '%s' "$actions"; } >> "$GITHUB_STEP_SUMMARY"
 fi

@@ -546,7 +546,8 @@ parse skips that PR for the pass; the lists the whole pass needs fail the run.
 **Settings.** The repository variable `AUTOPILOT` is the kill switch: the job runs only while it is
 exactly `on` (`gh variable set AUTOPILOT --body off` stops it). `AUTOPILOT_MAX_BUILDS` (default 4)
 holds new builds while that many agent builds are queued or running. `AUTOPILOT_PAID_CAP` (default 25)
-holds paid reviews once that many were started in the last 24 hours. `MAX_ROUNDS` (default 6) caps the fix rounds of one
+holds paid reviews once that many were started in the last 24 hours. `AUTOPILOT_HEAVY_CAP` (default 8)
+is the heavy-run cap (below). `MAX_ROUNDS` (default 6) caps the fix rounds of one
 story: a seventh brief labels the issue `autopilot-hold` instead. A head whose commit date is in the
 future is held (every per-head count is time since that date). A first round takes `queue:night` off
 the issue before it is dispatched, so a story whose PR merged never gets a second first round.
@@ -556,6 +557,37 @@ pass dispatches and writes with the secret `AUTOPILOT_TOKEN`: a fine-grained tok
 this repository only, with Actions read and write, Issues read and write, Pull requests read,
 Contents read and Commit statuses read and write. An empty secret fails the run. Tested by
 `scripts/test-agent-autopilot.sh`.
+
+**Where the control jobs run (#1546).** The control jobs are the autopilot pass and the merge gate's
+jobs. They run on `ubuntu-latest` (standard x64 hosted runners) and only there, never on the arm build
+pool, macOS or a self-hosted runner. `scripts/test-agent-autopilot.sh` pins every job of both
+workflows to that label. A label of their own would not help. GitHub's usage limits page
+(https://docs.github.com/en/actions/reference/limits, read 2026-12-20) gives one concurrent job limit
+for all standard GitHub-hosted runners of an account: 20 on the Free plan, 40 on Pro, 60 on Team.
+x64, arm and `ubuntu-slim` jobs all count toward it. macOS jobs may hold at most 5 of those
+slots. Larger runners have pools of their own but need a Team or Enterprise plan. A self-hosted
+runner needs a machine, so it is the owner's decision. On 2026-12-20 the account ran exactly 20
+jobs at once, the Free limit. A burst of UI checks then left a pass queued with about 36 other runs
+(8 UI check runs, from 14 PRs updated at once). So the room for the control jobs comes from a cap on
+the heavy work:
+
+- **The heavy-run cap.** Before any check, review or build dispatch, the pass counts the
+  repository's live runs (queued, pending or in progress). Every run except the autopilot's and the
+  merge gate's own counts as heavy, so a workflow added later counts too. While
+  `AUTOPILOT_HEAVY_CAP` (default 8) or more are live, that dispatch waits for a later pass; each
+  dispatch in the pass counts as one more. On 2026-12-20 12 live runs held 20 jobs, so 8 runs hold
+  about 14 and leave room for a pass and a gate run. Statuses, briefs and the merge gate itself are
+  never capped. Live runs that cannot be read hold every heavy dispatch of that pass and nothing else.
+- **The cost.** In a busy hour builds, reviews and checks start a pass or more later than they
+  would have, so a story takes longer. The cap counts runs, not jobs: a full CI run holds more jobs
+  than a review. Lower the variable if passes still queue, raise it if the pool sits idle.
+- **What it does not cover.** Runs started by a push, a pull request or a person (and the full checks
+  the merge gate dispatches) count toward the cap but are not held by it. A burst of those can still
+  fill the pool. The control jobs then wait until it drains. Closing that needs either a
+  concurrency queue on the heavy workflows of the integration branch (`queue: max` on a shared group,
+  which runs them one group slot at a time and cannot be combined with `cancel-in-progress`) or a
+  small self-hosted runner reserved for the control jobs by label. Both are the owner's call.
+  PR 1528 is separate: it stops the gate from holding a runner while it waits for its checks.
 
 ## Merge gate (GitHub)
 

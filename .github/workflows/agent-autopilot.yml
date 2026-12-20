@@ -61,6 +61,7 @@ jobs:
           AGENT_OPENROUTER_MODEL: ${{ vars.AGENT_OPENROUTER_MODEL }}
           MAX_BUILDS: ${{ vars.AUTOPILOT_MAX_BUILDS }}
           NIGHT_PAID_CAP: ${{ vars.AUTOPILOT_PAID_CAP }}
+          HEAVY_CAP: ${{ vars.AUTOPILOT_HEAVY_CAP }}
           DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry && 'true' || 'false' }}
         run: bash scripts/agent-autopilot.sh
       # GitHub's timer is best effort: on 2026-12-18 it started 2 of about 36 passes while the account's
