@@ -35,6 +35,7 @@ fn runtime() -> tokio::runtime::Runtime {
 /// as bytes and the exit code.
 fn system_raw(dir: &Path, args: &[&str]) -> (Vec<u8>, Option<i32>) {
     let out = Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .current_dir(dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

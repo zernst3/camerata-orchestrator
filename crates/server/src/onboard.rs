@@ -5267,7 +5267,8 @@ mod tests {
     /// H2: a scanned repository's own git configuration can name a command git runs on
     /// `git status` (`core.fsmonitor`). Recording the inspected commit must never run it. The
     /// control step shows whether this git honours the setting: where it does not, the test
-    /// prints SKIPPED and the assertion above proves nothing on that machine.
+    /// prints SKIPPED and the assertion above proves nothing on that machine (and it panics under
+    /// CI, where a git that honours the setting is required).
     #[cfg(unix)]
     #[tokio::test]
     async fn recording_the_commit_never_runs_the_repositorys_fsmonitor_command() {
@@ -5288,6 +5289,7 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         let set = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .current_dir(&repo)
             .args(["config", "core.fsmonitor", &hook.display().to_string()])
             .status()
@@ -5307,14 +5309,18 @@ mod tests {
         );
 
         // Control: plain `git status` in the same repository does run it.
+        // quiet-git-exempt(fsmonitor-control): plain git ON PURPOSE. This step shows that the
+        // repository's fsmonitor command WOULD fire under an ordinary git; `-c core.fsmonitor=false`
+        // would switch it off and the marker would never appear.
         let _ = std::process::Command::new("git")
             .current_dir(&repo)
             .args(["status", "--porcelain"])
             .output()
             .unwrap();
-        if !marker.exists() {
-            eprintln!("SKIPPED control: this git does not run core.fsmonitor hooks");
-        }
+        crate::test_git::assert_fsmonitor_control_ran(
+            &marker,
+            "recording_the_commit_never_runs_the_repositorys_fsmonitor_command",
+        );
     }
 
     /// A folder with no git history yields no origin and no default branch, never an error.
@@ -9252,6 +9258,7 @@ mod tests {
     /// Helper: run `git init` in `dir` and return the path as a string.
     fn git_init(dir: &std::path::Path) {
         let status = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["init"])
             .current_dir(dir)
             .stdout(std::process::Stdio::null())
@@ -9266,6 +9273,7 @@ mod tests {
     /// `user.email` config needed in a sandboxed test environment).
     fn git_add(dir: &std::path::Path, paths: &[&str]) {
         let status = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .arg("add")
             .args(paths)
             .current_dir(dir)
@@ -9311,6 +9319,7 @@ mod tests {
     /// Run `git add -f` for `paths` (a gitignored link is staged on purpose).
     fn git_add_force(dir: &std::path::Path, paths: &[&str]) {
         let status = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args(["add", "-f"])
             .args(paths)
             .current_dir(dir)
@@ -9546,6 +9555,7 @@ mod tests {
     /// `user.email` config needed in a sandboxed test environment).
     fn git_commit(dir: &std::path::Path, message: &str) {
         let status = std::process::Command::new("git")
+            .args(crate::test_git::DETERMINISTIC_GIT)
             .args([
                 "-c",
                 "user.name=test",
