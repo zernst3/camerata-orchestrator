@@ -80,10 +80,10 @@ environments, credentials or keys, and never reach the network.
 
 ## Fix rounds converge
 
-In a fix round (`earlier-reviews.md` holds an earlier verdict that asked for changes), first list each earlier must-fix as fixed or not fixed.
+In a fix round (`round-kind.txt` starts with `fix round` or `merge round`), first list each earlier must-fix as fixed or not fixed.
 New must-fixes are allowed only for: an earlier must-fix not fixed, something the round's own diff introduced or a fail-open or security bug anywhere in the PR.
 Anything else you find in a fix round is a non-blocking note.
-Rule 6 applies only when `round-kind.txt` starts with `fix round` or `merge round`. When it starts with `first round` (even if `earlier-reviews.md` holds an earlier verdict, as after a force push when there is no round diff), review the whole of `diff.patch` and every finding is a must-fix as in any first round.
+The limit on new must-fixes above applies only when `round-kind.txt` starts with `fix round` or `merge round`. When it starts with `first round` (even if `earlier-reviews.md` holds an earlier verdict, as after a force push when there is no round diff), review the whole of `diff.patch`, every finding is a must-fix as in any first round, and each must-fix of an earlier verdict in `earlier-reviews.md` is still checked as checklist item 6 says.
 
 An old PR (`older than 10 days: yes` in `meta.txt`) also gets one line: `STILL RELEVANT: yes`,
 `STILL RELEVANT: no` or `STILL RELEVANT: unsure`, with why (for example its issue is already closed,

@@ -1290,7 +1290,9 @@ for line in \
   'In a fix round, check each earlier must-fix first and say for each whether it is fixed.' \
   'earlier-reviews.md' \
   'only for: an earlier must-fix not fixed, something the round' \
-  'Rule 6 applies only when `round-kind.txt` starts with `fix round` or `merge round`' \
+  'The limit on new must-fixes above applies only when `round-kind.txt` starts with `fix round` or `merge round`' \
+  'is still checked as checklist item 6 says' \
+  'In a fix round (`round-kind.txt` starts with `fix round` or `merge round`)' \
   'a fail-open or security bug anywhere in the PR' \
   'Anything else you find in a fix round is a non-blocking note.' \
   'Never ask for a whole-crate run of `camerata-server`, `camerata` or `camerata-ui`' \
