@@ -574,8 +574,9 @@ What the label changes, in every queue the scripts order:
 - **Hold.** While an urgent story has a step waiting for a runner, the pass dispatches nothing for a
   story that is not urgent and prints `held for urgent`, so the next free runner goes to the urgent step.
   A step is waiting when a check, review or build of the urgent story is queued or running; when the
-  pass has just dispatched one; or when it could not (no free build slot, the paid cap, the merge gate
-  queued for it). A story waiting for the owner (a paid APPROVE with no `Head:` line, a Fable final,
+  pass has just dispatched one; or when it could not (no free build slot, the paid cap). An approved urgent PR that
+  waits for the merge gate counts too, whether the gate is queued for it, ran in the last 15 minutes
+  or was refused in this pass. A story waiting for the owner (a paid APPROVE with no `Head:` line, a Fable final,
   `needs-po`, `autopilot-hold`) holds nothing, so one urgent story the owner has not answered never
   stalls the rest. A held first round keeps its `queue:night` label and is started on a later pass.
   The hold is on dispatching: a status, a brief or a label still gets written.
