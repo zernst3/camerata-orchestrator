@@ -154,11 +154,11 @@ grep -q 'predates the test container' "$base/out" || fail "an old base: the mess
 grep -q 'dispatch from feat/audit-report-export' "$base/out" || fail "an old base: the message does not say to dispatch from feat"
 grep -q 'MERGE ROUND' "$base/out" || fail "an old base: the message does not name the MERGE ROUND brief"
 [ ! -e "$base/outdir/brief.md" ] || fail "an old base: the brief was written"
-SMOKE=true BASE=claude/old-base run_gate || fail "a smoke run on an old base was refused: $(cat "$base/out")"
 # The stub's missing-script answer is a 404 JSON body on stdout (as the real gh prints it), so a gate
 # that took any non-empty answer for the file would pass the old base: caught above, and the body is
 # never echoed into the refusal as if it were data.
 grep -q '"status":"404"' "$base/out" && fail "the 404 body was echoed into the refusal"
+SMOKE=true BASE=claude/old-base run_gate || fail "a smoke run on an old base was refused: $(cat "$base/out")"
 # a directory at scripts/in-test-image.sh is not the script: refused like a missing one
 BASE=claude/dir-base run_gate && fail "a base with a DIRECTORY at scripts/in-test-image.sh was accepted"
 grep -q 'predates the test container' "$base/out" || fail "a directory at the script path: the refusal does not say the base predates the test container: $(cat "$base/out")"
