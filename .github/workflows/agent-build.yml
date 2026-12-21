@@ -46,9 +46,10 @@ on:
         description: "Model (provider anthropic only; with openrouter leave the default and set openrouter_model)"
         type: choice
         options:
+          - claude-sonnet-5-6
           - claude-sonnet-5-5
           - claude-haiku-5-5
-        default: claude-sonnet-5-5
+        default: claude-sonnet-5-6
       openrouter_model:
         description: "OpenRouter model slug, provider openrouter only, must start with deepseek/ (empty with anthropic)"
         type: string
@@ -72,16 +73,18 @@ on:
         description: "Model of the in-job critic (provider anthropic only; with openrouter the critic uses the builder's slug). Advisory, see docs/AGENT_BUILDS.md, Warm loop."
         type: choice
         options:
+          - claude-sonnet-5-6
+          - claude-opus-5-6
           - claude-sonnet-5-5
           - claude-opus-5-5
-        default: claude-sonnet-5-5
+        default: claude-sonnet-5-6
 
 # Nothing is granted by default; each job names what it needs.
 permissions: {}
 
 env:
   # The Claude Code version the agent runs: the npm "stable" dist-tag. Bump it on purpose: see docs/AGENT_BUILDS.md.
-  CLAUDE_CODE_VERSION: "2.1.345"
+  CLAUDE_CODE_VERSION: "2.1.354"
   CARGO_TERM_COLOR: always
 
 # One run per issue at a time; a second dispatch for the same issue waits, it does not cancel the
@@ -324,7 +327,7 @@ jobs:
             CLAUDE_MODEL="$OPENROUTER_MODEL"
             TRAILER_MODEL="$OPENROUTER_MODEL"
             # Under --bare, Anthropic auth is strictly ANTHROPIC_API_KEY or an apiKeyHelper given
-            # through --settings (claude --help, 2.1.345). The helper prints the key from the env.
+            # through --settings (claude --help, 2.1.354). The helper prints the key from the env.
             AUTH_ARGS=(--settings '{"apiKeyHelper":"printf %s \"$OPENROUTER_API_KEY\""}')
             PROVIDER_ENV=(
               ANTHROPIC_BASE_URL=https://openrouter.ai/api
@@ -339,7 +342,8 @@ jobs:
           else
             case "$MODEL" in
               claude-haiku-5-5) MODEL_NAME="Claude Haiku 5.5" ;;
-              *) MODEL_NAME="Claude Sonnet 5.5" ;;
+              claude-sonnet-5-5) MODEL_NAME="Claude Sonnet 5.5" ;;
+              *) MODEL_NAME="Claude Sonnet 5.6" ;;
             esac
             MODEL_TEXT="${MODEL_NAME} (${MODEL})"
             CLAUDE_MODEL="$MODEL"

@@ -188,11 +188,11 @@ sc="$SCENARIO"
 RUNNER_TEMP="$sc/rt"; GITHUB_WORKSPACE="$sc/ws"
 export RUNNER_TEMP GITHUB_WORKSPACE
 PROVIDER="${PROVIDER:-anthropic}"
-CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
-CRITIC_MODEL="${CRITIC_MODEL:-claude-sonnet-5-5}"
+CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-6}"
+CRITIC_MODEL="${CRITIC_MODEL:-claude-sonnet-5-6}"
 AUTH_ARGS=(); PROVIDER_ENV=(ANTHROPIC_API_KEY=placeholder-key)
 if [ "$PROVIDER" = openrouter ]; then
-  CLAUDE_MODEL="deepseek/test"; CRITIC_MODEL="claude-opus-5-5"
+  CLAUDE_MODEL="deepseek/test"; CRITIC_MODEL="claude-opus-5-6"
   AUTH_ARGS=(--settings '{"apiKeyHelper":"x"}')
   PROVIDER_ENV=(ANTHROPIC_BASE_URL=https://openrouter.test ANTHROPIC_AUTH_TOKEN=k OPENROUTER_API_KEY=k ANTHROPIC_API_KEY=)
 fi
@@ -545,15 +545,19 @@ check_critic() { # <call dir> <label> <model> <allowed env keys>
   ok
 }
 run_scenario crit-a "green" "$APPROVE"
-check_critic "$S/rec/call-1" "critic (anthropic)" claude-sonnet-5-5 "PATH HOME LANG TERM CI ANTHROPIC_API_KEY"
+check_critic "$S/rec/call-1" "critic (anthropic)" claude-sonnet-5-6 "PATH HOME LANG TERM CI ANTHROPIC_API_KEY"
 run_scenario crit-o "green" "$APPROVE" PROVIDER=openrouter
 check_critic "$S/rec/call-1" "critic (openrouter)" deepseek/test "PATH HOME LANG TERM CI ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY OPENROUTER_API_KEY ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL CLAUDE_CODE_SUBAGENT_MODEL"
 sf="$(awk '$0 == "--settings" { p = 1; next } p { print; exit }' "$S/rec/call-1/argv")"
 jq -e '.apiKeyHelper != null and .permissions.defaultMode == "dontAsk"' "$sf" > /dev/null || fail "critic (openrouter): settings lack the key helper or dontAsk"
 ok
 # an Opus critic on anthropic: the critic model input is used, not the builder's
-run_scenario crit-opus "green" "$APPROVE" CRITIC_MODEL=claude-opus-5-5
-awk '$0 == "--model" { getline; print }' "$S/rec/call-1/argv" | grep -qx claude-opus-5-5 || fail "the critic_model input is not used"
+run_scenario crit-opus "green" "$APPROVE" CRITIC_MODEL=claude-opus-5-6
+awk '$0 == "--model" { getline; print }' "$S/rec/call-1/argv" | grep -qx claude-opus-5-6 || fail "the critic_model input is not used"
+ok
+# going back to 5.5 is an input: the 5.5 critic id is passed through unchanged
+run_scenario crit-opus55 "green" "$APPROVE" CRITIC_MODEL=claude-opus-5-5
+awk '$0 == "--model" { getline; print }' "$S/rec/call-1/argv" | grep -qx claude-opus-5-5 || fail "the 5.5 critic_model input is not used"
 ok
 # the critic prompt: a preamble file in ci/agent-build, then the review prompt, in the strict shape
 pre="$root/ci/agent-build/critic-preamble.md"
@@ -568,8 +572,11 @@ pub="$(awk '/^  publish:/{f=1} /^  report:/{f=0} f' "$BW")"
 printf '%s\n' "$agent" | grep -q 'timeout-minutes: 300$' || fail "the agent job is not on timeout-minutes: 300"
 printf '%s\n' "$agent" | grep -q 'JOB_LIMIT_MINUTES: "300"' || fail "the run step's JOB_LIMIT_MINUTES is not 300 (it must match timeout-minutes)"
 grep -q 'critic_model:' "$BW" || fail "no critic_model input"
-awk '/^      critic_model:/{f=1} f&&/^      [a-z_]+:$/&&!/critic_model/{exit} f' "$BW" | grep -q 'claude-opus-5-5' || fail "critic_model does not offer claude-opus-5-5"
-awk '/^      critic_model:/{f=1} f&&/^      [a-z_]+:$/&&!/critic_model/{exit} f' "$BW" | grep -q 'default: claude-sonnet-5-5' || fail "critic_model does not default to Sonnet"
+awk '/^      critic_model:/{f=1} f&&/^      [a-z_]+:$/&&!/critic_model/{exit} f' "$BW" | grep -q 'claude-opus-5-6' || fail "critic_model does not offer claude-opus-5-6"
+for id in claude-opus-5-5 claude-sonnet-5-5 claude-sonnet-5-6; do
+  awk '/^      critic_model:/{f=1} f&&/^      [a-z_]+:$/&&!/critic_model/{exit} f' "$BW" | grep -q "$id" || fail "critic_model does not offer $id"
+done
+awk '/^      critic_model:/{f=1} f&&/^      [a-z_]+:$/&&!/critic_model/{exit} f' "$BW" | grep -q 'default: claude-sonnet-5-6' || fail "critic_model does not default to Sonnet 5.6"
 printf '%s\n' "$agent" | grep -q 'agent-build-loop.sh' || fail "the agent job does not call the loop"
 printf '%s\n' "$agent" | grep -q 'job-start-epoch' || fail "the agent job never records its start time"
 printf '%s\n' "$agent" | awk '/^    outputs:/{f=1;next} f&&/^    [a-z]/{exit} f' | grep -q 'outcome:' || fail "the agent job has no outcome output"

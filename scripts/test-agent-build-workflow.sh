@@ -212,7 +212,7 @@ grep -q 'camerata-agent@users.noreply.github.com' "$D" && fail "docs still name 
 grep -q 'RFC 2606' "$D" || fail "docs do not say why the author address ends in .invalid"
 grep -q '^## Commit attribution' "$D" || fail "docs lack the Commit attribution section"
 grep -qF 'Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter' "$D" || fail "docs lack the openrouter example"
-grep -qF 'Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>' "$D" || fail "docs lack the Anthropic example"
+grep -qF 'Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>' "$D" || fail "docs lack the Anthropic example"
 
 # Every run: block parses as bash.
 tmpd="$(mktemp -d)"
@@ -243,3 +243,16 @@ awk '$0 == "  agent:" { on = 1; next } on && /^  [a-z_-]+:$/ { on = 0 } on && /r
 gs="$(awk '/- name: Check the issue and the actor/{f=1;next} f&&/- name:/{exit} f' "$W")"
 printf '%s\n' "$gs" | grep -q 'CRITIC_MODEL: \${{ inputs.critic_model }}' || fail "the gate step does not get CRITIC_MODEL"
 echo "OK: agent-build workflow text tests passed"
+
+# Models and the Claude Code pin (2026-12-21): 5.6 is the default, the 5.5 ids stay selectable, one pin in both workflows.
+BWF="$here/../.github/workflows/agent-build.yml"; RWF="$here/../.github/workflows/agent-review.yml"
+inp() { awk -v k="      $1:" '$0==k{f=1;next} f&&/^      [a-z_]+:$/{exit} f' "$BWF"; }
+inp model | grep -q 'default: claude-sonnet-5-6' || fail "the model input does not default to claude-sonnet-5-6"
+for id in claude-sonnet-5-6 claude-sonnet-5-5 claude-haiku-5-5; do inp model | grep -q -- "- $id\$" || fail "the model input does not offer $id"; done
+inp critic_model | grep -q 'default: claude-sonnet-5-6' || fail "the critic_model input does not default to claude-sonnet-5-6"
+for id in claude-sonnet-5-6 claude-opus-5-6 claude-sonnet-5-5 claude-opus-5-5; do inp critic_model | grep -q -- "- $id\$" || fail "the critic_model input does not offer $id"; done
+grep -qF 'MODEL_NAME="Claude Sonnet 5.6"' "$BWF" || fail "the inline name map lacks Claude Sonnet 5.6"
+grep -qF 'MODEL_NAME="Claude Sonnet 5.5"' "$BWF" || fail "the inline name map lost Claude Sonnet 5.5"
+for f in "$BWF" "$RWF"; do grep -q '^  CLAUDE_CODE_VERSION: "2.1.354"$' "$f" || fail "$f does not pin Claude Code 2.1.354"; done
+grep -q 'claude-opus-5-6' "$RWF" && grep -q 'claude-sonnet-5-6' "$RWF" || fail "the review workflow's model description does not name the 5.6 ids"
+echo "ok models and pin"
