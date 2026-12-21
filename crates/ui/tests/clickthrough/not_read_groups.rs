@@ -72,6 +72,10 @@ fn the_pre_start_check_lists_smart_contract_binary_and_unknown_types_and_rows_ex
     stack.wait_text(".onboard-repo-chip-name", "acme/portal");
     stack.click(".onboard-cta", "Propose rules");
 
+    // The rows sit in a container that starts closed (#1583 layout): open it first.
+    stack.wait_text(".not-read-summary", "Files not read");
+    stack.click(".not-read-summary", "Files not read");
+
     // Every group shows as rows, collapsed: no path is listed yet. The image and the font are
     // under their own group (#861), never under File type not recognized.
     stack.wait_text(
