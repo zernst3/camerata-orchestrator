@@ -317,13 +317,13 @@ green. A head that is not an agent's still needs them for a pre-review too. The 
 suite before anything reaches the integration branch. Pinned by `scripts/test-agent-review.sh` and
 `scripts/test-agent-build-publish.sh`.
 
-**One CI run per head.** `ci.yml` triggers on `push` (main, `feat/`, `fix/`, `test/`, `chore/`, `docs/`
-and `integrate/` branches) and on `workflow_dispatch` (the publish job), and not on `pull_request`. A
+**One CI run per head.** `ci.yml` triggers on `push` (main, `feat/`, `fix/`, `test/`, `chore/`, `docs/`,
+`integrate/` and `claude/` branches, the last being cloud developer sessions) and on `workflow_dispatch` (the publish job), and not on `pull_request`. A
 pull request opened from one of those branches already has its push run at the same head sha, so a
 `pull_request` trigger started the whole suite a second time and doubled the queue on the account's
 20 concurrent jobs. The review gate, the merge gate and the autopilot find CI by head sha and workflow
-file, whatever the event, so they read the push run. A branch outside those prefixes is not gated
-until it is renamed or CI is dispatched on it. `scripts/test-ci-one-run-per-head.sh` pins this.
+file, whatever the event, so they read the push run. `agent/` branches are not listed: the publish job dispatches CI on them. Only a fork or a branch outside those
+prefixes is not gated until it is renamed or CI is dispatched on it. `scripts/test-ci-one-run-per-head.sh` pins this.
 
 **Which branch gets which CI set (#1448).** Agent branches get the light set: `ci.yml` is dispatched
 with `scope=light`, and on an `agent/**` ref only, `scripts/ci-scope.sh` works out the changed crates

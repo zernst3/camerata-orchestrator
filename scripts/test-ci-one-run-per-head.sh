@@ -21,8 +21,8 @@ printf '%s\n' "$body" | grep -q '^  workflow_dispatch:' || fail "ci.yml has no w
 if printf '%s\n' "$body" | grep -q '^  pull_request'; then
   fail "ci.yml still triggers on pull_request: a head on a pushed branch gets two runs"
 fi
-for b in 'main' 'feat/\*\*' 'fix/\*\*' 'test/\*\*' 'chore/\*\*' 'docs/\*\*' 'integrate/\*\*'; do
-  printf '%s\n' "$body" | grep -Eq "branches:.*[\[ \"]${b}[\",\]]" || fail "the push list lost ${b}"
+for b in 'main' 'feat/\*\*' 'fix/\*\*' 'test/\*\*' 'chore/\*\*' 'docs/\*\*' 'integrate/\*\*' 'claude/\*\*'; do
+  printf '%s\n' "$body" | grep -Eq "branches:.*(\[| |\")${b}(\"|,|\])" || fail "the push list lost ${b}"
 done
 
 grep -q 'One CI run per head' "$D" || fail "docs do not describe the one-run-per-head rule"
