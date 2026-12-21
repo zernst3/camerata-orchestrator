@@ -121,8 +121,15 @@ before any real brief.
    tag) with `--model`, `--effort high` (both providers), `--max-turns`, `--max-budget-usd` and `--output-format stream-json --verbose`. Tools are
    Bash, Read, Edit, Write, Glob and Grep; WebFetch and WebSearch are removed. The Bash tool's time
    limits are raised to 60 minutes (`BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`) for a cold
-   build. The agent follows `ci/agent-build/prompt.md` and runs every cargo, click-through and
-   visual command through `scripts/in-test-image.sh`. It commits on a local branch
+   build. The agent follows `ci/agent-build/prompt.md` and runs every cargo build and test through
+   `scripts/in-test-image.sh run`. This job runs on the x86 runner pool (`ubuntu-24.04`) and the
+   image is the amd64 build of the pinned test container (#1269), so builds do not queue behind the
+   small arm64 pool. **Where each check runs:** Rust tests, in the amd64 image on this job;
+   click-throughs and the visual check, only on arm64, because their baselines are arm64. On x86
+   `scripts/in-test-image.sh clickthrough` and `visual` refuse with a non-zero exit, and the agent
+   is told not to try them. CI's UI checks job (`ui-checks.yml`) runs them on arm64 for the agent's
+   pull request, which is where they are checked. The gate, publish and report jobs run no Rust tests and
+   run on `ubuntu-latest` (x64). It commits on a local branch
    `agent/<issue>-<run_id>`. Claude is stopped at 150 minutes by `timeout`, so the next steps
    always run. The agent step's log shows a few short lines while it runs (see "What the log shows"
    below). `scripts/agent-build-collect.sh` then bundles the branch by name (the commits after
@@ -304,9 +311,11 @@ not count against a later green one. The required workflows are one setting, `RE
 `ci.yml` is always required; any other entry is required once its file exists on the PR's base
 branch. To change the list, set the repository variable `REVIEW_REQUIRED_WORKFLOWS`.
 
-**Runners (owner, 2026-12-18).** Only the `agent` job of `agent-build.yml` runs on the arm runners,
-where its build cache lives. The `gate`, `publish` and `report` jobs run only git, jq and gh, so they
-run on `ubuntu-latest` (x64) and never wait behind the arm builds.
+**Runners (owner, 2026-12-18; #1269).** No job of `agent-build.yml` runs on the arm runners any more.
+The `agent` job runs on the x86 pool (`ubuntu-24.04`), in the amd64 copy of the test image, so builds do
+not queue behind the small arm64 pool that the UI checks need. The `gate`, `publish` and `report` jobs run
+only git, jq and gh, so they run on `ubuntu-latest` (x64). `scripts/test-agent-build-runners.sh` pins
+each job's runner.
 
 **UI checks run once, after the pre-review approves (owner, 2026-12-18).** The click-throughs take
 about 80 machine-minutes, and on 2026-12-18 they were 23% of all runner time because every round ran
@@ -883,7 +892,9 @@ or committer email is anything else, and still refuses an Anthropic address.
 2. One tiny real brief (for example "add one sentence to a doc") with `max_turns` 15 and
    `max_budget_usd` 2. Smoke does not exercise docker, the bundle, the push or the PR creation; this
    run does. It needs the test container PR's scripts (`scripts/in-test-image.sh`,
-   `ci/test-image/`) on the base branch first.
+   `ci/test-image/`) on the base branch first, and the version of them that builds for the runner's
+   arch (#1269) before the agent job runs on x86: an older, arm64-only script fails on x86. Land
+   the base branch's change first, then this workflow's.
 
 When you review an agent PR, look first at `CODEOWNERS`, `scripts/in-test-image.sh`,
 `scripts/ci-free-disk.sh` and `ci/test-image/` even though the check refuses them: they run in the

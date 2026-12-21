@@ -213,12 +213,21 @@ for f in "$tmpd"/run*.sh; do
 done
 [ "$(ls "$tmpd"/run*.sh 2>/dev/null | wc -l)" -ge 5 ] || fail "run-block extraction found too few blocks"
 rm -rf "$tmpd"
-# The short jobs run on x64 so they never wait behind the arm builds (owner, 2026-12-18); the agent
-# job stays on arm, where its build cache lives.
+# The short jobs run on ubuntu-latest (x64, owner 2026-12-18); the agent job runs on the x86 pool
+# (ubuntu-24.04), because its Rust tests run in the amd64 test image (#1269).
 for job in gate publish report; do
   awk -v j="  ${job}:" '$0 == j { on = 1; next } on && /^  [a-z_-]+:$/ { on = 0 } on && /runs-on:/ { print; exit }' "$W" \
     | grep -q 'runs-on: ubuntu-latest' || fail "the $job job does not run on ubuntu-latest (x64)"
 done
 awk '$0 == "  agent:" { on = 1; next } on && /^  [a-z_-]+:$/ { on = 0 } on && /runs-on:/ { print; exit }' "$W" \
-  | grep -q 'runs-on: ubuntu-24.04-arm' || fail "the agent job left the arm runners"
+  | grep -Eq 'runs-on: ubuntu-24\.04( |$)' || fail "the agent job is not on the x86 pool (ubuntu-24.04, #1269)"
+# The prompt and the docs say what the workflow does (#1269): the top bullet of the prompt keeps the
+# filter (the same prompt forbids a whole-crate run), and the docs name no arm runner for any job.
+grep -qF 'scripts/in-test-image.sh run cargo test --locked -p <crate> <filter>`' "$P" || fail "the prompt's cargo example lost its <filter>"
+grep -qF 'run cargo test --locked -p <crate>`' "$P" && fail "the prompt shows a whole-crate cargo test"
+D="$here/../docs/AGENT_BUILDS.md"
+grep -q 'stay on `ubuntu-24.04-arm`' "$D" && fail "docs still say the gate and publish jobs stay on the arm runners"
+grep -q 'Only the `agent` job of `agent-build.yml` runs on the arm runners' "$D" && fail "docs still say the agent job runs on the arm runners"
+tr '\n' ' ' < "$D" | tr -s ' ' | grep -qF 'The gate, publish and report jobs run no Rust tests and run on `ubuntu-latest` (x64)' || fail "docs do not say where the gate, publish and report jobs run"
+tr '\n' ' ' < "$D" | tr -s ' ' | grep -qF 'No job of `agent-build.yml` runs on the arm runners any more' || fail "docs do not say that no job runs on the arm runners"
 echo "OK: agent-build workflow text tests passed"
