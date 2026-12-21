@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for the runner of each job in .github/workflows/agent-build.yml (#1269): the agent job
 # runs the builder's Rust tests in the amd64 test image, so it runs on the x86 pool
 # (ubuntu-24.04); the gate, publish and report jobs run no Rust tests and run on ubuntu-latest
