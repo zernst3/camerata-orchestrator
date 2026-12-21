@@ -566,6 +566,13 @@ pub struct ScanLedger {
     /// never persisted; an entry not counted yet reads its `findings_emitted`.
     #[serde(skip)]
     final_findings_under_rule: BTreeMap<(String, String), usize>,
+    /// #1602: the rule selection the scan ran, exactly as its rule fingerprint was computed from
+    /// (after the never-scanned rules were dropped), each rule with its directive and repo
+    /// binding. Carried in memory from the scan to the inspection store, which keeps it on the
+    /// entry ([`crate::inspections::InspectionEntry::selected_rules`]). Never persisted in the
+    /// report: the report's shape and every export are unchanged.
+    #[serde(skip)]
+    ran_selection: Vec<crate::onboard::SelectedRule>,
     stages: Vec<StageLedgerEntry>,
     /// The keyed digests of every key value the secret search found (#924,
     /// [`crate::key_values`]): every export is checked against them. A ledger saved before they
@@ -3327,6 +3334,25 @@ impl ScanLedger {
     pub fn note_rule_scope(&mut self, rule_id: &str, repos: &[String]) {
         self.rule_scopes
             .insert(rule_id.to_ascii_uppercase(), repos.to_vec());
+    }
+
+    /// The repos the scan recorded the selected rule `rule_id` as bound to ([`Self::note_rule_scope`]):
+    /// `Some(&[])` for a project-level rule, `None` when nothing was recorded for it.
+    pub fn rule_scope(&self, rule_id: &str) -> Option<&[String]> {
+        self.rule_scopes
+            .get(&rule_id.to_ascii_uppercase())
+            .map(Vec::as_slice)
+    }
+
+    /// #1602: remember the rule selection the scan ran (see the field's doc).
+    pub fn note_ran_selection(&mut self, selected: &[crate::onboard::SelectedRule]) {
+        self.ran_selection = selected.to_vec();
+    }
+
+    /// #1602: the rule selection the scan ran, when this ledger came straight from a scan in
+    /// this process. Empty for a ledger read back from disk.
+    pub fn ran_selection(&self) -> &[crate::onboard::SelectedRule] {
+        &self.ran_selection
     }
 
     /// Whether the rule is bound to `repo`. True for a project-level rule and for a rule whose

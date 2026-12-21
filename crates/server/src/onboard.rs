@@ -2676,6 +2676,9 @@ pub async fn audit_repos_with_llm_controlled(
     for rule in selected {
         pipeline_ledger.note_rule_scope(&rule.id, &rule.repos);
     }
+    // #1602: the selection itself, the same list the rule fingerprint above was computed from,
+    // so the inspection keeps exactly what it ran.
+    pipeline_ledger.note_ran_selection(selected);
     // Provenance (P1): the git identity of every source dir this run touched (sha/branch/
     // dirty), captured unconditionally per source — even a repo whose file-read later fails
     // still gets its ref recorded, since the dir is what was attempted. A dirty tree never

@@ -960,7 +960,32 @@ pub(crate) async fn onboard_draft_get(State(state): State<AppState>) -> axum::re
                 });
         }
     }
-    if let Some(draft) = state.draft.load(&pid) {
+    if let Some(mut draft) = state.draft.load(&pid) {
+        // #1602: a draft opened from a saved inspection before the inspection's rule selection
+        // was kept shows the findings' short list with nothing ticked. It is repaired from the
+        // inspection's record, saved, and answered repaired; the operator's review is kept.
+        // Only the inspection's short list is read for the test; the entry (its whole report) is
+        // cloned only when a repair is due.
+        let opened_from = draft
+            .get(crate::draft::FROM_INSPECTION)
+            .and_then(|v| v.as_str())
+            .and_then(|id| {
+                state
+                    .inspections
+                    .proposed_rule_ids(&pid, id)
+                    .map(|ids| (id.to_string(), ids))
+            });
+        if let Some((entry_id, shortlist)) = opened_from {
+            let entry = crate::draft::needs_rule_repair(&draft, &entry_id, &shortlist)
+                .then(|| state.inspections.get(&pid, &entry_id))
+                .flatten();
+            if let Some(entry) = entry {
+                let opening = state.opening_rules(&pid, &entry).await;
+                if crate::draft::repair_rule_selection(&mut draft, &entry, &opening) {
+                    state.draft.save(&pid, draft.clone());
+                }
+            }
+        }
         return Json(Some(draft)).into_response();
     }
     // No draft (#1556): a project whose inspection finished opens on that inspection, the latest
@@ -970,10 +995,16 @@ pub(crate) async fn onboard_draft_get(State(state): State<AppState>) -> axum::re
     // run is in flight, for the same reason as above, and not over a Start over.
     if !running {
         if let Some(entry) = state.inspections.latest(&pid) {
-            if let Some(opening) = state.draft.opening_draft(&pid, &entry.finished_at, || {
-                crate::draft::draft_from_inspection(&entry.id, &entry.report)
-            }) {
-                return Json(Some(opening)).into_response();
+            if state.draft.opens_on_inspection(&pid, &entry.finished_at) {
+                // #1602: the whole rule library for the report's stacks, each repo with the
+                // rules it ran ticked (rebuilt and saved once for an older inspection).
+                let rules = state.opening_rules(&pid, &entry).await;
+                return Json(Some(crate::draft::draft_from_inspection(
+                    &entry.id,
+                    &entry.report,
+                    &rules,
+                )))
+                .into_response();
             }
         }
     }

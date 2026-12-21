@@ -83,8 +83,11 @@ async fn a_finished_inspection_with_no_draft_is_the_draft_the_project_opens_on()
     assert_eq!(draft["audit"]["findings"].as_array().map(Vec::len), Some(3));
     assert_eq!(draft["audit"]["run_id"], "run-2026-12-01T10:00:00Z");
     assert_eq!(draft["audit_adopted"], true);
-    // The scan the screen shows is the same report.
-    assert_eq!(draft["scan"], draft["audit"]);
+    // The scan the screen shows is the same report, with the rule library's proposal as its
+    // rules (#1602).
+    let mut scan = draft["scan"].clone();
+    scan["proposed_rules"] = draft["audit"]["proposed_rules"].clone();
+    assert_eq!(scan, draft["audit"]);
     assert_eq!(draft["scan"]["repos"], serde_json::json!([REPO]));
     // Reading it stores nothing: the screen saves it as its own.
     assert!(state.draft.load(&pid).is_none());
