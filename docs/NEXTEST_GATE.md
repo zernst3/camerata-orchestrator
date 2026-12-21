@@ -16,9 +16,20 @@ or filtered out. Only the runner and the scheduling change.
   new push cancels the same branch's older run. Gate branches (`feat/gate-*`), the integration
   branch and `main` keep every run, because the push gate waits on that exact run.
   `ci.yml` also has a `workflow_dispatch` trigger (no inputs) that runs the full set; the agent-build publish job uses it, with the `ui-checks.yml` and `script-tests.yml` dispatches, on each draft PR's branch.
+- **Two partitions on the integration branch (#1569); four on `main` for now.** Each partition job spends about 6.2 minutes on setup (free disk
+  space 1.8, system packages 0.4 and the archive download 3.7; checkout, the toolchain and the
+  nextest install take the rest) before 13.4 minutes of tests (medians
+  of 12 full runs, 2026-12-20). With four partitions they ended near minute 36 while the long tests
+  ended near minute 47, so the split bought no wall time and cost 2 jobs and about 12 job-minutes a
+  run on a 20-job account pool. Two partitions of about 33 minutes end with the long tests (the run
+  is about 2.5 minutes longer at most). `main` keeps four until #942's fix (commit 0684f997 on the
+  integration branch: the app scan job reads its end only after the run's lock is free) reaches it:
+  with two partitions `main`'s `cockpit_resume_tests` hit that race twice in two runs.
+  `scripts/test-workflow-runner-pool.sh` asks for two once `crates/server/src/jobs/end_hold.rs` is in
+  the tree.
 - **CI.** `.github/workflows/ci.yml` runs each gate as its own job, in parallel. One `build` job
   compiles the test binaries once (`cargo nextest archive`), four `test` jobs each run a
-  quarter of them from that archive (`--partition count:i/4`), and a `test-long` job runs the two
+  quarter of them from that archive (`--partition count:i/4`; two on the integration branch, see above), and a `test-long` job runs the two
   very long tests, one runner each (the partitions exclude them by exact name, so every test runs exactly
   once). The `verify-tests` job proves it: `scripts/compare-test-lists.sh` checks the JUnit files
   of every shard against the names a plain `cargo test -- --list` prints, minus `#[ignore]`d
