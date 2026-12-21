@@ -229,7 +229,7 @@ guarded() { # <seconds> <command...>
 }
 run_review() { # <script> <provider> <group> <prs> <out folder>
   rm -f "$base/review-settings.json"
-  ( cd "$INPUT" && env -i PATH="$base/bin:$PATH" HOME="$RHOME" RUNNER_TEMP="$RT" GITHUB_WORKSPACE="$WS" \
+  ( cd "$INPUT" && env -i PATH="${SHIM_DIR:+$SHIM_DIR:}$base/bin:$PATH" HOME="$RHOME" RUNNER_TEMP="$RT" GITHUB_WORKSPACE="$WS" \
       ANTHROPIC_API_KEY="$([ "$2" = anthropic ] && echo "$PLACEHOLDER_KEY")" \
       OPENROUTER_API_KEY="$([ "$2" = openrouter ] && echo "$PLACEHOLDER_KEY")" \
       PROVIDER="$2" PRS="$4" MODEL_ID=claude-opus-5-5 GROUP="$3" MAX_TURNS=6 MAX_BUDGET_USD=1 \
@@ -242,7 +242,7 @@ run_build() { # <script> <provider> <out folder>
   mkdir -p "$3"
   # The warm loop reads the job's start from a file the workflow's first step writes.
   date +%s > "$RT/job-start-epoch"
-  ( cd "$WS/work" && env -i PATH="$base/bin:$PATH" HOME="$RHOME" RUNNER_TEMP="$RT" GITHUB_WORKSPACE="$WS" \
+  ( cd "$WS/work" && env -i PATH="${SHIM_DIR:+$SHIM_DIR:}$base/bin:$PATH" HOME="$RHOME" RUNNER_TEMP="$RT" GITHUB_WORKSPACE="$WS" \
       ANTHROPIC_API_KEY="$([ "$2" = anthropic ] && echo "$PLACEHOLDER_KEY")" \
       OPENROUTER_API_KEY="$([ "$2" = openrouter ] && echo "$PLACEHOLDER_KEY")" \
       PROVIDER="$2" OPENROUTER_MODEL=deepseek/deepseek-test MODEL=claude-sonnet-5-5 MAX_TURNS=6 MAX_BUDGET_USD=1 \
@@ -322,6 +322,34 @@ for prov in anthropic openrouter; do
   fi
   ok
 done
+# Fail closed when the session's HOME cannot be made (#1531 item 3): a `mktemp` shim first on PATH
+# either fails or hands back a folder that is not empty. Neither block may start claude; the reviewer
+# must write 998 to ${RUNNER_TEMP}/agent-exit-code and the builder must write 1 to STATUS_FILE.
+REAL_MKTEMP="$(command -v mktemp)"
+for bad in fails nonempty; do
+  SHIM_DIR="$base/shim-mktemp-$bad"; mkdir -p "$SHIM_DIR"
+  # Only the call that makes the session HOME (claude-home.XXXXXX) is hit; every other mktemp in the
+  # blocks (the settings script uses one) runs as usual, so the guard is what the case reaches.
+  if [ "$bad" = fails ]; then
+    printf '#!/usr/bin/env bash\ncase "$*" in *claude-home*) exit 1 ;; esac\nexec %s "$@"\n' "$REAL_MKTEMP" > "$SHIM_DIR/mktemp"
+  else
+    printf '#!/usr/bin/env bash\nd="$(%s "$@")" || exit 1\ncase "$*" in *claude-home*) touch "$d/leftover" ;; esac\necho "$d"\n' "$REAL_MKTEMP" > "$SHIM_DIR/mktemp"
+  fi
+  chmod +x "$SHIM_DIR/mktemp"
+  rec="$base/a-review-mktemp-$bad"; set_mode stub "$rec"
+  rm -f "$RT/agent-exit-code"
+  run_review "$REVIEW_RUN" anthropic false "1 2" "$rec-out" || true
+  [ "$(calls "$rec")" -eq 0 ] || fail "review (mktemp $bad): claude was started $(calls "$rec") time(s)"
+  [ "$(cat "$RT/agent-exit-code" 2> /dev/null)" = 998 ] || fail "review (mktemp $bad): agent-exit-code is not 998: $(cat "$RT/agent-exit-code" 2> /dev/null || echo missing)"
+  ok
+  rec="$base/a-build-mktemp-$bad"; set_mode stub "$rec"
+  run_build "$BUILD_RUN" anthropic "$rec-out" || true
+  [ "$(calls "$rec")" -eq 0 ] || fail "build (mktemp $bad): claude was started $(calls "$rec") time(s)"
+  [ "$(cat "$rec-out/exit-code" 2> /dev/null)" = 1 ] || fail "build (mktemp $bad): STATUS_FILE is not 1: $(cat "$rec-out/exit-code" 2> /dev/null || echo missing)"
+  ok
+done
+SHIM_DIR=""
+
 # The HOME folders are new per run: a second run never sees what the first left.
 [ "$(cat "$base/a-build-anthropic/call-1/home")" != "$(cat "$base/a-build-openrouter/call-1/home")" ] || fail "two builder runs share one HOME"
 ok
