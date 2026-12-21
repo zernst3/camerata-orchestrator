@@ -296,8 +296,9 @@ it is shared and the bound on the check workflows are in [PIPELINE_MODES.md](PIP
 
 - the full suite's tests run in 2 partitions, which saves 2 jobs a run;
 - the lanes (repository variable `RUNNER_LANES` set to `on`) keep the check workflows to 11 jobs at
-  once, which with 4 agent builds and the cache warm leaves 4 runners for the control jobs. They are
-  off until the owner turns them on, because they cost throughput.
+  once, which with 4 agent builds and the cache warm leaves 4 runners for the control jobs. The merge
+  gate's dispatches and CI's run on its `feat/gate-*` push take the `auto` lanes, never those of
+  pushes and pull requests. They ship off (ruled 2026-12-20), because they cost throughput.
 
 An agent build counts against the same 20. The autopilot (on `main`) starts at most
 `AUTOPILOT_MAX_BUILDS` builds and holds new dispatches while `AUTOPILOT_HEAVY_CAP` heavy runs are live.
