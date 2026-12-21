@@ -1081,6 +1081,173 @@ cp "$base/p98.keep" "$STUB_DIR/repos_o_r_pulls_98.json"
 MODEL=auto run_gate 101 || fail "test setup: the merge round is refused again after restoring PR 98"
 pass "gate: a merge round counts as a fix round against the replaced PR's last head; a mixed group gets the first-round model"
 
+# ---- a fix round in the same PR (#1480): with one PR per story a fix round pushes onto the same PR, so
+# the previous round is the latest earlier verdict of the Actions bot in that PR: its Head: line (line 3,
+# where publish writes it) names the head the round is diffed against, and its body is the must-fix list.
+# paid_json <id> <login> <created> <sha> <verdict line> [first line]  -> one paid review comment
+paid_json() {
+  jq -n -c --arg id "$1" --arg login "$2" --arg at "$3" --arg sha "$4" --arg v "$5" --arg first "${6:-Automated review (opus, API)}" \
+    '{id: ($id | tonumber), user: {login: $login}, created_at: $at, body: ($first + "\n\nHead: " + $sha + "\n\n1. a.rs:3: MUSTFIX-OF-" + $id + "\n" + $v)}'
+}
+pr 110
+H110="$(sha_of 110)"; E1="$(sha_of 1101)"; E2="$(sha_of 1102)"
+PRE110="$(pre_json 9 'github-actions[bot]' 2026-12-19T12:00:00Z "$H110" 'VERDICT: APPROVE')"
+set_compare "$E2" "$H110" 'scripts/a.sh:5:5'
+set_compare "$E1" "$H110" 'scripts/a.sh:5:5'
+# same_pr_comments <json-object>...  -> PR 110's comments, the approving pre-review of its head last
+same_pr_comments() {
+  local body="" c
+  for c in "$@"; do body="${body:+$body,}$c"; done
+  set_comments 110 "[${body:+$body,}$PRE110]"
+}
+
+# Test: a same-PR fix round diffs against the previous verdict's head
+# Mutant caught: the gate looks for the previous round only among the issue's lower numbered PRs (the
+# code before #1480), so this PR is a first round; or it takes the earliest verdict, not the latest.
+same_pr_comments "$(paid_json 3 'github-actions[bot]' 2026-12-18T10:00:00Z "$E1" 'VERDICT: CHANGES 2')" \
+  "$(paid_json 4 'github-actions[bot]' 2026-12-19T10:00:00Z "$E2" 'VERDICT: CHANGES 1')"
+MODEL=auto run_gate 110 || fail "a same-PR fix round refused: $(cat "$base/out")"
+grep -qx "fix round in this PR against ${E2}" "$base/outdir/pr-110/round-kind.txt" || fail "a same-PR fix round is not marked against the latest earlier verdict's head: $(cat "$base/outdir/pr-110/round-kind.txt")"
+[ "$(cat "$base/outdir/pr-110/prev-head-sha.txt" 2>&1)" = "$E2" ] || fail "the same-PR round is not diffed against the latest earlier verdict's head: $(cat "$base/outdir/pr-110/prev-head-sha.txt" 2>&1)"
+[ "$(cat "$base/outdir/pr-110/prev-pr.txt")" = 110 ] || fail "the same-PR round's previous PR is not the PR itself"
+[ "$(cat "$base/outdir/pr-110/round-lines.txt")" = 10 ] || fail "the same-PR round's lines are not the compare against the earlier head"
+[ "$(cat "$base/outdir/model.txt")" = sonnet ] || fail "a small same-PR fix round did not default to sonnet: $(cat "$base/outdir/model.txt")"
+er="$base/outdir/pr-110/earlier-reviews.md"
+grep -q 'MUSTFIX-OF-4' "$er" || fail "the earlier verdict's must-fix list is not given to the reviewer: $(cat "$er")"
+grep -q "Earlier round in this PR #110 (head ${E2})" "$er" || fail "earlier-reviews.md does not name the earlier round's head: $(cat "$er")"
+grep -q 'MUSTFIX-OF-3' "$er" && fail "an older verdict than the latest was given as the earlier round's must-fix list"
+grep -q 'no earlier reviews' "$er" && fail "a same-PR earlier verdict exists but the empty note was written"
+# a verdict of the current head (the same head reviewed again) is not an earlier round
+same_pr_comments "$(paid_json 4 'github-actions[bot]' 2026-12-19T10:00:00Z "$E2" 'VERDICT: CHANGES 1')" \
+  "$(paid_json 5 'github-actions[bot]' 2026-12-19T11:00:00Z "$H110" 'VERDICT: CHANGES 1')"
+MODEL=auto run_gate 110 || fail "refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/pr-110/prev-head-sha.txt" 2>&1)" = "$E2" ] || fail "a verdict of the current head was taken as the earlier round"
+# it wins over the issue's ROUND N FIXES section and its lower numbered PR (the round before #1480)
+pr 109
+issue_body 210 "## ROUND 2 FIXES
+
+1. a.rs:3: fix it"
+xref 210 109 110
+MODEL=auto run_gate 110 || fail "refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/pr-110/prev-head-sha.txt" 2>&1)" = "$E2" ] || fail "a lower numbered PR won over the PR's own earlier verdict"
+xref 210 110
+issue 210
+# a pre-review never makes a paid review a fix round: only a paid verdict is an earlier round of a paid review (#1419)
+same_pr_comments "$(pre_json 6 'github-actions[bot]' 2026-12-19T09:00:00Z "$E2" 'VERDICT: CHANGES 1')"
+MODEL=auto run_gate 110 || fail "refused: $(cat "$base/out")"
+grep -qx 'first round' "$base/outdir/pr-110/round-kind.txt" || fail "an earlier pre-review made a paid review a fix round: $(cat "$base/outdir/pr-110/round-kind.txt")"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "an earlier pre-review sent a first paid review to sonnet"
+# a pre-review run reads both: the latest earlier pre-review or paid verdict
+same_pr_comments "$(paid_json 3 'github-actions[bot]' 2026-12-18T10:00:00Z "$E1" 'VERDICT: CHANGES 2')" \
+  "$(pre_json 6 'github-actions[bot]' 2026-12-19T09:00:00Z "$E2" 'VERDICT: CHANGES 1')"
+MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 110 || fail "a same-PR pre-review round refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/pr-110/prev-head-sha.txt" 2>&1)" = "$E2" ] || fail "a pre-review run did not take the latest earlier pre-review as its earlier round"
+same_pr_comments "$(pre_json 6 'github-actions[bot]' 2026-12-18T09:00:00Z "$E2" 'VERDICT: CHANGES 1')" \
+  "$(paid_json 3 'github-actions[bot]' 2026-12-19T10:00:00Z "$E1" 'VERDICT: CHANGES 2')"
+MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 110 || fail "refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/pr-110/prev-head-sha.txt" 2>&1)" = "$E1" ] || fail "a pre-review run did not take the latest earlier paid verdict as its earlier round"
+# a same-PR round whose earlier head is not an ancestor of this head (a force push) has no round diff: the
+# old head may be gone, so only the must-fix list is given and the first-round model reviews it all
+same_pr_comments "$(paid_json 4 'github-actions[bot]' 2026-12-19T10:00:00Z "$E2" 'VERDICT: CHANGES 1')"
+CMP_STATUS=diverged CMP_BEHIND=1 set_compare "$E2" "$H110" 'scripts/a.sh:5:5'
+MODEL=auto run_gate 110 || fail "refused: $(cat "$base/out")"
+grep -q '^first round (' "$base/outdir/pr-110/round-kind.txt" || fail "a diverged same-PR round is not a first round: $(cat "$base/outdir/pr-110/round-kind.txt")"
+grep -q "$E2" "$base/outdir/pr-110/round-kind.txt" || fail "a diverged same-PR round does not name the earlier head"
+grep -q 'every finding blocking' "$base/outdir/pr-110/round-kind.txt" || fail "a diverged same-PR round does not say every finding blocks"
+grep -q 'not an ancestor' "$base/outdir/pr-110/round-kind.txt" || fail "a diverged same-PR round does not say why"
+[ ! -e "$base/outdir/pr-110/prev-head-sha.txt" ] || fail "a round diff was asked against an earlier head that is not an ancestor"
+[ ! -e "$base/outdir/pr-110/prev-pr.txt" ] || fail "a previous PR was named for a round with no round diff"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a diverged same-PR round went to sonnet"
+grep -q 'MUSTFIX-OF-4' "$base/outdir/pr-110/earlier-reviews.md" || fail "a diverged same-PR round lost its must-fix list"
+mv "$STUB_DIR/repos_o_r_compare_${E2}...${H110}.json" "$base/cmp110.gone"
+MODEL=auto run_gate 110 || fail "refused: $(cat "$base/out")"
+[ ! -e "$base/outdir/pr-110/prev-head-sha.txt" ] || fail "a round diff was asked when the compare could not be read"
+grep -q '^first round (' "$base/outdir/pr-110/round-kind.txt" || fail "an unreadable same-PR compare is not a first round: $(cat "$base/outdir/pr-110/round-kind.txt")"
+[ "$(cat "$base/outdir/model.txt")" = opus ] || fail "an unreadable same-PR compare went to sonnet"
+mv "$base/cmp110.gone" "$STUB_DIR/repos_o_r_compare_${E2}...${H110}.json"
+set_compare "$E2" "$H110" 'scripts/a.sh:5:5'
+# a merge round PR that got its own verdict: the next push is a fix round of that verdict
+pr_body 110 "Replaces PR 98.
+
+Refs #210"
+MODEL=auto run_gate 110 || fail "refused: $(cat "$base/out")"
+grep -qx "fix round in this PR against ${E2}" "$base/outdir/pr-110/round-kind.txt" || fail "a merge round PR's own earlier verdict was not its earlier round: $(cat "$base/outdir/pr-110/round-kind.txt")"
+pr_body 110 "Does the thing. Refs #210"
+pass "gate: a same-PR fix round diffs against the previous verdict's head"
+
+# Test: a stranger's comment with a Head line is ignored
+# Mutant caught: the earlier verdict is read from any author's comment (the login check dropped).
+same_pr_comments "$(paid_json 4 'github-actions[bot]' 2026-12-19T10:00:00Z "$E2" 'VERDICT: CHANGES 1')" \
+  "$(paid_json 7 mallory 2026-12-19T11:00:00Z "$E1" 'VERDICT: CHANGES 1')" \
+  "$(paid_json 8 zernst3 2026-12-19T11:30:00Z "$E1" 'VERDICT: CHANGES 1')"
+MODEL=auto run_gate 110 || fail "refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/pr-110/prev-head-sha.txt" 2>&1)" = "$E2" ] || fail "a newer comment by someone other than the Actions bot became the earlier round"
+grep -q 'MUSTFIX-OF-7' "$base/outdir/pr-110/earlier-reviews.md" && fail "a stranger's comment was given as the earlier must-fix list"
+same_pr_comments "$(paid_json 7 mallory 2026-12-19T11:00:00Z "$E1" 'VERDICT: CHANGES 1')"
+MODEL=auto run_gate 110 || fail "refused: $(cat "$base/out")"
+grep -qx 'first round' "$base/outdir/pr-110/round-kind.txt" || fail "a stranger's comment with a Head line made a fix round: $(cat "$base/outdir/pr-110/round-kind.txt")"
+[ ! -e "$base/outdir/pr-110/prev-head-sha.txt" ] || fail "a stranger's Head line became the round diff base"
+pass "gate: a stranger's comment with a Head line is ignored"
+
+# Test: no earlier verdict is a first round
+# Mutant caught: a bot comment counts as an earlier verdict without a well formed Head line on line 3 (a
+# Head line in the model's text, a missing one), or a review that says HEAD MOVED (it is not counted).
+for c in \
+  "$(jq -n -c --arg s "$E2" '{id:11,user:{login:"github-actions[bot]"},created_at:"2026-12-19T10:00:00Z",body:("Automated review (opus, API)\n\nfine\nHead: " + $s + "\nVERDICT: CHANGES 1")}')" \
+  "$(jq -n -c '{id:12,user:{login:"github-actions[bot]"},created_at:"2026-12-19T10:00:00Z",body:"Automated review (opus, API)\n\n1. a.rs:3: x\nVERDICT: CHANGES 1"}')" \
+  "$(paid_json 13 'github-actions[bot]' 2026-12-19T10:00:00Z "${E2}0" 'VERDICT: CHANGES 1')" \
+  "$(paid_json 14 'github-actions[bot]' 2026-12-19T10:00:00Z "$E2" 'VERDICT: CHANGES 1' "Automated review (opus, API) | HEAD MOVED: this review read ${E2}, the head is now ${H110}; it is not counted")" \
+  "$(paid_json 15 'github-actions[bot]' 2026-12-19T10:00:00Z "$E2" 'VERDICT: CHANGES 1' 'Automated review run: opus (claude-opus-5-5), PRs 110')"; do
+  same_pr_comments "$c"
+  MODEL=auto run_gate 110 || fail "refused: $(cat "$base/out")"
+  grep -qx 'first round' "$base/outdir/pr-110/round-kind.txt" || fail "a comment that is no earlier verdict made a fix round: $c"
+  [ ! -e "$base/outdir/pr-110/prev-head-sha.txt" ] || fail "a comment that is no earlier verdict gave a round diff base: $c"
+  [ "$(cat "$base/outdir/model.txt")" = opus ] || fail "a comment that is no earlier verdict sent the review to sonnet: $c"
+done
+same_pr_comments
+MODEL=auto run_gate 110 || fail "refused: $(cat "$base/out")"
+grep -qx 'first round' "$base/outdir/pr-110/round-kind.txt" || fail "a PR with no earlier verdict is not a first round"
+grep -qx 'no earlier reviews' "$base/outdir/pr-110/earlier-reviews.md" || fail "a PR with no earlier verdict has no 'no earlier reviews' note"
+pass "gate: no earlier verdict is a first round"
+
+# Test: unreadable comments give a first round
+# Mutant caught: a failed read of the PR's comments is taken as "no earlier verdict" and falls through
+# to the Replaces PR or ROUND N FIXES path, or is taken as a fix round with no must-fix list.
+same_pr_comments "$(paid_json 4 'github-actions[bot]' 2026-12-19T10:00:00Z "$E2" 'VERDICT: CHANGES 1')"
+pr_body 110 "Replaces PR 98.
+
+Refs #210"
+pr 109
+issue_body 210 "## ROUND 2 FIXES
+
+1. a.rs:3: fix it"
+xref 210 109 110
+set_compare "$(sha_of 109)" "$H110" 'scripts/a.sh:1:1'
+set_compare "$(sha_of 98)" "$H110" 'scripts/a.sh:1:1'
+# the gate's first read of the PR's comments is the one that looks for the earlier round
+for bad in '{"message":"Server Error"}' 'not json at all' '[{"id":1}' ''; do
+  printf '%s\n' "$bad" > "$STUB_DIR/repos_o_r_issues_110_comments.call1.json"
+  MODEL=auto run_gate 110 || fail "unreadable comments refused instead of giving a first round: $(cat "$base/out")"
+  grep -q '^first round (the comments of #110 could not be read' "$base/outdir/pr-110/round-kind.txt" || fail "unreadable comments did not give a first round: $bad: $(cat "$base/outdir/pr-110/round-kind.txt")"
+  [ ! -e "$base/outdir/pr-110/prev-head-sha.txt" ] || fail "unreadable comments still gave a round diff base: $bad"
+  [ "$(cat "$base/outdir/model.txt")" = opus ] || fail "unreadable comments did not give the first-round model: $bad"
+  FIRST_ROUND_MODEL=fable MODEL=auto run_gate 110 || fail "refused"
+  [ "$(cat "$base/outdir/model.txt")" = fable ] || fail "unreadable comments did not use the first-round model setting: $bad"
+done
+rm -f "$STUB_DIR/repos_o_r_issues_110_comments.call1.json"
+# every read fails (a persistent error): the gate refuses and nothing is reviewed or spent
+mv "$STUB_DIR/repos_o_r_issues_110_comments.json" "$base/c110.gone"
+for bad in '{"message":"Server Error"}' 'not json at all'; do
+  printf '%s\n' "$bad" > "$STUB_DIR/repos_o_r_issues_110_comments.json"
+  if MODEL=auto run_gate 110; then fail "comments that never read were not refused: $bad"; fi
+  grep -q 'could not read the comments of #110' "$base/out" || fail "a persistent comment read error gave no reason: $bad: $(cat "$base/out")"
+done
+mv "$base/c110.gone" "$STUB_DIR/repos_o_r_issues_110_comments.json"
+MODEL=auto run_gate 110 || fail "test setup: readable comments refused"
+grep -qx "fix round in this PR against ${E2}" "$base/outdir/pr-110/round-kind.txt" || fail "test setup: readable comments are not a same-PR fix round"
+pr_body 110 "Does the thing. Refs #210"; xref 210 110; issue 210
+pass "gate: unreadable comments give a first round"
+
 # Fable final: the label or a path
 pr 102
 issue 202 '[{"name":"fable-final"}]'
@@ -1123,6 +1290,9 @@ for line in \
   'In a fix round, check each earlier must-fix first and say for each whether it is fixed.' \
   'earlier-reviews.md' \
   'only for: an earlier must-fix not fixed, something the round' \
+  'The limit on new must-fixes above applies only when `round-kind.txt` starts with `fix round` or `merge round`' \
+  'is still checked as checklist item 6 says' \
+  'In a fix round (`round-kind.txt` starts with `fix round` or `merge round`)' \
   'a fail-open or security bug anywhere in the PR' \
   'Anything else you find in a fix round is a non-blocking note.' \
   'Never ask for a whole-crate run of `camerata-server`, `camerata` or `camerata-ui`' \
@@ -1309,6 +1479,25 @@ for n in 31 32 33; do
   grep -qx "Head: $(sha_of "$n")" "$STUB_DIR/posted-$n.md" || fail "the paid review comment of PR $n does not record the head it read"
 done
 pass "publish: a paid review comment carries Head: <the sha it read>"
+# Test: the paid verdict carries a Head line
+# Mutant caught: publish writes the Head: line for a pre-review only (the code before PR 1501), or not on
+# line 3, where the review gate, the autopilot and the merge gate read it (#1480).
+for n in 31 32 33; do
+  [ "$(sed -n 3p "$STUB_DIR/posted-$n.md")" = "Head: $(sha_of "$n")" ] || fail "line 3 of the paid review comment of PR $n is not Head: <the sha it read>: $(sed -n 1,4p "$STUB_DIR/posted-$n.md")"
+done
+pass "publish: the paid verdict carries a Head line"
+
+# Test: the first line of a fix round's review names the earlier head (#1480, the smoke test reads it)
+# Mutant caught: publish leaves the earlier round out of the first line, or takes a line that is not a sha.
+printf '%s\n' "$(sha_of 1102)" > "$base/pubin/pr-32/prev-head-sha.txt"
+run_publish || fail "publish with an earlier head failed: $(cat "$base/pub.out")"
+head -n1 "$STUB_DIR/posted-32.md" | grep -qx "Automated review (opus, API) | earlier head: $(sha_of 1102)" || fail "a fix round's first line does not name the earlier head: $(head -n1 "$STUB_DIR/posted-32.md")"
+head -n1 "$STUB_DIR/posted-31.md" | grep -qx 'Automated review (opus, API)' || fail "a first round's first line names an earlier head: $(head -n1 "$STUB_DIR/posted-31.md")"
+printf 'not a sha @zernst3\n' > "$base/pubin/pr-32/prev-head-sha.txt"
+run_publish || fail "publish with an odd earlier head failed: $(cat "$base/pub.out")"
+head -n1 "$STUB_DIR/posted-32.md" | grep -qx 'Automated review (opus, API)' || fail "an earlier head that is not a sha reached the first line: $(head -n1 "$STUB_DIR/posted-32.md")"
+rm -f "$base/pubin/pr-32/prev-head-sha.txt"
+pass "publish: the first line of a fix round's review names the earlier head"
 
 zw="$(printf '\342\200\213')"
 grep -q "@${zw}zernst3" "$STUB_DIR/posted-31.md" || fail "an @ in model text was not masked"
@@ -1628,6 +1817,23 @@ git -C "$repo" update-ref -d refs/review/prev-51
 if ( cd "$repo" && env INPUT_DIR="$base/in" PRS="51" "$MAT" ) > /dev/null 2>&1; then fail "a missing previous head did not refuse"; fi
 pass "materialize: the round diff is written against the previous round's head, and a missing ref or a ref at another sha refuses"
 
+# Test: a same-PR round diff starts at the earlier head, an ancestor of the PR head (#1480)
+# Mutant caught: materialize wants a ref of another PR for a same-PR round (refs/pull/<n>/head is the
+# current head, so the round diff would be empty), or takes an earlier head that is not an ancestor.
+printf '51\n' > "$base/in/pr-51/prev-pr.txt"
+git -C "$repo" rev-parse refs/remotes/origin/main > "$base/in/pr-51/prev-head-sha.txt"
+git -C "$repo" show-ref --verify -q refs/review/prev-51 && fail "test setup: a prev ref is left"
+( cd "$repo" && env INPUT_DIR="$base/in" PRS="51" "$MAT" ) > "$base/mat4.out" 2>&1 || fail "materialize of a same-PR round failed: $(cat "$base/mat4.out")"
+grep -q '^+four' "$base/in/pr-51/round-diff.patch" || fail "the same-PR round diff is not the change from the earlier head: $(head -n 20 "$base/in/pr-51/round-diff.patch")"
+grep -q 'ONE' "$base/in/pr-51/round-diff.patch" && fail "the same-PR round diff starts at another PR's head"
+git -C "$repo" rev-parse refs/review/pr-52 > "$base/in/pr-51/prev-head-sha.txt"
+if ( cd "$repo" && env INPUT_DIR="$base/in" PRS="51" "$MAT" ) > "$base/mat5.out" 2>&1; then fail "a same-PR earlier head that is not an ancestor did not refuse"; fi
+grep -q 'not an ancestor' "$base/mat5.out" || fail "a same-PR earlier head that is not an ancestor: no reason printed: $(cat "$base/mat5.out")"
+sha_of 4242 > "$base/in/pr-51/prev-head-sha.txt"
+if ( cd "$repo" && env INPUT_DIR="$base/in" PRS="51" "$MAT" ) > /dev/null 2>&1; then fail "a same-PR earlier head that is not in the repository did not refuse"; fi
+rm -f "$base/in/pr-51/prev-pr.txt" "$base/in/pr-51/prev-head-sha.txt" "$base/in/pr-51/round-diff.patch"
+pass "materialize: a same-PR round diff starts at the earlier head, which must be an ancestor of the head"
+
 # ---- the reviewer's file tools are scoped to the input folder (round 3)
 SETTINGS="$here/agent-review-settings.sh"
 ENC="$here/agent-review-scan-encoded.sh"
@@ -1757,5 +1963,32 @@ grep -q 'MODEL: \${{ needs.gate.outputs.model }}' "$WF" || fail "publish does no
 grep -q 'refs/review/prev-' "$WF" || fail "the previous round's head is not fetched for the round diff"
 grep -q 'ROUND_MAX_LINES: \${{ vars.ROUND_MAX_LINES }}' "$WF" || fail "the round size setting is not passed to the gate"
 pass "workflow: prereview runs on OpenRouter with the run's own key; a stuck loop is labeled by a job with no key"
+
+# Test: the workflow fetches no previous PR head for a same-PR round (#1480)
+# Mutant caught: the fetch step fetches refs/pull/<n>/head as the previous round of PR <n> itself (that is
+# the current head) and materialize then refuses. The step's script is run with git stubbed.
+fetch_step="$(awk '/- name: Fetch the PR heads and the base branches/ { s = 1; next } s && /^      - / { exit } s && r { sub(/^          /, ""); print } s && /^        run: \|$/ { r = 1 }' "$WF")"
+printf '%s\n' "$fetch_step" | grep -q 'git fetch' || fail "test setup: the fetch step was not found in the workflow"
+mkdir -p "$base/wfbin" "$base/wfin/pr-61" "$base/wfin/pr-62" "$base/wftmp"
+cat > "$base/wfbin/git" <<'G'
+#!/usr/bin/env bash
+echo "git $*" >> "$WF_GIT_LOG"
+case "$1" in rev-parse) cat "$WF_HEADS/$(printf '%s' "$2" | tr '/' '_')" 2> /dev/null || echo HEADSHA ;; esac
+exit 0
+G
+chmod +x "$base/wfbin/git"
+mkdir -p "$base/wfheads"
+for n in 61 62; do
+  sha_of "$n" > "$base/wfin/pr-$n/head-sha.txt"; printf 'feat/x\n' > "$base/wfin/pr-$n/base-ref.txt"
+  sha_of "$n" > "$base/wfheads/refs_review_pr-$n"
+done
+printf '61\n' > "$base/wfin/pr-61/prev-pr.txt"; printf '58\n' > "$base/wfin/pr-62/prev-pr.txt"
+printf '%s\n' "$fetch_step" > "$base/fetch-step.sh"
+( cd "$base" && env PATH="$base/wfbin:$PATH" WF_GIT_LOG="$base/wfgit.log" WF_HEADS="$base/wfheads" PRS="61 62" INPUT_DIR="$base/wfin" RUNNER_TEMP="$base/wftmp" \
+    bash -euo pipefail "$base/fetch-step.sh" ) > "$base/wf.out" 2>&1 || fail "the fetch step failed with git stubbed: $(cat "$base/wf.out")"
+grep -q 'refs/pull/61/head:refs/review/pr-61' "$base/wfgit.log" || fail "test setup: the PR head was not fetched: $(cat "$base/wfgit.log")"
+grep -q 'refs/review/prev-61' "$base/wfgit.log" && fail "a same-PR round fetched the PR's own current head as its previous round: $(cat "$base/wfgit.log")"
+grep -q 'refs/pull/58/head:refs/review/prev-62' "$base/wfgit.log" || fail "a round of another PR no longer fetches that PR's head: $(cat "$base/wfgit.log")"
+pass "workflow: no previous PR head is fetched for a same-PR round; another PR's still is"
 
 echo "all agent-review tests passed ($base)"
