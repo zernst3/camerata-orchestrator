@@ -1176,8 +1176,8 @@ B runs the real Claude Code of the workflows' pin against a local fake API: inst
 `CLAUDE_BIN=<folder>/node_modules/.bin/claude bash scripts/test-agent-build-isolation.sh`.
 `scripts/test-agent-build-loop.sh` covers the warm loop with a scripted builder and a stub critic: approve on
 pass 1, fix then approve, the three pass limit, the reset to the last green checkpoint, the 35 minute
-and budget rules, planted files refused before the critic, unparseable output, the critic's command
-line, and the workflow wiring.
+and budget rules, planted files refused before the critic, unparseable output and the critic's command
+line. It also checks the workflow wiring.
 `scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh`,
 `scripts/test-agent-build-progress.sh` (a hand-written sample stream, made-up data),
 `scripts/test-agent-build-failure-report.sh`, `scripts/test-agent-build-workflow.sh` and
