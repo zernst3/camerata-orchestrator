@@ -12,19 +12,15 @@ use crate::onboard::ScanReport;
 use crate::report_export::{AuditReportJson, NO_PREVIEW_TOOL_LINE};
 use camerata_api_types::package_paths::INSPECTION_JSON;
 
-/// Whether the ledger leaves the rule named by an "unrouted" note unchecked: no entry of it ran.
-fn left_unchecked(report: &ScanReport, rule_id: &str) -> bool {
-    !report.ledger.rules().any(|e| e.rule_id == rule_id && e.ran)
-}
-
 /// The problems of a summary whose preview-tool claim and the ledger disagree: none when they
 /// agree.
 pub fn problems(report: &ScanReport, report_json: &AuditReportJson) -> Vec<Problem> {
-    let unchecked: Vec<&str> = report
-        .coverage_notes
+    // The same filter the summary's producer uses, repo aware: a rule that ran in one repo does
+    // not back the note for another repo it did not run in.
+    let kept = crate::scan_tools::notes_the_ledger_backs(&report.coverage_notes, &report.ledger);
+    let unchecked: Vec<&str> = kept
         .iter()
         .filter_map(crate::scan_tools::unrouted_note_rule)
-        .filter(|rule| left_unchecked(report, rule))
         .collect();
     let claimed = report_json
         .executive_summary
