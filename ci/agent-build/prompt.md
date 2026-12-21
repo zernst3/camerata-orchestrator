@@ -145,6 +145,21 @@ line, so put it under `Self-check`, not under `How it was tested`. The same scri
 published head, where it also checks that the head merges cleanly into the base, and a hit there is
 a failed `agent-precheck` status (warnings alone still record success).
 
+## Status file (required)
+
+The run has an in-job critic, so it needs to know whether your tests are green. After your last
+test run, write `.agent-out/status.txt` (never commit it) with this first line and nothing else
+that starts with `TESTS:`:
+
+- `TESTS: GREEN` only when every test you ran at the last commit passed and nothing you changed
+  is left failing. A run that did not compile is not green.
+- `TESTS: RED` otherwise.
+
+This line is a claim that the critic and the review check, never proof. A pass with no status file
+counts as red. If the input ends with a heading `In-job critic: must-fix list`, you are in a fix
+pass: your earlier work is already committed. Fix only the listed items, run the filtered tests they
+touch, commit with the trailer, update the summary and write the status file again.
+
 ## Self-check (required)
 
 Before you finish, do this check and put the answers in the summary under the heading

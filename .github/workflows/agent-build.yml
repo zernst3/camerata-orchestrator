@@ -65,9 +65,16 @@ on:
         type: boolean
         default: false
       max_budget_usd:
-        description: "Cap on the run's spend in USD (a soft cap: one response can pass it). Hard ceiling 50."
+        description: "Cap on the run's spend in USD (a soft cap: one response can pass it). Hard ceiling 50. Builder and critic passes share it."
         type: number
         default: 15
+      critic_model:
+        description: "Model of the in-job critic (provider anthropic only; with openrouter the critic uses the builder's slug). Advisory, see docs/AGENT_BUILDS.md, Warm loop."
+        type: choice
+        options:
+          - claude-sonnet-5-5
+          - claude-opus-5-5
+        default: claude-sonnet-5-5
 
 # Nothing is granted by default; each job names what it needs.
 permissions: {}
@@ -124,8 +131,13 @@ jobs:
     name: Agent (builds in the test container)
     needs: gate
     runs-on: ubuntu-24.04-arm
-    # The agent's own wall clock; the turn and dollar caps below stop a run sooner.
-    timeout-minutes: 180
+    # The agent's own wall clock; the turn and dollar caps below stop a run sooner. The warm loop
+    # (builder passes and critic runs) needs more than one pass's room: JOB_LIMIT_MINUTES in the run
+    # step must be this number (scripts/test-agent-build-loop.sh checks both).
+    timeout-minutes: 300
+    # ready or draft: the warm loop's verdict for publish (docs/AGENT_BUILDS.md, Warm loop).
+    outputs:
+      outcome: ${{ steps.outcome.outputs.outcome }}
     environment: agent-pilot
     # actions: read is for ONE step, "Download the compile cache": reading another run's artifacts
     # needs it (`gh run download`). A job's permissions cannot be narrower per step, so the job's
@@ -137,6 +149,9 @@ jobs:
       actions: read
       contents: read
     steps:
+      # The job's start, in Unix seconds: the warm loop counts the time left in the job from it.
+      - name: Note the job start
+        run: date +%s > "${RUNNER_TEMP}/job-start-epoch"
       # The workflow's own ref: the trusted scripts and prompt. Never the base branch's copies.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -270,7 +285,7 @@ jobs:
       # the usage comment read it as before.
       #
       # `timeout` ends claude after AGENT_LIMIT_MINUTES (SIGINT, then SIGKILL after 60 s), before
-      # the job's 180, so the steps after this one always run and the usage comment is always
+      # the job's 300, so the steps after this one always run and the usage comment is always
       # posted. This step never fails by itself: the last step of the job fails the run from the
       # exit code. The same value gives the agent its deadline (AGENT_DEADLINE_EPOCH, Unix seconds,
       # through `env -i`), so the prompt can tell it when to stop starting test runs (#1407). The
@@ -293,8 +308,12 @@ jobs:
           STREAM_FILE: ${{ runner.temp }}/agent-stream.jsonl
           STDERR_FILE: ${{ runner.temp }}/agent-stderr.txt
           STATUS_FILE: ${{ runner.temp }}/agent-exit-code
-          # The run's time limit in minutes: the one place the number lives.
+          # The longest one builder pass runs, in minutes: the one place the number lives. The warm
+          # loop shortens a pass to what the job has left.
           AGENT_LIMIT_MINUTES: "150"
+          # The job's timeout-minutes, for the loop's time left rule.
+          JOB_LIMIT_MINUTES: "300"
+          CRITIC_MODEL: ${{ inputs.critic_model }}
         run: |
           set +e
           if [ "$PROVIDER" = openrouter ]; then
@@ -373,35 +392,57 @@ jobs:
             echo 1 > "$STATUS_FILE"
             exit 0
           fi
-          timeout --signal=INT --kill-after=60 "${AGENT_LIMIT_MINUTES}m" \
-          env -i \
-            PATH="$PATH" HOME="$CLAUDE_HOME" LANG=C.UTF-8 TERM=dumb \
-            AGENT_DEADLINE_EPOCH="$AGENT_DEADLINE_EPOCH" \
-            AGENT_COMMIT_TRAILER="$AGENT_COMMIT_TRAILER" \
-            "${CARGO_ENV[@]}" \
-            BASH_DEFAULT_TIMEOUT_MS=3600000 BASH_MAX_TIMEOUT_MS=3600000 \
-            "${PROVIDER_ENV[@]}" \
-            claude --bare -p "$PROMPT" \
-              --model "$CLAUDE_MODEL" \
-              "${AUTH_ARGS[@]}" \
-              --effort high \
-              --max-turns "$MAX_TURNS" \
-              --max-budget-usd "$MAX_BUDGET_USD" \
-              --output-format stream-json --verbose \
-              --tools "Bash,Read,Edit,Write,Glob,Grep" \
-              --allowedTools "Bash,Read,Edit,Write,Glob,Grep" \
-              --disallowedTools "WebFetch" "WebSearch" \
-              --permission-mode dontAsk \
-              --permission-prompts none \
-              --no-session-persistence \
-              --append-system-prompt-file "$PROMPT_FILE" \
-              < "$INPUT" 2> "$STDERR_FILE" \
-            | tee "$STREAM_FILE" \
-            | "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-progress.sh" "$RESULT_JSON"
-          # The first command of the pipeline is claude's (through timeout and env).
-          echo "${PIPESTATUS[0]}" > "$STATUS_FILE"
-          echo "claude exited with $(cat "$STATUS_FILE")"
+          # One builder pass. The warm loop (scripts/agent-build-loop.sh, sourced below) calls this
+          # for the first pass and for each fix pass, and sets PASS_PROMPT, PASS_INPUT, PASS_RESULT,
+          # PASS_BUDGET_USD, AGENT_LIMIT_MINUTES and AGENT_DEADLINE_EPOCH before each call. Every flag,
+          # env value and isolation rule is the single builder call's of before (#1531).
+          run_builder_pass() {
+            local rc
+            timeout --signal=INT --kill-after=60 "${AGENT_LIMIT_MINUTES}m" \
+            env -i \
+              PATH="$PATH" HOME="$CLAUDE_HOME" LANG=C.UTF-8 TERM=dumb \
+              AGENT_DEADLINE_EPOCH="$AGENT_DEADLINE_EPOCH" \
+              AGENT_COMMIT_TRAILER="$AGENT_COMMIT_TRAILER" \
+              "${CARGO_ENV[@]}" \
+              BASH_DEFAULT_TIMEOUT_MS=3600000 BASH_MAX_TIMEOUT_MS=3600000 \
+              "${PROVIDER_ENV[@]}" \
+              claude --bare -p "$PASS_PROMPT" \
+                --model "$CLAUDE_MODEL" \
+                "${AUTH_ARGS[@]}" \
+                --effort high \
+                --max-turns "$MAX_TURNS" \
+                --max-budget-usd "$PASS_BUDGET_USD" \
+                --output-format stream-json --verbose \
+                --tools "Bash,Read,Edit,Write,Glob,Grep" \
+                --allowedTools "Bash,Read,Edit,Write,Glob,Grep" \
+                --disallowedTools "WebFetch" "WebSearch" \
+                --permission-mode dontAsk \
+                --permission-prompts none \
+                --no-session-persistence \
+                --append-system-prompt-file "$PROMPT_FILE" \
+                < "$PASS_INPUT" 2>> "$STDERR_FILE" \
+              | tee -a "$STREAM_FILE" \
+              | "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-progress.sh" "$PASS_RESULT"
+            # The first command of the pipeline is claude's (through timeout and env).
+            rc="${PIPESTATUS[0]}"
+            echo "claude exited with ${rc}"
+            return "$rc"
+          }
+          # The passes, the checkpoints, the critic and the verdict (docs/AGENT_BUILDS.md, Warm loop).
+          # It writes the exit code the last step of the job reads, and the outcome for publish.
+          . "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-loop.sh"
+          agent_build_loop
+          echo "the agent finished with $(cat "$STATUS_FILE" 2> /dev/null || echo missing)"
           exit 0
+      # The warm loop's verdict for publish: ready (the critic approved a green pass) or draft.
+      # Anything else, or a missing file, is draft. The critic is advisory (docs/AGENT_BUILDS.md).
+      - name: Record the outcome
+        id: outcome
+        if: ${{ always() }}
+        run: |
+          outcome="$(head -c 16 "${RUNNER_TEMP}/loop/outcome.txt" 2> /dev/null | tr -d '\n')"
+          [ "$outcome" = ready ] || outcome=draft
+          echo "outcome=${outcome}" >> "$GITHUB_OUTPUT"
       # Runs whatever way the agent ended (a failure, a time limit), so a paid run always leaves
       # its result, its stderr and its commits.
       - name: Collect the commits, the summary and the result
@@ -414,6 +455,7 @@ jobs:
           RESULT_JSON: ${{ runner.temp }}/agent-result.json
           STDERR_FILE: ${{ runner.temp }}/agent-stderr.txt
           EXIT_CODE_FILE: ${{ runner.temp }}/agent-exit-code
+          LOOP_DIR: ${{ runner.temp }}/loop
         run: |
           START_SHA="$(cat "${RUNNER_TEMP}/start-sha" 2> /dev/null || true)"
           if [ -z "$START_SHA" ]; then START_SHA="$(git rev-parse HEAD)"; fi
@@ -504,10 +546,13 @@ jobs:
           MODEL: ${{ inputs.provider == 'openrouter' && inputs.openrouter_model || inputs.model }}
           PROVIDER: ${{ inputs.provider }}
           SMOKE: ${{ inputs.smoke }}
+          # ready only when the in-job critic approved a green pass and the agent exited cleanly.
+          PR_READY: ${{ needs.agent.result == 'success' && needs.agent.outputs.outcome == 'ready' && 'true' || 'false' }}
           OUT: ${{ runner.temp }}/agent-out
           BUNDLE: ${{ runner.temp }}/agent-out/agent.bundle
           SUMMARY: ${{ runner.temp }}/agent-out/pr-summary.md
           RESULT_JSON: ${{ runner.temp }}/agent-out/result.json
+          LOOP_NOTES: ${{ runner.temp }}/agent-out/loop-notes.md
         run: |
           git config user.name "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-name "$PROVIDER" "$MODEL")"
           [ -n "$(git config user.name)" ] || { echo "the commit author name could not be built" >&2; exit 1; }

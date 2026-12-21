@@ -133,6 +133,28 @@ grep -q "\[--base\] \[$BASE\]" "$base/gh.log" || fail "PR base wrong"
 grep -q '\[--head\] \[agent/7-555\]' "$base/gh.log" || fail "PR head wrong"
 grep -q '\[--body-file\]' "$base/gh.log" || fail "PR body not passed by file"
 grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "no issue comment"
+# The warm loop's verdict (PR_READY): ready only when the critic approved AND the precheck is clean;
+# the critic is advisory, so a blocking precheck or a missing flag keeps the PR a draft. The loop's
+# notes (open must-fix items) go into the body either way.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$base/bin/precheck-ok"; chmod +x "$base/bin/precheck-ok"
+printf '#!/usr/bin/env bash\necho "check 7: merge conflict"\nexit 1\n' > "$base/bin/precheck-hit"; chmod +x "$base/bin/precheck-hit"
+printf 'In-job critic: draft.\nOpen must-fix items from the last critic run:\n- a.rs:3 ping @someone\n' > "$base/loop-notes.md"
+reset_origin; : > "$base/gh.log"; : > "$base/prbody.log"
+PR_READY=true LOOP_NOTES="$base/loop-notes.md" PRECHECK="$base/bin/precheck-ok" publish || fail "a ready publish failed: $(cat "$base/out")"
+grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "ready: no PR was opened"
+grep -q '\[--draft\]' "$base/gh.log" && fail "ready: PR_READY=true with a clean precheck still opened a draft"
+grep -q 'Ready for the independent review' "$base/prbody.log" || fail "ready: the body does not say it is ready and advisory"
+grep -q 'must-fix items' "$base/prbody.log" || fail "the loop notes are not in the body"
+grep -q "@someone" "$base/prbody.log" && fail "an at sign of the loop notes pings someone"
+reset_origin; : > "$base/gh.log"
+PR_READY=true PRECHECK="$base/bin/precheck-hit" publish || fail "a ready publish with a blocking hit failed: $(cat "$base/out")"
+grep -q '\[--draft\]' "$base/gh.log" || fail "a blocking precheck hit did not keep the PR a draft"
+reset_origin; : > "$base/gh.log"
+PR_READY=false PRECHECK="$base/bin/precheck-ok" publish || fail "a draft publish failed: $(cat "$base/out")"
+grep -q '\[--draft\]' "$base/gh.log" || fail "PR_READY=false opened a ready PR"
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+publish || fail "a plain publish failed: $(cat "$base/out")"
+grep -q '\[--draft\]' "$base/gh.log" || fail "no PR_READY at all opened a ready PR"
 # the draft PR gets a CI run: ci.yml is dispatched on the agent branch, after the PR exists
 for wf in ci.yml script-tests.yml; do
   grep -qF "[workflow] [run] [$wf] [--repo] [o/r] [--ref] [agent/7-555]" "$base/gh.log" || fail "$wf was not dispatched on the agent branch"

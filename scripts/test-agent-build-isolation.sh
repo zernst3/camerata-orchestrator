@@ -83,7 +83,7 @@ REVIEW_RUN="$base/review-run.sh"; step_text "$RW" "Run the reviewer" | run_text 
 BUILD_RUN="$base/build-run.sh"; step_text "$BW" "Run the agent" | run_text > "$BUILD_RUN"
 # The env keys the test gives each step: a new key in the workflow fails here until the test sets it.
 want_review_env="ANTHROPIC_API_KEY GROUP INPUT_DIR MAX_BUDGET_USD MAX_TURNS MODEL_ID OPENROUTER_API_KEY OUT OWN_SECTIONS PROMPT_FILE PROVIDER PRS SETTINGS_FILE SETTINGS_SCRIPT"
-want_build_env="AGENT_LIMIT_MINUTES ANTHROPIC_API_KEY BRIEF MAX_BUDGET_USD MAX_TURNS MODEL OPENROUTER_API_KEY OPENROUTER_MODEL PROMPT_FILE PROVIDER RESULT_JSON SMOKE STATUS_FILE STDERR_FILE STREAM_FILE"
+want_build_env="AGENT_LIMIT_MINUTES ANTHROPIC_API_KEY BRIEF CRITIC_MODEL JOB_LIMIT_MINUTES MAX_BUDGET_USD MAX_TURNS MODEL OPENROUTER_API_KEY OPENROUTER_MODEL PROMPT_FILE PROVIDER RESULT_JSON SMOKE STATUS_FILE STDERR_FILE STREAM_FILE"
 got="$(step_text "$RW" "Run the reviewer" | env_keys | tr '\n' ' ')"
 [ "$got" = "$want_review_env " ] || fail "the reviewer step's env keys changed: $got"
 got="$(step_text "$BW" "Run the agent" | env_keys | tr '\n' ' ')"
@@ -240,13 +240,15 @@ run_review() { # <script> <provider> <group> <prs> <out folder>
 }
 run_build() { # <script> <provider> <out folder>
   mkdir -p "$3"
+  # The warm loop reads the job's start from a file the workflow's first step writes.
+  date +%s > "$RT/job-start-epoch"
   ( cd "$WS/work" && env -i PATH="$base/bin:$PATH" HOME="$RHOME" RUNNER_TEMP="$RT" GITHUB_WORKSPACE="$WS" \
       ANTHROPIC_API_KEY="$([ "$2" = anthropic ] && echo "$PLACEHOLDER_KEY")" \
       OPENROUTER_API_KEY="$([ "$2" = openrouter ] && echo "$PLACEHOLDER_KEY")" \
       PROVIDER="$2" OPENROUTER_MODEL=deepseek/deepseek-test MODEL=claude-sonnet-5-5 MAX_TURNS=6 MAX_BUDGET_USD=1 \
       SMOKE=false BRIEF="$RT/brief/brief.md" PROMPT_FILE="$WS/trusted/ci/agent-build/prompt.md" \
       RESULT_JSON="$3/result.json" STREAM_FILE="$3/stream.jsonl" STDERR_FILE="$3/stderr.txt" \
-      STATUS_FILE="$3/exit-code" AGENT_LIMIT_MINUTES=150 \
+      STATUS_FILE="$3/exit-code" AGENT_LIMIT_MINUTES=150 JOB_LIMIT_MINUTES=300 CRITIC_MODEL=claude-sonnet-5-5 \
       bash -e "$1" ) > "$3.log" 2>&1
 }
 

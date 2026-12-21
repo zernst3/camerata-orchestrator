@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publishes an agent run: checks the bundle, pushes ONLY agent/<issue>-<run>, opens a DRAFT pull
-# request against BASE, then comments the usage on the issue. Runs in the publish job, which has
+# request against BASE (READY instead when PR_READY says the in-job critic approved), then comments the usage on the issue. Runs in the publish job, which has
 # the write token and never runs agent code.
 #
 # One PR per story (owner, 2026-12-18). A FIX ROUND is a build whose BASE is this issue's own agent
@@ -14,7 +14,8 @@
 #
 # Environment: REPO ISSUE RUN_ID BASE MODEL START_SHA RESULT_JSON, and optionally PROVIDER
 # (anthropic or openrouter; with openrouter MODEL is the deepseek/ slug), BUNDLE, SUMMARY,
-# AGENT_EXIT (claude's exit code; default 0), SMOKE (true: a smoke run, usage comment only),
+# AGENT_EXIT (claude's exit code; default 0), LOOP_NOTES (the warm loop's notes file, optional), PR_READY (true: the in-job critic approved a green pass, so the
+# new pull request opens READY instead of draft; only when the precheck is clean too; the critic is advisory), SMOKE (true: a smoke run, usage comment only),
 # WITHHELD (true: the key scan withheld the output; nothing is published) with WITHHELD_CAUSE
 # (found or unfinished), OUTPUT_MISSING (true: no output was uploaded at all).
 # Run inside a clone with origin/<BASE> fetched.
@@ -134,7 +135,16 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
           echo "The agent wrote no summary."
         fi
         echo
-        echo "Refs #${ISSUE}. Built by the agent-build workflow, run ${RUN_ID}. A draft: review it, nothing here is merged by itself."
+        if [ "${PR_READY:-false}" = true ]; then
+          echo "Refs #${ISSUE}. Built by the agent-build workflow, run ${RUN_ID}. Ready for the independent review: the in-job critic approved it, but that verdict is advisory and nothing here is merged by itself."
+        else
+          echo "Refs #${ISSUE}. Built by the agent-build workflow, run ${RUN_ID}. A draft: review it, nothing here is merged by itself."
+        fi
+        if [ -s "${LOOP_NOTES:-/nonexistent}" ]; then
+          echo
+          echo "In-job critic notes (data from a model, advisory only):"
+          head -c 20000 "$LOOP_NOTES" | iconv -c -f UTF-8 -t UTF-8 | sed "s/@/@${zwsp}/g" || true
+        fi
         echo
         echo "$footer"
         echo "$model_line"
@@ -176,6 +186,10 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
       fi
       [ "$pc_state" = success ] || add_note "agent-precheck failed. Hits:"$'\n'"$(printf '%s\n' "$pc_out" | head -c 4000 | sed "s/@/@${zwsp}/g")"
       pr_number=""
+      # A new pull request opens as a draft unless the in-job critic approved a green pass (PR_READY)
+      # and the precheck found nothing. A fix round opens none.
+      draft_flag="--draft"
+      if [ "${PR_READY:-false}" = true ] && [ "$pc_state" = success ] && [ "$pc_rc" -eq 0 ]; then draft_flag=""; fi
       if [ "$fix_round" = yes ]; then
         # One PR per story: the round's commits are on the existing PR's branch. Its comment names the
         # run and the new head, then carries the round's summary (agent text only through the file).
@@ -191,7 +205,7 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
           add_note "Fix round: ${branch} now ends at ${tip}, on pull request ${fix_pr}, but the comment on that pull request could not be posted."
         fi
         pr_number="$fix_pr"
-      elif pr_url="$(gh pr create --repo "$REPO" --draft --base "$BASE" --head "$branch" \
+      elif pr_url="$(gh pr create --repo "$REPO" ${draft_flag:+"$draft_flag"} --base "$BASE" --head "$branch" \
         --title "Agent build for issue #${ISSUE}" --body-file "$body")"; then
         add_note "Draft pull request: ${pr_url}"
         pr_number="${pr_url##*/}"

@@ -42,6 +42,8 @@ case "$run_id" in '' | *[!0-9]*) refuse "run id is not a number" ;; esac
 [ -f "$bundle" ] || refuse "no bundle at $bundle"
 
 expected="refs/heads/agent/${issue}-${run_id}"
+# shellcheck source=agent-build-planted-lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/agent-build-planted-lib.sh"
 
 heads="$(git bundle list-heads "$bundle" | awk '{ print $2 }')"
 [ -n "$heads" ] || refuse "the bundle lists no ref"
@@ -91,16 +93,9 @@ while IFS= read -r -d '' p; do
     .github/* | .claude | .claude/* | codeowners | docs/codeowners | scripts/agent-build* | scripts/test-agent-build* | scripts/agent-review* | scripts/test-agent-review* | scripts/red-first* | scripts/agent-autopilot* | scripts/test-agent-autopilot* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/agent-review/* | ci/test-image/* | .agent-out/*)
       bad="${bad}${p} " ;;
   esac
-  # Claude Code instruction and config files, at any depth (#1531): a later Claude run without --bare
-  # loads CLAUDE.md, CLAUDE.local.md and .mcp.json from its working folder, its parents and the
-  # folders it reads, AGENTS.md the same way when no CLAUDE.md sits beside it (2.1.345, shown by
-  # scripts/test-agent-build-isolation.sh) and skills from a nested .claude folder, so a commit may
-  # not add or change one anywhere. Only the exact name counts: claude.md.txt or myCLAUDE.md is
-  # loaded by nothing.
-  case "$lp" in
-    claude.md | */claude.md | claude.local.md | */claude.local.md | agents.md | */agents.md | .mcp.json | */.mcp.json | */.claude | */.claude/*)
-      bad="${bad}${p} " ;;
-  esac
+  # Claude Code instruction and config files, at any depth (#1531): the one rule is shared with the
+  # warm loop's pre-critic check (agent-build-planted-lib.sh).
+  if agent_build_is_planted_path "$p"; then bad="${bad}${p} "; fi
 done < "$names"
 if [ -n "$bad" ]; then
   refuse "protected path changed: $(printf '%s' "$bad" | tr -c '\040-\176' '?')"
