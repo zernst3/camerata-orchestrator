@@ -375,6 +375,12 @@ struct DepRow {
     /// Not exported: `action` carries its sentence.
     #[serde(skip)]
     override_upgrade: Option<crate::dep_upgrade_groups::OverrideUpgrade>,
+    /// The package's scope: `production`, `development` or `unknown`, read from the row's
+    /// `dep_scope` capture. Always present.
+    scope: String,
+    /// Why the row's severity moved, as finished sentences; empty when nothing moved it. Always
+    /// present.
+    severity_adjustments: String,
 }
 
 fn status_is_active(status: &String) -> bool {
@@ -565,6 +571,9 @@ fn partition_rows_for(
                     .unwrap_or_else(|| f.detail.clone()),
                 parent_upgrade,
                 override_upgrade,
+                scope: crate::dep_scope::scope_of_capture(f).word().to_string(),
+                severity_adjustments: crate::severity_bounds::severity_adjustment_lines(f, corpus)
+                    .join(" "),
             });
             continue;
         }
@@ -3225,7 +3234,7 @@ pub fn build_json_exports(
 /// one cell - CSV is flat, so a nested value is preserved losslessly as JSON rather than
 /// dropped. Deriving CSV from the SAME JSON the `json/` files carry makes the two formats agree
 /// by construction.
-fn json_array_to_csv(value: &serde_json::Value) -> anyhow::Result<Vec<u8>> {
+fn json_array_to_csv(dataset: &str, value: &serde_json::Value) -> anyhow::Result<Vec<u8>> {
     let rows = value.as_array().cloned().unwrap_or_default();
 
     // Header: union of keys, first-seen order.
@@ -3239,6 +3248,19 @@ fn json_array_to_csv(value: &serde_json::Value) -> anyhow::Result<Vec<u8>> {
                 }
             }
         }
+    }
+    // The dependencies dataset ends with its two newest columns whatever order the rows wrote
+    // them in: `status` is written only on a non-active row, so first-seen order would otherwise
+    // put it after them when the first row is active and a later one is carried from the
+    // baseline. Every other column keeps its first-seen position.
+    if dataset == DS_DEPENDENCIES {
+        let mut tail: Vec<String> = ["scope", "severity_adjustments"]
+            .into_iter()
+            .filter(|key| headers.iter().any(|h| h == key))
+            .map(str::to_string)
+            .collect();
+        headers.retain(|h| !tail.contains(h));
+        headers.append(&mut tail);
     }
 
     let mut wtr = csv::WriterBuilder::new().from_writer(Vec::new());
@@ -3281,7 +3303,7 @@ pub fn build_csv_exports(
                 .and_then(|s| s.strip_suffix(".json"))
                 .unwrap_or(&path);
             let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-            Ok((csv_path(name), json_array_to_csv(&value)?))
+            Ok((csv_path(name), json_array_to_csv(name, &value)?))
         })
         .collect::<anyhow::Result<_>>()?;
     // WO9b: one ticket per sub-group, for a client's Jira, Linear or GitHub Issues importer.
@@ -3317,6 +3339,7 @@ mod tests {
     use crate::report_export::DispositionWire;
     use std::io::Read;
 
+    mod dependency_columns;
     mod dependency_override_fix;
     mod dependency_place;
     mod dependency_via_fix;

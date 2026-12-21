@@ -1087,6 +1087,8 @@ fn check_dependencies(xlsx: &[u8], rows: &[Value]) {
             "package",
             "advisory",
             "severity",
+            "scope",
+            "severity_adjustments",
             "repo",
             "fixed_version",
             "action",
@@ -1114,6 +1116,10 @@ fn check_dependencies(xlsx: &[u8], rows: &[Value]) {
         c("Package", |r| text(r, "package")),
         c("Advisory", |r| text(r, "advisory")),
         c("Severity", |r| title_case(&text(r, "severity"))),
+        c("Dependency scope", |r| title_case(&text(r, "scope"))),
+        c("Why the severity changed", |r| {
+            text(r, "severity_adjustments")
+        }),
         c("Repo", |r| text(r, "repo")),
         c("Fixed in", |r| {
             r["fixed_version"]
