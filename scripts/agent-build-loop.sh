@@ -343,6 +343,11 @@ ${AGENT_COMMIT_TRAILER}"; then
         loop_finish draft 0; return 0 ;;
     esac
     LOOP_OPEN_ITEMS="$LOOP_ITEMS"
+    # A question for the owner cannot be fixed by the builder: no fix pass, the draft shows it.
+    if printf '%s\n' "$LOOP_ITEMS" | grep -q '^owner question: '; then
+      loop_note "The critic asked the owner a question (listed below), so the pull request stays a draft and no fix pass was started."
+      loop_finish draft 0; return 0
+    fi
 
     # Another pass, only inside the limits.
     reason=""

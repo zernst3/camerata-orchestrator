@@ -136,7 +136,7 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
         fi
         echo
         if [ "${PR_READY:-false}" = true ]; then
-          echo "Refs #${ISSUE}. Built by the agent-build workflow, run ${RUN_ID}. Ready for the independent review: the in-job critic approved it, but that verdict is advisory and nothing here is merged by itself."
+          echo "Refs #${ISSUE}. Built by the agent-build workflow, run ${RUN_ID}. The in-job critic approved it, but that verdict is advisory and nothing here is merged by itself. It is ready for the independent review only when the precheck is clean."
         else
           echo "Refs #${ISSUE}. Built by the agent-build workflow, run ${RUN_ID}. A draft: review it, nothing here is merged by itself."
         fi

@@ -60,6 +60,12 @@ out="$(verdict_of $'OWNER QUESTION: should this drop the column?\nVERDICT: APPRO
 printf '%s\n' "$out" | grep -qi 'owner question' || fail "no named reason for the owner question: $out"; ok
 out="$(verdict_of $'Looks fine.\n  owner question: which schema?\nVERDICT: APPROVE')"
 [ "$(first_line "$out")" = MUST_FIX ] || fail "an indented lower case owner question counted as $(first_line "$out")"; ok
+# An owner question keeps its text and the numbered items of the same reply.
+out="$(verdict_of $'MUST_FIX: 1. a.rs:3 - panics - return an error\nOWNER QUESTION: should this drop the column?\nVERDICT: MUST_FIX')"
+[ "$(first_line "$out")" = MUST_FIX ] || fail "items plus a question counted as $(first_line "$out")"
+printf '%s\n' "$out" | grep -q 'should this drop the column' || fail "the question text was dropped: $out"
+printf '%s\n' "$out" | grep -q '^owner question: ' || fail "the question line has no owner question prefix: $out"
+printf '%s\n' "$out" | grep -q '^1. a.rs:3 - panics' || fail "the numbered item was dropped: $out"; ok
 out="$(verdict_of "$(printf 'MUST_FIX: 1. a\001b%.0s - x - y\nVERDICT: MUST_FIX' 1)")"
 printf '%s' "$out" | LC_ALL=C grep -q "$(printf '\001')" && fail "a control character passed the parser"; ok
 "$VERDICT" "$base/no-such-file" | head -n 1 | grep -qx MUST_FIX || fail "a missing reply file is not MUST_FIX"; ok
@@ -166,6 +172,8 @@ RESULT_JSON="$sc/result.json"
 STREAM_FILE="$sc/stream.jsonl"
 STDERR_FILE="$sc/stderr.txt"
 . "$LOOP_SCRIPT"
+# A frozen clock: the loop reads the time only through loop_now, so no scenario depends on a second ticking.
+loop_now() { cat "$sc/now"; }
 n=0
 run_builder_pass() {
   n=$((n + 1))
@@ -214,7 +222,8 @@ run_scenario() { # <name> <builder plan, one step per line> <critic replies sepa
   if [ "$replies" != NONE ]; then printf '%s\n' "$replies" | awk -v d="$S/replies" 'BEGIN { n = 1 } /^====$/ { n++; next } { print > (d "/" n) }'; fi
   echo "${CRITIC_COST:-0.2}" > "$S/critic-cost"
   JOB_AGE_MINUTES="${JOB_AGE_MINUTES:-10}"
-  echo $(( $(date +%s) - JOB_AGE_MINUTES * 60 )) > "$S/rt/job-start-epoch"
+  now="$(date +%s)"; echo "$now" > "$S/now"
+  echo $(( now - JOB_AGE_MINUTES * 60 )) > "$S/rt/job-start-epoch"
   ( cd "$S/ws/work" && env -i PATH="$S/bin:$PATH" HOME="$S/home" SCENARIO="$S" LOOP_SCRIPT="$LOOP" TRAILER="$TRAILER" \
       "$@" bash "$base/driver.sh" ) > "$S/driver.log" 2>&1 \
     || fail "$name: the driver died: $(tail -5 "$S/driver.log")"
@@ -279,6 +288,18 @@ jq -e '.modelUsage["builder-model"].inputTokens == 2000 and .modelUsage["builder
 jq -e '(.modelUsage["builder-model"].costUSD | . > 0.59 and . < 0.61)' "$S/result.json" > /dev/null || fail "fix1: the builder costUSD is not summed: $(jq -c .modelUsage "$S/result.json")"
 ok
 
+# 3.2b an owner question ends the loop as a draft: one builder pass, no fix pass, the question in the notes
+run_scenario ownerq $'green\ngreen' "MUST_FIX: 1. a.rs:3 - unwrap on empty input - return an error
+OWNER QUESTION: should the column be dropped?
+VERDICT: MUST_FIX
+====
+$APPROVE"
+[ "$OUTCOME" = draft ] || fail "ownerq: outcome $OUTCOME"
+[ "$BUILDER_CALLS" -eq 1 ] && [ "$CRITIC_CALLS" -eq 1 ] || fail "ownerq: $BUILDER_CALLS builder pass(es), $CRITIC_CALLS critic call(s), wanted 1 and 1"
+printf '%s' "$NOTES" | grep -q 'should the column be dropped' || fail "ownerq: the question is not in the notes: $NOTES"
+[ "$CODE" = 0 ] || fail "ownerq: exit code file is $CODE"
+ok
+
 # 3.3 MUST_FIX three times: 3 builder passes at most, then a draft carrying the open items
 run_scenario fix3 $'green\ngreen\ngreen\ngreen' "$MUST
 ====
@@ -317,7 +338,7 @@ ok
 run_scenario time2 "green
 green" "$MUST
 ====
-$APPROVE" PASS1_USES_MINUTES=239
+$APPROVE" PASS1_USES_MINUTES=240
 [ "$BUILDER_CALLS" -eq 2 ] && [ "$OUTCOME" = ready ] || fail "time2: with 50 minutes left the fix pass did not run ($BUILDER_CALLS, $OUTCOME)"
 [ "$(sed -n 's/^limit: //p' "$S/builder-call-2.txt")" = 35 ] || fail "time2: the fix pass budget is not 35: $(grep '^limit' "$S/builder-call-2.txt")"
 [ "$(sed -n 's/^stop: //p' "$S/builder-call-2.txt")" = 15 ] || fail "time2: the fix pass stop line is not 15: $(grep '^stop' "$S/builder-call-2.txt")"
@@ -326,7 +347,7 @@ ok
 run_scenario time3 "green
 green" "$MUST
 ====
-$APPROVE" PASS1_USES_MINUTES=249
+$APPROVE" PASS1_USES_MINUTES=250
 [ "$OUTCOME" = draft ] && [ "$BUILDER_CALLS" -eq 1 ] || fail "time3: a fix pass started that could not test ($BUILDER_CALLS builder passes, $OUTCOME)"
 printf '%s' "$NOTES" | grep -q 'stop line' || fail "time3: the notes do not name the stop line rule: $NOTES"
 ok

@@ -743,15 +743,17 @@ line (every flag, env value and isolation rule of the single call it replaced).
 1. Pass 1 is the builder, as before. The builder writes `.agent-out/status.txt` with a first line
    `TESTS: GREEN` or `TESTS: RED` (`ci/agent-build/prompt.md`). A pass is green only when claude exited
    0 and that line says GREEN. The line is a claim, not proof.
-2. A green pass is checkpointed: the loop commits the work tree in the VM, ending with the commit
-   trailer, so the publish check's attribution rules still hold.
-3. Before the critic, `scripts/agent-build-planted.sh` checks the work tree (commits after the start
+2. Before the critic, `scripts/agent-build-planted.sh` checks the work tree (commits after the start
    commit, uncommitted and untracked files) with the same rule `scripts/agent-build-check.sh` applies at
    publish (`scripts/agent-build-planted-lib.sh`). A `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
    `.mcp.json` or any `.claude` path the builder added or changed, at any depth and in any letter
-   case, refuses the run: outcome `refused`, exit code 97, the critic never starts. Work the builder
-   already committed is still published as a draft and the run ends red. A critic reading a
-   planted instruction file would be a prompt injection.
+   case, refuses the run: outcome `refused`, exit code 97, the critic never starts. Two cases follow.
+   When the planted file is uncommitted, the loop commits nothing more and the builder's earlier
+   commits are published as a draft. When the builder committed it, the publish check refuses the
+   bundle and nothing is pushed. The run ends red either way. A critic reading a planted instruction
+   file would be a prompt injection.
+3. Only after that check passes is a green pass checkpointed: the loop commits the work tree in the VM,
+   ending with the commit trailer, so the publish check's attribution rules still hold.
 4. The critic is `claude -p` under `--bare`, with an empty HOME of its own, no MCP,
    `--permission-mode dontAsk` and `--permission-prompts none`. `--tools` and `--allowedTools` are
    Read, Glob and Grep only. `--disallowedTools` names Bash, Edit, Write, MultiEdit, NotebookEdit,
@@ -766,7 +768,8 @@ line (every flag, env value and isolation rule of the single call it replaced).
    lines, an empty reply) is MUST_FIX with a named reason, never an approval. A critic that crashes
    or runs out of time is not an approval either, and starts no fix pass.
 5. On MUST_FIX the builder runs again, its input being the brief followed by the must-fix list. At
-   most 3 builder passes in all (the first and two fix passes).
+   most 3 builder passes in all (the first and two fix passes). A reply holding an `OWNER QUESTION`
+   line starts no fix pass: the loop ends as a draft and the question and the items go into the notes.
 
 **Time and money.** A new fix pass never starts with fewer than 35 minutes left in the job
 (`LOOP_MIN_FIX_MINUTES` in the script, counted from the job's first step) or once the run's spend
