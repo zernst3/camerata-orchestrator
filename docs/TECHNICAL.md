@@ -10345,29 +10345,42 @@ the run's lock before it removes `run.json` (under the list's lock, against the 
 keeps the run when that fails or the list names a session listed since. A run no project
 owns has its own delete: `run_sessions::delete_run_sessions` (route
 `POST /api/inspections/:id/delete-source`, `camerata run delete-source --run <id>`) refuses a run
-that belongs to a project, was imported (`InspectionStore::find_run`), is live or has a list that cannot
-be read, removes the listed sessions, then the list. The run's record and findings stay.
+that a project owns (`RunOwnership::owner_of`: a project started it or imported it), is live or has a
+list that cannot be read, removes the listed sessions, then the list. The run's record and findings stay.
 Its sentence (`RunSourceDeleted::message`) says what was done: "The Claude Code session files of run X
 were removed from this machine. Its findings, reports and any checkout stay.", with no session
 listed "Run X had no Claude Code session files on this machine. Nothing was removed.", and with
 sessions listed but no file removed "The N Claude Code sessions listed for run X had no files left
-on this machine. Nothing was removed." (singular for one; keyed on `files_removed`). Which project owns a saved run (#1557): `run_store::list_project_inspections_in` (the
-`GET /api/inspections` list) keeps a run for project P only when its record says
-`project_id == P`, or it records no project and P's inspection store holds a report of it (an
-import; `InspectionStore::run_owners`, run id to project id, read once per list). A repeatability
-pass is never listed. A run is never placed under a project by its repositories: before #1557 the
-list used `routes::run_belongs_to_project` (repo-set placement of runs with no project), so every
-leftover test run over a project's repository showed on that project with "Start again on this
-build". `run_belongs_to_project` is now the resume's rule only (resume, plan and restart still
-accept an old app run that exactly one project's repositories cover). The list parses only each
-`run.json`'s head (`OwnerHead`: schema, run id, origin, project id), sorts the owned ids newest
+on this machine. Nothing was removed." (singular for one; keyed on `files_removed`). Which project owns a saved run (#1557) is one rule in one function,
+`run_store::ownership::RunOwnership::owner_of`: project P owns a run when the run records
+`project_id == P` AND every repository it inspected is one of P's (by name, or by folder with
+links followed: `ProjectRepos::holds_all`), or when P's inspection store holds a report of it (an
+import; `InspectionStore::run_owners`, run id to project id). Anything else is owned by no
+project: a run that records no project, a run that records P's id over a repository P does not
+hold, a run that records an id no project of this data folder has and a repeatability pass. The
+repository check is there because project ids are per data folder (`proj-1` is the first project
+of every data folder, a test's included) while the run store is one state folder per user: about
+12,000 leftover test runs recorded `proj-1` over `acme/app` and were listed under the owner's real
+project, also `proj-1`, each with "Start again on this build". `routes::run_ownership` builds the
+`RunOwnership` once per request (every project's names and resolved folders, then the imports);
+every place that decides whose a run is asks it: the `GET /api/inspections` list
+(`run_store::list_project_inspections_in`), resume, its plan, restart and the diagnostic bundle
+(`routes::resume_project_refusal`), the table of runs outside every project and its delete
+(`client_source::outside_runs`), a run's Delete source (`run_sessions::delete_run_sessions`) and a
+project's delete (`run_store::runs_of_project`, through `ProjectRepos::started`, so a project's
+delete keeps a run that records its id over another repository). A run is never placed under a
+project by its repositories alone: before #1557 the list used `routes::run_belongs_to_project`
+(repo-set placement of runs with no project), now removed. The list parses only each
+`run.json`'s head (`OwnerHead`: schema, run id, origin, project id, each repository's name and
+folder), sorts the owned ids newest
 first and loads the whole record of the first `limit` (`?limit=`, default 200, at most 1000); the
 answer carries `total`, and `SavedInspections.total` drives the screen's "Showing the newest N of
 M" line (`saved_inspections::more_line`). The runs no project owns are listed by
 `client_source::outside_runs` (#906, #1557): `outside_rows` walks the `runs/` folder of every
 state folder deletion searches (`StorageRoots::state_dirs`, the folder in use first, so each row is
-one `delete_run_sessions` finds) and keeps every run, of any origin, that records no project and
-whose id is not in `run_owners`. A row carries the date, repositories, recorded
+one `delete_run_sessions` finds) and keeps every run, of any origin, that `RunOwnership::owner_of`
+gives no owner (it records no project and was not imported, or records a project id over
+repositories that project does not hold). A row carries the date, repositories, recorded
 backend (`backend_label`), origin (`None`, and absent on the wire, for an unreadable run), status
 (`OutsideStatus`: the run's state, or `Unreadable`) and `SessionFiles`: `None` (no list), `Listed { listed,
 left }` (`left` counts the listed ids found in `present_session_ids`, which walks the Claude Code
@@ -10438,6 +10451,10 @@ only by a row the project owns that is still importable, which #1557's ownership
 none in practice. Tests: `client_source/outside_runs_tests.rs`,
 `client_source/project_runs_only_tests.rs` (#1557: a mixed store lists only a project's own runs;
 12,000 runs open within a fixed budget; the deletes remove only the runs chosen),
+`client_source/repo_owner_tests.rs` (#1557 fix round: runs that record the project's id over a
+repository it does not hold are listed only outside every project, refused by resume, plan and
+restart, deletable from the outside table and kept by the project's delete; 12,000 such runs list
+none on the project within the budget), `run_store/ownership.rs` (the rule case by case),
 `client_source/outside_unreadable_tests.rs`, `run_import/tests/app_import.rs`,
 `crates/cli/tests/run_outside_e2e.rs`, `crates/ui-core/src/outside_runs/view/tests.rs`,
 `crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`
@@ -14440,17 +14457,21 @@ for or sent. The click-through `crates/ui/tests/clickthrough_resume_refusal.rs` 
 same in the whole app.
 
 **Saved inspections in the cockpit.** `GET /api/inspections` lists the saved runs the open
-project owns (`run_store::list_project_inspections_in`, #1557: the runs that record its id and the
-runs imported into it, newest 200 by default, with `total`): id, start time, repos, status (`complete`, `incomplete`,
+project owns (`run_store::list_project_inspections_in`, #1557: the runs that record its id over
+its own repositories and the runs imported into it, newest 200 by default, with `total`): id, start time, repos, status (`complete`, `incomplete`,
 `interrupted` or `live`), the number of parts that remain, the expected cost of finishing it, the
 origin and whether the cockpit can resume it. A cockpit run records the id of the project it was
 started in (`RunRecord.project_id`) and belongs to that project only, however many repos two
-projects share; `POST /api/inspections/:id/resume` and `GET /api/inspections/:id/plan` refuse (409,
-naming both projects) when the open project is not that one. A run that records no project (a
-command line run, a cockpit run saved before the project id was recorded, a test leftover) is
-listed under no project, only in the table of runs outside every project (#1557). Resuming one is
-still accepted from the one project that holds all its repos (`routes::run_belongs_to_project`,
-the resume's rule); otherwise it is refused, and `RunSummary.note` says why. `live` means a process holds the
+projects share, and only while every repository it inspected is one of that project's
+(`run_store::ownership`); `POST /api/inspections/:id/resume`, `GET /api/inspections/:id/plan`,
+`POST /api/inspections/:id/restart` and the diagnostic bundle refuse (409) when the open project
+does not own it, naming both projects when another project does. A run that records no project (a
+command line run, a cockpit run saved before the project id was recorded, a test leftover) and a
+run that records the project's id over a repository the project does not hold (a test leftover
+from another data folder) are listed under no project, only in the table of runs outside every
+project (#1557), and are never resumed or started again from a project: the refusal says the run
+is listed with the runs outside every project, and `RunSummary.note` says why for an old cockpit
+run. `live` means a process holds the
 run's lock: it is never offered. The routes live under `/api/inspections` so they are not confused
 with the agent runs under `/api/runs`; the first cockpit build called `/api/runs/:id/plan` and
 `/api/runs/:id/resume`, and those two paths remain as aliases of the same handlers for one

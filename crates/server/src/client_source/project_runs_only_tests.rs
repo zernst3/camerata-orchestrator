@@ -22,17 +22,23 @@ use super::test_support::{fixture, report_at, Fx, REPO};
 
 /// How long the project's list and one page of the outside table may take over 12,000 runs, in
 /// a debug build on a loaded test machine. Measured from the request to its answer.
-const BUDGET: Duration = Duration::from_secs(20);
+pub(super) const BUDGET: Duration = Duration::from_secs(20);
 
 /// The run store the routes read (`run_store::runs_dir`): the fixture's state folder in use.
-fn use_fixture_state_dir(fx: &Fx) -> camerata_test_env::EnvGuard {
+pub(super) fn use_fixture_state_dir(fx: &Fx) -> camerata_test_env::EnvGuard {
     // `camerata/` is appended to the override, which is where the sandboxed roots expect it.
     camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", fx.root.join("cli-state"))
 }
 
 /// A saved run `run_id` over the fixture's own repository (`acme/app`, which the project holds),
 /// started from `origin`, recording `project_id`, with `status`. Returns its `run.json`.
-fn put(fx: &Fx, run_id: &str, project_id: Option<&str>, origin: &str, status: &str) -> PathBuf {
+pub(super) fn put(
+    fx: &Fx,
+    run_id: &str,
+    project_id: Option<&str>,
+    origin: &str,
+    status: &str,
+) -> PathBuf {
     let run_json = put_run_covering(fx, run_id, project_id, &fx.checkout);
     let mut record: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&run_json).unwrap()).unwrap();
@@ -43,7 +49,7 @@ fn put(fx: &Fx, run_id: &str, project_id: Option<&str>, origin: &str, status: &s
 }
 
 /// The ids a JSON list of rows holds, in order.
-fn ids(rows: &serde_json::Value) -> Vec<String> {
+pub(super) fn ids(rows: &serde_json::Value) -> Vec<String> {
     rows.as_array()
         .unwrap_or_else(|| panic!("a list: {rows}"))
         .iter()
@@ -51,7 +57,7 @@ fn ids(rows: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
-async fn project_list(app: &axum::Router, project_id: &str) -> serde_json::Value {
+pub(super) async fn project_list(app: &axum::Router, project_id: &str) -> serde_json::Value {
     let (status, body) = call(
         app,
         "GET",
@@ -84,8 +90,14 @@ async fn a_projects_list_holds_only_the_runs_it_owns() {
     let mut report = report_at(REPO, &"0".repeat(40));
     report.run_id = Some(imported.to_string());
     fx.state.set_last_scan(fx.project_id.clone(), report);
+    // The other project's own run, over its own repository.
     let theirs = "20261219T110000Z-oth001";
-    put(&fx, theirs, Some(&other.id), "cockpit", "incomplete");
+    let theirs_json = put(&fx, theirs, Some(&other.id), "cockpit", "incomplete");
+    patch(
+        &theirs_json,
+        "/repos/0/name",
+        serde_json::json!("acme/other"),
+    );
     // The leftovers: no project id, over the project's own repository.
     let app_leftover = "20261202T000500Z-left01";
     put(&fx, app_leftover, None, "cockpit", "incomplete");
@@ -214,7 +226,7 @@ async fn twelve_thousand_leftover_runs_open_within_the_budget() {
     assert_eq!(complete["runs"].as_array().map(Vec::len), Some(0));
 }
 
-fn exists(fx: &Fx, run_id: &str) -> bool {
+pub(super) fn exists(fx: &Fx, run_id: &str) -> bool {
     run_dir(fx, run_id).exists()
 }
 
@@ -326,7 +338,7 @@ async fn deleting_all_matching_a_filter_needs_the_confirmed_count() {
 }
 
 /// Rewrite one field of a saved run's record (`pointer` is a JSON pointer into `run.json`).
-fn patch(run_json: &Path, pointer: &str, value: serde_json::Value) {
+pub(super) fn patch(run_json: &Path, pointer: &str, value: serde_json::Value) {
     let mut record: serde_json::Value =
         serde_json::from_slice(&std::fs::read(run_json).unwrap()).unwrap();
     *record.pointer_mut(pointer).unwrap() = value;

@@ -1547,86 +1547,54 @@ pub(crate) fn scan_mode_for_run(
     choice.mode
 }
 
-/// Mode 3 — START an async audit JOB. Spawns the same audit in the background and returns a
-/// job id IMMEDIATELY, so the request never blocks for the (possibly many-minute) run. The
-/// UI polls `GET /api/onboard/audit/job/:id` for progress + incremental findings, then the
-/// final report. The work is decoupled from this request — it survives a dropped poll.
-/// The repos one project holds, by name and by folder, for deciding which project a saved run
-/// belongs to.
-pub(crate) struct ProjectRepoSet {
-    pub(crate) id: String,
-    pub(crate) names: std::collections::HashSet<String>,
-    pub(crate) dirs: Vec<std::path::PathBuf>,
-}
-
-impl ProjectRepoSet {
-    /// Whether every repo the run inspected is one of this project's repos (by name or folder).
-    pub(crate) fn holds_all_repos_of(&self, record: &crate::run_store::RunRecord) -> bool {
-        let canon = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-        !record.repos.is_empty()
-            && record.repos.iter().all(|repo| {
-                self.names.contains(&repo.name)
-                    || self.dirs.contains(&canon(std::path::Path::new(&repo.dir)))
-            })
-    }
-}
-
-/// The repo set of every project.
-pub(crate) fn project_repo_sets(state: &AppState) -> Vec<ProjectRepoSet> {
+/// The repositories of `project`, by name and by folder (each folder with every link followed),
+/// for the one ownership rule ([`crate::run_store::ownership`]).
+pub(crate) fn project_repos(
+    state: &AppState,
+    project: &crate::project::Project,
+) -> crate::run_store::ownership::ProjectRepos {
     let canon = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    state
-        .projects
-        .list()
-        .into_iter()
-        .map(|project| ProjectRepoSet {
-            id: project.id.clone(),
-            names: project.repos.iter().cloned().collect(),
-            dirs: resolve_local_sources(state, &project.repos)
-                .sources
-                .iter()
-                .map(|(_, dir)| canon(dir))
-                .collect(),
-        })
-        .collect()
-}
-
-/// Whether the saved run `record` may be resumed (or previewed for resuming) from the project
-/// `project_id`. This is the resume's rule only: the inspections list shows a project only the
-/// runs it owns ([`crate::run_store::list_project_inspections_in`], #1557), so the scan screen
-/// never offers a run this rule places by its repositories.
-///
-/// A cockpit run belongs to the project it was started in and to no other, whatever repos two
-/// projects share: a consultant's second client must never be offered (or resume) the first
-/// client's inspection. A cockpit run saved before runs recorded their project is placed by its
-/// repos, and only when exactly one project holds all of them (with several holders it is listed
-/// nowhere rather than guessed). The command line's runs match by repos.
-pub(crate) fn run_belongs_to_project(
-    sets: &[ProjectRepoSet],
-    project_id: &str,
-    record: &crate::run_store::RunRecord,
-) -> bool {
-    use crate::run_store::RunOrigin;
-    match (record.origin, record.project_id.as_deref()) {
-        (RunOrigin::Cockpit, Some(owner)) => owner == project_id,
-        (RunOrigin::Cockpit, None) => {
-            let holders: Vec<&ProjectRepoSet> = sets
-                .iter()
-                .filter(|set| set.holds_all_repos_of(record))
-                .collect();
-            holders.len() == 1 && holders[0].id == project_id
-        }
-        (RunOrigin::Cli, _) => sets
+    crate::run_store::ownership::ProjectRepos {
+        id: project.id.clone(),
+        names: project.repos.iter().cloned().collect(),
+        dirs: resolve_local_sources(state, &project.repos)
+            .sources
             .iter()
-            .any(|set| set.id == project_id && set.holds_all_repos_of(record)),
-        // A repeatability pass is no inspection (#907): no project lists or resumes it. The
-        // project's "Delete source" still reaches its sessions through the checkouts it covers.
-        (RunOrigin::Repeatability, _) => false,
+            .map(|(_, dir)| canon(dir))
+            .collect(),
     }
 }
 
-/// The refusal for resuming `record` while the open (active) project is not the one it belongs
-/// to, or `None` when it belongs to the open project. A resume runs the run's saved request under
-/// the open project and can land the report in it, so it must be the project that started the run.
+/// Everything the one ownership rule needs about this data folder, read once: every project with
+/// its repositories, and the runs their inspections imported. Every place that decides whose a
+/// saved run is (a project's Inspection screen, resume, its plan, "Start again on this build",
+/// the diagnostic bundle, "Delete source", the runs outside every project and their delete) asks
+/// [`crate::run_store::ownership::RunOwnership::owner_of`] of what this returns. Blocking (it
+/// looks at each project's folders).
+pub(crate) fn run_ownership(state: &AppState) -> crate::run_store::ownership::RunOwnership {
+    crate::run_store::ownership::RunOwnership {
+        projects: state
+            .projects
+            .list()
+            .iter()
+            .map(|project| project_repos(state, project))
+            .collect(),
+        imports: state.inspections.run_owners(),
+    }
+}
+
+/// The refusal for resuming `record` (or previewing its resume, starting it again on this build
+/// or bundling its diagnostics) while the open (active) project does not own it, or `None` when
+/// it does. A resume runs the run's saved request under the open project and can land the report
+/// in it, so it must be the project's own run by the one ownership rule
+/// ([`crate::run_store::ownership::RunOwnership::owner_of`]): the run records the open project's
+/// id and inspected only its repositories, or the open project imported it.
+///
+/// A run another project owns is refused in words naming both projects: a consultant's second
+/// client must never be offered (or resume) the first client's inspection, whatever repos the two
+/// share. A run no project owns (it records no project, or records an id over repositories that
+/// project does not hold, as a leftover test run does) is refused as belonging to no project
+/// here: it is listed with the runs outside every project.
 pub(crate) fn resume_project_refusal(
     state: &AppState,
     record: &crate::run_store::RunRecord,
@@ -1634,11 +1602,12 @@ pub(crate) fn resume_project_refusal(
     let Some(open) = state.projects.active() else {
         return Some("open the project this inspection belongs to before resuming it".to_string());
     };
-    let sets = project_repo_sets(state);
-    if run_belongs_to_project(&sets, &open.id, record) {
+    let owners = run_ownership(state);
+    let owner = owners.owner_of_record(record).map(|o| o.project_id());
+    if owner == Some(open.id.as_str()) {
         return None;
     }
-    Some(match record.project_id.as_deref() {
+    Some(match owner {
         Some(owner) => {
             let name = state.projects.get(owner).map_or_else(
                 || "another project".to_string(),
@@ -1650,12 +1619,34 @@ pub(crate) fn resume_project_refusal(
                 open.name
             )
         }
+        None if record.project_id.is_none()
+            && record.origin == crate::run_store::RunOrigin::Cockpit =>
+        {
+            format!(
+                "this inspection was saved before runs recorded their project and cannot be \
+                 placed in the open project \"{}\"; it is listed with the runs outside every \
+                 project. Run it again from the scan screen",
+                open.name
+            )
+        }
         None => format!(
-            "this inspection was saved before runs recorded their project and cannot be placed \
-             in the open project \"{}\"; run it again from the scan screen",
-            open.name
+            "this inspection belongs to no project here, so the open project \"{}\" cannot \
+             resume it: it inspected {}, and no project holding all of those started it. It is \
+             listed with the runs outside every project",
+            open.name,
+            repo_names(record)
         ),
     })
+}
+
+/// The repositories `record` inspected, in plain words.
+fn repo_names(record: &crate::run_store::RunRecord) -> String {
+    let names: Vec<&str> = record.repos.iter().map(|r| r.name.as_str()).collect();
+    if names.is_empty() {
+        "no repository".to_string()
+    } else {
+        names.join(", ")
+    }
 }
 
 /// The query of `GET /api/inspections`.
@@ -1683,12 +1674,17 @@ pub(crate) const INSPECTIONS_LIMIT_MAX: usize = 1000;
 /// owns in all. The cockpit offers the newest unfinished one on the scan screen ("This inspection
 /// was interrupted").
 ///
-/// Only the runs the project owns are listed (#1557): the runs that record its id, and the runs
-/// whose report its inspections hold (an import). A run that records no project belongs to no
-/// project, whatever repositories it inspected; it is listed with the runs outside every project
-/// (`GET /api/inspections/outside`), never here. Before, such a run was placed under the one
-/// project holding all its repositories, and about 12,000 leftover test runs over `acme/app` were
-/// listed under the owner's real project, each with "Start again on this build".
+/// Only the runs the project owns are listed (#1557), by the one ownership rule
+/// ([`crate::run_store::ownership`]): the runs that record its id AND inspected only its
+/// repositories, and the runs whose report its inspections hold (an import). A run that records
+/// no project belongs to no project, whatever repositories it inspected, and so does a run that
+/// records the project's id over a repository the project does not hold: project ids repeat
+/// across data folders (`proj-1` is every data folder's first project, a test's included) while
+/// the run store is one per user. Such runs are listed with the runs outside every project
+/// (`GET /api/inspections/outside`), never here. About 12,000 leftover test runs over `acme/app`
+/// were listed under the owner's real project, each with "Start again on this build": first
+/// because they recorded no project and were placed by their repositories, then because they
+/// recorded `proj-1`, his project's id too.
 pub(crate) async fn list_saved_inspections(
     State(state): State<AppState>,
     axum::extract::Query(query): axum::extract::Query<InspectionsQuery>,
@@ -1707,27 +1703,22 @@ pub(crate) async fn list_saved_inspections(
         }));
     };
     let project_id = project.id.clone();
-    // The runs the project's inspections hold a report of: read once, not once per run.
-    let imported: std::collections::HashSet<String> = state
-        .inspections
-        .run_owners()
-        .into_iter()
-        .filter(|(_, owner)| *owner == project_id)
-        .map(|(run_id, _)| run_id)
-        .collect();
     let limit = query
         .limit
         .unwrap_or(INSPECTIONS_LIMIT)
         .min(INSPECTIONS_LIMIT_MAX);
     let listed_for = project_id.clone();
-    let imported_ids = imported.clone();
-    let listed = tokio::task::spawn_blocking(move || {
-        crate::run_store::list_project_inspections_in(
+    let reader = state.clone();
+    // The projects' repositories and the imports: read once, not once per run.
+    let (listed, imported) = tokio::task::spawn_blocking(move || {
+        let owners = run_ownership(&reader);
+        let listed = crate::run_store::list_project_inspections_in(
             &crate::run_store::runs_dir(),
+            &owners,
             &listed_for,
-            &imported_ids,
             limit,
-        )
+        );
+        (listed, owners.imports)
     })
     .await
     .unwrap_or_default();
@@ -1738,7 +1729,7 @@ pub(crate) async fn list_saved_inspections(
         .inspections
         .into_iter()
         .map(|mut row| {
-            if imported.contains(&row.id) {
+            if imported.contains_key(&row.id) {
                 row.can_delete_source = false;
                 row.can_import = false;
             }

@@ -607,12 +607,15 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
             });
         }
         // Saved runs, with their finder rooms and traces inside them.
-        let runs = crate::run_store::runs_of_project(
-            &cli.join("runs"),
-            &project.id,
-            &own_dirs,
-            &other_dirs,
-        );
+        // The project's repositories by name and folder, for the one ownership rule: a run that
+        // records this project's id over a repository it does not hold is not its run (project
+        // ids repeat across data folders) and is kept.
+        let own_repos = crate::run_store::ownership::ProjectRepos {
+            id: project.id.clone(),
+            names: owned.iter().cloned().collect(),
+            dirs: own_dirs.iter().map(|d| canon(d)).collect(),
+        };
+        let runs = crate::run_store::runs_of_project(&cli.join("runs"), &own_repos, &other_dirs);
         if !runs.live.is_empty() {
             return Err(Refusal::conflict(
                 "scan_in_progress",

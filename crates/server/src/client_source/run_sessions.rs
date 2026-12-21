@@ -164,11 +164,11 @@ impl RunSourceDeleted {
     }
 }
 
-/// "Delete source" for one saved run no project owns: remove the Claude Code sessions its list
-/// names (the prompts hold the client's source), then the list. Refuses a run that does not
-/// exist, one that belongs to a project or was imported into one (that project's own "Delete
-/// source" reaches its sessions), and one a process is working on. When a session file cannot be
-/// removed the list stays, so a second attempt finds the rest.
+/// "Delete source" for one saved run no project owns ([`crate::run_store::ownership`]): remove the
+/// Claude Code sessions its list names (the prompts hold the client's source), then the list.
+/// Refuses a run that does not exist, one a project started or imported (that project's own
+/// "Delete source" reaches its sessions) and one a process is working on. When a session file
+/// cannot be removed the list stays, so a second attempt finds the rest.
 pub async fn delete_run_sessions(
     state: &AppState,
     run_id: &str,
@@ -189,7 +189,29 @@ pub async fn delete_run_sessions(
             ))
         }
     };
-    if record.is_some_and(|r| r.project_id.is_some()) {
+    // Whose run it is, by the one ownership rule (`run_store::ownership`): a run that records a
+    // project id over a repository that project does not hold is no project's, and its sessions
+    // are deleted here.
+    let owners = {
+        let reader = state.clone();
+        tokio::task::spawn_blocking(move || crate::routes::run_ownership(&reader))
+            .await
+            .map_err(|e| {
+                Refusal::conflict(
+                    "run_owner_unknown",
+                    format!(
+                        "Which project owns run {run_id} could not be read ({e}), so its \
+                         sessions were not touched."
+                    ),
+                )
+            })?
+    };
+    if record.as_ref().is_some_and(|r| {
+        matches!(
+            owners.owner_of_record(r),
+            Some(crate::run_store::ownership::Owner::Started(_))
+        )
+    }) {
         return Err(Refusal::conflict(
             "run_belongs_to_a_project",
             format!(
@@ -197,7 +219,7 @@ pub async fn delete_run_sessions(
             ),
         ));
     }
-    if state.inspections.find_run(run_id).is_some() {
+    if owners.imported(run_id) {
         return Err(Refusal::conflict(
             "run_imported",
             format!(

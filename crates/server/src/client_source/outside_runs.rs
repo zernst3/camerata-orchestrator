@@ -1,27 +1,25 @@
-//! The saved command line runs that sit outside every project (#906).
+//! The saved runs that sit outside every project (#906, #1557).
 //!
-//! A run of `camerata inspect` over folders no app project holds, or a pass of `camerata
-//! repeatability`, is saved like any run but no project lists it: the inspections list shows a
-//! command line run only under a project that holds every repository the run inspected
-//! ([`crate::routes::run_belongs_to_project`]), and a repeatability pass under none. Its Claude
-//! Code session files (their prompts hold the client's source) were reachable only by
-//! `camerata run delete-source --run <id>` for an id the operator had to know. This module lists
-//! those runs, so the app (`GET /api/inspections/outside`) and the command line (`camerata run
-//! outside`) can show them with their run-level "Delete source"
-//! ([`super::run_sessions::delete_run_sessions`]) and "Import into a project"
-//! ([`import_outside_run`], the command line's [`crate::run_import::import_cli_run`]).
+//! A run no project owns is saved like any run but no project lists it. Its Claude Code session
+//! files (their prompts hold the client's source) were reachable only by `camerata run
+//! delete-source --run <id>` for an id the operator had to know. This module lists those runs, so
+//! the app (`GET /api/inspections/outside`) and the command line (`camerata run outside`) can
+//! show them with their run-level "Delete source" ([`super::run_sessions::delete_run_sessions`]),
+//! "Delete runs" ([`delete_outside_runs`]) and "Import into a project" ([`import_outside_run`],
+//! the command line's [`crate::run_import::import_cli_run`]).
 //!
-//! A run is listed when all of these hold:
-//! - it was started on the command line (`camerata inspect` or `camerata repeatability`);
-//! - it records no project (a run that does belongs to that project);
-//! - no project lists it (the same test the inspections list applies);
-//! - it was never imported (an imported run's sessions are reached through its project).
+//! A run is listed when no project owns it by the one ownership rule
+//! ([`crate::run_store::ownership::RunOwnership::owner_of`], the rule the inspections list
+//! applies): it records no project and was never imported, or it records a project id but no
+//! project of this data folder with that id holds every repository it inspected (a leftover test
+//! run that recorded `proj-1` over `acme/app`) or it is a pass of `camerata repeatability`. An
+//! imported run's sessions are reached through its project.
 //!
 //! It searches every state folder deletion searches ([`super::storage::StorageRoots::state_dirs`]),
 //! the folder in use first, so every run it lists is one the run-level delete finds. A session
 //! list that cannot be read is never read as empty: the row says so.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use super::purge::is_session_id;
 use super::{PurgeOutcome, Refusal};
 use crate::run_import::{ImportRefusal, Imported};
+use crate::run_store::ownership::{Owner, RunOwnership};
 use crate::run_store::{InspectionStatus, RunOrigin, RunRecord};
 use crate::AppState;
 
@@ -218,16 +217,11 @@ fn session_files_of(present: Option<&BTreeSet<String>>, run_dir: &Path) -> Sessi
     }
 }
 
-/// Which project's inspections hold a report of each saved run: run id to project id
-/// ([`crate::inspections::InspectionStore::run_owners`]), read once per list.
-type RunOwners = HashMap<String, String>;
-
-/// Whether `record` is a run no project owns (#1557): it records no project, and no project's
-/// inspections hold a report of it (an imported run's sessions are reached through its project).
-/// Whatever it inspected and wherever it was started: the inspections list shows a project only
-/// the runs it owns, so every other run is listed here and nowhere else.
-fn is_outside(owners: &RunOwners, record: &RunRecord) -> bool {
-    record.project_id.is_none() && !owners.contains_key(&record.run_id)
+/// Whether `record` is a run no project owns (#1557), by the one ownership rule
+/// ([`RunOwnership::owner_of`]): the inspections list shows a project only the runs it owns, so
+/// every other run is listed here and nowhere else.
+fn is_outside(owners: &RunOwnership, record: &RunRecord) -> bool {
+    owners.owner_of_record(record).is_none()
 }
 
 /// Whether the run folder `dir` keeps a list of Claude Code sessions (readable or not).
@@ -242,10 +236,10 @@ fn keeps_list(dir: &Path) -> bool {
 /// a run id, or when a project holds it as an imported run (that project's delete reaches its
 /// sessions). Its session files are read only if its row is shown ([`with_session_files`]).
 /// Blocking.
-fn unreadable_row(owners: &RunOwners, dir: &Path) -> Option<OutsideRun> {
+fn unreadable_row(owners: &RunOwnership, dir: &Path) -> Option<OutsideRun> {
     let id = dir.file_name()?.to_str()?.to_string();
     crate::run_import::run_dir_in(dir.parent()?, &id).ok()?;
-    if !keeps_list(dir) || owners.contains_key(&id) {
+    if !keeps_list(dir) || owners.imported(&id) {
         return None;
     }
     let live = crate::run_store::liveness_of(dir) == crate::run_store::Liveness::Live;
@@ -270,7 +264,7 @@ fn unreadable_row(owners: &RunOwners, dir: &Path) -> Option<OutsideRun> {
 /// yet ([`with_session_files`] reads them for the rows shown): a store of thousands of runs costs
 /// one record read each, not a session list each. Blocking.
 fn outside_rows(state: &AppState) -> Vec<(OutsideRun, PathBuf)> {
-    let owners = state.inspections.run_owners();
+    let owners = crate::routes::run_ownership(state);
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut out: Vec<(OutsideRun, PathBuf)> = Vec::new();
     for state_dir in state.storage_roots.state_dirs() {
@@ -512,23 +506,25 @@ pub fn outside_page(
 /// Delete the saved run `run_id`, which must be outside every project: its Claude Code session
 /// files (the ones its list names), then its folder, under its lock, the way a project delete
 /// removes a saved run ([`super::purge::remove_saved_run`]). Refused, with the reason and nothing
-/// removed, for a run a project owns (it records the project, or a project imported it), a run a
+/// removed, for a run a project owns ([`RunOwnership::owner_of`]: a project started it, or a
+/// project imported it), a run a
 /// process works on, and a run whose session files could not all be removed.
 pub async fn delete_outside_run(
     state: &AppState,
-    owners: &RunOwners,
+    owners: &RunOwnership,
     run_id: &str,
 ) -> Result<(), String> {
     let dir = super::run_sessions::find_run_dir(state, run_id)
         .map_err(|refusal| refusal.message)?
         .ok_or_else(|| format!("No saved run {run_id} was found."))?;
     match crate::run_store::read_record_in(&dir) {
-        Ok(record) if record.project_id.is_some() => {
-            return Err(format!(
-                "Run {run_id} belongs to a project. Delete it from the project instead."
-            ));
+        Ok(record) => {
+            if let Some(Owner::Started(_)) = owners.owner_of_record(&record) {
+                return Err(format!(
+                    "Run {run_id} belongs to a project. Delete it from the project instead."
+                ));
+            }
         }
-        Ok(_) => {}
         // Listed as unreadable (#997) only when it keeps a list of sessions.
         Err(_) if keeps_list(&dir) => {}
         Err(e) => {
@@ -537,7 +533,7 @@ pub async fn delete_outside_run(
             ))
         }
     }
-    if owners.contains_key(run_id) {
+    if owners.imported(run_id) {
         return Err(format!(
             "Run {run_id} was imported into a project. Delete it from that project instead."
         ));
@@ -593,7 +589,28 @@ pub struct RunRefused {
 /// Delete each of `run_ids` that is outside every project ([`delete_outside_run`]), one at a time
 /// (one run's lock held at a time, whatever the count). Duplicates are deleted once.
 pub async fn delete_outside_runs(state: &AppState, run_ids: &[String]) -> RunsDeleted {
-    let owners = state.inspections.run_owners();
+    // Every project's repositories and the imports, read once for the whole delete. If they
+    // cannot be read, nothing is deleted: an empty answer would read as "no project owns
+    // anything".
+    let reader = state.clone();
+    let owners =
+        match tokio::task::spawn_blocking(move || crate::routes::run_ownership(&reader)).await {
+            Ok(owners) => owners,
+            Err(e) => {
+                return RunsDeleted {
+                    deleted: 0,
+                    refused: run_ids
+                        .iter()
+                        .map(|run_id| RunRefused {
+                            run_id: run_id.clone(),
+                            message: format!(
+                            "Run {run_id} was kept: which project owns it could not be read ({e})."
+                        ),
+                        })
+                        .collect(),
+                }
+            }
+        };
     let mut done = RunsDeleted::default();
     let mut seen = BTreeSet::new();
     for run_id in run_ids {
