@@ -173,7 +173,6 @@ run_scenario() { # <name> <builder plan, one step per line> <critic replies sepa
   rm -rf "$S"; mkdir -p "$S/rt" "$S/ws"
   SCENARIO_NAME="$name"
   make_stub "$S"
-  ln -s "$here" "$S/ws/trusted-scripts-link" 2> /dev/null || true
   mkdir -p "$S/ws/trusted"; ln -s "$root/scripts" "$S/ws/trusted/scripts"; ln -s "$root/ci" "$S/ws/trusted/ci"
   git init -q "$S/ws/work"
   ( cd "$S/ws/work"
