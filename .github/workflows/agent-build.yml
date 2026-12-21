@@ -113,6 +113,7 @@ jobs:
           MODEL: ${{ inputs.model }}
           PROVIDER: ${{ inputs.provider }}
           OPENROUTER_MODEL: ${{ inputs.openrouter_model }}
+          CRITIC_MODEL: ${{ inputs.critic_model }}
           BASE: ${{ inputs.base }}
           MAX_TURNS: ${{ inputs.max_turns }}
           MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}

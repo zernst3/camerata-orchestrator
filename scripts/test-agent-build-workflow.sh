@@ -239,4 +239,7 @@ for job in gate publish report; do
 done
 awk '$0 == "  agent:" { on = 1; next } on && /^  [a-z_-]+:$/ { on = 0 } on && /runs-on:/ { print; exit }' "$W" \
   | grep -q 'runs-on: ubuntu-24.04-arm' || fail "the agent job left the arm runners"
+# The gate step checks every input, critic_model included.
+gs="$(awk '/- name: Check the issue and the actor/{f=1;next} f&&/- name:/{exit} f' "$W")"
+printf '%s\n' "$gs" | grep -q 'CRITIC_MODEL: \${{ inputs.critic_model }}' || fail "the gate step does not get CRITIC_MODEL"
 echo "OK: agent-build workflow text tests passed"

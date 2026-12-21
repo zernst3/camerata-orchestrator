@@ -69,11 +69,11 @@ decide_round() {
   fi
   count="$(printf '%s' "$pulls" | jq 'length')" || return 1
   if [ "$count" = 0 ]; then
-    add_note "No open pull request on ${BASE}, so this is not a fix round onto an existing pull request: a new draft pull request is opened."
+    add_note "No open pull request on ${BASE}, so this is not a fix round onto an existing pull request: a new pull request is opened (ready only when the loop's critic approved and the precheck is clean, a draft otherwise)."
     return 0
   fi
   if [ "$count" != 1 ]; then
-    add_note "${count} open pull requests are on ${BASE}, so this is not a fix round onto an existing pull request: a new draft pull request is opened."
+    add_note "${count} open pull requests are on ${BASE}, so this is not a fix round onto an existing pull request: a new pull request is opened (ready only when the loop's critic approved and the precheck is clean, a draft otherwise)."
     return 0
   fi
   if ! printf '%s' "$pulls" | jq -e --arg repo "$REPO" --arg base "$BASE" --arg issue "$ISSUE" '.[0]
@@ -86,7 +86,7 @@ decide_round() {
           | ($b | startswith("agent/") | not)
             or (($b | test("^agent/" + $issue + "-[0-9]{1,20}$")) and $b != $base))
         and ((.number // "") | tostring | test("^[0-9]{1,9}$"))' > /dev/null 2>&1; then
-    add_note "The open pull request on ${BASE} was not opened by this workflow from this repository onto a non-agent base or an earlier round of this story, so this is not a fix round onto an existing pull request: a new draft pull request is opened."
+    add_note "The open pull request on ${BASE} was not opened by this workflow from this repository onto a non-agent base or an earlier round of this story, so this is not a fix round onto an existing pull request: a new pull request is opened (ready only when the loop's critic approved and the precheck is clean, a draft otherwise)."
     return 0
   fi
   fix_pr="$(printf '%s' "$pulls" | jq -r '.[0].number | tostring')" || return 1

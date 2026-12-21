@@ -119,7 +119,7 @@ loop_finish() {
   } > "$LOOP_DIR/notes.md"
   printf '%s\n' "$outcome" > "$LOOP_DIR/outcome.txt"
   # One result for the usage comment: the last builder result with the spend, the turns and the token
-  # counts of every pass, critic runs included.
+  # counts of every pass, critic runs included (usage summed, modelUsage summed per model).
   if [ -s "$LOOP_LAST_BUILDER" ] && [ -n "$LOOP_RESULTS" ]; then
     # shellcheck disable=SC2086
     if jq -s --slurpfile last "$LOOP_LAST_BUILDER" '
@@ -129,7 +129,12 @@ loop_finish() {
         | .usage = ($all | map(((.usage? // {}) | objects)) | reduce .[] as $u ({};
             reduce ($u | to_entries[]) as $e (.;
               if ($e.value | type) == "number" then .[$e.key] = ((.[$e.key] // 0) + $e.value)
-              elif has($e.key) then . else .[$e.key] = $e.value end)))' $LOOP_RESULTS > "$RESULT_JSON.merged" 2> /dev/null; then
+              elif has($e.key) then . else .[$e.key] = $e.value end)))
+        | .modelUsage = ($all | map(((.modelUsage? // {}) | objects)) | reduce .[] as $m ({};
+            reduce ($m | to_entries[] | select(.value | type == "object")) as $e (.;
+              .[$e.key] = (reduce ($e.value | to_entries[]) as $f (.[$e.key] // {};
+                if ($f.value | type) == "number" then .[$f.key] = ((.[$f.key] // 0) + $f.value)
+                elif has($f.key) then . else .[$f.key] = $f.value end)))))' $LOOP_RESULTS > "$RESULT_JSON.merged" 2> /dev/null; then
       mv "$RESULT_JSON.merged" "$RESULT_JSON"
     else
       rm -f "$RESULT_JSON.merged"

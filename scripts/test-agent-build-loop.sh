@@ -40,6 +40,14 @@ out="$(verdict_of $'MUST_FIX: 1. a.rs:3 - panics on empty input - return an erro
 [ "$(first_line "$out")" = MUST_FIX ] || fail "a must-fix verdict did not parse: $out"
 printf '%s\n' "$out" | grep -q 'a.rs:3 - panics on empty input' || fail "item 1 missing: $out"
 printf '%s\n' "$out" | grep -q 'b.rs:9 - no test' || fail "item 2 missing: $out"; ok
+# Each item is its own line with the prefix stripped, and a long first item does not drop the second.
+long="$(printf 'x%.0s' $(seq 1 700))"
+out="$(verdict_of "MUST_FIX: 1. a.rs:3 - $long"$'\nMUST_FIX: 2. b.rs:9 - second item\nVERDICT: MUST_FIX')"
+[ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" -eq 3 ] || fail "items are not one per line: $out"
+printf '%s\n' "$out" | sed -n 2p | grep -q '^1\. a.rs:3 - x' || fail "item 1 is not its own line without the prefix: $out"
+[ "$(printf '%s\n' "$out" | sed -n 2p | wc -c | tr -d ' ')" -le 601 ] || fail "item 1 is not cut to 600 characters"
+[ "$(printf '%s\n' "$out" | sed -n 3p)" = "2. b.rs:9 - second item" ] || fail "item 2 is lost or joined: $out"
+printf '%s\n' "$out" | grep -q '^MUST_FIX: ' && fail "a prefix was not stripped: $out"; ok
 for bad in "" "looks good to me" $'VERDICT: APPROVE\nthanks' $'VERDICT: CHANGES 1' $'VERDICT: APPROVE\nVERDICT: APPROVE' \
   $'MUST_FIX: 1. x\nVERDICT: APPROVE' $'VERDICT: MUST_FIX' $'MUST_FIX: not numbered\nVERDICT: MUST_FIX' 'verdict: approve'; do
   out="$(verdict_of "$bad")"
@@ -117,7 +125,7 @@ for a in "$@"; do printf '%s\n' "$a"; done > "$d/argv"
 /usr/bin/env | grep -v -E '^(PWD|SHLVL|_|OLDPWD)=' | sort > "$d/env"
 cat > /dev/null
 [ -f "$sc/replies/$n" ] || { echo "stub: no reply planned for call $n" >&2; exit 1; }
-jq -n --rawfile r "$sc/replies/$n" --argjson cost "$(cat "$sc/critic-cost" 2> /dev/null || echo 0.2)" '{type:"result",subtype:"success",is_error:false,num_turns:3,result:$r,total_cost_usd:$cost,usage:{input_tokens:10,output_tokens:5}}'
+jq -n --rawfile r "$sc/replies/$n" --argjson cost "$(cat "$sc/critic-cost" 2> /dev/null || echo 0.2)" '{type:"result",subtype:"success",is_error:false,num_turns:3,result:$r,total_cost_usd:$cost,usage:{input_tokens:10,output_tokens:5},modelUsage:{"critic-model":{inputTokens:7,outputTokens:3,costUSD:$cost}}}'
 STUB
   chmod +x "$1/bin/claude"
 }
@@ -163,7 +171,7 @@ run_builder_pass() {
   n=$((n + 1))
   step="$(sed -n "${n}p" "$sc/builder.plan")"
   { echo "pass $n"; echo "prompt: $PASS_PROMPT"; echo "budget: $PASS_BUDGET_USD"; echo "limit: $AGENT_LIMIT_MINUTES"; echo "stop: $AGENT_TEST_STOP_MINUTES"; echo "--- input"; cat "$PASS_INPUT"; } > "$sc/builder-call-$n.txt"
-  jq -n --argjson c "${BUILDER_COST:-0.3}" '{type:"result",subtype:"success",num_turns:7,result:"builder",total_cost_usd:$c,usage:{input_tokens:100,output_tokens:50}}' > "$PASS_RESULT"
+  jq -n --argjson c "${BUILDER_COST:-0.3}" '{type:"result",subtype:"success",num_turns:7,result:"builder",total_cost_usd:$c,usage:{input_tokens:100,output_tokens:50},modelUsage:{"builder-model":{inputTokens:1000,outputTokens:2000,costUSD:$c}}}' > "$PASS_RESULT"
   mkdir -p .agent-out
   # the scenario says how long pass 1 took, so the clock the loop reads has moved when pass 2 is planned
   [ "$n" -eq 1 ] && [ -n "${PASS1_USES_MINUTES:-}" ] && LOOP_JOB_START=$(( LOOP_JOB_START - PASS1_USES_MINUTES * 60 ))
@@ -266,6 +274,9 @@ $APPROVE"
 grep -q 'a.rs:3 - unwrap on empty input' "$S/builder-call-2.txt" || fail "fix1: the fix pass input lacks the must-fix list"
 grep -q 'the brief' "$S/builder-call-2.txt" || fail "fix1: the fix pass input lacks the brief"
 grep -q 'MUST_FIX' "$S/builder-call-1.txt" && fail "fix1: pass 1 input carries a must-fix list"
+ok
+jq -e '.modelUsage["builder-model"].inputTokens == 2000 and .modelUsage["builder-model"].outputTokens == 4000 and .modelUsage["critic-model"].inputTokens == 14 and .modelUsage["critic-model"].outputTokens == 6' "$S/result.json" > /dev/null || fail "fix1: modelUsage is not merged per model over both builder passes and both critic runs: $(jq -c .modelUsage "$S/result.json")"
+jq -e '(.modelUsage["builder-model"].costUSD | . > 0.59 and . < 0.61)' "$S/result.json" > /dev/null || fail "fix1: the builder costUSD is not summed: $(jq -c .modelUsage "$S/result.json")"
 ok
 
 # 3.3 MUST_FIX three times: 3 builder passes at most, then a draft carrying the open items

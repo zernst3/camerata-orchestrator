@@ -21,7 +21,7 @@ export LC_ALL=C
 file="$1"
 
 unparseable() { echo MUST_FIX; echo "unparseable: $1"; exit 0; }
-clean() { tr -c '\040-\176' '?' | cut -c1-600; }
+clean() { tr -c '\012\040-\176' '?' | cut -c1-600; }
 
 [ -f "$file" ] && [ -s "$file" ] || unparseable "the critic's reply is empty or missing"
 
