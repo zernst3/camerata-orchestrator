@@ -895,8 +895,8 @@ therefore meters the run itself:
   windows (`overrides`, where the price can double). The cache write price is the list's
   `input_cache_write` when it has one, else the prompt price. The log line names the model, the base
   prices, the number of windows and the highest price any window has. If the fetch fails, the list
-  is odd (a price that is not a number, a window bound or window price that is present but not a
-  number at or above 0, or a window with no list of weekday names) or the model is missing,
+  is odd (a price that is not a number; a window bound or window price that is present but not a
+  number at or above 0; a window with no list of weekday names) or the model is missing,
   `ci/agent-build/openrouter-prices.json` is used: the HIGHEST known price of each kind with no time
   windows; the log says FALLBACK. A run never starts with no price: with no usable fallback the step fails. Refresh the fallback from the list now and then; it
   only matters when a live read fails.
