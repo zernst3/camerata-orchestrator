@@ -29,6 +29,9 @@
 #      queued gate run at a time, none for a head the gate marked not ready while that marker holds
 #      (gate_marker_state, agent-review-lib.sh), none within an hour of a gate timeout at the head; an
 #      approval with no `Head:` line for the head, or one that needs a Fable final, waits for the owner.
+#      A paid APPROVE of an earlier head that carries to this one across a clean merge of the base
+#      branch (carry_to, agent-review-lib.sh; #1568) counts as this head's: UI checks run at the head,
+#      then the gate, with no new pre-review or paid review.
 #      A later round based on an earlier agent round has its precheck merge check run against
 #      FIRST_BASE, where the gate lands it.
 # Then (g): issues labelled queue:night, refined and agent-build with no open agent PR and no running
@@ -43,7 +46,8 @@
 # MAX_BUILDS (4: no new build while this many agent builds are queued or running), NIGHT_PAID_CAP (25:
 # no paid review once this many were started in the last 24 hours), DRY (true: print, change nothing),
 # OWNER (zernst3), FIRST_BASE (feat/audit-report-export), PRECHECK (the precheck script path).
-# Tested by scripts/test-agent-autopilot.sh (gh, git and the precheck stubbed). Bash 3.2.
+# Tested by scripts/test-agent-autopilot.sh (gh, git and the precheck stubbed; real git repositories
+# for the carry). Bash 3.2.
 
 set -uo pipefail
 
@@ -302,7 +306,10 @@ write_brief() { # issue pr head branch
   # any line, already being this brief's heading means it is in place.
   first="$(head -n 1 "$pw/old.md" | tr -d '\r')"
   same="^## ROUND [0-9]+ FIXES for PR $2 [(]autopilot, head ${3:0:9}[)]\$"
-  if [[ "$first" =~ $same ]] || tr -d '\r' < "$pw/old.md" | grep -qE "$same"; then
+  # A file, not a pipe: under pipefail a `grep -q` that stops at the heading can fail the pipe, and the
+  # brief would look new (a second brief and a round for nothing).
+  tr -d '\r' < "$pw/old.md" > "$pw/old.lf.md" || { say "#$1: the issue body could not be read; no brief"; return 1; }
+  if [[ "$first" =~ $same ]] || grep -qE "$same" "$pw/old.lf.md"; then
     say "#$1: the brief for PR $2 at ${3:0:9} is already in the issue"
     return 0
   fi
@@ -383,10 +390,30 @@ start_gate() { # pr issue
   esac
 }
 
+# An approved head goes to the merge gate, unless the approval needs a Fable final, the gate marked the
+# head not ready and that marker holds, or the gate timed out on the head in the last hour. The paid
+# review is a comment id in $pw/bot.json: one of the head's own, or one whose approval carries (#1568).
+to_gate() { # pr issue head paid-review-id
+  # Read to a file first: under pipefail a `grep -q` that stops early can fail the pipe and miss the line.
+  jq -r --argjson id "$4" '.[] | select(.id == $id) | .body' "$pw/bot.json" | tr -d '\r' > "$pw/approval.md" \
+    || { say "PR $1 (#$2): the approving review could not be read; not started"; return; }
+  if grep -qxF "needs fable final" "$pw/approval.md"; then
+    say "PR $1 (#$2): paid review APPROVE needs a Fable final review; waits for the owner"
+  elif not_ready_holds "$1" "$2" "$3"; then
+    : # The gate refused this head and nothing changed since: another run would refuse it again.
+  elif [ -n "$(gate_mark "$3" timeout "$(iso_ago 3600)")" ]; then
+    # The checks of this head ran out of time in the last hour: let the runner queue drain first.
+    # The gate itself holds a head after GATE_MAX_TIMEOUTS timeouts.
+    say "PR $1 (#$2): the merge gate timed out on this head in the last hour; next pass"
+  else
+    start_gate "$1" "$2"
+  fi
+}
+
 # One PR, one step. Every `return` ends this PR's pass.
 process_pr() { # issue pr branch head base
   local i="$1" pr="$2" branch="$3" head="$4" base="$5" labels head_date wf st succ pend red rid
-  local waiting="" missing="" rerun="" red2="" rv paid_after npaid pre pre_v paid_id paid_v checks
+  local waiting="" missing="" rerun="" red2="" rv paid_after npaid pre pre_v paid_id paid_v checks carry_id
   pw="$work/pr-$pr"; mkdir -p "$pw"; k=0; : > "$pw/items.md"; pc_rc=""
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { say "PR $pr: head sha unreadable; skipped"; return; }
   [[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$ ]] || { say "PR $pr: base unreadable; skipped"; return; }
@@ -415,8 +442,28 @@ process_pr() { # issue pr branch head base
     and (.body | split("\n") | map(sub("\r$"; "")) | .[2] // "") == $h)] | sort_by(.at) | last | .id // empty' "$pw/bot.json")"
   pre_v=""
   [ -z "$pre" ] || pre_v="$(verdict_of "$pre")"
+  # An approval carries across a clean merge of the base branch (#1559, owner 2026-12-20; #1568): when
+  # the latest paid review is one clean APPROVE of another head R (its Head: line, no HEAD MOVED), the
+  # same check the merge gate makes (carry_to, agent-review-lib.sh) decides whether it carries to this
+  # head. It does: the head counts as reviewed (UI checks run at it, as after a pre-review's approval)
+  # and goes to the gate after the checks and the precheck, with no new round. It does not: the log
+  # names the failed check and the head is reviewed as any other.
+  carry_id=""
+  local last_paid reviewed carry_msg
+  last_paid="$(jq -r '[.[] | select(.first | startswith("Automated review ("))] | sort_by(.at) | last | .id // empty' "$pw/bot.json")"
+  if [ -n "$last_paid" ]; then
+    reviewed="$(jq -r --argjson id "$last_paid" '.[] | select(.id == $id and ((.first | contains("HEAD MOVED")) | not))
+      | .body | split("\n") | map(sub("\r$"; "")) | .[2] // ""' "$pw/bot.json" | sed -n 's/^Head: \([0-9a-f]\{40\}\)$/\1/p')"
+    if [ -n "$reviewed" ] && [ "$reviewed" != "$head" ] && [ "$(verdict_of "$last_paid")" = APPROVE ]; then
+      if carry_msg="$(carry_to "$reviewed" "$head" "$branch" "$base")"; then
+        carry_id="$last_paid"; say "PR $pr (#$i): $carry_msg"
+      else
+        say "PR $pr (#$i): the paid review's $carry_msg; the head is reviewed as usual"
+      fi
+    fi
+  fi
   checks="ci.yml script-tests.yml"
-  [ "$pre_v" != APPROVE ] || checks="$checks ui-checks.yml"
+  if [ "$pre_v" = APPROVE ] || [ -n "$carry_id" ]; then checks="$checks ui-checks.yml"; fi
 
   # a. CI and Script tests at the head, and UI checks once the pre-review approved it.
   api_runs "repos/$REPO/actions/runs?head_sha=$head&per_page=100" "$pw/runs.json" || { say "PR $pr: runs at the head unreadable; skipped"; return; }
@@ -500,6 +547,8 @@ process_pr() { # issue pr branch head base
   # c. The pre-review of this head.
   rv="$(reviews_of "$pr")" || { say "PR $pr: review runs unreadable; skipped"; return; }
   if printf '%s' "$rv" | jq -e 'any(.[]; .status != "completed")' > /dev/null; then say "PR $pr (#$i): a review run is queued or running; waits"; return; fi
+  # A paid approval that carries to this head: no pre-review and no paid review of its own.
+  if [ -n "$carry_id" ]; then to_gate "$pr" "$i" "$head" "$carry_id"; return; fi
   if [ -z "$pre" ]; then
     if [ "$(printf '%s' "$rv" | jq --arg s "$head_date" '[.[] | select(.m == "prereview" and .created_at >= $s)] | length')" -ge 2 ]; then
       hold "$i" "two pre-review runs for PR $pr ended with no pre-review of ${head:0:9}"
@@ -531,16 +580,8 @@ process_pr() { # issue pr branch head base
       APPROVE)
         if [ -z "$paid_for_head" ]; then
           say "PR $pr (#$i): paid review APPROVE with no Head: line for ${head:0:9}; waits for the owner's gate"
-        elif jq -r --argjson id "$paid_id" '.[] | select(.id == $id) | .body' "$pw/bot.json" | tr -d '\r' | grep -qxF "needs fable final"; then
-          say "PR $pr (#$i): paid review APPROVE needs a Fable final review; waits for the owner"
-        elif not_ready_holds "$pr" "$i" "$head"; then
-          : # The gate refused this head and nothing changed since: another run would refuse it again.
-        elif [ -n "$(gate_mark "$head" timeout "$(iso_ago 3600)")" ]; then
-          # The checks of this head ran out of time in the last hour: let the runner queue drain first.
-          # The gate itself holds a head after GATE_MAX_TIMEOUTS timeouts.
-          say "PR $pr (#$i): the merge gate timed out on this head in the last hour; next pass"
         else
-          start_gate "$pr" "$i"
+          to_gate "$pr" "$i" "$head" "$paid_id"
         fi ;;
       CHANGES)
         if [ "$npaid" -ge 3 ]; then hold "$i" "3 paid reviews of PR $pr used and not approved"; return; fi

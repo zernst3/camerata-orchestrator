@@ -399,6 +399,12 @@ printf 'feat-sha=%s\narchive-sha256=%s\ndigest=%s\n' "$sha" "$as1" "$g1" > "$tmp
 "$S" manifest-read "$tmp/m8" > /dev/null 2>&1 && fail "manifest-read accepted the lines in the wrong order"
 "$S" manifest-read "$tmp/nonexistent" > /dev/null 2>&1 && fail "manifest-read accepted a missing file"
 "$S" manifest-write "$tmp/m5" "$sha" "short" "$as1" > /dev/null 2>&1 && fail "manifest-write accepted a short digest"
+# A value is checked whole: a good first line with more after it is not a sha or a digest (a per-line
+# grep matched the first line and let the rest into the manifest).
+"$S" manifest-write "$tmp/m9" "$sha
+extra=1" "$g1" "$as1" > /dev/null 2>&1 && fail "manifest-write accepted a feat sha with a second line"
+"$S" manifest-write "$tmp/m9" "$sha" "$g1
+extra=1" "$as1" > /dev/null 2>&1 && fail "manifest-write accepted a digest with a second line"
 "$S" manifest-write "$tmp/m5" "$sha" "$g1" "short" > /dev/null 2>&1 && fail "manifest-write accepted a short archive sha256"
 "$S" manifest-write "$tmp/m5" "$sha" "$g1" > /dev/null 2>&1 && fail "manifest-write accepted no archive sha256"
 

@@ -90,21 +90,18 @@ required_statuses="${REQUIRED_STATUSES:-$DEFAULT_REQUIRED_STATUSES}"
 allow_red="${ALLOW_RED:-false}"
 allow_red_reason="${ALLOW_RED_REASON:-}"
 
-# Whether a pre-review's approval of an earlier head carries to the head (approval_carry). The gate runs
-# in a checkout of this repository (a shallow one in the workflow): the history is fetched in full first,
-# then the head branch and the base branch, and the head branch must be at the head the PR names. Prints
-# approval_carry's line; non-zero unless it carries. Nothing here is from comment text but the sha.
+# Whether a pre-review's approval of an earlier head carries to the head (carry_to and approval_carry in
+# agent-review-lib.sh). The gate runs in a checkout of this repository (a shallow one in the workflow):
+# the history is fetched in full first, then carry_to fetches the head branch and the base branch and
+# checks the head branch is at the head the PR names. Prints approval_carry's line; non-zero unless it
+# carries. Nothing here is from comment text but the sha.
 review_carry() { # reviewed-head head head-ref base-ref
   local no="approval of $1 does not carry to $2"
   git rev-parse --git-dir > /dev/null 2>&1 || { echo "$no: check 1 failed: no git checkout to read (could not be computed)"; return 1; }
   if [ "$(git rev-parse --is-shallow-repository 2> /dev/null)" != false ]; then
     git fetch -q --no-tags --unshallow origin > /dev/null 2>&1 || { echo "$no: check 1 failed: the history could not be fetched (could not be computed)"; return 1; }
   fi
-  git fetch -q --no-tags origin "+refs/heads/$3:refs/carry/head" "+refs/heads/$4:refs/carry/base" > /dev/null 2>&1 \
-    || { echo "$no: check 1 failed: the head branch or the base branch $4 could not be fetched (could not be computed)"; return 1; }
-  [ "$(git rev-parse -q --verify refs/carry/head 2> /dev/null)" = "$2" ] \
-    || { echo "$no: check 1 failed: the head branch is not at the head (could not be computed)"; return 1; }
-  approval_carry "$1" "$2" "$(git rev-parse refs/carry/base)"
+  carry_to "$@"
 }
 
 refuse() {

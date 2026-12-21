@@ -54,10 +54,13 @@ sha_of() {
   fi
 }
 
-valid_sha() { printf '%s\n' "$1" | grep -Eq '^[0-9a-f]{40}$'; }
-valid_digest() { printf '%s\n' "$1" | grep -Eq '^[0-9a-f]{64}$'; }
-valid_image_tag() { printf '%s\n' "$1" | grep -Eq '^camerata-test-image:[0-9a-f]{16}$'; }
-valid_arch() { printf '%s\n' "$1" | grep -Eq '^[a-z0-9_]{3,12}$'; }
+# Each value is matched whole, by bash: a grep would match any one line of it (a good first line let
+# the rest through), and under pipefail a `grep -q` that stops early can fail the pipe. The pattern sits
+# in a variable, unquoted on the right of =~, the form bash 3.2 and later read the same way.
+valid_sha() { local re='^[0-9a-f]{40}$'; [[ "$1" =~ $re ]]; }
+valid_digest() { local re='^[0-9a-f]{64}$'; [[ "$1" =~ $re ]]; }
+valid_image_tag() { local re='^camerata-test-image:[0-9a-f]{16}$'; [[ "$1" =~ $re ]]; }
+valid_arch() { local re='^[a-z0-9_]{3,12}$'; [[ "$1" =~ $re ]]; }
 # The test image manifest (#1449): exactly tag=, tar-sha256= and arch=, each well formed.
 image_manifest_read() { # file -> the three lines, or return 1
   local f="$1" l1 l2 l3
