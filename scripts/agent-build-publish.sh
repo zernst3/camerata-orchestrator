@@ -12,7 +12,7 @@
 # is a first round as before. A PR lookup that cannot be read stops the publish: it never falls back
 # to opening a second pull request.
 #
-# Environment: REPO ISSUE RUN_ID BASE MODEL START_SHA RESULT_JSON, and optionally PROVIDER
+# Environment: REPO ISSUE RUN_ID BASE MODEL START_SHA RESULT_JSON, and optionally PROVIDER and COST_JSON
 # (anthropic or openrouter; with openrouter MODEL is the deepseek/ slug), BUNDLE, SUMMARY,
 # AGENT_EXIT (claude's exit code; default 0), SMOKE (true: a smoke run, usage comment only),
 # WITHHELD (true: the key scan withheld the output; nothing is published) with WITHHELD_CAUSE
@@ -277,7 +277,7 @@ if [ "$agent_exit" -ne 0 ]; then
 fi
 
 {
-  "$here/agent-build-report.sh" "$RESULT_JSON" "$MODEL" "${PROVIDER:-anthropic}"
+  "$here/agent-build-report.sh" "$RESULT_JSON" "$MODEL" "${PROVIDER:-anthropic}" "${COST_JSON:-}"
   echo
   printf '%s' "$notes"
   echo

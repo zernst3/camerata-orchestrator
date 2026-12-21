@@ -41,7 +41,7 @@ run_gate() { # leaves exit status in $?; output in $base/out
   rm -rf "$base/outdir"
   ( cd "$base" && env REPO=o/r ISSUE="${ISSUE:-7}" ACTOR="${ACTOR:-zernst3}" TRIGGERING_ACTOR="${TRIGGERING:-zernst3}" \
       MODEL="${MODEL:-claude-sonnet-5-5}" BASE="${BASE:-feat/audit-report-export}" MAX_TURNS="${MAX_TURNS:-200}" \
-      MAX_BUDGET_USD="${BUDGET:-15}" SMOKE="${SMOKE:-false}" PROVIDER="${PROVIDER-anthropic}" OPENROUTER_MODEL="${OR_MODEL:-}" OUT_DIR="$base/outdir" "$S" ) > "$base/out" 2>&1
+      MAX_BUDGET_USD="${BUDGET:-15}" SMOKE="${SMOKE:-false}" MAX_COST_USD="${MAX_COST:-2}" PROVIDER="${PROVIDER-anthropic}" OPENROUTER_MODEL="${OR_MODEL:-}" OUT_DIR="$base/outdir" "$S" ) > "$base/out" 2>&1
 }
 LABELS='[{"name":"agent-build"},{"name":"refined"},{"name":"bug"}]'
 
@@ -110,6 +110,12 @@ BUDGET=$'15\n9999' run_gate && fail "multi-line budget accepted"
 BUDGET=50.01 run_gate && fail "budget over 50 accepted"
 BUDGET=0 run_gate && fail "zero budget accepted"
 BUDGET=50 run_gate || fail "budget 50 refused"
+# the real cost cap (openrouter runs): a plain amount above 0 and at most 10
+MAX_COST=10 run_gate || fail "max_cost_usd 10 refused"
+MAX_COST=10.01 run_gate && fail "max_cost_usd over 10 accepted"
+MAX_COST=0 run_gate && fail "max_cost_usd 0 accepted"
+MAX_COST=abc run_gate && fail "a non-number max_cost_usd accepted"
+MAX_COST=$'2\n9' run_gate && fail "multi-line max_cost_usd accepted"
 MAX_TURNS=$'5\n6' run_gate && fail "multi-line turns accepted"
 BASE=refs/heads/main run_gate && fail "refs/heads/main accepted"
 BASE=refs/heads/feat/audit-report-export run_gate && fail "refs/ prefix accepted"

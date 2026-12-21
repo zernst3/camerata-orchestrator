@@ -8,6 +8,7 @@
 #   ACTOR              github.actor, the account that dispatched the run
 #   TRIGGERING_ACTOR   github.triggering_actor (differs from ACTOR on a re-run by someone else)
 #   MODEL BASE MAX_TURNS MAX_BUDGET_USD   the dispatch inputs, validated here
+#   MAX_COST_USD       the real cost cap of an openrouter run (default 2, at most 10); see docs/AGENT_BUILDS.md
 #   PROVIDER           anthropic (default) or openrouter
 #   OPENROUTER_MODEL   a deepseek/ slug; required with openrouter, must be empty with anthropic
 #   OUT_DIR            folder to write brief.md into
@@ -68,6 +69,12 @@ case "$SMOKE" in true | false) ;; *) refuse "smoke must be true or false" ;; esa
 [[ "$MAX_BUDGET_USD" =~ ^[0-9]{1,3}(\.[0-9]{1,2})?$ ]] || refuse "max_budget_usd must be a plain dollar amount"
 if [ "$(awk -v b="$MAX_BUDGET_USD" 'BEGIN { print (b > 50 || b <= 0) ? 1 : 0 }')" -eq 1 ]; then
   refuse "max_budget_usd must be above 0 and at most 50"
+fi
+# The real cost cap (openrouter runs only use it): a plain amount above 0 and at most 10.
+MAX_COST_USD="${MAX_COST_USD:-2}"; one_line max_cost_usd "$MAX_COST_USD"
+[[ "$MAX_COST_USD" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]] || refuse "max_cost_usd must be a plain dollar amount"
+if [ "$(awk -v b="$MAX_COST_USD" 'BEGIN { print (b > 10 || b <= 0) ? 1 : 0 }')" -eq 1 ]; then
+  refuse "max_cost_usd must be above 0 and at most 10"
 fi
 # The base: a plain branch name, never a refs/ or heads/ spelling, never main, never with '..'.
 [[ "$BASE" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$ ]] || refuse "base '$BASE' is not a plain branch name"

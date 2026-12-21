@@ -65,9 +65,13 @@ on:
         type: boolean
         default: false
       max_budget_usd:
-        description: "Cap on the run's spend in USD (a soft cap: one response can pass it). Hard ceiling 50."
+        description: "Cap on the run's spend in USD (a soft cap: one response can pass it). Hard ceiling 50. For provider openrouter this is only Claude Code's own (wrong) estimate, set to 50 there: use max_cost_usd."
         type: number
         default: 15
+      max_cost_usd:
+        description: "Provider openrouter only: cap in USD on the cost metered at OpenRouter's prices (the run is stopped when it passes). Hard ceiling 10."
+        type: number
+        default: 2
 
 # Nothing is granted by default; each job names what it needs.
 permissions: {}
@@ -109,6 +113,7 @@ jobs:
           BASE: ${{ inputs.base }}
           MAX_TURNS: ${{ inputs.max_turns }}
           MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
+          MAX_COST_USD: ${{ inputs.max_cost_usd }}
           SMOKE: ${{ inputs.smoke }}
           OUT_DIR: ${{ runner.temp }}/brief
         run: ./scripts/agent-build-gate.sh
@@ -243,6 +248,17 @@ jobs:
           # may not have the script yet. The prompt tells the agent to run this copy.
           cp "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-precheck.sh" .agent-out/agent-build-precheck.sh
           git rev-parse HEAD > "${RUNNER_TEMP}/start-sha"
+      # Provider openrouter: the model's prices from OpenRouter's public list (no key is sent), or the
+      # pinned highest-price fallback. The log says which. A run never starts with no price.
+      - name: Read the model's prices
+        if: ${{ inputs.provider == 'openrouter' }}
+        env:
+          OPENROUTER_MODEL: ${{ inputs.openrouter_model }}
+          PRICES_FILE: ${{ runner.temp }}/agent-prices.json
+        run: |
+          curl -fsS --max-time 30 -o "${RUNNER_TEMP}/or-models.json" https://openrouter.ai/api/v1/models || echo "could not fetch the models list"
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-prices.sh" "${RUNNER_TEMP}/or-models.json" "$OPENROUTER_MODEL" \
+            "${GITHUB_WORKSPACE}/trusted/ci/agent-build/openrouter-prices.json" "$PRICES_FILE"
       # The one step that holds the key. `env -i` hands the agent process an empty environment plus
       # a short allow list, so no GITHUB_TOKEN or GH_TOKEN reaches its environment. That is NOT a
       # sandbox: the agent is the runner user with sudo and docker, so it can reach the job's
@@ -252,9 +268,13 @@ jobs:
       # Provider openrouter: claude talks to OpenRouter's Anthropic-compatible endpoint with a
       # DeepSeek model (docs/AGENT_BUILDS.md, "OpenRouter (DeepSeek)"). The OpenRouter key is read
       # into this step's env only for that provider, and the Anthropic key only for the other one.
-      # `--max-budget-usd` is still passed, but Claude Code prices by its own table for Anthropic
-      # models, so for an openrouter run the money cap is the OpenRouter key's own credit limit and
-      # the cost shown may be wrong; the OpenRouter dashboard is the source.
+      # Claude Code prices every token by its own Anthropic table, so its `--max-budget-usd` would
+      # stop a DeepSeek run at a made-up cost (#1323). For an openrouter run it is set to the ceiling
+      # (50) so it never decides, and the real cap is `max_cost_usd`: the step before this one reads
+      # the model's prices (scripts/agent-build-prices.sh), scripts/agent-build-progress.sh meters
+      # every message at them and sends SIGTERM to the process whose id is in STOP_PID_FILE when the
+      # metered cost passes the cap. That run ends with a non-zero exit, so it is red, and the usage
+      # comment says why. The OpenRouter key's own credit limit stays the last ceiling.
       #
       # Tools: Bash, Read, Edit, Write, Glob and Grep only (`--tools` removes every other built-in,
       # WebFetch and WebSearch included; `--disallowedTools` names those two again). Bash still has
@@ -293,11 +313,19 @@ jobs:
           STREAM_FILE: ${{ runner.temp }}/agent-stream.jsonl
           STDERR_FILE: ${{ runner.temp }}/agent-stderr.txt
           STATUS_FILE: ${{ runner.temp }}/agent-exit-code
+          STOP_PID_FILE: ${{ runner.temp }}/agent-stop-pid
+          AGENT_COST_FILE: ${{ runner.temp }}/agent-cost.json
+          MAX_COST_USD: ${{ inputs.max_cost_usd }}
           # The run's time limit in minutes: the one place the number lives.
           AGENT_LIMIT_MINUTES: "150"
         run: |
           set +e
           if [ "$PROVIDER" = openrouter ]; then
+            # The real meter and cap (see the comment above): the progress script reads these.
+            export AGENT_PRICES_FILE="${RUNNER_TEMP}/agent-prices.json" AGENT_COST_CAP_USD="$MAX_COST_USD"
+            export AGENT_STOP_PID_FILE="$STOP_PID_FILE" AGENT_COST_FILE
+            # Claude Code's own estimate never stops an openrouter run: the ceiling (smoke keeps 1).
+            if [ "$SMOKE" != true ]; then MAX_BUDGET_USD=50; fi
             # The gate has already checked the slug (deepseek/..., no spaces or quotes).
             MODEL_NAME="DeepSeek via OpenRouter (${OPENROUTER_MODEL})"
             MODEL_TEXT="$MODEL_NAME"
@@ -363,6 +391,9 @@ jobs:
           fi
           CARGO_ENV=()
           while IFS= read -r line; do CARGO_ENV+=("$line"); done <<< "$CARGO_ENV_TEXT"
+          # The shell writes its own process id and then becomes `timeout`, so the id in STOP_PID_FILE is
+          # timeout's: it passes a SIGTERM on to claude.
+          bash -c 'echo "$$" > "$0"; exec "$@"' "$STOP_PID_FILE" \
           timeout --signal=INT --kill-after=60 "${AGENT_LIMIT_MINUTES}m" \
           env -i \
             PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb \
@@ -402,6 +433,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           OUT: ${{ runner.temp }}/agent-out
           RESULT_JSON: ${{ runner.temp }}/agent-result.json
+          COST_FILE: ${{ runner.temp }}/agent-cost.json
           STDERR_FILE: ${{ runner.temp }}/agent-stderr.txt
           EXIT_CODE_FILE: ${{ runner.temp }}/agent-exit-code
         run: |
@@ -498,6 +530,7 @@ jobs:
           BUNDLE: ${{ runner.temp }}/agent-out/agent.bundle
           SUMMARY: ${{ runner.temp }}/agent-out/pr-summary.md
           RESULT_JSON: ${{ runner.temp }}/agent-out/result.json
+          COST_JSON: ${{ runner.temp }}/agent-out/cost.json
         run: |
           git config user.name "$("${GITHUB_WORKSPACE}/trusted/scripts/agent-build-trailer.sh" author-name "$PROVIDER" "$MODEL")"
           [ -n "$(git config user.name)" ] || { echo "the commit author name could not be built" >&2; exit 1; }
