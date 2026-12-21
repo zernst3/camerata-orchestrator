@@ -95,7 +95,7 @@ cmp "$base/result.json" "$base/old-shape.json" || fail "the result file differs 
 report="$("$here/agent-build-report.sh" "$base/result.json" claude-sonnet-5-5)" || fail "the usage report could not read it"
 echo "$report" | grep -q -F -- "- Turns: 12" || fail "the report lost the turns: $report"
 echo "$report" | grep -q -F -- "- Output tokens: 20" || fail "the report lost the tokens: $report"
-echo "$report" | grep -q -F -- "- Cost (USD, client estimate): 0.4321" || fail "the report lost the cost: $report"
+echo "$report" | grep -q -F -- "0.4321" && fail "the report carries the cost: $report"
 
 # the last result event wins; a stream with no result writes no file; junk lines print nothing
 printf '%s\n%s\n' '{"type":"result","subtype":"error_max_turns","num_turns":1,"total_cost_usd":0}' "$RESULT" | "$PROGRESS" "$base/r2.json" > "$base/o2.txt"

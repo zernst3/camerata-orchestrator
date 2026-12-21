@@ -33,6 +33,9 @@
 #      FIRST_BASE, where the gate lands it.
 # Then (g): issues labelled queue:night, refined and agent-build with no open agent PR and no running
 # build are dispatched as first rounds, lowest rank:<n> label first, then by issue number.
+# Round limit (#1530): MAX_ROUNDS is 3. A brief for round 4 is never written: the issue gets
+# autopilot-hold and cloud, and moves to a subscription session. The cloud label also means no first
+# round, no brief and no fix round from this script; an issue with both cloud and agent-build is held.
 # A step already done twice for the same head (counted from runs and comments) labels the issue
 # autopilot-hold instead of a third time; so do a leak string in a brief and a review that ends
 # with no comment.
@@ -54,11 +57,12 @@ OWNER="${OWNER:-zernst3}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 MAX_BUILDS="${MAX_BUILDS:-4}"
 NIGHT_PAID_CAP="${NIGHT_PAID_CAP:-25}"
-MAX_ROUNDS="${MAX_ROUNDS:-6}"
+MAX_ROUNDS="${MAX_ROUNDS:-3}"
 FIRST_BASE="${FIRST_BASE:-feat/audit-report-export}"
 PRECHECK="${PRECHECK:-$here/agent-build-precheck.sh}"
 BOT='github-actions[bot]'
 HOLD=autopilot-hold
+CLOUD=cloud # an issue with this label runs in a subscription session: the autopilot builds nothing for it
 start_marker='<!-- prereview-fixes:start -->'
 end_marker='<!-- prereview-fixes:end -->'
 zwsp="$(printf '\342\200\213')"
@@ -131,6 +135,21 @@ hold() { # issue reason
   gh api -X POST "repos/$REPO/labels" -f "name=$HOLD" -f color=b60205 > /dev/null 2>&1 || true
   write_api "label #$1 $HOLD: $2" -X POST "repos/$REPO/issues/$1/labels" -f "labels[]=$HOLD"
 }
+# The round limit (#1530): the issue goes to a subscription session, so it carries cloud as well as the hold.
+hold_cloud() { # issue reason
+  hold "$1" "$2"
+  if [ "$dry" = 1 ]; then say "DRY would label #$1 $CLOUD: moves to a subscription session"; return 0; fi
+  gh api -X POST "repos/$REPO/labels" -f "name=$CLOUD" -f color=5319e7 > /dev/null 2>&1 || true
+  write_api "label #$1 $CLOUD: $2" -X POST "repos/$REPO/issues/$1/labels" -f "labels[]=$CLOUD"
+}
+# True when the issue file (the issue as GitHub returns it) carries the cloud label.
+issue_is_cloud() { jq -e 'any(.labels[]?; .name == "'"$CLOUD"'")' "$1" > /dev/null 2>&1; }
+# True when a ",a,b,"-style label list carries both cloud and agent-build (refused: a story runs in one place).
+cloud_and_build() { # labels
+  case "$1" in *,"$CLOUD",*) ;; *) return 1 ;; esac
+  case "$1" in *,agent-build,*) return 0 ;; esac
+  return 1
+}
 # A check is dispatched through the REST endpoint by file name, never with `gh workflow run`: the CLI
 # finds a workflow by name only on the default branch, and script-tests.yml and ui-checks.yml live
 # on the integration branch, not on main (every such dispatch failed on 2026-12-19).
@@ -186,6 +205,7 @@ reviews_of() { # pr: that PR's review runs as {status, created_at, m}
 # A fix round for an issue: openrouter, on the PR's own branch, under MAX_BUILDS, never a third time
 # for the same head.
 fix_round() { # issue branch head-date why
+  if issue_is_cloud "$pw/issue.json"; then say "#$1: carries $CLOUD; no fix round"; return 1; fi
   if [ -z "$build_model" ]; then say "#$1: no fix round: AGENT_OPENROUTER_MODEL is not a deepseek/ slug"; return 1; fi
   if [ "$busy" -ge "$MAX_BUILDS" ]; then say "#$1: fix round waits ($busy builds running, MAX_BUILDS $MAX_BUILDS)"; return 1; fi
   local done_before
@@ -296,6 +316,7 @@ item_paid() { # comment-body-file
 # <sha9>)`. Returns 0 when the brief is in place (written now or already there), 1 otherwise.
 write_brief() { # issue pr head branch
   local n first heading same
+  if issue_is_cloud "$pw/issue.json"; then say "#$1: carries $CLOUD; no brief and no fix round"; return 1; fi
   if [ "$(jq -r '.user.login // ""' "$pw/issue.json")" != "$OWNER" ]; then say "#$1: not opened by $OWNER, so no brief is written"; return 1; fi
   jq -r '.body // ""' "$pw/issue.json" > "$pw/old.md"
   # Written once per PR and head: the first line, or (when a later pre-review block was put above it)
@@ -311,7 +332,7 @@ write_brief() { # issue pr head branch
   n=$((${n:-1} + 1))
   [ "$n" -ge 2 ] || n=2
   # A cap per story: every new head resets the per-head counts, so the rounds themselves are capped.
-  if [ "$n" -gt "$MAX_ROUNDS" ]; then hold "$1" "ROUND $n for PR $2 would pass MAX_ROUNDS $MAX_ROUNDS"; return 1; fi
+  if [ "$n" -gt "$MAX_ROUNDS" ]; then hold_cloud "$1" "ROUND $n for PR $2 would pass MAX_ROUNDS $MAX_ROUNDS"; return 1; fi
   heading="## ROUND $n FIXES for PR $2 (autopilot, head ${3:0:9})"
   {
     echo "$heading"
@@ -394,6 +415,7 @@ process_pr() { # issue pr branch head base
   labels="$(jq -r '[.labels[].name] | join(",")' "$pw/issue.json")" || { say "PR $pr: labels of #$i unreadable; skipped"; return; }
   labels=",$labels,"
   case "$labels" in *,needs-po,* | *,prereview-stuck,* | *,$HOLD,*) say "PR $pr (#$i): held by a label; skipped"; return ;; esac
+  if cloud_and_build "$labels"; then hold "$i" "the issue carries both $CLOUD and agent-build; remove one"; return; fi
   if issue_building "$i"; then say "PR $pr (#$i): a build is queued or running; waits"; return; fi
   api_get "repos/$REPO/commits/$head" "$pw/commit.json" || { say "PR $pr: head commit unreadable; skipped"; return; }
   head_date="$(jq -r '.commit.committer.date // ""' "$pw/commit.json")"
@@ -583,6 +605,7 @@ if api_list "repos/$REPO/issues?state=open&labels=queue%3Anight,refined,agent-bu
     case "$labels" in *,needs-po,* | *,prereview-stuck,* | *,$HOLD,*) continue ;; esac
     if jq -e --arg p "agent/$i-" 'any(.[]; .head.ref | startswith($p))' "$work/pulls.json" > /dev/null; then continue; fi
     if issue_building "$i"; then continue; fi
+    if cloud_and_build "$labels"; then hold "$i" "the issue carries both $CLOUD and agent-build; remove one"; continue; fi
     if [ -z "$build_model" ]; then say "#$i: no first round: AGENT_OPENROUTER_MODEL is not a deepseek/ slug"; continue; fi
     if [ "$busy" -ge "$MAX_BUILDS" ]; then say "#$i: first round waits ($busy builds running, MAX_BUILDS $MAX_BUILDS)"; continue; fi
     if [ "$(builds_on_base "$i" "$FIRST_BASE" "$since24")" -ge 2 ]; then hold "$i" "two first rounds in 24 hours opened no PR"; continue; fi

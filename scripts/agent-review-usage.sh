@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints the token and cost comment for a review run: sums every result-*.json in a folder (one per
+# Prints the token usage comment (tokens only, no cost) for a review run: sums every result-*.json in a folder (one per
 # agent session) and the result.json the key scan leaves when it withholds a run, and hands the sum
 # to agent-build-report.sh.
 #
