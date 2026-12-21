@@ -14508,6 +14508,18 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
   four with classic always-shown scrollbars (15px less room); both are click-through tests with the
   scrollbar state forced. The Headline text keeps the cell's 4px padding (chorale draws a 2px outline
   on a clicked cell, and the text stays under its header).
+- **Fallback font.** The widths above are measured in Inter. A machine without Inter (the Linux test
+  image has only DejaVu Sans, Noto CJK and Noto Color Emoji) would draw the page in DejaVu Sans, which
+  sets 4 to 12 percent wider: headers such as "Stage 2 why" and "Confidence" were cut, "Unresolved" and
+  "Confirmed" broke mid word and an ordinary headline took four lines at 1440. The stylesheet names
+  "Camerata Sans Fallback" after "Inter" and before `system-ui`: two `@font-face` rules that read
+  `local("DejaVu Sans")` at `size-adjust: 92%` (weights up to 549) and `local("DejaVu Sans Bold")` at
+  86% (550 and up), which bring DejaVu's widths to Inter's or just under. Buttons do not inherit the
+  page's font, so `.review-table button` names `-apple-system`, `BlinkMacSystemFont`, the fallback,
+  then `system-ui`. A machine with Inter, or without DejaVu Sans (a stock Mac), never uses the fallback
+  and draws as before. A
+  gallery unit test pins the faces and both orders; the click-throughs in `review_one_table` check the
+  layout itself.
 - **Back.** `JumpOrigin` (row level, in `TreeHost`) and `LaneOrigin` (the lane a door left, kept by
   the shell in `review_shell.rs`).
 - **Wire.** `DuplicateView.group_id` and `MergedIntoView.rule_id` and `.group_id` are additive,

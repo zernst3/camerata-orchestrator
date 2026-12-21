@@ -418,3 +418,67 @@ fn a_decided_row_and_an_unresolved_row_read_differently() {
     assert!(html.contains("dec-decided"));
     assert!(html.contains("dec-unresolved"));
 }
+
+/// The review tables' widths are sized for Inter (and the Mac's SF, which draws about the same).
+/// Where neither is installed and DejaVu Sans is (the pinned Linux test image), the text falls back
+/// to DejaVu faces scaled to Inter's widths, before `system-ui`, so a column holds the same words
+/// there (#1137). The Mac has no DejaVu, so it skips the face and draws as before.
+#[test]
+fn without_inter_the_text_falls_back_to_dejavu_scaled_to_inter_before_system_ui() {
+    // Read the rules only: a comment that names a font must not count as the rule naming it.
+    let css: String = GLOBAL_CSS
+        .split("/*")
+        .enumerate()
+        .map(|(i, part)| {
+            if i == 0 {
+                part
+            } else {
+                part.split_once("*/").map_or("", |(_, rest)| rest)
+            }
+        })
+        .collect();
+    let faces: Vec<&str> = css
+        .split("@font-face")
+        .skip(1)
+        .map(|f| f.split('}').next().unwrap_or(""))
+        .filter(|f| f.contains("\"Camerata Sans Fallback\""))
+        .collect();
+    for local in ["local(\"DejaVu Sans\")", "local(\"DejaVu Sans Bold\")"] {
+        let face = faces
+            .iter()
+            .find(|f| f.contains(local))
+            .unwrap_or_else(|| panic!("no fallback face reads {local}: {faces:?}"));
+        assert!(face.contains("size-adjust:"), "{local} is scaled: {face}");
+    }
+    let order = |rule: &str, names: &[&str]| {
+        let at: Vec<usize> = names
+            .iter()
+            .map(|n| {
+                rule.find(n)
+                    .unwrap_or_else(|| panic!("{n} is not in {rule}"))
+            })
+            .collect();
+        assert!(
+            at.windows(2).all(|w| w[0] < w[1]),
+            "{names:?} in that order: {rule}"
+        );
+    };
+    let body = css
+        .split('}')
+        .find(|r| r.contains("font-family: \"Inter\""))
+        .expect("the body font");
+    order(
+        body,
+        &["\"Inter\"", "\"Camerata Sans Fallback\"", "system-ui"],
+    );
+    // A button does not inherit the page's font (Chrome gives it system-ui): the review table's
+    // buttons name SF first, then the fallback, then system-ui.
+    let button = css
+        .split('}')
+        .find(|r| r.contains(".review-table button"))
+        .expect("a rule for the review table's buttons");
+    order(
+        button,
+        &["-apple-system", "\"Camerata Sans Fallback\"", "system-ui"],
+    );
+}

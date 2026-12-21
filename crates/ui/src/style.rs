@@ -107,6 +107,23 @@ pub const GLOBAL_CSS: &str = r#"
 
 * { box-sizing: border-box; }
 
+/* Metric fallback for machines without Inter (the Linux test image and many
+   Linux desktops carry only DejaVu Sans, which sets about 4 to 12 percent wider).
+   DejaVu is scaled to Inter's widths so the review tables keep their columns and
+   headers whole. A machine with Inter never reaches these faces. */
+@font-face {
+  font-family: "Camerata Sans Fallback";
+  src: local("DejaVu Sans");
+  font-weight: 100 549;
+  size-adjust: 92%;
+}
+@font-face {
+  font-family: "Camerata Sans Fallback";
+  src: local("DejaVu Sans Bold");
+  font-weight: 550 900;
+  size-adjust: 86%;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -120,8 +137,8 @@ html, body {
   background: radial-gradient(circle at center, #242220 0%, #121110 100%);
   color: var(--ink);
   /* Sans body: Inter; title + mono: Courier Prime (industrial monospace). */
-  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont,
-               "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: "Inter", "Camerata Sans Fallback", system-ui, -apple-system,
+               BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   line-height: 1.5;            /* let the body breathe */
@@ -7288,6 +7305,12 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
    upper-case headers), so its default widths fit the lane beside the pane (#1137). A header is never
    cut: its column is as wide as the whole label. */
 .review-table table { font-size: 12px; min-width: var(--review-min-width, 666px); }
+/* Buttons take the system font, not the body's. Keep the Mac's system font first,
+   then the scaled DejaVu fallback ahead of the generic system face, so the Ask
+   cell fits on Linux. */
+.review-table button {
+  font-family: -apple-system, BlinkMacSystemFont, "Camerata Sans Fallback", system-ui, sans-serif;
+}
 /* A badge or a chip is never followed by an ellipsis drawn by its cell (it read as a stray dot). */
 .review-table td { text-overflow: clip !important; }
 /* Stage 2 is the one text cell that may end in an ellipsis (its full text is the hover): its own block
