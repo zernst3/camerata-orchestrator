@@ -2,7 +2,14 @@
 # The merge gate (.github/workflows/agent-merge-gate.yml): lands approved agent PRs on the
 # integration branch with no Mac step (docs/AGENT_BUILDS.md, "Merge gate (GitHub)").
 #
-# One run:
+# Two phases, so that no job waits for the checks (#1525). Every run first FINISHES: it reads each
+# `feat/gate-*` branch on origin and, for a batch this gate started, does steps 6 and 7 or waits. A
+# dispatched run that found no batch of this gate then STARTS one (steps 1 to 5) and exits. Runs are
+# started by a dispatch (the autopilot, or the owner from the Actions tab), by the completion of any of
+# the three checks on a gate branch (workflow_run) and by a schedule (the backstop); only a dispatch may
+# start a new batch, and only the owner may dispatch.
+#
+# The start:
 #   1. Reads the open PRs and keeps the ready ones: head `agent/<issue>-...` in this repository,
 #      opened by the Actions bot, base the integration branch or an older round of the same story
 #      (`agent/<issue>-...`), no hold label on the PR or its issue (the issue opened by the owner),
@@ -25,25 +32,34 @@
 #      the secret AUTOPILOT_LEAK_EXTRA (one extended regex, case-insensitive; empty fails closed). A hit
 #      drops the PR and holds its issue; the matched text is never printed. The squash is authored and
 #      committed by the Actions bot, so no name the agent chose reaches the commit's author either.
-#   5. Reads the workflow's own state (the in-flight stop, below), records the branch for the cleanup
-#      step, pushes the batch tip to a NEW branch `feat/gate-<sha12>` (never forced, never reused) and
-#      dispatches the full CI, UI checks and Script tests on it, then waits for all three (GATE_WAIT_MINUTES,
-#      240: most of a gate's wall time is the runner queue). A green CI run must be the full suite,
-#      never the light set.
-#   6. Green: runs every readiness rule of step 1 again on a fresh read of each PR (its labels, its
-#      issue, its comments, its head: a hold label or a later paid CHANGES during the wait stops it; an
-#      unreadable answer is read once more after GATE_RETRY_SECONDS before it counts as moved),
-#      reads the workflow's state again and fast-forwards the integration branch to that exact sha with
-#      a plain push. If the branch or a head moved or a PR is no longer ready, it starts over on the
-#      new tip, at most twice. A push refused while the branch did not move stops the run. Each PR is
-#      then closed with a comment naming its commit, and older open rounds of the same story (the
-#      same issue number exactly) are closed as superseded. Red: a comment on each PR (with the failing
-#      jobs). Red or timed out: the gate branch's runs still going are cancelled, the run is red, nothing
-#      reaches the integration branch. A timeout leaves a `Merge gate: timeout` comment per PR; the
-#      autopilot waits an hour before it starts the gate for that head again, and the gate holds a head
-#      after GATE_MAX_TIMEOUTS (2) timeouts.
-#   7. The gate branch is deleted on every exit after its push (landed, red, timeout, a restart, a
-#      refused dispatch or push); the workflow's last step deletes it after a cancel or a timeout.
+#   5. Records the batch on the gate head itself (record_state: the integration branch sha, each PR and
+#      its head, the restart count), reads the workflow's own state (the in-flight stop, below), records
+#      the branch for the cleanup step, pushes the batch tip to a NEW branch `feat/gate-<sha12>` (never
+#      forced, never reused), dispatches the full CI, UI checks and Script tests on it and exits.
+#
+# The finish, for each gate branch (read_state: a branch that does not hold a batch this gate started is
+# left alone):
+#   6. Reads the three checks at the gate head once. One still running (or not yet listed) before the
+#      deadline (GATE_WAIT_MINUTES, 240, from the gate head's commit time): nothing is written, the
+#      next finish run looks again. A green CI run must be the full suite, never the light set.
+#   7. Green: runs every readiness rule of step 1 again on a fresh read of each PR (its labels, its
+#      issue, its comments, its head: a hold label or a later paid CHANGES while the checks ran stops it;
+#      an unreadable answer is read once more after GATE_RETRY_SECONDS before it counts as moved), reads
+#      the workflow's state again, checks that each squash commit is exactly the squash of its PR's head
+#      and passes the name check now (check_content) and fast-forwards the integration branch to that
+#      exact sha with a plain push. If the branch or a head moved or a PR is no longer ready, it starts
+#      over on the new tip, at most twice per batch (the count is carried on the new gate head). A push
+#      refused while the branch did not move stops the run. Each PR is then closed with a comment naming
+#      its commit, and older open rounds of the same story (the same issue number exactly) are closed as
+#      superseded. A gate head already on the integration branch was landed: only the PRs still open are
+#      closed, so a second finish run for one head writes nothing. Red: a comment on each PR (with the
+#      failing jobs). Red or past the deadline: the gate branch's runs still going are cancelled, the run
+#      is red, nothing reaches the integration branch. A timeout leaves a `Merge gate: timeout` comment
+#      per PR; the autopilot waits an hour before it starts the gate for that head again, and the gate
+#      holds a head after GATE_MAX_TIMEOUTS (2) timeouts.
+#   8. The gate branch is deleted on every end of a batch (landed, red, timeout, a restart, a refused
+#      dispatch or push); the workflow's last step deletes one whose checks were never dispatched (a
+#      cancel or a timeout of the start). A branch whose checks were dispatched is left to the finish.
 #
 # In-flight stop: GATE is read when a run starts and the job token cannot read repository variables,
 # so a run in flight is stopped by disabling the workflow (gh workflow disable agent-merge-gate.yml);
@@ -52,14 +68,14 @@
 #
 # Never pushes a sha whose three checks it did not see green, never forces, never comments the
 # matched name. Any GitHub answer that fails or does not parse refuses that PR (or, for the PR list,
-# the whole run). DRY=true squashes locally and prints the plan; it pushes, dispatches and writes
-# nothing.
+# the whole run). DRY=true squashes locally, prints the plan and says what it would do with a batch
+# in flight; it pushes, dispatches and writes nothing.
 #
-# Environment: GATE (must be `on`, unless DRY), GH_TOKEN (the job's token: contents, actions,
-# pull-requests, issues and statuses write), REPO, ACTOR and TRIGGERING_ACTOR (both must be OWNER),
-# AUTOPILOT_LEAK_EXTRA, GATE_MAX_BATCH (4), GATE_WAIT_MINUTES (240), GATE_POLL_SECONDS (60),
-# GATE_MAX_TIMEOUTS (2), GATE_RETRY_SECONDS (20), GATE_MARKER_HOURS (24), GATE_BRANCHES_FILE, GATE_CLEANUP,
-# GATE_BUDGET_MINUTES (330: no attempt starts that could outrun the job), RUN_URL, DRY, OWNER
+# Environment: GATE (must be `on`, unless DRY), GATE_EVENT (workflow_dispatch, the default;
+# workflow_run; schedule), GH_TOKEN (the job's token: contents, actions, pull-requests, issues and
+# statuses write), REPO, ACTOR and TRIGGERING_ACTOR (both must be OWNER for a dispatch),
+# AUTOPILOT_LEAK_EXTRA, GATE_MAX_BATCH (4), GATE_WAIT_MINUTES (240), GATE_MAX_TIMEOUTS (2),
+# GATE_RETRY_SECONDS (20), GATE_MARKER_HOURS (24), GATE_BRANCHES_FILE, GATE_CLEANUP, RUN_URL, DRY, OWNER
 # (zernst3), FEAT (feat/audit-report-export). Runs in a checkout whose `origin` is this repository.
 # Tested by scripts/test-agent-merge-gate.sh (gh stubbed, git real against a local origin). Bash 3.2.
 
@@ -73,8 +89,6 @@ REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 FEAT="${FEAT:-feat/audit-report-export}"
 MAX_BATCH="${GATE_MAX_BATCH:-4}"
 WAIT_MINUTES="${GATE_WAIT_MINUTES:-240}"
-POLL="${GATE_POLL_SECONDS:-60}"
-BUDGET_MINUTES="${GATE_BUDGET_MINUTES:-330}"
 MAX_RESTARTS=2
 MAX_TIMEOUTS="${GATE_MAX_TIMEOUTS:-2}"
 RETRY_PAUSE="${GATE_RETRY_SECONDS:-20}"
@@ -87,7 +101,6 @@ CHECKS="ci.yml ui-checks.yml script-tests.yml"
 LIGHT_JOB='Changed crate tests (light set)'
 footer='🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 zwsp="$(printf '\342\200\213')"
-started="$(date +%s)"
 
 case "${DRY:-false}" in
   true | 1) dry=1 ;;
@@ -103,14 +116,22 @@ fi
 die() { echo "agent-merge-gate: $*" >&2; exit 1; }
 [ -n "${GH_TOKEN:-}" ] || die "no token; failing closed"
 [[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "REPO is not owner/name"
-if [ "$cleanup_mode" = 0 ]; then
+# The event that started the run. A dispatch (the owner's, or the autopilot's with the owner's token)
+# may start a new batch; a check finishing (workflow_run) or the schedule only finishes the batches a
+# dispatched run started, so it needs no owner: what it can land, an owner's run built and the checks
+# passed, and it reads that from git and GitHub, never from the event.
+start_new=0
+case "${GATE_EVENT:-workflow_dispatch}" in
+  workflow_dispatch) start_new=1 ;;
+  workflow_run | schedule) ;;
+  *) [ "$cleanup_mode" = 1 ] || die "GATE_EVENT must be workflow_dispatch, workflow_run or schedule" ;;
+esac
+if [ "$cleanup_mode" = 0 ] && [ "$start_new" = 1 ]; then
   [ "${ACTOR:-}" = "$OWNER" ] && [ "${TRIGGERING_ACTOR:-}" = "$OWNER" ] \
     || die "only $OWNER may run the gate (actor '${ACTOR:-}', triggering actor '${TRIGGERING_ACTOR:-}')"
 fi
 [[ "$MAX_BATCH" =~ ^[1-8]$ ]] || die "GATE_MAX_BATCH must be 1 to 8"
 [[ "$WAIT_MINUTES" =~ ^[0-9]{1,3}$ ]] || die "GATE_WAIT_MINUTES must be a whole number"
-[[ "$POLL" =~ ^[0-9]{1,4}$ ]] || die "GATE_POLL_SECONDS must be a whole number"
-[[ "$BUDGET_MINUTES" =~ ^[0-9]{1,4}$ ]] || die "GATE_BUDGET_MINUTES must be a whole number"
 [[ "$MAX_TIMEOUTS" =~ ^[1-9]$ ]] || die "GATE_MAX_TIMEOUTS must be 1 to 9"
 [[ "$RETRY_PAUSE" =~ ^[0-9]{1,3}$ ]] || die "GATE_RETRY_SECONDS must be a whole number"
 [ "$cleanup_mode" = 1 ] || [ -n "${AUTOPILOT_LEAK_EXTRA:-}" ] || die "the secret AUTOPILOT_LEAK_EXTRA is empty, so the name check cannot run; nothing landed"
@@ -224,10 +245,52 @@ gate_comment() { # pr head result text-file
   comment "$1" "$work/gc-$1.md" "comment on PR $1 ($3)"
 }
 
+# --- the name check: what would land, matched against AUTOPILOT_LEAK_EXTRA ---
+# The text it reads from a diff (git diff arguments: --cached for a squash in progress, or two commits):
+# every file name (old and new: renames are split into a delete and an add) and every added line. Added
+# lines are found by position, not by pattern: a file's header runs from `diff --git` to its first `@@`,
+# and after that a line that starts with `+` is content, whatever follows the `+` (a line of the file
+# that itself starts with `++ ` included). Binary files are diffed as text.
+name_text() { # git diff arguments
+  git diff --no-renames --name-only -z "$@" | tr '\0' '\n'
+  git diff --no-renames --text -U0 "$@" | awk '/^diff --git / { h = 1; next } /^@@/ { h = 0; next } !h && /^\+/ { print substr($0, 2) }'
+}
+# Exit 0 when the pattern matches the file. Exit 1 of grep is "no match"; anything else is a hit too.
+name_hit() { # file
+  grep -i -E -- "$AUTOPILOT_LEAK_EXTRA" "$1" > /dev/null 2>&1
+  [ $? -ne 1 ]
+}
+
+# --- the recorded batch: what a start pushed, on the gate head itself ---
+# The last squash commit (the gate head) ends with these lines, written only here (the same lines copied
+# from an agent's commits are dropped when its squash message is made):
+#   Merge-Gate-Base: <the integration branch sha the batch was built on>
+#   Merge-Gate-PR: <number> <head sha>       one per PR, in the order of the squash commits
+#   Merge-Gate-Restart: <how many times this gate started over to get here>
+# They are part of the commit, so of the sha the checks ran on: nothing can change them without changing
+# the head. A finish run reads them with git alone (read_state), never from a PR comment.
+record_state() {
+  local n head commit issue last
+  cp "$work/msg-$(tail -n 1 "$work/batch.txt" | cut -d' ' -f1).txt" "$work/tip-msg.txt" || return 1
+  # Joined to a trailer block when the message ends with one, so that block stays the last paragraph.
+  last="$(tail -n 1 "$work/tip-msg.txt")"
+  [[ "$last" =~ ^[A-Za-z0-9-]+:\  ]] || echo >> "$work/tip-msg.txt"
+  echo "Merge-Gate-Base: $tip" >> "$work/tip-msg.txt"
+  while read -r n head commit issue; do echo "Merge-Gate-PR: $n $head" >> "$work/tip-msg.txt"; done < "$work/batch.txt"
+  echo "Merge-Gate-Restart: $restart" >> "$work/tip-msg.txt"
+  git commit -q --amend -F "$work/tip-msg.txt" > /dev/null 2>&1 || { say "the gate head could not record its batch"; return 1; }
+}
+
 if [ "$cleanup_mode" = 1 ]; then
-  # The workflow's last step: drop every gate branch this run recorded (it may be gone already).
+  # The workflow's last step: drop every gate branch this run recorded (it may be gone already), but
+  # not one whose checks it dispatched: that one is handed to the finish runs.
   [ -n "$BRANCHES_FILE" ] && [ -s "$BRANCHES_FILE" ] || { echo "agent-merge-gate: no gate branch to clean up"; exit 0; }
-  while read -r br sha; do [ -n "${br:-}" ] && drop_branch "$br" "${sha:-}"; done < "$BRANCHES_FILE"
+  cp "$BRANCHES_FILE" "$work/branches.txt" || exit 1
+  while read -r br sha mark; do
+    [ -n "${br:-}" ] && [ -z "${mark:-}" ] || continue
+    if grep -qxF "$br ${sha:-} started" "$work/branches.txt"; then say "$br: its checks were dispatched; a finish run takes it"; continue; fi
+    drop_branch "$br" "${sha:-}"
+  done < "$work/branches.txt"
   finish 0
 fi
 
@@ -423,21 +486,14 @@ build_batch() {
       echo "${title:-Agent PR $n} (PR $n)"
       echo
       echo "Squashed by the merge gate from $ref at $head."
-      commits="$(git log --format='%(trailers:only,unfold)' "$range" | grep -v '^[[:space:]]*$' | awk '!seen[$0]++')"
+      # A copied line that looks like the gate's own state (Merge-Gate-...) is dropped: only the gate
+      # writes those, on the gate head (record_state).
+      commits="$(git log --format='%(trailers:only,unfold)' "$range" | grep -v '^[[:space:]]*$' | grep -v -i '^merge-gate-' | awk '!seen[$0]++')"
       [ -z "$commits" ] || { echo; printf '%s\n' "$commits"; }
     } > "$work/msg-$n.txt"
-    # The name check: every file name (old and new: renames are split into a delete and an add), every
-    # added line and the whole message. Added lines are found by position, not by pattern: a file's
-    # header runs from `diff --git` to its first `@@`, and after that a line that starts with `+` is
-    # content, whatever follows the `+` (a line of the file that itself starts with `++ ` included).
-    # Binary files are diffed as text. Exit 1 of grep is "no match"; anything else is a hit.
-    {
-      git diff --cached --no-renames --name-only -z | tr '\0' '\n'
-      git diff --cached --no-renames --text -U0 | awk '/^diff --git / { h = 1; next } /^@@/ { h = 0; next } !h && /^\+/ { print substr($0, 2) }'
-      cat "$work/msg-$n.txt"
-    } > "$work/added-$n.txt"
-    grep -i -E -- "$AUTOPILOT_LEAK_EXTRA" "$work/added-$n.txt" > /dev/null 2>&1
-    if [ $? -ne 1 ]; then
+    # The name check (name_text, name_hit): the squash's file names and added lines, and its message.
+    { name_text --cached; cat "$work/msg-$n.txt"; } > "$work/added-$n.txt"
+    if name_hit "$work/added-$n.txt"; then
       git reset -q --hard HEAD > /dev/null 2>&1
       say "PR $n: the name check found a name that must not appear in this repository; dropped and held"
       printf 'The name check found a name that must not appear in this public repository in the changes or the commit messages of PR %s. Nothing was pushed. The owner removes it and lifts the hold.\n' "$n" > "$work/leak.md"
@@ -458,85 +514,217 @@ build_batch() {
     batch="${batch:+$batch }$n"
     picked=$((picked + 1))
   done < "$work/pick.txt"
+  # The batch is recorded on its own head, where a later run reads it (record_state).
+  if [ -n "$batch" ]; then record_state || return 1; fi
   gate_sha="$(git rev-parse HEAD)"
 }
 
-# --- the three checks at the gate sha: green, red or timeout; writes $work/checks.md ---
-wait_checks() { # sha branch cap-seconds
-  local sha="$1" br="$2" deadline=$(($(date +%s) + $3)) f st all red
-  while :; do
-    if api_runs "repos/$REPO/actions/runs?head_sha=$sha&per_page=100" "$work/runs.json"; then
-      all=1; red=""; : > "$work/checks.md"
-      for f in $CHECKS; do
-        # The API filters by sha already; the sha and the branch are matched here again all the same.
-        st="$(jq -r --arg f "$f" --arg br "$br" --arg sha "$sha" '[.[] | select((.path // "" | split("/") | last | split("@") | first) == $f
-            and .head_branch == $br and .head_sha == $sha)]
-          | sort_by(.created_at, .id) | last | if . == null then "missing" elif .status != "completed" then "running"
-            else (.conclusion // "unknown") + " " + (.id | tostring) + " " + (.html_url // "") end' "$work/runs.json")"
-        case "$st" in
-          missing | running) all=0; echo "- $f: $st" >> "$work/checks.md" ;;
-          success\ *)
-            if [ "$f" = ci.yml ]; then
-              # The full suite, never the light set: the light job must not have run green. Jobs that
-              # cannot be read are asked for again on the next poll (never read as green).
-              if ! api_get "repos/$REPO/actions/runs/$(echo "$st" | cut -d' ' -f2)/jobs?per_page=100" "$work/jobs.json" \
-                || ! jq -e '(.jobs | type) == "array"' "$work/jobs.json" > /dev/null 2>&1; then
-                all=0; echo "- $f: success, its jobs not readable yet" >> "$work/checks.md"; continue
-              fi
-              if jq -e --arg j "$LIGHT_JOB" 'any(.jobs[]; .name == $j and .conclusion == "success")' "$work/jobs.json" > /dev/null; then
-                red="$red $f"; echo "- $f: the light set, not the full suite $(echo "$st" | cut -d' ' -f3)" >> "$work/checks.md"; continue
-              fi
-            fi
-            echo "- $f: success $(echo "$st" | cut -d' ' -f3)" >> "$work/checks.md" ;;
-          *)
-            red="$red $f"
-            local jobs=""
-            if api_get "repos/$REPO/actions/runs/$(echo "$st" | cut -d' ' -f2)/jobs?per_page=100" "$work/jobs.json"; then
-              jobs="$(jq -r '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")' "$work/jobs.json")"
-            fi
-            echo "- $f: $(echo "$st" | cut -d' ' -f1) $(echo "$st" | cut -d' ' -f3)${jobs:+ (failing jobs: $jobs)}" >> "$work/checks.md" ;;
-        esac
-      done
-      [ -z "$red" ] || { echo red; return; }
-      [ "$all" = 0 ] || { echo green; return; }
-    fi
-    if [ "$(date +%s)" -ge "$deadline" ]; then echo timeout; return; fi
-    sleep "$POLL"
+# --- the three checks at the gate sha, read once: green, red or pending; writes $work/checks.md ---
+read_checks() { # sha branch
+  local sha="$1" br="$2" f st all=1 red=""
+  : > "$work/checks.md"
+  if ! api_runs "repos/$REPO/actions/runs?head_sha=$sha&per_page=100" "$work/runs.json"; then
+    echo "- the runs at this sha could not be read" >> "$work/checks.md"; echo pending; return
+  fi
+  for f in $CHECKS; do
+    # The API filters by sha already; the sha and the branch are matched here again all the same.
+    st="$(jq -r --arg f "$f" --arg br "$br" --arg sha "$sha" '[.[] | select((.path // "" | split("/") | last | split("@") | first) == $f
+        and .head_branch == $br and .head_sha == $sha)]
+      | sort_by(.created_at, .id) | last | if . == null then "missing" elif .status != "completed" then "running"
+        else (.conclusion // "unknown") + " " + (.id | tostring) + " " + (.html_url // "") end' "$work/runs.json")"
+    case "$st" in
+      missing | running) all=0; echo "- $f: $st" >> "$work/checks.md" ;;
+      success\ *)
+        if [ "$f" = ci.yml ]; then
+          # The full suite, never the light set: the light job must not have run green. Jobs that
+          # cannot be read are asked for again by the next finish run (never read as green).
+          if ! api_get "repos/$REPO/actions/runs/$(echo "$st" | cut -d' ' -f2)/jobs?per_page=100" "$work/jobs.json" \
+            || ! jq -e '(.jobs | type) == "array"' "$work/jobs.json" > /dev/null 2>&1; then
+            all=0; echo "- $f: success, its jobs not readable yet" >> "$work/checks.md"; continue
+          fi
+          if jq -e --arg j "$LIGHT_JOB" 'any(.jobs[]; .name == $j and .conclusion == "success")' "$work/jobs.json" > /dev/null; then
+            red="$red $f"; echo "- $f: the light set, not the full suite $(echo "$st" | cut -d' ' -f3)" >> "$work/checks.md"; continue
+          fi
+        fi
+        echo "- $f: success $(echo "$st" | cut -d' ' -f3)" >> "$work/checks.md" ;;
+      *)
+        red="$red $f"
+        local jobs=""
+        if api_get "repos/$REPO/actions/runs/$(echo "$st" | cut -d' ' -f2)/jobs?per_page=100" "$work/jobs.json"; then
+          jobs="$(jq -r '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")' "$work/jobs.json")"
+        fi
+        echo "- $f: $(echo "$st" | cut -d' ' -f1) $(echo "$st" | cut -d' ' -f3)${jobs:+ (failing jobs: $jobs)}" >> "$work/checks.md" ;;
+    esac
   done
+  if [ -n "$red" ]; then echo red; elif [ "$all" = 0 ]; then echo pending; else echo green; fi
 }
 
-# ================= main =================
-attempt=0
-while :; do
-  api_list "repos/$REPO/pulls?state=open&per_page=100" "$work/pulls.json" || { say "the open pull requests could not be read; nothing done"; finish 1; }
-  build_batch || finish 1
-  if [ -z "$batch" ]; then say "no PR ready to land"; finish 0; fi
+# --- the start: build a batch, push its gate branch, dispatch the checks, exit ---
+# Sets gate_branch and gate_sha. Non-zero when it failed; no batch is not a failure.
+start_batch() { # restart-count
+  restart="$1"
+  api_list "repos/$REPO/pulls?state=open&per_page=100" "$work/pulls.json" || { say "the open pull requests could not be read; nothing started"; return 1; }
+  build_batch || return 1
+  if [ -z "$batch" ]; then say "no PR ready to land"; return 0; fi
   gate_branch="feat/gate-${gate_sha:0:12}"
   say "batch on $FEAT at ${tip:0:9}: PR ${batch// /, PR } as $gate_sha"
   if [ "$dry" = 1 ]; then
-    say "DRY would push $gate_branch, dispatch $CHECKS on it, wait up to $WAIT_MINUTES minutes and fast-forward $FEAT to $gate_sha"
-    finish 0
+    say "DRY would push $gate_branch, dispatch $CHECKS on it and exit; a finish run would fast-forward $FEAT to $gate_sha once all three are green"
+    return 0
   fi
-  left=$((BUDGET_MINUTES * 60 - ($(date +%s) - started) - 300))
-  if [ "$left" -lt 600 ]; then say "too little time left in this run for the checks; the next run lands it"; finish 1; fi
-  cap=$((WAIT_MINUTES * 60)); [ "$cap" -le "$left" ] || cap="$left"
-  still_on || { say "the workflow is disabled (or its state unreadable): stopped before the gate push"; finish 1; }
+  still_on || { say "the workflow is disabled (or its state unreadable): stopped before the gate push"; return 1; }
   [ -z "$BRANCHES_FILE" ] || echo "$gate_branch $gate_sha" >> "$BRANCHES_FILE"
-  git_push "$gate_sha:refs/heads/$gate_branch" || { say "the push of $gate_branch was refused ($(head -c 200 "$work/push.err" | tr '\n' ' '))"; finish 1; }
+  git_push "$gate_sha:refs/heads/$gate_branch" || { say "the push of $gate_branch was refused ($(head -c 200 "$work/push.err" | tr '\n' ' '))"; return 1; }
   say "pushed $gate_branch"
   for f in $CHECKS; do
     if ! gh api -X POST "repos/$REPO/actions/workflows/$f/dispatches" -f "ref=$gate_branch" > /dev/null 2> "$work/err"; then
       say "the dispatch of $f on $gate_branch failed ($(head -c 200 "$work/err" | tr '\n' ' ')); nothing landed"
       drop_branch "$gate_branch" "$gate_sha"
-      finish 1
+      return 1
     fi
   done
-  say "dispatched $CHECKS on $gate_branch; waiting up to $((cap / 60)) minutes"
-  result="$(wait_checks "$gate_sha" "$gate_branch" "$cap")"
+  # Handed to the finish runs: the cleanup step leaves a started branch on origin.
+  [ -z "$BRANCHES_FILE" ] || echo "$gate_branch $gate_sha started" >> "$BRANCHES_FILE"
+  in_flight="$gate_branch"
+  say "started $gate_branch: dispatched $CHECKS; a finish run lands it once all three are green (deadline $WAIT_MINUTES minutes)"
+}
+
+# --- the finish: read a gate branch's recorded batch with git alone ---
+# A batch is this gate's only when every part of it agrees: the branch is named after its head, the head
+# records one base and one to eight PRs, the base is exactly that many first parents back and each of
+# those commits is a squash by the Actions bot whose subject and source line name its PR and head, in
+# order. Anything else is not a batch this gate started (a branch pushed by hand, one left by the
+# one-run gate, a commit pushed on top after the start) and is left alone. Sets st_base, st_restart,
+# batch (the PR numbers) and $work/batch.txt ("<pr> <head> <commit> <issue>" per squash); or returns 1
+# with the reason in why.
+read_state() { # branch sha
+  local br="$1" sha="$2" n head commit i=0 count ref issue line
+  why=""; batch=""; : > "$work/batch.txt"
+  [[ "$br" =~ ^feat/gate-[0-9a-f]{12}$ ]] && [ "${sha:0:12}" = "${br#feat/gate-}" ] || { why="its name is not its head"; return 1; }
+  git log -1 --format=%B "$sha" > "$work/state-msg.txt" 2> /dev/null || { why="its head cannot be read"; return 1; }
+  [ "$(grep -c '^Merge-Gate-Base: ' "$work/state-msg.txt")" = 1 ] && [ "$(grep -c '^Merge-Gate-Restart: ' "$work/state-msg.txt")" = 1 ] \
+    || { why="no recorded batch"; return 1; }
+  st_base="$(sed -n 's/^Merge-Gate-Base: \([0-9a-f]\{40\}\)$/\1/p' "$work/state-msg.txt")"
+  st_restart="$(sed -n 's/^Merge-Gate-Restart: \([0-9]\)$/\1/p' "$work/state-msg.txt")"
+  [ -n "$st_base" ] && [ -n "$st_restart" ] || { why="its recorded batch does not parse"; return 1; }
+  grep '^Merge-Gate-PR: ' "$work/state-msg.txt" > "$work/state-prs.txt"
+  count="$(grep -c . "$work/state-prs.txt")"
+  [ "$count" -ge 1 ] && [ "$count" -le 8 ] || { why="it records $count PRs"; return 1; }
+  ! grep -vqE '^Merge-Gate-PR: [0-9]{1,9} [0-9a-f]{40}$' "$work/state-prs.txt" || { why="its recorded batch does not parse"; return 1; }
+  [ "$(cut -d' ' -f2 "$work/state-prs.txt" | sort -u | grep -c .)" = "$count" ] || { why="it records a PR twice"; return 1; }
+  [ "$(git rev-parse -q --verify "$sha~$count" 2> /dev/null)" = "$st_base" ] && [ "$(git rev-list --count "$st_base..$sha" 2> /dev/null)" = "$count" ] \
+    && [ -z "$(git rev-list --min-parents=2 "$st_base..$sha" 2> /dev/null)" ] || { why="its commits do not start at its recorded base"; return 1; }
+  git rev-list --reverse "$st_base..$sha" > "$work/state-commits.txt"
+  while read -r commit; do
+    i=$((i + 1))
+    line="$(sed -n "${i}p" "$work/state-prs.txt")"; n="$(echo "$line" | cut -d' ' -f2)"; head="$(echo "$line" | cut -d' ' -f3)"
+    [ "$(git log -1 --format='%an <%ae>|%cn <%ce>' "$commit")" = "$BOT <$GIT_AUTHOR_EMAIL>|$BOT <$GIT_AUTHOR_EMAIL>" ] \
+      || { why="commit ${commit:0:9} is not the Actions bot's"; return 1; }
+    case "$(git log -1 --format=%s "$commit")" in *" (PR $n)") ;; *) why="commit ${commit:0:9} is not the squash of PR $n"; return 1 ;; esac
+    ref="$(git log -1 --format=%B "$commit" | sed -n "s/^Squashed by the merge gate from \(agent\/[0-9]\{1,9\}-[A-Za-z0-9._-]*\) at $head\.\$/\1/p" | head -n 1)"
+    [ -n "$ref" ] || { why="commit ${commit:0:9} is not the squash of PR $n at ${head:0:9}"; return 1; }
+    issue="${ref#agent/}"; issue="${issue%%-*}"
+    echo "$n $head $commit $issue" >> "$work/batch.txt"
+    batch="${batch:+$batch }$n"
+  done < "$work/state-commits.txt"
+}
+
+# Before a landing, what would land is checked against the PRs themselves: each squash commit's tree
+# must be exactly the squash of its PR's head (fetched again at that sha) onto the commit before it, and
+# its file names, added lines and message pass the name check now (a name may have been added to the
+# pattern since the start). Prints `ok`, `held <pr> <issue>` or `mismatch <reason>`.
+check_content() {
+  local n head commit issue ref
+  if [ ! -d "$wt" ]; then git worktree add -q --detach "$wt" "$st_base" > /dev/null 2>&1 || { echo "mismatch no worktree"; return; }; fi
+  while read -r n head commit issue; do
+    ref="$(jq -r '.head.ref // ""' "$work/now-$n.json")"
+    if ! fetch_ref "$ref" || [ "$(git rev-parse "refs/remotes/origin/$ref" 2> /dev/null)" != "$head" ]; then
+      echo "mismatch PR $n could not be fetched at ${head:0:9}"; return
+    fi
+    git -C "$wt" checkout -q --detach "$commit^" > /dev/null 2>&1 || { echo "mismatch the parent of ${commit:0:9} cannot be checked out"; return; }
+    if ! git -C "$wt" merge --squash --no-commit "$head" > /dev/null 2>&1 \
+      || [ "$(git -C "$wt" write-tree 2> /dev/null)" != "$(git rev-parse "$commit^{tree}")" ]; then
+      git -C "$wt" reset -q --hard > /dev/null 2>&1
+      echo "mismatch commit ${commit:0:9} is not the squash of PR $n at ${head:0:9}"; return
+    fi
+    git -C "$wt" reset -q --hard > /dev/null 2>&1
+    { name_text "$commit^" "$commit"; git log -1 --format=%B "$commit"; } > "$work/landing-$n.txt"
+    if name_hit "$work/landing-$n.txt"; then echo "held $n $issue"; return; fi
+  done < "$work/batch.txt"
+  echo ok
+}
+
+# The landing comments: each PR still open at its recorded head gets `Merge gate: landed` and is closed,
+# and older open rounds of the same story (the same issue number exactly) are closed as superseded. A PR
+# already closed is skipped, so a finish run after a landing that stopped short writes only what is left.
+close_landed() {
+  local n head commit issue old ok=0
+  while read -r n head commit issue; do
+    if ! api_get "repos/$REPO/pulls/$n" "$work/now-$n.json"; then say "PR $n could not be read; the next finish run closes it"; ok=1; continue; fi
+    if [ "$(jq -r '.state // ""' "$work/now-$n.json")" != open ] || [ "$(jq -r '.head.sha // ""' "$work/now-$n.json")" != "$head" ]; then
+      say "PR $n: closed already, or at another head; nothing to write"; continue
+    fi
+    printf 'Landed on `%s` as %s (squashed from head `%s`). CI (full suite), UI checks and Script tests were green at `%s` on `%s`:\n\n' \
+      "$FEAT" "$commit" "$head" "$gate_sha" "$gate_branch" > "$work/ok.md"
+    cat "$work/checks.md" >> "$work/ok.md"
+    gate_comment "$n" "$head" landed "$work/ok.md"
+    write_api "close PR $n" -X PATCH "repos/$REPO/pulls/$n" -f state=closed || ok=1
+    jq -r --arg repo "$REPO" --arg bot "$BOT" --arg i "$issue" --argjson n "$n" '.[] | select(.number < $n
+      and .head.repo.full_name == $repo and .user.login == $bot
+      and ((.head.ref | capture("^agent/(?<i>[0-9]+)-[A-Za-z0-9._-]+$").i) // "") == $i) | .number' "$work/pulls.json" > "$work/older.txt"
+    while read -r old; do
+      [ -n "$old" ] || continue
+      printf 'Superseded: the story landed on `%s` as %s through PR %s.\n\n%s\n' "$FEAT" "$commit" "$n" "$footer" > "$work/sup-$old.md"
+      comment "$old" "$work/sup-$old.md" "comment on PR $old (superseded by PR $n)"
+      write_api "close PR $old (superseded)" -X PATCH "repos/$REPO/pulls/$old" -f state=closed
+    done < "$work/older.txt"
+  done < "$work/batch.txt"
+  return "$ok"
+}
+
+# Start over on the integration branch's tip, as the one-run gate did, at most MAX_RESTARTS times per
+# batch: the count is carried on the new gate head (Merge-Gate-Restart).
+start_over() {
+  drop_branch "$gate_branch" "$gate_sha"
+  local next=$((st_restart + 1))
+  if [ "$next" -gt "$MAX_RESTARTS" ]; then say "started over $MAX_RESTARTS times; nothing landed"; return 1; fi
+  say "starting over on the new tip (restart $next of $MAX_RESTARTS)"
+  start_batch "$next"
+}
+
+# One gate branch: waits, lands, reports red or a timeout or starts over. Returns non-zero for a red run.
+finish_branch() { # branch sha
+  local result moved n head commit issue try verdict refusal count kind content
+  gate_branch="$1"; gate_sha="$2"
+  if ! read_state "$gate_branch" "$gate_sha"; then say "$gate_branch: not a batch this gate started ($why); left alone"; return 0; fi
+  ours="$gate_branch"; tip="$st_base"
+  fetch_ref "$FEAT" || { say "could not fetch $FEAT; $gate_branch waits for the next finish run"; in_flight="$gate_branch"; return 1; }
+  # Idempotent: a head already on the integration branch was landed; only what is left is written.
+  if git merge-base --is-ancestor "$gate_sha" "refs/remotes/origin/$FEAT" 2> /dev/null; then
+    say "$gate_branch: landed on $FEAT already"
+    if [ "$dry" = 1 ]; then say "DRY would close what is left of $gate_branch and delete it"; return 0; fi
+    read_checks "$gate_sha" "$gate_branch" > /dev/null
+    if close_landed; then drop_branch "$gate_branch" "$gate_sha"; return 0; fi
+    in_flight="$gate_branch"; return 1
+  fi
+  result="$(read_checks "$gate_sha" "$gate_branch")"
+  if [ "$result" = pending ]; then
+    # The deadline counts from the start: the gate head's commit time (set when the start made it).
+    if [ "$(date +%s)" -lt "$(( $(git log -1 --format=%ct "$gate_sha") + WAIT_MINUTES * 60 ))" ]; then
+      say "$gate_branch (PR ${batch// /, PR }): waiting for its checks"
+      while read -r line; do say "  $line"; done < "$work/checks.md"
+      in_flight="$gate_branch"; return 0
+    fi
+    result="timeout"
+  fi
   say "checks at $gate_sha: $result"
+  if [ "$dry" = 1 ]; then
+    case "$result" in green) say "DRY would land $gate_branch on $FEAT" ;; *) say "DRY would report $gate_branch $result" ;; esac
+    in_flight="$gate_branch"; return 0
+  fi
   if [ "$result" = green ]; then
     # Every PR of the batch is read again, whole: the same head and still ready by every rule above (a
-    # hold label, a later paid CHANGES or a moved head in the hours of the wait stops it landing).
+    # hold label, a later paid CHANGES or a moved head while the checks ran stops it landing).
     moved=""
     # A read that fails (a `wait` answer: unreadable comments, issue or statuses) is tried once more
     # after a short pause before it costs a whole restart; a second failure still counts as moved.
@@ -551,64 +739,70 @@ while :; do
     done < "$work/batch.txt"
     if [ -n "$moved" ]; then
       say "PR$moved moved, closed or no longer ready while the checks ran"
-    elif ! still_on; then
+      start_over; return
+    fi
+    if ! still_on; then
       say "the workflow is disabled (or its state unreadable): stopped before the fast-forward; nothing landed"
       drop_branch "$gate_branch" "$gate_sha"
-      finish 1
-    elif git_push "$gate_sha:refs/heads/$FEAT"; then
-      say "fast-forwarded $FEAT to $gate_sha"
-      while read -r n head commit issue; do
-        printf 'Landed on `%s` as %s (squashed from head `%s`). CI (full suite), UI checks and Script tests were green at `%s` on `%s`:\n\n' \
-          "$FEAT" "$commit" "$head" "$gate_sha" "$gate_branch" > "$work/ok.md"
-        cat "$work/checks.md" >> "$work/ok.md"
-        gate_comment "$n" "$head" landed "$work/ok.md"
-        write_api "close PR $n" -X PATCH "repos/$REPO/pulls/$n" -f state=closed
-        # Older open rounds of the same story are superseded: the same issue number exactly.
-        jq -r --arg repo "$REPO" --arg bot "$BOT" --arg i "$issue" --argjson n "$n" '.[] | select(.number < $n
-          and .head.repo.full_name == $repo and .user.login == $bot
-          and ((.head.ref | capture("^agent/(?<i>[0-9]+)-[A-Za-z0-9._-]+$").i) // "") == $i) | .number' "$work/pulls.json" > "$work/older.txt"
-        while read -r old; do
-          [ -n "$old" ] || continue
-          printf 'Superseded: the story landed on `%s` as %s through PR %s.\n\n%s\n' "$FEAT" "$commit" "$n" "$footer" > "$work/sup-$old.md"
-          comment "$old" "$work/sup-$old.md" "comment on PR $old (superseded by PR $n)"
-          write_api "close PR $old (superseded)" -X PATCH "repos/$REPO/pulls/$old" -f state=closed
-        done < "$work/older.txt"
-      done < "$work/batch.txt"
-      drop_branch "$gate_branch" "$gate_sha"
-      finish 0
-    else
-      # Refused: start over only when the integration branch really moved; any other refusal (a
-      # protection, a permission) ends the run, since a new attempt would be refused the same way.
-      refusal="$(head -c 200 "$work/push.err" | tr '\n' ' ')"
-      if fetch_ref "$FEAT" && [ "$(git rev-parse "refs/remotes/origin/$FEAT")" != "$tip" ]; then
-        say "$FEAT moved while the checks ran ($refusal)"
-      else
-        say "the push to $FEAT was refused and $FEAT did not move ($refusal); nothing landed"
-        drop_branch "$gate_branch" "$gate_sha"
-        finish 1
-      fi
+      return 1
     fi
+    if [ "$(git rev-parse "refs/remotes/origin/$FEAT")" != "$st_base" ]; then
+      say "$FEAT moved while the checks ran"
+      start_over; return
+    fi
+    content="$(check_content)"
+    case "$content" in
+      ok) ;;
+      held\ *)
+        n="$(echo "$content" | cut -d' ' -f2)"; issue="$(echo "$content" | cut -d' ' -f3)"
+        head="$(grep "^$n " "$work/batch.txt" | cut -d' ' -f2)"
+        say "PR $n: the name check found a name that must not appear in this repository; dropped and held"
+        printf 'The name check found a name that must not appear in this public repository in the changes or the commit messages of PR %s. Nothing was pushed. The owner removes it and lifts the hold.\n' "$n" > "$work/leak.md"
+        gate_comment "$n" "$head" held "$work/leak.md"
+        hold "$issue" "the merge gate's name check matched PR $n"
+        start_over; return ;;
+      *)
+        # Not what the recorded PRs make: this gate did not build it. Never landed, left alone.
+        say "$gate_branch: its content does not match its recorded batch (${content#mismatch }); left alone, nothing landed"
+        ours=""; return 1 ;;
+    esac
+    if git_push "$gate_sha:refs/heads/$FEAT"; then
+      say "fast-forwarded $FEAT to $gate_sha"
+      if close_landed; then drop_branch "$gate_branch" "$gate_sha"; return 0; fi
+      in_flight="$gate_branch"; return 1
+    fi
+    # Refused: start over only when the integration branch really moved; any other refusal (a
+    # protection, a permission) ends the run, since a new attempt would be refused the same way.
+    refusal="$(head -c 200 "$work/push.err" | tr '\n' ' ')"
+    if fetch_ref "$FEAT" && [ "$(git rev-parse "refs/remotes/origin/$FEAT")" != "$st_base" ]; then
+      say "$FEAT moved while the checks ran ($refusal)"
+      start_over; return
+    fi
+    say "the push to $FEAT was refused and $FEAT did not move ($refusal); nothing landed"
     drop_branch "$gate_branch" "$gate_sha"
-    attempt=$((attempt + 1))
-    if [ "$attempt" -gt "$MAX_RESTARTS" ]; then say "started over $MAX_RESTARTS times; nothing landed"; finish 1; fi
-    say "starting over on the new tip (restart $attempt of $MAX_RESTARTS)"
-    continue
+    return 1
   fi
   drop_branch "$gate_branch" "$gate_sha"
   if [ "$result" = timeout ]; then
     # Not the PRs' fault, so not a red try: a marker per head (the autopilot waits an hour before it
     # starts the gate again for that head) and GATE_MAX_TIMEOUTS of them hold the story.
-    say "the checks at $gate_sha did not finish in $((cap / 60)) minutes; nothing landed"
+    say "the checks at $gate_sha did not finish in $WAIT_MINUTES minutes; nothing landed"
     while read -r n head commit issue; do
+      # The timeouts so far at this head, from the bot's comments on the PR (unreadable: none counted).
+      echo 0 > "$work/p-$n.timeouts"
+      if api_list "repos/$REPO/issues/$n/comments?per_page=100" "$work/to-$n.json"; then
+        jq --arg bot "$BOT" --arg h "Head: $head" "[.[] | select(.user.login == \$bot and ((.body // \"\") | split(\"\\n\")[0] | sub(\"\\r\$\"; \"\")) == \"Merge gate: timeout\" and $HEAD3 == \$h)] | length" \
+          "$work/to-$n.json" > "$work/p-$n.timeouts" 2> /dev/null || echo 0 > "$work/p-$n.timeouts"
+      fi
       printf 'The checks at `%s` (`%s`) did not finish in %s minutes, most likely the runner queue; nothing landed. The autopilot starts the gate for this head again after an hour; %s timeouts at one head hold the story.\n\n' \
-        "$gate_sha" "$gate_branch" "$((cap / 60))" "$MAX_TIMEOUTS" > "$work/bad.md"
+        "$gate_sha" "$gate_branch" "$WAIT_MINUTES" "$MAX_TIMEOUTS" > "$work/bad.md"
       sed "s/@/@${zwsp}/g" "$work/checks.md" >> "$work/bad.md"
       gate_comment "$n" "$head" timeout "$work/bad.md"
       if [ "$(( $(cat "$work/p-$n.timeouts" 2> /dev/null || echo 0) + 1 ))" -ge "$MAX_TIMEOUTS" ]; then
         hold "$issue" "the merge gate's checks timed out $MAX_TIMEOUTS times at the head ${head:0:9} of PR $n"
       fi
     done < "$work/batch.txt"
-    finish 1
+    return 1
   fi
   # Red: nothing lands. Alone and red holds the story; in a batch, each PR goes alone next.
   count="$(grep -c . "$work/batch.txt")"
@@ -624,5 +818,32 @@ while :; do
     gate_comment "$n" "$head" "$kind" "$work/bad.md"
     [ "$kind" != red-alone ] || hold "$issue" "PR $n is red alone at the merge gate ($gate_branch)"
   done < "$work/batch.txt"
-  finish 1
-done
+  return 1
+}
+
+# ================= main =================
+# Every run finishes first: each gate branch on origin is read, and one this gate started is waited
+# for, landed, reported or started over. A dispatched run (the owner's) then starts a new batch, but
+# only when it found no batch of this gate at all; a workflow_run or scheduled run starts nothing new.
+rc=0; ours=""; in_flight=""
+api_list "repos/$REPO/pulls?state=open&per_page=100" "$work/pulls.json" || { say "the open pull requests could not be read; nothing done"; finish 1; }
+git fetch --no-tags -q --prune origin '+refs/heads/feat/gate-*:refs/remotes/origin/feat/gate-*' > /dev/null 2>&1 \
+  || { say "the gate branches could not be read; nothing done"; finish 1; }
+git for-each-ref --format='%(refname:lstrip=3) %(objectname)' 'refs/remotes/origin/feat/gate-*' > "$work/gate-branches.txt"
+while read -r br sha; do
+  [ -n "${br:-}" ] || continue
+  finish_branch "$br" "$sha" || rc=1
+done < "$work/gate-branches.txt"
+if [ "$start_new" = 1 ]; then
+  # in_flight names a batch of this gate still on origin after the finish (waiting, or started over);
+  # ours without it is one this run ended (landed, red, timed out). Either way no new batch here: one
+  # batch per run, and the next dispatched run starts the next.
+  if [ -n "$in_flight" ]; then
+    say "a gate batch is in flight ($in_flight); this run starts no new batch"
+  elif [ -n "$ours" ]; then
+    say "this run ended the gate batch $ours; the next dispatched run starts a new batch"
+  else
+    start_batch 0 || rc=1
+  fi
+fi
+finish "$rc"

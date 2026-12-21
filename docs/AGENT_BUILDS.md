@@ -628,6 +628,16 @@ off (ruled 2026-12-20), because by the measured load they cost throughput.
 Mac step. It runs `scripts/agent-merge-gate.sh` from `main` and makes no model call. The autopilot
 starts it (step 3 above); the owner can also run it from the Actions tab, with `dry` to see the plan.
 
+**Two phases (#1525).** No job waits for CI. A **start** squashes the batch, pushes its gate branch,
+dispatches the three checks and exits. A **finish** run reads that batch back from the gate branch and
+the three check runs at its exact head, and lands, reports or does nothing yet. A finish run starts
+when any of the three checks completes on a `feat/gate-*` branch (`workflow_run`), every 30 minutes
+(the backstop: a check that never completes, or a completion that started no run) and at the top of
+every dispatched run. A dispatched run therefore finishes first, and starts a new batch only when it
+found no batch of this gate at all: one batch is in flight at a time. A `workflow_run` or scheduled run
+never starts a new batch; it may only start a batch over, as below. Before #1525 one job did both and
+held a runner for up to 240 minutes while the checks waited in the queue.
+
 **What is ready.** A PR whose head is `agent/<issue>-...` in this repository, opened by the Actions bot,
 whose base is the integration branch or an older round of the same story (`agent/<issue>-...`, the
 stacked PRs from before one PR per story), and:
@@ -664,7 +674,7 @@ two never loop. When the events or artifacts cannot be read, the autopilot does 
 and the gate writes no marker. A precheck that is not yet success leaves no marker, since the
 autopilot runs the precheck itself.
 
-**What one run does.**
+**What a start does.**
 
 1. Squashes each ready PR onto the integration branch tip, one commit each: the PR title and number,
    the source head and the trailers of its commits. The squashes happen in a worktree of their own.
@@ -683,40 +693,73 @@ autopilot runs the precheck itself.
    issue and comments without the matched text; the text is printed nowhere. An empty or broken
    pattern refuses the whole run. Personal paths, `#[ignore]` on bug tests and fmt are not checked
    again here: the full CI at the gate sha runs those gates (`paths`, `ignores`, `fmt`).
-4. Reads its own workflow's state (the in-flight stop below), writes the branch name down for the
-   cleanup step, then pushes the batch tip to a new branch `feat/gate-<12 hex>` (never forced, never
-   reused), dispatches
-   `ci.yml` (no scope input: the full suite), `ui-checks.yml` and `script-tests.yml` on it and waits for
-   all three (`GATE_WAIT_MINUTES`, default 240, polled every minute). A green CI run counts only when
-   it is the full suite (its light set job did not run green); jobs that cannot be read are asked
-   again, never read as green.
-5. Green: reads each PR again whole (the PR, its labels, its issue, its comments) and runs every rule of
+4. Records the batch on the gate head (below), reads its own workflow's state (the in-flight stop
+   below), writes the branch name down for the cleanup step, then pushes the batch tip to a new branch
+   `feat/gate-<12 hex>` (never forced, never reused), dispatches `ci.yml` (no scope input: the full
+   suite), `ui-checks.yml` and `script-tests.yml` on it and exits.
+
+**The recorded batch.** The last squash commit, the gate head, ends with lines only the gate writes:
+
+```
+Merge-Gate-Base: <sha of feat/audit-report-export the batch was built on>
+Merge-Gate-PR: <PR number> <PR head sha>      one line per PR, in the order of the squash commits
+Merge-Gate-Restart: <0, 1 or 2: how many times the gate started over to get here>
+```
+
+They are part of the commit, so part of the sha the checks ran on, and a finish run reads them with git
+alone, never from a PR comment. The same lines copied from an agent's commits are dropped from its
+squash message. A gate branch holds a batch of this gate only when every part agrees: the branch is
+named after its head; the head records one base and one to eight PRs; the base is exactly that many
+first parents back, with no merge commit between; and each of those commits is the Actions bot's
+squash whose subject names its PR (`(PR <n>)`) and whose source line names its head, in order.
+Anything else (a branch pushed by hand, one left by the one-run gate, a commit pushed on top after the
+start) is left alone: not landed, not deleted and not commented on. It does not stop a new batch.
+
+**What a finish run does.** For each gate branch that holds a batch of this gate:
+
+5. Reads the three runs at the gate head once (only runs of that branch at that sha, the latest run of
+   each check). One still running, or not listed yet, before the deadline: nothing is written and the
+   next finish run looks again. The deadline is `GATE_WAIT_MINUTES` (default 240) from the gate head's
+   commit time, when the start made it; a check still not complete then is a timeout (step 8). A
+   green CI run counts only when it is the full suite (its light set job did not run green); jobs that
+   cannot be read are asked again by the next finish run, never read as green.
+6. Green: reads each PR again whole (the PR, its labels, its issue, its comments) and runs every rule of
    "What is ready" again, so a hold label or a later paid `CHANGES` that came during the wait stops it.
    An answer that cannot be read is read once more after a short pause (`GATE_RETRY_SECONDS`, 20)
    before it counts as moved; still unreadable, it counts as moved (fail closed).
-   Then it reads the workflow's state again and fast-forwards the integration branch to that exact sha
-   with a plain push. If the branch moved (a push is rejected and the tip changed), a head moved or a
-   PR is no longer ready, it starts over on the new tip, at most twice. A push refused while the branch
-   did not move (protection, a hook, a lost token) stops the run, red. Each PR is then closed with a
+   Then it reads the workflow's state again and checks what would land against the PRs themselves:
+   each squash commit's tree must be exactly the squash of its PR's head (fetched again at that sha)
+   onto the commit before it, and its file names, added lines and message pass the name check again
+   (a name may have been added to the secret since the start; a hit holds that story, as in step 3,
+   and the batch starts over). A batch whose content is not what its recorded PRs make is left alone
+   and the run is red: only the gate's own squash of approved heads can land. Then it fast-forwards
+   the integration branch to that exact sha with a plain push. If the branch moved, a head moved or a
+   PR is no longer ready, it starts over on the new tip, at most twice per batch: the start over is a
+   new start, and the count travels on the new gate head (`Merge-Gate-Restart`). A push refused while
+   the branch did not move (protection, a hook, a lost token) stops the run, red. Each PR is then closed with a
    `Merge gate: landed` comment that names its commit and lists the three runs, older open rounds of
    the same story (the same issue number, exactly: `agent/70-1` is not a round of story 700) are
    closed as superseded, and the gate branch is deleted. The issue stays open for the owner.
-6. Red: each PR gets a comment with the failing workflows, jobs and run links. In a batch the comment
+   Landing is idempotent: a gate head already on the integration branch was landed, so a finish run
+   only closes the PRs still open at their recorded heads and deletes the branch; a second finish run
+   for the same head finds no branch, or nothing left to write.
+7. Red: each PR gets a comment with the failing workflows, jobs and run links. In a batch the comment
    is `Merge gate: red-batch` and that PR goes alone next time (with no batch to blame, one PR at a
    time is the cheap way to find the cause). Alone, it is `Merge gate: red-alone` and the issue is
    held. A second red-batch at the same head holds it too.
-7. Timed out: each PR gets a `Merge gate: timeout` comment for its head. A timeout is mostly the queue
+8. Timed out: each PR gets a `Merge gate: timeout` comment for its head. A timeout is mostly the queue
    (on 2026-12-16 to 12-18 the gate CI took 55 to 251 minutes, most of it waiting for x64 runners, up
    to 105 minutes in the queue), so it does not send a PR alone; but the autopilot waits an hour after
    a timeout before it starts the gate for that head again, and the gate holds the issue after
    `GATE_MAX_TIMEOUTS` (2) timeouts at one head, so a head cannot loop forever.
-8. Red or timed out: the gate's own runs still going at that sha are cancelled, so a red CI does not
+9. Red or timed out: the gate's own runs still going at that sha are cancelled, so a red CI does not
    leave a 95 minute UI run behind it. Only runs of the gate branch are cancelled: after a landing the
    same sha is the integration branch's tip, and a run started there (a Red first run) is not the
    gate's. The run is red; nothing reaches the integration branch.
-9. The gate branch is deleted on every exit after its push: landed, red, timed out, a restart, a
+10. The gate branch is deleted at every end of its batch: landed, red, timed out, a restart, a
    dispatch or a push refused. The workflow's last step (`if: always()`) deletes every branch the run
-   wrote down and cancels its runs, which covers a cancelled run and a step or job timeout.
+   wrote down whose three checks it did not dispatch, and cancels its runs, which covers a start that
+   was cancelled, timed out or crashed. A branch whose checks were dispatched is the finish runs'.
 
 Every GitHub answer that fails or does not parse refuses that PR; the open PR list unreadable ends the
 run. The gate never pushes a sha whose three checks it did not see green.
@@ -726,14 +769,21 @@ exactly `on` (`gh variable set GATE --body off`). It is read when a run starts, 
 read repository variables, so to stop a run in flight disable the workflow
 (`gh workflow disable agent-merge-gate.yml`, later `gh workflow enable`): the gate reads its workflow's
 state right before the gate push and again right before the fast-forward and stops unless it is
-`active` (an unreadable state stops it too). Cancelling the run also works; its last step then deletes
-the gate branch. A dry run (`dry`) squashes locally, prints the plan
-and pushes, dispatches and writes nothing, whatever `GATE` says. `GATE_MAX_BATCH` caps a batch and
+`active` (an unreadable state stops it too). Cancelling a start also works; its last step then deletes
+the gate branch unless the checks were dispatched. A batch in flight while `GATE` is off waits: no run
+does anything, and the next run after `GATE` is back on finishes it (or times it out). A dry run
+(`dry`) squashes locally, prints the plan and says what it would do with a batch in flight, and
+pushes, dispatches and writes nothing, whatever `GATE` says. `GATE_MAX_BATCH` caps a batch and
 `GATE_WAIT_MINUTES` the wait for the checks (both repository variables).
-Only the owner may start a run: the script refuses unless the actor and the triggering actor are the
-owner (the autopilot dispatches with the owner's token). One gate runs at a time (concurrency group
-`agent-merge-gate`, never cancelled); the job's limit is 350 minutes and no attempt starts that could
-outrun 330.
+Only the owner may dispatch a run: the script refuses a dispatch unless the actor and the triggering
+actor are the owner (the autopilot dispatches with the owner's token). A finish run needs no owner:
+the checks it reads were dispatched by the job token, and it can only land a batch an owner's run
+built, at heads that are still approved, with all three checks green, which it reads from git and the
+API, never from the event. A check run from a fork does not start one (the job's `if`). The script
+refuses any other event. One gate runs at a time (concurrency group `agent-merge-gate`, never
+cancelled). GitHub keeps one waiting run per group, and a newer waiting run replaces an older one:
+every run finishes first and a finish is idempotent, so only a replaced dispatch is lost, and the
+autopilot dispatches again on a later pass. The job's limit is 30 minutes: no step waits for CI.
 
 **The token.** The job token does every write: `contents: write` (the gate branch and the
 fast-forward), `actions: write` (the dispatches and the cancels), `pull-requests: write` and
