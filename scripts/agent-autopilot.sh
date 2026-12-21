@@ -306,7 +306,10 @@ write_brief() { # issue pr head branch
   # any line, already being this brief's heading means it is in place.
   first="$(head -n 1 "$pw/old.md" | tr -d '\r')"
   same="^## ROUND [0-9]+ FIXES for PR $2 [(]autopilot, head ${3:0:9}[)]\$"
-  if [[ "$first" =~ $same ]] || tr -d '\r' < "$pw/old.md" | grep -qE "$same"; then
+  # A file, not a pipe: under pipefail a `grep -q` that stops at the heading can fail the pipe, and the
+  # brief would look new (a second brief and a round for nothing).
+  tr -d '\r' < "$pw/old.md" > "$pw/old.lf.md" || { say "#$1: the issue body could not be read; no brief"; return 1; }
+  if [[ "$first" =~ $same ]] || grep -qE "$same" "$pw/old.lf.md"; then
     say "#$1: the brief for PR $2 at ${3:0:9} is already in the issue"
     return 0
   fi
