@@ -65,9 +65,13 @@ done < "$STUB_DIR/routes"
 echo "stub gh: no route for: $args" >&2
 exit 1
 STUB
+# git is stubbed too, except for the carry cases (#1568), which set STUB_REAL_GIT to the real git so
+# the carry is computed from a real repository.
+REAL_GIT="$(command -v git)"
 cat > "$base/bin/git" <<'STUB'
 #!/usr/bin/env bash
 printf 'git %s\n' "$*" >> "$STUB_DIR/gh.log"
+[ -z "${STUB_REAL_GIT:-}" ] || exec "$STUB_REAL_GIT" "$@"
 exit 0
 STUB
 cat > "$base/precheck" <<'STUB'
@@ -376,6 +380,14 @@ scenario gatefable
 paid_head "$H" "needs fable final"; gate_routes '{"workflow_runs": []}'
 ap GATE=on
 no_writes && grep -q "needs a Fable final" "$S/out.txt" && pass "an approval that needs a Fable final: the gate is not started" || fail "the gate started for a fable final"
+# A long approval: `grep -q` stops at the line, and under pipefail the writer it leaves must not turn
+# that into "no Fable final needed".
+scenario gatefablelong
+paid_head "$H" "needs fable final
+$(awk 'BEGIN { for (n = 0; n < 2000; n++) print "a line of review text after the marker, to fill the pipe" }')"
+gate_routes '{"workflow_runs": []}'
+ap GATE=on
+no_writes && grep -q "needs a Fable final" "$S/out.txt" && pass "a long approval that needs a Fable final: the gate is not started" || fail "a long approval that needs a Fable final started the gate"
 scenario gateother
 paid_head "$OLD"; gate_routes '{"workflow_runs": []}'
 ap GATE=on
@@ -436,6 +448,69 @@ paid_head "$H"
 route_first "*repos/o/r/issues/1500/events*" FAIL
 ap GATE=on
 no_writes && grep -q "could not be read; waits" "$S/out.txt" && pass "whether a marker is stale cannot be read: the gate is not started" || { fail "the gate started on an unreadable answer about its marker"; cat "$S/out.txt" >&2; }
+
+# ---- an approval that carries across a clean merge of the base branch (#1568): the autopilot sends the
+# PR to the gate, not to a new round, through the same approval_carry the gate uses. A real origin: the
+# feat branch, the agent branch with the PR's change (R, the reviewed head, approved by the pre-review
+# and the paid review), then the feat branch moves and the head H is made from R as each case says.
+carry_case() { # clean|evil|other|samechange
+  local w="$S/src"
+  g() { "$REAL_GIT" -c user.name=t -c user.email=t@example.invalid -c init.defaultBranch=main "$@" > /dev/null 2>&1; }
+  rm -rf "$S/origin.git" "$w" "$S/w"
+  g init --bare "$S/origin.git"; g init "$w"
+  printf 'one\ntwo\nthree\n' > "$w/base.txt"; g -C "$w" add .; g -C "$w" commit -m base
+  g -C "$w" branch -M "$FEAT"; g -C "$w" checkout -b "$BR"
+  printf 'story 700\n' > "$w/story.txt"; g -C "$w" add .; g -C "$w" commit -m story
+  CR="$("$REAL_GIT" -C "$w" rev-parse HEAD)"
+  g -C "$w" checkout "$FEAT"
+  if [ "$1" = samechange ]; then printf 'story 700\n' > "$w/story.txt"; else printf 'feat moved\n' > "$w/feat.txt"; fi
+  g -C "$w" add .; g -C "$w" commit -m feat
+  g -C "$w" checkout "$BR"
+  case "$1" in
+    clean | samechange) g -C "$w" merge --no-edit "$FEAT" ;;
+    evil) g -C "$w" merge --no-commit "$FEAT"; printf 'story 700\nslipped in\n' > "$w/story.txt"; g -C "$w" add .; g -C "$w" commit --no-edit ;;
+    other)
+      g -C "$w" checkout -b side "$FEAT~1"; printf 'side\n' > "$w/side.txt"; g -C "$w" add .; g -C "$w" commit -m side
+      g -C "$w" checkout "$BR"; g -C "$w" merge --no-edit side ;;
+  esac
+  CH="$("$REAL_GIT" -C "$w" rev-parse HEAD)"
+  g -C "$w" remote add origin "$S/origin.git"; g -C "$w" push origin "$FEAT" "$BR"
+  g clone -q "$S/origin.git" "$S/w"
+  # The PR names H; every route for the head follows it. R has a pre-review and a paid review, both APPROVE.
+  jq --arg h "$CH" '.[0].head.sha = $h' "$S/pulls.json" > "$S/p2" && mv "$S/p2" "$S/pulls.json"
+  sed "s/$H/$CH/g" "$S/routes" > "$S/r2" && mv "$S/r2" "$S/routes"
+  { pre_comment 11 "$CR" APPROVE; comment 12 "Automated review (opus, API) | CI: light set" "Head: $CR
+
+Must-fix: none.
+${2:-}
+VERDICT: APPROVE" "$RECENT"; } | jq -s . > "$S/comments.json"
+  gate_routes '{"workflow_runs": []}'
+}
+ap_carry() { (cd "$S/w" && ap GATE=on STUB_REAL_GIT="$REAL_GIT"); }
+scenario carry
+carry_case clean; ap_carry
+wrote "workflow run agent-merge-gate.yml --ref main -f dry=false" && ! wrote "model=prereview" && ! wrote "model=auto" \
+  && grep -qF "PR 1500 (#700): approval of $CR carries to $CH: clean base merge" "$S/out.txt" \
+  && pass "an approval that carries across a clean base merge: the gate is started, no new round" || { fail "a carried approval did not go to the gate"; cat "$S/out.txt" >&2; }
+no_carry() { # case check-number what
+  scenario "carry$1"; carry_case "$1"; ap_carry
+  wrote "workflow run agent-review.yml --ref main -f prs=1500 -f model=prereview" && ! wrote "agent-merge-gate" \
+    && grep -qF "approval of $CR does not carry to $CH: check $2 failed" "$S/out.txt" \
+    && pass "no carry ($3): a new round (pre-review), and the log names check $2" || { fail "no carry ($3): no new round, or the failed check was not named"; cat "$S/out.txt" >&2; }
+}
+no_carry evil 2 "a hand-edited merge"
+no_carry other 1 "a merge of a branch that is not the base"
+no_carry samechange 3 "the PR's own change is not the one reviewed"
+scenario carryfable
+carry_case clean "needs fable final"; ap_carry
+no_writes && grep -q "needs a Fable final" "$S/out.txt" && grep -qF "carries to $CH" "$S/out.txt" \
+  && pass "a carried approval that needs a Fable final waits for the owner, as for the head's own" || { fail "a carried approval skipped the Fable final"; cat "$S/out.txt" >&2; }
+scenario carryuiwait
+carry_case clean
+{ run_obj 1 ci.yml completed success "$RECENT"; run_obj 2 script-tests.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
+ap_carry
+wrote "ui-checks.yml" && ! wrote "agent-merge-gate" && ! wrote "model=prereview" \
+  && pass "a carried approval: UI checks at the head first, as after a pre-review's approval" || { fail "a carried approval went on with no UI checks at the head"; cat "$S/out.txt" >&2; }
 
 # ---- a refused dispatch (the workflow disabled) is not counted and not repeated
 scenario gaterefused
