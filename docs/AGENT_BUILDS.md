@@ -269,12 +269,43 @@ always wins. `sonnet` maps to `claude-sonnet-5-5` in `model_id`, the one place i
 | Review | Model with `auto` |
 |---|---|
 | First round of a story | `opus`, or `fable` when the repository variable `FIRST_ROUND_MODEL` says so |
-| Fix round (the issue has a `## ROUND N FIXES` section, N of 2 or more) or merge round (a line of the PR body that is exactly `Replaces PR <n>`, a trailing period allowed) of at most 400 changed code lines | `sonnet` (turn off with `SONNET_FIX_ROUNDS=false`) |
+| Fix round (an earlier verdict of the Actions bot in the same PR, below; or, for a story from before one PR per story, the issue has a `## ROUND N FIXES` section, N of 2 or more) or merge round (a line of the PR body that is exactly `Replaces PR <n>`, a trailing period allowed) of at most 400 changed code lines | `sonnet` (turn off with `SONNET_FIX_ROUNDS=false`) |
 | The same, over 400 changed code lines (tests excluded; `ROUND_MAX_LINES`) | the first-round model |
 | A fix round with no earlier PR found to diff against | the first-round model |
 | A round whose line count cannot be trusted (the previous head is not an ancestor; the compare holds 300 files or more; the compare could not be read) | the first-round model, with the reason in `round-kind.txt` |
+| Only the gate's first read of the PR's comments (the one that looks for an earlier verdict) fails, and the later read succeeds | a first round on the first-round model, with the reason in `round-kind.txt` |
+| The PR's comments still cannot be read or parsed on the later read (a persistent error or a malformed list) | no review: the gate refuses with `could not read the comments of #<n>` (for a paid review also when the comments are read again to build the review input) and nothing is spent |
+| A same-PR earlier head that is not an ancestor of this head (a force push), or a compare that could not be read | a first round on the first-round model: the whole PR is reviewed and every finding blocks (no round diff, so the converge rule does not apply); the earlier verdict is still given as context |
 | A group of PRs | the first-round model unless every PR qualifies for `sonnet` |
 | Final round of a story with the label `fable-final`, or a PR touching `.github/`, `ci/`, `scripts/agent-*`, a gate or guard script, `scripts/red-first*` or `scripts/story-check.sh` | `fable` is required (below) |
+
+**How a fix round finds its earlier round (#1480).** With one PR per story a fix round pushes onto
+the same PR, so the gate looks there first. The earlier round is the latest verdict the Actions bot
+posted on the PR for another head: a comment by `github-actions[bot]` (a comment by anyone else is
+ignored, whatever it says) whose first line starts `Automated review (` and does not say
+`HEAD MOVED` and whose line 3 is exactly `Head: <sha>` (where `scripts/agent-review-publish.sh`
+writes it on every review, paid or pre-review; the same line anywhere else is model text and does not
+count). A paid review counts only paid verdicts: a pre-review is never the earlier round of a paid
+review, so a story's first paid review stays a first round however many pre-reviews came before it.
+A pre-review run also counts earlier pre-reviews (`Pre-review (`). The round is diffed against that
+head (`round-kind.txt` says `fix round in this PR against <sha>`) and the verdict's whole body, its
+must-fix list, is the first section of `earlier-reviews.md` (`Earlier round in this PR #<n> (head
+<sha>)`). The first line of the review comment then carries `| earlier head: <sha>` (a following `| allow_red: ...` part may come after it, and a merge round against another PR's head carries it too; a first round that has no round diff names no earlier head). Only when no such
+verdict exists does the gate fall back to the older paths: a merge round (an exact `Replaces PR <n>`
+line, diffed against the replaced PR's last head), then a `## ROUND N FIXES` section with a lower
+numbered earlier PR. No earlier verdict in the PR, no replaced PR and no earlier round PR means a first
+round. Comments are read twice. If only the first read (which looks for the earlier verdict) fails,
+the review is a first round on the first-round model with the reason in `round-kind.txt` (fail closed):
+never a fix round with no must-fix list and never one of the fallback paths. If the comments still
+cannot be read or parsed on the later read, the gate refuses with `could not read the comments of #<n>`
+and no review runs. A same-PR earlier head is in the review checkout only as an ancestor of the PR head
+(the workflow fetches no other PR for it, since `refs/pull/<n>/head` is the new head now), so when the
+compare does not prove it is an ancestor (a force push), or cannot be read, there is no round diff and
+the review is a first round in substance: `round-kind.txt` starts `first round (` and names the earlier
+head and the reason, the first-round model reviews the whole PR and every finding is blocking (the
+"Fix rounds converge" rule of the prompt applies only to a round that starts `fix round` or `merge round`).
+The earlier verdict is still the first section of `earlier-reviews.md`, as context. A paid review comment from before PR 1501 has no
+`Head:` line and so is not found; such a PR's next review is a first round.
 
 The round diff is the new head against the previous round's head (for a merge round, the replaced PR's
 last head), written as `round-diff.patch` next to `earlier-reviews.md`; the gate counts its changed
@@ -439,7 +470,8 @@ statuses at the tip of the PR's base branch, marked with that sha, so a red the 
 told from one the PR caused). Only the owner's and the Actions bot's comments are kept (each other one becomes a
 `comment by <login> left out` line), and a linked issue not opened by the owner is skipped, with a
 note in its place. A fix round now lands on the story's one PR ("One PR per story" above), so its
-earlier verdicts are in that PR's own comments; stories from before that rule have a PR per round, so for each linked issue the gate also saves the review
+earlier verdicts are in that PR's own comments and the latest one is put first in `earlier-reviews.md`
+(see "How a fix round finds its earlier round" above); stories from before that rule have a PR per round, so for each linked issue the gate also saves the review
 comments of that issue's earlier PRs (open or closed, found from the issue's timeline, owner and
 Actions bot only, the bot's pre-reviews left out) as `earlier-reviews.md`: a fix round reads the
 earlier verdict there. With no earlier PRs the file is the single line `no earlier reviews`; a fetch

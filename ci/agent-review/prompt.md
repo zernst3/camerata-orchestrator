@@ -23,9 +23,11 @@ environments, credentials or keys, and never reach the network.
 - That folder has one `pr-<n>` folder per PR: `meta.txt` (base branch, head sha, age, linked
   issues), `title.txt`, `body.md` (the PR body), `brief-<issue>.md` (each linked issue's body: that
   is the brief the PR must do; a one-line note instead when the issue was left out),
-  `round-kind.txt` (`first round`, `fix round N` or `merge round`) and, in a fix or merge round,
-  `round-diff.patch` (the new head against the previous round's head: review this first),
-  `earlier-reviews.md` (the review comments of the issue's earlier PRs), `issue-<issue>-comments.md`
+  `round-kind.txt` (`first round`, `fix round in this PR against <sha>`, `fix round N` or
+  `merge round`, with a reason in parentheses when the round diff or its size is not trusted) and, in a
+  fix or merge round, `round-diff.patch` (the new head against the previous round's head: review this
+  first), `earlier-reviews.md` (the earlier verdict of a fix round pushed onto this PR, then the review
+  comments of the issue's earlier PRs), `issue-<issue>-comments.md`
   and `comments.md` (round history and earlier reviews; a line
   `comment by <login> left out` stands for a comment from anyone but the owner or the Actions bot),
   `ci.txt` (the workflow results, statuses and checks at the head sha), `base-ci.txt` (the same
@@ -50,10 +52,11 @@ environments, credentials or keys, and never reach the network.
 5. No client or prospect names, no pricing and no absolute path from a person's home folder in
    anything public: each is a must-fix. Em dashes and serial commas in text the PR adds are prose
    style: list them under the non-blocking notes, never as a must-fix.
-6. A round-N PR closes every must-fix from the earlier rounds. Each round is a new PR, so the earlier
-   verdicts are in `earlier-reviews.md` (the review comments of the issue's earlier PRs; a one-line
-   `no earlier reviews` when there are none), with the issue comments and `comments.md` as more
-   history.
+6. A round-N PR closes every must-fix from the earlier rounds. A fix round is pushed onto the same
+   PR, so the earlier verdict is the first section of `earlier-reviews.md` (`Earlier round in this
+   PR`, naming the head it reviewed); an older story had a PR per round, whose review comments follow
+   (a one-line `no earlier reviews` when there are none), with the issue comments and `comments.md`
+   as more history.
    In a fix round, check each earlier must-fix first and say for each whether it is fixed.
    Check each numbered must-fix against the diff, one by one.
 7. The PR merges cleanly: read `merge-tree.txt`. If it reports a conflict, name the conflicting
@@ -77,9 +80,10 @@ environments, credentials or keys, and never reach the network.
 
 ## Fix rounds converge
 
-In a fix round (`earlier-reviews.md` holds an earlier verdict that asked for changes), first list each earlier must-fix as fixed or not fixed.
+In a fix round (`round-kind.txt` starts with `fix round` or `merge round`), first list each earlier must-fix as fixed or not fixed.
 New must-fixes are allowed only for: an earlier must-fix not fixed, something the round's own diff introduced or a fail-open or security bug anywhere in the PR.
 Anything else you find in a fix round is a non-blocking note.
+The limit on new must-fixes above applies only when `round-kind.txt` starts with `fix round` or `merge round`. When it starts with `first round` (even if `earlier-reviews.md` holds an earlier verdict, as after a force push when there is no round diff), review the whole of `diff.patch`, every finding is a must-fix as in any first round, and each must-fix of an earlier verdict in `earlier-reviews.md` is still checked as checklist item 6 says.
 
 An old PR (`older than 10 days: yes` in `meta.txt`) also gets one line: `STILL RELEVANT: yes`,
 `STILL RELEVANT: no` or `STILL RELEVANT: unsure`, with why (for example its issue is already closed,

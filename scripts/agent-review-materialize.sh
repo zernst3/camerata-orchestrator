@@ -43,7 +43,15 @@ for n in $PRS; do
   if [ -f "${dir}/prev-head-sha.txt" ]; then
     want_prev="$(head -c 40 "${dir}/prev-head-sha.txt")"
     [[ "$want_prev" =~ ^[0-9a-f]{40}$ ]] || { echo "agent-review-materialize: bad previous head for #${n}" >&2; exit 1; }
-    got_prev="$(g rev-parse --verify --quiet "refs/review/prev-${n}^{commit}")" || { echo "agent-review-materialize: no previous head for #${n}" >&2; exit 1; }
+    prev_pr="$(tr -d '\n' < "${dir}/prev-pr.txt" 2> /dev/null || true)"
+    if [ "$prev_pr" = "$n" ]; then
+      # A fix round in the same PR (#1480): no other PR was fetched. The earlier head came with this
+      # head, as its ancestor (the gate names it only then); anything else refuses.
+      got_prev="$(g rev-parse --verify --quiet "${want_prev}^{commit}")" || { echo "agent-review-materialize: the earlier head of #${n} is not in the checkout" >&2; exit 1; }
+      g merge-base --is-ancestor "$got_prev" "$h" || { echo "agent-review-materialize: the earlier head of #${n} is not an ancestor of its head" >&2; exit 1; }
+    else
+      got_prev="$(g rev-parse --verify --quiet "refs/review/prev-${n}^{commit}")" || { echo "agent-review-materialize: no previous head for #${n}" >&2; exit 1; }
+    fi
     [ "$got_prev" = "$want_prev" ] || { echo "agent-review-materialize: the previous head of #${n} moved" >&2; exit 1; }
     g diff --no-ext-diff --no-textconv --no-color "${got_prev}" "${h}" > "${dir}/round-diff.patch"
   fi
