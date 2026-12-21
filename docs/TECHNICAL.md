@@ -13214,7 +13214,7 @@ architect re-pasting context.
 ### Chorale tables
 
 The brownfield audit findings table and the proposed-rules table use
-`chorale-core` and `chorale-dioxus` 0.3.0 from crates.io (the headless table library from
+`chorale-core` and `chorale-dioxus` 0.3.1 from crates.io (the headless table library from
 `github.com/zernst3/rust-chorale`; no git or path dependency). Columns are defined with `ColumnDef`,
 rendered with `Table` / `CellRenderer` / `RowCellRenderer`. The cockpit overrides
 chorale's CSS variables to match the app's warm terracotta palette.
