@@ -46,10 +46,11 @@ concurrency:
 # (GitHub Free). While the repository variable RUNNER_LANES is `on`, each job also waits in a lane: a
 # job-level concurrency group with `queue: max` that runs one job at a time, the rest waiting in
 # order (none is cancelled). The lanes are the ones the check workflows of feat/audit-report-export
-# use (docs/PIPELINE_MODES.md): 4 CI lanes for pushes and pull requests, 4 for dispatches, so one run
-# holds at most 4 jobs and a run here shares the bound with the integration branch's checks. Any
-# other value (or none) gives every job a group of its own: no shared bound, as before. Pinned by
-# scripts/test-workflow-runner-pool.sh.
+# use (docs/PIPELINE_MODES.md): 4 CI lanes for pushes and pull requests, 4 for dispatches and the
+# merge gate's pushes to feat/gate-*, so one run holds at most 4 jobs, a burst of pushes does not
+# queue the gate's run and a run here shares the bound with the integration branch's checks. Any
+# value but `on` (in any letter case), or none, gives every job a group of its own: no shared bound,
+# as before. Pinned by scripts/test-workflow-runner-pool.sh.
 
 # Least privilege: nothing here writes to the repository, issues or packages. Uploading and
 # downloading this run's own artifacts needs no extra permission.
@@ -78,7 +79,7 @@ jobs:
     name: Personal path gate
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-paths', github.run_id) || format('lane-{0}-ci-1', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-paths', github.run_id) || format('lane-{0}-ci-1', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people') }}
       queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -91,7 +92,7 @@ jobs:
     name: Format gate
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-fmt', github.run_id) || format('lane-{0}-ci-2', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-fmt', github.run_id) || format('lane-{0}-ci-2', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people') }}
       queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -119,7 +120,7 @@ jobs:
     name: Clippy gate
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-clippy', github.run_id) || format('lane-{0}-ci-2', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-clippy', github.run_id) || format('lane-{0}-ci-2', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people') }}
       queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -159,7 +160,7 @@ jobs:
     name: Self-measurement gate
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-self-measurement', github.run_id) || format('lane-{0}-ci-3', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-self-measurement', github.run_id) || format('lane-{0}-ci-3', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people') }}
       queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -186,7 +187,7 @@ jobs:
     name: Build test archive
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-build', github.run_id) || format('lane-{0}-ci-1', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-build', github.run_id) || format('lane-{0}-ci-1', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people') }}
       queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -254,7 +255,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-test-{1}', github.run_id, matrix.partition) || format('lane-{0}-ci-{1}', github.event_name == 'workflow_dispatch' && 'auto' || 'people', (matrix.partition == 1 || matrix.partition == 3) && '3' || '4') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-test-{1}', github.run_id, matrix.partition) || format('lane-{0}-ci-{1}', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people', (matrix.partition == 1 || matrix.partition == 3) && '3' || '4') }}
       queue: max
     strategy:
       # One red partition must not cancel the others: every failure in the suite is reported,
@@ -316,7 +317,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-test-long-{1}', github.run_id, matrix.id) || format('lane-{0}-ci-{1}', github.event_name == 'workflow_dispatch' && 'auto' || 'people', matrix.id == 'cold' && '1' || '2') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-test-long-{1}', github.run_id, matrix.id) || format('lane-{0}-ci-{1}', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people', matrix.id == 'cold' && '1' || '2') }}
       queue: max
     strategy:
       fail-fast: false
@@ -373,7 +374,7 @@ jobs:
     if: always() && needs.build.result == 'success'
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-verify-tests', github.run_id) || format('lane-{0}-ci-4', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-verify-tests', github.run_id) || format('lane-{0}-ci-4', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people') }}
       queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -416,7 +417,7 @@ jobs:
     name: Clean container inspection (no python3, node, git, typst or ruff)
     runs-on: ubuntu-24.04
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-clean-container', github.run_id) || format('lane-{0}-ci-4', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-clean-container', github.run_id) || format('lane-{0}-ci-4', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people') }}
       queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -439,7 +440,7 @@ jobs:
     name: Doctest gate
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-doctests', github.run_id) || format('lane-{0}-ci-3', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-doctests', github.run_id) || format('lane-{0}-ci-3', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people') }}
       queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -469,7 +470,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-govern', github.run_id) || format('lane-{0}-ci-1', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-govern', github.run_id) || format('lane-{0}-ci-1', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people') }}
       queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -507,7 +508,7 @@ jobs:
     name: Supply chain (cargo deny)
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-deny', github.run_id) || format('lane-{0}-ci-4', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-deny', github.run_id) || format('lane-{0}-ci-4', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people') }}
       queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -526,7 +527,7 @@ jobs:
     name: Strict frontier (informational, non-blocking)
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-strict-frontier', github.run_id) || format('lane-{0}-ci-3', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-strict-frontier', github.run_id) || format('lane-{0}-ci-3', (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/feat/gate-')) && 'auto' || 'people') }}
       queue: max
     continue-on-error: true
     env:

@@ -42,19 +42,22 @@ well, not to raise them.
 - **Fewer, larger test jobs.** The full suite's tests run in 2 partitions, not 4. Each partition job
   spent about 6.2 of its 19.6 minutes on setup, and the four ended well before the two long tests,
   so 2 partitions save 2 jobs and about 12 job-minutes per full run for about 2.5 more minutes of
-  wall time ([NEXTEST_GATE.md](NEXTEST_GATE.md)). `main` keeps 4 partitions until #942's fix
-  (commit 0684f997 on the integration branch) reaches it, because 2 larger partitions expose that
-  race there; it then moves to 2. A full CI run is now 15 jobs on a branch push (18
-  on a gate branch), at most 9 of them at once (11 on a gate branch).
+  wall time ([NEXTEST_GATE.md](NEXTEST_GATE.md)). A full CI run is now 15 jobs on a branch push
+  (18 on a gate branch, on `main`, on a pull request into `main` and on a hand run, which add the
+  three heavy informational jobs), at most 9 of them at once (11 with those three). `main` keeps 4
+  partitions until #942's fix (commit 0684f997 on the integration branch) reaches it, because 2
+  larger partitions expose that race there. Until then a full run of `main`'s own `ci.yml` is 17
+  jobs (11 single jobs, 4 partitions and 2 long tests); with 2 partitions it will be 15.
 
-## The lanes (off until the owner turns them on)
+## The lanes (off by default, ruled 2026-12-20)
 
 Turning lanes on (repository variable `RUNNER_LANES` set to `on`) gives every job of the four check
 workflows a lane: a job-level concurrency group with `queue: max`. A lane runs one job at a time;
 the others wait in order and none is cancelled. There are 11 lanes:
 
 - `lane-people-ci-1` to `-4` and `lane-people-ui` for pushes and pull requests;
-- `lane-auto-ci-1` to `-4` and `lane-auto-ui` for dispatches (agents, the merge gate, hand runs);
+- `lane-auto-ci-1` to `-4` and `lane-auto-ui` for dispatches (agents, the merge gate, hand runs) and
+  for CI's run on a push to `feat/gate-*` (the merge gate's own branch);
 - `lane-small`, shared by Script tests and Red first.
 
 With lanes on:
@@ -64,7 +67,11 @@ With lanes on:
 - the check workflows hold at most 11 jobs at once. With 4 agent builds and the cache warm that is
   16, so **4 runners are always left for control jobs**. A burst of 14 PR pushes holds at most the 6
   people lanes, whatever its size;
-- a burst of pushes never delays the merge gate's checks, which run in the `auto` lanes.
+- a burst of pushes does not queue the merge gate's CI or UI checks. The gate pushes `feat/gate-<sha>`
+  and dispatches CI, UI checks and Script tests on it. Its dispatches and CI's run for its push take
+  the `auto` lanes; the push run counts because it shares the branch's workflow-level group with the
+  dispatched run, which waits for it. Script tests share `lane-small` with every push (Script tests
+  and Red first jobs take about 2 minutes), so the gate can wait behind a few of those.
 
 **The cost, from the numbers above.** A lane runs one job at a time even when runners are free:
 
@@ -78,10 +85,16 @@ With lanes on:
 
 The cheaper lever is less work per push. For example, the light CI set on every branch push and the
 full suite only at the merge gate and on main would cut a full push from 214 to about 86
-job-minutes. That is the owner's decision, as is turning the lanes on.
+job-minutes. That is in flight as #1529. The lanes ship off (ruled 2026-12-20): with the load above
+they cost about 5 times the wall time.
 
-Turning them off again: set `RUNNER_LANES` to anything else or delete it. Every job then gets a
-group of its own (its run, the job's name and its matrix value), the behaviour before #1569. A branch
+The arithmetic takes 4 agent builds, the autopilot's `MAX_BUILDS` default (the test reads it from
+`scripts/agent-autopilot.sh` where the branch has it). A repository variable `AUTOPILOT_MAX_BUILDS`
+above 4 eats into the 4-runner reserve; keep it at 4 or less while the lanes are on.
+
+Turning them off again: set `RUNNER_LANES` to any value but `on` (GitHub compares strings in any
+letter case, so `ON` is on too) or delete it. Every job then gets a group of its own (its run, its job
+id written out and its matrix value), the behaviour before #1569. A branch
 gets the lanes once it contains the change: a push runs the branch's own `ci.yml`.
 
 Pinned by `scripts/test-workflow-runner-pool.sh`.

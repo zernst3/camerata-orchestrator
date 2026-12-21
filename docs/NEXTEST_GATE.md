@@ -17,7 +17,8 @@ or filtered out. Only the runner and the scheduling change.
   branch and `main` keep every run, because the push gate waits on that exact run.
   `ci.yml` also has a `workflow_dispatch` trigger (no inputs) that runs the full set; the agent-build publish job uses it, with the `ui-checks.yml` and `script-tests.yml` dispatches, on each draft PR's branch.
 - **Two partitions on the integration branch (#1569); four on `main` for now.** Each partition job spends about 6.2 minutes on setup (free disk
-  space 1.8, system packages 0.4, the archive download 3.7) before 13.4 minutes of tests (medians
+  space 1.8, system packages 0.4 and the archive download 3.7; checkout, the toolchain and the
+  nextest install take the rest) before 13.4 minutes of tests (medians
   of 12 full runs, 2026-12-20). With four partitions they ended near minute 36 while the long tests
   ended near minute 47, so the split bought no wall time and cost 2 jobs and about 12 job-minutes a
   run on a 20-job account pool. Two partitions of about 33 minutes end with the long tests (the run

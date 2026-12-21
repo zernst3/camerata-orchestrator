@@ -117,19 +117,23 @@ grep -q 'ci.yml' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not mention th
 CI="$here/../.github/workflows/ci.yml"
 awk '/^on:/{f=1;next} f&&/^[a-z]/{exit} f' "$CI" | grep -Eq '^  workflow_dispatch:' || fail "ci.yml has no workflow_dispatch trigger"
 grep -q 'workflow_dispatch' "$here/../docs/NEXTEST_GATE.md" || fail "NEXTEST_GATE.md does not mention the dispatch trigger"
-# No ci.yml job or step may skip on the event name: a dispatch run must run the full set. Only the
-# `if:` conditions are read: a concurrency group may name the event (#1569 lanes) because it picks a
-# queue, never whether a job runs.
-skip_on_event="$(ruby -ryaml -e '
-  wf = YAML.load_file(ARGV[0])
-  conds = []
-  (wf["jobs"] || {}).each do |id, job|
-    conds << [id, job["if"]] if job["if"]
-    (job["steps"] || []).each { |st| conds << ["#{id}: #{st["name"] || st["uses"]}", st["if"]] if st["if"] }
+# No ci.yml job or step may act on the event name: a dispatch run must run the full set. The name
+# may appear only under a `concurrency` key (#1569 lanes), which picks a queue, never whether or how
+# a job runs. Anywhere else (an `if:`, a `run:` block, an `env:` value, a step input) fails.
+event_uses="$(ruby -ryaml -e '
+  def walk(node, path, out)
+    case node
+    when Hash then node.each { |k, v| walk(v, path + [k.to_s], out) }
+    when Array then node.each_with_index { |v, i| walk(v, path + [i.to_s], out) }
+    else
+      out << path.join(".") if node.to_s.include?("github.event_name") && !path.include?("concurrency")
+    end
   end
-  conds.each { |w, c| puts w if c.to_s.include?("github.event_name") }
+  out = []
+  walk(YAML.load_file(ARGV[0]), [], out)
+  puts out
 ' "$CI")" || fail "could not read ci.yml with ruby"
-[ -z "$skip_on_event" ] || fail "ci.yml skips on the event name, so a dispatch run could skip jobs: $skip_on_event"
+[ -z "$event_uses" ] || fail "ci.yml uses the event name outside a concurrency group, so a dispatch run could differ: $(echo $event_uses)"
 
 # Test scope and a real deadline (#1407). The limit is one named value in the run step; the timeout
 # and the deadline the agent sees both come from it, and the deadline goes through env -i.

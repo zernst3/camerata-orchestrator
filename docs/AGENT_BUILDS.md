@@ -563,8 +563,9 @@ The check workflows run their tests in 2 partitions, not 4, which saves 2 jobs a
 keeps 4 until #942's fix, commit 0684f997, reaches it). They
 can also wait in lanes: job-level concurrency groups that, while the repository variable
 `RUNNER_LANES` is `on`, keep the check workflows to 11 jobs at once. With 4 agent builds and the
-cache warm that leaves 4 runners for the control jobs. The lanes are off until the owner turns them
-on, because by the measured load they cost throughput.
+cache warm that leaves 4 runners for the control jobs. The merge gate's dispatches and CI's run on
+its `feat/gate-*` push take the `auto` lanes, never those of pushes and pull requests. The lanes ship
+off (ruled 2026-12-20), because by the measured load they cost throughput.
 
 ## Merge gate (GitHub)
 
