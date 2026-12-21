@@ -183,7 +183,8 @@ ROUTES
   # Read after every route a test adds: no label events and no Red first result unless a test says so.
   echo '[]' > "$S/events.json"; echo '{"artifacts": []}' > "$S/no-artifacts.json"
   echo 123 > "$S/repoid.txt"
-  printf '*repos/o/r/issues/*/events*\tevents.json\n*actions/artifacts?name=red-first-result-*\tno-artifacts.json\napi repos/o/r --jq .id\trepoid.txt\n' > "$S/routes.default"
+  echo '[]' > "$S/urgent.json"
+  printf '*repos/o/r/issues?state=open&labels=urgent*\turgent.json\n*repos/o/r/issues/*/events*\tevents.json\n*actions/artifacts?name=red-first-result-*\tno-artifacts.json\napi repos/o/r --jq .id\trepoid.txt\n' > "$S/routes.default"
 }
 ago() { jq -rn --argjson s "$1" 'now - $s | todate'; } # an ISO time that many seconds ago
 # set_pr number branch base: adds the PR, an approving paid review for its head and its routes.
@@ -195,6 +196,12 @@ set_pr() {
   printf 'api repos/o/r/pulls/%s\tpull-%s.json\n' "$1" "$1" >> "$S/routes"
 }
 done_prs() { jq -s . "$S/pulls.lines" > "$S/pulls.json"; }
+mark_urgent() { # issue [labelled-by [opened-by]]: the issue carries the label `urgent`, as the issue list and its events show it
+  jq -n --argjson n "$1" --arg o "${3:-zernst3}" '[{number: $n, user: {login: $o}, labels: [{name: "urgent"}]}]' > "$S/urgent.json"
+  jq -n --arg a "${2:-zernst3}" '[{id: 7, event: "labeled", created_at: "2026-12-19T10:00:00Z", label: {name: "urgent"}, actor: {login: $a}}]' > "$S/events-$1.json"
+  printf '*repos/o/r/issues/%s/events*\tevents-%s.json\n' "$1" "$1" >> "$S/routes"
+}
+landed() { git --git-dir="$S/origin.git" log --reverse --format=%s "$before..$(feat_tip)" | sed 's/^Story of agent\/\([0-9]*\)-1 (PR [0-9]*)$/\1/' | tr '\n' ' '; }
 gate() { # run the gate in the clone; extra VAR=value arguments first
   (cd "$S/clone" && env PATH="$base/bin:$PATH" GATE=on GH_TOKEN=test-token REPO=o/r ACTOR=zernst3 TRIGGERING_ACTOR=zernst3 \
     AUTOPILOT_LEAK_EXTRA="$NAMES" GATE_POLL_SECONDS=0 GATE_RETRY_SECONDS=0 GITHUB_STEP_SUMMARY="$S/summary.md" RUN_URL=https://example.invalid/run/1 \
@@ -340,6 +347,44 @@ before="$(feat_tip)"; gate GATE_MAX_BATCH=2
 subjects="$(git --git-dir="$S/origin.git" log --reverse --format=%s "$before..$(feat_tip)" | tr '\n' ';')"
 [ "$subjects" = "Story of agent/700-1 (PR 1500);Story of agent/701-1 (PR 1501);" ] && ! wrote "pulls/1502" \
   && pass "GATE_MAX_BATCH 2: the two oldest land, the third waits" || fail "the batch cap or order is wrong ($subjects)"
+
+# ---- urgent stories (#1497): an issue the owner labelled `urgent` goes first in the batch order
+scenario urg1; set_pr 1502 agent/702-1 "$FEAT"; set_pr 1501 agent/701-1 "$FEAT"; set_pr 1500 agent/700-1 "$FEAT"; done_prs; mark_urgent 702
+before="$(feat_tip)"; gate GATE_MAX_BATCH=2
+[ "$(landed)" = "702 700 " ] && pass "urgent: the urgent PR leads the batch, then the oldest; the third waits" || { fail "urgent: the batch order is wrong ($(landed))"; cat "$S/out.txt" >&2; }
+scenario urg2; set_pr 1501 agent/701-1 "$FEAT"; set_pr 1500 agent/700-1 "$FEAT"; set_pr 1502 agent/702-1 "$FEAT"; done_prs; mark_urgent 702
+before="$(feat_tip)"; gate GATE_MAX_BATCH=1
+[ "$(landed)" = "702 " ] && pass "urgent: a batch of one is the urgent PR, though older PRs are ready" || { fail "urgent: the one-PR batch is not the urgent PR ($(landed))"; cat "$S/out.txt" >&2; }
+# a non-urgent PR that was red in a batch once goes alone, but not ahead of a waiting urgent PR
+scenario urg3; set_pr 1500 agent/700-1 "$FEAT"; set_pr 1501 agent/701-1 "$FEAT"; set_pr 1502 agent/702-1 "$FEAT"; done_prs; mark_urgent 702
+{ paid 1 "$(sha_of agent/700-1)"; gate_mark 2 "$(sha_of agent/700-1)" red-batch; } | jq -s . > "$S/comments-1500.json"
+before="$(feat_tip)"; gate
+[ "$(landed)" = "702 701 " ] && pass "urgent: a waiting urgent PR goes before a non-urgent PR that was red once; that PR waits for a later run" || { fail "urgent: a non-urgent retry went ahead of the urgent PR ($(landed))"; cat "$S/out.txt" >&2; }
+scenario urg3c; set_pr 1500 agent/700-1 "$FEAT"; set_pr 1501 agent/701-1 "$FEAT"; set_pr 1502 agent/702-1 "$FEAT"; done_prs
+{ paid 1 "$(sha_of agent/700-1)"; gate_mark 2 "$(sha_of agent/700-1)" red-batch; } | jq -s . > "$S/comments-1500.json"
+before="$(feat_tip)"; gate
+[ "$(landed)" = "700 " ] && pass "urgent: with no urgent PR a PR red once still goes alone (control)" || { fail "urgent: control run changed the red-once rule ($(landed))"; cat "$S/out.txt" >&2; }
+# among PRs that were red once, the urgent one goes alone first
+scenario urg4; set_pr 1500 agent/700-1 "$FEAT"; set_pr 1502 agent/702-1 "$FEAT"; done_prs; mark_urgent 702
+{ paid 1 "$(sha_of agent/700-1)"; gate_mark 2 "$(sha_of agent/700-1)" red-batch; } | jq -s . > "$S/comments-1500.json"
+{ paid 3 "$(sha_of agent/702-1)"; gate_mark 4 "$(sha_of agent/702-1)" red-batch; } | jq -s . > "$S/comments-1502.json"
+before="$(feat_tip)"; gate
+[ "$(landed)" = "702 " ] && pass "urgent: of two PRs that were red once, the urgent one goes alone first" || { fail "urgent: the red-once PRs ran in the wrong order ($(landed))"; cat "$S/out.txt" >&2; }
+# trust: a label by anyone but the owner, or on an issue the owner did not open, changes nothing
+scenario urg5; set_pr 1502 agent/702-1 "$FEAT"; set_pr 1501 agent/701-1 "$FEAT"; set_pr 1500 agent/700-1 "$FEAT"; done_prs; mark_urgent 702 someone
+before="$(feat_tip)"; gate GATE_MAX_BATCH=2
+[ "$(landed)" = "700 701 " ] && pass "urgent ignored: a label put on by someone other than the owner" || { fail "urgent was honoured from a stranger's label ($(landed))"; cat "$S/out.txt" >&2; }
+scenario urg6; set_pr 1502 agent/702-1 "$FEAT"; set_pr 1501 agent/701-1 "$FEAT"; set_pr 1500 agent/700-1 "$FEAT"; done_prs; mark_urgent 702 zernst3 stranger
+before="$(feat_tip)"; gate GATE_MAX_BATCH=2
+[ "$(landed)" = "700 701 " ] && pass "urgent ignored: an issue opened by someone other than the owner" || { fail "urgent was honoured on a stranger's issue ($(landed))"; cat "$S/out.txt" >&2; }
+scenario urg7; set_pr 1502 agent/702-1 "$FEAT"; set_pr 1501 agent/701-1 "$FEAT"; set_pr 1500 agent/700-1 "$FEAT"; done_prs; mark_urgent 702
+printf '*repos/o/r/issues/702/events*\tFAIL\n' > "$S/routes.first"; { cat "$S/routes.first" "$S/routes"; } > "$S/routes.new" && mv "$S/routes.new" "$S/routes"
+before="$(feat_tip)"; gate GATE_MAX_BATCH=2
+[ "$(landed)" = "700 701 " ] && pass "urgent ignored: an issue whose label events cannot be read" || { fail "urgent was honoured with unreadable events ($(landed))"; cat "$S/out.txt" >&2; }
+scenario urg8; set_pr 1502 agent/702-1 "$FEAT"; set_pr 1500 agent/700-1 "$FEAT"; done_prs; mark_urgent 702
+printf '*repos/o/r/issues?state=open&labels=urgent*\tFAIL\n' > "$S/routes.first"; { cat "$S/routes.first" "$S/routes"; } > "$S/routes.new" && mv "$S/routes.new" "$S/routes"
+before="$(feat_tip)"; gate
+[ "$(rc)" = 1 ] && [ "$(feat_tip)" = "$before" ] && [ ! -s "$S/writes.log" ] && [ -z "$(gate_branches)" ] && pass "urgent: the urgent list unreadable fails the run closed, nothing pushed or written" || { fail "urgent: an unreadable urgent list did not stop the gate"; cat "$S/out.txt" >&2; }
 
 # ---- a conflict: never resolved; the precheck status sends it back
 scenario conflict; set_pr 1503 agent/703-1 "$FEAT"; set_pr 1501 agent/701-1 "$FEAT"; done_prs

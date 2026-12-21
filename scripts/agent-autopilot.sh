@@ -33,6 +33,16 @@
 #      FIRST_BASE, where the gate lands it.
 # Then (g): issues labelled queue:night, refined and agent-build with no open agent PR and no running
 # build are dispatched as first rounds, lowest rank:<n> label first, then by issue number.
+# Urgent stories (#1497): an open issue the owner opened and the owner labelled `urgent` (urgent_issues,
+# agent-review-lib.sh: the label's own event must name the owner, so text in an issue, a PR or a comment
+# never sets it). Every queue this script orders puts those stories first: the PRs of urgent stories are
+# stepped before any other (a dispatched check, pre-review, fix round or paid review goes out first), then
+# the urgent night queue entries, then the rest. While an urgent story has a step waiting for a runner (a
+# check, review or build of it queued or running; a dispatch it could not make for want of a build
+# slot or the paid cap; the gate it waits on) a pass dispatches nothing for non-urgent stories and
+# says so ("held for urgent"). Stories waiting for the owner hold nothing. The label never starts a
+# build: queue:night still decides what is built, urgent only moves it up. Runs already queued on GitHub
+# cannot be reordered, so what is held is what this script has yet to dispatch.
 # A step already done twice for the same head (counted from runs and comments) labels the issue
 # autopilot-hold instead of a third time; so do a leak string in a brief and a review that ends
 # with no comment.
@@ -42,7 +52,7 @@
 # GATE (the merge gate's kill switch: `on` lets a pass start it),
 # MAX_BUILDS (4: no new build while this many agent builds are queued or running), NIGHT_PAID_CAP (25:
 # no paid review once this many were started in the last 24 hours), DRY (true: print, change nothing),
-# OWNER (zernst3), FIRST_BASE (feat/audit-report-export), PRECHECK (the precheck script path).
+# OWNER (zernst3; the only user whose `urgent` label counts), FIRST_BASE (feat/audit-report-export), PRECHECK (the precheck script path).
 # Tested by scripts/test-agent-autopilot.sh (gh, git and the precheck stubbed). Bash 3.2.
 
 set -uo pipefail
@@ -87,6 +97,8 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/agent-autopilot.XXXXXX")" || { echo "agent-au
 trap 'rm -rf "$work"' EXIT
 
 actions=""
+urgent_hold=0 # 1 once an urgent story has a step waiting: non-urgent stories dispatch nothing
+cur_urgent=0  # 1 while the story being stepped is urgent
 say() { echo "agent-autopilot: $*"; actions="${actions}- $*"$'\n'; }
 
 # An ISO time the given number of seconds ago (GNU date, then BSD date).
@@ -114,6 +126,8 @@ api_runs() { # endpoint outfile: every page's workflow_runs, merged
 # --- writes: the only calls that change GitHub; DRY prints them instead ---
 dispatch() { # description, then the `gh workflow run` arguments
   local what="$1"; shift
+  held_for_urgent "$what" && return 1
+  urgent_wait
   if [ "$dry" = 1 ]; then say "DRY would dispatch: $what"; return 0; fi
   if gh workflow run "$@" --repo "$REPO" > /dev/null 2> "$work/err"; then say "dispatched: $what"; return 0; fi
   say "FAILED to dispatch: $what ($(head -c 200 "$work/err" | tr '\n' ' '))"
@@ -136,6 +150,8 @@ hold() { # issue reason
 # on the integration branch, not on main (every such dispatch failed on 2026-12-19).
 dispatch_api() { # description file ref [scope]
   local what="$1" file="$2" ref="$3" scope="${4:-}"
+  held_for_urgent "$what" && return 1
+  urgent_wait
   if [ "$dry" = 1 ]; then say "DRY would dispatch: $what"; return 0; fi
   if [ -n "$scope" ]; then
     gh api -X POST "repos/$REPO/actions/workflows/$file/dispatches" -f "ref=$ref" -f "inputs[scope]=$scope" > /dev/null 2> "$work/err"
@@ -147,6 +163,8 @@ dispatch_api() { # description file ref [scope]
   return 1
 }
 dispatch_check() { # workflow-file branch: CI asks for the light set, and falls back to no input
+  held_for_urgent "$1 on $2" && return 1
+  urgent_wait
   if [ "$1" = ci.yml ]; then
     if [ "$dry" = 1 ]; then dispatch_api "ci.yml (light) on $2" ci.yml "$2" light; return; fi
     gh api -X POST "repos/$REPO/actions/workflows/ci.yml/dispatches" -f "ref=$2" -f "inputs[scope]=light" > /dev/null 2>&1 \
@@ -155,6 +173,21 @@ dispatch_check() { # workflow-file branch: CI asks for the light set, and falls 
     return
   fi
   dispatch_api "$1 on $2" "$1" "$2"
+}
+
+# --- urgent stories: who counts, and the hold (the header says why) ---
+is_urgent() { grep -qxF "$1" "$work/urgent.txt"; } # issue
+# An urgent story has a step waiting for a runner: from now on this pass dispatches nothing for a
+# story that is not urgent.
+urgent_wait() {
+  [ "$cur_urgent" = 1 ] || return 0
+  urgent_hold=1
+}
+# True (and says so) when a dispatch for a non-urgent story must wait for an urgent step.
+held_for_urgent() { # what
+  [ "$urgent_hold" = 1 ] && [ "$cur_urgent" != 1 ] || return 1
+  say "held for urgent: $1"
+  return 0
 }
 
 # --- the lists every PR needs; any of them unreadable ends the pass ---
@@ -171,6 +204,12 @@ busy="$(jq '[.[] | select(.status != "completed")] | length' "$work/builds.json"
 paid24="$(jq --arg s "$since24" '[.[] | (.display_title | capture("^review #[0-9 ,#]+ [|] (?<m>[a-z]+)$")) as $c
   | select($c.m != "prereview" and .created_at >= $s)] | length' "$work/reviews.json")" || exit 1
 
+# The urgent stories. The list decides the order of every queue below, so one that cannot be read
+# ends the pass (nothing is dispatched out of order); an issue whose label events cannot be read is
+# simply not urgent (urgent_issues).
+urgent_issues > "$work/urgent.txt" 2> "$work/urgent.err" \
+  || { echo "agent-autopilot: the urgent issues could not be read; nothing done" >&2; exit 1; }
+urgent_json="$(jq -R -s 'split("\n") | map(select(length > 0) | tonumber)' "$work/urgent.txt")" || exit 1
 issue_building() { # issue: an agent build for it is queued or running
   jq -e --arg p "#$1 |" 'any(.[]; .status != "completed" and (.display_title | startswith($p)))' "$work/builds.json" > /dev/null
 }
@@ -182,12 +221,19 @@ reviews_of() { # pr: that PR's review runs as {status, created_at, m}
   jq --arg n "$1" '[.[] | (.display_title | capture("^review #(?<p>[0-9 ,#]+) [|] (?<m>[a-z]+)$")) as $c
     | select([$c.p | scan("[0-9]+")] | any(.[]; . == $n)) | {status, created_at, m: $c.m}]' "$work/reviews.json"
 }
+# A build of an urgent story that is queued or running already holds the runners it waits for (a first
+# round has no PR for the loop below to see).
+while read -r n; do
+  [ -n "$n" ] || continue
+  if issue_building "$n"; then urgent_hold=1; say "#$n is urgent and a build of it is queued or running; non-urgent dispatches are held"; fi
+done < "$work/urgent.txt"
 
 # A fix round for an issue: openrouter, on the PR's own branch, under MAX_BUILDS, never a third time
 # for the same head.
 fix_round() { # issue branch head-date why
   if [ -z "$build_model" ]; then say "#$1: no fix round: AGENT_OPENROUTER_MODEL is not a deepseek/ slug"; return 1; fi
-  if [ "$busy" -ge "$MAX_BUILDS" ]; then say "#$1: fix round waits ($busy builds running, MAX_BUILDS $MAX_BUILDS)"; return 1; fi
+  held_for_urgent "fix round for #$1 on $2 ($4)" && return 1
+  if [ "$busy" -ge "$MAX_BUILDS" ]; then urgent_wait; say "#$1: fix round waits ($busy builds running, MAX_BUILDS $MAX_BUILDS)"; return 1; fi
   local done_before
   done_before="$(builds_on_base "$1" "$2" "$3")" || { say "#$1: builds could not be counted; skipped"; return 1; }
   if [ "$done_before" -ge 2 ]; then hold "$1" "two fix rounds on $2 already ran for this head"; return 1; fi
@@ -360,6 +406,8 @@ not_ready_holds() { # pr issue head
 }
 start_gate() { # pr issue
   if [ "${GATE:-}" != on ]; then say "PR $1 (#$2): paid review APPROVE for the head; waits for the merge gate (GATE is not on)"; return; fi
+  urgent_wait
+  if [ "$cur_urgent" != 1 ] && [ "$urgent_hold" = 1 ]; then say "PR $1 (#$2): held for urgent: the merge gate is not started for it while an urgent step waits"; return; fi
   if [ -z "$gate_state" ]; then
     if ! api_runs "repos/$REPO/actions/workflows/agent-merge-gate.yml/runs?per_page=20" "$work/gate.json"; then
       say "PR $1 (#$2): the merge gate runs could not be read; not started"; return
@@ -388,13 +436,14 @@ process_pr() { # issue pr branch head base
   local i="$1" pr="$2" branch="$3" head="$4" base="$5" labels head_date wf st succ pend red rid
   local waiting="" missing="" rerun="" red2="" rv paid_after npaid pre pre_v paid_id paid_v checks
   pw="$work/pr-$pr"; mkdir -p "$pw"; k=0; : > "$pw/items.md"; pc_rc=""
+  cur_urgent=0; ! is_urgent "$i" || cur_urgent=1
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { say "PR $pr: head sha unreadable; skipped"; return; }
   [[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$ ]] || { say "PR $pr: base unreadable; skipped"; return; }
   api_get "repos/$REPO/issues/$i" "$pw/issue.json" || { say "PR $pr: issue #$i unreadable; skipped"; return; }
   labels="$(jq -r '[.labels[].name] | join(",")' "$pw/issue.json")" || { say "PR $pr: labels of #$i unreadable; skipped"; return; }
   labels=",$labels,"
   case "$labels" in *,needs-po,* | *,prereview-stuck,* | *,$HOLD,*) say "PR $pr (#$i): held by a label; skipped"; return ;; esac
-  if issue_building "$i"; then say "PR $pr (#$i): a build is queued or running; waits"; return; fi
+  if issue_building "$i"; then urgent_wait; say "PR $pr (#$i): a build is queued or running; waits"; return; fi
   api_get "repos/$REPO/commits/$head" "$pw/commit.json" || { say "PR $pr: head commit unreadable; skipped"; return; }
   head_date="$(jq -r '.commit.committer.date // ""' "$pw/commit.json")"
   [[ "$head_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || { say "PR $pr: head date unreadable; skipped"; return; }
@@ -436,7 +485,7 @@ process_pr() { # issue pr branch head base
       *) red2="$red2 $wf:$red:${rid:-}" ;;
     esac
   done
-  if [ -n "$waiting" ]; then say "PR $pr (#$i): waits for$waiting"; return; fi
+  if [ -n "$waiting" ]; then urgent_wait; say "PR $pr (#$i): waits for$waiting"; return; fi
   if [ -n "$missing$rerun" ]; then
     for wf in $missing $rerun; do dispatch_check "$wf" "$branch"; done
     return
@@ -499,7 +548,7 @@ process_pr() { # issue pr branch head base
 
   # c. The pre-review of this head.
   rv="$(reviews_of "$pr")" || { say "PR $pr: review runs unreadable; skipped"; return; }
-  if printf '%s' "$rv" | jq -e 'any(.[]; .status != "completed")' > /dev/null; then say "PR $pr (#$i): a review run is queued or running; waits"; return; fi
+  if printf '%s' "$rv" | jq -e 'any(.[]; .status != "completed")' > /dev/null; then urgent_wait; say "PR $pr (#$i): a review run is queued or running; waits"; return; fi
   if [ -z "$pre" ]; then
     if [ "$(printf '%s' "$rv" | jq --arg s "$head_date" '[.[] | select(.m == "prereview" and .created_at >= $s)] | length')" -ge 2 ]; then
       hold "$i" "two pre-review runs for PR $pr ended with no pre-review of ${head:0:9}"
@@ -555,7 +604,7 @@ process_pr() { # issue pr branch head base
   paid_after="$(printf '%s' "$rv" | jq --arg s "$head_date" '[.[] | select(.m != "prereview" and .created_at >= $s)] | length')"
   if [ "$paid_after" -ge 1 ]; then hold "$i" "a paid review run for PR $pr ended with no review comment"; return; fi
   if [ "$npaid" -ge 3 ]; then hold "$i" "3 paid reviews of PR $pr used and not approved"; return; fi
-  if [ "$paid24" -ge "$NIGHT_PAID_CAP" ]; then say "PR $pr (#$i): paid review waits ($paid24 in 24 hours, NIGHT_PAID_CAP $NIGHT_PAID_CAP)"; return; fi
+  if [ "$paid24" -ge "$NIGHT_PAID_CAP" ]; then urgent_wait; say "PR $pr (#$i): paid review waits ($paid24 in 24 hours, NIGHT_PAID_CAP $NIGHT_PAID_CAP)"; return; fi
   dispatch "paid review (auto) of PR $pr (#$i)" agent-review.yml --ref main -f prs="$pr" -f model=auto && paid24=$((paid24 + 1))
 }
 
@@ -566,26 +615,45 @@ jq -r --arg repo "$REPO" --arg bot "$BOT" --arg owner "$OWNER" '[.[]
   | {i: (.head.ref | capture("^agent/(?<i>[0-9]+)-").i | tonumber), n: .number, ref: .head.ref, sha: .head.sha, base: .base.ref}]
   | group_by(.i) | map(max_by(.n)) | sort_by(.i) | .[] | "\(.i) \(.n) \(.ref) \(.sha) \(.base)"' "$work/pulls.json" > "$work/prs.txt" \
   || { echo "agent-autopilot: the pull requests could not be parsed; nothing done" >&2; exit 1; }
-while read -r i pr branch head base; do
-  [ -n "${i:-}" ] || continue
-  process_pr "$i" "$pr" "$branch" "$head" "$base"
-done < "$work/prs.txt"
+# The night queue, read once: urgent stories first, then rank:<n> (lowest first), then issue number.
+night_ok=0
+if api_list "repos/$REPO/issues?state=open&labels=queue%3Anight,refined,agent-build&per_page=100" "$work/night.json"; then
+  jq -r --arg owner "$OWNER" --argjson urg "$urgent_json" '[.[] | select((has("pull_request") | not) and .user.login == $owner)
+    | {n: .number, labels: [.labels[].name]}
+    | . + {rank: ([.labels[] | capture("^rank:(?<r>[0-9]{1,6})$").r | tonumber] | first)}
+    | . + {urgent: (.n as $x | $urg | any(.[]; . == $x))}]
+    | sort_by([(if .urgent then 0 else 1 end), (if .rank == null then [1, .n] else [0, .rank] end)]) | .[] | "\(.n) ,\(.labels | join(",")),"' "$work/night.json" > "$work/night.txt" \
+    && night_ok=1 || { say "night queue unreadable; no first rounds"; : > "$work/night.txt"; }
+else
+  say "night queue unreadable; no first rounds"
+fi
+
+# One group of the PRs: the urgent stories' (urgent) or all the others' (rest).
+step_prs() { # urgent|rest
+  local i pr branch head base
+  while read -r i pr branch head base; do
+    [ -n "${i:-}" ] || continue
+    if is_urgent "$i"; then [ "$1" = urgent ] || continue; else [ "$1" = rest ] || continue; fi
+    process_pr "$i" "$pr" "$branch" "$head" "$base"
+  done < "$work/prs.txt"
+}
 
 # g. The night queue: first rounds for refined stories with no open agent PR.
-if api_list "repos/$REPO/issues?state=open&labels=queue%3Anight,refined,agent-build&per_page=100" "$work/night.json"; then
-  jq -r --arg owner "$OWNER" '[.[] | select((has("pull_request") | not) and .user.login == $owner)
-    | {n: .number, labels: [.labels[].name]}
-    | . + {rank: ([.labels[] | capture("^rank:(?<r>[0-9]{1,6})$").r | tonumber] | first)}]
-    | sort_by(if .rank == null then [1, .n] else [0, .rank] end) | .[] | "\(.n) ,\(.labels | join(",")),"' "$work/night.json" > "$work/night.txt" \
-    || { say "night queue unreadable; no first rounds"; : > "$work/night.txt"; }
+night_queue() { # urgent|rest
+  local i labels
+  [ "$night_ok" = 1 ] || return 0
   while read -r i labels; do
     [ -n "${i:-}" ] || continue
+    cur_urgent=0; ! is_urgent "$i" || cur_urgent=1
+    if [ "$cur_urgent" = 1 ]; then [ "$1" = urgent ] || continue; else [ "$1" = rest ] || continue; fi
     case "$labels" in *,needs-po,* | *,prereview-stuck,* | *,$HOLD,*) continue ;; esac
     if jq -e --arg p "agent/$i-" 'any(.[]; .head.ref | startswith($p))' "$work/pulls.json" > /dev/null; then continue; fi
     if issue_building "$i"; then continue; fi
     if [ -z "$build_model" ]; then say "#$i: no first round: AGENT_OPENROUTER_MODEL is not a deepseek/ slug"; continue; fi
-    if [ "$busy" -ge "$MAX_BUILDS" ]; then say "#$i: first round waits ($busy builds running, MAX_BUILDS $MAX_BUILDS)"; continue; fi
+    if [ "$busy" -ge "$MAX_BUILDS" ]; then urgent_wait; say "#$i: first round waits ($busy builds running, MAX_BUILDS $MAX_BUILDS)"; continue; fi
     if [ "$(builds_on_base "$i" "$FIRST_BASE" "$since24")" -ge 2 ]; then hold "$i" "two first rounds in 24 hours opened no PR"; continue; fi
+    # Held before the label comes off: a held entry keeps queue:night and is started on a later pass.
+    held_for_urgent "first round for #$i on $FIRST_BASE" && continue
     # The label comes off before the dispatch (fail closed): a story whose PR later merges or closes
     # keeps its issue open, and with the label still on it would get a second first round.
     if [ "$dry" != 1 ]; then
@@ -595,9 +663,13 @@ if api_list "repos/$REPO/issues?state=open&labels=queue%3Anight,refined,agent-bu
     dispatch "first round for #$i on $FIRST_BASE" agent-build.yml --ref main -f issue="$i" -f provider=openrouter \
       -f openrouter_model="$build_model" -f max_turns=150 -f max_budget_usd=50 -f base="$FIRST_BASE" && busy=$((busy + 1))
   done < "$work/night.txt"
-else
-  say "night queue unreadable; no first rounds"
-fi
+}
+
+# Urgent stories first (their PRs, then their first rounds), then everything else.
+step_prs urgent
+night_queue urgent
+step_prs rest
+night_queue rest
 
 [ -n "$actions" ] || actions="- nothing to do"$'\n'
 printf 'agent-autopilot summary (%s builds running, %s paid reviews in 24 hours%s):\n%s' "$busy" "$paid24" "$([ "$dry" = 1 ] && echo ', DRY')" "$actions"

@@ -168,3 +168,31 @@ gate_marker_state() { # pr issue head marker-created-at bot-comments-json ({firs
   case $? in 0) echo "stale: a newer Red first result"; return 0 ;; 1) ;; *) return 1 ;; esac
   echo fresh
 }
+
+# The urgent stories (#1497), one issue number per line, ascending; empty when there are none. An issue
+# is urgent only when all of these hold, so text (an issue or PR title, body or comment) and a label on a
+# pull request never make one:
+#   - it is an open issue, not a pull request, opened by the owner (OWNER, default zernst3);
+#   - it carries the label `urgent` now;
+#   - the latest `labeled` event for `urgent` on it names the owner as the actor (a label put on by the
+#     Actions bot or by anyone else who can label does not count, and nor does one put back by someone
+#     else after the owner took it off).
+# Non-zero when the issue list cannot be read (the caller does not order by it). An issue whose events
+# cannot be read is left out, with a line on stderr: it is not urgent, which never starts anything.
+urgent_issues() {
+  local owner="${OWNER:-zernst3}" raw nums n ev who
+  raw="$(gh api --paginate "repos/${REPO}/issues?state=open&labels=urgent&per_page=100")" || return 1
+  nums="$(printf '%s' "$raw" | jq -s -r --arg owner "$owner" 'if length > 0 and all(.[]; type == "array")
+    then [.[][] | select((has("pull_request") | not) and ((.user.login // "") == $owner)
+                         and any((.labels // [])[]; .name == "urgent")) | .number] | unique | .[] | tostring
+    else error("not an issue list") end')" || return 1
+  for n in $nums; do
+    [[ "$n" =~ ^[0-9]{1,9}$ ]] || return 1
+    ev="$(gh api --paginate "repos/${REPO}/issues/${n}/events?per_page=100")" || { echo "urgent_issues: the events of #$n are unreadable; not urgent" >&2; continue; }
+    who="$(printf '%s' "$ev" | jq -s -r 'if length > 0 and all(.[]; type == "array")
+      then [.[][] | select(.event == "labeled" and (.label.name // "") == "urgent")] | sort_by(.created_at, .id) | last | (.actor.login // "")
+      else error("not an event list") end' 2> /dev/null)" || { echo "urgent_issues: the events of #$n do not parse; not urgent" >&2; continue; }
+    [ "$who" = "$owner" ] && echo "$n"
+  done
+  return 0
+}

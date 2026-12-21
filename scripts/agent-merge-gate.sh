@@ -336,7 +336,7 @@ The autopilot does not start the gate for this head again until something change
 
 # --- one attempt: build the batch on the current tip; sets batch, tip, gate_sha ---
 build_batch() {
-  local n verdict issue ref head picked=0 commits title range
+  local n verdict issue ref head picked=0 commits title range top
   batch=""; : > "$work/batch.txt"
   fetch_ref "$FEAT" || { say "could not fetch $FEAT"; return 1; }
   tip="$(git rev-parse "refs/remotes/origin/$FEAT")" || return 1
@@ -352,13 +352,14 @@ build_batch() {
     | {i: (.head.ref | capture("^agent/(?<i>[0-9]+)-").i), n: .number}] | group_by(.i) | map(max_by(.n)) | sort_by(.n) | .[] | .n' \
     "$work/pulls.json" > "$work/cands.txt" || { say "the pull requests could not be parsed"; return 1; }
   : > "$work/ready.txt"
+  urgent_issues > "$work/urgent.txt" 2> /dev/null || { say "the urgent issues could not be read"; return 1; }
   while read -r n; do
     [ -n "$n" ] || continue
     verdict="$(ready_pr "$n")"
     head="$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .head.sha' "$work/pulls.json")"
     issue="$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .head.ref' "$work/pulls.json")"; issue="${issue#agent/}"; issue="${issue%%-*}"
     case "$verdict" in
-      ready\ *) echo "${verdict#ready } $n" >> "$work/ready.txt" ;;
+      ready\ *) echo "$(grep -qxF "$issue" "$work/urgent.txt" && echo 0 || echo 1) ${verdict#ready } $n" >> "$work/ready.txt" ;;
       hold\ *) hold "$issue" "PR $n: ${verdict#hold }" ;;
       not\ *)
         say "PR $n: not ready: ${verdict#not }"
@@ -372,11 +373,15 @@ build_batch() {
       *) say "PR $n: not now: ${verdict#wait }" ;;
     esac
   done < "$work/cands.txt"
-  # A PR tried once at this head goes alone, first; otherwise up to MAX_BATCH, oldest first.
-  if grep -q '^1 ' "$work/ready.txt"; then
-    grep '^1 ' "$work/ready.txt" | head -n 1 | cut -d' ' -f2 > "$work/pick.txt"
+  # ready.txt: <0 urgent, 1 other> <tries> <PR>. A PR tried once at this head goes alone, first (the
+  # urgent ones before the rest, and only when no urgent PR waits untried); otherwise up to MAX_BATCH,
+  # the urgent PRs first, then oldest first. A PR tried once never rides in a batch.
+  sort -k1,1n -k3,3n "$work/ready.txt" > "$work/ready.sorted"
+  top="$(head -n 1 "$work/ready.sorted" | cut -d' ' -f1)"
+  if awk -v t="$top" '$1 == t && $2 == 1 { f = 1 } END { exit !f }' "$work/ready.sorted"; then
+    awk -v t="$top" '$1 == t && $2 == 1 { print $3; exit }' "$work/ready.sorted" > "$work/pick.txt"
   else
-    cut -d' ' -f2 "$work/ready.txt" > "$work/pick.txt"
+    awk '$2 != 1 { print $3 }' "$work/ready.sorted" > "$work/pick.txt"
   fi
   while read -r n; do
     [ -n "$n" ] || continue
