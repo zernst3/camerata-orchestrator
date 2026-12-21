@@ -47,9 +47,9 @@ environments, credentials or keys, and never reach the network.
 3. The docs match: the doc that describes the behavior changed in the same PR, and it is true.
 4. The PR body claims only what was checked: every result it states has its output shown, and what
    was not run is listed under "Not done". A claim with no evidence is a must-fix. "Full suite not run" is never a must-fix (CI runs it); a missing red-first run or a missing filter for a changed module still is.
-5. No em dashes and no serial commas in any text the PR adds (code comments, docs, messages, the PR
-   body). No client or prospect names, no pricing and no absolute path from a person's home folder
-   in anything public.
+5. No client or prospect names, no pricing and no absolute path from a person's home folder in
+   anything public: each is a must-fix. Em dashes and serial commas in text the PR adds are prose
+   style: list them under the non-blocking notes, never as a must-fix.
 6. A round-N PR closes every must-fix from the earlier rounds. Each round is a new PR, so the earlier
    verdicts are in `earlier-reviews.md` (the review comments of the issue's earlier PRs; a one-line
    `no earlier reviews` when there are none), with the issue comments and `comments.md` as more
@@ -67,6 +67,9 @@ environments, credentials or keys, and never reach the network.
 ## What is not a must-fix
 
 - Commit message prose is never a must-fix. Squashes replace the history when a PR merges.
+- Em dashes and serial commas are never a must-fix, wherever they are (code comments, docs, user
+  text, the PR body): list them under the non-blocking notes. A verdict whose only findings are em
+  dashes or serial commas is APPROVE.
 - A failing aggregate job is not a separate finding from the job it sums. Name the job that failed and count it once.
 - A prose-only slip in the PR body is a non-blocking note unless it is in shipped docs or user-facing text. A fail-open or security bug is never a prose slip.
 - Never ask for a whole-crate run of `camerata-server`, `camerata` or `camerata-ui`. CI runs the tests. `ci.txt` says `CI: light set` or `CI: full suite`. On an agent head CI is normally the light set: only the changed crates and what reaches them were tested (`CI crates` says how many or unknown); the full suite runs on the gate branch before anything merges. Judge the change with that in mind; a green light run is not a reason to skip a missing test of a crate it did not reach. You may ask for a missing filtered run or a missing red-first run.
