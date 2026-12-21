@@ -122,6 +122,25 @@ grep -q 'target/x' "$base/pl.out" && fail "a baseline file was named: $(cat "$ba
 rm "$repo/target/y/CLAUDE.md"
 ( cd "$repo" && "$PLANTED" "$start3" "$base/no-such-baseline" ) > /dev/null 2>&1 && fail "a missing baseline passed"
 ok
+# A failing git is a failed check, never "no planted file": a git first on PATH that fails only for
+# `ls-files --others` must make --record exit non-zero and check mode exit 2, even with a planted file.
+git -C "$repo" reset -q --hard "$start"; git -C "$repo" clean -qfdx
+real_git="$(command -v git)"
+mkdir -p "$base/gitfail-bin"
+cat > "$base/gitfail-bin/git" <<SHIM
+#!/usr/bin/env bash
+for a in "\$@"; do [ "\$a" = ls-files ] && fail_ls=1; [ "\$a" = --others ] && others=1; done
+[ -n "\${fail_ls:-}" ] && [ -n "\${others:-}" ] && exit 1
+exec "$real_git" "\$@"
+SHIM
+chmod +x "$base/gitfail-bin/git"
+( cd "$repo" && "$PLANTED" --record "$BL" ) > /dev/null 2>&1 || fail "test setup: the baseline could not be recorded"
+echo x > "$repo/CLAUDE.md"
+if ( cd "$repo" && PATH="$base/gitfail-bin:$PATH" "$PLANTED" --record "$base/baseline-gitfail" ) > "$base/pl.out" 2>&1; then fail "--record exited 0 although git ls-files failed: $(cat "$base/pl.out")"; fi
+rc=0
+( cd "$repo" && PATH="$base/gitfail-bin:$PATH" "$PLANTED" "$start" "$BL" ) > "$base/pl.out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "check mode exited $rc (wanted 2) although git ls-files failed over an untracked planted file: $(cat "$base/pl.out")"; ok
+git -C "$repo" reset -q --hard "$start"; git -C "$repo" clean -qfdx
 git -C "$repo" reset -q --hard "$start"; git -C "$repo" clean -qfdx
 grep -q 'agent-build-planted-lib.sh' "$CHECK" || fail "agent-build-check.sh does not share the planted path rule"; ok
 
@@ -253,6 +272,16 @@ esac
 exec "$real_mktemp" "\$@"
 SHIM
     chmod +x "$S/bin/mktemp"
+  fi
+  # GIT_SHIM=fail-others: a git first on PATH that fails `ls-files --others`, so the baseline cannot be recorded.
+  if [ "${GIT_SHIM:-}" = fail-others ]; then
+    cat > "$S/bin/git" <<SHIM
+#!/usr/bin/env bash
+for a in "\$@"; do [ "\$a" = ls-files ] && fail_ls=1; [ "\$a" = --others ] && others=1; done
+[ -n "\${fail_ls:-}" ] && [ -n "\${others:-}" ] && exit 1
+exec "$(command -v git)" "\$@"
+SHIM
+    chmod +x "$S/bin/git"
   fi
   echo "the brief" > "$S/brief.md"
   printf '%s\n' "$plan" > "$S/builder.plan"
@@ -426,6 +455,17 @@ PRESEED=target/x/AGENTS.md
 run_scenario cache-plant "plant:target/y/CLAUDE.md" "$APPROVE"
 PRESEED=""
 [ "$CRITIC_CALLS" -eq 0 ] && [ "$OUTCOME" = refused ] || fail "cache-plant: a file made after the baseline was not refused ($OUTCOME, $CRITIC_CALLS critic calls)"
+ok
+
+# 3.7d the baseline cannot be recorded: nothing starts, the run is refused (exit 97) and names the baseline
+GIT_SHIM=fail-others
+run_scenario baseline-fail "green" "$APPROVE"
+GIT_SHIM=""
+[ "$BUILDER_CALLS" -eq 0 ] || fail "baseline-fail: $BUILDER_CALLS builder passes started without a baseline"
+[ "$CRITIC_CALLS" -eq 0 ] || fail "baseline-fail: the critic was started without a baseline"
+[ "$OUTCOME" = refused ] || fail "baseline-fail: outcome $OUTCOME"
+[ "$CODE" = 97 ] || fail "baseline-fail: exit code $CODE (wanted 97)"
+printf '%s' "$NOTES" | grep -qi 'baseline' || fail "baseline-fail: the notes do not name the baseline: $NOTES"
 ok
 
 # 3.7c the critic's empty HOME guard: a mktemp that fails, or hands back a folder with something in it

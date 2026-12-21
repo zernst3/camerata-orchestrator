@@ -56,9 +56,15 @@ candidates() {
 }
 # The rule-matching paths of untracked files, ignored ones included, NUL separated.
 others() {
-  { g ls-files -z --others --exclude-standard || return 1
-    g ls-files -z --others --ignored --exclude-standard || return 1
-  } | candidates
+  # Both listings go to a file first: in a pipeline a failing git would be swallowed by the status
+  # of `candidates`, and an empty list would read as "no planted file".
+  local tmp
+  tmp="$(mktemp)" || return 1
+  if ! { g ls-files -z --others --exclude-standard && g ls-files -z --others --ignored --exclude-standard; } > "$tmp"; then
+    rm -f "$tmp"; return 1
+  fi
+  candidates < "$tmp"
+  rm -f "$tmp"
 }
 printable() { printf '%s' "$1" | tr -c '\040-\176' '?'; }
 
