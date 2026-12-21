@@ -418,10 +418,23 @@ process_pr() { # issue pr branch head base
   checks="ci.yml script-tests.yml"
   [ "$pre_v" != APPROVE ] || checks="$checks ui-checks.yml"
 
-  # a. CI and Script tests at the head, and UI checks once the pre-review approved it.
+  # a. CI and Script tests at the head, and UI checks once the pre-review approved it. A UI checks run
+  # that ran no job (a label other than review:approve started it, #1529) is not counted. It is told
+  # from its jobs (ui_run_state, agent-review-lib.sh), never from its name, and only ui-checks.yml
+  # runs are looked at: a run's name can be a commit message or a PR title.
   api_runs "repos/$REPO/actions/runs?head_sha=$head&per_page=100" "$pw/runs.json" || { say "PR $pr: runs at the head unreadable; skipped"; return; }
+  local not_run="[]" uid ukind
+  case " $checks " in
+    *" ui-checks.yml "*)
+      for uid in $(jq -r '.[] | select((.path // "" | split("/") | last | split("@") | first) == "ui-checks.yml" and .status == "completed") | .id' "$pw/runs.json"); do
+        [[ "$uid" =~ ^[0-9]{1,20}$ ]] || { say "PR $pr: a UI checks run id is unreadable; skipped"; return; }
+        ukind="$(ui_run_state "$uid")" || { say "PR $pr: the jobs of UI checks run $uid are unreadable; skipped"; return; }
+        [ "$ukind" != not-run ] || not_run="$(printf '%s' "$not_run" | jq -c --argjson i "$uid" '. + [$i]')"
+      done ;;
+  esac
   for wf in $checks; do
-    st="$(jq -r --arg f "$wf" '[.[] | select((.path // "" | split("/") | last | split("@") | first) == $f)] as $r
+    st="$(jq -r --arg f "$wf" --argjson skip "$not_run" '[.[] | select((.path // "" | split("/") | last | split("@") | first) == $f)
+      | select(.id as $i | $skip | index($i) | not)] as $r
       | [($r | map(select(.status == "completed" and .conclusion == "success")) | length),
          ($r | map(select(.status != "completed" and .status != "waiting" and .status != "action_required")) | length),
          ($r | map(select(.status == "completed" and (.conclusion as $c | ["failure", "timed_out", "cancelled", "startup_failure", "stale"] | any(.[]; . == $c)))) | length),

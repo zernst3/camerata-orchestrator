@@ -317,13 +317,47 @@ green. A head that is not an agent's still needs them for a pre-review too. The 
 suite before anything reaches the integration branch. Pinned by `scripts/test-agent-review.sh` and
 `scripts/test-agent-build-publish.sh`.
 
+**Pull request pushes run the light set; the UI checks run once at approval and at the gate (#1529).**
+On 2026-12-20 the UI checks filled every runner, 8 of 10 runs started by a `pull_request` push from a
+fix round. Now a pull request push starts no UI checks run and runs the light set of `ci.yml`:
+
+| When | CI (`ci.yml`) | UI checks (`ui-checks.yml`) |
+|---|---|---|
+| a pull request is opened, pushed to or reopened, into `main` | the light set (`scripts/ci-scope.sh` against the PR's base) | no run |
+| the same, into the integration branch | no `pull_request` run; the branch's push run, or the light set the autopilot dispatches for an agent round | no run |
+| the pre-review of an agent head approves it | already green at the head | dispatched once for that head by the autopilot |
+| a person labels the PR `review:approve` | no run | the full UI checks at the PR head |
+| the merge gate's `feat/gate-*` branch | the full suite | the full UI checks |
+| a push to `main` or the integration branch, a run started by hand | the full suite | the full UI checks |
+
+The paid review's own `review:approve` label is set with the workflow token, which starts no workflow,
+so it starts no run; on an agent PR the UI checks already ran at that head. Any other label starts a
+UI checks run that runs no job, named `UI checks not run: ...` for people. The scripts never read
+that name: a run's name (`display_title`) can be a commit message or a PR title, which the branch
+writes, so a name match could drop a red CI run or hide a red UI run. They read the run's jobs
+(`ui_run_state` in `scripts/agent-review-lib.sh`): a completed `ui-checks.yml` run whose every job was
+skipped is not run, and the review gate (`ui_checks_state`) and the autopilot leave it out of their
+counts, so it can neither stand in for a real run nor hide one. Only `ui-checks.yml` runs are looked
+at; every other workflow's runs count as before, whatever their name. The review gate counts a green
+UI checks run only when its UI checks job ran green in it (a run whose job was skipped can read as
+green), and refuses when the jobs of a run it needs cannot be read; the autopilot skips the PR for
+that pass. What gates is unchanged: the review gate requires CI green at the head (the light set on an
+agent head, the full suite on any other) and the UI checks green before a paid review, and the merge
+gate requires the full CI and the UI checks on its gate branch. On a head that is not an agent's
+nothing starts the UI checks or the full suite before its review: start them by hand on the PR's
+branch (Actions, UI checks (Linux) or CI, Run workflow); the refusal for missing UI checks says so. A
+push after approval starts no run: the next approval of the new head runs the UI checks again.
+Pinned by `scripts/test-ci-triggers.sh` (the triggers, simulated with `scripts/workflow-sim.py`),
+`scripts/test-ci-scope.sh`, `scripts/test-ci-govern.sh`, `scripts/test-agent-review.sh` and
+`scripts/test-agent-autopilot.sh`.
+
 **Which branch gets which CI set (#1448).** Agent branches get the light set: `ci.yml` is dispatched
 with `scope=light`, and on an `agent/**` ref only, `scripts/ci-scope.sh` works out the changed crates
 (the same rules as a `claude/**` or `cloud/**` push; every fail-closed case still gives the full
 suite). `scope=light` on any other ref is ignored. `[full ci]` in a commit message is ignored on
 `agent/**`; there the full suite comes only from a hand-started run, whose default is `full`. The
 heavy informational jobs (the full-size rehearsals, the 30,000-row export and strict frontier) run
-only on `feat/gate-*`, main, pull requests into main and hand runs with `scope=full`. The gate
+only on `feat/gate-*`, main, pull requests into main that get the full suite and hand runs with `scope=full`. The gate
 tells a light run from a full one from the run's jobs alone, never from a title, an input or
 anything the branch writes. A run is the light set when the job `Changed crate tests (light set)`
 succeeded and every test partition and long test job was skipped. It is the full suite when every

@@ -153,6 +153,31 @@ workflow_state() { # runs-json file
       else "red (" + (.conclusion // "unknown") + ")|" + (.id | tostring) end'
 }
 
+# The state of the UI checks at a head (#1529), as "<state>|<run id>". Like workflow_state, the latest
+# run decides, except that a completed run which ran no job (ui_run_state not-run: a label other than
+# review:approve started it) is passed over for the run before it. A green run counts only when its UI
+# checks job ran green in it. Read from the runs' JOBS alone, never from a run's name, which a commit
+# message or a PR title can set. Returns 1 when the jobs of a run it needs cannot be read.
+ui_checks_state() { # runs-json
+  local ids id st concl kind
+  ids="$(printf '%s' "$1" | jq -r --arg f "$UI_CHECKS_FILE" '
+    [ .[] | select(((.path // "") | sub("@.*$"; "") | split("/") | last) == $f) ]
+    | sort_by(.created_at, .id, (.run_attempt // 0)) | reverse | .[]
+    | "\(.id) \(.status // "unknown") \(.conclusion // "none")"')" || return 1
+  while read -r id st concl; do
+    [ -n "${id:-}" ] || continue
+    if [ "$st" != completed ]; then echo "running (${st})|${id}"; return 0; fi
+    kind="$(ui_run_state "$id")" || return 1
+    case "$kind" in
+      not-run) continue ;;
+      ran) if [ "$concl" = success ]; then echo "success|${id}"; else echo "red (${concl})|${id}"; fi ;;
+      *) if [ "$concl" = success ]; then echo "red (the run ${id} ran no UI checks job)|${id}"; else echo "red (${concl})|${id}"; fi ;;
+    esac
+    return 0
+  done <<< "$ids"
+  echo "missing|"
+}
+
 # The state of one commit status context: the newest status of that context decides.
 status_state() { # statuses-json context
   printf '%s' "$1" | jq -r --arg c "$2" '
@@ -518,7 +543,12 @@ for n in $prs; do
   i=0
   while [ "$i" -lt "${#wf_files[@]}" ]; do
     label="${wf_labels[$i]}"; file="${wf_files[$i]}"; i=$((i + 1))
-    hs="$(workflow_state "$head_runs" "$file")"; hstate="${hs%%|*}"; hid="${hs#*|}"
+    if [ "$file" = "$UI_CHECKS_FILE" ]; then
+      hs="$(ui_checks_state "$head_runs")" || refuse "could not read the jobs of a UI checks run at the head of #${n}"
+    else
+      hs="$(workflow_state "$head_runs" "$file")"
+    fi
+    hstate="${hs%%|*}"; hid="${hs#*|}"
     bs="$(workflow_state "$base_runs" "$file")"; base_lines="${base_lines}${label}: ${bs%%|*}"$'\n'
     required=no
     if [ "$file" = "$ALWAYS_REQUIRED_FILE" ] || grep -qxF "$file" <<< "$base_files"; then required=yes; fi
@@ -536,7 +566,12 @@ for n in $prs; do
     head_lines="${head_lines}${label}: ${hstate}"$'\n'
     if [ "$hstate" != success ]; then
       jobs=""; [ -z "$hid" ] || jobs="$(failing_jobs "$hid")"
-      problems="${problems}  - ${label}: ${hstate}${jobs:+; failing jobs: $jobs}"$'\n'
+      hint=""
+      # A push no longer starts them (#1529): on a head that is not an agent's nothing will.
+      if [ "$file" = "$UI_CHECKS_FILE" ] && [ "$hstate" = missing ]; then
+        hint="; a push to a pull request no longer starts them: run them by hand on ${head_ref} (Actions, UI checks (Linux), Run workflow), then ask for the review again"
+      fi
+      problems="${problems}  - ${label}: ${hstate}${jobs:+; failing jobs: $jobs}${hint}"$'\n'
     elif [ "$file" = "$ALWAYS_REQUIRED_FILE" ]; then
       # A green CI run is the light set or the full suite (#1448). The light set is accepted only on an
       # agent/** head; any other mix is refused (not a red to allow over: it is a run that proves less).
