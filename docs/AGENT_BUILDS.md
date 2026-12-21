@@ -743,8 +743,15 @@ line (every flag, env value and isolation rule of the single call it replaced).
 1. Pass 1 is the builder, as before. The builder writes `.agent-out/status.txt` with a first line
    `TESTS: GREEN` or `TESTS: RED` (`ci/agent-build/prompt.md`). A pass is green only when claude exited
    0 and that line says GREEN. The line is a claim, not proof.
-2. Before the critic, `scripts/agent-build-planted.sh` checks the work tree (commits after the start
-   commit, uncommitted and untracked files) with the same rule `scripts/agent-build-check.sh` applies at
+2. Before builder pass 1 the loop records a baseline (`agent-build-planted.sh --record`): the paths of
+   every untracked or ignored file in the tree whose name matches the rule below. The trusted compile
+   cache (`work/target/test-image`) is in the tree, and a dependency there may ship an `AGENTS.md`, a
+   `CLAUDE.md`, a `.mcp.json` or a `.claude` folder the builder never touched; the baseline keeps those
+   from refusing every run. Before the critic, `scripts/agent-build-planted.sh` checks the work tree
+   against it: every commit after the start commit and every uncommitted change counts, and an
+   untracked or ignored file counts only when it is not in the baseline, so a file the builder creates
+   later (a gitignored one too) is still refused. Names are matched by one bash `case` per path
+   before any fork, so a large cache costs one pass. The check uses the same rule `scripts/agent-build-check.sh` applies at
    publish (`scripts/agent-build-planted-lib.sh`). A `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
    `.mcp.json` or any `.claude` path the builder added or changed, at any depth and in any letter
    case, refuses the run: outcome `refused`, exit code 97, the critic never starts. Two cases follow.

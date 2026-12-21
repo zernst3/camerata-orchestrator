@@ -14,7 +14,8 @@
 #      exited 0 and that line says GREEN. A pass that is not green ends the loop: no critic, and no
 #      fix pass unless an earlier pass was green (then the tree goes back to that checkpoint).
 #   2. A green pass is checkpointed (the work tree committed, with the commit trailer).
-#   3. Before the critic, the planted file check of scripts/agent-build-planted.sh. A planted
+#   3. Before the critic, the planted file check of scripts/agent-build-planted.sh (against a
+#      baseline of rule-matching paths recorded before pass 1, so the compile cache cannot trip it). A planted
 #      CLAUDE.md, CLAUDE.local.md, AGENTS.md, .mcp.json or .claude path refuses the whole run and the
 #      critic never starts.
 #   4. The critic: claude -p, read only (Read, Glob, Grep; Bash, Edit, Write, MultiEdit,
@@ -259,6 +260,13 @@ agent_build_loop() {
   case "${JOB_LIMIT_MINUTES:-}" in '' | *[!0-9]*) loop_log "JOB_LIMIT_MINUTES is not a number; not starting the agent" >&2; echo 1 > "$STATUS_FILE"; return 0 ;; esac
   case "${AGENT_LIMIT_MINUTES:-}" in '' | *[!0-9]*) loop_log "AGENT_LIMIT_MINUTES is not a number; not starting the agent" >&2; echo 1 > "$STATUS_FILE"; return 0 ;; esac
   START_SHA="$(head -c 64 "${RUNNER_TEMP}/start-sha" 2> /dev/null | tr -d '\n')"
+  # The baseline of the planted file check: the rule-matching paths already in the tree (the trusted
+  # compile cache holds some), recorded before the builder runs. Fail closed when it cannot be made.
+  PLANTED_BASELINE="${LOOP_DIR}/planted-baseline"
+  if ! env -i PATH="$PATH" HOME="$LOOP_GIT_HOME" LANG=C "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-planted.sh" --record "$PLANTED_BASELINE" > /dev/null 2>&1; then
+    loop_note "Refused: the baseline of the planted file check could not be recorded, so no pass was started."
+    loop_finish refused 97; return 0
+  fi
   local pass_cap="$AGENT_LIMIT_MINUTES"
   PASS_PROMPT="$PROMPT"
   PASS_INPUT="$INPUT"
@@ -303,7 +311,7 @@ agent_build_loop() {
       loop_note "Refused: the start commit is unknown, so the planted file check could not run."
       loop_finish refused 97; return 0
     fi
-    planted_out="$(env -i PATH="$PATH" HOME="$LOOP_GIT_HOME" LANG=C "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-planted.sh" "$START_SHA" 2>&1)"
+    planted_out="$(env -i PATH="$PATH" HOME="$LOOP_GIT_HOME" LANG=C "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-planted.sh" "$START_SHA" "$PLANTED_BASELINE" 2>&1)"
     if [ "$?" -ne 0 ]; then
       loop_note "Refused: a planted instruction file (CLAUDE.md, CLAUDE.local.md, AGENTS.md, .mcp.json or a .claude path) or an unreadable tree. The critic was not started."
       loop_note "$(printf '%s\n' "$planted_out" | head -n 5)"

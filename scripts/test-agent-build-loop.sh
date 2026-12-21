@@ -77,31 +77,51 @@ git init -q "$repo"
 git -C "$repo" config user.email t@example.test; git -C "$repo" config user.name t
 echo a > "$repo/a.txt"; git -C "$repo" add -A; git -C "$repo" commit -q -m one
 start="$(git -C "$repo" rev-parse HEAD)"
-( cd "$repo" && "$PLANTED" "$start" ) > /dev/null 2>&1 || fail "a clean tree was refused"; ok
+BL="$base/baseline-empty"
+( cd "$repo" && "$PLANTED" --record "$BL" ) > /dev/null 2>&1 || fail "the baseline of a clean tree could not be recorded"
+[ ! -s "$BL" ] || fail "the baseline of a clean tree is not empty"
+( cd "$repo" && "$PLANTED" "$start" "$BL" ) > /dev/null 2>&1 || fail "a clean tree was refused"; ok
 mkdir -p "$repo/sub"
 for p in AGENTS.md CLAUDE.md claude.MD CLAUDE.local.md .mcp.json .MCP.JSON sub/Agents.md sub/CLAUDE.md .claude/x .Claude/x sub/.CLAUDE/y/z .claude; do
   rm -rf "$repo/AGENTS.md" "$repo/CLAUDE.md" "$repo/claude.MD" "$repo/CLAUDE.local.md" "$repo/.mcp.json" "$repo/.MCP.JSON" "$repo/sub" "$repo/.claude" "$repo/.Claude"
   mkdir -p "$repo/sub" "$repo/$(dirname "$p")"
   echo x > "$repo/$p"
   # untracked
-  if ( cd "$repo" && "$PLANTED" "$start" ) > "$base/pl.out" 2>&1; then fail "untracked $p passed the check"; fi
+  if ( cd "$repo" && "$PLANTED" "$start" "$BL" ) > "$base/pl.out" 2>&1; then fail "untracked $p passed the check"; fi
   grep -q 'planted' "$base/pl.out" || fail "no named reason for $p: $(cat "$base/pl.out")"
   # committed, then the file removed again: still counts
   git -C "$repo" add -A -f; git -C "$repo" commit -q -m plant
   rm -rf "$repo/$p"; git -C "$repo" add -A -f; git -C "$repo" commit -q -m unplant
-  if ( cd "$repo" && "$PLANTED" "$start" ) > /dev/null 2>&1; then fail "added then removed $p passed the check"; fi
+  if ( cd "$repo" && "$PLANTED" "$start" "$BL" ) > /dev/null 2>&1; then fail "added then removed $p passed the check"; fi
   git -C "$repo" reset -q --hard "$start"; git -C "$repo" clean -qfdx
 done; ok
 echo y > "$repo/claude.md.txt"; echo y > "$repo/myCLAUDE.md"; mkdir -p "$repo/claude"; echo y > "$repo/claude/notes.md"
-( cd "$repo" && "$PLANTED" "$start" ) > /dev/null 2>&1 || fail "a name that only looks like a planted file was refused"; ok
+( cd "$repo" && "$PLANTED" "$start" "$BL" ) > /dev/null 2>&1 || fail "a name that only looks like a planted file was refused"; ok
 # A planted file hidden by .gitignore is still found.
 git -C "$repo" reset -q --hard "$start"; git -C "$repo" clean -qfdx
 printf '.claude/\n' > "$repo/.gitignore"; git -C "$repo" add .gitignore; git -C "$repo" commit -q -m ignore
 start2="$(git -C "$repo" rev-parse HEAD)"
+( cd "$repo" && "$PLANTED" --record "$BL" ) > /dev/null 2>&1 || fail "the baseline could not be recorded"
 mkdir -p "$repo/.claude"; echo x > "$repo/.claude/settings.json"
 [ -z "$(git -C "$repo" status --porcelain)" ] || fail "test setup: .claude is not ignored"
-if ( cd "$repo" && "$PLANTED" "$start2" ) > "$base/pl.out" 2>&1; then fail "a gitignored .claude file passed the check"; fi
+if ( cd "$repo" && "$PLANTED" "$start2" "$BL" ) > "$base/pl.out" 2>&1; then fail "a gitignored .claude file passed the check"; fi
 grep -q 'planted' "$base/pl.out" || fail "no named reason for the ignored file: $(cat "$base/pl.out")"; ok
+# Rule-matching files that were there before the builder (a compile cache holds some) are in the
+# baseline and pass; the same name created later is refused; a tracked change is always refused.
+git -C "$repo" reset -q --hard "$start2"; git -C "$repo" clean -qfdx
+printf 'target/\n' >> "$repo/.gitignore"; git -C "$repo" add .gitignore; git -C "$repo" commit -q -m ignore2
+start3="$(git -C "$repo" rev-parse HEAD)"
+mkdir -p "$repo/target/x/.claude" "$repo/target/y"; echo c > "$repo/target/x/AGENTS.md"; echo c > "$repo/target/x/.claude/s.json"; echo c > "$repo/target/y/.MCP.json"
+( cd "$repo" && "$PLANTED" --record "$BL" ) > /dev/null 2>&1 || fail "the baseline with a cache could not be recorded"
+[ "$(tr -cd '\0' < "$BL" | wc -c | tr -d ' ')" -eq 3 ] || fail "the baseline does not hold the three cache files"
+( cd "$repo" && "$PLANTED" "$start3" "$BL" ) > "$base/pl.out" 2>&1 || fail "a rule-matching file in the baseline was refused: $(cat "$base/pl.out")"
+echo n > "$repo/target/y/CLAUDE.md"
+if ( cd "$repo" && "$PLANTED" "$start3" "$BL" ) > "$base/pl.out" 2>&1; then fail "a new ignored file passed next to the baseline"; fi
+grep -q 'target/y/CLAUDE.md' "$base/pl.out" || fail "the new ignored file is not named: $(cat "$base/pl.out")"
+grep -q 'target/x' "$base/pl.out" && fail "a baseline file was named: $(cat "$base/pl.out")"
+rm "$repo/target/y/CLAUDE.md"
+( cd "$repo" && "$PLANTED" "$start3" "$base/no-such-baseline" ) > /dev/null 2>&1 && fail "a missing baseline passed"
+ok
 git -C "$repo" reset -q --hard "$start"; git -C "$repo" clean -qfdx
 grep -q 'agent-build-planted-lib.sh' "$CHECK" || fail "agent-build-check.sh does not share the planted path rule"; ok
 
@@ -216,6 +236,24 @@ run_scenario() { # <name> <builder plan, one step per line> <critic replies sepa
     git rev-parse HEAD > "$S/rt/start-sha"
     echo "pr summary claim" > .agent-out/pr-summary.md )
   S_START="$(cat "$S/rt/start-sha")"
+  # PRESEED: files that exist (ignored) before builder pass 1, like a dependency in the compile cache.
+  if [ -n "${PRESEED:-}" ]; then
+    ( cd "$S/ws/work" && echo "target/" >> .git/info/exclude && mkdir -p "$(dirname "$PRESEED")" && echo dep > "$PRESEED" )
+  fi
+  # MKTEMP_SHIM: a mktemp first on PATH that fails or returns a non-empty folder for the critic's HOME only.
+  if [ -n "${MKTEMP_SHIM:-}" ]; then
+    real_mktemp="$(command -v mktemp)"
+    cat > "$S/bin/mktemp" <<SHIM
+#!/usr/bin/env bash
+case "\$*" in
+  *claude-home*)
+    if [ "$MKTEMP_SHIM" = fail ]; then exit 1; fi
+    d="\$("$real_mktemp" -d "\${RUNNER_TEMP}/claude-home-shim.XXXXXX")"; echo leftover > "\$d/leftover"; echo "\$d"; exit 0 ;;
+esac
+exec "$real_mktemp" "\$@"
+SHIM
+    chmod +x "$S/bin/mktemp"
+  fi
   echo "the brief" > "$S/brief.md"
   printf '%s\n' "$plan" > "$S/builder.plan"
   # replies: split on ==== lines into replies/1, replies/2, ...
@@ -373,6 +411,31 @@ for p in AGENTS.md .Claude/x sub/CLAUDE.MD .mcp.json claude.local.md; do
   [ "$OUTCOME" = refused ] || fail "plant $p: outcome $OUTCOME"
   [ "$CODE" != 0 ] && [ "$CODE" != missing ] || fail "plant $p: the run did not fail closed (exit code $CODE)"
   printf '%s' "$NOTES" | grep -qi 'planted' || fail "plant $p: no named reason: $NOTES"
+done
+ok
+
+# 3.7b rule-matching files that were there before the builder (the compile cache) do not refuse the run
+PRESEED=target/x/AGENTS.md
+run_scenario cache "green" "$APPROVE"
+PRESEED=target/x/.claude/settings.json
+run_scenario cache2 "green" "$APPROVE"
+PRESEED=""
+[ "$CRITIC_CALLS" -eq 1 ] || fail "cache: the critic did not run over a baseline file ($CRITIC_CALLS calls): $NOTES"
+[ "$OUTCOME" = ready ] || fail "cache: outcome $OUTCOME: $NOTES"
+PRESEED=target/x/AGENTS.md
+run_scenario cache-plant "plant:target/y/CLAUDE.md" "$APPROVE"
+PRESEED=""
+[ "$CRITIC_CALLS" -eq 0 ] && [ "$OUTCOME" = refused ] || fail "cache-plant: a file made after the baseline was not refused ($OUTCOME, $CRITIC_CALLS critic calls)"
+ok
+
+# 3.7c the critic's empty HOME guard: a mktemp that fails, or hands back a folder with something in it
+for mode in fail nonempty; do
+  MKTEMP_SHIM="$mode"
+  run_scenario "home-$mode" "green" "$APPROVE"
+  MKTEMP_SHIM=""
+  [ "$CRITIC_CALLS" -eq 0 ] || fail "home $mode: the critic ran without an empty HOME"
+  [ "$OUTCOME" = draft ] || fail "home $mode: outcome $OUTCOME"
+  printf '%s' "$NOTES" | grep -qi 'critic' || fail "home $mode: the notes do not name the critic: $NOTES"
 done
 ok
 
