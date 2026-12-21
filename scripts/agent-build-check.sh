@@ -11,7 +11,8 @@
 # allowed to have moved on during the run (it often does), nothing is rewritten. There must be at
 # least one commit and none, in any commit, may touch a protected path: the workflows, the
 # agent-build scripts and their tests, the prompt, the test image and the two scripts the agent job runs,
-# CODEOWNERS, .claude or the agent's scratch folder. Matching ignores letter case, and a bundle with any
+# CODEOWNERS, .claude or the agent's scratch folder. Nor may one touch CLAUDE.md, CLAUDE.local.md,
+# AGENTS.md, .mcp.json or a .claude folder in any folder (#1531). Matching ignores letter case, and a bundle with any
 # path outside printable ASCII is refused. Paths are read NUL separated with rename detection off, so a
 # rename or any file name (quotes, tabs, newlines, non-ASCII) cannot hide one.
 #
@@ -88,6 +89,16 @@ while IFS= read -r -d '' p; do
   lp="$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')"
   case "$lp" in
     .github/* | .claude | .claude/* | codeowners | docs/codeowners | scripts/agent-build* | scripts/test-agent-build* | scripts/agent-review* | scripts/test-agent-review* | scripts/red-first* | scripts/agent-autopilot* | scripts/test-agent-autopilot* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/agent-review/* | ci/test-image/* | .agent-out/*)
+      bad="${bad}${p} " ;;
+  esac
+  # Claude Code instruction and config files, at any depth (#1531): a later Claude run without --bare
+  # loads CLAUDE.md, CLAUDE.local.md and .mcp.json from its working folder, its parents and the
+  # folders it reads, AGENTS.md the same way when no CLAUDE.md sits beside it (2.1.345, shown by
+  # scripts/test-agent-build-isolation.sh) and skills from a nested .claude folder, so a commit may
+  # not add or change one anywhere. Only the exact name counts: claude.md.txt or myCLAUDE.md is
+  # loaded by nothing.
+  case "$lp" in
+    claude.md | */claude.md | claude.local.md | */claude.local.md | agents.md | */agents.md | .mcp.json | */.mcp.json | */.claude | */.claude/*)
       bad="${bad}${p} " ;;
   esac
 done < "$names"

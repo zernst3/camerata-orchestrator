@@ -296,6 +296,44 @@ protected_idx "upper-case red-first runner (#1395)" 'Scripts/Red-First-Run.sh'
 protected_idx "mixed-case Codeowners" 'Codeowners'
 protected_idx "docs/CODEOWNERS" 'docs/CODEOWNERS'
 protected_idx "lower-case .github (no regression)" '.github/x'
+# Claude Code instruction and config files (#1531): a later run without --bare would load any of them
+# (AGENTS.md too, when no CLAUDE.md sits beside it), so each is refused at the root and at any depth,
+# in any letter case.
+for name in CLAUDE.md CLAUDE.local.md AGENTS.md .mcp.json; do
+  protected_idx "$name at the root (#1531)" "$name"
+  protected_idx "$name in a subfolder (#1531)" "crates/core/$name"
+  protected_idx "$name deep in a subfolder (#1531)" "a/b/c/d/$name"
+done
+protected_idx "lower-case claude.md (#1531)" 'claude.md'
+protected_idx "mixed-case Claude.Md (#1531)" 'docs/Claude.Md'
+protected_idx "upper-case CLAUDE.LOCAL.MD (#1531)" 'CLAUDE.LOCAL.MD'
+protected_idx "mixed-case .MCP.json (#1531)" 'ui/.MCP.json'
+protected_idx "upper-case .MCP.JSON (#1531)" '.MCP.JSON'
+protected_idx "mixed-case Agents.md (#1531)" 'crates/x/Agents.md'
+protected_idx "lower-case agents.md (#1531)" 'agents.md'
+# a nested .claude folder: Claude Code finds skills in .claude/skills of the folders it works in
+protected_idx "nested .claude skill (#1531)" 'crates/core/.claude/skills/x/SKILL.md'
+protected_idx "nested .claude settings (#1531)" 'ui/.Claude/settings.json'
+protected_idx "a file named .claude in a subfolder (#1531)" 'docs/.claude'
+# a symlink under the name is a path like any other: refused by the name, whatever it points at
+protected "symlink named CLAUDE.md (#1531)" 'ln -s AGENTS.md CLAUDE.md; git add -A; git commit -qm c'
+protected "symlink named .mcp.json in a subfolder (#1531)" 'mkdir -p sub; ln -s ../f sub/.mcp.json; git add -A; git commit -qm c'
+# renamed into the name, or added then removed: still refused
+protected "rename into CLAUDE.md (#1531)" 'mkdir -p d; git mv f d/CLAUDE.md; git commit -qm c'
+protected "CLAUDE.local.md added then removed (#1531)" 'echo p > CLAUDE.local.md; git add -A; git commit -qm a; git rm -q CLAUDE.local.md; git commit -qm b'
+# a name that only contains one of them still passes: Claude Code loads none of these
+lookalike() { # path
+  git checkout -q -B agent/7-555 "$START"
+  in_index "$1"; git commit -qm c
+  rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$START..agent/7-555" 2>/dev/null
+  git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+  check || fail "$1 refused: $(cat "$base/out")"
+}
+for p in claude.md.txt docs/claude.md.txt CLAUDE.md.bak docs/myCLAUDE.md notCLAUDE.local.md \
+  docs/claude-md-notes.md x.mcp.json .mcp.json.example docs/mcp.json CLAUDE.mdx docs/.claude-notes.md \
+  docs/my.claude/x docs/agents.md.txt docs/myAGENTS.md CONVENTIONS.md docs/AGENTS.md.bak; do
+  lookalike "$p"
+done
 # a protected name with a carriage return is refused, and the log line carries no CR byte
 git checkout -q -B agent/7-555 "$START"
 in_index "$(printf '.github/a\rb')"; git commit -qm c

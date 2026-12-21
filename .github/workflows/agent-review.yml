@@ -256,7 +256,8 @@ jobs:
       # `Read(//<input folder>/**)` (no bare `Read` allow, which would pre-approve every folder) and
       # denies the system folders and every sibling of the input folder and of its parents.
       # Claude Code 2.1.345 is past v2.1.257, which that setting needs.
-      # `--bare` turns off CLAUDE.md, hooks, skills and MCP servers, as in agent-build.
+      # `--bare` turns off CLAUDE.md, hooks, skills and MCP servers, as in agent-build, and HOME is a
+      # new empty folder for each session (#1531), so the runner's user-level settings never load.
       #
       # group=true: one session reviews every PR. group=false: one session per PR, each with its
       # own budget and turn cap, and only the sections of its own PR are kept from its reply (so session
@@ -330,10 +331,20 @@ jobs:
           i=0
           for unit in "${units[@]}"; do
             i=$((i + 1))
+            # A HOME of its own for every session (#1531): new and empty, under RUNNER_TEMP, so no
+            # user-level CLAUDE.md, settings, hook, skill or MCP server in the runner's home folder
+            # can load, and no session sees what an earlier one left. Proven by
+            # scripts/test-agent-build-isolation.sh. If it cannot be made, no session starts.
+            CLAUDE_HOME="$(mktemp -d "${RUNNER_TEMP}/claude-home.XXXXXX")"
+            if [ -z "$CLAUDE_HOME" ] || [ ! -d "$CLAUDE_HOME" ] || [ -n "$(ls -A "$CLAUDE_HOME")" ]; then
+              echo "::error::could not make an empty HOME for session ${i}; no session was started"
+              echo 998 > "${RUNNER_TEMP}/agent-exit-code"
+              exit 0
+            fi
             HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in ${INPUT_DIR}/repo-rules/ first. Review pull request(s) #${unit// /, #}. The gathered data, the diff, the log and the merge result are under ${INPUT_DIR}/pr-<n>/ for each. Follow your appended rules and reply in the exact shape they give."
             timeout --signal=INT --kill-after=60 50m \
             env -i \
-              PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb CI=true \
+              PATH="$PATH" HOME="$CLAUDE_HOME" LANG=C.UTF-8 TERM=dumb CI=true \
               "${provider_env[@]}" \
               claude --bare -p "$HEAD_LINE" \
                 --model "$MODEL_ID" \
