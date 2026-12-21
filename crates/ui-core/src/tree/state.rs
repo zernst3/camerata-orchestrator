@@ -263,17 +263,23 @@ pub struct TreeState {
     pub feed: super::feed::SharedFeed,
     /// The reviewer asked to read every page that is left (not only each sub-group's first).
     pub read_rest: bool,
+    /// The table's order (#1588): under the groups, or one flat list whose stops are its rows.
+    pub order: super::order::ReviewOrder,
 }
 
 impl TreeState {
     /// The stops of the cursor, top to bottom: every top level node, and under an open node its
-    /// children (or, for a sub-group, its loaded sites).
+    /// children (or, for a sub-group, its loaded sites). In the flat order: every loaded row the
+    /// view shows, and no node.
     pub fn visible(&self, index: &TreeIndex) -> Vec<TreeRef> {
         self.stops(index, true)
     }
 
     /// The stops with or without the view's filter (the second is where a hidden row was).
     fn stops(&self, index: &TreeIndex, filtered: bool) -> Vec<TreeRef> {
+        if !self.order.grouped() {
+            return self.flat_stops(index, filtered);
+        }
         let mut out = Vec::new();
         let mut stack: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
         stack.reverse();
@@ -325,6 +331,54 @@ impl TreeState {
                 self.cursor = Some(TreeRef::Node(node));
             }
         }
+    }
+
+    /// Lay the table out in `order` (#1588). In the flat order a cursor on a group goes to the
+    /// group's first row shown (the flat table draws no group row to stand on); a cursor on a row
+    /// stays on it either way.
+    pub fn set_order(&mut self, index: &TreeIndex, order: super::order::ReviewOrder) {
+        self.order = order;
+        if order.grouped() {
+            return;
+        }
+        if let Some(TreeRef::Node(id)) = self.cursor.clone() {
+            self.cursor = self.first_row_under(index, &id);
+        }
+    }
+
+    /// The first row shown under `node` in the flat order, if there is one.
+    fn first_row_under(&self, index: &TreeIndex, node: &str) -> Option<TreeRef> {
+        self.flat_stops(index, true)
+            .into_iter()
+            .find(|s| matches!(s, TreeRef::Site { node: n, .. } if index.is_under(n, node)))
+    }
+
+    /// The flat order's stops: every loaded row in tree order, whether its group is open or not
+    /// (the rows the flat table draws).
+    fn flat_stops(&self, index: &TreeIndex, filtered: bool) -> Vec<TreeRef> {
+        let mut out = Vec::new();
+        let mut stack: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
+        stack.reverse();
+        while let Some(id) = stack.pop() {
+            if index.holds_sites(&id) {
+                if let Some(loaded) = self.loaded.get(&id) {
+                    out.extend(
+                        loaded
+                            .rows
+                            .iter()
+                            .filter(|r| !filtered || super::views::visible_in(&self.view, r))
+                            .map(|r| TreeRef::Site {
+                                node: id.clone(),
+                                key: r.site_key.clone(),
+                            }),
+                    );
+                }
+            } else {
+                let kids: Vec<String> = index.children(&id).map(|n| n.id.clone()).collect();
+                stack.extend(kids.into_iter().rev());
+            }
+        }
+        out
     }
 
     pub fn is_open(&self, id: &str) -> bool {
@@ -711,6 +765,13 @@ impl TreeState {
         dir: FocusMove,
     ) -> Option<TreeRef> {
         let TreeRef::Site { node, .. } = self.cursor.as_ref()? else {
+            // The flat order draws no group: a cursor left on one (Shift+Left, a hidden row) goes
+            // to the group's first row, never to the top of the table.
+            if let Some(TreeRef::Node(id)) = self.cursor.as_ref() {
+                if !self.order.grouped() {
+                    return self.first_row_under(index, id);
+                }
+            }
             return None;
         };
         let all = self.stops(index, false);
@@ -755,6 +816,10 @@ impl TreeState {
 
     /// `Left`: close an open node; on a closed node go to its parent; on a site go to its node.
     pub fn press_left(&mut self, index: &TreeIndex) {
+        // The flat order has no group to step out to.
+        if !self.order.grouped() && matches!(self.cursor, Some(TreeRef::Site { .. })) {
+            return;
+        }
         match self.cursor.clone() {
             Some(TreeRef::Site { node, .. }) => self.focus_node(&node),
             Some(TreeRef::Node(id)) => {

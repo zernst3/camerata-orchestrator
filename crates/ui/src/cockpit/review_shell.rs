@@ -270,6 +270,13 @@ fn ShellOnInspection(
     let mut palette_serial = use_signal(|| 0u64);
     let mut needs_decision = use_signal(|| false);
     use_context_provider(|| NeedsDecisionRequest(needs_decision));
+    // The one table's palette lines (#1588): its order while it is mounted, and the line run.
+    let table_order = use_signal(|| Option::<camerata_ui_core::tree::order::ReviewOrder>::None);
+    let mut table_request = use_signal(|| Option::<super::tree::TableRequest>::None);
+    use_context_provider(|| super::tree::TableBridge {
+        order: table_order,
+        request: table_request,
+    });
     let run_palette = use_callback(
         move |entry: camerata_ui_core::palette::PaletteEntry| -> bool {
             use camerata_ui_core::palette::PaletteAction;
@@ -281,6 +288,14 @@ fn ShellOnInspection(
                 PaletteAction::FirstNeedingDecision => {
                     lane.set(Lane::Escalations);
                     needs_decision.set(true);
+                    true
+                }
+                PaletteAction::SetTableOrder(order) => {
+                    table_request.set(Some(super::tree::TableRequest::SetOrder(order)));
+                    true
+                }
+                PaletteAction::ExportTableCsv => {
+                    table_request.set(Some(super::tree::TableRequest::ExportCsv));
                     true
                 }
                 _ => false,
@@ -302,7 +317,16 @@ fn ShellOnInspection(
         palette_serial.set(id);
         palette_open.set(Some(super::palette::PaletteOpen {
             id,
-            entries: camerata_ui_core::palette::shell_entries(),
+            entries: {
+                let mut entries = camerata_ui_core::palette::shell_entries();
+                // The table's own lines, while the Tree lane shows it.
+                if *lane.peek() == Lane::Tree {
+                    if let Some(order) = *table_order.peek() {
+                        entries.extend(camerata_ui_core::palette::table_entries(order));
+                    }
+                }
+                entries
+            },
         }));
     });
     {

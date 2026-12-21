@@ -192,6 +192,10 @@ pub(crate) fn SiteDetailView(
     /// The carried rules the reviewer unticked out of the next place decision.
     #[props(default)]
     unticked: std::collections::BTreeSet<String>,
+    /// What the lane draws under the snippet: the tree's cited standard and the code around the
+    /// row (#1588). The queue draws nothing there.
+    #[props(default)]
+    under_snippet: Option<Element>,
     /// The lane's reason prompt for a site decision, drawn above the buttons.
     children: Element,
 ) -> Element {
@@ -364,6 +368,9 @@ pub(crate) fn SiteDetailView(
             }
             if !row.snippet.is_empty() {
                 pre { class: "pane-snippet", "{row.snippet}" }
+            }
+            if let Some(extra) = under_snippet {
+                {extra}
             }
             if let Some(text) = stage1 {
                 p { class: "site-detail-line",
