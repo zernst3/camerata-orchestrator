@@ -563,7 +563,7 @@ is an issue with a build queued or running. The `cloud` label (#1530) means the 
 subscription session: the pass dispatches no first round, no fix round and writes no brief for an
 issue that carries it (checks and reviews of its PR go on), and an issue that carries both `cloud`
 and `agent-build` is refused: `autopilot-hold` with the reason "carries both cloud and agent-build",
-until one of the two labels comes off. The pass labels an issue `autopilot-hold` (for the
+until one of the two labels comes off and the owner removes `autopilot-hold`. The pass labels an issue `autopilot-hold` (for the
 owner) instead of a third attempt at the same step for the same head, when a brief would carry a
 leak or hardware string (names that must never appear in this public repository come only from the
 optional secret `AUTOPILOT_LEAK_EXTRA`, one extended regex), when a review run ends with no comment, when a verdict cannot be read and
