@@ -142,11 +142,11 @@ statuses_at() { # sha
 
 # The state of one workflow file among the runs: "<state>|<run id>". The latest run (then the latest
 # attempt) of that file decides, so an earlier failed attempt never counts against a green later one.
+# A held pull_request run (action_required) is left out when a dispatched run exists (runs_of_file).
 # Matches the workflow file (the run name can be a custom run-name), whatever the event.
 workflow_state() { # runs-json file
-  printf '%s' "$1" | jq -r --arg f "$2" '
-    [ .[] | select(((.path // "") | sub("@.*$"; "") | split("/") | last) == $f) ]
-    | sort_by(.created_at, .id, (.run_attempt // 0)) | last
+  printf '%s' "$1" | runs_of_file "$2" | jq -r '
+    sort_by(.created_at, .id, (.run_attempt // 0)) | last
     | if . == null then "missing|"
       elif .status != "completed" then "running (" + (.status // "unknown") + ")|" + (.id | tostring)
       elif .conclusion == "success" then "success|" + (.id | tostring)

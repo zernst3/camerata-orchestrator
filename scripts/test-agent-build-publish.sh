@@ -746,6 +746,62 @@ if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "smoke opened a PR"; fi
 [ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "smoke pushed a branch"
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "smoke posted no comment"
 
+# an empty change: the agent's tip has the same tree as the commit it started from. Nothing is pushed,
+# no PR is opened, no workflow is dispatched; the run ends green like the "no commits" case and the
+# usage comment says so in plain words. A mode-only change and a one-line change still publish.
+make_change_bundle() { # <ref> <commands run on a branch at START>: one commit, bundled
+  git checkout -q -B "$1" "$START"
+  eval "$2"
+  git add -A; git commit -q --allow-empty -m "agent change" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+  rm -f "$base/a.bundle"
+  git bundle create "$base/a.bundle" "$START..$1" 2>/dev/null
+  git checkout -q -f "$BASE"; git branch -q -D "$1"
+}
+expect_nothing_published() { # <label>
+  if ! publish; then fail "$1: publish failed: $(cat "$base/out")"; fi
+  [ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "$1: a branch was pushed"
+  grep -q '\[pr\] \[create\]' "$base/gh.log" && fail "$1: a PR was opened"
+  grep -q '\[workflow\] \[run\]' "$base/gh.log" && fail "$1: a workflow was dispatched"
+  grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "$1: no usage comment"
+  tail -n 20 "$base/comments.log" | grep -qF 'no file changes' || fail "$1: the comment does not say there were no file changes"
+  tail -n 20 "$base/comments.log" | grep -qF 'nothing was published' || fail "$1: the comment does not say nothing was published"
+}
+make_change_bundle agent/7-555 'true'
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+expect_nothing_published "an empty commit"
+# an add that is reverted in a second commit leaves no net change either
+git checkout -q -B agent/7-555 "$START"; echo tmp > added.txt; git add -A; git commit -q -m one -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+git rm -q added.txt; git commit -q -m two -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$START..agent/7-555" 2>/dev/null; git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+expect_nothing_published "an add and its revert"
+# a mode-only change publishes
+make_change_bundle agent/7-555 'chmod +x f'
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+publish || fail "a mode-only change: publish failed: $(cat "$base/out")"
+[ "$(origin_ref agent/7-555)" != none ] || fail "a mode-only change was not pushed"
+grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "a mode-only change opened no PR"
+# a one-line change publishes
+make_change_bundle agent/7-555 'echo one-line >> f'
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+publish || fail "a one-line change: publish failed: $(cat "$base/out")"
+[ "$(origin_ref agent/7-555)" != none ] || fail "a one-line change was not pushed"
+grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "a one-line change opened no PR"
+grep -qF 'no file changes' "$base/comments.log" && fail "a one-line change was called empty"
+# an empty fix round: FIX stays where it was, no comment on the PR, no dispatch
+fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE"
+git checkout -q -B agent/7-555 "$FIX_START"; git commit -q --allow-empty -m "agent change" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$FIX_START..agent/7-555" 2>/dev/null; git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+: > "$base/gh.log"; : > "$base/comments.log"
+fix_publish || fail "an empty fix round: publish failed: $(cat "$base/out")"
+[ "$(origin_ref "$FIX")" = "$FIX_START" ] || fail "an empty fix round: $FIX was moved"
+[ "$(origin_ref agent/7-555)" = none ] || fail "an empty fix round: a new branch was pushed"
+grep -q '\[pr\] \[create\]' "$base/gh.log" && fail "an empty fix round: a PR was opened"
+grep -q '\[pr\] \[comment\]' "$base/gh.log" && fail "an empty fix round: the PR was commented"
+grep -q '\[workflow\] \[run\]' "$base/gh.log" && fail "an empty fix round: a workflow was dispatched"
+grep -qF 'no file changes' "$base/comments.log" || fail "an empty fix round: the comment does not say there were no file changes"
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+
 # merge rounds: the agent starts from feat, which later gained a protected file (.github/w.yml), and
 # brings in an old PR branch that forked before that. A plain merge commit is diffed by the check
 # against each parent (-m), so it lists what feat changed since the fork and is REFUSED; the prompt

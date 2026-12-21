@@ -95,6 +95,19 @@ decide_round() {
   fix_round=yes
 }
 
+# Whether the tip's tree equals the tree of the commit the agent started from (START_SHA; for a fix
+# round that is the branch head the round started from). Falls back to origin/<BASE> when START_SHA is
+# not a commit here. Returns 0 only when both trees are readable and equal; any read failure returns 1,
+# so an unreadable tree never withholds a real change.
+no_net_change() { # tip
+  local a b ref
+  ref="${START_SHA:-none}"
+  git rev-parse --verify --quiet "${ref}^{commit}" > /dev/null 2>&1 || ref="origin/${BASE}"
+  a="$(git rev-parse --verify --quiet "${1}^{tree}")" || return 1
+  b="$(git rev-parse --verify --quiet "${ref}^{tree}")" || return 1
+  [ -n "$a" ] && [ "$a" = "$b" ]
+}
+
 if [ "${WITHHELD:-false}" = true ]; then
   status=1
   if [ "${WITHHELD_CAUSE:-found}" = found ]; then
@@ -120,6 +133,13 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
   elif ! decide_round; then
     status=1
     add_note "The open pull request on ${BASE} could not be read, so nothing was pushed (a fix round never falls back to opening a second pull request). Dispatch the round again."
+  elif no_net_change "$tip"; then
+    # The agent's commits add up to nothing against the commit it started from (the work was already on
+    # the base, or an empty commit): there is nothing to review. Nothing is pushed, no pull request is
+    # opened, no workflow is dispatched. The run ends like the "no commits" case: status stays 0 when
+    # the agent exited 0 (a red run would read as a failure; a green one is not a delivered story, and
+    # the usage comment below says so in plain words).
+    add_note "The run ended with no file changes: the agent's commits leave the same files as the commit it started from, so nothing was published (no branch pushed, no pull request opened, no workflow dispatched). The work may already be on the base."
   else
     # A fix round moves the story's own branch; a first round pushes a new one.
     [ "$fix_round" = no ] || branch="$BASE"

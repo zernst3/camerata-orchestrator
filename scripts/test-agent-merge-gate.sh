@@ -62,7 +62,7 @@ case "$args" in
           [ -n "$f" ] || continue
           id=$((id + 1))
           jq -n --arg f "$f" --arg st "$st" --arg co "$co" --arg br "$br" --arg sha "$sha" --argjson id "$id" \
-            '{id: $id, path: (".github/workflows/" + $f), head_branch: $br, head_sha: $sha, status: $st, conclusion: (if $co == "-" then null else $co end),
+            '{id: $id, event: "workflow_dispatch", path: (".github/workflows/" + $f), head_branch: $br, head_sha: $sha, status: $st, conclusion: (if $co == "-" then null else $co end),
               created_at: ("2026-12-19T10:" + ((($id - 500) | tostring) | if length == 1 then "0" + . else . end) + ":00Z"), html_url: ("https://example.invalid/runs/" + ($id | tostring))}'
         done < "$STUB_DIR/checks.state"
       fi
@@ -451,6 +451,16 @@ scenario latestgreen; set_pr 1501 agent/701-1 "$FEAT"; done_prs
 printf 'ci.yml completed failure\nui-checks.yml completed success\nscript-tests.yml completed success\nci.yml completed success\n' > "$S/checks.state"
 before="$(feat_tip)"; gate
 [ "$(feat_tip)" != "$before" ] && pass "the latest run of a check wins: a red then a green CI lands" || { fail "an older red run outweighed the latest green"; cat "$S/out.txt" >&2; }
+scenario heldrun; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'ci.yml completed success\nui-checks.yml completed success\nscript-tests.yml completed success\n' > "$S/checks.state"
+echo '[{"id": 950, "event": "pull_request", "path": ".github/workflows/script-tests.yml", "head_branch": "GATE", "head_sha": "GATE", "status": "completed", "conclusion": "action_required", "created_at": "2026-12-19T11:00:00Z"}]' > "$S/extra-runs.json"
+before="$(feat_tip)"; gate
+[ "$(feat_tip)" != "$before" ] && pass "a held pull_request run later than the dispatched green run does not block the merge gate" || { fail "a held run blocked the merge gate"; cat "$S/out.txt" >&2; }
+scenario heldalone; set_pr 1501 agent/701-1 "$FEAT"; done_prs
+printf 'ci.yml completed success\nui-checks.yml completed success\n' > "$S/checks.state"
+echo '[{"id": 950, "event": "pull_request", "path": ".github/workflows/script-tests.yml", "head_branch": "GATE", "head_sha": "GATE", "status": "completed", "conclusion": "action_required", "created_at": "2026-12-19T11:00:00Z"}]' > "$S/extra-runs.json"
+before="$(feat_tip)"; gate GATE_WAIT_MINUTES=0
+[ "$(feat_tip)" = "$before" ] && pass "a held run with no dispatched run never lands" || { fail "a held run alone landed"; cat "$S/out.txt" >&2; }
 scenario latestred; set_pr 1501 agent/701-1 "$FEAT"; done_prs
 printf 'ci.yml completed success\nui-checks.yml completed success\nscript-tests.yml completed success\nci.yml completed failure\n' > "$S/checks.state"
 before="$(feat_tip)"; gate
