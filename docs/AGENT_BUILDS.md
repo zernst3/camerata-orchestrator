@@ -430,13 +430,15 @@ earlier verdict there. With no earlier PRs the file is the single line `no earli
 that fails refuses the review. The agent job then adds, per PR, `diff.patch`, `log.txt`, `merge-tree.txt`,
 `changed-files.txt` and each changed file in full under `files/`. The reviewer follows `ci/agent-review/prompt.md`, the EM's checklist: the PR does
 exactly the brief; tests are red first and assert; the docs match; the body claims only what was
-checked; no em dashes and no serial commas; a round-N PR closes every earlier must-fix; the PR
+checked; no client names, pricing or home-folder paths in public text; a round-N PR closes every earlier must-fix; the PR
 merges cleanly (the `merge-tree.txt` result against the PR's base branch, naming conflicting files). A PR older
 than 10 days also gets `STILL RELEVANT: yes|no|unsure` with why.
 
 **What is not a must-fix, and fix rounds.** Commit message prose is never a must-fix, a failing
 aggregate job is not a second finding from the job it sums and a prose-only slip in a PR body is a
-non-blocking note unless it is in shipped docs or user-facing text. The reviewer never asks for a
+non-blocking note unless it is in shipped docs or user-facing text. Em dashes and serial commas are
+never a must-fix anywhere (the owner's rule: prose style is a warning, not a blocker); the reviewer
+lists them as non-blocking notes, and a verdict whose only findings are those is APPROVE. The reviewer never asks for a
 whole-crate run of `camerata-server`, `camerata` or `camerata-ui` (CI runs the full suite); it may ask
 for a missing filtered run or a missing red-first run. In a fix round it first lists each earlier
 must-fix as fixed or not fixed, and new must-fixes are allowed only for an earlier must-fix not
