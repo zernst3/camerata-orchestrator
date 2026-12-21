@@ -110,10 +110,15 @@ before any real brief.
    the inputs and checks that `base` is a real branch that carries `scripts/in-test-image.sh` (a smoke
    run is not asked). A base from before the test container is refused here, before a runner
    starts, with "this base predates the test container; dispatch from feat/audit-report-export and
-   name this branch in a MERGE ROUND brief". When the brief's first line is a `MERGE ROUND` heading
-   (any letter case, an optional `#` run in front), it must name an existing branch (a word with a
+   name this branch in a MERGE ROUND brief". A brief whose first line starts with "merge round" (any
+   letter case, an optional `#` run in front) is read as a merge round, even when the rest of the line is
+   ordinary prose, so an ordinary brief must not open with those words. The real heading form is
+   `## MERGE ROUND for PR <n>: merge origin/<branch> into feat`: plain words before the branch and
+   `into feat` after it are fine, and the first branch-shaped word is the branch. That line must name an existing branch (a word with a
    slash, an optional `origin/` in front) other than the base; otherwise the gate refuses. Only the
-   first line is read, as the prompt reads it. The brief saved for the agent is the issue
+   first line is read. The gate saves the branch it parsed as `merge-branch.txt` beside `brief.md` (a merge
+   round only), and the agent step reads that file and hands the agent the name: the agent never parses the
+   heading, so the gate and the agent cannot read it differently. The brief saved for the agent is the issue
    **body only**. The gate never asks for comments: anyone can comment on a public repository, so a
    comment is a prompt-injection path.
 2. **agent** (environment `agent-pilot`, `contents: read` and `actions: read`). Builds the test image,

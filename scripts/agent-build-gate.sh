@@ -124,12 +124,15 @@ body="$(printf '%s' "$issue_json" | jq -r '.body // empty')"
 # leave the agent with nothing to merge, so it is refused here, before the runner starts. The branch
 # is the first word of the line that looks like a branch name (letters, digits, . _ - with at least
 # one /, an optional origin/ in front, quotes, backticks, brackets and a trailing . , : ; stripped).
+# The real heading of an issue brief has plain words before the branch and `into feat` after it, for
+# example `## MERGE ROUND for PR 1123: merge origin/<branch> into feat`; the first branch-shaped word wins.
+# The branch found is written to ${OUT_DIR}/merge-branch.txt at the end, beside brief.md.
+merge_branch=""
 first_line="$(printf '%s\n' "$body" | head -n 1 | tr -d '\r')"
 first_lc="$(printf '%s' "$first_line" | tr '[:upper:]' '[:lower:]')"
 if [[ "$first_lc" =~ ^[[:space:]]*(#+[[:space:]]*)?merge[[:space:]]+round([^a-z0-9]|$) ]]; then
   rest="${first_line#*[Rr][Oo][Uu][Nn][Dd]}"
   rest="$(printf '%s' "$rest" | tr '`"'"'"'()[]<>,;:' ' ')"
-  merge_branch=""
   set -f
   for word in $rest; do
     word="${word%.}"
@@ -149,4 +152,8 @@ fi
 
 mkdir -p "$OUT_DIR"
 printf '%s\n' "$body" > "${OUT_DIR}/brief.md"
+# The branch this gate parsed and checked is saved beside the brief (merge-branch.txt, only for a merge
+# round), so the agent step reads the very name the gate verified and never parses the heading itself.
+rm -f "${OUT_DIR}/merge-branch.txt"
+if [ -n "${merge_branch:-}" ]; then printf '%s\n' "$merge_branch" > "${OUT_DIR}/merge-branch.txt"; fi
 echo "agent-build-gate: passed for issue #${ISSUE} (author, labels and actor checked; brief is the issue body)"

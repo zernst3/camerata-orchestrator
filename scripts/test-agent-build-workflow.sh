@@ -24,6 +24,18 @@ grep -q 'merge .*origin/feat/audit-report-export.* first' "$P" && fail "the prom
 grep -q 'MERGE ROUND' "$P" || fail "the prompt has no MERGE ROUND exception"
 grep -q 'git merge --squash origin/<' "$P" || fail "the prompt does not name the git merge --squash origin/<branch> form"
 grep -Eq 'Never a plain merge commit|never a plain merge commit' "$P" || fail "the prompt does not forbid a plain merge commit"
+# The gate saves the parsed branch beside the brief (#1458); the agent step reads THAT file and the prompt
+# tells the agent to use the name it is given, so the heading is parsed once. A prompt that still says
+# "read the branch from the heading" (the agent parses it again) fails here.
+up="$(awk '/- name: Keep the brief/{f=1;next} f&&/^      - name:|^  [a-z]+:/{exit} f' "$W")"
+printf '%s\n' "$up" | grep -q 'brief/merge-branch.txt' || fail "the brief artifact does not carry merge-branch.txt"
+grep -q 'MERGE_BRANCH_FILE: ${{ runner.temp }}/brief/merge-branch.txt' "$W" || fail "the agent step does not get the saved merge branch file"
+grep -q 'This is a MERGE ROUND. The branch to merge is exactly origin/${MERGE_BRANCH}' "$W" || fail "the agent step does not hand the saved branch to the agent"
+grep -q 'a heading that names a branch' "$P" && fail "the prompt still lets the agent read the branch from the heading"
+tr '\n' ' ' < "$P" | tr -s ' ' | grep -qF 'This is a MERGE ROUND' || fail "the prompt does not key the merge exception on the branch the run hands over"
+tr '\n' ' ' < "$P" | tr -s ' ' | grep -qF 'do not read it from the heading yourself' || fail "the prompt does not forbid reading the heading"
+tr '\n' ' ' < "$here/../docs/AGENT_BUILDS.md" | tr -s ' ' | grep -qF 'starts with "merge round"' || fail "docs do not say a first line that starts with merge round is read as a merge round"
+tr '\n' ' ' < "$here/../docs/AGENT_BUILDS.md" | tr -s ' ' | grep -qF 'is read as a merge round' || fail "docs do not say a first line that starts with merge round is read as a merge round"
 grep -q 'fetch-depth: 0' "$W" || fail "the work checkout does not fetch every branch"
 grep -q 'Merge rounds squash-merge' "$here/../docs/AGENT_BUILDS.md" || fail "docs do not say merge rounds squash-merge"
 grep -q 'merge round whose PR branch itself changes protected paths is refused' "$here/../docs/AGENT_BUILDS.md" || fail "docs lack the protected-path merge round sentence"

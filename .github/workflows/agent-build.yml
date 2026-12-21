@@ -124,7 +124,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: brief
-          path: ${{ runner.temp }}/brief/brief.md
+          # brief.md always; merge-branch.txt only for a MERGE ROUND (the branch the gate parsed)
+          path: |
+            ${{ runner.temp }}/brief/brief.md
+            ${{ runner.temp }}/brief/merge-branch.txt
           if-no-files-found: error
           retention-days: 7
 
@@ -304,6 +307,7 @@ jobs:
           MAX_BUDGET_USD: ${{ inputs.smoke && '1' || inputs.max_budget_usd }}
           SMOKE: ${{ inputs.smoke }}
           BRIEF: ${{ runner.temp }}/brief/brief.md
+          MERGE_BRANCH_FILE: ${{ runner.temp }}/brief/merge-branch.txt
           PROMPT_FILE: ${{ github.workspace }}/trusted/ci/agent-build/prompt.md
           RESULT_JSON: ${{ runner.temp }}/agent-result.json
           STREAM_FILE: ${{ runner.temp }}/agent-stream.jsonl
@@ -372,6 +376,17 @@ jobs:
             INPUT=/dev/null
           else
             PROMPT="${HEAD_LINE} Then build what the issue brief on stdin asks for, following your appended rules."
+            # A MERGE ROUND names its branch here, from the file the gate saved after checking the name:
+            # the agent never parses the heading itself, so the gate and the agent cannot disagree.
+            if [ -f "$MERGE_BRANCH_FILE" ]; then
+              MERGE_BRANCH="$(head -n 1 "$MERGE_BRANCH_FILE" | tr -d '\r')"
+              case "$MERGE_BRANCH" in '' | *[!A-Za-z0-9._/-]*)
+                echo "the saved merge branch is not a plain branch name; not starting the agent" >&2
+                echo 1 > "$STATUS_FILE"
+                exit 0 ;;
+              esac
+              PROMPT="${PROMPT} This is a MERGE ROUND. The branch to merge is exactly origin/${MERGE_BRANCH} (named by the gate): merge that one and no other."
+            fi
             INPUT="$BRIEF"
           fi
           # The cargo env (RUSTFLAGS, CARGO_TERM_COLOR, CI) comes from the one script the warm
