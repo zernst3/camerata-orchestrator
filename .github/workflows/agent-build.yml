@@ -363,9 +363,19 @@ jobs:
           fi
           CARGO_ENV=()
           while IFS= read -r line; do CARGO_ENV+=("$line"); done <<< "$CARGO_ENV_TEXT"
+          # A HOME of its own (#1531): new and empty, under RUNNER_TEMP, so no user-level CLAUDE.md,
+          # settings, hook, skill or MCP server in the runner's home folder can load. Every cargo
+          # command runs in the test container, which sets its own HOME and CARGO_HOME, and git takes
+          # the author from the checkout's own config. Proven by scripts/test-agent-build-isolation.sh.
+          CLAUDE_HOME="$(mktemp -d "${RUNNER_TEMP}/claude-home.XXXXXX")"
+          if [ -z "$CLAUDE_HOME" ] || [ ! -d "$CLAUDE_HOME" ] || [ -n "$(ls -A "$CLAUDE_HOME")" ]; then
+            echo "could not make an empty HOME for the agent; not starting it" >&2
+            echo 1 > "$STATUS_FILE"
+            exit 0
+          fi
           timeout --signal=INT --kill-after=60 "${AGENT_LIMIT_MINUTES}m" \
           env -i \
-            PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb \
+            PATH="$PATH" HOME="$CLAUDE_HOME" LANG=C.UTF-8 TERM=dumb \
             AGENT_DEADLINE_EPOCH="$AGENT_DEADLINE_EPOCH" \
             AGENT_COMMIT_TRAILER="$AGENT_COMMIT_TRAILER" \
             "${CARGO_ENV[@]}" \

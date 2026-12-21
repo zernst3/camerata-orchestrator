@@ -341,13 +341,29 @@ green. A head that is not an agent's still needs them for a pre-review too. The 
 suite before anything reaches the integration branch. Pinned by `scripts/test-agent-review.sh` and
 `scripts/test-agent-build-publish.sh`.
 
+**One CI run per head.** `ci.yml` does not trigger on `pull_request`. It triggers on `push` (main,
+`feat/`, `fix/`, `test/`, `chore/`, `docs/`, `integrate/` and `claude/` branches, the last being cloud
+developer sessions) and on `workflow_dispatch` (the publish job). A pull request opened from one of
+those branches already has its push run at the same head sha, so a `pull_request` trigger started the
+whole suite a second time and doubled the queue on the account's 20 concurrent jobs. The review gate,
+the merge gate and the autopilot find CI by head sha and workflow file, whatever the event, so they
+read the push run. `agent/` branches are not listed: the publish job dispatches CI on them. `cloud/**`
+is no longer used: no workflow or script creates a `cloud/` branch, so it is not in the push list.
+Only a fork or a branch outside those prefixes is not gated until it is renamed or CI is dispatched
+on it. A pull request into main from a `feat/` branch has no pull request run of its own now, so it
+no longer gets a run that a pull request into main alone used to start; it has its head branch's push
+run. `scripts/test-ci-one-run-per-head.sh` pins this.
+
 **Which branch gets which CI set (#1448).** Agent branches get the light set: `ci.yml` is dispatched
 with `scope=light`, and on an `agent/**` ref only, `scripts/ci-scope.sh` works out the changed crates
 (the same rules as a `claude/**` or `cloud/**` push; every fail-closed case still gives the full
 suite). `scope=light` on any other ref is ignored. `[full ci]` in a commit message is ignored on
 `agent/**`; there the full suite comes only from a hand-started run, whose default is `full`. The
-heavy informational jobs (the full-size rehearsals, the 30,000-row export and strict frontier) run
-only on `feat/gate-*`, main, pull requests into main and hand runs with `scope=full`. The gate
+heavy informational jobs (the full-size rehearsals, the 30,000-row export and strict frontier) are
+not conditioned on the event in `ci.yml` (no job there tests `github.event_name`), so they run in
+every `ci.yml` run, which is now a push run or a hand dispatch; a pull request no longer starts one.
+`scripts/ci-scope.sh` and a `scope` input are not in the tree yet, so `scope=light` is not read here
+and every run is the full set until they land. The gate
 tells a light run from a full one from the run's jobs alone, never from a title, an input or
 anything the branch writes. A run is the light set when the job `Changed crate tests (light set)`
 succeeded and every test partition and long test job was skipped. It is the full suite when every
@@ -455,13 +471,15 @@ earlier verdict there. With no earlier PRs the file is the single line `no earli
 that fails refuses the review. The agent job then adds, per PR, `diff.patch`, `log.txt`, `merge-tree.txt`,
 `changed-files.txt` and each changed file in full under `files/`. The reviewer follows `ci/agent-review/prompt.md`, the EM's checklist: the PR does
 exactly the brief; tests are red first and assert; the docs match; the body claims only what was
-checked; no em dashes and no serial commas; a round-N PR closes every earlier must-fix; the PR
+checked; no client names, pricing or home-folder paths in public text; a round-N PR closes every earlier must-fix; the PR
 merges cleanly (the `merge-tree.txt` result against the PR's base branch, naming conflicting files). A PR older
 than 10 days also gets `STILL RELEVANT: yes|no|unsure` with why.
 
 **What is not a must-fix, and fix rounds.** Commit message prose is never a must-fix, a failing
 aggregate job is not a second finding from the job it sums and a prose-only slip in a PR body is a
-non-blocking note unless it is in shipped docs or user-facing text. The reviewer never asks for a
+non-blocking note unless it is in shipped docs or user-facing text. Em dashes and serial commas are
+never a must-fix anywhere (the owner's rule: prose style is a warning, not a blocker); the reviewer
+lists them as non-blocking notes, and a verdict whose only findings are those is APPROVE. The reviewer never asks for a
 whole-crate run of `camerata-server`, `camerata` or `camerata-ui` (CI runs the full suite); it may ask
 for a missing filtered run or a missing red-first run. In a fix round it first lists each earlier
 must-fix as fixed or not fixed, and new must-fixes are allowed only for an earlier must-fix not
@@ -499,7 +517,10 @@ starts in the input folder, and a settings file the workflow writes outside the 
 (`scripts/agent-review-settings.sh`) turns on `permissions.blockReadsOutsideWorkingDirectories`
 (Read, Grep and Glob refuse every other path, `/proc/self/environ` included), allows only
 `Read(//<input folder>/**)` and denies the system folders and every sibling of the input folder and
-of its parents. The repository's AGENTS.md and CONVENTIONS.md are copied into the input folder for it.
+of its parents. The repository's AGENTS.md and CONVENTIONS.md are copied into the input folder for it. Claude
+Code runs with `--bare` and a new empty HOME for each session, so a CLAUDE.md, settings file, skill
+or `.mcp.json` in a PR's changed files (written under `files/`) or in the checkout never loads; see
+"Planted instructions (#1531)" in the Trust model below and `scripts/test-agent-build-isolation.sh`.
 The comments go to a public repository, so before the upload and before anything is posted the same
 key scan as agent-build (`scripts/agent-build-scan.sh`, with `SCAN_ENCODED=true`) searches every
 output file for the key and for any 16 character piece of it written plain, reversed, in base64
@@ -581,6 +602,16 @@ pass dispatches and writes with the secret `AUTOPILOT_TOKEN`: a fine-grained tok
 this repository only, with Actions read and write, Issues read and write, Pull requests read,
 Contents read and Commit statuses read and write. An empty secret fails the run. Tested by
 `scripts/test-agent-autopilot.sh`.
+
+**The runner pool (#1569).** The heavy-run cap above holds what the autopilot starts. How every job of
+the account shares the 20 runners, with the measured load, is in [PIPELINE_MODES.md](PIPELINE_MODES.md).
+The check workflows run their tests in 2 partitions, not 4, which saves 2 jobs a full CI run (`main`
+keeps 4 until #942's fix, commit 0684f997, reaches it). They
+can also wait in lanes: job-level concurrency groups that, while the repository variable
+`RUNNER_LANES` is `on`, keep the check workflows to 11 jobs at once. With 4 agent builds and the
+cache warm that leaves 4 runners for the control jobs. The merge gate's dispatches and CI's run on
+its `feat/gate-*` push take the `auto` lanes, never those of pushes and pull requests. The lanes ship
+off (ruled 2026-12-20), because by the measured load they cost throughput.
 
 ## Merge gate (GitHub)
 
@@ -797,6 +828,38 @@ already be pasted into the issue body by the PO) and prefers the approach the br
   (https://code.claude.com/docs/en/headless, "Start faster with bare mode"), so nothing is loaded
   for the agent. The first line of the `-p` prompt therefore names AGENTS.md and CONVENTIONS.md, and
   the appended prompt repeats it.
+- **Planted instructions (#1531).** Without `--bare`, Claude Code 2.1.345 loads CLAUDE.md,
+  CLAUDE.local.md and `.claude/CLAUDE.md` from its working folder and its parents, and from every
+  folder it reads a file in (a PR's `files/<path>` in the reviewer's input folder included); runs
+  the hooks of `.claude/settings.json` and `settings.local.json`; starts the servers of `.mcp.json`;
+  lists `.claude` skills and agents. It also loads AGENTS.md wherever it finds no CLAUDE.md. Three
+  layers keep all of that out of both agents:
+  1. `--bare` on both command lines (the reviewer in `agent-review.yml`, the builder in
+     `agent-build.yml`).
+  2. HOME is a new, empty folder under `RUNNER_TEMP` for every Claude process (one per reviewer
+     session), so the runner's user-level `~/.claude/` (CLAUDE.md, settings, hooks, skills, agents)
+     and `~/.claude.json` (MCP servers) never load, even if `--bare` were dropped. If the folder
+     cannot be made, no session starts. The builder's cargo commands run in the test container,
+     which sets its own HOME and CARGO_HOME, and git takes the author from the checkout's config.
+  3. The publish check (`scripts/agent-build-check.sh`) refuses a bundle that adds or changes
+     a `.claude` folder at any depth and a CLAUDE.md, CLAUDE.local.md, AGENTS.md or `.mcp.json` in
+     any folder, in any letter case (a symlink under one of those names too), so a builder PR cannot
+     plant one for a later run that does not use `--bare`. Only the exact name counts:
+     `claude.md.txt` or `myCLAUDE.md` passes. The root AGENTS.md is generated by camerata and
+     changed by the owner, never by a builder.
+
+  `scripts/test-agent-build-isolation.sh` proves the first two. It cuts the `run:` block of "Run the
+  reviewer" and of "Run the agent" out of the workflows and runs each as the runner would, against
+  a fake runner whose every folder holds a planted CLAUDE.md, CLAUDE.local.md, AGENTS.md,
+  `.claude/CLAUDE.md`, settings with a hook on every event, a skill, an agent, a command and a
+  `.mcp.json` server, each with its own marker, plus the same at user level in the runner's HOME.
+  A stub `claude` records the command line (`--bare` once, the new empty HOME, no flag that loads
+  more config, the allow-listed environment). Then the real Claude Code of the pin runs against a
+  fake Messages API on 127.0.0.1 (no key, no network) that records every request and makes the
+  agent read files next to the planted ones: no marker reaches the model and no hook or server
+  runs. Controls with `--bare` removed show each kind of planted file does load, so the clean run
+  is not a blind one, and that the empty HOME alone keeps the user-level files out. It needs the
+  pinned Claude Code (`CLAUDE_BIN=<path>`, see the script's header) and makes no paid call.
 - The `publish` job has the write token and no key and runs no agent code. It reads the bundle with
   git and refuses anything but one new branch of the computed name.
 - The repository is public, so an artifact can be downloaded by any GitHub user. Before the upload,
@@ -1091,12 +1154,18 @@ the warm run now saves the image it built the tree in and the agent job loads th
 
 `scripts/test-agent-build-cache.sh` covers the compile cache (above).
 `scripts/test-agent-build-trailer.sh` covers the commit trailer and the publish check's attribution rules.
+`scripts/test-agent-build-isolation.sh` proves two things (#1531): neither agent loads planted
+instructions, hooks, skills or MCP servers; each Claude process gets an empty HOME of its own. Its part
+B runs the real Claude Code of the workflows' pin against a local fake API: install it with
+`npm install --prefix <folder> @anthropic-ai/claude-code@<pin>` and run
+`CLAUDE_BIN=<folder>/node_modules/.bin/claude bash scripts/test-agent-build-isolation.sh`.
 `scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh`,
 `scripts/test-agent-build-progress.sh` (a hand-written sample stream, made-up data),
 `scripts/test-agent-build-failure-report.sh`, `scripts/test-agent-build-workflow.sh` and
 `scripts/test-agent-review.sh` (header `# script-test-runner: linux`; it stubs `gh` and covers the review
 gate, the splitter, the label choice, the masking and the usage sum), `scripts/test-agent-autopilot.sh`
-and `scripts/test-agent-merge-gate.sh` are run by hand
+and `scripts/test-agent-merge-gate.sh` and `scripts/test-ci-one-run-per-head.sh` (a text test of the
+`ci.yml` triggers) are run by hand
 (`bash scripts/test-agent-build-progress.sh`). At this commit no CI job runs them: there is no
 `scripts/ci-script-tests.sh` and no Script tests workflow in the tree, so a new test is not picked up
 by any glob. The publish test builds its bundle with
