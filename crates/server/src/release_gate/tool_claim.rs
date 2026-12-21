@@ -1,7 +1,7 @@
 //! The summary's claim about preview tools matches the ledger.
 //!
-//! The executive summary tells a client "Some selected checks had no preview tool available in
-//! this inspection" when a selected rule has no tool wired and the ledger does not show it as run. That
+//! The executive summary tells a client "Some selected checks were not checked in this
+//! inspection" when a selected rule has no tool wired and the ledger does not show it as run. That
 //! sentence is a claim about what the report leaves out, so it must be true both ways: it is
 //! present exactly when at least one such rule exists. A rule with no preview tool is judged by
 //! the model and the ledger records it as run, so a summary that called it unchecked would

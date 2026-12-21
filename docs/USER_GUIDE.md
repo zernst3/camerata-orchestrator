@@ -735,7 +735,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      by this mechanism regardless of what text appears in them.
 
    **Scan coverage section.** Below the violations table, a separate **"Scan coverage"** section
-   lists tools that didn't run (missing binary, unrouted rule, etc.) as informational notes. These
+   lists tools that didn't run (missing binary, etc.) and any selected rule that was not checked as informational notes. A rule no scan tool is wired for is still checked when the ledger shows it ran (the AI review judges it, or a secret floor or checker answers it), so it gets no note. A rule that did not run in a repo keeps a note there: `<RULE> was not checked in this inspection: no tool here checks it and the AI review did not run on it.` These
    are **not violations**; they tell the operator where coverage has a gap, so the operator knows what the scan did
    and didn't check. Each note names the repo it is about between the tool and the message (for
    example `osv-scanner  acme/api  dependency audit (osv-scanner) did not run ...`), so a scan of
@@ -1344,8 +1344,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    not enforcement**: it uses Camerata's tool version (which may differ from what the repo eventually
    pins), and the CI story still has to wire the rule for the gate to block on it. Honest stance: a
    missing tool, an unparseable result or a linter Camerata doesn't drive end-to-end
-   (golangci-lint, rubocop, Checkstyle, Roslyn, …) yields a note in the **Scan coverage** section,
-   never a false clean. Mechanical rules **stay out of the AI/LLM review**: a deterministic tool
+   (golangci-lint, rubocop, Checkstyle, Roslyn, …) never reads as a false clean: a rule with no tool
+   that the ledger shows as not run yields a note in the **Scan coverage** section, and one the
+   ledger shows as run (the AI review judged it) yields none. Mechanical rules **stay out of the AI/LLM review**: a deterministic tool
    runs them instead, which saves tokens. **Architectural rules are never attempted in the preview**;
    they need a bespoke checker and are covered by the AI review instead.
 

@@ -1536,6 +1536,6 @@ async fn rules_with_no_tool_read_as_not_checked_on_the_panel() {
     );
     assert_eq!(
         row.reason.as_deref(),
-        Some("1 selected rule with no tool here to check it; each enforces once wired into CI")
+        Some("1 selected rule with no tool here to check it")
     );
 }

@@ -2498,6 +2498,19 @@ Tool-missing and unrouted notes become `CoverageNote { tool, message }` entries 
 `ScanReport.coverage_notes` — a separate UI section, NOT findings rows. This
 separates scan-coverage information from actual violations.
 
+**The unrouted note.** `scan_tools::unrouted_note(rule)` is the one producer: "`<RULE>` was not
+checked in this inspection: no tool here checks it and the AI review did not run on it."
+`unrouted_note_rule` reads the id back (it also reads the wording of a report saved before the
+rewording). A note is only true when the ledger shows the rule as not run in its repo, so
+`ScanReport::seal` runs `scan_tools::notes_the_ledger_backs` over `coverage_notes` once the ledger
+is complete: a rule the ledger shows as run in the note's repo (an entry with no repo speaks for
+every repo; a note with no repo is backed by any run entry) loses its note, and a rule with no
+entry or a not-run entry keeps it. The client export applies the same function
+(`report_export::tool_coverage_disclosures_for`), so the app and the export carry the same notes,
+and the release gate's `tool_claim` reads the filtered notes. `group_by_tool` never sends a rule
+that `mechanical_gate::detector_channel` answers without a corpus (a floor, a gateway arm, a
+checker, semgrep or the clone advisory) to `ungrouped`, so those rules get no note at all.
+
 `Finding` and `ProposedRule` are the output shapes. Both the deterministic and AI
 audit tiers emit the same shapes so the cockpit table renders them uniformly.
 
@@ -3232,7 +3245,8 @@ enforced gate hit) and its detail carries "NOT enforced until wired into CI." Th
 CI story still has to wire the rule for the gate to block on it.
 
 **Graceful, never a false clean.** A missing tool or unparseable output yields a
-`CoverageNote` ("Could not preview X — enforces once wired"), NOT a finding row.
+`CoverageNote` (a failed tool names itself; a rule no tool checks gets the unrouted note only when the
+ledger shows it not run), NOT a finding row.
 **CodeQL and paid cloud tiers never preview** — they are `layer3_only`;
 `split_scannable_rules` filters them out of its PREVIEW partition (that is the
 only thing that function partitions on any more, see "Mechanical and architectural
