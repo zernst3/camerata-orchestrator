@@ -1840,38 +1840,71 @@ ENC="$here/agent-review-scan-encoded.sh"
 SCAN="$here/agent-build-scan.sh"
 [ -x "$SETTINGS" ] || fail "missing script $SETTINGS (red: the settings generator does not exist yet)"
 [ -x "$ENC" ] || fail "missing script $ENC (red: the encoded-key scan does not exist yet)"
-tree="$base/tree"
-mkdir -p "$tree/home/runner/work/_temp/review-input/pr-1" "$tree/home/runner/work/_temp/review-out" \
-  "$tree/home/runner/work/_temp/_runner_file_commands" "$tree/home/runner/work/repo/repo" "$tree/home/runner/.ssh" "$tree/etc" "$tree/proc"
-cfg="$tree/home/runner/work/_temp/review-settings.json"
-"$SETTINGS" "$tree/home/runner/work/_temp/review-input" "$cfg" > "$base/settings.json" || fail "the settings generator failed"
-jq -e . "$base/settings.json" > /dev/null || fail "the settings are not valid JSON"
-in_rule="Read(/$tree/home/runner/work/_temp/review-input/**)"
-jq -e --arg r "$in_rule" '.permissions.allow == [$r]' "$base/settings.json" > /dev/null || fail "the only allow rule must be the scoped Read of the input folder: $(jq -c .permissions.allow "$base/settings.json")"
-jq -e '.permissions.defaultMode == "dontAsk" and .permissions.blockReadsOutsideWorkingDirectories == true' "$base/settings.json" > /dev/null || fail "dontAsk or the outside-working-directories block is missing"
-for d in "$tree/home/runner/work/_temp/review-out" "$tree/home/runner/work/_temp/_runner_file_commands" "$tree/home/runner/work/repo" "$tree/home/runner/.ssh" "$tree/etc" "$tree/proc" "$cfg"; do
-  jq -e --arg r "Read(/$d/**)" '.permissions.deny | index($r) != null' "$base/settings.json" > /dev/null || fail "no deny rule for $d"
-done
-for fixed in '//proc/**' '//sys/**' '//etc/**' '//root/**' '//tmp/**'; do
-  jq -e --arg r "Read($fixed)" '.permissions.deny | index($r) != null' "$base/settings.json" > /dev/null || fail "no fixed deny rule Read($fixed)"
-done
-# no deny rule may cover the input folder or a folder above it, or the allow could never apply
-# every folder from the input folder up to its top-level folder under /, so a sibling rule built
-# at / (where the glob yields //name) cannot deny the input folder's own top-level folder
-up="$tree/home/runner/work/_temp/review-input"
-ups=""
-while [ "$up" != / ]; do ups="$ups $up"; up="$(dirname "$up")"; done
-for up in $ups; do
-  jq -e --arg a "Read(/$up/**)" --arg b "Read(/$up)" '.permissions.deny | (index($a) == null) and (index($b) == null)' "$base/settings.json" > /dev/null || fail "a deny rule covers $up, the input folder or a folder above it"
-done
-# a sibling that is a symlink to a folder above the input folder (macOS /tmp -> /private/tmp) is not
-# denied, since Claude Code resolves symlinks and the rule would then deny the input folder itself
-ln -s "$tree/home/runner/work" "$tree/home/runner/worklink"
-"$SETTINGS" "$tree/home/runner/work/_temp/review-input" "$cfg" > "$base/settings-link.json" || fail "the settings generator failed with a symlinked sibling"
-jq -e --arg r "Read(/$tree/home/runner/worklink/**)" '.permissions.deny | index($r) == null' "$base/settings-link.json" > /dev/null || fail "a symlink to a folder above the input folder is denied, which would deny the input folder"
-jq -e --arg r "Read(/$tree/home/runner/.ssh/**)" '.permissions.deny | index($r) != null' "$base/settings-link.json" > /dev/null || fail "the other siblings are no longer denied when a symlink is present"
-rm "$tree/home/runner/worklink"
-pass "settings: Read scoped to the input folder, siblings and system folders denied, dontAsk and the outside-folder block set"
+# The settings case runs once per temp-folder shape (issue #1563). The generator leaves a system
+# folder out of its deny list when the input folder sits inside it (denying /tmp would deny the
+# input folder itself), so the expectation for "//tmp/**" depends on where the tree is built, and
+# a suite that always expected it to be present failed whenever TMPDIR was /tmp. The expectation is
+# worked out here from the resolved paths, never by loosening a deny rule.
+settings_case() { # label temp-root: builds the runner-shaped tree under temp-root and checks the settings
+  local label="$1" root="$2" cb tree cfg in_rule d fixed up ups real_sys inside
+  cb="$(cd "$(mktemp -d "$root/agent-review-settings.XXXXXX")" && pwd -P)" || fail "[$label] no temp folder under $root"
+  tree="$cb/tree"
+  mkdir -p "$tree/home/runner/work/_temp/review-input/pr-1" "$tree/home/runner/work/_temp/review-out" \
+    "$tree/home/runner/work/_temp/_runner_file_commands" "$tree/home/runner/work/repo/repo" "$tree/home/runner/.ssh" "$tree/etc" "$tree/proc"
+  cfg="$tree/home/runner/work/_temp/review-settings.json"
+  "$SETTINGS" "$tree/home/runner/work/_temp/review-input" "$cfg" > "$cb/settings.json" || fail "[$label] the settings generator failed"
+  jq -e . "$cb/settings.json" > /dev/null || fail "[$label] the settings are not valid JSON"
+  in_rule="Read(/$tree/home/runner/work/_temp/review-input/**)"
+  jq -e --arg r "$in_rule" '.permissions.allow == [$r]' "$cb/settings.json" > /dev/null || fail "[$label] the only allow rule must be the scoped Read of the input folder: $(jq -c .permissions.allow "$cb/settings.json")"
+  jq -e '.permissions.defaultMode == "dontAsk" and .permissions.blockReadsOutsideWorkingDirectories == true' "$cb/settings.json" > /dev/null || fail "[$label] dontAsk or the outside-working-directories block is missing"
+  for d in "$tree/home/runner/work/_temp/review-out" "$tree/home/runner/work/_temp/_runner_file_commands" "$tree/home/runner/work/repo" "$tree/home/runner/.ssh" "$tree/etc" "$tree/proc" "$cfg"; do
+    jq -e --arg r "Read(/$d/**)" '.permissions.deny | index($r) != null' "$cb/settings.json" > /dev/null || fail "[$label] no deny rule for $d"
+  done
+  # a system folder is denied unless the tree is inside it (compared on resolved paths, so macOS
+  # /tmp -> /private/tmp counts); in that case the deny rule must be absent, or it would deny the
+  # input folder, and the loop below proves nothing above the input folder is denied
+  for fixed in proc sys etc root tmp; do
+    real_sys="$(cd "/$fixed" 2>/dev/null && pwd -P)" || real_sys=""
+    inside=no
+    [ -z "$real_sys" ] || case "$tree/" in "$real_sys"/*) inside=yes ;; esac
+    if [ "$inside" = yes ]; then
+      jq -e --arg r "Read(//$fixed/**)" '.permissions.deny | index($r) == null' "$cb/settings.json" > /dev/null || fail "[$label] the tree is inside /$fixed but Read(//$fixed/**) is denied, which would deny the input folder"
+    else
+      jq -e --arg r "Read(//$fixed/**)" '.permissions.deny | index($r) != null' "$cb/settings.json" > /dev/null || fail "[$label] no fixed deny rule Read(//$fixed/**)"
+    fi
+  done
+  # no deny rule may cover the input folder or a folder above it, or the allow could never apply
+  # every folder from the input folder up to its top-level folder under /, so a sibling rule built
+  # at / (where the glob yields //name) cannot deny the input folder's own top-level folder
+  up="$tree/home/runner/work/_temp/review-input"
+  ups=""
+  while [ "$up" != / ]; do ups="$ups $up"; up="$(dirname "$up")"; done
+  for up in $ups; do
+    jq -e --arg a "Read(/$up/**)" --arg b "Read(/$up)" '.permissions.deny | (index($a) == null) and (index($b) == null)' "$cb/settings.json" > /dev/null || fail "[$label] a deny rule covers $up, the input folder or a folder above it"
+  done
+  # a sibling that is a symlink to a folder above the input folder (macOS /tmp -> /private/tmp) is not
+  # denied, since Claude Code resolves symlinks and the rule would then deny the input folder itself
+  ln -s "$tree/home/runner/work" "$tree/home/runner/worklink"
+  "$SETTINGS" "$tree/home/runner/work/_temp/review-input" "$cfg" > "$cb/settings-link.json" || fail "[$label] the settings generator failed with a symlinked sibling"
+  jq -e --arg r "Read(/$tree/home/runner/worklink/**)" '.permissions.deny | index($r) == null' "$cb/settings-link.json" > /dev/null || fail "[$label] a symlink to a folder above the input folder is denied, which would deny the input folder"
+  jq -e --arg r "Read(/$tree/home/runner/.ssh/**)" '.permissions.deny | index($r) != null' "$cb/settings-link.json" > /dev/null || fail "[$label] the other siblings are no longer denied when a symlink is present"
+  rm "$tree/home/runner/worklink"
+}
+# the temp folder the suite itself got, then every shape of TMPDIR the issue names: unset, /tmp, /tmp/
+# and a long macOS-style path (/var/folders/xx/<long>/T/), the last one built under the suite's folder
+settings_case "suite TMPDIR" "$base"
+settings_case "TMPDIR unset" "$(unset TMPDIR; echo "${TMPDIR:-/tmp}")"
+settings_case "TMPDIR=/tmp" "/tmp"
+settings_case "TMPDIR=/tmp/" "/tmp/"
+mac_root="$base/var/folders/zz/k3_9fh2d0000gn/T"
+mkdir -p "$mac_root"
+settings_case "long macOS-style path" "$mac_root"
+if [ -d /var/tmp ] && [ -w /var/tmp ]; then
+  settings_case "TMPDIR=/var/tmp (outside /tmp)" "/var/tmp"
+else
+  echo "note: /var/tmp is not writable here, so the tree outside /tmp is covered only by the suite's own TMPDIR case"
+fi
+pass "settings: Read scoped to the input folder, siblings and system folders denied, dontAsk and the outside-folder block set, for every TMPDIR shape"
 
 WF="$here/../.github/workflows/agent-review.yml"
 grep -q 'agent-review-settings.sh' "$WF" || fail "the workflow does not generate the reviewer's settings"
