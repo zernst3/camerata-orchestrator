@@ -1602,6 +1602,25 @@ of whatever the cursor is on (a node or a place).
   read it says "N groups could not be read" with **Retry**. A decision on a group or a batch
   covers every site of the group, including the ones the view hides, and its prompt says "including
   N the view hides". An outlier you ticked is unticked when a view hides its row. The keys keep working after you click a tab, a chip, **Clear filters**, **Read them** or a group's arrow: click the Confirmed tab, then work down it with the arrows and the letters (C, I, F, T act on the row the cursor is on). Only Enter and Space belong to the button that has the focus. A decision reloads only the groups it changed, and a group you read past its first 500 sites keeps those rows, with the cursor on them.
+- **Order, Export CSV and the palette (#1588).** The **Order** select above the table has two
+  orders. **Category first** (the default) shows the rows under their area, rule and group rows.
+  **Flat** shows every row that has been read in one list with no group rows, in the same order,
+  so a closed group's rows show too, and the arrow keys walk the rows (Left has no group to go to
+  and keeps the row). A cursor on a group when you pick **Flat** goes to that group's first row.
+  The order is saved with the inspection, in the same place the Queue's Order select saved its
+  choice, so it comes back after a reload: the Queue's **Critical first** reads as **Flat** here
+  and its other three orders read as **Category first**. **Export CSV** saves the rows the table
+  shows, in the order it shows them: the state tab, the chips and the search decide the rows, and
+  a closed group's rows are in the file too. The file is `camerata-review.csv`, one line per row,
+  with the repository, the area, the rule and the group, then severity, kind, path, line,
+  headline, Stage 1, Stage 2, decision, the hold reason, the markers and the site key. A cell a
+  spreadsheet would read as a formula is written as text. The command palette (Ctrl+K or Cmd+K)
+  has, while the Tree lane shows, a line for the order the table is not in ("Order the table:
+  Flat") and **Export CSV of the rows shown**.
+- **The row's detail** cites the rule's standard ("Cited standard": the option you chose for the
+  rule, else the rule's title) and, once the cursor rests on the row, shows the code around it
+  (three lines either side, the row's line marked) under the snippet, read at the commit the
+  repository was inspected at. When the code cannot be read the detail shows the snippet alone.
 - **Jumping to another finding.** These are links: "Possible duplicate of RULE at file:line", the
   other causes at the same place, "Go to carrier", a merged row's "Go to it" (and its Decision cell
   in the table) and each outlier listed in a group's detail. A jump opens the named finding's group,
@@ -1621,8 +1640,10 @@ of whatever the cursor is on (a node or a place).
   line of the arrow (they wrap onto a second line when the window is narrow), state
   tabs, chips and a search box, and links that jump (with Back to) from a possible duplicate, a
   merged row, a "decided with" pointer and a group's outliers. A jump that the view would hide
-  switches the tab or clears the filter. The Escalations and the Flat view lanes are still their
-  own tables; only the Tree lane is this table so far.
+  switches the tab or clears the filter. The Escalations lane is still its own table; only the
+  Tree lane is this table so far. Since #1588 the Tree lane's table also has the Queue's flat list
+  (the **Flat** order), **Export CSV** of what it shows, and the Queue pane's cited standard and
+  code around the row.
 - **The node detail** shows the crumb (area > rule > group), the title, the cause, then
   **Summary (model)** or **Summary (edited by you)** with an **Edit** button, then two more texts,
   **Why it matters to the business** and **Why it matters technically**, each with its own **Edit**
@@ -2027,10 +2048,10 @@ the engine, internal only, never in a client export".
 
 ### The Flat view
 
-The **Flat view** is the Queue (§3): the five triage tables (Unresolved, Confirmed, Ignored, Tech
-debt, False positive), the Order select, the progress strip with the review timer, the stacked view,
-the code viewer and the command palette. Its detail pane shows the same fields as the tree's and
-takes the keys in §19.
+The flat list is now the Tree lane's table with **Order** set to **Flat** (§3a, The Tree lane).
+The **Flat view** lane says so and has one button, **Show the flat list**, which sets the order to
+**Flat** and opens the Tree lane. It no longer sends you to the Queue. The Queue (§3) is still on
+the results screen as its own tab while the one table takes over the rest of what it does.
 
 ### The Settings lane
 
@@ -5705,7 +5726,8 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   and decided on its own or together with the others of its fix. The wire value of the second is
   still `reviewed_as_pattern:<node>`; it is not a **Pattern** (below).
 - **Review timer**: the internal clock on the Flat view's strip (§3).
-- **Order**: how the Queue is cut (Curated, By file, By rule, Critical first).
+- **Order**: how the Queue is cut (Curated, By file, By rule, Critical first), and how the Tree
+  lane's table lays out its rows (Category first or Flat). The two share one saved choice.
 - **Stack** (the stacked view): every row of a rule (Flat view) or of a rule group (tree) as cards with
   code, to decide together.
 - **Code viewer**: the file as it was at the inspected commit.
@@ -5976,6 +5998,8 @@ above. A control not listed has its own heading in the section named for its scr
 | Tree lane | The one table (group rows, rows, markers), column drag, **Reset widths**, **Undo**, **Retry** | 3a |
 | Tree lane | State tabs (All, Unresolved, Confirmed, Ignored, False positive, Tech debt, Merged, Held), the four chips, the search box, **Clear filters**, **Read them**, **Retry** on "groups could not be read" | 3a |
 | Tree lane | **Back to** (row), **Back to** (lane: Escalations or Engine Check) | 3a |
+| Tree lane | **Order** (Category first, Flat), **Export CSV**, the palette's "Order the table" and "Export CSV of the rows shown", the detail's "Cited standard" and code around the row | 3a |
+| Flat view lane | **Show the flat list** | 3a |
 | Site detail | Fields' **edit** buttons, **Merge into**, **Add finding**, move to rule group | 3a |
 | Site detail | **Possible duplicate of**, **merge into** and **Go to it**, **Also matches**, **Decide alone**, **Carried by**, **Go to carrier**, the outlier links of a group | 3a |
 | Site detail | **Possible false positive** | 3a, 20 |

@@ -1883,7 +1883,10 @@ pub(in crate::cockpit) fn FindingsTable(
                 }
             }
             // The review shell's own lines: this palette never lists them.
-            PaletteAction::GoLane(_) | PaletteAction::FirstNeedingDecision => return false,
+            PaletteAction::GoLane(_)
+            | PaletteAction::FirstNeedingDecision
+            | PaletteAction::SetTableOrder(_)
+            | PaletteAction::ExportTableCsv => return false,
         }
         true
     });

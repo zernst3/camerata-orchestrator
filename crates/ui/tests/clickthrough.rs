@@ -69,6 +69,9 @@ mod queue_headers;
 /// #1137: the review surface's duplicate jump, kept column widths and header fit.
 #[path = "clickthrough/review_one_table.rs"]
 mod review_one_table;
+// #1588: the old Queue's controls in the one table.
+#[path = "clickthrough/review_queue_parity.rs"]
+mod review_queue_parity;
 
 /// #877: an export and import carries every travelling Run limit and no budget.
 #[path = "clickthrough/project_import_limits.rs"]
