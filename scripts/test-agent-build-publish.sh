@@ -116,6 +116,22 @@ ISSUE=7 RUN_ID=555 START_SHA="$START" OUT="$base/ws-out" RESULT_JSON="$base/resu
   "$COLLECT" > "$base/out" 2>&1 || fail "collect failed: $(cat "$base/out")"
 [ "$(git bundle list-heads "$base/ws-out/agent.bundle" | awk '{print $2}')" = "refs/heads/agent/7-555" ] || fail "collect bundle ref is not the branch name"
 cp "$base/ws-out/agent.bundle" "$base/a.bundle"
+# The loop's notes: with LOOP_DIR set, notes.md is copied (cut at 20000 bytes); without it, no loop-notes.md.
+mkdir "$base/loopdir"; head -c 30000 /dev/zero | tr '\0' 'n' > "$base/loopdir/notes.md"
+for withloop in yes no; do
+  rm -rf "$base/ws-out2"; mkdir "$base/ws-out2"
+  if [ "$withloop" = yes ]; then loopvar="$base/loopdir"; else loopvar=""; fi
+  ( unset LOOP_DIR; [ -z "$loopvar" ] || export LOOP_DIR="$loopvar"
+    ISSUE=7 RUN_ID=555 START_SHA="$START" OUT="$base/ws-out2" RESULT_JSON="$base/result.json" \
+    STDERR_FILE="$base/stderr.txt" EXIT_CODE_FILE="$base/exit.txt" BRANCH_DIR="$base/repo" \
+    "$COLLECT" ) > "$base/out" 2>&1 || fail "collect (loop $withloop) failed: $(cat "$base/out")"
+  if [ "$withloop" = yes ]; then
+    [ -f "$base/ws-out2/loop-notes.md" ] || fail "collect: LOOP_DIR set but no loop-notes.md"
+    [ "$(wc -c < "$base/ws-out2/loop-notes.md" | tr -d ' ')" -eq 20000 ] || fail "collect: loop-notes.md is not cut at 20000 bytes"
+  else
+    [ ! -e "$base/ws-out2/loop-notes.md" ] || fail "collect: loop-notes.md exists without LOOP_DIR"
+  fi
+done
 git checkout -q "$BASE"; git branch -q -D scratch-other-branch agent/7-555
 
 # the base moves during the run: still checked and published
@@ -133,6 +149,44 @@ grep -q "\[--base\] \[$BASE\]" "$base/gh.log" || fail "PR base wrong"
 grep -q '\[--head\] \[agent/7-555\]' "$base/gh.log" || fail "PR head wrong"
 grep -q '\[--body-file\]' "$base/gh.log" || fail "PR body not passed by file"
 grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "no issue comment"
+# The warm loop's verdict (PR_READY): ready only when the critic approved AND the precheck is clean;
+# the critic is advisory, so a blocking precheck or a missing flag keeps the PR a draft. The loop's
+# notes (open must-fix items) go into the body either way.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$base/bin/precheck-ok"; chmod +x "$base/bin/precheck-ok"
+printf '#!/usr/bin/env bash\necho "check 7: merge conflict"\nexit 1\n' > "$base/bin/precheck-hit"; chmod +x "$base/bin/precheck-hit"
+printf '#!/usr/bin/env bash\necho "check 3: only warnings"\nexit 3\n' > "$base/bin/precheck-warn"; chmod +x "$base/bin/precheck-warn"
+printf 'In-job critic: draft.\nOpen must-fix items from the last critic run:\n- a.rs:3 ping @someone\n' > "$base/loop-notes.md"
+reset_origin; : > "$base/gh.log"; : > "$base/prbody.log"; : > "$base/comments.log"
+PR_READY=true LOOP_NOTES="$base/loop-notes.md" PRECHECK="$base/bin/precheck-ok" publish || fail "a ready publish failed: $(cat "$base/out")"
+grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "ready: no PR was opened"
+grep -q '\[--draft\]' "$base/gh.log" && fail "ready: PR_READY=true with a clean precheck still opened a draft"
+grep -q 'Ready pull request: https' "$base/comments.log" || fail "ready: the issue comment does not name the pull request as ready"
+grep -q 'Draft pull request' "$base/comments.log" && fail "ready: the issue comment calls the pull request a draft"
+grep -q 'in-job critic approved it' "$base/prbody.log" || fail "ready: the body does not say the critic approved and that it is advisory"
+grep -q 'only when the precheck is clean' "$base/prbody.log" || fail "ready: the body does not state the precheck condition"
+grep -q 'must-fix items' "$base/prbody.log" || fail "the loop notes are not in the body"
+grep -q "@someone" "$base/prbody.log" && fail "an at sign of the loop notes pings someone"
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"; : > "$base/prbody.log"
+PR_READY=true PRECHECK="$base/bin/precheck-hit" publish || fail "a ready publish with a blocking hit failed: $(cat "$base/out")"
+grep -q '\[--draft\]' "$base/gh.log" || fail "a blocking precheck hit did not keep the PR a draft"
+grep -q 'Ready for the independent review: the in-job critic' "$base/prbody.log" && fail "hit: a draft body says it is ready for the independent review"
+grep -q 'in-job critic approved it' "$base/prbody.log" || fail "hit: the body does not say the critic approved"
+# precheck exit 3 (warnings only) is not clean either: the PR stays a draft
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"; : > "$base/prbody.log"
+PR_READY=true PRECHECK="$base/bin/precheck-warn" publish || fail "a ready publish with precheck warnings failed: $(cat "$base/out")"
+grep -q '\[--draft\]' "$base/gh.log" || fail "precheck exit 3 did not keep the PR a draft"
+grep -q 'Ready for the independent review: the in-job critic' "$base/prbody.log" && fail "warn: a draft body says it is ready for the independent review"
+grep -q 'in-job critic approved it' "$base/prbody.log" || fail "warn: the body does not say the critic approved"
+grep -q 'Draft pull request: https' "$base/comments.log" || fail "a draft PR is not named a draft in the issue comment"
+reset_origin; : > "$base/gh.log"; : > "$base/prbody.log"
+PR_READY=false PRECHECK="$base/bin/precheck-ok" publish || fail "a draft publish failed: $(cat "$base/out")"
+grep -q '\[--draft\]' "$base/gh.log" || fail "PR_READY=false opened a ready PR"
+grep -q 'A draft: review it' "$base/prbody.log" || fail "PR_READY=false: the body does not say it is a draft"
+grep -q 'in-job critic approved' "$base/prbody.log" && fail "PR_READY=false: the body claims a critic approval"
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+unset PR_READY
+publish || fail "a plain publish failed: $(cat "$base/out")"
+grep -q '\[--draft\]' "$base/gh.log" || fail "no PR_READY at all opened a ready PR"
 # the draft PR gets a CI run: ci.yml is dispatched on the agent branch, after the PR exists
 for wf in ci.yml script-tests.yml; do
   grep -qF "[workflow] [run] [$wf] [--repo] [o/r] [--ref] [agent/7-555]" "$base/gh.log" || fail "$wf was not dispatched on the agent branch"

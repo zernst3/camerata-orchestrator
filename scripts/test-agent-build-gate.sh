@@ -139,6 +139,13 @@ PROVIDER=openrouter OR_MODEL="deepseek/$(printf 'a%.0s' $(seq 1 82))" run_gate &
 PROVIDER=openrouter OR_MODEL=DeepSeek/V4 run_gate && fail "uppercase slug accepted"
 PROVIDER=openrouter OR_MODEL=deepseek/deepseek-v4 MODEL=claude-opus-9 run_gate && fail "openrouter with a bad model input accepted"
 
+# the critic model: sonnet and opus pass; anything else, an empty value and a second line are refused; unset means sonnet
+CRITIC_MODEL=claude-sonnet-5-5 run_gate || fail "critic sonnet refused: $(cat "$base/out")"
+CRITIC_MODEL=claude-opus-5-5 run_gate || fail "critic opus refused: $(cat "$base/out")"
+CRITIC_MODEL=claude-haiku-5-5 run_gate && fail "critic haiku accepted"
+CRITIC_MODEL=claude-opus-9 run_gate && fail "unlisted critic model accepted"
+CRITIC_MODEL= run_gate && fail "empty critic model accepted"
+CRITIC_MODEL=$'claude-opus-5-5\nfoo' run_gate && fail "multi-line critic model accepted"
 # a base that predates the test container (no scripts/in-test-image.sh) is refused before anything runs,
 # with the way out in the message; a smoke run builds no image, so it is not asked
 issue zernst3 "$LABELS" open

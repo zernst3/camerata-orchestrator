@@ -2,7 +2,7 @@
 
 `.github/workflows/agent-build.yml` runs a Claude Code builder agent on GitHub's servers, paid from
 an Anthropic API key, so a builder can harden Camerata (click-throughs and fixes) without loading
-the owner's Mac. It builds one issue and opens a draft pull request. It never merges anything.
+the owner's Mac. It builds one issue and opens a pull request: ready when the in-job critic approved and the precheck is clean, a draft otherwise (see "Warm loop" below). It never merges anything.
 
 ## Dispatch a run
 
@@ -35,6 +35,7 @@ repeats and the push is rejected.
 | `base` | `feat/audit-report-export` | The branch the agent builds on and the draft PR targets. A plain branch name that exists; never `main`, never a `refs/` or `heads/` spelling. |
 | `max_turns` | 200 | Cap on agent turns, 1 to 1000. |
 | `max_budget_usd` | 15 | Cap on the run's spend, above 0 and at most 50. |
+| `critic_model` | `claude-sonnet-5-5` | `claude-sonnet-5-5` or `claude-opus-5-5`: the model of the in-job critic ("Warm loop" below). With `provider=openrouter` the critic uses the builder's slug and this input is ignored. |
 | `smoke` | false | One turn, a fixed trivial prompt, no commits, no image build, budget 1. The first run to make: it confirms the model id and the flags for a few cents. Publish posts only the usage comment. |
 
 Every input is checked by the gate as a whole string on one line.
@@ -123,12 +124,13 @@ before any real brief.
    limits are raised to 60 minutes (`BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`) for a cold
    build. The agent follows `ci/agent-build/prompt.md` and runs every cargo, click-through and
    visual command through `scripts/in-test-image.sh`. It commits on a local branch
-   `agent/<issue>-<run_id>`. Claude is stopped at 150 minutes by `timeout`, so the next steps
-   always run. The agent step's log shows a few short lines while it runs (see "What the log shows"
+   `agent/<issue>-<run_id>`. Claude is stopped after at most 150 minutes a pass by `timeout`, so the
+   next steps always run. The step runs the warm loop ("Warm loop" below): a builder pass, an in-job
+   critic and at most two fix passes. The agent step's log shows a few short lines while it runs (see "What the log shows"
    below). `scripts/agent-build-collect.sh` then bundles the branch by name (the commits after
    the base commit the agent started from), and the job uploads the bundle, the PR summary, the
-   JSON result, claude's stderr and its exit code. The job ends red when claude's exit code was not
-   0, after the upload.
+   JSON result, claude's stderr and its exit code. The job ends red when the exit code the warm loop
+   writes was not 0 (the loop's: 0 after a draft reset to a green checkpoint, 97 on a refusal), after the upload.
 3. **publish** (no key, no environment, write token). It runs even when the agent failed.
    `scripts/agent-build-check.sh` checks that the bundle holds only `agent/<issue>-<run_id>`, that
    the recorded start commit is in the history of `base` and under the bundle's tip (so the base may
@@ -136,7 +138,7 @@ before any real brief.
    protected path (`.github/`, `.claude/`, `CODEOWNERS`, `docs/CODEOWNERS`, `scripts/agent-build*`, `scripts/test-agent-build*`, `scripts/red-first*`, `scripts/in-test-image.sh`,
    `scripts/ci-free-disk.sh`, `ci/agent-build/`, `ci/test-image/`, `.agent-out/`, matched in any letter case, and any path with a character outside plain ASCII refuses the bundle, so agent commits may only use plain ASCII file names; paths are read NUL
    separated with renames off, so a rename or any file name is covered). `scripts/agent-build-publish.sh` pushes only that branch, opens a
-   **draft** PR against `base` with the summary as the body (by `--body-file`, cut to a safe size)
+   PR against `base` (ready when the critic approved and the precheck is clean, a **draft** otherwise; see "Warm loop") with the summary as the body (by `--body-file`, cut to a safe size)
    and comments the usage on the issue. A refused bundle, a rejected push, a failed PR creation or
    a failed agent never skip the comment; they turn the run red after it.
 
@@ -160,11 +162,11 @@ the new head. The usage comment names the PR. Fail closed:
 - the lookup cannot be read (refused or not a list): nothing is pushed or opened, the usage comment
   says so and the run is red; it never falls back to a second PR;
 - no open PR, more than one or one that fails the trust rule (another author, a fork, another
-  story's `agent/` base, another head): a first round as below (a new branch and a new draft PR); the usage comment
+  story's `agent/` base, another head): a first round as below (a new branch and a new PR, ready or draft as in "Warm loop"); the usage comment
   says why it was not a fix round.
 
 A first round (a `feat/` or `main` base, another issue's agent branch) and a merge round (dispatched
-from feat) are unchanged: a new branch `agent/<issue>-<run_id>` and a new draft PR. The publish job
+from feat) are unchanged: a new branch `agent/<issue>-<run_id>` and a new PR, ready when the critic approved and the precheck is clean, a draft otherwise ("Warm loop"). The publish job
 needs no new permission for this: the push is `contents: write`, the lookup and the PR comment are
 `pull-requests: write`.
 
@@ -761,6 +763,87 @@ The Mac script is not in this repository and is not changed here.
 
 Tested by `scripts/test-agent-merge-gate.sh` (gh stubbed, git real against a local bare repository).
 
+## Warm loop
+
+The `agent` job builds, tests, critiques and fixes inside one VM, then hands over: the compile cache,
+the test image and the checkout stay warm, so a fix costs a pass, not a new run. The loop is
+`scripts/agent-build-loop.sh`, sourced by the "Run the agent" step, which holds the builder's command
+line (every flag, env value and isolation rule of the single call it replaced).
+
+**The passes.**
+
+1. Pass 1 is the builder, as before. The builder writes `.agent-out/status.txt` with a first line
+   `TESTS: GREEN` or `TESTS: RED` (`ci/agent-build/prompt.md`). A pass is green only when claude exited
+   0 and that line says GREEN. The line is a claim, not proof.
+2. Before builder pass 1 the loop records a baseline (`agent-build-planted.sh --record`): the paths of
+   every untracked or ignored file in the tree whose name matches the rule below. The trusted compile
+   cache (`work/target/test-image`) is in the tree, and a dependency there may ship an `AGENTS.md`, a
+   `CLAUDE.md`, a `.mcp.json` or a `.claude` folder the builder never touched; the baseline keeps those
+   from refusing every run. Before the critic, `scripts/agent-build-planted.sh` checks the work tree
+   against it: every commit after the start commit and every uncommitted change counts, and an
+   untracked or ignored file counts only when it is not in the baseline, so a file the builder creates
+   later (a gitignored one too) is still refused. Names are matched by one bash `case` per path
+   before any fork, so a large cache costs one pass. The check uses the same rule `scripts/agent-build-check.sh` applies at
+   publish (`scripts/agent-build-planted-lib.sh`). A `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
+   `.mcp.json` or any `.claude` path the builder added or changed, at any depth and in any letter
+   case, refuses the run: outcome `refused`, exit code 97, the critic never starts. Two cases follow.
+   When the planted file is uncommitted, the loop commits nothing more and the builder's earlier
+   commits are published as a draft. When the builder committed it, the publish check refuses the
+   bundle and nothing is pushed. The run ends red either way. A critic reading a planted instruction
+   file would be a prompt injection.
+3. Only after that check passes is a green pass checkpointed: the loop commits the work tree in the VM,
+   ending with the commit trailer, so the publish check's attribution rules still hold.
+4. The critic is `claude -p` under `--bare`, with an empty HOME of its own, no MCP,
+   `--permission-mode dontAsk` and `--permission-prompts none`. `--tools` and `--allowedTools` are
+   Read, Glob and Grep only. `--disallowedTools` names Bash, Edit, Write, MultiEdit, NotebookEdit,
+   WebFetch and WebSearch. Its settings are the reviewer's: reads only inside its input folder.
+   Its prompt is `ci/agent-build/critic-preamble.md` followed by `ci/agent-review/prompt.md`. Its input
+   folder holds `diff.patch` (the whole change against the start commit), `changed-files.txt`, each
+   changed file in full, the base's `AGENTS.md` and `CONVENTIONS.md` and `test-evidence.txt` (the
+   status line and summary, as claims). There is no PR body, commit message list or pasted log yet,
+   and the preamble tells it to ignore all of those. It replies with numbered `MUST_FIX:` lines and a
+   last line `VERDICT: APPROVE` or `VERDICT: MUST_FIX`. `scripts/agent-build-critic-verdict.sh` reads
+   that strictly: any other shape (no verdict line, two verdict lines, an approve with must-fix
+   lines, an empty reply) is MUST_FIX with a named reason, never an approval. A critic that crashes
+   or runs out of time is not an approval either, and starts no fix pass.
+5. On MUST_FIX the builder runs again, its input being the brief followed by the must-fix list. At
+   most 3 builder passes in all (the first and two fix passes). A reply holding an `OWNER QUESTION`
+   line starts no fix pass: the loop ends as a draft and the question and the items go into the notes.
+
+**Time and money.** A new fix pass never starts with fewer than 35 minutes left in the job
+(`LOOP_MIN_FIX_MINUTES` in the script, counted from the job's first step) or once the run's spend
+(builder and critic) has reached `max_budget_usd`. A pass is shortened to what the job has left minus
+15 minutes kept for collect, scan and upload. A pass also starts only when that time is strictly more
+than its test stop line (`AGENT_TEST_STOP_MINUTES`: 40 for pass 1, 15 for a fix pass) plus 10 minutes of
+working time, so a started pass is never already past its own stop line. In practice a fix pass needs
+more than 40 minutes left in the job (with 50 left it gets 35 and a stop line of 15); pass 1 needs more
+than 65. Otherwise the loop ends as a draft and says so in the notes. The job's `timeout-minutes` is 300 (it was 180), and
+`JOB_LIMIT_MINUTES` in the run step must say the same number. A single pass is still capped at 150
+minutes by `AGENT_LIMIT_MINUTES`.
+
+**Ready or draft.** The critic approving a green pass gives outcome `ready`; the `agent` job's output
+`outcome` carries it to `publish`, which opens a READY pull request, but only when the agent exited 0
+and the precheck found nothing. Everything else is a draft: out of time or budget; MUST_FIX after the
+last pass; a crashed critic; a pass that was not green. When some pass was green, the tree is
+first reset to the last green checkpoint (later work is dropped) and the draft's body lists the open
+must-fix items from the loop's notes. A run in which no pass was green keeps the old failure path: no
+critic, the builder's own exit code and whatever it left. A fix round onto an existing pull request
+opens no pull request, so the outcome only changes its comment.
+
+**Trust boundary.** The critic's verdict is ADVISORY. It never merges anything, it never replaces the
+independent review of `agent-review.yml`. The CI run on the pushed head and the merge gate are
+still required. The builder never merges either. The planted file check runs before the critic and
+again at publish (the check against the bundle), and the rest of the publish check (protected paths,
+trailer, ancestry) is unchanged. The `agent` job gained no token and no permission. `outcome.txt` is
+written by the loop after the last builder pass; a builder that raced it could at most make a
+non-merging pull request ready, which the review and CI still gate. The critic's must-fix text is
+data from a model that read the builder's tree: it is passed to the next builder pass and into the
+draft body (zero-width space after every at sign), and never run. The loop runs git with no hooks and
+no external diff, and with no environment keys, because the builder wrote the repository's config. The
+`--allowedTools Read,Glob,Grep` entry is a bare Read, so the read confinement comes from the settings
+file (reads outside the input folder blocked and denied), as for the reviewer. Tested by
+`scripts/test-agent-build-loop.sh`.
+
 ## Precheck
 
 `scripts/agent-build-precheck.sh <base-ref> <head-ref> <body-file>` finds mechanical slips before
@@ -903,8 +986,10 @@ largest crates took about two hours of a 150 minute limit.
   in Unix seconds) through `env -i`. If it cannot be computed the agent does not start.
 - **Order of work.** Red-first test, fix, filtered tests, fmt, clippy, commit and the summary. Only
   then extra filtered tests, if time is left.
-- **Stop line.** When fewer than 40 minutes remain before `AGENT_DEADLINE_EPOCH` (the default,
-  named in `ci/agent-build/prompt.md`), the agent starts no new test run. It commits what passes,
+- **Stop line.** When fewer than `AGENT_TEST_STOP_MINUTES` minutes remain before
+  `AGENT_DEADLINE_EPOCH`, the agent starts no new test run. The warm loop sets the value for each
+  pass and passes it through `env -i` like the deadline: 40 minutes for the first pass (the
+  default when it is empty) and 15 for a fix pass. The prompt names the variable, not a number. It commits what passes,
   finishes the summary and lists what it did not run under `Not done`.
 - **Scope.** The red-first test and the tests for the modules the diff changes, by filter
   (`cargo test --locked -p <crate> <module path or test name>`, or `--test <file>`), plus any test
@@ -966,8 +1051,8 @@ or committer email is anything else, and still refuses an Anthropic address.
 - `--max-budget-usd` (input `max_budget_usd`, default 15, ceiling 50 in the gate) stops the run when
   Claude Code's estimate reaches it. It is a soft cap: the response that crosses it finishes, and
   the estimate is client-side, so leave headroom.
-- `--max-turns` (default 200), the 150 minute `timeout` on claude and the job's 180 minute
-  `timeout-minutes` stop a run that loops.
+- `--max-turns` (default 200), the 150 minute `timeout` on each pass of claude and the job's 300 minute
+  `timeout-minutes` stop a run that loops. Builder and critic passes share `max_budget_usd`.
 - One run per issue at a time (a `concurrency` group per issue; nothing is cancelled). GitHub gives
   no cheap cap on runs across different issues; dispatch one at a time unless you want several.
 
@@ -1166,6 +1251,10 @@ instructions, hooks, skills or MCP servers; each Claude process gets an empty HO
 B runs the real Claude Code of the workflows' pin against a local fake API: install it with
 `npm install --prefix <folder> @anthropic-ai/claude-code@<pin>` and run
 `CLAUDE_BIN=<folder>/node_modules/.bin/claude bash scripts/test-agent-build-isolation.sh`.
+`scripts/test-agent-build-loop.sh` covers the warm loop with a scripted builder and a stub critic: approve on
+pass 1, fix then approve, the three pass limit, the reset to the last green checkpoint, the 35 minute
+and budget rules, planted files refused before the critic, unparseable output and the critic's command
+line. It also checks the workflow wiring.
 `scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh`,
 `scripts/test-agent-build-progress.sh` (a hand-written sample stream, made-up data),
 `scripts/test-agent-build-failure-report.sh`, `scripts/test-agent-build-workflow.sh` and
@@ -1176,4 +1265,4 @@ and `scripts/test-agent-merge-gate.sh` and `scripts/test-ci-one-run-per-head.sh`
 (`bash scripts/test-agent-build-progress.sh`). At this commit no CI job runs them: there is no
 `scripts/ci-script-tests.sh` and no Script tests workflow in the tree, so a new test is not picked up
 by any glob. The publish test builds its bundle with
-`scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.
+`scripts/agent-build-collect.sh`, the code the workflow runs. The first run of the workflow was refused by the `agent-pilot` environment's branch rule before any step ran, so the workflow's own end-to-end behaviour is not yet proven; a proof run with the branch allowed once is run 50734706212: its Gate, Agent and Publish jobs concluded success and its Report job was skipped, and pull request 1610 it opened is not a draft (`isDraft` false). What the critic said in that run is not shown by that output and is not claimed here.

@@ -3,7 +3,7 @@
 #
 # Environment: ISSUE RUN_ID START_SHA (the base commit the agent started from, recorded before it
 # ran), OUT (folder to fill, uploaded as the agent-out artifact), RESULT_JSON, STDERR_FILE,
-# EXIT_CODE_FILE (claude's exit status), BRANCH_DIR (the checkout; default the current folder).
+# EXIT_CODE_FILE (claude's exit status), LOOP_DIR (the warm loop's folder, optional), BRANCH_DIR (the checkout; default the current folder).
 #
 # The bundle is cut by the branch's NAME (refs/heads/agent/<issue>-<run>), never HEAD: a bundle of
 # `base..HEAD` records the ref as HEAD and the publish check refuses it, after the money is spent.
@@ -29,6 +29,9 @@ if [ -f "${STDERR_FILE:-/nonexistent}" ]; then
   echo "--- end ---"
 fi
 if [ -s .agent-out/pr-summary.md ]; then cp .agent-out/pr-summary.md "$OUT/pr-summary.md"; fi
+# The warm loop's notes (the critic's open must-fix items, the passes), written by the loop script
+# in the runner's temp folder, never in the checkout the agent writes to. Optional, cut to a safe size.
+if [ -n "${LOOP_DIR:-}" ] && [ -s "$LOOP_DIR/notes.md" ]; then head -c 20000 "$LOOP_DIR/notes.md" > "$OUT/loop-notes.md"; fi
 
 if git rev-parse --verify --quiet "${branch}^{commit}" > /dev/null; then
   count="$(git rev-list --count "${START_SHA}..${branch}")"
