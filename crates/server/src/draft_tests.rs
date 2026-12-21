@@ -346,9 +346,13 @@ fn an_inspection_that_finished_before_a_discard_is_not_opened_and_a_later_one_is
     assert!(store.opening_draft("p2", T1, || run(T1)).is_some());
 }
 
+/// #1602 (was `the_opening_draft_is_the_report_as_both_the_scan_and_the_review`): the review is
+/// the report exactly as saved, but the scan's proposed rules are the rule library's proposal for
+/// the report's stacks, not the report's own short list built from the findings, and each repo's
+/// selection is the inspection's.
 #[test]
-fn the_opening_draft_is_the_report_as_both_the_scan_and_the_review() {
-    let mut report = crate::onboard::ScanReport::gated(&["a/b".to_string()]);
+fn the_opening_draft_carries_the_corpus_proposal_and_each_repos_selection() {
+    let mut report = crate::onboard::ScanReport::gated(&["a/b".to_string(), "a/c".to_string()]);
     report.findings = vec![crate::onboard::Finding {
         repo: "a/b".to_string(),
         path: "src/x.rs".to_string(),
@@ -356,15 +360,46 @@ fn the_opening_draft_is_the_report_as_both_the_scan_and_the_review() {
         rule_id: "R-1".to_string(),
         ..crate::onboard::Finding::default()
     }];
-    let draft = super::draft::draft_from_inspection("insp-1", &report);
+    let mut library = camerata_rules::RuleSet::default();
+    library.push(camerata_rules::bare_rule("R-1", "universal"));
+    library.push(camerata_rules::bare_rule("R-2", "universal"));
+    let proposal = crate::onboard::propose_rules_from_library(&library, &[]);
+    // The short list the audit report carries: one rule.
+    report.proposed_rules = vec![proposal[0].clone()];
+    let row = |id: &str, repo: &str| crate::inspections::SelectedRule {
+        id: id.to_string(),
+        repo: repo.to_string(),
+        directive: id.to_string(),
+        source: crate::inspections::SelectionSource::Recorded,
+    };
+    let opening = crate::inspections::OpeningRules {
+        proposed: proposal.clone(),
+        selected: vec![row("R-1", "a/b"), row("R-2", "a/b")],
+    };
+    let draft = super::draft::draft_from_inspection("insp-1", &report, &opening);
     assert_eq!(draft["from_inspection"], "insp-1");
     assert_eq!(draft["audit_adopted"], true);
-    assert_eq!(draft["audit"]["findings"].as_array().map(Vec::len), Some(1));
-    assert_eq!(draft["scan"]["repos"], serde_json::json!(["a/b"]));
-    // Not trimmed: a scan with no findings, no file read and a message (this one is the gated
-    // report's, as a seeded inspection's is) reads as a refused scan on the screen.
-    assert_eq!(draft["scan"], draft["audit"]);
     assert_eq!(draft["audit"], serde_json::to_value(&report).unwrap());
+    assert_eq!(draft["scan"]["repos"], serde_json::json!(["a/b", "a/c"]));
+    assert_eq!(
+        draft["scan"]["proposed_rules"],
+        serde_json::to_value(&proposal).unwrap(),
+        "the corpus proposal, not the short list"
+    );
+    assert_ne!(
+        draft["scan"]["proposed_rules"],
+        draft["audit"]["proposed_rules"]
+    );
+    // Everything else about the scan is the report's (a trimmed scan could read as refused).
+    let mut scan = draft["scan"].clone();
+    scan["proposed_rules"] = draft["audit"]["proposed_rules"].clone();
+    assert_eq!(scan, draft["audit"]);
+    assert_eq!(
+        draft["repo_selection"],
+        serde_json::json!({ "a/b": ["R-1", "R-2"], "a/c": [] })
+    );
+    // A recorded selection needs no line above the table.
+    assert!(draft.get("rule_selection_note").is_none());
 }
 
 fn set_mode(path: &std::path::Path, mode: u32) {

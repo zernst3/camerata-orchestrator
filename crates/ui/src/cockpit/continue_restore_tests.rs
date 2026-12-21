@@ -396,3 +396,81 @@ async fn opening_a_project_whose_draft_cannot_be_read_says_so_and_does_not_prete
         "the operator is told: {messages:?}"
     );
 }
+
+/// #1602: a project opened on its saved inspection shows the whole rule table with each repo's
+/// own selection ticked, and the line saying the selection was rebuilt from the inspection's
+/// record. Every rule is recommended for both repos, so a table that fell back to the
+/// recommended rules (the bug: nothing saved for the repo) would tick all three on each repo.
+/// What the table ticked is what it writes back into the screen's saved draft.
+async fn the_table_ticks_for(viewed: &str) -> (String, serde_json::Value) {
+    let rule = |id: &str| {
+        serde_json::json!({ "id": id, "title": format!("Rule {id}"), "kind": "prose",
+            "repos": ["me/api", "me/web"], "is_auto_recommended": true,
+            "verification": "grounded" })
+    };
+    let scan = serde_json::json!({
+        "repos": ["me/api", "me/web"], "files_scanned": 2, "findings": [],
+        "proposed_rules": [rule("R-A"), rule("R-B"), rule("R-C")], "gated": false
+    });
+    let server = server_with_draft(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "scan": scan.clone(),
+        "audit": scan,
+        "audit_adopted": true,
+        "from_inspection": "insp-1",
+        "repo_selection": { "me/api": ["R-A"], "me/web": ["R-B", "R-C"] },
+        "viewed_repo": viewed,
+        "rule_selection_note": "Rules this inspection ran, rebuilt from its record (verified)",
+    })))
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(gate);
+    let mut w = Wired::default();
+    open_the_project(&mut vdom, &mut w).await;
+    pump(&mut vdom, &mut w, 1_500).await;
+    let text = visible_text(&dioxus_ssr::render(&vdom));
+    let saves: Vec<serde_json::Value> = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/api/onboard/draft")
+        .filter_map(|r| serde_json::from_slice(&r.body).ok())
+        .collect();
+    let last = saves.last().cloned().expect("the screen saved its draft");
+    (text, last)
+}
+
+fn sorted(v: &serde_json::Value) -> Vec<String> {
+    let mut out: Vec<String> = v
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_saved_inspection_opens_with_each_repos_own_rules_ticked() {
+    let (text, saved) = the_table_ticks_for("me/api").await;
+    assert!(
+        text.contains("Rules this inspection ran, rebuilt from its record (verified)"),
+        "the line above the table: {text}"
+    );
+    assert_eq!(sorted(&saved["repo_selection"]["me/api"]), ["R-A"]);
+    assert_eq!(sorted(&saved["repo_selection"]["me/web"]), ["R-B", "R-C"]);
+    assert_eq!(
+        saved["rule_selection_note"],
+        "Rules this inspection ran, rebuilt from its record (verified)",
+        "every save keeps the line"
+    );
+
+    let (_, saved) = the_table_ticks_for("me/web").await;
+    assert_eq!(sorted(&saved["repo_selection"]["me/web"]), ["R-B", "R-C"]);
+    assert_eq!(sorted(&saved["repo_selection"]["me/api"]), ["R-A"]);
+}

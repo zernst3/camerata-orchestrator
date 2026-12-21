@@ -1195,6 +1195,8 @@ impl AppState {
         // The rules the run kept, copied beside the inspection (#560): an imported run (#562)
         // keeps them the same way as an app scan.
         entry.rule_digest = self.keep_run_rule_snapshot(project_id, report.run_id.as_deref());
+        // #1602: the per-repo rule selection the inspection ran, kept with it.
+        entry.selected_rules = self.selection_for_new_entry(report, &entry);
         self.inspections.append(entry).map(Some)
     }
 
