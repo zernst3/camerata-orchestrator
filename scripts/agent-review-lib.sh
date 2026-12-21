@@ -251,3 +251,19 @@ change_lines() { # from to
     | grep -v -E '^(@@ |index [0-9a-f]+\.\.[0-9a-f]+)'
   [ "${PIPESTATUS[0]}" = 0 ]
 }
+
+# Whether the approval of the reviewed head carries to a PR's head, from a checkout of this repository
+# with its full history: the head branch and the base branch are fetched into refs/remotes/origin/, the
+# head branch must be at the sha the PR names, then approval_carry. Prints approval_carry's line (a
+# fetch that fails is a failed check 1); non-zero unless it carries. The one wrapper the merge gate,
+# the review gate and the autopilot call (#1568).
+carry_to() { # reviewed-head head head-ref base-ref
+  local no="approval of $1 does not carry to $2"
+  if ! git fetch --no-tags -q origin "+refs/heads/$3:refs/remotes/origin/$3" > /dev/null 2>&1 \
+    || [ "$(git rev-parse -q --verify "refs/remotes/origin/$3" 2> /dev/null)" != "$2" ]; then
+    echo "$no: check 1 failed: the head branch could not be fetched at the head (could not be computed)"; return 1
+  fi
+  git fetch --no-tags -q origin "+refs/heads/$4:refs/remotes/origin/$4" > /dev/null 2>&1 \
+    || { echo "$no: check 1 failed: the base branch $4 could not be fetched (could not be computed)"; return 1; }
+  approval_carry "$1" "$2" "$(git rev-parse -q --verify "refs/remotes/origin/$4" 2> /dev/null)"
+}

@@ -299,18 +299,6 @@ fi
 # counts. jq: the comment's third line, or "".
 HEAD3='(.body // "" | split("\n") | map(sub("\r$"; "")) | .[2] // "")'
 
-# Whether the approval of the reviewed head carries to the PR's head (approval_carry in
-# agent-review-lib.sh): the head branch and the base branch are fetched first, and the head must be
-# fetched at the sha the PR names. Prints approval_carry's line; non-zero unless it carries.
-carry_to() { # reviewed-head head head-ref base-ref
-  local no="approval of $1 does not carry to $2"
-  if ! fetch_ref "$3" || [ "$(git rev-parse "refs/remotes/origin/$3" 2> /dev/null)" != "$2" ]; then
-    echo "$no: check 1 failed: the head branch could not be fetched at the head (could not be computed)"; return 1
-  fi
-  fetch_ref "$4" || { echo "$no: check 1 failed: the base branch $4 could not be fetched (could not be computed)"; return 1; }
-  approval_carry "$1" "$2" "$(git rev-parse "refs/remotes/origin/$4" 2> /dev/null)"
-}
-
 # --- readiness of one PR: prints `<word> <reason>`, the word one of
 #   ready <tries>  ready; tries is 1 when it was in a red batch at this head (it goes alone)
 #   hold           the gate already failed with this head too often: hold its issue
