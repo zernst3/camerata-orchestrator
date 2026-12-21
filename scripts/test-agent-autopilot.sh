@@ -214,6 +214,18 @@ red_twice
 jq -n '{number: 700, user: {login: "zernst3"}, labels: [], body: "## ROUND 2 FIXES for PR 1500 (autopilot, head aaaaaaaaa)\n\nx"}' > "$S/issue.json"
 ap
 [ ! -f "$S/patched.md" ] && wrote "$FIX_ROUND" && pass "the brief already at the top: not written twice, the round dispatched" || fail "a brief already at the top was written again"
+# The brief already in the issue below its first line, in a body longer than a pipe holds: `grep -q`
+# stops at the heading, and under pipefail the writer it leaves must not make the brief look new (a
+# second brief and a paid round for nothing).
+scenario redtwice-long
+red_twice
+{ printf '<!-- prereview-fixes:start -->\n## PRE-REVIEW FIXES 1 for PR 1500\n<!-- prereview-fixes:end -->\n\n'
+  printf '## ROUND 2 FIXES for PR 1500 (autopilot, head aaaaaaaaa)\n\n'
+  awk 'BEGIN { for (n = 0; n < 4000; n++) print "a line of the story body after the brief, to fill the pipe" }'; } > "$S/body.md"
+jq -n --rawfile b "$S/body.md" '{number: 700, user: {login: "zernst3"}, labels: [], body: $b}' > "$S/issue.json"
+ap
+[ ! -f "$S/patched.md" ] && wrote "$FIX_ROUND" && grep -q "is already in the issue" "$S/out.txt" \
+  && pass "the brief already in a long issue body: not written twice, the round dispatched" || { fail "a brief already in a long issue body was written again"; cat "$S/out.txt" >&2; }
 scenario infra
 red_twice
 printf 'T\tS\t2026-12-18T10:00:00.1Z E: Failed to fetch http://snapshot.ubuntu.com/x 503 Service Unavailable\n' > "$S/log.txt"
