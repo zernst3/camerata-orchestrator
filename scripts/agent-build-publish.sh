@@ -207,7 +207,8 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
         pr_number="$fix_pr"
       elif pr_url="$(gh pr create --repo "$REPO" ${draft_flag:+"$draft_flag"} --base "$BASE" --head "$branch" \
         --title "Agent build for issue #${ISSUE}" --body-file "$body")"; then
-        add_note "Draft pull request: ${pr_url}"
+        pr_state="Draft"; [ -n "$draft_flag" ] || pr_state="Ready"
+        add_note "${pr_state} pull request: ${pr_url}"
         pr_number="${pr_url##*/}"
       else
         status=1

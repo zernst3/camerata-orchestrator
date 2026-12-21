@@ -35,6 +35,14 @@ case "$last" in
 esac
 [ "$(printf '%s\n' "$text" | grep -c '^VERDICT:')" -eq 1 ] || unparseable "the reply has more than one VERDICT line, or one that is not the last line"
 
+# An owner question is a decision only the owner can make: the PR is never ready, whatever the
+# verdict line says. Matched anywhere in the reply, any case, leading blanks allowed.
+if printf '%s\n' "$text" | grep -qi '^[[:space:]]*OWNER[[:space:]_-]*QUESTION'; then
+  echo MUST_FIX
+  echo "owner question: the critic asked the owner something, so the pull request stays a draft"
+  exit 0
+fi
+
 items="$(printf '%s\n' "$text" | grep '^MUST_FIX:' || true)"
 if [ -n "$items" ]; then
   printf '%s\n' "$items" | grep -qv '^MUST_FIX: [0-9][0-9]*\. .' && unparseable "a MUST_FIX line is not numbered as MUST_FIX: <n>. <text>"

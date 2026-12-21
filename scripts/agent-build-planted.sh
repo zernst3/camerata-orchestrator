@@ -29,11 +29,14 @@ names="$(mktemp)" || exit 2
 trap 'rm -f "$names"' EXIT
 # A failing git here is a failed check, never "no planted file". The git config of a work tree the
 # builder wrote to is not trusted: no hooks, no external diff, no text conversion, no filters.
-g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.quotePath=false "$@"; }
+# Ignored untracked files are listed too (--others --ignored --exclude-standard lists only those; the
+# plain --others call lists the rest), so a planted file hidden by .gitignore cannot pass.
+g() { GIT_CONFIG_NOSYSTEM=1 git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.quotePath=false "$@"; }
 {
   g log -z --no-renames -m --no-ext-diff --no-textconv --name-only --format= "${start}..HEAD" || exit 2
   g diff -z --no-renames --no-ext-diff --no-textconv --name-only "${start}" || exit 2
   g ls-files -z --others --exclude-standard || exit 2
+  g ls-files -z --others --ignored --exclude-standard || exit 2
 } > "$names" || { echo "agent-build-planted: git could not list the changed paths" >&2; exit 2; }
 
 found=0

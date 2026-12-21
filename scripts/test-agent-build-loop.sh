@@ -46,6 +46,12 @@ for bad in "" "looks good to me" $'VERDICT: APPROVE\nthanks' $'VERDICT: CHANGES 
   [ "$(first_line "$out")" = MUST_FIX ] || fail "unparseable or contradictory output counted as $(first_line "$out"): [$bad]"
   [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" -ge 2 ] || fail "no named reason for: [$bad]"
 done; ok
+# An owner question or any MUST_FIX line is never a ready PR, even with the approve line last.
+out="$(verdict_of $'OWNER QUESTION: should this drop the column?\nVERDICT: APPROVE')"
+[ "$(first_line "$out")" = MUST_FIX ] || fail "an OWNER QUESTION with VERDICT: APPROVE counted as $(first_line "$out")"
+printf '%s\n' "$out" | grep -qi 'owner question' || fail "no named reason for the owner question: $out"; ok
+out="$(verdict_of $'Looks fine.\n  owner question: which schema?\nVERDICT: APPROVE')"
+[ "$(first_line "$out")" = MUST_FIX ] || fail "an indented lower case owner question counted as $(first_line "$out")"; ok
 out="$(verdict_of "$(printf 'MUST_FIX: 1. a\001b%.0s - x - y\nVERDICT: MUST_FIX' 1)")"
 printf '%s' "$out" | LC_ALL=C grep -q "$(printf '\001')" && fail "a control character passed the parser"; ok
 "$VERDICT" "$base/no-such-file" | head -n 1 | grep -qx MUST_FIX || fail "a missing reply file is not MUST_FIX"; ok
@@ -74,6 +80,15 @@ for p in AGENTS.md CLAUDE.md claude.MD CLAUDE.local.md .mcp.json .MCP.JSON sub/A
 done; ok
 echo y > "$repo/claude.md.txt"; echo y > "$repo/myCLAUDE.md"; mkdir -p "$repo/claude"; echo y > "$repo/claude/notes.md"
 ( cd "$repo" && "$PLANTED" "$start" ) > /dev/null 2>&1 || fail "a name that only looks like a planted file was refused"; ok
+# A planted file hidden by .gitignore is still found.
+git -C "$repo" reset -q --hard "$start"; git -C "$repo" clean -qfdx
+printf '.claude/\n' > "$repo/.gitignore"; git -C "$repo" add .gitignore; git -C "$repo" commit -q -m ignore
+start2="$(git -C "$repo" rev-parse HEAD)"
+mkdir -p "$repo/.claude"; echo x > "$repo/.claude/settings.json"
+[ -z "$(git -C "$repo" status --porcelain)" ] || fail "test setup: .claude is not ignored"
+if ( cd "$repo" && "$PLANTED" "$start2" ) > "$base/pl.out" 2>&1; then fail "a gitignored .claude file passed the check"; fi
+grep -q 'planted' "$base/pl.out" || fail "no named reason for the ignored file: $(cat "$base/pl.out")"; ok
+git -C "$repo" reset -q --hard "$start"; git -C "$repo" clean -qfdx
 grep -q 'agent-build-planted-lib.sh' "$CHECK" || fail "agent-build-check.sh does not share the planted path rule"; ok
 
 # ---------------------------------------------------------------------------------------------

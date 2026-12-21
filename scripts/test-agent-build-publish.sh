@@ -116,6 +116,22 @@ ISSUE=7 RUN_ID=555 START_SHA="$START" OUT="$base/ws-out" RESULT_JSON="$base/resu
   "$COLLECT" > "$base/out" 2>&1 || fail "collect failed: $(cat "$base/out")"
 [ "$(git bundle list-heads "$base/ws-out/agent.bundle" | awk '{print $2}')" = "refs/heads/agent/7-555" ] || fail "collect bundle ref is not the branch name"
 cp "$base/ws-out/agent.bundle" "$base/a.bundle"
+# The loop's notes: with LOOP_DIR set, notes.md is copied (cut at 20000 bytes); without it, no loop-notes.md.
+mkdir "$base/loopdir"; head -c 30000 /dev/zero | tr '\0' 'n' > "$base/loopdir/notes.md"
+for withloop in yes no; do
+  rm -rf "$base/ws-out2"; mkdir "$base/ws-out2"
+  if [ "$withloop" = yes ]; then loopvar="$base/loopdir"; else loopvar=""; fi
+  ( unset LOOP_DIR; [ -z "$loopvar" ] || export LOOP_DIR="$loopvar"
+    ISSUE=7 RUN_ID=555 START_SHA="$START" OUT="$base/ws-out2" RESULT_JSON="$base/result.json" \
+    STDERR_FILE="$base/stderr.txt" EXIT_CODE_FILE="$base/exit.txt" BRANCH_DIR="$base/repo" \
+    "$COLLECT" ) > "$base/out" 2>&1 || fail "collect (loop $withloop) failed: $(cat "$base/out")"
+  if [ "$withloop" = yes ]; then
+    [ -f "$base/ws-out2/loop-notes.md" ] || fail "collect: LOOP_DIR set but no loop-notes.md"
+    [ "$(wc -c < "$base/ws-out2/loop-notes.md" | tr -d ' ')" -eq 20000 ] || fail "collect: loop-notes.md is not cut at 20000 bytes"
+  else
+    [ ! -e "$base/ws-out2/loop-notes.md" ] || fail "collect: loop-notes.md exists without LOOP_DIR"
+  fi
+done
 git checkout -q "$BASE"; git branch -q -D scratch-other-branch agent/7-555
 
 # the base moves during the run: still checked and published
@@ -139,16 +155,19 @@ grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "no issue comment"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$base/bin/precheck-ok"; chmod +x "$base/bin/precheck-ok"
 printf '#!/usr/bin/env bash\necho "check 7: merge conflict"\nexit 1\n' > "$base/bin/precheck-hit"; chmod +x "$base/bin/precheck-hit"
 printf 'In-job critic: draft.\nOpen must-fix items from the last critic run:\n- a.rs:3 ping @someone\n' > "$base/loop-notes.md"
-reset_origin; : > "$base/gh.log"; : > "$base/prbody.log"
+reset_origin; : > "$base/gh.log"; : > "$base/prbody.log"; : > "$base/comments.log"
 PR_READY=true LOOP_NOTES="$base/loop-notes.md" PRECHECK="$base/bin/precheck-ok" publish || fail "a ready publish failed: $(cat "$base/out")"
 grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "ready: no PR was opened"
 grep -q '\[--draft\]' "$base/gh.log" && fail "ready: PR_READY=true with a clean precheck still opened a draft"
+grep -q 'Ready pull request: https' "$base/comments.log" || fail "ready: the issue comment does not name the pull request as ready"
+grep -q 'Draft pull request' "$base/comments.log" && fail "ready: the issue comment calls the pull request a draft"
 grep -q 'Ready for the independent review' "$base/prbody.log" || fail "ready: the body does not say it is ready and advisory"
 grep -q 'must-fix items' "$base/prbody.log" || fail "the loop notes are not in the body"
 grep -q "@someone" "$base/prbody.log" && fail "an at sign of the loop notes pings someone"
-reset_origin; : > "$base/gh.log"
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
 PR_READY=true PRECHECK="$base/bin/precheck-hit" publish || fail "a ready publish with a blocking hit failed: $(cat "$base/out")"
 grep -q '\[--draft\]' "$base/gh.log" || fail "a blocking precheck hit did not keep the PR a draft"
+grep -q 'Draft pull request: https' "$base/comments.log" || fail "a draft PR is not named a draft in the issue comment"
 reset_origin; : > "$base/gh.log"
 PR_READY=false PRECHECK="$base/bin/precheck-ok" publish || fail "a draft publish failed: $(cat "$base/out")"
 grep -q '\[--draft\]' "$base/gh.log" || fail "PR_READY=false opened a ready PR"

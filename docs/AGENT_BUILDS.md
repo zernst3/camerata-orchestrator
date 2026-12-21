@@ -2,7 +2,7 @@
 
 `.github/workflows/agent-build.yml` runs a Claude Code builder agent on GitHub's servers, paid from
 an Anthropic API key, so a builder can harden Camerata (click-throughs and fixes) without loading
-the owner's Mac. It builds one issue and opens a draft pull request. It never merges anything.
+the owner's Mac. It builds one issue and opens a pull request: ready when the in-job critic approved and the precheck is clean, a draft otherwise (see "Warm loop" below). It never merges anything.
 
 ## Dispatch a run
 
@@ -138,7 +138,7 @@ before any real brief.
    protected path (`.github/`, `.claude/`, `CODEOWNERS`, `docs/CODEOWNERS`, `scripts/agent-build*`, `scripts/test-agent-build*`, `scripts/red-first*`, `scripts/in-test-image.sh`,
    `scripts/ci-free-disk.sh`, `ci/agent-build/`, `ci/test-image/`, `.agent-out/`, matched in any letter case, and any path with a character outside plain ASCII refuses the bundle, so agent commits may only use plain ASCII file names; paths are read NUL
    separated with renames off, so a rename or any file name is covered). `scripts/agent-build-publish.sh` pushes only that branch, opens a
-   **draft** PR against `base` with the summary as the body (by `--body-file`, cut to a safe size)
+   PR against `base` (ready when the critic approved and the precheck is clean, a **draft** otherwise; see "Warm loop") with the summary as the body (by `--body-file`, cut to a safe size)
    and comments the usage on the issue. A refused bundle, a rejected push, a failed PR creation or
    a failed agent never skip the comment; they turn the run red after it.
 
@@ -162,11 +162,11 @@ the new head. The usage comment names the PR. Fail closed:
 - the lookup cannot be read (refused or not a list): nothing is pushed or opened, the usage comment
   says so and the run is red; it never falls back to a second PR;
 - no open PR, more than one or one that fails the trust rule (another author, a fork, another
-  story's `agent/` base, another head): a first round as below (a new branch and a new draft PR); the usage comment
+  story's `agent/` base, another head): a first round as below (a new branch and a new PR, ready or draft as in "Warm loop"); the usage comment
   says why it was not a fix round.
 
 A first round (a `feat/` or `main` base, another issue's agent branch) and a merge round (dispatched
-from feat) are unchanged: a new branch `agent/<issue>-<run_id>` and a new draft PR. The publish job
+from feat) are unchanged: a new branch `agent/<issue>-<run_id>` and a new PR, ready when the critic approved and the precheck is clean, a draft otherwise ("Warm loop"). The publish job
 needs no new permission for this: the push is `contents: write`, the lookup and the PR comment are
 `pull-requests: write`.
 
@@ -1187,4 +1187,4 @@ and `scripts/test-agent-merge-gate.sh` are run by hand
 (`bash scripts/test-agent-build-progress.sh`). At this commit no CI job runs them: there is no
 `scripts/ci-script-tests.sh` and no Script tests workflow in the tree, so a new test is not picked up
 by any glob. The publish test builds its bundle with
-`scripts/agent-build-collect.sh`, the code the workflow runs. The workflow itself has not been run.
+`scripts/agent-build-collect.sh`, the code the workflow runs. The first run of the workflow was refused by the `agent-pilot` environment's branch rule before any step ran, so the workflow's own end-to-end behaviour is not yet proven; a proof run with the branch allowed once is run 50734706212 (result pending).
