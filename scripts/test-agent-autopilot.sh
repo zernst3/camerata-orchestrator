@@ -8,7 +8,9 @@
 # exit 1 writes a brief of only the blocking hits, run with no token); pre-review dispatch, CHANGES
 # and APPROVE; UI checks missing; the paid review, its 24 hour cap and a paid CHANGES brief; MAX_BUILDS;
 # a leak string holds the issue; an unreadable answer does nothing; DRY writes nothing; only the
-# newest PR of an issue counts; a step done twice holds; the night queue in rank order.
+# newest PR of an issue counts; a step done twice holds; the night queue in rank order; the heavy-run
+# cap (HEAVY_CAP) holds every check, review and build dispatch but not the merge gate; every job of
+# the control workflows (the autopilot and the merge gate) runs on ubuntu-latest.
 # Leaves the temp folder.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -135,6 +137,9 @@ api repos/o/r --jq .id	repoid.txt
 ROUTES
   echo 123 > "$S/repoid.txt"
   echo '[]' > "$S/events.json"; echo '{"artifacts": []}' > "$S/artifacts.json"
+  # The repository's live runs (each status read gets the same list; the script drops repeats).
+  echo '{"workflow_runs": []}' > "$S/live.json"
+  printf '*repos/o/r/actions/runs?status=*\tlive.json\n' >> "$S/routes"
 }
 route_first() { # pattern file: put a route ahead of the defaults
   { printf '%s\t%s\n' "$1" "$2"; cat "$S/routes"; } > "$S/routes.new" && mv "$S/routes.new" "$S/routes"
@@ -614,6 +619,87 @@ grep -qF 'actions/workflows/agent-autopilot.yml/dispatches" -f ref=main' "$WF" \
   && grep -qF "if: \${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.dry) }}" "$WF" \
   && grep -q "PASS_START + 480" "$WF" && grep -q "cron: '\*/15 \* \* \* \*'" "$WF" && grep -q "cancel-in-progress: false" "$WF" \
   && pass "workflow: each pass starts the next after 8 minutes, not on a dry run; the timer stays" || fail "the workflow does not chain its passes as required"
+
+# ---- the heavy-run cap (#1546): the account's hosted runners are one pool, so the pass dispatches no
+# build, review or check while HEAVY_CAP heavy runs are queued or running anywhere in the repository,
+# which leaves runners for the control jobs (this pass, the merge gate). The gate is not capped.
+heavy_live() { # count: that many heavy runs live, plus a running autopilot pass and merge gate (not counted)
+  { k=0
+    while [ "$k" -lt "$1" ]; do run_obj $((5000 + k)) ui-checks.yml queued "" "$RECENT" pull_request; k=$((k + 1)); done
+    run_obj 4998 agent-autopilot.yml in_progress "" "$RECENT"; run_obj 4999 agent-merge-gate.yml in_progress "" "$RECENT"; } | wrap_runs > "$S/live.json"
+}
+ci_missing() { { run_obj 2 script-tests.yml completed success "$RECENT"; run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"; }
+scenario capci
+ci_missing; heavy_live 8
+ap
+no_writes && grep -q "ci.yml on $BR waits (heavy runs queued or running: 8, HEAVY_CAP 8)" "$S/out.txt" \
+  && pass "heavy cap: 8 heavy runs live, CI missing: not dispatched (default HEAVY_CAP 8)" || { fail "a check was dispatched at the heavy cap"; cat "$S/out.txt" >&2; }
+scenario capunder
+ci_missing; heavy_live 7
+ap
+wrote "actions/workflows/ci.yml/dispatches -f ref=$BR" && pass "heavy cap: 7 heavy runs live (the pass and the gate not counted): CI dispatched" || fail "the control runs counted toward the heavy cap"
+scenario capcount
+{ run_obj 3 ui-checks.yml completed success "$RECENT"; } | wrap_runs > "$S/runs.json"
+ap HEAVY_CAP=1
+wrote "actions/workflows/ci.yml/dispatches" && ! wrote "script-tests.yml" && grep -q "script-tests.yml on $BR waits (heavy runs queued or running: 1, HEAVY_CAP 1)" "$S/out.txt" \
+  && pass "heavy cap: a dispatch in the pass counts toward the cap" || fail "the pass did not count its own dispatches toward the heavy cap"
+scenario cappending
+ci_missing; heavy_live 1
+printf '*repos/o/r/actions/runs?status=pending*\tlive.json\n*repos/o/r/actions/runs?status=*\tnone.json\n' > "$S/r2"
+cat "$S/routes" >> "$S/r2" && mv "$S/r2" "$S/routes"; echo '{"workflow_runs": []}' > "$S/none.json"
+ap HEAVY_CAP=1
+no_writes && grep -q "HEAVY_CAP 1" "$S/out.txt" && pass "heavy cap: a run pending on a concurrency group counts" || fail "a pending run did not count toward the heavy cap"
+scenario capinfra
+red_twice; heavy_live 8
+printf 'T\tS\t2026-12-18T10:00:00.1Z E: Failed to fetch http://snapshot.ubuntu.com/x 503 Service Unavailable\n' > "$S/log.txt"
+ap
+no_writes && grep -q "ci.yml on $BR waits (heavy runs queued or running: 8, HEAVY_CAP 8)" "$S/out.txt" && pass "heavy cap: an outage red is not run again" || fail "an outage rerun was dispatched at the heavy cap"
+scenario cappre
+echo '[]' > "$S/comments.json"; heavy_live 8
+ap
+no_writes && grep -q "HEAVY_CAP 8" "$S/out.txt" && pass "heavy cap: no pre-review" || fail "a pre-review was dispatched at the heavy cap"
+scenario cappaid
+heavy_live 8
+ap
+no_writes && grep -q "HEAVY_CAP 8" "$S/out.txt" && pass "heavy cap: no paid review" || fail "a paid review was dispatched at the heavy cap"
+scenario capfix
+pre_comment 11 "$H" "CHANGES 1" | jq -s . > "$S/comments.json"; heavy_live 8
+ap
+! wrote agent-build.yml && grep -q "HEAVY_CAP 8" "$S/out.txt" && pass "heavy cap: no fix round" || fail "a fix round was dispatched at the heavy cap"
+scenario capnight
+echo '[]' > "$S/pulls.json"; heavy_live 8
+jq -n '[{number: 903, user: {login: "zernst3"}, labels: [{name: "queue:night"}, {name: "rank:1"}]}]' > "$S/night.json"
+ap
+no_writes && grep -q "HEAVY_CAP 8" "$S/out.txt" && pass "heavy cap: no first round, queue:night stays on" || fail "a first round (or the label removal) went out at the heavy cap"
+scenario capgate
+paid_head "$H"; gate_routes '{"workflow_runs": []}'; heavy_live 20
+ap GATE=on
+wrote "workflow run agent-merge-gate.yml --ref main -f dry=false" && pass "heavy cap: the merge gate (a control job) still starts" || fail "the heavy cap held the merge gate"
+scenario capunread
+ci_missing; route_first "*repos/o/r/actions/runs?status=*" FAIL
+ap
+no_writes && grep -q "ci.yml on $BR waits (the live runs could not be read" "$S/out.txt" && [ "$(cat "$S/rc")" = 0 ] \
+  && pass "live runs unreadable: no heavy dispatch, the pass goes on" || { fail "dispatched with the live runs unreadable"; cat "$S/out.txt" >&2; }
+scenario capunreadgate
+paid_head "$H"; gate_routes '{"workflow_runs": []}'; route_first "*repos/o/r/actions/runs?status=*" FAIL
+ap GATE=on
+wrote "agent-merge-gate.yml" && pass "live runs unreadable: the merge gate still starts" || fail "unreadable live runs held the merge gate"
+scenario capbad
+ap HEAVY_CAP=lots
+[ "$(cat "$S/rc")" = 1 ] && [ ! -s "$S/gh.log" ] && grep -q "HEAVY_CAP must be a whole number" "$S/out.txt" && pass "a bad HEAVY_CAP fails closed" || fail "a bad HEAVY_CAP was accepted"
+grep -q 'HEAVY_CAP: \${{ vars.AUTOPILOT_HEAVY_CAP }}' "$WF" && pass "workflow: HEAVY_CAP comes from the AUTOPILOT_HEAVY_CAP variable" || fail "workflow: HEAVY_CAP is not passed from vars.AUTOPILOT_HEAVY_CAP"
+
+# ---- where the control jobs run: every job of the autopilot and the merge gate on ubuntu-latest
+# (x64, the standard pool), never the arm build pool, macOS (5 jobs at most) or a self-hosted runner.
+for cwf in agent-autopilot.yml agent-merge-gate.yml; do
+  f="$here/../.github/workflows/$cwf"
+  n="$(grep -c '^ *runs-on:' "$f")"; jobs="$(sed -n '/^jobs:/,$p' "$f" | grep -cE '^  [a-z][a-z0-9_-]*:$')"
+  if [ "$n" -ge 1 ] && [ "$n" = "$jobs" ] && ! grep '^ *runs-on:' "$f" | grep -qvE '^ *runs-on: ubuntu-latest$'; then
+    pass "control workflow $cwf: every job runs-on ubuntu-latest"
+  else
+    fail "control workflow $cwf: a job is not pinned to runs-on ubuntu-latest"
+  fi
+done
 
 # ---- the summary goes to the step summary
 scenario summary
