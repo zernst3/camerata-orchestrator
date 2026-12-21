@@ -531,6 +531,15 @@ the owner in this repository, one step per pass:
    happened after the marker (below), and one it marked `Merge gate: timeout` waits an hour. A gate
    dispatch GitHub refuses (the workflow disabled) is not tried again in that pass. It leaves no run
    and no comment, so nothing counts it toward a hold. The same goes for a refused check dispatch.
+   An approval that carries (#1568): when the latest paid review is one clean `VERDICT: APPROVE` of
+   an earlier head (its `Head:` line, no `HEAD MOVED`) and that approval carries to the current head
+   across a clean merge of the base branch ("Approval across a clean base merge" under Merge gate, the
+   same `carry_to` the gate calls), the head counts as reviewed: UI checks run at it as after a
+   pre-review's approval, then it goes to the gate as above (the Fable final, not ready and timeout
+   rules included) with no new pre-review or paid review. The log says `approval of <R> carries to
+   <H>: clean base merge`. When it does not carry, the log names the failed check (`the paid review's
+   approval of <R> does not carry to <H>: check <n> failed: ...; the head is reviewed as usual`) and the
+   head goes through steps 1 to 3 as any other: a new round.
 4. Issues labeled `queue:night`, `refined` and `agent-build` with no open agent PR get a first round on
    `feat/audit-report-export`, lowest `rank:<n>` label first, then by issue number.
 
@@ -596,7 +605,8 @@ stacked PRs from before one PR per story), and:
 after its review moves the head, and the change the review read is still the change that lands. So an
 approval of reviewed head R carries to the current head H when all three checks hold, each computed
 with git on the fetched head and base branches (`approval_carry` in `scripts/agent-review-lib.sh`,
-used by both phases of the gate and by the review gate), never read from comment text:
+used by both phases of the gate, by the review gate and by the autopilot through `carry_to`, which
+fetches the head branch and the base branch first), never read from comment text:
 
 1. R is an ancestor of H, and every commit reachable from H and not from R (base branch commits left
    out) is a merge of exactly two parents whose second parent is on the base branch. Anything else (a
