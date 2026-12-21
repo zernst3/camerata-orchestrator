@@ -164,7 +164,11 @@ the new head. The usage comment names the PR. Fail closed:
   says why it was not a fix round.
 
 A first round (a `feat/` or `main` base, another issue's agent branch) and a merge round (dispatched
-from feat) are unchanged: a new branch `agent/<issue>-<run_id>` and a new draft PR. The publish job
+from feat) are unchanged: a new branch `agent/<issue>-<run_id>` and a new draft PR. One thing differs
+(#1545): when the build's base is an `agent/` branch and no fix round applies, the new draft PR
+targets `feat/audit-report-export`, never the previous round's branch (the branch already holds the
+earlier rounds, so the PR's diff is the same). A PR on a previous round's branch is stranded the day
+that earlier PR closes, so no new chain is formed. The publish job
 needs no new permission for this: the push is `contents: write`, the lookup and the PR comment are
 `pull-requests: write`.
 
@@ -535,6 +539,24 @@ written once per PR and head, only on issues the owner opened. Model and log tex
 the pre-review fixes block is. A fix round is
 `agent-build.yml` with `provider=openrouter`, the `AGENT_OPENROUTER_MODEL` slug, `max_turns=150`,
 `max_budget_usd=50` and `base` set to the PR's branch.
+
+**Stranded PRs (#1545).** Each pass, for an agent PR whose base is not `main` or `FIRST_BASE`, the
+autopilot checks the base. The base is dead when its branch is gone (HTTP 404) or, for an `agent/`
+branch, when every PR that has it as its head is closed or merged; one open PR means it is live and
+the PR is left alone, and so is a branch no PR was ever opened from. A base that cannot be read skips
+the PR for the pass. For a dead base the pass retargets the PR onto `FIRST_BASE` (its commits already
+include the earlier rounds), then merges `FIRST_BASE` into the PR's branch through the update-branch
+API: a merge commit, never a force push, with the head sha it just read as `expected_head_sha`. No
+check is dispatched for that PR in the same pass, because its head is about to change. When the merge
+conflicts, the PR gets a fix round on its own branch whose brief asks for `git merge origin/<FIRST_BASE>`
+and a conflict resolution; it is written and counted like any other round, so `MAX_ROUNDS` applies
+(round 4 holds the issue with `autopilot-hold` and `cloud`). Any other update failure is named in the
+pass and nothing else is written. A check dispatch that GitHub refuses with "does not have
+'workflow_dispatch' trigger" (the base branch's workflow files predate the trigger) is named once for
+that branch in the pass, with the reason, and the pass tries no other dispatch for the branch; the
+retarget above is what clears it. Not covered: a PR that ends up conflicting and cannot get a fix
+round in the same pass (no build slot) is treated as an ordinary PR on the next pass, so its checks
+may be dispatched while it conflicts.
 
 **What stops it.** An issue labeled `needs-po`, `prereview-stuck` or `autopilot-hold` is skipped. So
 is an issue with a build queued or running. The `cloud` label (#1530) means the story runs in a

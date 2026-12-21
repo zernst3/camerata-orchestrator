@@ -36,6 +36,9 @@
 # Round limit (#1530): MAX_ROUNDS is 3. A brief for round 4 is never written: the issue gets
 # autopilot-hold and cloud, and moves to a subscription session. The cloud label also means no first
 # round, no brief and no fix round from this script; an issue with both cloud and agent-build is held.
+# Stranded PRs (#1545): a PR whose base branch is gone, or whose own PR is closed or merged, is moved
+# onto FIRST_BASE and updated through the update-branch API; a conflict goes to a fix round on its own
+# branch (counted by MAX_ROUNDS). A dispatch refused for want of a workflow_dispatch trigger is named once.
 # A step already done twice for the same head (counted from runs and comments) labels the issue
 # autopilot-hold instead of a third time; so do a leak string in a brief and a review that ends
 # with no comment.
@@ -156,16 +159,28 @@ cloud_and_build() { # labels
 dispatch_api() { # description file ref [scope]
   local what="$1" file="$2" ref="$3" scope="${4:-}"
   if [ "$dry" = 1 ]; then say "DRY would dispatch: $what"; return 0; fi
+  nodispatch_known "$ref" && return 1
   if [ -n "$scope" ]; then
     gh api -X POST "repos/$REPO/actions/workflows/$file/dispatches" -f "ref=$ref" -f "inputs[scope]=$scope" > /dev/null 2> "$work/err"
   else
     gh api -X POST "repos/$REPO/actions/workflows/$file/dispatches" -f "ref=$ref" > /dev/null 2> "$work/err"
   fi
   if [ $? -eq 0 ]; then say "dispatched: $what"; return 0; fi
+  # A base branch whose workflow file has no workflow_dispatch trigger answers HTTP 422 for every
+  # check of the PR, every pass (22 PRs stranded that way on 2026-12-20). Named once, never retried
+  # in this pass; retargeting the PR onto FIRST_BASE (retarget_pr) is what clears it.
+  if grep -q "workflow_dispatch" "$work/err"; then
+    nodispatch="$nodispatch$ref "
+    say "PR branch $ref: $file has no workflow_dispatch trigger on its base, so none of its checks can be dispatched; moving the PR onto $FIRST_BASE clears it"
+    return 1
+  fi
   say "FAILED to dispatch: $what ($(head -c 200 "$work/err" | tr '\n' ' '))"
   return 1
 }
+nodispatch=" " # branches whose dispatch was refused for want of a workflow_dispatch trigger, this pass
+nodispatch_known() { case "$nodispatch" in *" $1 "*) return 0 ;; esac; return 1; } # ref
 dispatch_check() { # workflow-file branch: CI asks for the light set, and falls back to no input
+  nodispatch_known "$2" && return 1
   if [ "$1" = ci.yml ]; then
     if [ "$dry" = 1 ]; then dispatch_api "ci.yml (light) on $2" ci.yml "$2" light; return; fi
     gh api -X POST "repos/$REPO/actions/workflows/ci.yml/dispatches" -f "ref=$2" -f "inputs[scope]=light" > /dev/null 2>&1 \
@@ -174,6 +189,47 @@ dispatch_check() { # workflow-file branch: CI asks for the light set, and falls 
     return
   fi
   dispatch_api "$1 on $2" "$1" "$2"
+}
+
+# --- PRs stranded on a closed base branch (#1545) ---
+# A fix round used to be opened on the previous round's branch (agent/<issue>-<run>). When the PR of
+# that branch closed, the newer PR kept pointing at it and every check dispatch failed with HTTP 422.
+merge_conflict=0 # 1 while a fix round resolves the conflict found by merging FIRST_BASE (write_brief words its note)
+base_state() { # base: sets base_st to live, dead (the branch is gone, or its PR is closed or merged) or unknown
+  local out rc
+  base_st=unknown
+  out="$(gh api "repos/$REPO/branches/$1" 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    case "$out" in *"HTTP 404"*) base_st=dead ;; esac
+    return 0
+  fi
+  case "$1" in agent/*) ;; *) base_st=live; return 0 ;; esac
+  api_list "repos/$REPO/pulls?head=${REPO%%/*}:$1&state=all&per_page=100" "$work/basepr.json" || return 0
+  if jq -e 'any(.[]; .state == "open")' "$work/basepr.json" > /dev/null; then base_st=live
+  elif jq -e 'length > 0' "$work/basepr.json" > /dev/null; then base_st=dead
+  else base_st=live # a branch no PR was ever opened from: not a closed base, left alone
+  fi
+}
+item_conflict() { # base
+  k=$((k + 1))
+  {
+    echo "$k. **Merge \`$FIRST_BASE\` into this branch.** The PR was moved off its closed base \`$1\` onto \`$FIRST_BASE\`, and GitHub could not merge \`$FIRST_BASE\` into the branch because they conflict. Run \`git merge origin/$FIRST_BASE\` on the branch, resolve every conflict and keep this story's intended change, commit the merge and push to the same branch. Do not rebase and do not force push."
+    echo
+  } >> "$pw/items.md"
+}
+# Retarget the PR onto FIRST_BASE (its commits already include the earlier rounds), then merge
+# FIRST_BASE into its branch through the update-branch API: a merge commit, never a force push. A
+# conflict goes to a fix round on the PR's own branch, counted against MAX_ROUNDS. Either way the
+# pass ends here for this PR: no check is dispatched for a head that is about to change.
+retarget_pr() { # issue pr branch head base head-date
+  if [ "$dry" = 1 ]; then say "DRY would retarget PR $2 (#$1) from $5 (gone, closed or merged) onto $FIRST_BASE and update its branch"; return 0; fi
+  write_api "retarget PR $2 (#$1) from $5 (gone, closed or merged) onto $FIRST_BASE" -X PATCH "repos/$REPO/pulls/$2" -f "base=$FIRST_BASE" || return 0
+  write_api "update PR $2 with $FIRST_BASE (a merge commit)" -X PUT "repos/$REPO/pulls/$2/update-branch" -f "expected_head_sha=$4" && return 0
+  grep -qi "conflict" "$work/err" || return 0
+  merge_conflict=1
+  item_conflict "$5"
+  write_brief "$1" "$2" "$4" "$3" && fix_round "$1" "$3" "$6" "merge conflict with $FIRST_BASE after leaving $5"
+  merge_conflict=0
 }
 
 # --- the lists every PR needs; any of them unreadable ends the pass ---
@@ -334,10 +390,14 @@ write_brief() { # issue pr head branch
   # A cap per story: every new head resets the per-head counts, so the rounds themselves are capped.
   if [ "$n" -gt "$MAX_ROUNDS" ]; then hold_cloud "$1" "ROUND $n for PR $2 would pass MAX_ROUNDS $MAX_ROUNDS"; return 1; fi
   heading="## ROUND $n FIXES for PR $2 (autopilot, head ${3:0:9})"
+  round_note="This is a fix round, not a merge round: do not run \`git merge\`."
+  if [ "$merge_conflict" = 1 ]; then
+    round_note="This is a fix round that resolves a merge conflict with \`$FIRST_BASE\`: run \`git merge origin/$FIRST_BASE\` on the branch once, resolve the conflicts and push the merge commit to the same branch (never rebase, never force push)."
+  fi
   {
     echo "$heading"
     echo
-    echo "Dispatch base: \`$4\` (PR $2's branch). Push to the same branch. This is a fix round, not a merge round: do not run \`git merge\`. Written by a script from the checks and reviews at head \`${3:0:9}\`; fix exactly what is listed and nothing else."
+    echo "Dispatch base: \`$4\` (PR $2's branch). Push to the same branch. $round_note Written by a script from the checks and reviews at head \`${3:0:9}\`; fix exactly what is listed and nothing else."
     echo
     cat "$pw/items.md"
     echo "**Test scope:** the filtered tests named above, through \`scripts/in-test-image.sh run cargo test --locked -p <crate> <filter>\`, and any script test named. No whole-crate run of camerata-server, camerata or camerata-ui: CI runs the full suite on the PR."
@@ -425,6 +485,16 @@ process_pr() { # issue pr branch head base
   if ! jq -e -n --arg d "$head_date" '($d | fromdateiso8601) <= (now + 600)' > /dev/null 2>&1; then
     hold "$i" "the head ${head:0:9} of PR $pr has a commit date in the future ($head_date)"
     return
+  fi
+
+  # A base that is gone, or whose own PR is closed or merged, strands the PR (#1545).
+  if [ "$base" != main ] && [ "$base" != "$FIRST_BASE" ]; then
+    base_state "$base"
+    case "$base_st" in
+      live) ;;
+      dead) retarget_pr "$i" "$pr" "$branch" "$head" "$base" "$head_date"; return ;;
+      *) say "PR $pr (#$i): base $base could not be read; skipped"; return ;;
+    esac
   fi
 
   # The bot's comments as {id, at, first, body}; the usage comment ("Automated review run:") is not a
