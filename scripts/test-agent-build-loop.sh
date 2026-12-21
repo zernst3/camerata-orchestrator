@@ -162,9 +162,11 @@ n=0
 run_builder_pass() {
   n=$((n + 1))
   step="$(sed -n "${n}p" "$sc/builder.plan")"
-  { echo "pass $n"; echo "prompt: $PASS_PROMPT"; echo "budget: $PASS_BUDGET_USD"; echo "limit: $AGENT_LIMIT_MINUTES"; echo "--- input"; cat "$PASS_INPUT"; } > "$sc/builder-call-$n.txt"
+  { echo "pass $n"; echo "prompt: $PASS_PROMPT"; echo "budget: $PASS_BUDGET_USD"; echo "limit: $AGENT_LIMIT_MINUTES"; echo "stop: $AGENT_TEST_STOP_MINUTES"; echo "--- input"; cat "$PASS_INPUT"; } > "$sc/builder-call-$n.txt"
   jq -n --argjson c "${BUILDER_COST:-0.3}" '{type:"result",subtype:"success",num_turns:7,result:"builder",total_cost_usd:$c,usage:{input_tokens:100,output_tokens:50}}' > "$PASS_RESULT"
   mkdir -p .agent-out
+  # the scenario says how long pass 1 took, so the clock the loop reads has moved when pass 2 is planned
+  [ "$n" -eq 1 ] && [ -n "${PASS1_USES_MINUTES:-}" ] && LOOP_JOB_START=$(( LOOP_JOB_START - PASS1_USES_MINUTES * 60 ))
   case "$step" in
     green | plant:*) echo "change $n" >> code.txt; git add -A; git commit -q -m "builder pass $n
 
@@ -215,6 +217,22 @@ run_scenario() { # <name> <builder plan, one step per line> <critic replies sepa
   CRITIC_CALLS="$(ls -d "$S"/rec/call-* 2> /dev/null | wc -l | tr -d ' ')"
   BUILDER_CALLS="$(ls "$S"/builder-call-*.txt 2> /dev/null | wc -l | tr -d ' ')"
   HEAD_SHA="$(git -C "$S/ws/work" rev-parse HEAD)"
+  check_pass_budgets
+}
+# For every pass the loop started: the pass budget is strictly more than its test stop line plus 10
+# minutes of working time, and the stop line is 40 for pass 1 and 15 for a fix pass. Otherwise the
+# builder would start a pass already past its own stop line and commit untested work.
+check_pass_budgets() {
+  local f i=0 lim stop want
+  for f in "$S"/builder-call-*.txt; do
+    [ -f "$f" ] || continue
+    i=$((i + 1))
+    lim="$(sed -n 's/^limit: //p' "$f" | head -n 1)"; stop="$(sed -n 's/^stop: //p' "$f" | head -n 1)"
+    case "$lim$stop" in '' | *[!0-9]*) fail "$SCENARIO_NAME pass $i: no numeric budget (${lim}) and stop line (${stop}) reached the builder" ;; esac
+    if [ "$i" -eq 1 ]; then want=40; else want=15; fi
+    [ "$stop" -eq "$want" ] || fail "$SCENARIO_NAME pass $i: stop line $stop, wanted $want"
+    [ "$lim" -gt $(( stop + 10 )) ] || fail "$SCENARIO_NAME pass $i: budget ${lim} minutes is not more than the stop line ${stop} plus 10 minutes of work"
+  done
 }
 APPROVE='All good.
 VERDICT: APPROVE'
@@ -275,21 +293,35 @@ printf '%s' "$NOTES" | grep -q 'b.rs:9' || fail "reset: the open items are not i
 ok
 
 # 3.5 less than 35 minutes left: no new pass, draft
-JOB_AGE_MINUTES=270 run_scenario time "green
+run_scenario time "green
 green" "$MUST
 ====
-$APPROVE"
+$APPROVE" PASS1_USES_MINUTES=260
 [ "$OUTCOME" = draft ] || fail "time: outcome $OUTCOME"
 [ "$BUILDER_CALLS" -eq 1 ] || fail "time: a new pass started with 30 minutes left ($BUILDER_CALLS builder passes)"
 printf '%s' "$NOTES" | grep -qi 'minutes' || fail "time: the notes do not name the time rule: $NOTES"
 grep -q 'LOOP_MIN_FIX_MINUTES=35' "$LOOP" || fail "the 35 is not a named constant"
 ok
 # 35 minutes or more left still allows the pass
-JOB_AGE_MINUTES=250 run_scenario time2 "green
+run_scenario time2 "green
 green" "$MUST
 ====
-$APPROVE"
+$APPROVE" PASS1_USES_MINUTES=239
 [ "$BUILDER_CALLS" -eq 2 ] && [ "$OUTCOME" = ready ] || fail "time2: with 50 minutes left the fix pass did not run ($BUILDER_CALLS, $OUTCOME)"
+[ "$(sed -n 's/^limit: //p' "$S/builder-call-2.txt")" = 35 ] || fail "time2: the fix pass budget is not 35: $(grep '^limit' "$S/builder-call-2.txt")"
+[ "$(sed -n 's/^stop: //p' "$S/builder-call-2.txt")" = 15 ] || fail "time2: the fix pass stop line is not 15: $(grep '^stop' "$S/builder-call-2.txt")"
+ok
+# 40 minutes left passes the 35 minute rule but leaves a 25 minute pass: not more than 15 + 10, so no pass
+run_scenario time3 "green
+green" "$MUST
+====
+$APPROVE" PASS1_USES_MINUTES=249
+[ "$OUTCOME" = draft ] && [ "$BUILDER_CALLS" -eq 1 ] || fail "time3: a fix pass started that could not test ($BUILDER_CALLS builder passes, $OUTCOME)"
+printf '%s' "$NOTES" | grep -q 'stop line' || fail "time3: the notes do not name the stop line rule: $NOTES"
+ok
+# a first pass with too little time for its 40 minute stop line plus 10 is not started either
+JOB_AGE_MINUTES=240 run_scenario time4 "green" "$APPROVE"
+[ "$BUILDER_CALLS" -eq 0 ] && [ "$OUTCOME" = draft ] || fail "time4: pass 1 started with 60 minutes left ($BUILDER_CALLS, $OUTCOME)"
 ok
 
 # 3.6 budget reached: no new pass

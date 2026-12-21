@@ -402,6 +402,7 @@ jobs:
             env -i \
               PATH="$PATH" HOME="$CLAUDE_HOME" LANG=C.UTF-8 TERM=dumb \
               AGENT_DEADLINE_EPOCH="$AGENT_DEADLINE_EPOCH" \
+              AGENT_TEST_STOP_MINUTES="${AGENT_TEST_STOP_MINUTES:-40}" \
               AGENT_COMMIT_TRAILER="$AGENT_COMMIT_TRAILER" \
               "${CARGO_ENV[@]}" \
               BASH_DEFAULT_TIMEOUT_MS=3600000 BASH_MAX_TIMEOUT_MS=3600000 \

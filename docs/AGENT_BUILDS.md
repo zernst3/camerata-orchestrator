@@ -129,8 +129,8 @@ before any real brief.
    critic and at most two fix passes. The agent step's log shows a few short lines while it runs (see "What the log shows"
    below). `scripts/agent-build-collect.sh` then bundles the branch by name (the commits after
    the base commit the agent started from), and the job uploads the bundle, the PR summary, the
-   JSON result, claude's stderr and its exit code. The job ends red when claude's exit code was not
-   0, after the upload.
+   JSON result, claude's stderr and its exit code. The job ends red when the exit code the warm loop
+   writes was not 0 (the loop's: 0 after a draft reset to a green checkpoint, 97 on a refusal), after the upload.
 3. **publish** (no key, no environment, write token). It runs even when the agent failed.
    `scripts/agent-build-check.sh` checks that the bundle holds only `agent/<issue>-<run_id>`, that
    the recorded start commit is in the history of `base` and under the bundle's tip (so the base may
@@ -749,7 +749,8 @@ line (every flag, env value and isolation rule of the single call it replaced).
    commit, uncommitted and untracked files) with the same rule `scripts/agent-build-check.sh` applies at
    publish (`scripts/agent-build-planted-lib.sh`). A `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
    `.mcp.json` or any `.claude` path the builder added or changed, at any depth and in any letter
-   case, refuses the run: outcome `refused`, exit code 97, the critic never starts. A critic reading a
+   case, refuses the run: outcome `refused`, exit code 97, the critic never starts. Work the builder
+   already committed is still published as a draft and the run ends red. A critic reading a
    planted instruction file would be a prompt injection.
 4. The critic is `claude -p` under `--bare`, with an empty HOME of its own, no MCP,
    `--permission-mode dontAsk` and `--permission-prompts none`. `--tools` and `--allowedTools` are
@@ -770,7 +771,11 @@ line (every flag, env value and isolation rule of the single call it replaced).
 **Time and money.** A new fix pass never starts with fewer than 35 minutes left in the job
 (`LOOP_MIN_FIX_MINUTES` in the script, counted from the job's first step) or once the run's spend
 (builder and critic) has reached `max_budget_usd`. A pass is shortened to what the job has left minus
-15 minutes kept for collect, scan and upload. The job's `timeout-minutes` is 300 (it was 180), and
+15 minutes kept for collect, scan and upload. A pass also starts only when that time is strictly more
+than its test stop line (`AGENT_TEST_STOP_MINUTES`: 40 for pass 1, 15 for a fix pass) plus 10 minutes of
+working time, so a started pass is never already past its own stop line. In practice a fix pass needs
+more than 40 minutes left in the job (with 50 left it gets 35 and a stop line of 15); pass 1 needs more
+than 65. Otherwise the loop ends as a draft and says so in the notes. The job's `timeout-minutes` is 300 (it was 180), and
 `JOB_LIMIT_MINUTES` in the run step must say the same number. A single pass is still capped at 150
 minutes by `AGENT_LIMIT_MINUTES`.
 
@@ -939,8 +944,10 @@ largest crates took about two hours of a 150 minute limit.
   in Unix seconds) through `env -i`. If it cannot be computed the agent does not start.
 - **Order of work.** Red-first test, fix, filtered tests, fmt, clippy, commit and the summary. Only
   then extra filtered tests, if time is left.
-- **Stop line.** When fewer than 40 minutes remain before `AGENT_DEADLINE_EPOCH` (the default,
-  named in `ci/agent-build/prompt.md`), the agent starts no new test run. It commits what passes,
+- **Stop line.** When fewer than `AGENT_TEST_STOP_MINUTES` minutes remain before
+  `AGENT_DEADLINE_EPOCH`, the agent starts no new test run. The warm loop sets the value for each
+  pass and passes it through `env -i` like the deadline: 40 minutes for the first pass (the
+  default when it is empty) and 15 for a fix pass. The prompt names the variable, not a number. It commits what passes,
   finishes the summary and lists what it did not run under `Not done`.
 - **Scope.** The red-first test and the tests for the modules the diff changes, by filter
   (`cargo test --locked -p <crate> <module path or test name>`, or `--test <file>`), plus any test
@@ -1216,4 +1223,4 @@ and `scripts/test-agent-merge-gate.sh` and `scripts/test-ci-one-run-per-head.sh`
 (`bash scripts/test-agent-build-progress.sh`). At this commit no CI job runs them: there is no
 `scripts/ci-script-tests.sh` and no Script tests workflow in the tree, so a new test is not picked up
 by any glob. The publish test builds its bundle with
-`scripts/agent-build-collect.sh`, the code the workflow runs. The first run of the workflow was refused by the `agent-pilot` environment's branch rule before any step ran, so the workflow's own end-to-end behaviour is not yet proven; a proof run with the branch allowed once is run 50734706212 (result pending).
+`scripts/agent-build-collect.sh`, the code the workflow runs. The first run of the workflow was refused by the `agent-pilot` environment's branch rule before any step ran, so the workflow's own end-to-end behaviour is not yet proven; a proof run with the branch allowed once is run 50734706212, which succeeded: it opened a ready pull request after the critic's MUST_FIX led to a second builder pass.

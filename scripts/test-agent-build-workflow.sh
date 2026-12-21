@@ -148,6 +148,9 @@ printf '%s\n' "$runstep" | grep -q 'timeout --signal=INT --kill-after=60 "\${AGE
 printf '%s\n' "$runstep" | grep -q 'AGENT_DEADLINE_EPOCH=' || fail "the deadline is not passed through env -i"
 envi="$(printf '%s\n' "$runstep" | awk '/env -i/{f=1} f&&/claude --bare/{exit} f')"
 printf '%s\n' "$envi" | grep -q 'AGENT_DEADLINE_EPOCH="\$AGENT_DEADLINE_EPOCH"' || fail "AGENT_DEADLINE_EPOCH is not in the env -i list"
+printf '%s\n' "$envi" | grep -q 'AGENT_TEST_STOP_MINUTES="\${AGENT_TEST_STOP_MINUTES:-40}"' || fail "AGENT_TEST_STOP_MINUTES is not in the env -i list"
+grep -q 'AGENT_TEST_STOP_MINUTES' "$P" || fail "the prompt does not name AGENT_TEST_STOP_MINUTES"
+grep -q 'fewer than 40 minutes' "$P" && fail "the prompt still hard codes the 40 minute stop line"
 printf '%s\n' "$runstep" | grep -q 'the deadline could not be computed' || fail "no refusal when the deadline is missing"
 dl_line="$(printf '%s\n' "$runstep" | grep -n 'the deadline could not be computed' | head -1 | cut -d: -f1)"
 claude_line="$(printf '%s\n' "$runstep" | grep -n 'claude --bare' | head -1 | cut -d: -f1)"
@@ -161,7 +164,7 @@ for msg in 'the deadline could not be computed' 'the commit trailer could not be
 done
 # The prompt: order of work, the stop line, the scope.
 grep -q 'AGENT_DEADLINE_EPOCH' "$P" || fail "the prompt does not name AGENT_DEADLINE_EPOCH"
-grep -q 'fewer than 40 minutes remain' "$P" || fail "the prompt has no 40 minute stop line"
+grep -q 'fewer than AGENT_TEST_STOP_MINUTES minutes remain' "$P" || fail "the prompt has no stop line from AGENT_TEST_STOP_MINUTES"
 grep -q 'start no new test run' "$P" || fail "the prompt does not say to start no new test run"
 grep -q 'Order of work' "$P" || fail "the prompt has no order of work"
 for crate in camerata-server camerata camerata-ui; do

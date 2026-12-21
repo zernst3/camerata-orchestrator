@@ -172,6 +172,7 @@ reset_origin; : > "$base/gh.log"
 PR_READY=false PRECHECK="$base/bin/precheck-ok" publish || fail "a draft publish failed: $(cat "$base/out")"
 grep -q '\[--draft\]' "$base/gh.log" || fail "PR_READY=false opened a ready PR"
 reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+unset PR_READY
 publish || fail "a plain publish failed: $(cat "$base/out")"
 grep -q '\[--draft\]' "$base/gh.log" || fail "no PR_READY at all opened a ready PR"
 # the draft PR gets a CI run: ci.yml is dispatched on the agent branch, after the PR exists

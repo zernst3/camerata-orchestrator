@@ -41,16 +41,29 @@
 # one pass) JOB_LIMIT_MINUTES (the job's timeout-minutes) STATUS_FILE RESULT_JSON STREAM_FILE
 # STDERR_FILE, the files ${RUNNER_TEMP}/job-start-epoch and ${RUNNER_TEMP}/start-sha, and the
 # function run_builder_pass, which reads PASS_PROMPT PASS_INPUT PASS_RESULT PASS_BUDGET_USD and
-# AGENT_LIMIT_MINUTES AGENT_DEADLINE_EPOCH as this loop sets them and returns claude's exit code.
+# AGENT_LIMIT_MINUTES AGENT_DEADLINE_EPOCH AGENT_TEST_STOP_MINUTES as this loop sets them and returns claude's exit code.
 # Tested by scripts/test-agent-build-loop.sh. Kept to bash 3.2; sets no shell option.
 
 # Named limits, in one place.
 LOOP_MIN_FIX_MINUTES=35        # never start a new fix pass with less than this left in the job
+LOOP_FIRST_STOP_MINUTES=40     # pass 1: the builder starts no new test run with less than this left in its pass
+LOOP_FIX_STOP_MINUTES=15       # a fix pass: the same stop line, shorter because the fix is small and the cache warm
+LOOP_WORK_MINUTES=10           # a pass is only started with more than its stop line plus this much working time
 LOOP_MAX_PASSES=3              # builder passes in all: the first and at most two fix passes
 LOOP_POST_RESERVE_MINUTES=15   # kept free for collect, scan and upload after the last pass
 LOOP_CRITIC_MIN_MINUTES=10     # the critic needs at least this much left after the reserve
 LOOP_CRITIC_LIMIT_MINUTES=25   # the critic's own time limit
 LOOP_CRITIC_MAX_TURNS=30       # the critic's turn cap
+
+# The pass time the job allows (sets LOOP_PASS_LIM, minutes) and the stop line of that pass (sets
+# LOOP_PASS_STOP). A pass is startable only when its time is strictly more than its stop line plus
+# LOOP_WORK_MINUTES: a pass that starts at or past its own stop line can only commit untested work.
+loop_pass_plan() { # <pass number> <minutes left in the job>
+  LOOP_PASS_LIM=$(( $2 - LOOP_POST_RESERVE_MINUTES ))
+  [ "$LOOP_PASS_LIM" -le "$pass_cap" ] || LOOP_PASS_LIM="$pass_cap"
+  if [ "$1" -le 1 ]; then LOOP_PASS_STOP="$LOOP_FIRST_STOP_MINUTES"; else LOOP_PASS_STOP="$LOOP_FIX_STOP_MINUTES"; fi
+  [ "$LOOP_PASS_LIM" -gt $(( LOOP_PASS_STOP + LOOP_WORK_MINUTES )) ]
+}
 
 loop_log() { echo "warm loop: $*"; }
 
@@ -249,18 +262,18 @@ agent_build_loop() {
     pass=$((pass + 1))
     LOOP_PASSES="$pass"
     left="$(loop_minutes_left)"
-    lim=$(( left - LOOP_POST_RESERVE_MINUTES ))
-    [ "$lim" -le "$pass_cap" ] || lim="$pass_cap"
-    if [ "$lim" -lt 1 ]; then
-      loop_note "Pass ${pass} could not start: ${left} minutes left in the job."
+    if ! loop_pass_plan "$pass" "$left"; then
+      loop_note "Pass ${pass} could not start: ${left} minutes left in the job leave ${LOOP_PASS_LIM} for the pass, which is not more than its ${LOOP_PASS_STOP} minute stop line plus ${LOOP_WORK_MINUTES} minutes of work."
       loop_finish draft 1; return 0
     fi
+    lim="$LOOP_PASS_LIM"
     AGENT_LIMIT_MINUTES="$lim"
+    AGENT_TEST_STOP_MINUTES="$LOOP_PASS_STOP"
     AGENT_DEADLINE_EPOCH="$(( $(loop_now) + lim * 60 ))"
     if [ "$pass" -eq 1 ]; then PASS_BUDGET_USD="$MAX_BUDGET_USD"; else PASS_BUDGET_USD="$(loop_budget_left)"; fi
     PASS_RESULT="${RESULT_JSON}.pass${pass}"
     rm -f "$PASS_RESULT" .agent-out/status.txt
-    loop_log "builder pass ${pass}: ${lim} minutes, budget ${PASS_BUDGET_USD}"
+    loop_log "builder pass ${pass}: ${lim} minutes, test stop line ${LOOP_PASS_STOP} minutes, budget ${PASS_BUDGET_USD}"
     run_builder_pass
     rc=$?
     if [ -s "$PASS_RESULT" ]; then LOOP_RESULTS="${LOOP_RESULTS} ${PASS_RESULT}"; LOOP_LAST_BUILDER="$PASS_RESULT"; loop_add_cost "$PASS_RESULT"; fi
@@ -331,6 +344,7 @@ ${AGENT_COMMIT_TRAILER}"; then
     left="$(loop_minutes_left)"
     if [ "$pass" -ge "$LOOP_MAX_PASSES" ]; then reason="the last pass (${LOOP_MAX_PASSES}) is done and the critic still lists must-fix items"
     elif [ "$left" -lt "$LOOP_MIN_FIX_MINUTES" ]; then reason="only ${left} minutes are left in the job, under the ${LOOP_MIN_FIX_MINUTES} minutes a new fix pass needs"
+    elif ! loop_pass_plan "$((pass + 1))" "$left"; then reason="only ${left} minutes are left in the job: fix pass $((pass + 1)) would get ${LOOP_PASS_LIM} minutes, not more than its ${LOOP_PASS_STOP} minute test stop line plus ${LOOP_WORK_MINUTES} minutes of work"
     elif loop_budget_spent; then reason="the budget is spent (${LOOP_SPENT} of ${MAX_BUDGET_USD} USD)"
     fi
     if [ -n "$reason" ]; then
