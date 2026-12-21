@@ -45,6 +45,7 @@ use camerata_ui_core::tree::keys::{
 use camerata_ui_core::tree::shell::{lane_for_key, NOT_GROUP_REVIEWED, NO_INSPECTION};
 use camerata_ui_core::tree::state::{SitesRequest, TreeIndex, TreeRef, TreeState};
 use camerata_ui_core::tree::thousands;
+use camerata_ui_core::tree::timing;
 use camerata_ui_core::triage::{KeyMods, PaneCommand, PaneFocus, TriageState};
 use dioxus::prelude::*;
 
@@ -157,6 +158,8 @@ pub(crate) struct UndoBanner {
 pub(crate) struct KeptOffer {
     pub decision_id: String,
     pub count: usize,
+    /// The rows it would apply to, as the review timer records them once it is applied (#1544).
+    pub rows: Vec<camerata_ui_core::review_timer::RowRef>,
 }
 
 /// The two reasons the screen is not just the tree.
@@ -296,7 +299,8 @@ pub(crate) fn TreeScreen(
                 KeptOfferBar { offer, on_apply: on_apply_kept, on_dismiss: on_dismiss_kept }
             }
         }
-        div { class: "{narrow_class}",
+        // Keys and clicks in the lane are the reviewer's activity for the review timer.
+        div { class: "{narrow_class}", "data-review-surface": "true",
             div { class: "tree-left",
                 if !group_reviewed && status == TreeStatus::Ready {
                     p { class: "review-note", "{NOT_GROUP_REVIEWED}" }
@@ -1005,6 +1009,9 @@ pub(crate) fn TreeHost(
     let lanes = try_use_context::<super::review_shell::LaneControl>();
     let toasts = try_use_context::<Signal<Vec<crate::toast::Toast>>>();
     let epoch = use_hook(std::time::Instant::now);
+    // THE REVIEW TIMER (INTERNAL ONLY, #1544): the results view's one timer, the one the Flat view
+    // feeds. `None` where the lane is mounted without it (the review lanes on their own).
+    let review = try_use_context::<super::review::ReviewHandle>();
 
     let mut loaded_tree = use_signal(|| Option::<TreeView>::None);
     let mut tree_error = use_signal(|| Option::<String>::None);
@@ -1128,16 +1135,47 @@ pub(crate) fn TreeHost(
 
     // The site detail: the open form, its undo bar and its writes. A write reloads the tree and
     // the shell like any other; a closed form gives the keyboard back to the tree.
+    let detail_timed = use_callback({
+        let review = review.clone();
+        move |event: super::site_detail::DetailTimed| {
+            let Some(review) = review.as_ref() else {
+                return;
+            };
+            match event {
+                super::site_detail::DetailTimed::Decided(row) => {
+                    review.decided_rows(&[timing::site_row_ref(&row)]);
+                }
+                super::site_detail::DetailTimed::Undone(key) => review.undone(&[key]),
+            }
+        }
+    });
     let detail = use_detail(
         after_write,
         Callback::new(move |()| super::viewer::focus_element(TREE_REGION_ID)),
-    );
+    )
+    .timed(detail_timed);
     // Another site (or a node) under the cursor: the form that was open was for the one before.
     let cursor_now = use_memo(move || state.read().cursor.clone());
     use_effect(move || {
         let _ = cursor_now();
         detail.reset();
     });
+    // The cursor on a group or a site row opens that group for the review timer: it starts the
+    // timer, and the time from here on is that group's. A memo, so the effect runs when the GROUP
+    // changes and not on every move within it (each opening saves the draft), as in the Flat view.
+    let cursor_group = use_memo(move || {
+        let st = state.read();
+        let cursor = st.cursor.as_ref()?;
+        timing::group_of_cursor(cursor, &st, &index.read())
+    });
+    {
+        let review = review.clone();
+        use_effect(move || {
+            if let (Some(review), Some(group)) = (review.as_ref(), cursor_group()) {
+                review.open_group(&group);
+            }
+        });
+    }
     // The site under the cursor and what the detail needs to know about its surroundings.
     let cursor_site = move || -> Option<(SiteRow, camerata_ui_core::edits::DetailContext)> {
         let st = state.peek();
@@ -1268,6 +1306,7 @@ pub(crate) fn TreeHost(
     );
     let decide_site = use_callback({
         let api = api.clone();
+        let review = review.clone();
         move |(node, key, st, reason): (String, String, TriageState, String)| {
             if refuses.call((node.clone(), key.clone(), st)) {
                 return;
@@ -1275,6 +1314,7 @@ pub(crate) fn TreeHost(
             let row = state.peek().site(&node, &key).cloned();
             let run = run_id();
             let api = api.clone();
+            let review = review.clone();
             spawn(async move {
                 match super::site_detail::post_ruling(
                     &*api.writes,
@@ -1287,13 +1327,17 @@ pub(crate) fn TreeHost(
                 .await
                 {
                     Ok((decision, note)) => {
+                        if let (Some(review), Some(row)) = (review.as_ref(), row.as_ref()) {
+                            review.decided_rows(&[timing::site_row_ref(row)]);
+                        }
                         undo.set(Some(
                             TreeUndo::for_site(
                                 &decision.id,
                                 st,
                                 crate::cockpit::undo_clock::now_ms(epoch),
                             )
-                            .with_note(note),
+                            .with_note(note)
+                            .with_timed_rows(vec![key.clone()], Vec::new()),
                         ));
                         prompt.set(None);
                         let _ = node;
@@ -1320,6 +1364,7 @@ pub(crate) fn TreeHost(
     // end when any of them replaced an earlier decision (#798). The undo bar is the last row's.
     let decide_rows = use_callback({
         let api = api.clone();
+        let review = review.clone();
         move |(rows, st, reason): (Vec<(String, String)>, TriageState, String)| {
             let with_rows: Vec<(Option<SiteRow>, String)> = rows
                 .iter()
@@ -1327,18 +1372,30 @@ pub(crate) fn TreeHost(
                 .collect();
             let run = run_id();
             let api = api.clone();
+            let review = review.clone();
             spawn(async move {
                 let done =
                     super::site_detail::post_rulings(&*api.writes, &with_rows, st, &reason, &run)
                         .await;
+                // The checked cards are one decision event: its time is split across them.
+                if let Some(review) = review.as_ref() {
+                    let timed: Vec<_> = with_rows
+                        .iter()
+                        .filter(|(_, key)| done.decided_keys.contains(key))
+                        .filter_map(|(row, _)| row.as_ref().map(timing::site_row_ref))
+                        .collect();
+                    review.decided_rows(&timed);
+                }
                 if let Some((decision, note)) = done.last.clone() {
+                    let last_key = done.decided_keys.last().cloned().into_iter().collect();
                     undo.set(Some(
                         TreeUndo::for_site(
                             &decision.id,
                             st,
                             crate::cockpit::undo_clock::now_ms(epoch),
                         )
-                        .with_note(note),
+                        .with_note(note)
+                        .with_timed_rows(last_key, Vec::new()),
                     ));
                     after_write.call(());
                 } else if done.reads_again() {
@@ -1524,6 +1581,7 @@ pub(crate) fn TreeHost(
 
     let commit = use_callback({
         let api = api.clone();
+        let review = review.clone();
         move |()| {
             let current = prompt.peek().clone();
             match current {
@@ -1537,10 +1595,25 @@ pub(crate) fn TreeHost(
                 }) => {
                     let api = api.clone();
                     let run = run_id();
+                    let review = review.clone();
                     spawn(async move {
                         match commit_batch_partial(&*api.writes, &plan, &reason, &run).await {
                             Ok((recorded, also)) => {
                                 let decision_id = recorded.decision.id.clone();
+                                // The rows the record and the head's own record decided: one
+                                // decision event for the timer, its time split across them.
+                                let kept_own = &recorded.decision.kept_own;
+                                let record_rows = timing::record_keys(&plan, kept_own);
+                                let head_rows = if also.is_empty() {
+                                    Vec::new()
+                                } else {
+                                    timing::head_keys(&plan)
+                                };
+                                if let Some(review) = review.as_ref() {
+                                    let mut keys = record_rows.clone();
+                                    keys.extend(head_rows.iter().cloned());
+                                    review.decided_rows(&timing::rows_of_keys(&plan, &keys));
+                                }
                                 let kept = camerata_ui_core::tree::batch::kept_own_to_offer(
                                     &recorded.decision,
                                     &plan,
@@ -1552,6 +1625,7 @@ pub(crate) fn TreeHost(
                                 kept_offer.set(offer.then(|| KeptOffer {
                                     decision_id: decision_id.clone(),
                                     count: kept.len(),
+                                    rows: timing::rows_of_keys(&plan, &kept),
                                 }));
                                 undo.set(Some(
                                     TreeUndo::for_batch(
@@ -1566,7 +1640,8 @@ pub(crate) fn TreeHost(
                                     .with_also_revoke(
                                         also,
                                         &camerata_ui_core::tree::batch::head_rule_name(&plan),
-                                    ),
+                                    )
+                                    .with_timed_rows(record_rows, head_rows),
                                 ));
                                 state.write().ticked.retain(|k| !plan.keys.contains(k));
                                 prompt.set(None);
@@ -1576,11 +1651,18 @@ pub(crate) fn TreeHost(
                             // would write it again), arm Undo for it and refresh the screen.
                             Err(failure) if failure.head_written.is_some() => {
                                 let head_id = failure.head_written.unwrap_or_default();
-                                undo.set(Some(TreeUndo::for_site(
-                                    &head_id,
-                                    st,
-                                    crate::cockpit::undo_clock::now_ms(epoch),
-                                )));
+                                let head_rows = timing::head_keys(&plan);
+                                if let Some(review) = review.as_ref() {
+                                    review.decided_rows(&timing::rows_of_keys(&plan, &head_rows));
+                                }
+                                undo.set(Some(
+                                    TreeUndo::for_site(
+                                        &head_id,
+                                        st,
+                                        crate::cockpit::undo_clock::now_ms(epoch),
+                                    )
+                                    .with_timed_rows(head_rows, Vec::new()),
+                                ));
                                 prompt.set(None);
                                 toast.call((crate::toast::ToastKind::Error, failure.message));
                                 after_write.call(());
@@ -1794,18 +1876,24 @@ pub(crate) fn TreeHost(
         }
     });
 
-    let on_toggle = use_callback(move |id: String| {
-        let idx = index.peek().clone();
-        if state.peek().is_open(&id) {
-            state.write().close_node(&idx, &id);
-        } else {
-            let requests = state.write().open_node(&idx, &id);
-            fetch.call(requests);
+    let on_toggle = use_callback({
+        let review = review.clone();
+        move |id: String| {
+            let idx = index.peek().clone();
+            if state.peek().is_open(&id) {
+                state.write().close_node(&idx, &id);
+            } else {
+                let requests = state.write().open_node(&idx, &id);
+                fetch.call(requests);
+                // Opening a group starts the review timer on it, as the cursor does.
+                open_timer_group(review.as_ref(), &TreeRef::Node(id), &state.peek(), &idx);
+            }
         }
     });
 
     let on_undo = use_callback({
         let api = api.clone();
+        let review = review.clone();
         move |()| {
             let Some(entry) = undo.peek().clone() else {
                 return;
@@ -1824,9 +1912,14 @@ pub(crate) fn TreeHost(
             undo.set(Some(spent));
             let armed = entry.armed_at_ms;
             let api = api.clone();
+            let review = review.clone();
             spawn(async move {
                 match revoke_undo(&*api.writes, &entry).await {
                     Ok(()) => {
+                        // Undone rows are no longer reviewed, as in the Flat view.
+                        if let Some(review) = review.as_ref() {
+                            review.undone(&entry.all_timed_rows());
+                        }
                         // Only if the dock is still this one (another decision may have replaced it).
                         let current = undo.peek().clone();
                         if let Some(mut cur) = current.filter(|u| u.used && u.armed_at_ms == armed)
@@ -1844,6 +1937,10 @@ pub(crate) fn TreeHost(
                             crate::cockpit::undo_clock::now_ms(epoch),
                         );
                         if let Some(dock) = left_dock {
+                            // The first record is revoked: its rows are no longer reviewed.
+                            if let Some(review) = review.as_ref() {
+                                review.undone(&entry.timed_rows);
+                            }
                             undo.set(Some(dock));
                             after_write.call(());
                         }
@@ -1857,12 +1954,23 @@ pub(crate) fn TreeHost(
     // The explicit action: apply a group decision to the rows that kept their own decision.
     let on_apply_kept = use_callback({
         let api = api.clone();
+        let review = review.clone();
         move |decision_id: String| {
+            let rows = kept_offer
+                .peek()
+                .as_ref()
+                .filter(|o| o.decision_id == decision_id)
+                .map(|o| o.rows.clone())
+                .unwrap_or_default();
             kept_offer.set(None);
             let api = api.clone();
+            let review = review.clone();
             spawn(async move {
                 match api.writes.apply_to_kept(&decision_id).await {
                     Ok(done) => {
+                        if let Some(review) = review.as_ref() {
+                            review.decided_rows(&rows);
+                        }
                         toast.call((
                             crate::toast::ToastKind::Info,
                             applied_message(done.inherited_count),
@@ -2037,6 +2145,21 @@ pub(crate) fn TreeHost(
                 super::viewer::focus_element(TREE_REGION_ID);
             },
             on_undo,
+        }
+    }
+}
+
+/// Open, for the review timer, the group `cursor` is in (`timing::group_of_cursor`). Nothing
+/// without a timer, or while nothing under a node is loaded.
+fn open_timer_group(
+    review: Option<&super::review::ReviewHandle>,
+    cursor: &TreeRef,
+    state: &TreeState,
+    index: &TreeIndex,
+) {
+    if let Some(review) = review {
+        if let Some(group) = timing::group_of_cursor(cursor, state, index) {
+            review.open_group(&group);
         }
     }
 }
@@ -2342,3 +2465,5 @@ mod replaces_tests;
 mod ruling_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timer_tests;

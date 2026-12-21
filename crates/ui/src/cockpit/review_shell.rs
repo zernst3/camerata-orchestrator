@@ -33,6 +33,9 @@ use camerata_ui_core::tree::jump::{lane_origin_after_door, LaneOrigin};
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct NeedsDecisionRequest(pub Signal<bool>);
 
+/// The DOM id of the review timer's Pause / Resume button on the Tree lane's strip (#1544).
+pub(crate) const TREE_TIMER_BUTTON_ID: &str = "camerata-tree-timer-toggle";
+
 /// The mark of the read-only banner's **Open latest** button (a value, so a click test finds it).
 pub(crate) const OPEN_LATEST: &str = "open-latest";
 
@@ -63,6 +66,10 @@ pub(crate) fn ReviewShell(
     /// **Open latest** on an earlier inspection's banner (#790).
     #[props(default)]
     on_open_latest: Callback<()>,
+    /// Draw the review timer's control at the end of the strip (#1544): the lane that is showing
+    /// feeds the timer (the Tree). The control draws nothing where the screen has no timer.
+    #[props(default)]
+    timer: bool,
     children: Element,
 ) -> Element {
     rsx! {
@@ -137,6 +144,15 @@ pub(crate) fn ReviewShell(
                                 if let Some(held) = held_text(&shell.counts) {
                                     span { class: "progress-eta", " \u{b7} " }
                                     span { class: "strip-held", "{held}" }
+                                }
+                                if timer {
+                                    // The one timer control, the Flat view's; a press gives the
+                                    // keyboard back to the tree.
+                                    super::review::OverlayTimerControl {
+                                        id: TREE_TIMER_BUTTON_ID.to_string(),
+                                        return_focus: super::tree::TREE_REGION_ID.to_string(),
+                                        separator: true,
+                                    }
                                 }
                             }
                         }
@@ -351,6 +367,7 @@ fn ShellOnInspection(
                     let mut opened = opened;
                     opened.set(None);
                 },
+                timer: active == Lane::Tree,
                 if let Some(origin) = back() {
                     if origin.lane != active {
                         button {
@@ -559,6 +576,51 @@ mod tests {
             assert!(!html.contains("not built yet"), "{html}");
         }
         assert!(lane_html(Lane::Flat).contains("the flat view"));
+    }
+
+    #[derive(Clone, PartialEq, Props)]
+    struct TimerCase {
+        timer: bool,
+        with_handle: bool,
+    }
+
+    /// The shell on the base inspection, under the results view's timer when `with_handle`.
+    #[allow(clippy::needless_pass_by_value)]
+    fn timer_harness(case: TimerCase) -> Element {
+        if case.with_handle {
+            let review = crate::cockpit::review::use_review_handle();
+            use_context_provider(|| review.clone());
+        }
+        let shell = camerata_ui_core::test_support::review_fixtures::dataset_base().shell;
+        rsx! {
+            ReviewShell { status: ViewStatus::Ready(shell), active: Lane::Tree, timer: case.timer }
+        }
+    }
+
+    fn timer_html(timer: bool, with_handle: bool) -> String {
+        crate::test_harness::render_fragment(timer_harness, TimerCase { timer, with_handle })
+    }
+
+    /// #1544: the Tree lane's strip draws the Flat view's timer control (the same component, its
+    /// state text and its Pause / Resume button), and only where there is a timer to show.
+    #[test]
+    fn the_tree_lanes_strip_draws_the_one_timer_control() {
+        let html = timer_html(true, true);
+        let strip = &html[html.find("review-strip").expect("the strip")..];
+        assert!(strip.contains(TREE_TIMER_BUTTON_ID), "{html}");
+        assert!(
+            strip.contains("Review timer starts when you open a group"),
+            "the timer's own state text: {html}"
+        );
+        assert!(strip.contains(">Pause</button>"), "{html}");
+        // A native button marked so that its own press is not activity, with no access key.
+        assert!(strip.contains("data-review-no-activity"), "{html}");
+        assert!(!strip.contains("accesskey"), "{html}");
+        // Another lane, or a screen with no timer: no control.
+        assert!(!timer_html(false, true).contains(TREE_TIMER_BUTTON_ID));
+        let alone = timer_html(true, false);
+        assert!(!alone.contains(TREE_TIMER_BUTTON_ID), "{alone}");
+        assert!(!alone.contains("Review timer"), "{alone}");
     }
 
     #[test]
