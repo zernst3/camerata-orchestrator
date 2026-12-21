@@ -10,8 +10,9 @@
 # weekday UTC windows with their own prices. Written to <out.json> (numbers only):
 #   {source: live|fallback, model, prompt, completion, cache_read, cache_write, overrides: [...]}
 # When the list cannot be read, the model is not in it, a price is not a number or a time window has
-# a bound or a price that is present but not a number at or above 0 (a bound also at most 2400), the
-# pinned fallback is used instead: ci/agent-build/openrouter-prices.json, the HIGHEST known price of each
+# a bound or a price that is present but not a number at or above 0 (a bound also at most 2400) or
+# has no `utc_days` list of weekday names (it could never match, so its price would never be
+# charged), the pinned fallback is used instead: ci/agent-build/openrouter-prices.json, the HIGHEST known price of each
 # kind, with no time windows. The log line says which. A run never has no price: with neither a
 # live price nor a usable fallback this exits 1 and writes nothing. Tested by
 # scripts/test-agent-build-cost.sh. Needs jq. Bash 3.2.
@@ -35,9 +36,10 @@ live() {
     | if $m == null then error("the model is not in the list") else . end
     | ($m.pricing // {}) as $p
     | ([($p.overrides // [])[] | objects
-        | (.utc_start, .utc_end | select(. != null) | num | select(. == null or . < 0 or . > 2400)),
+        | (.utc_days | select(type != "array" or any(.[]; type != "string")) | "days"),
+          (.utc_start, .utc_end | select(. != null) | num | select(. == null or . < 0 or . > 2400)),
           (.prompt, .completion, .input_cache_read, .input_cache_write | select(. != null) | num | select(. == null or . < 0))]
-       | if length > 0 then error("a time window bound or a window price is present but not a usable number") else . end) as $_
+       | if length > 0 then error("a time window has no list of weekday names, or a bound or a window price is present but not a usable number") else . end) as $_
     | ($p.prompt | num) as $pp
     | ($p.completion | num) as $pc
     | (($p.input_cache_read | num) // $pp) as $pr

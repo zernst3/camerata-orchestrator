@@ -1,5 +1,5 @@
 {
-  "note": "The HIGHEST price per token (USD) seen for each kind across the deepseek/ models and their time windows in OpenRouter's public models list on 2026-12-16. Used only when the live list cannot be read or has no usable price for the model, so the cost cap trips early, never late. cache_write is the prompt price (the list has no separate field).",
+  "note": "The HIGHEST price per token (USD) seen for each kind across the deepseek/ models and their time windows in OpenRouter's public models list on 2026-12-16. Used only when the live list cannot be read or has no usable price for the model, so the cost cap trips early, never late. cache_write is the prompt price (the live read uses the list's own cache write price when it has one).",
   "prompt": 0.00000132,
   "completion": 0.00000396,
   "cache_read": 0.00000035,

@@ -84,6 +84,9 @@ odd_override textprice '{"utc_days":["monday"],"utc_start":100,"utc_end":400,"pr
 odd_override textcompletion '{"utc_days":["monday"],"utc_start":100,"utc_end":400,"prompt":"0.0000003","completion":"n/a"}'
 odd_override negprice '{"utc_days":["monday"],"utc_start":100,"utc_end":400,"prompt":"0.0000003","completion":"-0.0000012"}'
 odd_override negcache '{"utc_days":["monday"],"utc_start":100,"utc_end":400,"prompt":"0.0000003","input_cache_read":"-1"}'
+odd_override nodays '{"utc_start":100,"utc_end":400,"prompt":"0.0000003","completion":"0.0000012"}'
+odd_override textdays '{"utc_days":"monday","utc_start":100,"utc_end":400,"prompt":"0.0000003","completion":"0.0000012"}'
+odd_override numdays '{"utc_days":["monday",3],"utc_start":100,"utc_end":400,"prompt":"0.0000003","completion":"0.0000012"}'
 # a good override that leaves a price or a bound out is still live (an absent field is not an odd one)
 printf '{"data":[{"id":"deepseek/test-model","pricing":{"prompt":"0.00000015","completion":"0.0000006","overrides":[{"utc_days":["saturday"],"prompt":"0.0000003"}]}}]}\n' > "$base/okpartial.json"
 run_prices "$base/okpartial.json" deepseek/test-model "$base/p-okpartial.json" || fail "a partial override stopped the run"
@@ -120,14 +123,14 @@ grep -q -E '^\[[0-9]{2,}:[0-9]{2}\] turn 10, cost \$0\.17$' "$base/m.out" || fai
 [ "$(jq -r '.input_tokens' "$base/m.cost")" = 430000 ] || fail "input tokens not summed"
 [ "$(jq -r '.cache_read_tokens' "$base/m.cost")" = 22800000 ] || fail "cache read tokens not summed"
 [ "$(jq -r '.price_source' "$base/m.cost")" = live ] || fail "the cost file does not name the price source"
-pass "meter: the #1104 run prices at about \$0.17 off-peak"
+pass "meter: the #1104-sized run prices at its off-peak amount"
 
 meter "$WED2" "$base/s1104.jsonl" 2
 [ "$(jq -r '.cost_usd' "$base/m.cost")" = 0.3474 ] || fail "the #1104 run at peak costs $(jq -r '.cost_usd' "$base/m.cost"), want 0.3474"
 grep -q 'turn 10, cost \$0\.35$' "$base/m.out" || fail "the peak turn line is wrong: $(cat "$base/m.out")"
 meter "$WED5" "$base/s1104.jsonl" 2
 [ "$(jq -r '.cost_usd' "$base/m.cost")" = 0.1737 ] || fail "a weekday window after the peak is not priced at the base price"
-pass "meter: the doubled weekday window prices at about \$0.35, and ends on time"
+pass "meter: the doubled weekday window prices at twice that, and ends on time"
 
 # a message id seen again counts once; a later event for the same id adds only what grew
 { n=1; while [ "$n" -le 10 ]; do msg "$n" 43000 6800 2280000 0; msg "$n" 43000 6800 2280000 0; n=$((n + 1)); done; } > "$base/sdup.jsonl"

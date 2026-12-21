@@ -895,18 +895,18 @@ therefore meters the run itself:
   windows (`overrides`, where the price can double). The cache write price is the list's
   `input_cache_write` when it has one, else the prompt price. The log line names the model, the base
   prices, the number of windows and the highest price any window has. If the fetch fails, the list
-  is odd (a price that is not a number, or a window bound or window price that is present but not a
-  number at or above 0) or the model is missing, `ci/agent-build/openrouter-prices.json` is used:
-  the HIGHEST known price of each kind, no time windows, and the log says FALLBACK. A run never starts with no
-  price: with no usable fallback the step fails. Refresh the fallback from the list now and then; it
+  is odd (a price that is not a number, a window bound or window price that is present but not a
+  number at or above 0, or a window with no list of weekday names) or the model is missing,
+  `ci/agent-build/openrouter-prices.json` is used: the HIGHEST known price of each kind with no time
+  windows; the log says FALLBACK. A run never starts with no price: with no usable fallback the step fails. Refresh the fallback from the list now and then; it
   only matters when a live read fails.
 - **Meter.** `scripts/agent-build-progress.sh` counts each assistant message's usage once by
   `message.id` (a repeated id adds only what grew), prices it at the price in effect at that moment
   and prints `turn N, cost $x.xx` every 10 turns. The `done` line shows the metered cost.
 - **Cap.** Input `max_cost_usd` (default 2, at most 10, openrouter only). When the metered cost
   passes it the script sends SIGTERM to the claude run (`timeout` passes it on); the last log line is
-  `done: stopped at the real cost cap ($x.xx of $y)` (the job log only; the usage comment shows no amount). The run is red (claude exits non-zero) and the
-  commits made so far are still published. If the signal cannot be sent (the process id file is
+  `done: stopped at the real cost cap ($x.xx of $y)` (the job log only; the usage comment shows no amount). The run is expected to be red (claude should exit non-zero on the signal; the first live run
+  confirms it) and the commits made so far are still published. If the signal cannot be sent (the process id file is
   missing or the process is gone) the run keeps going: the last log line then reads `done: passed the
   real cost cap ($x.xx of $y), the stop was not sent (no_pid or failed)` and keeps the result's own
   done line above it, and the usage comment says the run was not stopped by the cap, with no amount. Claude Code's own `--max-budget-usd` is set to 50 for
@@ -917,8 +917,8 @@ therefore meters the run itself:
   that passed it, no amount) and leaves Claude Code's own estimate out as wrong for this model. Its
   closing paragraph names the meter, the cap and the OpenRouter dashboard as the bill. The cost is
   still computed for the cap and printed in the job log (`turn N, cost $x.xx` and the `done` line);
-  `cost.json` keeps the numbers in the agent-out artifact. The meter
-  writes `cost.json` (numbers only) into the agent-out artifact; publish coerces it like the result.
+  the meter writes `cost.json` (numbers only) into the agent-out artifact, and publish coerces it
+  like the result.
   A run whose output the key scan withheld has no cost line.
 - Not covered: the clock for the price windows is the runner's, read when each event arrives, and the
   OpenRouter dashboard is still the bill. `scripts/test-agent-build-cost.sh` tests all of this with a
