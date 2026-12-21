@@ -317,21 +317,29 @@ green. A head that is not an agent's still needs them for a pre-review too. The 
 suite before anything reaches the integration branch. Pinned by `scripts/test-agent-review.sh` and
 `scripts/test-agent-build-publish.sh`.
 
-**One CI run per head.** `ci.yml` triggers on `push` (main, `feat/`, `fix/`, `test/`, `chore/`, `docs/`,
-`integrate/` and `claude/` branches, the last being cloud developer sessions) and on `workflow_dispatch` (the publish job), and not on `pull_request`. A
-pull request opened from one of those branches already has its push run at the same head sha, so a
-`pull_request` trigger started the whole suite a second time and doubled the queue on the account's
-20 concurrent jobs. The review gate, the merge gate and the autopilot find CI by head sha and workflow
-file, whatever the event, so they read the push run. `agent/` branches are not listed: the publish job dispatches CI on them. Only a fork or a branch outside those
-prefixes is not gated until it is renamed or CI is dispatched on it. `scripts/test-ci-one-run-per-head.sh` pins this.
+**One CI run per head.** `ci.yml` does not trigger on `pull_request`. It triggers on `push` (main,
+`feat/`, `fix/`, `test/`, `chore/`, `docs/`, `integrate/` and `claude/` branches, the last being cloud
+developer sessions) and on `workflow_dispatch` (the publish job). A pull request opened from one of
+those branches already has its push run at the same head sha, so a `pull_request` trigger started the
+whole suite a second time and doubled the queue on the account's 20 concurrent jobs. The review gate,
+the merge gate and the autopilot find CI by head sha and workflow file, whatever the event, so they
+read the push run. `agent/` branches are not listed: the publish job dispatches CI on them. `cloud/**`
+is no longer used: no workflow or script creates a `cloud/` branch, so it is not in the push list.
+Only a fork or a branch outside those prefixes is not gated until it is renamed or CI is dispatched
+on it. A pull request into main from a `feat/` branch has no pull request run of its own now, so it
+no longer gets a run that a pull request into main alone used to start; it has its head branch's push
+run. `scripts/test-ci-one-run-per-head.sh` pins this.
 
 **Which branch gets which CI set (#1448).** Agent branches get the light set: `ci.yml` is dispatched
 with `scope=light`, and on an `agent/**` ref only, `scripts/ci-scope.sh` works out the changed crates
 (the same rules as a `claude/**` or `cloud/**` push; every fail-closed case still gives the full
 suite). `scope=light` on any other ref is ignored. `[full ci]` in a commit message is ignored on
 `agent/**`; there the full suite comes only from a hand-started run, whose default is `full`. The
-heavy informational jobs (the full-size rehearsals, the 30,000-row export and strict frontier) run
-only on `feat/gate-*`, main, pull requests into main and hand runs with `scope=full`. The gate
+heavy informational jobs (the full-size rehearsals, the 30,000-row export and strict frontier) are
+not conditioned on the event in `ci.yml` (no job there tests `github.event_name`), so they run in
+every `ci.yml` run, which is now a push run or a hand dispatch; a pull request no longer starts one.
+`scripts/ci-scope.sh` and a `scope` input are not in the tree yet, so `scope=light` is not read here
+and every run is the full set until they land. The gate
 tells a light run from a full one from the run's jobs alone, never from a title, an input or
 anything the branch writes. A run is the light set when the job `Changed crate tests (light set)`
 succeeded and every test partition and long test job was skipped. It is the full suite when every
@@ -1081,7 +1089,8 @@ the warm run now saves the image it built the tree in and the agent job loads th
 `scripts/test-agent-build-failure-report.sh`, `scripts/test-agent-build-workflow.sh` and
 `scripts/test-agent-review.sh` (header `# script-test-runner: linux`; it stubs `gh` and covers the review
 gate, the splitter, the label choice, the masking and the usage sum), `scripts/test-agent-autopilot.sh`
-and `scripts/test-agent-merge-gate.sh` are run by hand
+and `scripts/test-agent-merge-gate.sh` and `scripts/test-ci-one-run-per-head.sh` (a text test of the
+`ci.yml` triggers) are run by hand
 (`bash scripts/test-agent-build-progress.sh`). At this commit no CI job runs them: there is no
 `scripts/ci-script-tests.sh` and no Script tests workflow in the tree, so a new test is not picked up
 by any glob. The publish test builds its bundle with
