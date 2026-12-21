@@ -273,7 +273,9 @@ always wins. `sonnet` maps to `claude-sonnet-5-5` in `model_id`, the one place i
 | The same, over 400 changed code lines (tests excluded; `ROUND_MAX_LINES`) | the first-round model |
 | A fix round with no earlier PR found to diff against | the first-round model |
 | A round whose line count cannot be trusted (the previous head is not an ancestor; the compare holds 300 files or more; the compare could not be read) | the first-round model, with the reason in `round-kind.txt` |
-| The PR's comments could not be read or parsed to look for an earlier verdict | a first round on the first-round model, with the reason in `round-kind.txt` |
+| Only the gate's first read of the PR's comments (the one that looks for an earlier verdict) fails, and the later read succeeds | a first round on the first-round model, with the reason in `round-kind.txt` |
+| The PR's comments still cannot be read or parsed on the later read (a persistent error or a malformed list) | no review: the gate refuses with `could not read the comments of #<n>` (for a paid review also when the comments are read again to build the review input) and nothing is spent |
+| A same-PR earlier head that is not an ancestor of this head (a force push), or a compare that could not be read | a first round on the first-round model: the whole PR is reviewed and every finding blocks (no round diff, so the converge rule does not apply); the earlier verdict is still given as context |
 | A group of PRs | the first-round model unless every PR qualifies for `sonnet` |
 | Final round of a story with the label `fable-final`, or a PR touching `.github/`, `ci/`, `scripts/agent-*`, a gate or guard script, `scripts/red-first*` or `scripts/story-check.sh` | `fable` is required (below) |
 
@@ -288,16 +290,21 @@ review, so a story's first paid review stays a first round however many pre-revi
 A pre-review run also counts earlier pre-reviews (`Pre-review (`). The round is diffed against that
 head (`round-kind.txt` says `fix round in this PR against <sha>`) and the verdict's whole body, its
 must-fix list, is the first section of `earlier-reviews.md` (`Earlier round in this PR #<n> (head
-<sha>)`). The first line of the review comment then ends `| earlier head: <sha>`. Only when no such
+<sha>)`). The first line of the review comment then carries `| earlier head: <sha>` (a following `| allow_red: ...` part may come after it, and a merge round against another PR's head carries it too; a first round that has no round diff names no earlier head). Only when no such
 verdict exists does the gate fall back to the older paths: a merge round (an exact `Replaces PR <n>`
 line, diffed against the replaced PR's last head), then a `## ROUND N FIXES` section with a lower
 numbered earlier PR. No earlier verdict in the PR, no replaced PR and no earlier round PR means a first
-round. If the PR's comments cannot be read or parsed, the review is a first round on the first-round
-model (fail closed): never a fix round with no must-fix list and never one of the fallback paths. A
-same-PR earlier head is in the review checkout only as an ancestor of the PR head (the workflow
-fetches no other PR for it, since `refs/pull/<n>/head` is the new head now), so when the compare does
-not prove it is an ancestor (a force push) there is no round diff: the reviewer gets the must-fix list
-and the first-round model reviews the whole PR. A paid review comment from before PR 1501 has no
+round. Comments are read twice. If only the first read (which looks for the earlier verdict) fails,
+the review is a first round on the first-round model with the reason in `round-kind.txt` (fail closed):
+never a fix round with no must-fix list and never one of the fallback paths. If the comments still
+cannot be read or parsed on the later read, the gate refuses with `could not read the comments of #<n>`
+and no review runs. A same-PR earlier head is in the review checkout only as an ancestor of the PR head
+(the workflow fetches no other PR for it, since `refs/pull/<n>/head` is the new head now), so when the
+compare does not prove it is an ancestor (a force push), or cannot be read, there is no round diff and
+the review is a first round in substance: `round-kind.txt` starts `first round (` and names the earlier
+head and the reason, the first-round model reviews the whole PR and every finding is blocking (the
+"Fix rounds converge" rule of the prompt applies only to a round that starts `fix round` or `merge round`).
+The earlier verdict is still the first section of `earlier-reviews.md`, as context. A paid review comment from before PR 1501 has no
 `Head:` line and so is not found; such a PR's next review is a first round.
 
 The round diff is the new head against the previous round's head (for a merge round, the replaced PR's

@@ -1151,7 +1151,9 @@ MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 110 || fail "refu
 same_pr_comments "$(paid_json 4 'github-actions[bot]' 2026-12-19T10:00:00Z "$E2" 'VERDICT: CHANGES 1')"
 CMP_STATUS=diverged CMP_BEHIND=1 set_compare "$E2" "$H110" 'scripts/a.sh:5:5'
 MODEL=auto run_gate 110 || fail "refused: $(cat "$base/out")"
-grep -q "fix round in this PR against ${E2}" "$base/outdir/pr-110/round-kind.txt" || fail "a diverged same-PR round is not marked: $(cat "$base/outdir/pr-110/round-kind.txt")"
+grep -q '^first round (' "$base/outdir/pr-110/round-kind.txt" || fail "a diverged same-PR round is not a first round: $(cat "$base/outdir/pr-110/round-kind.txt")"
+grep -q "$E2" "$base/outdir/pr-110/round-kind.txt" || fail "a diverged same-PR round does not name the earlier head"
+grep -q 'every finding blocking' "$base/outdir/pr-110/round-kind.txt" || fail "a diverged same-PR round does not say every finding blocks"
 grep -q 'not an ancestor' "$base/outdir/pr-110/round-kind.txt" || fail "a diverged same-PR round does not say why"
 [ ! -e "$base/outdir/pr-110/prev-head-sha.txt" ] || fail "a round diff was asked against an earlier head that is not an ancestor"
 [ ! -e "$base/outdir/pr-110/prev-pr.txt" ] || fail "a previous PR was named for a round with no round diff"
@@ -1160,6 +1162,7 @@ grep -q 'MUSTFIX-OF-4' "$base/outdir/pr-110/earlier-reviews.md" || fail "a diver
 mv "$STUB_DIR/repos_o_r_compare_${E2}...${H110}.json" "$base/cmp110.gone"
 MODEL=auto run_gate 110 || fail "refused: $(cat "$base/out")"
 [ ! -e "$base/outdir/pr-110/prev-head-sha.txt" ] || fail "a round diff was asked when the compare could not be read"
+grep -q '^first round (' "$base/outdir/pr-110/round-kind.txt" || fail "an unreadable same-PR compare is not a first round: $(cat "$base/outdir/pr-110/round-kind.txt")"
 [ "$(cat "$base/outdir/model.txt")" = opus ] || fail "an unreadable same-PR compare went to sonnet"
 mv "$base/cmp110.gone" "$STUB_DIR/repos_o_r_compare_${E2}...${H110}.json"
 set_compare "$E2" "$H110" 'scripts/a.sh:5:5'
@@ -1232,6 +1235,14 @@ for bad in '{"message":"Server Error"}' 'not json at all' '[{"id":1}' ''; do
   [ "$(cat "$base/outdir/model.txt")" = fable ] || fail "unreadable comments did not use the first-round model setting: $bad"
 done
 rm -f "$STUB_DIR/repos_o_r_issues_110_comments.call1.json"
+# every read fails (a persistent error): the gate refuses and nothing is reviewed or spent
+mv "$STUB_DIR/repos_o_r_issues_110_comments.json" "$base/c110.gone"
+for bad in '{"message":"Server Error"}' 'not json at all'; do
+  printf '%s\n' "$bad" > "$STUB_DIR/repos_o_r_issues_110_comments.json"
+  if MODEL=auto run_gate 110; then fail "comments that never read were not refused: $bad"; fi
+  grep -q 'could not read the comments of #110' "$base/out" || fail "a persistent comment read error gave no reason: $bad: $(cat "$base/out")"
+done
+mv "$base/c110.gone" "$STUB_DIR/repos_o_r_issues_110_comments.json"
 MODEL=auto run_gate 110 || fail "test setup: readable comments refused"
 grep -qx "fix round in this PR against ${E2}" "$base/outdir/pr-110/round-kind.txt" || fail "test setup: readable comments are not a same-PR fix round"
 pr_body 110 "Does the thing. Refs #210"; xref 210 110; issue 210
@@ -1279,6 +1290,7 @@ for line in \
   'In a fix round, check each earlier must-fix first and say for each whether it is fixed.' \
   'earlier-reviews.md' \
   'only for: an earlier must-fix not fixed, something the round' \
+  'Rule 6 applies only when `round-kind.txt` starts with `fix round` or `merge round`' \
   'a fail-open or security bug anywhere in the PR' \
   'Anything else you find in a fix round is a non-blocking note.' \
   'Never ask for a whole-crate run of `camerata-server`, `camerata` or `camerata-ui`' \

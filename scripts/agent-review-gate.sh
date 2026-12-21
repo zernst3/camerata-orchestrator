@@ -463,7 +463,7 @@ for n in $prs; do
       {
         echo "## Earlier round in this PR #${n} (head ${same_head})"
         echo
-        echo "The latest verdict of the Actions bot on this PR for another head. Its must-fix list is the one to check."
+        echo "The latest verdict of the Actions bot on this PR for another head. If it has a must-fix list, that is the list to check."
         echo
         cat "${dir}/earlier-verdict.md"
         echo
@@ -503,7 +503,7 @@ for n in $prs; do
       round_kind="first round (ROUND ${fix_round} FIXES, but no earlier PR was found to diff against)"
     fi
   fi
-  round_ok=no
+  round_ok=no; no_round_diff=no
   if [ -n "$prev_pr" ]; then
     if [ "$prev_pr" != "$n" ]; then
       prev_json="$(gh api "repos/${REPO}/pulls/${prev_pr}")" || refuse "could not read the previous round PR #${prev_pr} of #${n}"
@@ -546,8 +546,14 @@ for n in $prs; do
       printf '%s\n' "$prev_sha" > "${dir}/prev-head-sha.txt"
     else
       untrusted="${untrusted}; so there is no round diff"
+      no_round_diff=yes
     fi
-    if [ -n "$untrusted" ]; then
+    if [ "$no_round_diff" = yes ]; then
+      # Safe direction (#1480): with no trustworthy round diff the review is a first round in substance,
+      # so the prompt's "Fix rounds converge" rule does not apply and every finding blocks. The earlier
+      # verdict stays in earlier-reviews.md as context.
+      round_kind="first round (the earlier verdict in this PR is at ${prev_sha} but there is no round diff: ${untrusted}; the whole PR is reviewed as a first round, every finding blocking, on the first-round model)"
+    elif [ -n "$untrusted" ]; then
       round_kind="${round_kind} (line count not trusted: ${untrusted}; the first-round model is used)"
     else
       printf '%s\n' "$round_lines" > "${dir}/round-lines.txt"

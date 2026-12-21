@@ -24,7 +24,7 @@ environments, credentials or keys, and never reach the network.
   issues), `title.txt`, `body.md` (the PR body), `brief-<issue>.md` (each linked issue's body: that
   is the brief the PR must do; a one-line note instead when the issue was left out),
   `round-kind.txt` (`first round`, `fix round in this PR against <sha>`, `fix round N` or
-  `merge round`, with a reason in brackets when the round diff or its size is not trusted) and, in a
+  `merge round`, with a reason in parentheses when the round diff or its size is not trusted) and, in a
   fix or merge round, `round-diff.patch` (the new head against the previous round's head: review this
   first), `earlier-reviews.md` (the earlier verdict of a fix round pushed onto this PR, then the review
   comments of the issue's earlier PRs), `issue-<issue>-comments.md`
@@ -83,6 +83,7 @@ environments, credentials or keys, and never reach the network.
 In a fix round (`earlier-reviews.md` holds an earlier verdict that asked for changes), first list each earlier must-fix as fixed or not fixed.
 New must-fixes are allowed only for: an earlier must-fix not fixed, something the round's own diff introduced or a fail-open or security bug anywhere in the PR.
 Anything else you find in a fix round is a non-blocking note.
+Rule 6 applies only when `round-kind.txt` starts with `fix round` or `merge round`. When it starts with `first round` (even if `earlier-reviews.md` holds an earlier verdict, as after a force push when there is no round diff), review the whole of `diff.patch` and every finding is a must-fix as in any first round.
 
 An old PR (`older than 10 days: yes` in `meta.txt`) also gets one line: `STILL RELEVANT: yes`,
 `STILL RELEVANT: no` or `STILL RELEVANT: unsure`, with why (for example its issue is already closed,
