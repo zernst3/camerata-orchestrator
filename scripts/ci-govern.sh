@@ -11,7 +11,7 @@
 #   REF      github.ref
 #
 # Three sets of blocking jobs:
-#   light    MODE is light AND (a push to claude/** or cloud/**, a workflow_dispatch on agent/**, or a
+#   light    MODE is light AND (a push to claude/** or cloud/**, a workflow_dispatch on agent/** or a
 #            pull_request on its merge ref refs/pull/<number>/merge, #1529):
 #            paths, ignores, fmt, clippy, scope and changed-crates must succeed; every other job may
 #            be skipped (never failed).

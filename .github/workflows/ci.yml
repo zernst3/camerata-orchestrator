@@ -32,7 +32,7 @@ name: CI
 #   govern                   green only if the light set is (scripts/ci-govern.sh)
 #
 # Every other job needs `scope` and runs unless it answered `light`, so when the changed set cannot
-# be worked out (a change to .github/, a root Cargo file or a scripts/ci-* file, or `scope` fails)
+# be worked out (a change to .github/, a root Cargo file or a scripts/ci-* file or `scope` fails)
 # the PR gets the full suite: fail closed, never fewer tests. A push to a branch and a run started by
 # hand skip `scope` and run the full suite, as before. A paid review of a head that is not an
 # agent's still requires the full suite at the head (scripts/agent-review-gate.sh), so before a
