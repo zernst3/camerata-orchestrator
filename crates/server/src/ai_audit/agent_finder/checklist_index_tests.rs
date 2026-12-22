@@ -625,6 +625,39 @@ fn a_read_of_the_rule_file_in_another_letter_case_counts() {
     assert!(matches!(state_of(&outcome, id), Effective::Clean(_)));
 }
 
+/// The rules whose text was not given: with the index on, each rule whose file the trace shows no
+/// whole read of counts, answered or not. Two rules given without their text and one with it
+/// counts two. With every file read whole, nothing counts; with the index off, nothing does.
+#[test]
+fn rules_whose_text_was_not_given_are_counted() {
+    let ids = ["ARCH-LAYER-1", "RUST-ERR-2", "RUST-MONEY-1"];
+    let mut list = indexed();
+    list.rules.retain(|r| ids.contains(&r.id.as_str()));
+    let file = ChecklistFile {
+        citations: Vec::new(),
+        answers: ids.iter().map(|id| answer(id, AnswerKind::Clean)).collect(),
+    };
+    let one_read = [
+        read(CODE, 3),
+        read(&rule_file("RUST-ERR-2"), whole("RUST-ERR-2")),
+    ];
+    let outcome = list.check(&file, &[problem()], &one_read, &piece_lines());
+    assert_eq!(
+        outcome.rules_text_not_given,
+        ["ARCH-LAYER-1", "RUST-MONEY-1"],
+        "{outcome:?}"
+    );
+
+    let mut all_read = vec![read(CODE, 3)];
+    all_read.extend(ids.iter().map(|id| read(&rule_file(id), whole(id))));
+    let outcome = list.check(&file, &[problem()], &all_read, &piece_lines());
+    assert!(outcome.rules_text_not_given.is_empty(), "{outcome:?}");
+
+    let off = list.clone().with_rule_index(false);
+    let outcome = off.check(&file, &[problem()], &one_read, &piece_lines());
+    assert!(outcome.rules_text_not_given.is_empty(), "{outcome:?}");
+}
+
 /// Round 2, question 6: the rules answered `not_applicable` without a whole read of their file
 /// are counted, in checklist order; one whose file was read is not, and with the index off
 /// nothing is.

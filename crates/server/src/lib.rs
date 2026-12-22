@@ -141,6 +141,7 @@ pub mod remediation_plan;
 pub mod repeatability;
 pub mod repo_path_rule;
 pub mod report_export;
+mod request_origin;
 pub mod review_agent;
 /// The review tree's cross-run site matching (`match_runs`); the stable site key it matches on is
 /// `camerata_api_types::site_key`.
@@ -1632,6 +1633,13 @@ pub struct RuleDto {
 /// Build the router for a given state. Separated from [`serve`] so it can be
 /// exercised in tests without binding a socket.
 pub fn router(state: AppState) -> Router {
+    router_listening_on(state, None)
+}
+
+/// [`router`] for a server that listens on `bound` (`host:port`), which names it in requests
+/// besides the loopback names (see [`request_origin`]).
+fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
+    let bound: Option<Arc<str>> = bound.map(Arc::from);
     // The dev loop's Python check runs Camerata's pinned ruff (#587).
     crate::pinned_tools::register_ruff_for_layer2_checks();
     // The operations that scan or write into a repo's source answer `409 source_deleted` when a
@@ -2343,6 +2351,10 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             crate::native_units::unknown_native_unit_gate,
         ))
+        // Outermost, so no route (a later one included) answers a web page.
+        .layer(axum::middleware::from_fn(move |req, next| {
+            request_origin::guard(bound.clone(), req, next)
+        }))
         .with_state(state)
 }
 
@@ -2692,7 +2704,7 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
         std::process::exit(0);
     });
 
-    let app = router(state);
+    let app = router_listening_on(state, Some(addr));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("camerata-server listening on http://{addr}");
     axum::serve(listener, app).await?;
@@ -5847,6 +5859,9 @@ mod draft_tests;
 
 #[cfg(test)]
 mod body_limit_tests;
+
+#[cfg(test)]
+mod request_origin_tests;
 
 #[cfg(test)]
 mod tests;

@@ -175,8 +175,10 @@ Two mounts:
   scope around every request: when a test clicks **Start inspection**, the job runs on the recorded
   judgments of the zero-token rehearsal (#568, the shared kit in `crates/cli/tests/rehearsal`). The
   finder's turns go to the real API transport over the rehearsal's scripted wire, every other pass
-  to its scripted model behind a fake Message Batches API. The scripted replies never reach the
-  usage meter, and the developer's provider keys are taken out of the environment. Every
+  to its scripted model behind a fake Message Batches API. A step that asks a model once and has no
+  seam (the chat, a mockup) gets the reply a test records with `stack.app_server().reply_to(...)`:
+  the server answers that path with it and the step does not run (`markdown_text.rs`). The scripted
+  replies never reach the usage meter, and the developer's provider keys are taken out of the environment. Every
   Anthropic, OpenRouter and OpenAI URL goes to the test rig's dead local address (#887, #914) and
   every other provider client to the harness's own proxy (`Refusals`); each refuses every request
   and keeps what it asked for: a call that went around the seams never succeeds, so the meter alone
