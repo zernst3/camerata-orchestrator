@@ -1,5 +1,5 @@
 id = "RUST-DIOXUS-6"
-version = 4
+version = 5
 title = "Async UI data goes through the resource hook; fire-and-forget work goes through spawn"
 domain = "rust:dioxus"
 layer = "framework"
@@ -17,9 +17,9 @@ why = "Conflating data fetching with side effects is the largest single source o
 [[option]]
 id = "async-ui-data-goes-through-the-resource-hook"
 label = "Async UI data goes through the resource hook; fire-and-forget work goes through spawn"
-directive = "Two patterns, two helpers. Data that the UI displays (a profile fetched from the server, a list rendered after a query) is acquired through the framework's resource hook. The hook tracks dependencies the same way an effect does: signals read inside the async closure auto-subscribe, and the resource re-fetches when those signals change. The result is a three-state value (loading, success, failure) that the UI matches on directly. Fire-and-forget work that has no UI consumer (analytics, audit log entry, send-and-forget mutation) uses the spawn primitive. The two patterns are not interchangeable: spawning from an effect for data that the UI needs to display is the legacy effect-plus-fetch pattern this rule exists to replace."
+directive = "Two patterns, two helpers. Data that the UI displays (a profile fetched from the server, a list rendered after a query) is acquired through one of the framework's data hooks: `use_resource`, or `use_loader` and `use_server_future` when the data must be in the server-rendered HTML. The hook tracks dependencies the same way an effect does: signals read inside the async closure auto-subscribe, and the resource re-fetches when those signals change. `use_resource` gives an Option: None while it loads, then the value of the future. Failure shows only if the future returns a Result. Fire-and-forget work that has no UI consumer (analytics, audit log entry) uses the spawn primitive. A mutation whose pending state or error the UI shows uses `use_action`. The two patterns are not interchangeable: spawning from an effect for data that the UI needs to display is the legacy effect-plus-fetch pattern this rule exists to replace."
 remediation = """
-Move the UI data fetch currently done as a manual effect with hand-written loading/error signals (or directly in the component body) into the framework's resource hook, which tracks its own loading/error/success state automatically. Reserve a global request-cache library for when an actual caching need has surfaced, not adopted by default. Verify by confirming the resource hook's built-in state replaces any hand-maintained loading/error signal for this fetch.
+Move the UI data fetch currently done as a manual effect with hand-written loading/error signals (or directly in the component body) into one of the framework's data hooks, which track the loading state automatically. Reserve a global request-cache library for when an actual caching need has surfaced, not adopted by default. Verify by confirming the resource hook's built-in state replaces any hand-maintained loading/error signal for this fetch.
 """
 why = "Conflating data fetching with side effects is the largest single source of state-synchronization bugs in component-based UIs."
 
@@ -45,9 +45,9 @@ directive = "the project adopts a global request-cache library on top of resourc
 why = "Premature complexity: the resource hook is sufficient for the common data-fetching shapes, and a cache layer adds a dependency, a new mental model and a new failure surface before any specific caching need has been demonstrated, increasing onboarding cost with no concrete payoff at this scale."
 
 [[sources]]
-url = "https://dioxuslabs.com/learn/0.6/essentials/async/"
+url = "https://dioxuslabs.com/learn/0.7/essentials/basics/async/"
 title = "Dioxus essentials: Async: use_resource for UI data, spawn for fire-and-forget"
 
 [[sources]]
-url = "https://dioxuslabs.com/learn/0.6/reference/use_resource"
+url = "https://dioxuslabs.com/learn/0.7/essentials/basics/resources/"
 title = "Dioxus reference: use_resource: async hook with reactive dependencies"

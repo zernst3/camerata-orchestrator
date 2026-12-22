@@ -1,0 +1,13 @@
+rule = "RUST-DIOXUS-6"
+
+[[silent]]
+code = "let orders = use_loader(move || list_orders(page()))?;"
+because = "or `use_loader` and `use_server_future` when the data must be in the server-rendered HTML"
+
+[[silent]]
+code = "let mut save = use_action(save_order); // save.pending()"
+because = "A mutation whose pending state or error the UI shows uses `use_action`"
+
+[[reported]]
+code = "use_effect(move || { spawn(async move { loading.set(true); rows.set(load().await); loading.set(false); }); });"
+because = "UI data fetching is expressed as a manual effect that spawns an async task"
